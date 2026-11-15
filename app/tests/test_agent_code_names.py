@@ -10,8 +10,9 @@ being the months since year 0 in base 36 and then the day as two digits.
              end and whole years (the day keeps its leading zero)
   free       a name already given is never given again: the second orchestrator
              of a model on a day takes again's form
-  again      the one table for the form of that second name (test_again_form),
-             the only test a different form changes
+  again      the one table for the form of that second name, opus-irm15.2
+             (test_again_form), the only test a different form changes; a number
+             after a hyphen is no code name
   is         code names are told from the old form and from free names
   renamed    a model switch changes the model part and keeps the date part
 
@@ -106,7 +107,7 @@ class Free(unittest.TestCase):
         self.assertEqual(len(set(taken)), 6)
 
     def test_another_model_or_day_is_not_taken(self):
-        taken = ["opus-irm15", "opus-irm15-2"]
+        taken = ["opus-irm15", "opus-irm15.2"]
         self.assertEqual(agent_names.code_name("sonnet", self.NOV15, taken), "sonnet-irm15")
         self.assertEqual(agent_names.code_name("opus", datetime.date(2026, 11, 16), taken), "opus-irm16")
 
@@ -117,17 +118,18 @@ class Free(unittest.TestCase):
         self.assertEqual(agent_names.code_name("5opus", self.NOV15, []), "opus-irm15")
 
     def test_taken_may_be_any_iterable(self):
-        self.assertEqual(agent_names.code_name("opus", self.NOV15, iter(["opus-irm15"])), "opus-irm15-2")
+        self.assertEqual(agent_names.code_name("opus", self.NOV15, iter(["opus-irm15"])), "opus-irm15.2")
         self.assertEqual(agent_names.code_name("opus", self.NOV15), "opus-irm15")
 
     def test_again_form(self):
-        """The one table the second orchestrator's name is pinned by. Every
-        form must stay in lower-case letters, digits and hyphens, with no
-        slash, and sort after the first name of the day."""
-        for base, count, name in (("opus-irm15", 2, "opus-irm15-2"), ("opus-irm15", 3, "opus-irm15-3"),
-                                  ("astra-irn01", 2, "astra-irn01-2"), ("opus-irm15", 10, "opus-irm15-10")):
+        """The one table the second orchestrator's name is pinned by: the dot
+        and the count after the first name of the day. Every form stays in
+        lower-case letters, digits, hyphens and dots, with no slash, sorts
+        after the first name of the day, and is never the old hyphen form."""
+        for base, count, name in (("opus-irm15", 2, "opus-irm15.2"), ("opus-irm15", 3, "opus-irm15.3"),
+                                  ("astra-irn01", 2, "astra-irn01.2"), ("opus-irm15", 10, "opus-irm15.10")):
             self.assertEqual(agent_names.again(base, count), name)
-            self.assertRegex(name, r"^[a-z0-9-]+$")
+            self.assertRegex(name, r"^[a-z0-9.-]+$")
             self.assertGreater(name, base)
         # code_name walks that table: the next count that is free
         self.assertEqual(agent_names.code_name("opus", self.NOV15, ["opus-irm15"]), agent_names.again("opus-irm15", 2))
@@ -137,9 +139,9 @@ class Free(unittest.TestCase):
 
 class IsCodeName(unittest.TestCase):
     def test_code_names(self):
-        for name in ("opus-irm15", "astra-irn01", "sonnet-irc31", "opus-irm15-2", "opus-irm15-12", "haiku-iro01",
-                     "opus-irm15/sonnet-irm15-2", "opus-irm15/sonnet-irm15-2/haiku-irm15-1",
-                     agent_names.again("opus-irm15", 2)):
+        for name in ("opus-irm15", "astra-irn01", "sonnet-irc31", "opus-irm15.2", "opus-irm15.12", "haiku-iro01",
+                     "opus-irm15/sonnet-irm15.2", "opus-irm15.2/sonnet-irm15.1",
+                     "opus-irm15/sonnet-irm15.1/haiku-irm15.1", agent_names.again("opus-irm15", 2)):
             self.assertTrue(agent_names.is_code_name(name), name)
 
     def test_the_old_form_and_free_names_are_not(self):
@@ -147,6 +149,16 @@ class IsCodeName(unittest.TestCase):
                      "opus-irm32", "opus-irm00", "OPUS-IRM15", "opus_irm15", "opus-irm15/", "/opus-irm15",
                      "opus-irm15/sonnet", "opus-irm15/sonnet-irm15", "opus-irm15 ", "", None, 5, ["opus-irm15"]):
             self.assertFalse(agent_names.is_code_name(name), repr(name))
+
+    def test_no_hyphen_number_form_is_left(self):
+        # a number after a hyphen was the first draft of the second name and of a subagent's number
+        for name in ("opus-irm15-2", "opus-irm15-12", "opus-irm15/sonnet-irm15-2", "opus-irm15-2/sonnet-irm15.1",
+                     "opus-irm15/sonnet-irm15-1/haiku-irm15.1", "opus-irm15.", "opus-irm15.x", "opus-irm15..2"):
+            self.assertFalse(agent_names.is_code_name(name), name)
+        taken = ["opus-irm15"]
+        for _ in range(3):
+            taken.append(agent_names.code_name("opus", datetime.date(2026, 11, 15), taken))
+        self.assertEqual(taken, ["opus-irm15", "opus-irm15.2", "opus-irm15.3", "opus-irm15.4"])
 
     def test_what_code_name_makes_is_one(self):
         taken = []
@@ -161,20 +173,20 @@ class IsCodeName(unittest.TestCase):
 class Renamed(unittest.TestCase):
     def test_the_model_part_changes_and_the_date_part_stays(self):
         self.assertEqual(agent_names.renamed("opus-irm15", "fable", []), "fable-irm15")
-        self.assertEqual(agent_names.renamed("opus-irm15-2", "astra"), "astra-irm15")
+        self.assertEqual(agent_names.renamed("opus-irm15.2", "astra"), "astra-irm15")
 
     def test_the_free_name_rule_holds(self):
-        self.assertEqual(agent_names.renamed("opus-irm15", "fable", ["opus-irm15", "fable-irm15"]), "fable-irm15-2")
+        self.assertEqual(agent_names.renamed("opus-irm15", "fable", ["opus-irm15", "fable-irm15"]), "fable-irm15.2")
 
     def test_the_same_model_keeps_its_name(self):
-        self.assertEqual(agent_names.renamed("opus-irm15-2", "opus", ["opus-irm15", "opus-irm15-2"]), "opus-irm15-2")
+        self.assertEqual(agent_names.renamed("opus-irm15.2", "opus", ["opus-irm15", "opus-irm15.2"]), "opus-irm15.2")
 
     def test_not_a_code_name_is_none(self):
-        for name in ("facilitator-opus-20261106_221351Z", "", None, "opus-irm15/sonnet-irm15-2"):
+        for name in ("facilitator-opus-20261106_221351Z", "", None, "opus-irm15/sonnet-irm15.2"):
             self.assertIsNone(agent_names.renamed(name, "fable"), repr(name))
 
     def test_model_and_date_of_a_name(self):
-        self.assertEqual((agent_names.model_of("opus-irm15-2"), agent_names.date_of("opus-irm15-2")), ("opus", "irm15"))
+        self.assertEqual((agent_names.model_of("opus-irm15.2"), agent_names.date_of("opus-irm15.2")), ("opus", "irm15"))
         self.assertEqual((agent_names.model_of("nonsense"), agent_names.date_of("nonsense")), (None, None))
 
 

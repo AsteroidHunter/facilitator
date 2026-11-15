@@ -180,18 +180,19 @@ def handoff_percent(value) -> int:
 # day as two digits: November 2026 is month 2026 * 12 + 10 = 24,322, which is
 # 18 * 36^2 + 27 * 36 + 22, so "irm", and Nov 15 is "irm15". A subagent is its
 # orchestrator's name, a slash, then its own model, the date code of the day it
-# starts and its number: opus-irm15/sonnet-irm15-2 (the operator does not make
-# subagent names; the orchestrator gives them). Names use lower-case letters,
-# digits and hyphens, and the slash only between an orchestrator and its
-# subagents; in a file or folder name each slash is written as an underscore.
+# starts and its number after a dot: opus-irm15/sonnet-irm15.2 (the operator
+# does not make subagent names; the orchestrator gives them). The second
+# orchestrator of a model on a day is opus-irm15.2 (again). Names use lower-case
+# letters, digits, hyphens and dots, and the slash only between an orchestrator
+# and its subagents; in a file or folder name each slash is written as an
+# underscore and the dots stay.
 DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
 _MODEL = re.compile(r"[a-z][a-z0-9]*")
 _DATE = re.compile(r"[0-9a-z]{3}(?:0[1-9]|[12][0-9]|3[01])")
-# a form the name of a second orchestrator of one model on one day takes (see
-# again) must stay in lower-case letters, digits and hyphens, so is_code_name
-# takes any such run after the date code
-_ORCHESTRATOR = re.compile(r"([a-z][a-z0-9]*)-([0-9a-z]{3}(?:0[1-9]|[12][0-9]|3[01]))((?:-[a-z0-9]+)*)")
-_SUBAGENT = re.compile(r"[a-z][a-z0-9]*-[0-9a-z]{3}(?:0[1-9]|[12][0-9]|3[01])-[0-9]+")
+# an orchestrator: the model, the date code, and for a later one of its day a dot and its count (see again);
+# a subagent: the model, the date code and a dot and its number
+_ORCHESTRATOR = re.compile(r"([a-z][a-z0-9]*)-([0-9a-z]{3}(?:0[1-9]|[12][0-9]|3[01]))(\.[0-9]+)?")
+_SUBAGENT = re.compile(r"[a-z][a-z0-9]*-[0-9a-z]{3}(?:0[1-9]|[12][0-9]|3[01])\.[0-9]+")
 
 
 def base36(number) -> str:
@@ -232,10 +233,10 @@ def _model_part(model) -> str:
 def again(base, count) -> str:
     """The name of the count-th orchestrator of one model on one project on one
     day, count from 2, base being the first one's name (opus-irm15): the name
-    with the count after it, opus-irm15-2. This is the one place the form is
-    said. Any form should stay in lower-case letters, digits and hyphens, with
-    no slash, which marks a subagent."""
-    return "%s-%d" % (base, count)
+    with a dot and the count after it, opus-irm15.2. This is the one place the
+    form is said (is_code_name reads it too). It stays in lower-case letters,
+    digits, hyphens and dots, with no slash, which marks a subagent."""
+    return "%s.%d" % (base, count)
 
 
 def _free(model, code, taken):
@@ -260,8 +261,8 @@ def code_name(model, at, taken=()) -> str:
 
 def is_code_name(name) -> bool:
     """Whether name is a code name as code_name makes one: an orchestrator's
-    (opus-irm15, or a later one of its day, opus-irm15-2), or a subagent's
-    path, opus-irm15/sonnet-irm15-2. The old form a name had before
+    (opus-irm15, or a later one of its day, opus-irm15.2), or a subagent's
+    path, opus-irm15/sonnet-irm15.2. The old form a name had before
     (facilitator-opus-20261106_221351Z) and any other name are not."""
     if not isinstance(name, str):
         return False
@@ -270,7 +271,7 @@ def is_code_name(name) -> bool:
 
 
 def date_of(name):
-    """The date code in an orchestrator's code name (irm15 of opus-irm15-2), or None."""
+    """The date code in an orchestrator's code name (irm15 of opus-irm15.2), or None."""
     found = _ORCHESTRATOR.fullmatch(name) if isinstance(name, str) else None
     return found.group(2) if found else None
 
