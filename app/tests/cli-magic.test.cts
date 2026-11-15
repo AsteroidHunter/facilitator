@@ -226,7 +226,7 @@ test("the command's help tells an agent what the check refuses, what only warns,
     /<meta name="box" content="width=1440"> \(360 to 2000\)/, /data-box="scroll"/, /--anyway REASON posts a refused page as it is/,
     /posted\nunchecked, and the answer says ran false|unchecked, and the answer says ran false/, /working localStorage and sessionStorage/])
     assert.match(help, part);
-  assert.doesNotMatch(help, /—/);
+  assert.doesNotMatch(help, /\u2014/);
   const top = spawnSync("python3", [cli, "no-such-command"], { encoding: "utf8" }).stderr;
   assert.match(top, /facilitator magic CARD KIND \(CONTENT \| --file PATH \| -\) \[--title TITLE\] \[--widget NAME\] \[--anyway REASON\]/);
   assert.match(top, /facilitator magic CARD check \(--file PATH \| -\)/);

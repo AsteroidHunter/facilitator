@@ -2124,14 +2124,14 @@ test("people and agents know it as the magic box: the pages' labels, the command
 // the starter page the runbook gives agents keeps the runbook's own rules for a
 // page in the box, so a page built from it starts out working on the phone and
 // the Mac: everything inline, one column whose height is its contents', no
-// width over 180 px, drawn once it has a size, its settings in the widget's
-// memory with storage touched only inside try, a way back to where they
-// started, and Export with its fallback. Whether it works in the sealed frame
-// takes a browser (the runbook's own check before posting); this keeps it from
-// drifting off the rules
+// width over 180 px, drawn once it has a size, its settings in localStorage
+// (which the box keeps, touched only inside try), a way back to where they
+// started, and Export through the clipboard call the box hands to the board,
+// with its fallback. Whether it works in the sealed frame takes a browser; this
+// keeps it from drifting off the rules
 test("the runbook's starter page keeps the runbook's rules for a page in the box", () => {
   const runbook = read("RUNBOOK.md");
-  const part = runbook.slice(runbook.indexOf("\n#### A starter page\n"), runbook.indexOf("\n#### Check before posting\n"));
+  const part = runbook.slice(runbook.indexOf("\n#### A starter page\n"), runbook.indexOf("\n#### What the board checks when you post\n"));
   const pages = [...part.matchAll(/```html\n([\s\S]*?)\n```/g)].map(m => m[1]);
   assert.equal(pages.length, 1, "one starter page");
   const [page] = pages;
@@ -2143,19 +2143,36 @@ test("the runbook's starter page keeps the runbook's rules for a page in the box
   assert.doesNotMatch(page, /#432BFF|purple|violet/i);
   assert.match(script, /new ResizeObserver\(draw\)/);
   assert.match(script, /if \(!w\) return;/);
-  assert.match(script, /const f = window\.facilitator;/);
-  assert.match(script, /f\.save\(/);
-  assert.match(script, /f\.ready\(\)/);
   assert.match(script, /\$\("reset"\)\.addEventListener\("click", \(\) => \{\n\s*Object\.assign\(state, START\)/);
   const stored = script.split("\n").filter(line => line.includes("localStorage"));
-  assert.ok(stored.length > 0, "the fallback for the file opened in a browser");
+  assert.ok(stored.length >= 2, "it reads and writes what the box keeps");
   for (const line of stored) assert.match(line, /try \{/, line);
-  assert.match(script, /document\.addEventListener\("copy", put\)/);
-  assert.match(script, /document\.execCommand\("copy"\)/);
-  assert.match(script, /setSelectionRange\(0, text\.length\)/);
+  assert.match(script, /navigator\.clipboard\.writeText\(text\)\.then\(/);
+  assert.match(script, /box\.select\(\)/);
+  assert.doesNotMatch(script, /execCommand|window\.facilitator/, "the box's own storage and copying, and no widget needed");
   assert.doesNotThrow(() => new vm.Script(script));
-  // the command that posts it names it a widget, so its settings are kept
-  assert.match(part, /`facilitator magic m12 html --file page\.html --widget [a-z0-9-]+`/);
+  // the command that posts it is the plain one: its settings are kept by the box
+  assert.match(part, /`facilitator magic m12 html --file page\.html`/);
+  assert.doesNotMatch(part, /--widget/);
+});
+
+// the runbook says what the box gives a page and what the check does, in the box's own numbers
+test("the runbook names the kit, the two marks, what is refused and what only warns, as the box does them", () => {
+  const MB = api(), runbook = read("RUNBOOK.md");
+  const part = runbook.slice(runbook.indexOf("### Pages that work on the phone and the Mac"), runbook.indexOf("\n### Widgets\n"));
+  for (const heading of ["#### What the box gives a page", "#### Rules for a page", "#### A wide page or a part that scrolls sideways", "#### A starter page", "#### What the board checks when you post"])
+    assert.ok(part.includes(heading), heading);
+  for (const words of ["`localStorage` and `sessionStorage` work", "`data-box-keep=\"off\"`", "`navigator.clipboard.writeText(text)`", "`data-box=\"scroll\"`",
+    "<meta name=\"box\" content=\"width=1440\">", "from 360 to 2000", "`facilitator magic m12 check --file page.html`", "--anyway \"a copy of the board, wide on purpose\"",
+    "more than 4 pixels past the box at 340 pixels", "or none answering within 8 seconds", "\"check\": {\"ran\": false}", "A page over 1 MiB is refused"])
+    assert.ok(part.includes(words), words);
+  assert.deepEqual([MB.DESIGN_MIN, MB.DESIGN_MAX], [360, 2000]);
+  assert.ok(part.includes("The box forces no button size and no single column"), "small buttons and side-by-side layouts are warnings");
+  assert.ok(!/\u2014/.test(part), "no em dash");
+  // what the runbook says is refused is what judge refuses, and no more
+  const refused = MB.judge({ phone340: report({ spill: 5, W: 340 }) }).refuse.length + MB.judge({ mac205: report({ spill: 500, W: 205 }) }).refuse.length;
+  assert.equal(refused, 1, "a spill of 5 px at 340 is refused and a spill at 205 is not");
+  assert.equal(MB.judge({ phone340: report({ spill: 4, W: 340 }) }).refuse.length, 0, "4 px and under is not");
 });
 
 // a section of the list as the box script reads it, laid out from the drawer's top (no padding of
@@ -4025,7 +4042,7 @@ test("the kit is the box's own: its words and sizes, and the one place its sourc
     [["phone340", 340, true, false], ["mac205", 205, false, true], ["mac386", 386, false, true], ["mac1296", 1296, false, true]],
     "the places the box draws a page at: the phone's drawer, the Mac's narrowest and widest beside the card, and expanded");
   const code = read("magic-box.js");
-  assert.ok(!/—/.test(code), "no em dash in the box's own words");
+  assert.ok(!/\u2014/.test(code), "no em dash in the box's own words");
 });
 
 // ---- the shared view's side of the kit: the store, the copy, the design width and the check ----

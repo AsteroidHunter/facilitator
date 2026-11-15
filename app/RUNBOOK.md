@@ -110,10 +110,11 @@ The box waits on its card: it shows only when the person is on that card, and on
     facilitator magic m12 text "plain words, shown as typed"
     facilitator magic m12 image https://upload.wikimedia.org/wikipedia/commons/thumb/0/02/OSIRIS_Mars_true_color.jpg/330px-OSIRIS_Mars_true_color.jpg
     facilitator magic m12 html --file page.html
+    facilitator magic m12 check --file page.html
     facilitator magic m12 url https://en.wikipedia.org/wiki/Mars
     facilitator magic m12 close
 
-`-` in place of the content reads standard input; `reopen` shows a closed box again and `show` prints what it holds. The answer is one JSON line, `{"ok": true, "box": ..., "kind": ..., "rev": ..., "shown": ...}`; a refusal exits 1 with the board's own words. The same over HTTP: `curl -sS -K "$KEY" -X POST --data-binary @page.html "http://127.0.0.1:$PORT/magic?box=ID&kind=html&title=T"`, with `POST /magic/close?box=ID` and `POST /magic/reopen?box=ID` beside it.
+`-` in place of the content reads standard input; `reopen` shows a closed box again and `show` prints what it holds. The answer is one JSON line, `{"ok": true, "box": ..., "kind": ..., "rev": ..., "shown": ...}`, and for an `html` page also `check` (what the board's check found, see What the board checks when you post) and `width` when the page says one; a refusal exits 1 with the board's own words. The same over HTTP: `curl -sS -K "$KEY" -X POST --data-binary @page.html "http://127.0.0.1:$PORT/magic?box=ID&kind=html&title=T"`, with `POST /magic/close?box=ID` and `POST /magic/reopen?box=ID` beside it, and `POST /magic/check-page?box=ID` for the check alone.
 
 - One box per card. A new one replaces what the box held and opens it; a closed box keeps what it held until it is replaced.
 - Keep an open box current. Before you reply on a card whose box is open, look at what `show` prints. If your reply changes what it should show, such as a newer picture or an updated list or mock, replace it in the same step, unless it is a page the person may be working in (rule 11 in Pages that work on the phone and the Mac); if the conversation has very clearly moved on from it, `close` it; otherwise leave it as it is.
@@ -126,36 +127,50 @@ The box waits on its card: it shows only when the person is on that card, and on
 
 ### Pages that work on the phone and the Mac
 
-An `html` page in the box, whether a mock, a tuning page, a tool or a widget (below), is used in two places: a narrow frame beside the card on the Mac board and a drawer on the phone. Both differ from a browser tab in ways that decide whether the person can use the page at all. Pages made as if for a browser tab have failed there: a side panel squeezed the picture to a grey strip on the phone, settings were lost on every reload, Export copied nothing, drawings came out blank, and a page said its settings were kept when they were not. Know what the box gives a page, keep to the rules, start from the starter page, and run the check before you post.
+An `html` page in the box, whether a mock, a tuning page, a tool or a widget (below), is used in two places: a narrow frame beside the card on the Mac board and a drawer on the phone. Both differ from a browser tab in ways that decide whether the person can use the page at all. Pages made as if for a browser tab have failed there: a side panel squeezed the picture to a grey strip on the phone, settings were lost on every reload, Export copied nothing, drawings came out blank, and a page said its settings were kept when they were not. The box now gives every page working storage and copying, so a page written the plain way keeps its settings and copies its export; the board draws the page at the box's widths before it posts and says what it found. Know what the box gives a page, keep to the rules, start from the starter page, and read what the check says.
 
 #### What the box gives a page
 
-- **A sealed frame.** The page runs its own script in a frame sandboxed with `allow-scripts` and nothing more, sealed off from the board and with no network at all: no fetches, no forms, no outside pictures or fonts, no pop-ups and no file downloads. It has no storage of its own (`localStorage`, `sessionStorage` and IndexedDB throw when touched) and no permission to write the clipboard. Its buttons, fields, sliders and drawings work, on the phone by touch too. Put pictures and styles inline (`data:` addresses, `<style>`).
-- **A narrow width.** The box is narrow: on the Mac board a page is laid out between about 205 and 386 pixels wide (386 when the window has room for the box at full size, less as the window narrows). On the phone the box is nine tenths of the screen's width, about 340 pixels on a 390-pixel iPhone. The person can expand the box with the green button at the left of its bar, to nine tenths of the window on the Mac board (about 1300 pixels in a 1440-pixel window) and to the whole screen on the phone, and the page is laid out again at that width. A page wider than the box scrolls sideways inside it, but nobody should have to.
+- **A sealed frame.** The page runs its own script in a frame sandboxed with `allow-scripts` and nothing more, sealed off from the board and with no network at all: no fetches, no forms, no outside scripts, styles, pictures, fonts or sounds, no relative file addresses, no pop-ups and no file downloads. IndexedDB throws when touched. Its buttons, fields, sliders and drawings work, on the phone by touch too. Put scripts, styles, pictures and sounds inline (`<script>`, `<style>`, `data:` addresses).
+- **A narrow width.** The box is narrow: on the Mac board a page is laid out between about 205 and 386 pixels wide (386 when the window has room for the box at full size, less as the window narrows). On the phone the box is nine tenths of the screen's width, about 340 pixels on a 390-pixel iPhone. The person can expand the box with the green button at the left of its bar, to nine tenths of the window on the Mac board (about 1300 pixels in a 1440-pixel window) and to the whole screen on the phone, and the page is laid out again at that width. A page wider than the box scrolls sideways inside it, but nobody should have to: see A wide page or a part that scrolls sideways below.
 - **Its own height, up to the box's largest.** The box is sized to the page's contents. On the Mac board a page taller than the box scrolls inside it. On the phone the page is laid out at its full height and the whole box scrolls under a finger, so a part set `position: fixed` or `sticky` scrolls away with the rest and never stays in view there.
 - **Loading out of sight.** On the Mac board and on the phone a page may load before its box is shown, unseen and possibly at no size at all, and it stays loaded while its card is off screen (for the last few cards the person has left): it keeps its state and is not loaded again when the card comes back, so do not count on it starting fresh each time its card is opened. Out of sight it makes no sound (its audio plays on muted, and speech stops). It is laid out again as the box takes its size, and again whenever the box is expanded or put back.
 - **Keys and touch.** It cannot focus anything until the person has clicked or typed in it, and if a page or a website takes the keys anyway the board puts them straight back where the person was. On the phone a drag on the page scrolls the box, a quick second tap does not zoom, and nothing can be hovered over.
-- **Memory, for a widget.** Only a page posted as a widget (`--widget NAME`, see Widgets) gets `window.facilitator`, and with it a memory the board keeps: a JSON object up to 64 KiB, saved on the Mac for the card and the widget's name. It comes back each time the page loads, on the Mac board and on the phone, and in a later page posted with the same name. `facilitator magic m12 widget` prints it, so you can read what the person set.
+- **Storage that works.** `localStorage` and `sessionStorage` work as in a browser tab. What a page writes to `localStorage` is handed to the board a moment after each change (the board takes at most four a second and keeps the latest, up to about 60 KiB as JSON) and comes back when the page loads again, on the Mac board and on the phone, and in a later page posted for the same card, under the same widget name for a widget. `sessionStorage` lasts as long as the frame. They are stand-ins: `localStorage instanceof Storage` is false and `storage` events never fire.
+- **Fields kept for a page that keeps nothing itself.** If by the person's first change the page has used neither storage nor `facilitator.save`, the box keeps every input, select and textarea (not a password or a file) as it changes, by its `id` (by its name or place when it has none), and puts the values back, with `input` and `change` events, once the page has loaded. So a page of sliders keeps the person's settings with no code of yours. Give fields stable `id`s, since a later page for the card gets what an earlier one kept. `data-box-keep="off"` on a field, or on `<body>` for the whole page, leaves it alone.
+- **Copying that works.** `navigator.clipboard.writeText(text)`, `navigator.clipboard.write` with a text item and `document.execCommand("copy")` (the text your own `copy` handler sets, else what is selected) all hand the text to the board, which copies it from its own window. Where the browser refuses it (the phone may), the board shows the text on a small sheet over the box with a Copy button of its own. The promise resolves once the text is copied and rejects if the sheet is put away unused. Reading the clipboard is refused.
+- **Pictures that shrink.** At the lowest weight, so any rule of your own wins, `img`, `video`, `canvas`, `svg` and `iframe` get `max-width: 100%` and `img` and `video` `height: auto`; a part marked `data-box="scroll"` gets its own sideways scroller. The box forces no button size and no single column: both are yours, and the check only warns.
+- **A check when you post.** The board draws the page and judges it before it takes it (What the board checks when you post, below).
+- **Memory, for a widget.** Only a page posted as a widget (`--widget NAME`, see Widgets) gets `window.facilitator`, and with it a memory the board keeps: a JSON object up to 64 KiB, saved on the Mac for the card and the widget's name. It comes back each time the page loads, on the Mac board and on the phone, and in a later page posted with the same name. `facilitator magic m12 widget` prints it, so you can read what the person set. It is kept apart from the page's `localStorage` and fields, which are the page's own.
 
 #### Rules for a page
 
 Each rule comes with its reason; where a case is not covered, follow the reason.
 
-1. **One column, the picture first and its controls under it.** The box is at most 386 pixels wide beside the card, so a side panel beside a picture leaves both too narrow to use. Stack everything in one column, with what the person looks at on top and the controls for it straight under it, so the first screen shows both. Give a picture that grows with the width a `max-height`, so its controls still show under it in the expanded box.
-2. **Let the box set every width.** The same page is shown at 205 pixels, at about 340 on a phone and at about 1300 expanded. Design it for 360 pixels, and let it shrink to 205 and grow to fill the expanded box: widths in `%`, `max-width: 100%` on pictures, `width: 100%` with `height: auto` or an `aspect-ratio` on an `svg` with a `viewBox` or on a `canvas`, rows that wrap (`flex-wrap: wrap`), and grids that drop columns by themselves (`grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr))`). Keep every fixed width and every minimum width at 180 pixels or less, so that with the page's own padding it still fits the narrowest box, 205 pixels.
+1. **One column, the picture first and its controls under it.** The box is at most 386 pixels wide beside the card, so a side panel beside a picture leaves both too narrow to use. Stack everything in one column, with what the person looks at on top and the controls for it straight under it, so the first screen shows both. Give a picture that grows with the width a `max-height`, so its controls still show under it in the expanded box. The box does not force this: a layout side by side is posted, and the check names any part squeezed under 40 pixels.
+2. **Let the box set every width.** The same page is shown at 205 pixels, at about 340 on a phone and at about 1300 expanded. Design it for 360 pixels, and let it shrink to 205 and grow to fill the expanded box: widths in `%`, `max-width: 100%` on pictures, `width: 100%` with `height: auto` or an `aspect-ratio` on an `svg` with a `viewBox` or on a `canvas`, rows that wrap (`flex-wrap: wrap`), and grids that drop columns by themselves (`grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr))`). Keep every fixed width and every minimum width at 180 pixels or less, so that with the page's own padding it still fits the narrowest box, 205 pixels. A page that runs past the box at 340 or 386 pixels is refused; one that spills only at 205 is posted with a warning.
 3. **Let the contents set the height.** The box is sized to the page, so leave `html` and `body` at their natural height and keep every part in the page's flow. A full height (`height: 100vh`, a full-height body or a centred full-screen layout) makes the box its largest whatever the page holds, so use one only when you want the whole box. Nothing set `position: fixed` or `sticky` stays in view on the phone, so put what the person must keep seeing right under the picture instead.
 4. **Draw once the page has a size.** Measure and draw in a `ResizeObserver` callback on the element you draw into, draw nothing while its width is 0, and draw again each time the callback runs. A page measured only as it loads may have had no size then, and stays blank or squeezed.
-5. **Keep settings in the widget's memory, and say truthfully whether they are kept.** When the person sets anything worth keeping, such as slider values, picks or typed notes, post the page as a widget, save each change with `facilitator.save`, and restore it from the `state` that `ready()` gives. Read that state field by field and keep only values that still fit, since a later page with the same name gets what an earlier one saved. Without `window.facilitator`, as when the file is opened in a browser, fall back to `localStorage` inside `try`. Whenever nothing saves, show a line saying the changes are not saved and to use Export. Write on the page only what the box really does: the person reads "your settings are kept" or "stays in view" as a fact.
-6. **Export copies first, and shows the text when it cannot.** Give a page with settings an Export button that puts them on the clipboard as JSON and says so. Copy with `document.execCommand("copy")` inside the click, with a `copy` handler that sets the text, and count it as copied only when that handler ran. The box's frame has no permission to write the clipboard, so the copy may be refused: then show the JSON in a read-only text area, selected, with a line saying to copy it by hand. For a widget you can also read the settings yourself with `facilitator magic m12 widget`, so the person does not have to paste them.
-7. **Make every control work by touch.** On the phone a finger is the pointer: make buttons, sliders and pickers at least 44 pixels tall with room between them, show each one's label and current value as text, and put nothing behind a hover alone.
+5. **Keep settings in `localStorage`, as in any page, and say truthfully what is kept.** When the person sets anything worth keeping, such as slider values, picks or typed notes, write them to `localStorage` on each change, or write nothing and let the box keep the fields (above). Read what you saved field by field and keep only values that still fit, since a later page for the card gets what an earlier one saved. Wrap `localStorage` in `try` so the page also works in a browser tab with storage off. What the box cannot keep is what only the page holds, such as a drawing made on a canvas: for that, offer Export, and write on the page only what is true. The person reads "your settings are kept" or "stays in view" as a fact. A widget may also keep its memory with `facilitator.save` (Widgets, below).
+6. **Export copies with `navigator.clipboard.writeText`, and shows the text when it is refused.** Give a page with settings an Export button that puts them on the clipboard as JSON, and say "Copied" only in the `then` of the call, which resolves once the board has copied. Keep a rejection path: show the JSON in a read-only text area, selected, with a line saying to copy it by hand. For a widget you can also read the settings yourself with `facilitator magic m12 widget`, so the person does not have to paste them.
+7. **Make every control work by touch.** On the phone a finger is the pointer: make buttons, sliders and pickers at least 44 pixels tall with room between them, show each one's label and current value as text, and put nothing behind a hover alone. The box does not enlarge a button for you, and the check warns of each small one.
 8. **A tuning page tunes everything the person sees.** Give sliders for placement and spacing (position, size, gaps, padding) as well as for colours and timing, show each slider's value, and give a way back to where it started, so every part of the look the person may want to settle can be settled in the page.
 9. **Use the board's own colours.** Ink `#211D17` on white `#FFFFFF` and paper `#F5F4F1`, grey `#75695A` for quieter words, lines `#CACACA` and green `#2F6B3C`, so the page reads as part of the board beside it. Use no purple or violet, such as the board's old accent `#432BFF`, which the board no longer uses.
 10. **Start sound from a click or tap.** Browsers play nothing until the person has clicked, tapped or typed in the page, so make the `AudioContext` in the first such handler, not as the page loads.
-11. **Leave a page the person is working in alone.** A new page in the box loads afresh on the Mac board and the phone: whatever the person typed, picked or moved that the page did not save is gone, and even a widget that saved its settings starts again at its top. Before you replace a page the person may be using, ask on the card, or wait until they have exported or said they are done.
+11. **Leave a page the person is working in alone.** A new page in the box loads afresh on the Mac board and the phone: whatever the person typed, picked or moved that the page did not keep is gone, and the page starts again at its top. What the box kept (storage, fields, a widget's memory) comes back, but ask on the card, or wait until they have exported or said they are done, before you replace a page the person may be using.
+
+#### A wide page or a part that scrolls sideways
+
+Two marks tell the box a width is on purpose; with either, the check has nothing to refuse.
+
+- **A part that is wide on purpose**, such as a table, a timeline, a block of code or a keyboard map: put `data-box="scroll"` on it. It gets its own sideways scroller and a width of at most the box's, so it scrolls inside its own frame while the page fits. Do not put it on a part that should have wrapped.
+- **A page that is wide as a whole on purpose**, such as a mock of the board at its real size: put `<meta name="box" content="width=1440">` in its head, a width from 360 to 2000. The box lays the page out at that width and shows it shrunk to fit its box, as a picture is: about a quarter of its size at the phone's 340 pixels when it is 1440 wide, larger when the person expands the box. The box takes the page's height as drawn, `show` prints the width, and the check draws the page at that width alone. Use it for a design that must be seen whole, never to avoid making a page that works at 340 pixels; its text and buttons are as small as the shrinking makes them.
+
+A mark the box cannot read (a width outside 360 to 2000) is ignored and the post says so.
 
 #### A starter page
 
-Start from this page and change what it draws and which settings it keeps. It keeps every rule above: one column with the picture first, widths and height from the box, drawing in a `ResizeObserver`, settings saved in the widget's memory (with `localStorage` as the fallback when the file is opened in a browser, and a line when nothing saves), a Reset back to where it started, and Export with its fallback. Post it as a widget so its settings are kept: `facilitator magic m12 html --file page.html --widget spacing`.
+Start from this page and change what it draws and which settings it keeps. It keeps every rule above: one column with the picture first, widths and height from the box, drawing in a `ResizeObserver`, settings kept in `localStorage` (which the box keeps), a Reset back to where it started, and Export with its fallback. Post it as it is: `facilitator magic m12 html --file page.html`.
 
 ```html
 <!doctype html>
@@ -190,13 +205,9 @@ textarea{box-sizing:border-box; width:100%; height:8em;
 </main>
 <script>
 const $ = id => document.getElementById(id);
-// there only when the page is posted with --widget
-const f = window.facilitator;
-// the fallback, for the file opened in a browser
 const KEY = "starter-page";
 const START = { gap: 16 };
 const state = { ...START };
-const NOT_SAVED = "Not saved here. Use Export to keep these.";
 const say = words => {
   $("note").textContent = words; $("note").hidden = !words;
 };
@@ -205,11 +216,9 @@ const take = s => {
   if (s && Number.isFinite(s.gap))
     state.gap = Math.min(48, Math.max(0, s.gap));
 };
+try { take(JSON.parse(localStorage.getItem(KEY))); } catch (_) {}
 function keep() {
-  if (f) return f.save({ ...state })
-    .then(() => say(""), () => say(NOT_SAVED));
-  try { localStorage.setItem(KEY, JSON.stringify(state)); }
-  catch (_) { say(NOT_SAVED); }
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (_) {}
 }
 function draw() {
   const c = $("pic"), w = c.clientWidth, h = c.clientHeight;
@@ -235,47 +244,41 @@ $("gap").addEventListener("input", e => {
 $("reset").addEventListener("click", () => {
   Object.assign(state, START); show(); keep();
 });
-if (f) f.ready().then(r => { take(r.state); show(); }, () => {});
-else {
-  try { take(JSON.parse(localStorage.getItem(KEY))); }
-  catch (_) { say(NOT_SAVED); }
-}
 show();
 $("export").addEventListener("click", () => {
-  const box = $("json"), text = JSON.stringify(state, null, 2);
-  let copied = false;
-  const put = e => {
-    e.clipboardData.setData("text/plain", text);
-    e.preventDefault(); copied = true;
-  };
-  box.value = text; box.hidden = false;
-  box.focus(); box.select(); box.setSelectionRange(0, text.length);
-  document.addEventListener("copy", put);
-  try { document.execCommand("copy"); } catch (_) {}
-  document.removeEventListener("copy", put);
-  box.hidden = copied;
-  say(copied ? "Copied the settings as JSON."
-    : "Copying was refused here. The settings are selected"
+  const text = JSON.stringify(state, null, 2);
+  navigator.clipboard.writeText(text).then(() => {
+    $("json").hidden = true;
+    say("Copied the settings as JSON.");
+  }, () => {
+    const box = $("json");
+    box.value = text; box.hidden = false; box.select();
+    say("Copying was refused. The settings are selected"
       + " below: copy them by hand.");
+  });
 });
 </script>
 ```
 
-#### Check before posting
+#### What the board checks when you post
 
-Check every page before you post it, and again after each change, in a browser you drive. To see it as the box shows it, wrap it with the board's own code: in Node, load `app/magic-box.js` from the Facilitator folder (it sets `globalThis.MagicBox`), and make `MagicBox.holderDoc(MagicBox.pageDoc(html, "page", false, true, true))` the `srcdoc` of an iframe with `sandbox="allow-scripts"` in a test page of your own. That is the phone's drawer; `pageDoc(html, "page", true, false, true)` is the Mac's box, and a page that is not a widget drops the last `true`. Where that file is not at hand, the page itself as that iframe's `srcdoc` still has the box's seal.
+When you post an `html` page, an open board page draws it, hidden, at the widths the box shows it at: the phone's drawer (340 pixels), the Mac's narrowest and widest box (205 and 386) and expanded (1296), or at its design width alone when it has one. It judges the page before the box takes it. This takes a few seconds. With no board page open, or none answering within 8 seconds, the page is posted unchecked, and the answer says `"check": {"ran": false}`.
 
-1. At 205, 360 and 390 pixels wide, and at 1300 for the expanded Mac box, take a screenshot and look: nothing scrolls sideways (inside the page, `document.documentElement.scrollWidth` is not over `innerWidth`), no picture, panel or control is squeezed under about 40 pixels wide, nothing overlaps, and the picture and its first controls are in the first screen.
-2. Load the frame hidden (`display: none`), then show it: the drawing appears at its full size.
-3. For a widget, have the test page stand in for the board. The page posts `{jsonrpc: "2.0", id, method, params}` to the iframe's parent. Answer `widget/ready` with `{jsonrpc: "2.0", id, result: {thread: [], state: LAST}}`, where `LAST` is the state it last saved (null at first), and `widget/state` by keeping `params.state` as `LAST` and answering `{jsonrpc: "2.0", id, result: {srev: 1}}`, each posted to the iframe's `contentWindow`. Change a setting, load the frame again, and the setting comes back.
-4. Make `document.execCommand` return false inside the page and click Export: the JSON shows, selected, with its line.
-5. Search the page for `localStorage` outside a `try`, `vh`, `position: fixed` or `sticky`, and any width or minimum width over 180 pixels.
+A page is **refused**, and nothing is posted, only for a fault that breaks it whatever it is for. The command exits 1 and prints each fault with the way to fix it:
 
-Fix what fails and check again. When you cannot run a browser, say in your reply which checks did not run.
+1. The whole page runs more than 4 pixels past the box at 340 pixels (the phone) or 386 (the Mac), or past its design width. Fix it, or use `data-box="scroll"` on the wide part or the box mark for a wide page.
+2. The page shows nothing at any width: no words, pictures or controls.
+3. A script, style, picture or sound is loaded by a file or outside address, which the sealed box cannot reach. Put it inline or as a `data:` address.
+
+A page over 1 MiB is refused as it always was. Everything else the check finds only **warns**. The page is posted, the answer's `check.warnings` lists each, and `show` prints them: a spill of 4 pixels or less, or one only in the narrowest Mac box; parts squeezed under 40 pixels wide on the phone that are wide in a large box, by name; controls under 44 pixels tall, with the smallest; fixed or sticky parts; parts standing past the edge; a height that follows the box's; an error raised as the page loaded; outside fonts or data asked for; and, for a design width, that the page is shown shrunk. Read the warnings and fix the ones that matter to this page.
+
+`facilitator magic m12 check --file page.html` draws a page and prints what it would find, posting nothing; run it as you work. If a refusal is wrong for this page, post it anyway with a reason: `facilitator magic m12 html --file page.html --anyway "a copy of the board, wide on purpose"`. The reason is kept with the box and `show` prints it. Try the mark that fits first: a reason for every post empties the check.
+
+The check cannot look inside a sealed frame, so a page that lies to it passes; it guards against honest mistakes. It does not replace looking at the page. When you can drive a browser, wrap the page as the box does and look at it: in Node, load `app/magic-box.js` from the Facilitator folder (it sets `globalThis.MagicBox`), and make `MagicBox.holderDoc(MagicBox.pageDoc(html, "page", false, true, true))` the `srcdoc` of an iframe with `sandbox="allow-scripts"` in a test page of your own. That is the phone's drawer; `pageDoc(html, "page", true, false, true)` is the Mac's box, and a page that is not a widget drops the last `true`. The kit is part of `pageDoc`, so the page's storage and copying are as the box has them once the test page answers `page/store` and `page/copy`, which it may ignore. Check at 205, 340 and 1300 pixels wide that the picture and its first controls are in the first screen, load the frame hidden and then show it, and, for a widget, have the test page stand in for the board: answer `widget/ready` with `{jsonrpc: "2.0", id, result: {thread: [], state: LAST}}` and `widget/state` by keeping `params.state` as `LAST` and answering `{jsonrpc: "2.0", id, result: {srev: 1}}`. When you cannot run a browser, say in your reply which checks did not run.
 
 ### Widgets
 
-A widget is an `html` page in the magic box that talks with the board: the person can type into it, and it keeps a memory. What they type comes to you, the card's agent, never onto the card, and your answers go back into the page. Make one when the person has several items to go through and something to say about each, such as the issue review widget, or when a page keeps settings (rule 5 above); for one question, ask on the card. Everything in Pages that work on the phone and the Mac holds for a widget too.
+A widget is an `html` page in the magic box that talks with the board: the person can type into it, and it keeps a memory. What they type comes to you, the card's agent, never onto the card, and your answers go back into the page. Make one when the person has several items to go through and something to say about each, such as the issue review widget, or when you want to read back what a page keeps (a widget's memory, which `facilitator magic m12 widget` prints, rule 5 above); for one question, ask on the card. Everything in Pages that work on the phone and the Mac holds for a widget too.
 
 #### 1. Make the page
 
