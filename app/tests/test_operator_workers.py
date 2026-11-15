@@ -596,13 +596,17 @@ class Workers(unittest.TestCase):
         self.assertIn(note, [p for p in self.prompts_seen() if "words after the handoff" in p][-1])
 
     # -- quit order
-    def order_after_end(self, name, entry):
-        """The stand-in's own record (FAKE_ACP_ORDER_LOG) of how the operator ending ended it and its child."""
+    def order_after_end(self, name, entry, end=None):
+        """The stand-in's own record (FAKE_ACP_ORDER_LOG) of how it and its child were ended: by the operator
+        ending, or by end(Lanes, lane) when given."""
         order = self.root / ("order-%s.log" % name)
         mine, lane, _ = self.started(name, entry, FAKE_ACP_ORDER_LOG=str(order))
         read = lambda: [json.loads(line) for line in order.read_text().splitlines()] if order.exists() else []
         self.assertTrue(until(lambda: any(e.get("program") == "up" for e in read()), 10))
-        mine.close_all()
+        if end is None:
+            mine.close_all()
+        else:
+            end(mine, lane)
         self.assertTrue(until(lambda: any("adapter" in e for e in read()), 10), read())
         log = read()
         first = min((e for e in log if "adapter" in e), key=lambda e: e["at"])
@@ -616,6 +620,16 @@ class Workers(unittest.TestCase):
     def test_the_operator_ending_ends_the_adapter_and_its_program_together_for_any_other_entry(self):
         first, term = self.order_after_end("order-together", None)
         self.assertLess(abs(first["at"] - term), 0.2)
+
+    def test_an_agent_that_fails_with_its_program_running_has_the_program_ended_before_the_adapter_too(self):
+        # a failure that is not a crash (a request the agent did not answer in time, a prompt it answered with an
+        # error) ends an agent whose workers may run, so it takes the same order as the operator's end
+        def fail(mine, lane):
+            mine._running[lane]._fail("the agent did not answer session/set_config_option within 30 seconds")
+
+        first, term = self.order_after_end("order-failed", {"end_program_first": True}, fail)
+        self.assertFalse(first["child_alive"], "the adapter was ended while its own program still ran")
+        self.assertGreaterEqual(first["at"] - term, 0.2)
 
     # -- restart
     def restarted(self, mine, **env):

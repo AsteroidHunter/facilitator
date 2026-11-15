@@ -452,12 +452,15 @@ and only then the adapter and what is left. The adapter's own shutdown interrupt
 Claude Code, which takes that for a person's stop and marks every background
 worker stopped by the person, so it would later refuse to carry one on; with
 Claude Code gone first nothing receives the interrupt, and Claude Code's own
-handling of TERM marks no worker. The stop's backstop (agent_operator.end) and the
-clean-up of a dead operator's programs (Lanes.end_leftovers) do the same first
-stage. A worker is cut off in the same way by the end of an agent in any other
-manner; one that the adapter's input ending alone (an operator that died) or the
-Mac ending every process itself stopped may be refused, which the new worker the
-agent starts covers (Workers, below).
+handling of TERM marks no worker. An agent that failed with its program still
+running (Orchestrator._fail: a request it did not answer in time, a prompt it
+answered with an error) is ended the same way, and the stop's backstop
+(agent_operator.end) and the clean-up of a dead operator's programs
+(Lanes.end_leftovers) do the same first stage. A worker is cut off in the same
+way by the end of an agent in any other manner; one that the adapter's input
+ending alone (an operator that died) or the Mac ending every process itself
+stopped may be refused, which the new worker the agent starts covers (Workers,
+below).
 
 When the operator starts again (reload), every agent the record says was running
 with a turn open or a request for the person's OK waiting is brought back (an
@@ -3662,7 +3665,7 @@ class Orchestrator:
             # a conversation started from a handoff that failed before it answered: a try of the handoff
             self.owner.fresh_failed(self.lane, "the new conversation failed before it answered (%s)" % self.failed)
         self.api.abort()
-        self.client.close()
+        self._close()       # its program may still run, with workers: Claude Code first, as end does
         if crashed is not None:
             self.owner.crashed(self, failing, crashed)
         elif failing is not None and fields["failures"]["count"] >= FAILS_PER_CARD:
@@ -3686,6 +3689,15 @@ class Orchestrator:
         if isinstance(failures, dict) and failures.get("card") == card:
             self.owner.record.update(self.lane, failures=None)
 
+    def _close(self):
+        """The client closed: the own program of an agent whose entry says
+        end_program_first (Claude Code) before its adapter, so the workers it
+        was running can carry on (acp.py, Client.close); one line in the log
+        when that program needed KILL."""
+        self.client.close(program_first=bool((self.table.get(self.agent) or {}).get("end_program_first")))
+        if getattr(self.client, "program_killed", None):
+            self.owner.note(acp.KILLED_FIRST % acp.PROGRAM_FIRST_GRACE)
+
     def end(self, state=None):
         """End the program's whole process group and cut the listen call; record
         the state given, if any. The own program of an agent whose entry says
@@ -3695,10 +3707,7 @@ class Orchestrator:
         with self._ask_ready:
             self._ask_ready.notify_all()
         if self.client is not None:
-            # Claude Code first, then the adapter, so its workers can carry on (acp.py, Client.close)
-            self.client.close(program_first=bool((self.table.get(self.agent) or {}).get("end_program_first")))
-            if getattr(self.client, "program_killed", None):
-                self.owner.note(acp.KILLED_FIRST % acp.PROGRAM_FIRST_GRACE)
+            self._close()
         self.api.abort()
         if state is not None and self.failed is None:
             self.owner.record.update(self.lane, state=state, reason=None, working=[])
