@@ -1,7 +1,7 @@
 // the main process of Facilitator. first, a downloaded copy on an account that has
 // Facilitator Uno steps aside (W1); then the browser profile, before anything reads a
 // path (root S15, S16); then the one-instance lock, which follows that profile; then the
-// menu, the board window, the terminal panel, the agent host, the board guard, the
+// menu, the board window, the terminal panel, the Node the board's operator runs the agents on, the board guard, the
 // routing, the share menu, the permissions, the usable clock and the quit sequence. what
 // each kind of build does as it starts is one table (pure/uno.js, startSteps), which
 // every start step here asks
@@ -79,7 +79,6 @@ function run() {
   const { triggerFor } = require("./pure/clock");
   const { createLog } = require("./log");
   const { GuardClient } = require("./guard");
-  const { AgentHost } = require("./agent-host");
   const { BoardWindow } = require("./board-window");
   const { StatusView } = require("./status-view");
   const { SetupView } = require("./setup-view");
@@ -172,7 +171,6 @@ function run() {
   let leave = null;                 // the page's "Leave site?" (leave-question.js)
   let leaving = false;              // the app's own load of another address, for the question's why
   let guard = null;
-  let agentHost = null;   // runs the board's agents (agent-host.js)
   let appUpdate = null;   // a release build's own update (app-update.js)
   let updateRestart = null;   // the person's Restart now on the "Update ready" pop-up (update-restart.js)
   let settingsSignIn = null; // the person's Sign in on an agent's row in Settings (settings-sign-in.js)
@@ -394,6 +392,26 @@ function run() {
     else startBoard();
   }
 
+  // the Node the board's operator runs each agent's adapter on, put in the board folder (node-copy.js) before anything
+  // that starts the board, the program copy or the operator: a complete copy is left as it is, so this costs a
+  // file read once it is there. a failure shows on the status view with Try again and starts nothing. a development
+  // launch (electron from node_modules) carries no Node and so puts none, and starts no agents. true to go on
+  let nodePlacing = null;   // the one that runs now, so two starts never stage the same folder
+  function nodeInPlace() {
+    if (!app.isPackaged || !config.folder) return Promise.resolve(true);
+    if (nodePlacing) return nodePlacing;
+    const { placeNode } = require("./node-copy");
+    const placing = placeNode({ folder: config.folder, resources: process.resourcesPath, log }).then(got => {
+      if (quitState !== "running") return false;
+      if (got.ok) return true;
+      status.show("error", got.text, begin, undefined, got.code, { step: `app start: node (${got.step})`, reason: got.text,
+                                                                    error: got.code || got.text });
+      return false;
+    }).finally(() => { if (nodePlacing === placing) nodePlacing = null; });
+    nodePlacing = placing;
+    return placing;
+  }
+
   function failPrepare(error) {
     const text = `Facilitator could not get its board folder ready. ${error instanceof Error ? error.message : String(error)}`;
     log({ kind: "board-folder", event: "failed", step: "unexpected", detail: text, level: "error" });
@@ -404,6 +422,7 @@ function run() {
   async function prepareThenStart() {
     const { prepareBoardFolder } = require("./board-folder");
     const { pythonCopyOf } = require("./pure/board-folder");
+    if (!await nodeInPlace()) return;
     const got = await prepareBoardFolder({ folder: config.folder, resources: process.resourcesPath, python: pythonCopyOf(config.folder),
                                            port: config.port, log, program: steps.program });
     if (quitState !== "running") return;
@@ -494,7 +513,12 @@ function run() {
       return;
     }
     if (guard && guard.alive()) return;
-    startAgentHost();
+    // the Node is put in place before the guard, which starts the operator that runs on it; a complete copy is a
+    // file read, so this is cheap after the first call (prepareThenStart's) and gives every kind of build its Node
+    nodeInPlace().then(ok => { if (ok && !(guard && guard.alive())) launchGuard(); }, error => failPrepare(error));
+  }
+
+  function launchGuard() {
     guard = new GuardClient({
       argv: [path.join(config.folder, "data", ".venv", "bin", "python3"), guardScript,
              "--checkout", config.folder, "--port", String(config.port), "--engine", "electron",
@@ -508,22 +532,6 @@ function run() {
                                               reason: text, error: text, lines: tail }),
     });
     guard.start();
-  }
-
-  // the agent host, once a launch and before the guard, which starts the board's
-  // operator: it runs the operator's agents on electron's own node, in utility
-  // processes, and answers only that operator
-  function startAgentHost() {
-    if (!steps.agentHost || agentHost || !config.folder) return;
-    const { utilityProcess } = require("electron");
-    agentHost = new AgentHost({
-      board: config.folder,
-      home: os.homedir(),
-      shim: path.join(__dirname, "agent-shim.js"),
-      fork: (modulePath, args, options) => utilityProcess.fork(modulePath, args, options),
-      log,
-    });
-    agentHost.start().catch(() => {});
   }
 
   // a release build's own update (app-update.js; the start steps' updates), once its board
@@ -777,31 +785,27 @@ function run() {
       log({ kind: "quit", stage: "detach", hidden });
     }
     const left = Math.max(0, deadline - Date.now());
-    // every agent the app runs ends before the app does, a detach for a new copy too
-    const agentsEnded = agentHost ? agentHost.endAll(deadline).then(agents => {
-      if (agents.ended) log({ kind: "quit", stage: "agents", ended: agents.ended, left: agents.left });
-      return agents;
-    }) : Promise.resolve(null);
+    // the agents are the operator's: the guard stops it with the board at Quit, and a detach for a new copy or
+    // an update leaves it, and them, running
     const waiting = guard && guard.alive() ? (replacing ? guard.detach(left) : guard.quit(left)) : Promise.resolve({ none: true });
     if (boardWindow) boardWindow.saveNow();
     if (terminal) terminal.save();
     session.defaultSession.flushStorageData();
     // the window's pass is a cookie, which flushStorageData does not write
     const cookiesFlushed = Promise.race([session.defaultSession.cookies.flushStore().catch(() => {}), delay(left)]);
-    const [ended] = await Promise.all([waiting, shellsEnded, cookiesFlushed, agentsEnded]);
+    const [ended] = await Promise.all([waiting, shellsEnded, cookiesFlushed]);
     if (hooks) hooks.note({ quit: ended.bye ? "bye" : ended.exited ? "guard-exit" : ended.timedOut ? "timed-out" : "none" });
     return { kept: false };
   }
 
   // whatever ended the app, its update stops asking the board, its shells are told to
-  // hang up, its menu bar item goes and its agent host's socket is taken away
+  // hang up and its menu bar item goes
   app.on("will-quit", () => {
     if (appUpdate) appUpdate.stop();
     if (terminal) terminal.endAllNow();
     if (setup) setup.endAllNow();
     if (settingsSignIn) settingsSignIn.endAllNow();
     if (tray) tray.destroy();
-    if (agentHost) agentHost.close();
   });
 
   // a signal is someone's own word to end the app, so neither the terminal nor the
@@ -961,12 +965,13 @@ function run() {
     share = new Share(w, { folder: path.join(app.getPath("userData"), "shared"), origin: boardOrigin, log,
                            show: !testRun });
     // the downloaded update's "Update ready" pop-up asks the app to restart (board/board-preload.js): the
-    // quit it starts asks Quit's agents question only when something runs now (update-restart.js), and
-    // the updater restarts the app onto the new version once the quit is done (finishQuit)
+    // quit it starts is of its own kind (update-restart.js, pure/quit-order.js), which asks no agents question
+    // and leaves the board, the operator and the agents running, and the updater restarts the app onto the new
+    // version once the quit is done (finishQuit)
     updateRestart = new UpdateRestart({
       update: () => appUpdate,
       running: () => quitState === "running" && !quitAsking,
-      startQuit: skipAgents => { quitStart = "menu"; agentsConfirmed = skipAgents; app.quit(); },
+      startQuit: () => { quitStart = "update"; app.quit(); },
       log,
     });
     const { ipcMain } = require("electron");

@@ -164,24 +164,23 @@ test("a newer version found by the board is downloaded by itself, each step told
   assert.equal(calls("src/main.js"), 0);
 });
 
-test("Restart now's plan reads the board's own word on whether anything runs, and only install asks the updater to restart", async () => {
+test("Restart now's plan is only whether an update is downloaded, asks the board nothing, and only install asks the updater to restart", async () => {
   const updater = fakeUpdater();
   const { board, fetcher } = fakeBoard();
   board.answer = { app: true, feed: ARM, latest: "v0.5.0", checked: 100, download: null, quiet: false };
   const { update, lines } = made({ updater, fetch: fetcher });
-  assert.deepEqual(await update.restartPlan(), { go: false, ask: false }, "nothing is downloaded yet");
+  assert.deepEqual(update.restartPlan(), { go: false }, "nothing is downloaded yet");
   update.start();
   await settle();
   updater.emit("update-available");
   updater.emit("update-downloaded", {}, "", "v0.5.0", new Date(), ARM);
   await settle();
   board.headers.length = 0;
-  assert.deepEqual(await update.restartPlan(), { go: true, ask: true }, "something runs: Quit's question is asked");
-  assert.ok(board.headers.length === 1 && JSON.stringify(board.headers[0]) === JSON.stringify(KEY), "the plan was asked without the agent key");
-  board.answer = { ...board.answer, quiet: true };
-  assert.deepEqual(await update.restartPlan(), { go: true, ask: false }, "nothing runs");
+  // something of an agent runs, and the answer is the same: the operator keeps the agents running across the restart
+  assert.deepEqual(update.restartPlan(), { go: true });
+  assert.equal(board.headers.length, 0, "the plan asked the board about the agents");
   board.answer = null;
-  assert.deepEqual(await update.restartPlan(), { go: true, ask: true }, "the board did not answer");
+  assert.deepEqual(update.restartPlan(), { go: true }, "the board's answer is no part of it");
   assert.ok(!updater.calls.includes("quitAndInstall"), "asking the plan restarted the app");
   update.install();
   assert.equal(updater.calls.filter(c => c === "quitAndInstall").length, 1);

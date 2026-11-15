@@ -24,10 +24,14 @@ test("which questions each way of quitting asks", () => {
   assert.deepEqual(quitQuestions("anything else"), quitQuestions("menu"));
   // facilitator restart bringing in a new copy: the board keeps running, so no agents one
   assert.deepEqual(quitQuestions("replace"), { terminal: true, agents: false, leave: true });
+  // Restart now on the "Update ready" pop-up: the agents are the operator's and run on across it, so no agents one
+  // either, but the terminal's question and the page's own "Leave site?" are asked as always
+  assert.deepEqual(quitQuestions("update"), { terminal: true, agents: false, leave: true });
 });
 
-test("only a quit for a new copy of the app leaves the board running", () => {
+test("only a quit for a new copy of the app, or for an update, leaves the board, the operator and the agents running", () => {
   assert.equal(keepsBoard("replace"), true);
+  assert.equal(keepsBoard("update"), true, "the guard is told to detach, not quit, so nothing the operator keeps ends");
   for (const start of ["menu", "signal", "quit-asked", "shutdown", "anything else"]) assert.equal(keepsBoard(start), false);
 });
 

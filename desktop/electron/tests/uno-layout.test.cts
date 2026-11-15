@@ -2,7 +2,7 @@
 // for it: (a) with no board set up, W2 and no board started; (b) with a board set up as the
 // a move leaves it (this worktree's program, uno.json, the setup marker, a small data/
 // and the record of a move from an old folder), the board started on the app's own Python,
-// the agent host listening on the socket named after that board's data/operator, no Trash
+// the copy of Node the app puts in that board's data/operator/node, no Trash
 // call, and no folder for the downloaded copy beside Uno's; (c) a release build started with
 // a Facilitator Uno folder in its scratch application data folder: W1, it quits, and it wrote
 // nothing. build both first: `npm --prefix desktop/electron run build:uno` and
@@ -22,7 +22,6 @@ const { PROJECT, checkLaunch }: import("./helpers/isolation.cts").Api = require(
 const { makeReleaseFixture, makeUnoFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 // the app's own words and socket rule, as the built app holds them (src/pure/uno.js, src/agent-host.js)
 const { STEP_ASIDE, NOT_SET_UP } = require("../src/pure/uno");
-const { socketFor } = require("../src/agent-host");
 
 const owner = h.ownerProfileWatch();
 // the account's own Uno folder, which no run may make or remove (os.userInfo, unlike
@@ -139,7 +138,7 @@ test("(a) Uno with no board set up shows W2 and starts no board, and makes nothi
     }
   });
 
-test("(b) Uno runs its board from the program already there, on its own Python, with the agent host, never the 7-day Trash",
+test("(b) Uno runs its board from the program already there, on its own Python and with its own copy of Node, never the 7-day Trash",
   { timeout: 300000 }, async () => {
     const resources = needs(h.UNO_APP, "build:uno");
     assert.equal(fs.existsSync(path.join(resources, "board")), false, "the Uno build carries a program");
@@ -187,14 +186,16 @@ test("(b) Uno runs its board from the program already there, on its own Python, 
       assert.deepEqual([laid.copied, laid.python_copied, laid.stopped, laid.venv_made, laid.setup_needed, laid.version],
                        [false, true, false, true, false, program.version]);
 
-      // the agent host listens on the socket named after this board's data/operator, and the
-      // operator is told so when the guard starts it
-      const socket = socketFor(path.join(info.board, "data", "operator"));
-      await h.waitFor(() => fs.existsSync(socket) && fs.statSync(socket).isSocket(), ok => ok, 30000, 250);
+      // the copy of Node the build carries is in Uno's own operator folder, stamped with the pin's SHA-256 as the
+      // operator reads it, and mac.json names no agent host: the operator starts the agents on that Node itself
+      const nodePin = JSON.parse(fs.readFileSync(path.join(resources, "node", "pin.json"), "utf8"));
+      const copy = path.join(info.board, "data", "operator", "node", "v" + nodePin.version);
+      assert.equal(fs.readFileSync(path.join(copy, "installed-node.sha256"), "utf8").trim(), nodePin.tarball_sha256);
+      assert.ok(fs.statSync(path.join(copy, "bin", "node")).isFile());
       const mac = await h.waitFor(() => {
         try { return JSON.parse(fs.readFileSync(path.join(info.board, "data", "operator", "mac.json"), "utf8")); } catch (e) { return null; }
-      }, got => !!got && !!got.agent_host, 60000, 250);
-      assert.equal(mac.agent_host, socket);
+      }, got => !!got, 60000, 250);
+      assert.deepEqual(Object.keys(mac).sort(), ["board", "key"]);
 
       // no 7-day check and no Trash: the record stays, the old folder stays, nothing was asked
       await h.sleep(3000);
