@@ -932,6 +932,12 @@ interface FolderPickerOptions {
   anchor?: Element | null;
   span?: (Element | null)[];
   back?: HTMLElement | null;
+  // a folder to open the picker on, as a path or ~ and a path, in place of the home folder (a
+  // folder the board cannot list is passed over for the home folder), and whether a chosen
+  // folder is chosen with no question about trusting it: Find folder on a project whose folder
+  // was renamed, whose trust the board carries itself
+  start?: string;
+  skipTrust?: boolean;
   ask?: (url: string, init?: RequestInit) => Promise<unknown>;
   store?: Storage | BoardSettingsStore | null;
 }

@@ -12370,6 +12370,116 @@ function lanePlace(state: HostState, project: string){
   const s = ((state.remote || {}).servers || {})[sid];
   return ((s && s.name) || sid) + ":" + dir;
 }
+// ---- a project whose folder the board cannot find ------------------------------------
+// the board looks at the folder of each project of this Mac (the folder watch, server.py)
+// and follows a folder renamed in Finder by itself. A folder it is not sure of changes
+// nothing, starts no agent, and shows here: the line on the project, the same on the
+// board and the phone, with Find folder (the folder picker, then POST /project-folder)
+// and, when another folder is at the project's old path, Use it. A folder that is not
+// the one the project had is asked about once more before it is taken
+const FOLDER_ASK = "This isn't the folder this project had. Use it anyway?";
+let folderAsk: { lane: string; path: string } | null = null;   // the folder the board answered different folder to, until it is said yes or cancel to
+let folderFinding = false;                                     // the picker is open for Find folder: one at a time
+// the line a project's folder in question is told in: the words, and whether Use it is offered. null for
+// a project whose folder is not in question
+function folderTroubleLine(state: HostState | null, lane: string): FolderTroubleLine | null {
+  const t = state && state.folderTrouble ? state.folderTrouble[lane] : null;
+  if (!t) return null;
+  if (t.kind === "replaced") return { kind: t.kind, text: t.was + " is a different folder now.", use: true };
+  if (t.kind === "unsure")
+    return { kind: t.kind, use: false, text: t.now
+      ? "This project's folder was renamed to " + t.now + ", which can't be used for it."
+      : "This project's folder may have been renamed, but more than one folder could be it." };
+  return { kind: "gone", text: "Can't find this project's folder. It was " + t.was + ".", use: false };
+}
+// the folder a path is in, written as it was given (~/work/app is ~/work), for the picker to open on
+function folderParent(path: string){
+  const at = path.lastIndexOf("/");
+  return at > 0 ? path.slice(0, at) : "";
+}
+// the project is pointed at the folder at path (POST /project-folder). Taken, the page reads the board again and
+// the line is gone; a folder that is not the one the project had is asked about; the rest is said in words
+async function folderTroublePost(lane: string, path: string, confirm: boolean, host: FolderTroubleHost){
+  const r = await fetch("/project-folder?project=" + encodeURIComponent(lane) + (confirm ? "&confirm=1" : ""),
+    { method: "POST", body: path }).catch((): null => null);
+  const said: { error?: string; project?: string } | null = r ? await r.json().catch((): null => null) : null;
+  if (!r){ host.say("Could not reach the board."); return; }
+  if (r.ok){
+    folderAsk = null;
+    await host.poll();
+    return;
+  }
+  if (r.status === 409 && said?.error === "different folder"){
+    folderAsk = { lane, path };
+    showFolderTrouble(host.state(), lane, host);
+    return;
+  }
+  if (r.status === 409 && said?.project) host.say("That folder is already the project " + labelOf(host.state()!, said.project) + ".");
+  else if (r.status === 409 && said?.error === "this project's folder is not in question") await host.poll();
+  else host.say(r.status === 400 ? "That folder is outside your home folder." : "Could not use that folder.");
+}
+// Find folder: the folder picker, opened on the folder the project was in, and the folder chosen in it is
+// pointed at. The picker asks no question about trusting it: the board carries the trust of a folder it knows
+// again, and asks at the project's opening about any other (trustHold)
+async function folderTroubleFind(lane: string, host: FolderTroubleHost){
+  if (folderFinding) return;
+  folderFinding = true;
+  try {
+    if (!await folderPickerBundle()){ host.say("The folder picker needs the server restart."); return; }
+    const t = host.state()?.folderTrouble?.[lane];
+    const r = await FolderPicker!.open({ ...host.picker(), start: t ? folderParent(t.was) : "", skipTrust: true });
+    if (!r?.path) return;     // closed without a choice: nothing to say
+    await folderTroublePost(lane, r.path, false, host);
+  } finally {
+    folderFinding = false;
+  }
+}
+// the line over the open project, on every reading and on a switch: made once, and written again only
+// when its words change, so a button under the pointer is not replaced by the next reading
+function showFolderTrouble(state: HostState | null, lane: string, host: FolderTroubleHost){
+  const t = state && state.folderTrouble ? state.folderTrouble[lane] : null;
+  if (folderAsk && (folderAsk.lane !== lane || !t)) folderAsk = null;    // the project was left or is well again: the question goes
+  const asking = folderAsk;
+  const line: FolderTroubleLine | null = asking ? { kind: "ask", text: FOLDER_ASK, use: true } : folderTroubleLine(state, lane);
+  let note = document.getElementById("foldernote");
+  if (!line){
+    if (note) note.hidden = true;
+    return;
+  }
+  if (!note){
+    note = document.createElement("div");
+    note.id = "foldernote";
+    note.setAttribute("role", "status");
+    document.body.appendChild(note);
+  }
+  const sig = line.kind + "|" + line.text;
+  if (note.dataset.sig !== sig){
+    note.dataset.sig = sig;
+    note.textContent = "";
+    const words = document.createElement("div");
+    words.className = "fnwords";
+    words.textContent = line.text;
+    const row = document.createElement("div");
+    row.className = "fnbtns";
+    const add = (label: string, act: () => void) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.addEventListener("click", act);
+      row.appendChild(b);
+    };
+    if (asking){
+      add("Use it", () => { folderTroublePost(lane, asking.path, true, host); });
+      add("Cancel", () => { folderAsk = null; showFolderTrouble(host.state(), lane, host); });
+    } else {
+      if (line.use) add("Use it", () => { folderTroublePost(lane, t!.was, true, host); });
+      add("Find folder", () => { folderTroubleFind(lane, host); });
+    }
+    note.appendChild(words);
+    note.appendChild(row);
+  }
+  note.hidden = false;
+}
 // the fade over the project on screen, the same on the board and the phone: the
 // body's remotedown class, which each page's sheet dims the project by, and one
 // line saying why. none of it takes the pointer, so the composer still takes

@@ -155,6 +155,29 @@ interface RemoteFade {
   name: string;
   outdated?: boolean;
 }
+// a project of this Mac whose folder is in question, as each reading carries it (folderTrouble, the
+// folder watch in server.py): gone, replaced (another folder is at its path) or unsure (one folder
+// may be the renamed one, named by now, or more than one could be), the path it had and the one
+// folder it may have been renamed to, each written from ~ when it is inside the home folder
+interface FolderTrouble {
+  kind: "gone" | "replaced" | "unsure";
+  was: string;
+  now?: string;
+}
+// the line on such a project (folderTroubleLine): its words, and whether it offers Use it
+interface FolderTroubleLine {
+  kind: string;
+  text: string;
+  use: boolean;
+}
+// how a page takes part in the line's buttons (showFolderTrouble): its last reading, its way to say
+// a refusal, to read the board again, and where its folder picker stands
+interface FolderTroubleHost {
+  state(): HostState | null;
+  say(words: string): void;
+  poll(): Promise<unknown>;
+  picker(): FolderPickerOptions;
+}
 interface RemoteReading {
   servers: Record<string, RemoteServer>;
 }
@@ -240,6 +263,7 @@ interface BoardState {
   pwd: string;
   pwds: Record<string, string>;
   projects: BoardProject[];
+  folderTrouble?: Record<string, FolderTrouble>;
   remote: RemoteReading;
   phoneOff?: unknown;
   busy: Record<string, string | null>;
@@ -386,6 +410,7 @@ interface PhoneState {
   tabs?: BoardTabs;
   pwds?: Record<string, string>;
   projects?: BoardProject[];
+  folderTrouble?: Record<string, FolderTrouble>;
   epoch?: string;
   page?: string;
   delta?: number;

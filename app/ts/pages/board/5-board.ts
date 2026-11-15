@@ -1132,6 +1132,15 @@ document.getElementById("homeico")!.addEventListener("click", () => {
 // the pill's list, from wherever it is. the picker gives the focus back to
 // where it was, or to the pill when the list it was opened from has shut
 const homePick = { picking: false }, menuPick = { picking: false };
+// what the line on a project whose folder the board cannot find asks of this page (showFolderTrouble,
+// card-logic.js): the last reading, a refusal said in the project note, the board read again, and the
+// folder picker's panel opened from the pill
+const FOLDER_HOST: FolderTroubleHost = {
+  state: () => lastState,
+  say: words => projNote(words),
+  poll: () => poll(),
+  picker: () => ({ kind: "panel", back: projPill }),
+};
 document.getElementById("npstart")!.addEventListener("click", () => pickFolder(draft));
 async function pickFolder(slot: { picking: boolean } | null){
   if (!slot || slot.picking) return;   // one picker at a time
@@ -3579,6 +3588,8 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
   // a project on a server whose link has been down for 30 seconds is faded,
   // on every reading and at once on a switch to it or away
   showRemoteFade(remoteFaded(state, activeProject!));
+  // a project whose folder the board cannot find says so, with the way to find it
+  showFolderTrouble(state, activeProject!, FOLDER_HOST);
   // a selection carried over from another lane (a reload into an empty lane,
   // or the selected card's lane changing) never renders on this tab
   if (FOCUS && selectedId && activeProject !== DRAFT){
