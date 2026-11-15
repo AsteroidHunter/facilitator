@@ -1102,7 +1102,7 @@
   // lone backtick in the row. Markup hidden at the edge goes with the words
   // here. A quote's angles stay: they are the quote, and not words in it. A
   // pick is the editor's to delete.
-  function deleteToRowEdge(C, view, forward) {
+  function deleteToRowEdge(view, forward) {
     const state = view.state, range = state.selection.main;
     if (state.selection.ranges.length > 1 || !range.empty) return false;
     const line = state.doc.lineAt(range.head), drawn = state.field(layerExtension).deco;
@@ -1547,8 +1547,8 @@
       { key: "Mod-b", run: view => markWords(view, "**") },
       { key: "Mod-i", run: view => markWords(view, "*") },
       { key: "Mod-k", run: linkWords },
-      { mac: "Mod-Backspace", run: view => deleteToRowEdge(C, view, false) },
-      { mac: "Mod-Delete", run: view => deleteToRowEdge(C, view, true) },
+      { mac: "Mod-Backspace", run: view => deleteToRowEdge(view, false) },
+      { mac: "Mod-Delete", run: view => deleteToRowEdge(view, true) },
       { key: "Alt-ArrowUp", run: view => paragraphEdge(view, false), shift: view => paragraphStep(view, false) },
       { key: "Alt-ArrowDown", run: view => paragraphEdge(view, true), shift: view => paragraphStep(view, true) },
       // The editor's stock return bindings are not among the two things that
