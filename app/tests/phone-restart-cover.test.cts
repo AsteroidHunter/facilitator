@@ -522,6 +522,7 @@ async function listeningPhone(){
     focused: () => false, fieldOf: () => null, unType: () => true,
     listening: (_ta: unknown, state: { words: string } | null) => { calls.push(["faint", state ? state.words : null]); },
     insertWords: (_ta: unknown, text: string) => { calls.push(["text", text]); return true; },
+    shownText: () => "",
   };
   const nodes: { port: { onmessage: ((e: { data: Float32Array }) => void) | null; postMessage(): void } }[] = [];
   class Context {

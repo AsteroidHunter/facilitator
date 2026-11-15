@@ -628,13 +628,15 @@ interface SpeechEvent {
   n?: number;
 }
 // the body of a speech route's answer: a session, the words heard, an error's kind, and
-// whether the session is over
+// whether the session is over; and, in the 410 for a session the board ended for want of
+// audio, the last words its provider had (words), the whole phrase in place of the faint ones
 interface SpeechReply {
   session?: string;
   events?: SpeechEvent[];
   error?: string;
   kind?: string;
   done?: boolean;
+  words?: string;
 }
 // what a listening is handed (session): the page's fetch and clock, where it runs, how
 // to open the microphone, the reply box's two calls, where a line for a reply box
@@ -653,7 +655,7 @@ interface DictationSessionOptions {
   // mean square, 0 to 1), which the record button's red follows
   sound?(level: number): void;
   permission?(): Promise<string | null>;
-  compose: Pick<ComposeFormatApi, "listening" | "insertWords">;
+  compose: Pick<ComposeFormatApi, "listening" | "insertWords" | "shownText">;
   note(target: DictationTarget, text: string, report?: string): void;
   shown?(target: DictationTarget): string | null;
   beforeMic?(): void;
@@ -691,7 +693,10 @@ interface DictationSession {
 // timers, whether the end has been posted, whether the page's step after the
 // microphone has run, whether the page has been told it is recording, whether it ever
 // listened, the send that has taken its words (takeWords) and the words that send is
-// waiting for
+// waiting for, the last words the board handed back for a session it ended for want of
+// audio (finished), the faint words that went into the box when it closed (landed: null
+// where a send took them, or once an answer after it has been dealt with), when it
+// closed and the box's words as it left them (left)
 interface DictationRun {
   state: SessionState;
   why: string;
@@ -722,6 +727,10 @@ interface DictationRun {
   spoke: boolean;
   claim: ((words: string) => void) | null;
   taken: string[];
+  finished: string;
+  landed: string | null;
+  closedAt: number;
+  left: string;
 }
 // the page's audio processing, made at the first press and kept (audioPrime): started
 // at a press, put to rest after a tap or a listening, the context itself, and the
@@ -800,6 +809,7 @@ interface DictationApi {
   TAIL_MS: number;
   CAP_MS: number;
   END_MS: number;
+  KEEP_MS: number;
   OPEN_MS: number;
   PIECE_MS: number;
   PIECE_MAX: number;
