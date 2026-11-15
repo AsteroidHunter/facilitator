@@ -188,11 +188,11 @@ def handoff_percent(value) -> int:
 # underscore and the dots stay.
 DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
 _MODEL = re.compile(r"[a-z][a-z0-9]*")
-_DATE = re.compile(r"[0-9a-z]{3}(?:0[1-9]|[12][0-9]|3[01])")
+_DATE = r"[0-9a-z]{3}(?:0[1-9]|[12][0-9]|3[01])"     # the months in base 36, then the day from 01 to 31
 # an orchestrator: the model, the date code, and for a later one of its day a dot and its count (see again);
 # a subagent: the model, the date code and a dot and its number
-_ORCHESTRATOR = re.compile(r"([a-z][a-z0-9]*)-([0-9a-z]{3}(?:0[1-9]|[12][0-9]|3[01]))(\.[0-9]+)?")
-_SUBAGENT = re.compile(r"[a-z][a-z0-9]*-[0-9a-z]{3}(?:0[1-9]|[12][0-9]|3[01])\.[0-9]+")
+_ORCHESTRATOR = re.compile(r"([a-z][a-z0-9]*)-(%s)(\.[0-9]+)?" % _DATE)
+_SUBAGENT = re.compile(r"[a-z][a-z0-9]*-%s\.[0-9]+" % _DATE)
 
 
 def base36(number) -> str:
