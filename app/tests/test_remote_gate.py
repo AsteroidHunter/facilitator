@@ -231,8 +231,9 @@ class Gate(unittest.TestCase):
     def test_a_key_works_its_own_lanes_cards_by_box(self):
         # /note and /progress go through only so the board itself can refuse
         # them in words that say to send progress as a normal /reply under /working
+        # /doing keeps a card of the lane in Doing that the person put away; /done and /dock stay behind
         for path in ("/reply", "/note", "/working", "/ping", "/title", "/testing", "/park",
-                     "/progress", "/context"):
+                     "/progress", "/context", "/doing"):
             with self.subTest(route=path):
                 self.assertTrue(self.reached("POST", path, "box=m1", key=self.demo))
                 for box in ("m2", "m3", "m4", "nope"):

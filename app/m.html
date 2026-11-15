@@ -3744,6 +3744,8 @@ async function tryOp(op){
   drawOpState(op);
   const url = op.kind === "send"
     ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" : "")
+      // a card put in Done, Docked or Deferred while the send waited for its last words stays there
+      + (op.stay ? "&stay=1" : "")
       // the Mac's narrow window shows this page: the board says the message came from there (the phone's own
       // door ignores it)
       + (macHost ? "&device=mac-narrow" : "")
@@ -4027,7 +4029,9 @@ function doSend(id, opts){
     trayTake(el);       // the files that went leave the tray with the words
     draftClear(id);     // and the kept draft with them
     el.tick();          // the square goes with the words, and the row falls back to one line
-    phoneDictation.wait(to, words => { doSend(id, { ...opts, late: { held, words } }); });
+    // where the card stands at the press: the message goes where the card is put during the wait
+    const place = sectionShown(id);
+    phoneDictation.wait(to, words => { doSend(id, { ...opts, late: { held, words, place } }); });
     if (opts.waits) opts.waits();   // its second press counts from this one
     endPhoneTrace(trace, { box: id, outcome: "waiting for words" });
     return;
@@ -4035,7 +4039,11 @@ function doSend(id, opts){
   const said = late ? wordsHeldMessage(late.held, late.words) : null;
   const text = said ? said.text : trayMessage(el, typed);
   if (!text){ endPhoneTrace(trace); return; }
-  const reopen = boxDone(id);
+  // a send held for its last words that lands after the card was put in Done, Docked or
+  // Deferred leaves it there: the board is told (stay) and nothing reopens it. A send pressed
+  // on a card in one of them, and not moved since, brings it back as ever
+  const stays = !!late && sectionShown(id) !== late.place;
+  const reopen = !stays && boxDone(id);
   // the words the board will keep, when they are not the ones typed: the
   // bubble shows them from the press and its flight changes the typed words
   // to them in the air (sentCurseFree, in card-logic.js); the typed words are
@@ -4047,7 +4055,7 @@ function doSend(id, opts){
   // words speech to text put in the box still in it at the press: the board
   // keeps the message as dictated, and its row wears the microphone from the press
   const dictated = said ? said.dictated : ComposeFormat.dictated(el.ta);
-  const op = mintOp("send", { box: id, text, reopen, ...(saved !== null ? { saved } : {}), ...(refs ? { refs } : {}),
+  const op = mintOp("send", { box: id, text, reopen, ...(stays ? { stay: true } : {}), ...(saved !== null ? { saved } : {}), ...(refs ? { refs } : {}),
     ...(dictated ? { via: "dictation" } : {}) });
   if (!op){
     // the store is full: the words stay in the row, and the card says why.

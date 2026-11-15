@@ -360,7 +360,7 @@ interface EnterIntent {
 interface DeskSendOpts {
   advance?: boolean;
   enterIntent?: EnterIntent | null;
-  late?: { held: WordsHeld; words: string };
+  late?: WordsLate;
 }
 // the music player as the board last heard it (spotState): playing, the item and its
 // kind, shuffle and repeat, whether the item is in the library, and its length and how
