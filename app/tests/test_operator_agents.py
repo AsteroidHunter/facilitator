@@ -4,8 +4,9 @@ real Node, network or Claude Code is used; the download (fetch.py, tested in
 test_operator_fetch.py) is stood in for by a fake that makes the files a real one
 would.
 
-  node      off the app's agent host and off a paired server, the only Node is
-            the one FACILITATOR_NODE names (tests and live runs): no place on
+  node      off an operator folder's own Node (the Mac's, a paired server's),
+            the only Node is the one FACILITATOR_NODE names (tests and live
+            runs): no place on
             the Mac is looked in, Homebrew's, nvm's and PATH's included; a Node
             too old, or one that does not say its version, is refused in a plain
             sentence

@@ -569,25 +569,26 @@ class Operator(unittest.TestCase):
         env = {**os.environ, "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
                "FACILITATOR_NODE": str(bin_dir / "node")}
         with self.assertRaises(agents.AgentUnavailable) as none:
-            agents.launch_from("claude", self.table, environ=env, folder=self.folder, node_from=self.folder)
+            agents.launch_from("claude", self.table, environ=env, folder=self.folder, node_from=self.folder, server=True)
         self.assertEqual((str(none.exception), none.exception.kind), (agents.NODE_NOT_DOWNLOADED, "node"))
         with self.assertRaises(agents.AgentUnavailable) as chose:
             agents.choose({**self.table, "codex": {**self.table["claude"], "label": "Codex"}}, environ=env,
-                          folder=self.folder, node_from=self.folder)
+                          folder=self.folder, node_from=self.folder, server=True)
         self.assertEqual(str(chose.exception), agents.NODE_NOT_DOWNLOADED)
         self.assertNotIn("FACILITATOR_NODE", str(chose.exception))
         stamped_node(self.folder, "#!/bin/sh\nexit 1\n")
         with self.assertRaises(agents.AgentUnavailable) as broken:
-            agents.launch_from("claude", self.table, environ=env, folder=self.folder, node_from=self.folder)
+            agents.launch_from("claude", self.table, environ=env, folder=self.folder, node_from=self.folder, server=True)
         self.assertEqual(str(broken.exception), agents.NODE_DOES_NOT_RUN % ("this server", "it did not say its version",
                                                                             "this server"))
         self.assertEqual(agents.server_words(str(broken.exception), "lab"),
                          "The Node 22 Facilitator downloaded on lab does not run there (it did not say its version), "
                          "so no agent can start on lab.")
         node = stamped_node(self.folder, "#!/bin/sh\necho v22.23.4\n")
-        argv, _, _ = agents.launch_from("claude", self.table, environ=env, folder=self.folder, node_from=self.folder)
+        argv, _, _ = agents.launch_from("claude", self.table, environ=env, folder=self.folder, node_from=self.folder, server=True)
         self.assertEqual(argv, [str(node), FAKE])
-        self.assertEqual(agents.choose(self.table, environ=env, folder=self.folder, node_from=self.folder), "claude")
+        self.assertEqual(agents.choose(self.table, environ=env, folder=self.folder, node_from=self.folder, server=True),
+                         "claude")
         self.assertFalse(marker.exists(), "a node of the server's own was run")
 
     def test_a_refusal_names_the_server_and_a_missing_node_downloads_again(self):
@@ -654,11 +655,7 @@ class Operator(unittest.TestCase):
         self.assertIsInstance(mine.door, door.Door)
         self.assertEqual((mine.door.base, mine.door.room), ("http://127.0.0.1:9", self.folder / "lanes"))
         self.assertEqual((mine.door.server, mine.door.secret_file), ("lab", self.top / "operator.key"))
-        # never the Mac app's agent host, whatever the environment says here
-        with mock.patch.dict(os.environ, {"FACILITATOR_AGENT_HOST": str(self.dir / "agent-host.sock")}):
-            self.assertIsNone(mine.host_socket())
-        self.assertEqual((mine.node_from, mine.machine, mine.limits_file, mine.need_host),
-                         (str(self.folder), "lab", None, False))
+        self.assertEqual((mine.node_from, mine.machine, mine.limits_file), (str(self.folder), "lab", None))
         self.assertEqual(mine.folder, self.folder)
         self.assertEqual(mine.wait_seconds, lanes.DOOR_WAIT_SECONDS)
         self.assertEqual(mine.lane_env("demo"), {door.LANE_ENV: "demo"})

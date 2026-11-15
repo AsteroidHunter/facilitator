@@ -497,7 +497,7 @@ class Workers(unittest.TestCase):
             threads = mine.want(wanted)
             for thread in threads:
                 thread.join(60)
-        self.assertEqual(self.reply_of(card), "ECHO: words after the handoff", (len(threads), wanted, mine._host_ready()))
+        self.assertEqual(self.reply_of(card), "ECHO: words after the handoff", (len(threads), wanted, mine._ready()))
         self.assertIn(note, [p for p in self.prompts_seen() if "words after the handoff" in p][-1])
 
     # -- restart
