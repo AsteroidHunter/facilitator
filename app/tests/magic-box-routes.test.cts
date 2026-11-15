@@ -423,7 +423,7 @@ test("what a page keeps of itself is kept by the board's own page only, whole, a
 });
 
 test("a page's store is separate from a widget's memory, and each goes with its card", async () => {
-  const made = await (await fetch(`${board.origin}/create?owner=facilitator`, { method: "POST", body: "" })).json();
+  const made = await (await fetch(`${board.origin}/create`, { method: "POST", body: "" })).json();
   const rev = (await json(await open(made.id, "html", HTML, "&widget=notes"))).body.rev;
   assert.equal((await page("POST", `/magic/state?box=${made.id}&rev=${rev}`, JSON.stringify({ state: { mine: 1 } }))).status, 200);
   assert.equal((await store(made.id, rev, { store: { local: { a: "1" }, fields: {} } })).status, 200);
