@@ -1090,6 +1090,10 @@ function run() {
           // the share the page asked for last, which a test run notes instead of
           // popping the menu up
           share: () => (share ? share.last : null),
+          // a test build's own start of the quit Restart now starts (startQuit above), with no
+          // downloaded update to restart onto, so what that quit leaves running can be checked. a
+          // release or personal build has no such entry, even in a test run
+          ...(layout === null ? { updateQuit: () => { updateRestart.startQuit(); return { t: Date.now() }; } } : {}),
         },
         actions: {
           probe: ({ file }) => w.webContents.mainFrame.executeJavaScript(fs.readFileSync(file, "utf8")),
