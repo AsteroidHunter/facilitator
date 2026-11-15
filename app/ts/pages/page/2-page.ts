@@ -1575,7 +1575,7 @@ function renderCarousel(state: PageState){
                   (s === "yours" && seenTs >= (b.agentTs || 0) ? " seen" : "") +
                   (isYours ? " yours" : "") +
                   (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
-                  (s === "done" ? " donec" : "") +
+                  (s === "done" && !busy ? " donec" : "") +
                   (isMatch ? " match" : "") +
                   (isTest ? " testc" : ""));
       const inner = h("div", "trowin");
