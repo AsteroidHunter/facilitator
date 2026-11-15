@@ -518,6 +518,12 @@
      (#restarting), the startup curtain and the white screen below, so a board
      that stopped answering says so over it, as on the Mac board */
   #setupcover{z-index:38}
+  /* the bubble flying out of a send (.sentmorph, card-tokens.css) is a child of
+     the body too, and stands one under the lowest full-screen overlay this page
+     has (the sign out question, 35), so every one of them, the covers above and
+     the startup curtain among them, is drawn over it and not under it. it stays
+     over the page, the settings and the toasts, which it crosses */
+  :root{--sent-z:34}
 
   /* ---- the app is being opened and the board does not answer: a white screen and one line */
   /* over everything, the startup curtain included, and measured the way the

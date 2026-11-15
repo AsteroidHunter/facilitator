@@ -687,8 +687,13 @@
    take layers of their own from their animations alone: asked for up front
    as well, they made the frame the send draws heavier, and on the iPhone
    simulator it reached the screen later, its first frame 26 to 38ms into the
-   flight rather than 23 to 32 */
-.sentmorph{position:fixed; left:0; top:0; pointer-events:none; z-index:10000; will-change:transform}
+   flight rather than 23 to 32.
+   How high it stands is each page's to say (--sent-z): over the page's own
+   layers and under every cover that is white over everything, so a bubble in
+   the air when the board stops answering goes under the cover and is not drawn
+   across it. the board's covers stand far over this 10000; the phone's stand
+   from 35 (m.html sets it under them) */
+.sentmorph{position:fixed; left:0; top:0; pointer-events:none; z-index:var(--sent-z, 10000); will-change:transform}
 .sentmorph-view{position:absolute; left:0; top:0}
 .sentmorph-clip{position:absolute; left:0; top:0; overflow:hidden}
 .sentmorph-ground{position:absolute; left:0; top:0}
