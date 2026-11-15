@@ -5,8 +5,9 @@
 // and no server. Covered: in front with fresh input reports; hidden, unfocused or
 // stale input does not; at most one report in 30 seconds; the age is a whole
 // number from 0 to 120; the Mac app's window focus counts as in front and its
-// terminal's input as input; a box frame's key, touch and trail words count; a
-// pointer move, a scroll and an input a script made do not; a post that fails is not
+// terminal's input as input; the person's real click, tap or key in a box page counts
+// and a word the page says never does; a pointer move, a scroll and an input a script
+// made do not; a post that fails is not
 // tried again; the look stops while the page is hidden and starts when it shows; the
 // board page and the phone page both start it and the phone's own send on the Mac's
 // narrow window says where it is. The server's side is active-minutes.test.cts
@@ -239,43 +240,127 @@ test("the look stops while the page is hidden and starts again when it shows", (
   assert.equal(p.win.filter(l => l.type === "keydown").length, 1, "the page's handlers were added twice");
 });
 
-test("a box frame's touch, key and trail words count, and a key let go, a height and a scroll do not", () => {
-  const scope: { MagicBox?: { inputWord(word: string, data: unknown): boolean } } = vm.createContext({});
-  vm.runInContext(readFileSync(path.join(APP, "magic-box.js"), "utf8"), scope);
-  const { inputWord } = scope.MagicBox!;
-  const W = "frame-word-7";
-  for (const data of [W + " touch", W + " trail letter", W + " trail enter ctrl+shift", W + ' key ["down","",false,false,false,false,false]'])
-    assert.equal(inputWord(W, data), true, data);
-  for (const data of [W, W + " 640", W + " scroll 0 100 50 0", W + ' key ["up","s",true,false,false,false,false]', W + " touching", W + " escape",
-    "other-word touch", "touch", 5, null, { word: W }, true])
-    assert.equal(inputWord(W, data), false, JSON.stringify(data));
-  // the shared handler asks for it before any other word is read, for the page shown only, and only
-  // when the page has asked to hear it (hooks.input), so a box shown by a page that does not is as it was
+// the box's view as the board makes it, cut out of card-logic.js and run bare, with an agent's page
+// drawn in it and the page's window made of fakes: what the board hears from the frame is fed to its
+// message listener, and the look at the window's activation, an interval the view starts, is run by hand.
+// input is what the board hands the view for the active minutes (hooks.input); activation is whether the
+// window shows the person's fresh activation, null for a browser that has none; atBox is whether the
+// person is at the box
+const MagicBox = (() => { const s: { MagicBox?: unknown } = vm.createContext({}); vm.runInContext(readFileSync(path.join(APP, "magic-box.js"), "utf8"), s); return s.MagicBox; })();
+function boxSide({ activation = false, atBox = true, input }: { activation?: boolean | null; atBox?: boolean; input?: () => void } = {}) {
+  const state = { active: activation === true, at: atBox };
+  let onMessage: (e: { source: unknown; data: unknown }) => void = () => {};
+  const looks: { fn: () => void; ms: number }[] = [];
+  const body = { style: { setProperty() {}, removeProperty() {} }, textContent: "", dataset: {} as Record<string, string>, append() {},
+    addEventListener() {}, querySelector() { return null; } };
+  const win = { postMessage() {} };
+  const ctx: any = vm.createContext({
+    MagicBox, getComputedStyle: () => ({ getPropertyValue: () => "0" }),
+    setTimeout() {}, setInterval: (fn: () => void, ms: number) => looks.push({ fn, ms }), Date, JSON,
+    navigator: activation === null ? {} : { userActivation: { get isActive() { return state.active; } } },
+    document: { id: "document", body: { id: "body" } },
+    addEventListener: (type: string, f: typeof onMessage) => { if (type === "message") onMessage = f; },
+    h: () => ({ setAttribute() {}, addEventListener() {}, clientWidth: 398, contentWindow: win, isConnected: true }),
+  });
+  vm.runInContext(LOGIC.match(/function magicView\(el, hooks = \{\}\)\{[\s\S]*?\n  return view;\n\}/)![0] + ";this.magicView = magicView;", ctx);
+  const el = { ownerDocument: ctx.document, querySelector: (s: string) => s === ".mbbody" ? body : null, lastElementChild: null };
+  const view = ctx.magicView(el, { sized: true, placed() {}, atBox: () => state.at, ...(input ? { input } : {}) });
+  view.draw({ kind: "html", html: "<p>x</p>" });
+  body.dataset.kind = "html";
+  return { view, run: view.page, win, state, looks, hear: (data: unknown, source: unknown = win) => onMessage({ source, data }),
+    look() { for (const l of looks) l.fn(); } };
+}
+
+test("a box page that keeps saying a touch, a key or a trail counts no active minute", () => {
+  const p = page();
+  p.start();
+  const box = boxSide({ activation: false, input: p.api.activityTouch });
+  const W = box.run.word;
+  // a page's own script reads the word the board gave it and says whatever it likes, as often as it likes
+  for (let i = 0; i < 100; i++) {
+    for (const data of [W + " touch", W + " trail letter", W + " trail enter ctrl+shift", W + ' key ["down","",false,false,false,false,false]', W + " 640"])
+      box.hear(data);
+    box.look();
+    p.tick();
+    p.move(5000);
+  }
+  assert.equal(p.posts.length, 0, "a page kept the active minutes counting with nobody there");
+  // a page the person has left (its window has no activation) and a frame that is not the page's say nothing that counts either
+  box.hear(W + " touch", {});
+  box.look();
+  p.tick();
+  assert.equal(p.posts.length, 0);
+  assert.equal(box.looks.length, 1, "the view does not look at the window's activation");
+});
+
+test("the person's own click, tap or key in a box page counts, once and only while it is the box's page they are at", () => {
+  const p = page();
+  p.start();
+  const box = boxSide({ activation: false, input: p.api.activityTouch });
+  box.look();
+  p.tick();
+  assert.equal(p.posts.length, 0, "nothing before the person has done anything");
+  // the window shows the person's activation, which a real click, tap or key in the frame gives and no script can make
+  box.state.active = true;
+  box.look();
+  p.tick();
+  assert.equal(p.posts.length, 1, "typing in the box did not count");
+  assert.equal(p.posts[0].url, "/active?age=0");
+  // their activation lapses a few seconds on: the next looks count nothing more
+  box.state.active = false;
+  p.move(60_000);
+  box.look();
+  p.tick();
+  assert.equal(p.posts.length, 2, "the last real input is under two minutes old, so the minute still counts");
+  assert.equal(p.posts[1].url, "/active?age=60", "a look after the activation lapsed made the input newer");
+  // the person is elsewhere on the board (the keys are on the card): the box's page does not count
+  const away = page();
+  away.start();
+  const other = boxSide({ activation: true, atBox: false, input: away.api.activityTouch });
+  other.look();
+  away.tick();
+  assert.equal(away.posts.length, 0, "an input elsewhere counted as the box's");
+  // a page no longer shown, a view with no hook for it and a browser with no activation count nothing
+  const hidden = page();
+  hidden.start();
+  const gone = boxSide({ activation: true, input: hidden.api.activityTouch });
+  gone.view.page = null;
+  gone.look();
+  hidden.tick();
+  assert.equal(hidden.posts.length, 0, "a page that is not shown counted");
+  assert.equal(boxSide({ activation: true }).looks.length, 0, "a view that was not handed the hook looks anyway");
+  const old = page();
+  old.start();
+  const none = boxSide({ activation: null, input: old.api.activityTouch });
+  none.look();
+  old.tick();
+  assert.equal(old.posts.length, 0, "a browser with no activation counted a page's input");
+  // the look comes at least as often as the activation lapses (five seconds)
+  assert.ok(box.looks[0].ms <= 1000);
+});
+
+test("the board gives a box page no word for a touch and trusts none the page says", () => {
+  const scope: { MagicBox?: { inputWord?: unknown; pageDoc(html: string, word?: string, sized?: boolean, tall?: boolean): string } } = vm.createContext({});
+  const SOURCE = readFileSync(path.join(APP, "magic-box.js"), "utf8");
+  vm.runInContext(SOURCE, scope);
+  const box = scope.MagicBox!;
+  assert.equal("inputWord" in box, false, "a word the frame says is still taken for the person's input");
+  for (const doc of [box.pageDoc("<p>x</p>", "w0rd", true, false), box.pageDoc("<p>x</p>", "w0rd", false, true), box.pageDoc("<p>x</p>", "w0rd")])
+    assert.doesNotMatch(doc, /' touch'| touch\b|pointerdown|touchstart/, "the page says a touch");
+  assert.doesNotMatch(SOURCE, /PAGE_TOUCH|inputWord/);
+  // the shared handler never takes a word the frame says for input, and says nothing of a touch
   const host = LOGIC.slice(LOGIC.indexOf("addEventListener(\"message\", e => {\n    const run = runOf(e.source);"));
-  assert.match(host.slice(0, 1400), /if \(hooks\.input && run === view\.page && MagicBox\.inputWord\(run\.word, e\.data\)\) hooks\.input\(\);/);
-  assert.match(host, /else if \(e\.data === run\.word \+ " touch"\)\{\}/);
-  // the Mac's box and the phone's drawer ask for it, and the piped-out reply, which shows no page of the person's, does not
+  assert.doesNotMatch(host.slice(0, host.indexOf("\n  });\n")), /hooks\.input|" touch"/);
+  // the activation is read in the view, for the page shown and with the hook's own say that the person is at the box
+  const view = LOGIC.slice(LOGIC.indexOf("function magicView("), LOGIC.indexOf("\n}\n", LOGIC.indexOf("function magicView(")) + 3);
+  assert.match(view, /const input = hooks\.input;\n  if \(input\) setInterval\(\(\) => \{/);
+  assert.match(view, /ua\.isActive/);
+  // the Mac's box and the phone's drawer hand it over, and the piped-out reply, which shows no page of the person's, does not
   const board = readFileSync(path.join(APP, "index.html"), "utf8");
   const phone = readFileSync(path.join(APP, "m.html"), "utf8");
   assert.match(board, /MB\.view = magicView\(MB\.el, \{[\s\S]*?\n    input: \(\) => activityTouch\(\) \}\);\n  MB\.body = /);
   assert.match(phone, /PB\.view = magicView\(PB\.el, \{[\s\S]*?\n  input: \(\) => activityTouch\(\),/);
   assert.doesNotMatch(board, /PIPE\.view = magicView\(PIPE\.el, \{[^}]*activityTouch/);
-});
-
-test("the frame says a touch in a Mac box and in the phone's drawer, throttled, never for a script", () => {
-  const scope: { MagicBox?: { pageDoc(html: string, word?: string, sized?: boolean, tall?: boolean): string } } = vm.createContext({});
-  vm.runInContext(readFileSync(path.join(APP, "magic-box.js"), "utf8"), scope);
-  const box = scope.MagicBox!;
-  for (const [name, doc] of [["the Mac's box", box.pageDoc("<p>x</p>", "w0rd", true, false)],
-                             ["the phone's drawer", box.pageDoc("<p>x</p>", "w0rd", false, true)]] as const) {
-    assert.match(doc, /W \+ ' touch'/, `${name} never says a touch`);
-    assert.match(doc, /\['pointerdown', 'touchstart', 'wheel'\]/);
-    assert.match(doc, /if \(!e\.isTrusted\) return;/);
-    assert.equal(/pointermove|mousemove|'scroll'\)?, *say|touchmove/.test(doc.slice(doc.indexOf("PAGE_TOUCH") + 1)), false);
-    assert.doesNotMatch(doc.slice(doc.indexOf("' touch'") - 400, doc.indexOf("' touch'") + 200), /clientX|clientY|pageX|offsetX/, "a touch word carries coordinates");
-  }
-  // a page the box makes with no word, or a site, says nothing
-  assert.doesNotMatch(box.pageDoc("<p>x</p>"), /' touch'/);
 });
 
 test("both pages start the tracker, dictation's audio counts as talking, and the narrow window's send says where it is", () => {

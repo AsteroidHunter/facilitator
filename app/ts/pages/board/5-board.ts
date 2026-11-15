@@ -4652,7 +4652,7 @@ if (MB.el){
       const live = document.activeElement;
       return MB.el.classList.contains("on") && (MB.el.contains(live) || (MB.over! && (!live || live === document.body)));
     },
-    // a touch, key or scroll in the box's page counts toward the active minutes
+    // a click or key in the box's page counts toward the active minutes
     input: () => activityTouch() });
   MB.body = MB.view.body;
   MB.el.querySelector(".mbclose")!.addEventListener("click", () => magicClose());
