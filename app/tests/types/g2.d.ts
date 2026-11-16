@@ -6,14 +6,6 @@
 // read as it comes (card-state-machine, card-swipe-browser, card-spinner and the
 // compose-*-browser tests' child)
 type CardComposeChild = import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
-// node's http server, named so an interface can extend it
-type CardComposeHttpServer = import("node:http").Server;
-// the server a test's freePort binds to a tcp port before it reads its address: bound
-// to a port, its address is the port's, never a pipe's name (card-state-machine,
-// card-swipe-browser and the compose-*-browser tests)
-interface CardComposeProbeServer extends CardComposeHttpServer {
-  address(): import("node:net").AddressInfo;
-}
 
 // ---- card-shortcuts.test.cts -------------------------------------------------------
 

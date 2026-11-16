@@ -122,13 +122,14 @@
    or hiding it moves nothing. the fade is the history arrows' own, --spin-fade
    on the --gentle curve. its line is the working ticket's | / - \ , drawn in
    the title's ink in the board's mono at the box's size, --cardspin-s.
-   a green card is always in doing, where the sun is off, so on both pages the
-   spinner takes the sun's place: it stands in the sun's own cell of the bar's
-   grid, centred, so it shares the centre of the sun's mark by construction,
-   and the two cross-fade on one curve and one clock. the sun's mark is faded
-   and not the button, so the button keeps the off fade the chips give it and
-   the sun returns to exactly that look. the glyph is not lifted, so it is
-   centred on the sun's mark */
+   in doing, where the sun is off, the spinner of a green card takes the sun's
+   place on both pages: it stands in the sun's own cell of the bar's grid,
+   centred, so it shares the centre of the sun's mark by construction, and the
+   two cross-fade on one curve and one clock. the sun's mark is faded and not
+   the button, so the button keeps the off fade the chips give it and the sun
+   returns to exactly that look. the glyph is not lifted, so it is centred on
+   the sun's mark. a green card the person put in docked, deferred or done
+   keeps its sun, below */
 :root{
   --hist-glyph-w:11px; --hist-glyph-h:7px;
   --bar-mark:10px; --cardspin-s:11px;
@@ -151,12 +152,18 @@
 .topbar > .cardspin{grid-area:sun; place-self:center}
 .sunbtn svg{transition:opacity var(--spin-fade) var(--gentle)}
 .topbar:has(> .cardspin.on) .sunbtn svg{opacity:0}
-/* A working docked card still needs its sun to return to Doing. Its spinner
-   shares the faded Docked chip's seat instead. */
+/* A working card in Docked, Deferred or Done still needs its sun to return to
+   Doing. Its spinner shares the seat of its own section's faded chip instead,
+   whose mark makes way for it as the sun's does in Doing. The bar builds the
+   moon and the cross after the spinner, so it is lifted over those two. */
 .topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin{grid-area:dock}
-.topbar:has(> .cardspin.on) .dockbtn[aria-disabled="true"] svg{opacity:0}
-.topbar:has(> .dockbtn[aria-disabled="true"]) .sunbtn svg{opacity:1}
-.dockbtn svg{transition:opacity var(--spin-fade) var(--gentle)}
+.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin{grid-area:moon; z-index:1}
+.topbar:has(> .xbtn[aria-disabled="true"]) > .cardspin{grid-area:cross; z-index:1}
+.topbar:has(> .cardspin.on) :is(.dockbtn, .arcbtn)[aria-disabled="true"] svg{opacity:0}
+.topbar:has(> .cardspin.on) .xbtn[aria-disabled="true"]::before,
+.topbar:has(> .cardspin.on) .xbtn[aria-disabled="true"]::after{opacity:0}
+.topbar:has(> :is(.dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]) .sunbtn svg{opacity:1}
+.dockbtn svg, .arcbtn svg, .xbtn::before, .xbtn::after{transition:opacity var(--spin-fade) var(--gentle)}
 
 /* The sun, the cloud and the moon are drawn --chip-scale times --bar-mark; the
    cross is drawn as it always was, its bars --bar-mark long and --cross-t thick.
@@ -172,11 +179,12 @@
    its pixels. the cloud's and the moon's seats are moved by the same amount the
    other way, so the four centres of mass stand an even step apart: the seats
    of the sun and the cross keep their places and the two between take the
-   spaces. a spinner that stands in the cloud's seat moves with it */
+   spaces. a spinner that stands in the cloud's or the moon's seat moves with it */
 .topbar{--chip-w:calc(var(--bar-mark) * var(--chip-scale))}
 .topbar > .dockbtn{position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
 .topbar > .arcbtn{position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
 .topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin{position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
+.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin{position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
 
 /* The head and the ticket border boxes share the pane's side insets. Each
    triangle points at that edge from inside the box. Exclude the head's top
@@ -1666,7 +1674,7 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    one, in index.html (#magicbox), and the phone the same in m.html (#mbface). the bar stands at the box's top on the
    board, in a portrait window too, and at its foot on the phone, where m.html
    puts it after what the box holds and turns the far edge's white over */
-.magicbox{display:flex; flex-direction:column; overflow:hidden;
+.magicbox{display:flex; flex-direction:column; overflow:hidden; position:relative;
   /* its own lengths, in the board's pixels; the phone gives them in its own
      (m.html). --mb-x is the cross's seat and --mb-gap the space round it: the
      bar, --mb-bar, is the seat and that gap over and under it, still shorter
@@ -1815,6 +1823,30 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    came, and it comes off at once, before any click */
 .magicbox .mbcover{position:absolute; inset:0}
 .magicbox.over .mbcover{display:none}
+/* a page wider than its box that is shown at its true size (MagicBox.DESIGN_FIT off, magicView's
+   fitDesign) is scrolled sideways by the box; shown shrunk to fit, which it is by default, it has
+   nothing to scroll */
+.magicbox .mbbody.wide{overflow-x:auto}
+/* where a page's copy cannot be made by the board itself (magicView's copySheet), the text comes up
+   over the middle of the box, selected, with a Copy button that is the board's own tap, and a cross
+   that puts it away. a sheet of the card's own white, edge and corner, never taller than the box,
+   which is as short as 100 px of page and its bar: the text gives way there, and the hint keeps no
+   room until it is said */
+.magicbox .mbcopy{position:absolute; z-index:5; left:10px; right:10px; top:50%; transform:translateY(-50%);
+  display:flex; flex-direction:column; gap:8px; padding:12px; box-sizing:border-box; max-height:calc(100% - 8px);
+  background:var(--card); border:var(--edge) solid var(--line); border-radius:7px}
+.magicbox .mbcopytext{display:block; box-sizing:border-box; width:100%; flex:0 1 6.5em; min-height:2em; margin:0; resize:none; padding:8px;
+  border:var(--edge) solid var(--line); border-radius:5px; background:color-mix(in srgb, var(--ink) 4%, var(--card));
+  color:var(--ink); font:13px/1.4 ui-monospace, Menlo, monospace; -webkit-user-select:text; user-select:text}
+.magicbox .mbcopyhint{min-height:1.3em; color:var(--sub); font:13px/1.3 var(--inter)}
+.magicbox .mbcopyhint:empty{display:none}
+.magicbox .mbcopyrow{display:flex; gap:8px; justify-content:flex-end}
+.magicbox :is(.mbcopygo, .mbcopyaway){min-width:44px; min-height:36px; padding:0 14px; cursor:pointer;
+  border:var(--edge) solid var(--line); border-radius:7px; color:var(--ink); font:625 15px/1 var(--inter);
+  background:color-mix(in srgb, var(--ink) 4%, var(--card))}
+.magicbox :is(.mbcopygo, .mbcopyaway):hover{background:color-mix(in srgb, #000 calc(var(--press) / 2), color-mix(in srgb, var(--ink) 4%, var(--card)))}
+.magicbox :is(.mbcopygo, .mbcopyaway):active{background:color-mix(in srgb, #000 var(--press), color-mix(in srgb, var(--ink) 4%, var(--card)))}
+.magicbox :is(.mbcopygo, .mbcopyaway):focus-visible{outline:2px solid var(--line); outline-offset:2px}
 /* a site that will not be framed: the box comes square, and in its middle a
    smaller box with the site's name and the mark for opening it in a new page,
    which it does when clicked. a breath of the board's ink over the card's

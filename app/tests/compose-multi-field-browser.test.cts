@@ -20,7 +20,7 @@
 // end with the caret in the editor and the pick where it was. No focus
 // behaviour is being changed; this is the regression that says so.
 //
-// The harness is tests/compose-cdp-fixture.cjs: a browser that is already
+// The harness is tests/compose-cdp-fixture.cts: a browser that is already
 // running, and every tab made in the background. Nothing here launches,
 // activates or closes a browser.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");

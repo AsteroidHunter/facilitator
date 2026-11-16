@@ -18,7 +18,7 @@
 // it, outside the quote. Nested depth is checked as the limit it is and not as
 // a thing being fixed.
 //
-// The harness is tests/compose-cdp-fixture.cjs, which connects to a browser
+// The harness is tests/compose-cdp-fixture.cts, which connects to a browser
 // that is already running and makes every tab in the background. Nothing here
 // launches, activates or closes a browser.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");

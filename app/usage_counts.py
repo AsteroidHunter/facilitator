@@ -193,7 +193,6 @@ UNSENT_TOKENS = frozenset(("tokens_claude", "tokens_codex", "tokens_codex_cache_
                            "tokens_off_board", "tokens_board_unknown", "tokens_board_unknown_new"))
 FEEDBACK_EVENT = "feedback sent"
 FEEDBACK_MAX = 5000       # the most characters one feedback message may hold
-SETTING = "usagecounts"   # the board setting: "0" is off; missing or anything else is on
 TIMEOUT = 10.0            # seconds one send may take
 FIRST_LOOK = 300          # seconds after the board starts before the first look
 LOOK_EVERY = 900          # seconds between looks, so a day goes out within this of midnight

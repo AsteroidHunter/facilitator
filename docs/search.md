@@ -29,7 +29,7 @@ A card in the Bin is searched only when a search asks for the Bin. A card delete
 | `prefix` | `1` lets the last word match the start of longer words, for a box that searches as you type. |
 | `limit`, `offset` | Up to 100 results a page (20 by default), and where the page starts. |
 
-For example, the cards made in September that mention the fence, and every card in the `garden` lane changed since October, from the folder you cloned (`-K data/agent.curl` sends the board's key, which it asks every caller for; see [Who can reach the board](privacy.md#who-can-reach-the-board)):
+For example, the cards made in September that mention the fence, and every card in the `garden` lane changed since October, run in Terminal from the board's folder, `~/Library/Application Support/Facilitator/board` (`-K data/agent.curl` sends the board's key, which it asks every caller for; see [Who can reach the board](privacy.md#who-can-reach-the-board)):
 
 ```sh
 curl -s -K data/agent.curl 'http://127.0.0.1:8877/search?q=fence&from=2026-09-01&to=2026-09-30'
@@ -44,7 +44,7 @@ Each result names the card (`card`, `title`, `lane`, `section`, `created`, `chan
 
 The board needs two things: the model, run by one of the three programs below, and numpy, which holds the model's answers. Neither is part of the board's own install, and the board runs as before without them.
 
-The board's optional packages go into `data/search-packages`, a folder of their own: `facilitator update` keeps `data/.venv` to exactly what the board itself needs, and leaves this folder alone. Run every command below from the top of the checkout.
+The board's optional packages go into `data/search-packages`, a folder of their own, which an update of the app leaves alone. Run every command below in Terminal, from the board's folder, `~/Library/Application Support/Facilitator/board` (see [What setup puts on your Mac](install.md#what-setup-puts-on-your-mac)). The install commands use uv, which setup does not put on your Mac: get it from [docs.astral.sh/uv](https://docs.astral.sh/uv/) first.
 
 ### With Ollama (recommended)
 
@@ -71,7 +71,7 @@ Ollama runs the model in its own app, so the board itself stays small.
    "search": {"embedder": "ollama", "model": "embeddinggemma-2:270m-q8_0-text", "dims": 512}
    ```
 
-4. Restart the board with `facilitator restart`, and check `curl -s -K data/agent.curl http://127.0.0.1:8877/search/status`: `semantic.state` turns `ready`, and `waiting` counts down to 0 as the model reads the board, newest first. Searches use the model as soon as it is ready, for what it has read so far.
+4. Quit Facilitator and open it again, and check `curl -s -K data/agent.curl http://127.0.0.1:8877/search/status`: `semantic.state` turns `ready`, and `waiting` counts down to 0 as the model reads the board, newest first. Searches use the model as soon as it is ready, for what it has read so far.
 
 Ollama answers at `http://127.0.0.1:11434`; name another port with `"url"`. If Ollama is not running, the board searches by words and tries the model again every minute.
 

@@ -185,16 +185,6 @@
   // positions stay intact. The column is the marker plus one ch.
   const MARK_STEP = 1;
 
-  // How much of a line the angles of a top level quote take, for the arithmetic
-  // an item's column is worked out with: the item's own indent begins after
-  // them. Where the angles are DRAWN is a different question, and the parse
-  // answers that one, by its own QuoteMark nodes; see the walk below.
-  const QUOTE_ANGLES = /^[ \t]*(?:>[ \t]?)+/;
-  function quoteWidth(text: string) {
-    const angles = QUOTE_ANGLES.exec(text);
-    return angles ? angles[0].length : 0;
-  }
-
   // a run of the document's own characters given an exact width. the width is
   // written on the span because it is different on every line
   function box(D: Cm6["Decoration"], cls: string, width: number) {
@@ -1112,7 +1102,7 @@
   // lone backtick in the row. Markup hidden at the edge goes with the words
   // here. A quote's angles stay: they are the quote, and not words in it. A
   // pick is the editor's to delete.
-  function deleteToRowEdge(C: Cm6, view: CmView, forward: boolean) {
+  function deleteToRowEdge(view: CmView, forward: boolean) {
     const state = view.state, range = state.selection.main;
     if (state.selection.ranges.length > 1 || !range.empty) return false;
     const line = state.doc.lineAt(range.head), drawn = state.field(layerExtension!).deco;
@@ -1557,8 +1547,8 @@
       { key: "Mod-b", run: view => markWords(view, "**") },
       { key: "Mod-i", run: view => markWords(view, "*") },
       { key: "Mod-k", run: linkWords },
-      { mac: "Mod-Backspace", run: view => deleteToRowEdge(C, view, false) },
-      { mac: "Mod-Delete", run: view => deleteToRowEdge(C, view, true) },
+      { mac: "Mod-Backspace", run: view => deleteToRowEdge(view, false) },
+      { mac: "Mod-Delete", run: view => deleteToRowEdge(view, true) },
       { key: "Alt-ArrowUp", run: view => paragraphEdge(view, false), shift: view => paragraphStep(view, false) },
       { key: "Alt-ArrowDown", run: view => paragraphEdge(view, true), shift: view => paragraphStep(view, true) },
       // The editor's stock return bindings are not among the two things that

@@ -25,7 +25,7 @@
 // is compared byte for byte, and the shapes that were already right are checked
 // to still be right.
 //
-// The harness is tests/compose-cdp-fixture.cjs: a browser that is already
+// The harness is tests/compose-cdp-fixture.cts: a browser that is already
 // running, and every tab made in the background. Nothing here launches,
 // activates or closes a browser.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");

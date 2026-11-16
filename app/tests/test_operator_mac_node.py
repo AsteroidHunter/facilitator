@@ -456,6 +456,27 @@ class Mac(unittest.TestCase):
         self.assertEqual((self.entry(lane)["pid"], self.entry("reused-pid")["pid"]), (None, None),
                          "what the record held of them is cleared")
 
+    def test_a_leftover_claude_code_agent_has_its_own_program_ended_first(self):
+        first, other = program_left(), program_left()
+        for pid in (first, other):
+            self.addCleanup(lambda pid=pid: os.killpg(pid, signal.SIGKILL) if not gone(pid) else None)
+        lane_a, _ = self.lane("left-claude")
+        lane_b, _ = self.lane("left-codex")
+        self.table["claude-like"] = {**self.table["fake"], "end_program_first": True}
+        entries = [{"lane": lane, "state": "running", "agent": agent, "pid": pid,
+                    "pid_start": round(acp.process_table()[pid][2])}
+                   for lane, agent, pid in ((lane_a, "claude-like", first), (lane_b, "fake", other))]
+        (self.folder / "agents.json").write_text(json.dumps({"version": 1, "agents": entries}))
+        mine = self.operator()
+        calls = []
+        real = acp.end_leftover
+        with mock.patch.object(acp, "end_leftover", lambda *a, **k: calls.append((a[0], k.get("program_first")))
+                               or real(*a, **k)):
+            self.assertEqual(mine.end_leftovers(), 2)
+        self.assertEqual(sorted(calls), sorted([(first, True), (other, False)]))
+        for pid in (first, other):
+            self.assertTrue(until(lambda pid=pid: gone(pid), 10))
+
     def test_end_leftover_ends_nothing_for_a_pid_that_is_not_running_or_is_another_process(self):
         self.assertFalse(acp.end_leftover(2 ** 22 + 12345, time.time()))
         other = subprocess.Popen(["sleep", "300"])
@@ -517,6 +538,43 @@ time.sleep(300)
         log = (self.folder / "operator.log").read_text()
         self.assertIn("did not end within 1 seconds, so it is killed and its agents are ended", log)
         self.assertIn("ended the program of an agent the operator left running (lane busy)", log)
+
+    def test_the_stop_ends_a_recorded_claude_code_agents_own_program_before_it_kills_the_operator(self):
+        proc = subprocess.Popen([sys.executable, "-c", self.STUBBORN, str(self.folder / "operator.lock")],
+                                stdout=subprocess.PIPE)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        self.addCleanup(proc.stdout.close)
+        self.assertEqual(proc.stdout.readline().strip(), b"holding")
+        # one agent whose entry says its own program goes first (Claude Code), and one that does not (Codex)
+        first, other = program_left(), program_left()
+        for pid in (first, other):
+            self.addCleanup(lambda pid=pid: os.killpg(pid, signal.SIGKILL) if not gone(pid) else None)
+        first_below, other_below = below(first), below(other)
+        records = [{"lane": lane, "state": "running", "agent": agent, "pid": pid,
+                    "pid_start": round(acp.process_table()[pid][2])}
+                   for lane, agent, pid in (("claude-lane", "fake-first", first), ("codex-lane", "fake-other", other))]
+        (self.folder / "agents.json").write_text(json.dumps({"version": 1, "agents": records}))
+        seen = []
+        real = acp.end_program
+
+        def watched(pid, started, *args, **kw):
+            before = proc.poll() is None
+            result = real(pid, started, *args, **kw)
+            seen.append((pid, before, proc.poll() is None, [p for p in first_below if not gone(p)]))
+            return result
+
+        with mock.patch.dict(agents.KNOWN, {"fake-first": {"end_program_first": True}, "fake-other": {}}), \
+                mock.patch.object(acp, "end_program", watched), mock.patch.object(agent_operator, "STOP_WAIT", 1):
+            self.assertEqual(self.quietly(agent_operator.stop, self.rec), 0)
+        # only the agent whose entry says so, with the operator still running before and after, the program gone
+        self.assertEqual(seen, [(first, True, True, [])])
+        self.assertEqual(proc.wait(10), -signal.SIGKILL)
+        for pid in (first, other, *first_below, *other_below):
+            self.assertTrue(until(lambda pid=pid: gone(pid), 10), "pid %d was left running" % pid)
+        log = (self.folder / "operator.log").read_text()
+        self.assertIn("did not end within 1 seconds, so it is killed", log)
+        self.assertNotIn(acp.KILLED_FIRST % acp.PROGRAM_FIRST_GRACE, log, "TERM was enough, so nothing was logged")
 
     def test_an_operator_that_ends_on_sigterm_is_not_killed_and_its_record_is_not_acted_on(self):
         script = self.STUBBORN.replace("signal.signal(signal.SIGTERM, signal.SIG_IGN)",

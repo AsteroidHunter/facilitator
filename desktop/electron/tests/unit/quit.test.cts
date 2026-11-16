@@ -54,8 +54,10 @@ test("the agents question counts the projects an agent listens on or holds a car
   const one = agentsQuestion(1);
   assert.equal(one.message, "Quit Facilitator?");
   assert.equal(one.detail, "Quitting also stops the agents this app started, and the board. Agents listening on 1 project " +
-                           "lose the board, and your phone can't reach it until you open Facilitator again.");
+                           "lose the board, and your phone can't reach it until you open Facilitator again. " +
+                           "Workers they started carry on when you open Facilitator again.");
   assert.match(agentsQuestion(3).detail, /on 3 projects lose the board/);
+  assert.match(agentsQuestion(3).detail, / Workers they started carry on when you open Facilitator again\.$/);
   assert.deepEqual(one.buttons, ["Quit", "Cancel"]);
   assert.equal(one.checkboxLabel, "Don't ask again");
 });

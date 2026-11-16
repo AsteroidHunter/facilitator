@@ -5,7 +5,7 @@
 // Tab reached a card button. responseScrollSource in card-logic.js treats
 // a focused element that is not a field as the page, unless it sits in the sent
 // box, the answered panel, another card or a panel the page names (keyPanels).
-// The pages' real handlers run in a VM (hotkey-pages.cjs); no browser.
+// The pages' real handlers run in a VM (hotkey-pages.cts); no browser.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const vm: typeof import("node:vm") = require("node:vm");

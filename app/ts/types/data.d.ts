@@ -155,6 +155,31 @@ interface RemoteFade {
   name: string;
   outdated?: boolean;
 }
+// a project of this Mac whose folder is in question, as each reading carries it (folderTrouble, the
+// folder watch in server.py): gone, replaced (another folder is at its path) or unsure (one folder
+// may be the renamed one, named by now, or more than one could be), the path it had and the one
+// folder it may have been renamed to, each written from ~ when it is inside the home folder
+interface FolderTrouble {
+  kind: "gone" | "replaced" | "unsure";
+  was: string;
+  now?: string;
+}
+// the line on such a project (folderTroubleLine): its words, and whether it offers Use it
+interface FolderTroubleLine {
+  kind: string;
+  text: string;
+  use: boolean;
+}
+// how a page takes part in the line's buttons (showFolderTrouble): its last reading, its way to say
+// a refusal, to read the board again, where its folder picker stands, and where the line stands
+interface FolderTroubleHost {
+  state(): HostState | null;
+  say(words: string): void;
+  poll(): Promise<unknown>;
+  picker(): FolderPickerOptions;
+  // where the line stands: the Mac's card (main), under its bar; none, the body
+  place?(): HTMLElement | null;
+}
 interface RemoteReading {
   servers: Record<string, RemoteServer>;
 }
@@ -240,6 +265,7 @@ interface BoardState {
   pwd: string;
   pwds: Record<string, string>;
   projects: BoardProject[];
+  folderTrouble?: Record<string, FolderTrouble>;
   remote: RemoteReading;
   phoneOff?: unknown;
   busy: Record<string, string | null>;
@@ -261,6 +287,8 @@ interface BoardState {
   agentTyping?: Record<string, string>;
   // the agents that stopped unexpectedly whose pop-ups are still to show (_crash_reading)
   crashes?: CrashNotice[];
+  // the html pages waiting to be drawn and checked before they are posted (_check_reading)
+  checks?: MagicCheckAsk[];
   onboarding?: boolean;
   update?: UpdateReading;
   setup?: SetupReading;
@@ -369,6 +397,7 @@ interface PhoneLive {
   agentTyping?: Record<string, string>;
   setup?: SetupReading | null;
   crashes?: CrashNotice[];
+  checks?: MagicCheckAsk[];
 }
 
 // the phone's reading, /m/state (_phone_state); the cards, the order's changes and
@@ -386,6 +415,7 @@ interface PhoneState {
   tabs?: BoardTabs;
   pwds?: Record<string, string>;
   projects?: BoardProject[];
+  folderTrouble?: Record<string, FolderTrouble>;
   epoch?: string;
   page?: string;
   delta?: number;
@@ -559,6 +589,10 @@ interface MagicBody {
   reason?: string;
   preview?: MagicPreview;
   widget?: string;
+  // the width a page says it is laid out at, 360 to 2000 (its box mark), and what the page
+  // kept of itself last time (the page store, _get_magic_body)
+  width?: number;
+  store?: MagicStore;
 }
 
 // a widget's record, for the page showing it (_get_magic_widget): the card, the widget's
@@ -573,6 +607,13 @@ interface MagicWidgetRecord {
   trev: number;
   state: unknown;
   srev: number;
+}
+
+// a page waiting to be drawn and checked: its id, to be fetched with (GET /magic/check), and
+// the card it is for
+interface MagicCheckAsk {
+  id: string;
+  box: string;
 }
 
 // a website's preview, for a site that will not be framed (_magic_preview): its title, its
