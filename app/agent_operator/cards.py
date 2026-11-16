@@ -243,10 +243,11 @@ SWITCH_OPENING = ("This message is from Facilitator's operator, not from a card.
                   "agent to %s in Facilitator's Settings, so the project's work moves to a new conversation on %s, "
                   "which starts from the handoff doc you write now. The new conversation receives the doc in its "
                   "first message, beside the project's cards, and knows nothing else of this conversation.\n\n")
-HANDOFF_BODY = ("Run your handoff skill (the skill named handoff; its instructions are in %s) and write the doc "
-                "to exactly this file, in this project's own handoffs folder, which Facilitator keeps for the "
-                "project's handoff docs and which you can write in:\n\n%s\n\n"
-                "- Write that one file. It does not exist yet; do not choose another name or folder, even where "
+HANDOFF_RUN = ("Run your handoff skill (the skill named handoff; its instructions are in %s) and write the doc "
+               "to exactly this file, in this project's own handoffs folder, which Facilitator keeps for the "
+               "project's handoff docs and which you can write in:\n\n%s\n\n")
+# the rules for the one file and its frontmatter, which the separate agent's message (separate_text) keeps as they are
+HANDOFF_FILE = ("- Write that one file. It does not exist yet; do not choose another name or folder, even where "
                 "the handoff skill names another place.\n"
                 "- Start the doc with this YAML frontmatter, whatever the handoff skill says about frontmatter. "
                 "Keep \"[[handover]]\" in its links: handover.md, in the same folder, lists the project's handoff "
@@ -254,16 +255,60 @@ HANDOFF_BODY = ("Run your handoff skill (the skill named handoff; its instructio
                 "doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very "
                 "low, and description to one or two plain sentences saying what the doc covers.\n\n"
                 "---\ntags:\nlinks:\n  - \"[[handover]]\"\ncreated: %s\nupdated: %s\nstatus: complete\n"
-                "importance:\ndescription:\n---\n\n"
-                "- In this turn, post nothing on any card, start no worker or background command, and ask the "
+                "importance:\ndescription:\n---\n\n")
+HANDOFF_TAIL = ("- In this turn, post nothing on any card, start no worker or background command, and ask the "
                 "person nothing: nothing you write here is posted. A step that needs the person's OK is asked on the "
                 "project's newest free Omni ticket or a new one, and the turn waits for the answer.\n"
                 "- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter's "
                 "importance, for one), make the choice yourself and write it into the doc; never ask.\n"
                 "- Once the doc is written and checked, end your turn with its path as your last message.")
+HANDOFF_BODY = HANDOFF_RUN + HANDOFF_FILE + HANDOFF_TAIL
 # a conversation due for a handoff is asked: its opening, the line that gives it its code name (%s, empty when
 # it has none), then the body
 HANDOFF_NOTE = HANDOFF_OPENING + "%s" + HANDOFF_BODY
+
+# what a separate agent is asked in the operator's own message (lanes.py, _Helper.write_doc): the old conversation
+# could not write its own doc because its plan's usage limit is reached, so an agent of the other kind, started only for
+# this, writes it from the old conversation as the old agent's program read it back into a file. The one file and its
+# frontmatter are the handoff turn's (HANDOFF_FILE); the rest is its own. The doc's path and the conversation file's
+# each sit alone on a line; the doc the old agent left half written (SEPARATE_PARTIAL) is named inside a sentence
+SEPARATE_OPENING = ("This message is from Facilitator's operator, not from a card. The person switched this project's "
+                    "agent from %(old_label)s to %(new_label)s in Facilitator's Settings. The %(old_label)s "
+                    "conversation that worked on this project, %(old_name)s, could not write its own handoff doc, "
+                    "because its %(old_plan)s plan's usage limit is reached (%(old_label)s said: \"%(words)s\"). "
+                    "You are a separate %(new_label)s agent, started only to write that doc in its place, and you "
+                    "were not in that conversation. A new %(new_label)s conversation takes the project's work over: "
+                    "it receives the doc you write in its first message, beside the project's cards, and knows "
+                    "nothing else of %(old_name)s.\n\n"
+                    "%(old_label)s read the conversation back from its saved file into this file, oldest first, with "
+                    "the newest part at the end (%(size)d bytes in %(lines)d lines):\n\n%(transcript)s\n\n")
+SEPARATE_SOURCES = ("Its last message is the operator's request that %(old_name)s write this doc, which the plan's "
+                    "limit stopped. %(partial)sEarlier handoff docs of this project are in the same folder, listed in "
+                    "handover.md; if the conversation began from one, its first message holds it. That file, the "
+                    "earlier docs and the project's own files are your only sources: read as much of the "
+                    "conversation as you need, from the end back, to know where the work stands.\n\n")
+SEPARATE_PARTIAL = ("It had started writing its doc in %s before its plan ran out; that file may be unfinished, and "
+                    "you may use what it holds. ")
+SEPARATE_RUN = ("Run your handoff skill (the skill named handoff; its instructions are in %(skill)s) on what you "
+                "read, and write the doc to exactly this file, in this project's own handoffs folder, which you can "
+                "write in:\n\n%(path)s\n\n")
+SEPARATE_RULES = ("- The doc is %(old_name)s's handoff: name %(old_name)s as the conversation it hands on, and name "
+                  "earlier conversations and workers by the code names it uses. In the description, say that a "
+                  "separate %(new_label)s agent wrote it from the saved conversation because the %(old_plan)s "
+                  "plan's usage limit was reached.\n"
+                  "- Write only what the conversation or the project's files show. Never write that the person "
+                  "approved, decided or asked for something the conversation does not show them saying; where "
+                  "something is unclear, say so in the doc.\n"
+                  "- In this turn, change no file but the doc, post nothing on any card, start no worker or "
+                  "background command, and ask the person nothing: no one can answer you here, and a request for an "
+                  "OK is refused. Where the handoff skill, or a skill it calls, says to ask the person, make the "
+                  "choice yourself and write it into the doc.\n"
+                  "- Once the doc is written and checked, end your turn with its path as your last message.")
+
+# the one reply a card gets when both plans are used up during a switch (Lanes._elsewhere_doc): the old agent's plan and
+# the other agent's, then the other agent's name. The words are the person's, approved as written
+BOTH_PLANS_OUT = ("Your %s and %s plans have both reached their usage limits, so this project can't switch to %s "
+                  "yet. Send a new message on the card once either limit resets, and Facilitator will try again.")
 
 # a request for the person's OK, as the card shows it
 ASK_HEADER = "%s asks before going on: %s"
@@ -767,6 +812,28 @@ def switch_text(new_label, skill, path, day, notes=(), name=None):
     if notes:
         text += _notes_text(notes)
     return text
+
+
+def separate_text(old_label, new_label, old_plan, words, old_name, transcript, size, lines, partial, skill, path,
+                  day):
+    """The message, with no card attached, asking a separate agent (a new session of the other agent's kind, started
+    only for this, new_label) to write the handoff doc of a conversation (old_name, on old_label) that could not write
+    it, since its plan (old_plan) has reached its usage limit, which old_label said in words. transcript is the file
+    the conversation was read back into (size bytes, lines lines, oldest first), partial the file the old agent had
+    begun its own doc in, when it holds something (else None), skill the file of the handoff skill, path the one file
+    the doc goes in and day (yyyymmdd) the date of its frontmatter. Nothing the turn writes is posted."""
+    fields = {"old_label": old_label, "new_label": new_label, "old_plan": old_plan, "words": words,
+              "old_name": old_name, "transcript": transcript, "size": size, "lines": lines, "skill": skill,
+              "path": path, "partial": SEPARATE_PARTIAL % partial if partial else ""}
+    return (SEPARATE_OPENING % fields + SEPARATE_SOURCES % fields + SEPARATE_RUN % fields
+            + HANDOFF_FILE % (day, day) + SEPARATE_RULES % fields)
+
+
+def both_plans_out(old_plan, new_plan, new_label):
+    """The reply for a card when the plan of the agent that was to write a switch's handoff doc (old_plan) and the
+    plan of the agent the project moves to (new_plan) have both reached their usage limits: the project cannot
+    switch to new_label yet."""
+    return BOTH_PLANS_OUT % (old_plan, new_plan, new_label)
 
 
 def _notes_text(notes):

@@ -46,8 +46,12 @@ What it does besides is asked for with environment variables:
                            {"permission": <outcome>}, {"cancel": true} for a session/cancel,
                            {"picked_up": {"how": "resume" or "load", "sessionId": ..., "cwd": ...}},
                            {"directories": {"how": "new", "resume" or "load", "folders": the
-                           session's additionalDirectories}} when it was given any, and
-                           {"closed": sessionId} for a session/close
+                           session's additionalDirectories}} when it was given any,
+                           {"closed": sessionId} for a session/close, and, for a handoff turn that
+                           names a conversation file (a line that is an absolute path ending .txt),
+                           {"transcript": {"path": ..., "bytes": ..., "lines": ...}} as that file is
+                           when the prompt comes ("exists": false when it is not there)
+  FAKE_ACP_CWD_LOG         append {"cwd": folder} to this file for each session/new
   FAKE_ACP_PROMPTS         append each prompt's text to this file, as {"prompt": text, "model",
                            "mode", "effort"}
   FAKE_ACP_SETTINGS        append each change asked for, in order, as {"set": [what, value],
@@ -78,8 +82,13 @@ What it does besides is asked for with environment variables:
                            has run out; "write" writes FAKE_CODEX_HANDOFF_TEXT (or a short doc) to the file
                            the prompt names (a line that is an absolute path ending .md), mode 644, and
                            ends its turn with the path as its last message; "none" ends its turn the
-                           same way and writes nothing. Each writes {"handoff": path} to FAKE_ACP_LOG. Any
-                           other value, and any other prompt, is answered as usual
+                           same way and writes nothing; "stall" never answers; "ask" asks permission
+                           ("Write the handoff doc": Codex's option that allows once, and its option that
+                           rejects it, kind reject_once) and writes the doc only when allowed, else ends
+                           its turn "cancelled" with no doc, the outcome logged as {"permission": outcome}.
+                           Each writes {"handoff": path} to FAKE_ACP_LOG. Any other value, and any other
+                           prompt, is answered as usual
+  FAKE_CODEX_HANDOFF_SECONDS seconds a handoff turn waits before it answers as FAKE_CODEX_HANDOFF says
   FAKE_CODEX_WAKE_SECONDS  seconds a prompt telling it that work ended after its turn (one that
                            starts "Work you started") waits before its message, as a turn that
                            checks the result takes a while
@@ -122,6 +131,8 @@ COUNT = [0]
 HANDOFF_ASKED = "Run your handoff skill"
 # FAKE_CODEX_HANDOFF's modes that end the handoff turn in an error, and the codexErrorInfo each gives
 HANDOFF_ERRORS = {"out": "usageLimitExceeded", "ratelimit": "rateLimitExceeded"}
+HANDOFF_ASK = [{"optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once"},
+               {"optionId": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once"}]
 HANDOFF_DOC = "---\nstatus: complete\n---\n\n# Handoff\n\nWhere the work stands, from the fake Codex agent.\n"
 
 
@@ -129,6 +140,25 @@ def handoff_path(text):
     """The file a handoff turn names (a line that is an absolute path ending .md), or None."""
     return next((line.strip() for line in text.splitlines()
                  if line.strip().startswith("/") and line.strip().endswith(".md")), None)
+
+
+def transcript_path(text):
+    """The conversation file a handoff turn names (a line that is an absolute path ending .txt), or None."""
+    return next((line.strip() for line in text.splitlines()
+                 if line.strip().startswith("/") and line.strip().endswith(".txt")), None)
+
+
+def note_transcript(text):
+    """The conversation file the turn names, as it is now, logged."""
+    found = transcript_path(text)
+    if found is None:
+        return
+    try:
+        with open(found, "rb") as f:
+            data = f.read()
+        log({"transcript": {"path": found, "bytes": len(data), "lines": data.count(b"\n")}})
+    except OSError:
+        log({"transcript": {"path": found, "exists": False}})
 
 
 def send(message):
@@ -313,6 +343,30 @@ def prompt(ident, text, session):
     last = text.splitlines()[-1] if text.splitlines() else ""
     COUNT[0] += 1
     n = COUNT[0]
+    if HANDOFF_ASKED in text and os.environ.get("FAKE_CODEX_HANDOFF"):
+        note_transcript(text)
+        if os.environ.get("FAKE_CODEX_HANDOFF_SECONDS"):
+            time.sleep(float(os.environ["FAKE_CODEX_HANDOFF_SECONDS"]))
+    if HANDOFF_ASKED in text and os.environ.get("FAKE_CODEX_HANDOFF") == "stall":
+        log({"handoff": handoff_path(text)})
+        return
+    if HANDOFF_ASKED in text and os.environ.get("FAKE_CODEX_HANDOFF") == "ask" and handoff_path(text):
+        log({"handoff": handoff_path(text)})
+        answer = ask(9100 + n, {"sessionId": CURRENT[0], "options": HANDOFF_ASK,
+                                "toolCall": {"toolCallId": "call_hask%d" % n, "title": "Write the handoff doc",
+                                             "kind": "edit", "status": "pending"}})
+        outcome = (answer or {}).get("result", {}).get("outcome") if answer else {"outcome": "cancelled"}
+        log({"permission": outcome})
+        if not (outcome.get("outcome") == "selected" and outcome.get("optionId") == "allow_once"):
+            reply(ident, {"stopReason": "cancelled"})
+            return
+        with open(handoff_path(text), "w") as f:
+            f.write(os.environ.get("FAKE_CODEX_HANDOFF_TEXT") or HANDOFF_DOC)
+        os.chmod(handoff_path(text), 0o644)
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "hm%d" % n,
+                "content": {"type": "text", "text": "Wrote the handoff doc.\n\n" + handoff_path(text)}})
+        reply(ident, {"stopReason": "end_turn"})
+        return
     if HANDOFF_ASKED in text and os.environ.get("FAKE_CODEX_HANDOFF") in HANDOFF_ERRORS:
         error(ident, -32603, "Internal error", {"message": "You've hit your usage limit.",
                                                 "codexErrorInfo": HANDOFF_ERRORS[os.environ["FAKE_CODEX_HANDOFF"]]})
@@ -417,6 +471,7 @@ def main():
                           "authMethods": [{"id": "api-key", "name": "API Key"}]})
         elif method == "session/new":
             opened(params, "new")
+            log({"cwd": params.get("cwd")}, "FAKE_ACP_CWD_LOG")
             CURRENT[0] = open_session()
             session.update(mode=initial_mode(), model="gpt-6.1-sol", effort="xhigh")
             reply(ident, session_answer(session, sessionId=CURRENT[0]))

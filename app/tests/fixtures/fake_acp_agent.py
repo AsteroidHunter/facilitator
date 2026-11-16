@@ -24,7 +24,12 @@ gives in the program's table entry:
   FAKE_ACP_LOG             append what it learned of the client, one JSON object per line:
                            {"permission": <outcome>}, {"unknown_method": <error>},
                            {"picked_up": {"how": "resume" or "load", "sessionId": ..., "cwd": ...,
-                           "meta": ...}} for a conversation the client asked it to pick up again
+                           "meta": ...}} for a conversation the client asked it to pick up again,
+                           and, for a handoff turn that names a conversation file (a line that is an
+                           absolute path ending .txt), {"transcript": {"path": ..., "bytes": ...,
+                           "lines": ...}} as that file is when the prompt comes ("exists": false when
+                           it is not there)
+  FAKE_ACP_CWD_LOG         append {"cwd": folder} to this file for each session/new
 
   FAKE_ACP_PERMISSION      a prompt that holds the words "run something" asks permission before
                            its final message and waits for the answer, reading what else comes
@@ -380,8 +385,8 @@ def send(message):
     sys.stdout.flush()
 
 
-def log(entry):
-    path = os.environ.get("FAKE_ACP_LOG")
+def log(entry, name="FAKE_ACP_LOG"):
+    path = os.environ.get(name)
     if path:
         with open(path, "a") as f:
             f.write(json.dumps(entry) + "\n")
@@ -649,11 +654,31 @@ def handoff_path(text):
                  if line.strip().startswith("/") and line.strip().endswith(".md")), None)
 
 
+def transcript_path(text):
+    """The conversation file a handoff turn names (a line that is an absolute path ending .txt), or None."""
+    return next((line.strip() for line in text.splitlines()
+                 if line.strip().startswith("/") and line.strip().endswith(".txt")), None)
+
+
+def note_transcript(text):
+    """The conversation file the turn names, as it is now, logged."""
+    found = transcript_path(text)
+    if found is None:
+        return
+    try:
+        with open(found, "rb") as f:
+            data = f.read()
+        log({"transcript": {"path": found, "bytes": len(data), "lines": data.count(b"\n")}})
+    except OSError:
+        log({"transcript": {"path": found, "exists": False}})
+
+
 def handoff_turn(ident, path, text=""):
     """Answer the operator's handoff turn (text) as FAKE_ACP_HANDOFF says.
     False when the turn is left unanswered (stall)."""
     how = os.environ.get("FAKE_ACP_HANDOFF")
     log({"handoff": path})
+    note_transcript(text)
     if how == "stall":
         return False
     if os.environ.get("FAKE_ACP_HANDOFF_SECONDS"):
@@ -943,6 +968,7 @@ def main():
                 send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32603, "message": "Internal error"}})
                 continue
             opened(params, "new")
+            log({"cwd": params.get("cwd")}, "FAKE_ACP_CWD_LOG")
             if os.environ.get("FAKE_ACP_WORKERS"):
                 log({"session_meta": params.get("_meta")})
             CURRENT[0] = open_session()
