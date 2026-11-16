@@ -67,7 +67,7 @@ test("an environment is made from a Python by its pyvenv.cfg home", () => {
   assert.equal(venvMadeFrom("home = /private/x\n", "/x", (a, b) => a.replace("/private", "") === b), true);
 });
 
-const pyList = (files: Record<string, string>, links: Record<string, string> = {}, version = "3.14.10+20261026") =>
+const pyList = (files: Record<string, string>, links: Record<string, string> = {}, version = "3.14.10+20261110") =>
   JSON.stringify({ version, files, links });
 
 test("the Python copy sits beside the board folder, in the app's own Library folder", () => {
@@ -78,7 +78,7 @@ test("the Python copy sits beside the board folder, in the app's own Library fol
 test("a Python list is a version, a hash for every file and a target for every link, all inside the copy", () => {
   const good = parsePythonList(pyList({ "bin/python3.14": HASH, "lib/x.py": HASH }, { "bin/python3": "python3.14", "lib/up": "../bin/python3.14" }));
   assert.ok(good);
-  assert.equal(good.version, "3.14.10+20261026");
+  assert.equal(good.version, "3.14.10+20261110");
   assert.deepEqual(good.links, { "bin/python3": "python3.14", "lib/up": "../bin/python3.14" });
   for (const bad of [null, "", "broken", "[]", "null", pyList({}), JSON.stringify({ version: "1", files: { a: HASH } }),
                      JSON.stringify({ version: "", files: { a: HASH }, links: {} }), pyList({ a: "short" }), pyList({ a: HASH.toUpperCase() }),

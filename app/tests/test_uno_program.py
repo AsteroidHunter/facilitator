@@ -136,6 +136,9 @@ def make_base(base, home):
                 or (folder == top_app and name in ("tests", "ts"))]
     shutil.copytree(APP, base / "app", ignore=leave_out)
     shutil.copytree(CHECKOUT / ".agents", base / ".agents", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(CHECKOUT / "docs", base / "docs", ignore=shutil.ignore_patterns("images"))
+    (base / "docs" / "images").mkdir()
+    (base / "docs" / "images" / "fixture.svg").write_text("never program\n")
     for part in ("scripts", "src"):
         shutil.copytree(CHECKOUT / "desktop" / "electron" / part, base / "desktop" / "electron" / part)
     (base / "README.md").write_text("never program\n")
@@ -187,10 +190,12 @@ def stamps(root):
 
 def program_files(clone, env):
     """The tracked files that are the program, worked out here on their own:
-    the launchers at the top, app/ but its tests and TypeScript, .agents/."""
+    the launchers at the top, app/ but its tests and TypeScript, .agents/, and
+    the help pages in docs/ but not its images."""
     listed = git(clone, "ls-files", "-z", env=env).split("\0")
     return sorted(rel for rel in listed if rel and (rel in TOP_FILES or (
-        rel.startswith(("app/", ".agents/")) and not rel.startswith(("app/tests/", "app/ts/")))))
+        rel.startswith(("app/", ".agents/", "docs/"))
+        and not rel.startswith(("app/tests/", "app/ts/", "docs/images/")))))
 
 
 class BoardInUno(scratch_board.ScratchBoard):
@@ -429,11 +434,13 @@ class UnoProgram(unittest.TestCase):
         self.first()
         manifest = self.manifest()
         for never in ("app/untracked.py", "app/tests/test_fixture.py", "app/tests/untracked_test.py", "app/ts/fixture.ts",
-                      "README.md", ".gitignore", "data/state.json", "data/desktop-app.json"):
+                      "docs/images/fixture.svg", "README.md", ".gitignore", "data/state.json", "data/desktop-app.json"):
             self.assertNotIn(never, manifest["files"])
             self.assertFalse((self.board / never).exists(), never)
         for never in ("desktop", "data", "README.md", ".git", ".gitignore"):
             self.assertFalse((self.board / never).exists(), never)
+        self.assertTrue((self.board / "docs" / "README.md").is_file())
+        self.assertFalse((self.board / "docs" / "images").exists())
         self.assertFalse((self.board / "app" / "tests").exists())
         self.assertFalse((self.board / "app" / "ts").exists())
 
