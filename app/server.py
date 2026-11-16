@@ -7834,6 +7834,7 @@ class Query(dict):
     agent: bool = False
     operator: bool = False
     remote_lane: str | None = None
+    remote_server: str | None = None      # the id of the server whose agent door the request came through
 
     def one(self, name: str, default: str = "") -> str:
         values = self.get(name)
@@ -12944,7 +12945,7 @@ def _followup_add(q: Query, bid: str, after: str, words: str, latest: float, fix
     _state["next_schedule"] = int(_state.get("next_schedule", 1)) + 1
     agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
     rec = {"id": sid, "kind": "after", "text": words, "by": agent, "made": now, "next": latest,
-           "said": "", "start": latest, "zone": zone, "after": after}
+           "said": "", "start": latest, "zone": zone, "after": after, "afterTitle": other.get("title", "")}
     if fixed:
         rec["fixed"] = True
     _set_schedules(box, [*(box.get("schedules") or []), rec])
@@ -13000,13 +13001,38 @@ def _followups_on(bid: str) -> list:
             if s["kind"] == "after" and s["after"] == bid and _followup_ready(s) is None]
 
 
+def _server_name(sid: str) -> str:
+    """A paired server by the name the person gave it when pairing it, or by its
+    id when its record has none: what a mark through its door is said to be by."""
+    record = _remote.server(sid) if _remote is not None else None
+    return _agent_cut((record or {}).get("name")) or _agent_cut(sid)
+
+
+def _followup_title(s: dict, box: dict, card: dict | None) -> str:
+    """The title a follow-up's post names the card it waited on by. A card of a
+    paired server's project, waited on from a card that is not on that server,
+    goes by the title it had when the follow-up was set (afterTitle), or by its
+    id for a follow-up set before that title was kept: the server can rename
+    its card at any time, and those words must not reach an agent here. Any
+    other card goes by the title it has now, and a card that is gone by its id.
+    box is the card the follow-up is on, card the one it waits on. Callers hold
+    _lock."""
+    if card is None:
+        return s["after"]
+    there = _lane_server(card.get("project", "facilitator"))
+    if there and there != _lane_server(box.get("project", "facilitator")):
+        kept = s.get("afterTitle")
+        return kept if isinstance(kept, str) else s["after"]
+    return card.get("title", "")
+
+
 def _followups_orphaned(card: dict) -> None:
     """A card deleted for good: every follow-up waiting on its work is
     readied, to post at the board's next look that the card was deleted.
     Caller holds _lock and saves."""
     now = _sched_now()
-    for _, s in _followups_on(card["id"]):
-        s["ready"] = {"at": now, "why": "deleted", "title": card.get("title", "")}
+    for box, s in _followups_on(card["id"]):
+        s["ready"] = {"at": now, "why": "deleted", "title": _followup_title(s, box, card)}
 
 
 def _post_work_done(q: Query, text: str):
@@ -13025,11 +13051,16 @@ def _post_work_done(q: Query, text: str):
         box = _box(bid)
         if box is None:
             return 400, {"error": f"no card {bid} on the board"}
-        agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
+        if q.remote_server is not None:
+            # a server's agent is named by the name the person gave the server when pairing it, never by
+            # one the server sends: the name reaches an agent here in the follow-up's post
+            agent = _server_name(q.remote_server)
+        else:
+            agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
         box["workDone"] = {"ts": now, "agent": agent}
         waiting = _followups_on(bid)
-        for _, s in waiting:
-            s["ready"] = {"at": now, "why": "done", "agent": agent, "title": box.get("title", "")}
+        for carrier, s in waiting:
+            s["ready"] = {"at": now, "why": "done", "agent": agent, "title": _followup_title(s, carrier, box)}
         _log("workdone", bid, "", agent=agent)
         _save()
         _info("schedule", bid, outcome="workdone", followUps=len(waiting) or None)
@@ -13078,8 +13109,7 @@ def _followup_fire(box: dict, s: dict, now: float) -> bool:
             return False
         s["overdue"] = now
         why, due = "late", s["next"]
-        card = _followup_card(s["after"])
-        title = card.get("title", "") if card else s["after"]
+        title = _followup_title(s, box, _followup_card(s["after"]))
     else:
         _drop_schedule(box, s)
         why, due = ready["why"], ready["at"]
@@ -17497,6 +17527,7 @@ def _query(scope: dict) -> Query:
     q.agent = _agent_request(scope)
     door = scope.get("facilitator.remote")
     q.remote_lane = door.get("lane") if isinstance(door, dict) else None
+    q.remote_server = door.get("server") if isinstance(door, dict) else None
     # this Mac's operator's mark (see the operator listens): its nonce, on an
     # agent's request on the board's own port. A copy of the board without
     # operator_link.py keeps no operator, so nothing carries it there. Through
