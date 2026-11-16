@@ -3612,9 +3612,9 @@ HELD_LINES = 10         # how many of a failed step's own last lines are shown;
 # uv's own installer, locked to one release: it is run only when the file that
 # comes back has exactly this fingerprint. Move both together, here and in
 # install.sh, and take the fingerprint from a download of that exact address.
-UV_PIN = "0.13.7"
+UV_PIN = "0.13.8"
 UV_INSTALL_URL = f"https://astral.sh/uv/{UV_PIN}/install.sh"
-UV_INSTALL_SHA256 = "d263ee68314cf5bea36b08e6bd9e2c4563240d7adb73756cf33af5c199b92db4"
+UV_INSTALL_SHA256 = "4d8fa56e00f16b66feecacbd943773c61d61ab768b13856de350d86fd8740e2f"
 TESTS_DIR = HERE / "tests"
 INSTALL_RECORD = DATA / ".facilitator-install.json"
 # what install may make, by the names its record has always used; where each

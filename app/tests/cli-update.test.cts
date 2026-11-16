@@ -374,7 +374,7 @@ test("a uv too old for Python 3.14.10, as Homebrew's is, makes the update fetch 
   const result = await world.update();
   assert.notEqual(result.code, 0);
   assert.ok(result.stdout.includes("uv 0.11.18 is too old to install Python 3.14.10.\n"
-    + "Installing uv 0.13.7 with the astral.sh installer into your home.\n"), result.stdout);
+    + "Installing uv 0.13.8 with the astral.sh installer into your home.\n"), result.stdout);
   assert.ok(result.stderr.includes("⚠ Could not download the uv installer.\n"), result.stderr);
   assert.match(result.stderr, /The board was not restarted\. Once the update goes through, run: facilitator restart/);
   assert.equal(await world.head(), pushed, "the pull still ran");
