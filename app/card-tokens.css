@@ -335,12 +335,13 @@
    shares being the question-card mock as tuned, which drew a 54px ticket: the step-in 19, the line
    11 in from the asked-about card's left edge and the corner 8, so the line's run into the
    card is as long as the corner is round, one quarter circle. --tik-gap is the page's own
-   gap between tickets. the line is half a pixel wide: a border that thin is drawn one
-   device pixel wide (CSS Values 4, snapping a border width), which is half a pixel at 2x
-   and 3x. below 2x one device pixel is more than half a CSS pixel, so the ink is thinned to
-   keep the weight of half a pixel. the trunk stops at the foot of its wrapper, where the
-   next elbow starts, so no stretch is drawn twice, which would show as a darker patch
-   under the thinned ink */
+   gap between tickets. the line is half a pixel wide in full ink at every scale: one device
+   pixel at 2x, and below 2x Chrome draws a border that thin at its share of the pixel it
+   covers, half ink at 1x, so it keeps the weight of half a pixel with no rule of its own.
+   the elbow's left edge runs straight down to its foot less the corner, where it turns off
+   into the card; the trunk takes over there, so the line down to the next question has no
+   break beside the card it turned into, and stops at the foot of its wrapper, where the next
+   elbow starts, so no stretch is drawn twice, which would show as a darker patch */
 .qkid{position:relative; flex:none; margin-left:var(--q-ind);
   --q-ind:calc(var(--q-row) * 19 / 54); --q-lx:calc(var(--q-row) * 11 / 54);
   --q-round:calc(var(--q-row) * 8 / 54); --q-line:.5px; --q-ink:#9A907E}
@@ -349,9 +350,7 @@
 .qkid::before{top:calc(-1 * var(--tik-gap)); width:calc(var(--q-ind) - var(--q-lx));
   height:calc(var(--tik-gap) + 50% + var(--q-line) / 2);
   border-bottom:var(--q-line) solid var(--q-ink); border-bottom-left-radius:var(--q-round)}
-.qkid:not(.qlast)::after{top:50%; bottom:0}
-@media (max-resolution: 1.49dppx){ .qkid{--q-ink:color-mix(in srgb, #9A907E 50%, transparent)} }
-@media (min-resolution: 1.5dppx) and (max-resolution: 1.99dppx){ .qkid{--q-ink:color-mix(in srgb, #9A907E 75%, transparent)} }
+.qkid:not(.qlast)::after{top:calc(50% + var(--q-line) / 2 - var(--q-round)); bottom:0}
 
 /* ---- no scrollbars, only scrolling --------------------------------------- */
 /* Every scroller hides its bar and keeps its scroll: wheel, trackpad and touch

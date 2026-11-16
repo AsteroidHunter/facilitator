@@ -2,8 +2,9 @@
 // lives once in card-tokens.css, which the board and the phone both load, as shares of the
 // ticket's height (--q-row) from the question-card mock as tuned (a 54px ticket: step-in 19, the line
 // 11 in from the asked-about card's left edge, corner 8), a line half a pixel wide in the
-// mock's ink, a trunk that stops at the wrapper's foot, and the ink thinned below 2x. Each
-// page sets --q-row to its own ticket's height, so the lengths scale as the ticket does.
+// mock's ink at every scale, and a trunk that takes over where each elbow turns off and stops
+// at the wrapper's foot. Each page sets --q-row to its own ticket's height, so the lengths
+// scale as the ticket does.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -36,8 +37,7 @@ const only = (all: Rule[], selector: string) => {
   return found[0].decls;
 };
 const TOKEN_RULES = rules(TOKENS);
-// the wrapper's own rule. the reader sees the two media rules' .qkid too, as plain ones, so it is
-// the one that places the wrapper
+// the wrapper's own rule, the one that places it
 const wrapper = () => {
   const found = TOKEN_RULES.filter(r => r.selectors.length === 1 && r.selectors[0] === ".qkid" && r.decls.position);
   assert.equal(found.length, 1, "one rule places the wrapper");
@@ -67,7 +67,7 @@ test("the line is half a pixel wide in the mock's ink", () => {
   assert.equal(base["--q-ink"], "#9A907E");
 });
 
-test("the elbow reaches from the card above's foot to the middle of the card, and the trunk stops at the wrapper's foot", () => {
+test("the elbow reaches from the card above's foot to the middle of the card, and the trunk runs on unbroken to the wrapper's foot", () => {
   const both = TOKEN_RULES.find(r => r.selectors.includes(".qkid::before") && r.selectors.includes(".qkid:not(.qlast)::after"))!;
   assert.ok(both, "the elbow and the trunk share their line");
   assert.equal(both.decls["border-left"], "var(--q-line) solid var(--q-ink)");
@@ -80,14 +80,23 @@ test("the elbow reaches from the card above's foot to the middle of the card, an
   assert.equal(elbow["border-bottom-left-radius"], "var(--q-round)");
   assert.equal(both.decls["box-sizing"], "border-box", "the heights count the borders");
   const trunk = only(TOKEN_RULES, ".qkid:not(.qlast)::after");
-  assert.deepEqual(trunk, { top: "50%", bottom: "0" }, "the trunk runs from the middle to the wrapper's foot, no further");
+  // the elbow's left edge runs straight down to its foot less the corner, where it turns off
+  // into the card; the trunk takes over there, so the line down to the next question has no
+  // break the height of the corner beside each card it turns into
+  assert.deepEqual(trunk, { top: "calc(50% + var(--q-line) / 2 - var(--q-round))", bottom: "0" },
+    "the trunk runs from where the elbow turns off to the wrapper's foot, no further");
 });
 
-test("below 2x the ink is thinned, to half strength under 1.5x and three quarters up to 2x", () => {
+// Chrome draws a border thinner than a device pixel at its share of the pixel it covers:
+// rendered at 1x, the 0.5px line in full ink came out at half the ink of one device pixel,
+// and with the ink halved again it came out at a quarter. so the ink is the same at every scale
+test("the line keeps its full ink at every device scale", () => {
   const css = TOKENS.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
-  assert.ok(css.includes("@media (max-resolution: 1.49dppx){ .qkid{--q-ink:color-mix(in srgb, #9A907E 50%, transparent)} }"));
-  assert.ok(css.includes("@media (min-resolution: 1.5dppx) and (max-resolution: 1.99dppx){ .qkid{--q-ink:color-mix(in srgb, #9A907E 75%, transparent)} }"));
-  assert.ok(!/min-resolution: 2dppx[^}]*--q-ink/.test(css), "at 2x and over the ink is whole");
+  assert.ok(!/@media[^{]*resolution[^{]*\{[^}]*\.qkid/.test(css), "no rule for a device scale touches the wrapper");
+  assert.equal(TOKEN_RULES.filter(r => r.selectors.some(sel => sel.startsWith(".qkid"))).length, 4,
+    "the wrapper, the line both pseudo elements share, the elbow and the trunk: no other .qkid rule");
+  assert.ok(!TOKEN_RULES.some(r => r.selectors.some(sel => sel.startsWith(".qkid")) && /color-mix/.test(r.decls["--q-ink"] || "")),
+    "the ink is never thinned");
 });
 
 for (const [where, html] of Object.entries(PAGES)) {
