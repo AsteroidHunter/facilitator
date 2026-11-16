@@ -66,10 +66,14 @@
   facilitator status
       one-line board state, saying when the Facilitator app runs it
   facilitator app install
-      build the Facilitator Mac app from this checkout's desktop/electron and
-      put it in ~/Applications; facilitator run opens it from then on. The app
-      owns the board: it keeps it running with its window closed and stops it
-      at Quit. Needs node and npm.
+      in a cloned folder that is not a developer's: download the Facilitator
+      Mac app for this Mac from GitHub, check its signature, put it in
+      Applications and open it; it moves this folder's board in, and
+      facilitator run opens it from then on. The app owns the board: it keeps
+      it running with its window closed and stops it at Quit. In a developer's
+      folder (one set up with tests or a built app): build the app from this
+      checkout's desktop/electron with node and npm and put it in
+      ~/Applications, as before.
   facilitator app restart [--dry-run]
       build the app again when its code here changed since your copy was
       built, close the running copy with the board left running, put the new
@@ -4220,10 +4224,10 @@ def cmd_install(args):
 APP_HELP = """usage: facilitator app install
        facilitator app restart [--dry-run]
 
-install: build the Facilitator Mac app from this checkout's desktop/electron and
-put it in ~/Applications as Facilitator, then note it in data/desktop-app.json so
-facilitator run opens it. Needs node and npm. Open it once while the board runs
-and it takes the board over; from then on Quit stops the board.
+install: download the Facilitator app for this Mac from GitHub, check its
+signature, put it in Applications and open it; it moves this folder's board in.
+In a developer's folder (one set up with tests or a built app), it builds the
+app from desktop/electron with node and npm as before.
 
 restart: build the app again when its code here changed since your copy was
 built, close the running copy with the board left running, put the new copy in
@@ -4272,6 +4276,15 @@ def cmd_app(args):
         return
     if args[1:] != ["install"]:
         sys.exit(APP_HELP)
+    if not UNO_CHECKOUT:
+        if app_layout():
+            print(APP_OWN_BOARD)
+            return
+        # a cloned folder that is not a developer's moves into the app the update downloads, with
+        # no node; a developer's keeps building it here
+        if app_move_may():
+            state = run_app_move()
+            sys.exit(0 if state and state.get("state") == "moved" else 1)
     if UNO_CHECKOUT:
         npm, node, env = app_npm(), app_node(), app_tool_env()
     else:
@@ -5022,7 +5035,16 @@ older uv stops the update with one line. A board running on the old .venv is
 stopped before the rebuild and started again after. Otherwise restarts the
 board only when it is running and the pull changed the board's own code (a
 Python file in app/ or a requirements file) or update steps ran; when only
-pages changed, the board keeps running and a reload shows them."""
+pages changed, the board keeps running and a reload shows them.
+
+A cloned folder that is not a developer's moves into the Facilitator Mac app
+with its update: a numbered step asks for it, and the board, on its new code,
+downloads the app for this Mac, checks its signature, puts it in Applications
+and opens it, which moves the board in. Run in a terminal, the update shows
+those steps itself after the board's, or follows the board's run of them; a
+move that fails does not fail the update, and is tried again by itself the
+next time the board starts and with each daily look, or at once with
+facilitator app install."""
 
 
 def run_git(*args, env=None, given=None):
@@ -5731,7 +5753,8 @@ class AppMoveNarrator:
     def update(self, state):
         if not self.began:
             self.began = True
-            section(self.title)
+            if self.title:
+                section(self.title)
             print(APP_MOVE_ABOUT)
         kind, stage = state.get("state"), state.get("stage")
         if kind == "running" and stage != self.stage:
@@ -5766,6 +5789,16 @@ def app_move_board_up():
         return board_running(board_port())
     except (SystemExit, Exception):
         return False
+
+
+def app_move_may():
+    """Whether this folder's board may move into the Mac app: app_download.may_move, and False for a
+    copy of the program that has no app_download.py."""
+    try:
+        import app_download
+    except ImportError:
+        return False
+    return app_download.may_move(CLONE)
 
 
 def app_move_wanted():
@@ -6141,6 +6174,14 @@ def cmd_update_steps(args):
         restarted = restart_board(pulled, stopped, needed=needed)
     finish_move(moved)
     app_brought_in = bring_in_app_after_pull(pulled)
+    # the move into the Mac app, when the update step asked for it and this update is run in a
+    # terminal: after the board's section, its own, closing the update on its last line. An
+    # update the board started leaves it to the board, which starts the job on the new code
+    app_moved = False
+    if app_move_wanted():
+        section(f"{number + 2}. {APP_MOVE_TITLE}")
+        run_app_move(title=None)
+        app_moved = True
 
     new_version = board_version()
     green = style("38;2;0;114;0", "✦")
@@ -6149,7 +6190,9 @@ def cmd_update_steps(args):
         print(f"{green} Facilitator updated.\n")
         print(f"Old version: {old_version or 'unknown'}")
         print(f"New version: {new_version}\n")
-        if reloaded_in_app:
+        if app_moved:
+            pass    # the section's last line has said what to do now
+        elif reloaded_in_app:
             print("The board has reloaded in the app. Reopen the phone app.\n")
         else:
             print("Reload the board in the app (Command + R) and reopen the phone app.\n")
