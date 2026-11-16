@@ -5512,11 +5512,21 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
 
 
 def _card_id_for_title(title: str, project: str | None = None) -> str:
-    """The id of the card on the board whose title is exactly title: the one in
-    project `project` when two share it, else the first on the board; "" when no card
-    on the board has it."""
+    """The id of the card on the board whose title is exactly title and that is
+    on the same machine as `project`: both on this Mac, or both in projects on
+    the same paired server. A [[title]] never names a card across that line, in
+    either direction, so a server's words never link to this Mac's cards and
+    this Mac's never to a server's. Of those, the one in project `project` when
+    two share the title, else the first on the board; "" when no card there has
+    it. A project the board does not list is on this Mac."""
     with _lock:
         found = [b for b in _state["boxes"] if b.get("title") == title]
+        if not found:
+            return ""
+        servers = {p["id"]: p.get("server") or None for p in _state.get("projects", [])
+                   if isinstance(p, dict) and isinstance(p.get("id"), str)}
+        where = servers.get(project) if project else None
+        found = [b for b in found if servers.get(b.get("project", "facilitator")) == where]
         if not found:
             return ""
         return next((b for b in found if b.get("project", "facilitator") == project), found[0])["id"]

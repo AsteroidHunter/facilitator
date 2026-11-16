@@ -23,6 +23,13 @@ own application, every file it writes moved into a temporary folder.
             title too; no words is a 400 and a page is refused
   lanes     through a server's door /titles answers its lane's cards alone,
             and a refusal names only its lane's titles
+  machines  a [[title]] never links a server's card with a card on this Mac,
+            in either direction: it stays a waiting title, drawn as waiting
+            and opening nothing, whether the title is written, a card is
+            renamed to it or a card is made with it; a title two machines'
+            cards share names the one on the writer's own machine; links
+            within this Mac, within one server's project and by id from the
+            Mac are as they were
 
     python3 -m unittest tests/test_checked_links.py
 """
@@ -350,7 +357,10 @@ class Titles(Base):
         self.assertIn("Demo work", self.titles("q=demo+work"))
 
 
-class Lanes(Base):
+class Door(Base):
+    """The board with demo on the server "lab", and the agent door in front of
+    it for that server's agent."""
+
     def setUp(self):
         super().setUp()
         remote_dir = self.dir / "remote"
@@ -369,6 +379,8 @@ class Lanes(Base):
         body = body.encode() if isinstance(body, str) else body
         return asyncio.run(ask(self.gate, method, path, query, body, headers, server=operator_link.SERVER_MARK))
 
+
+class Lanes(Door):
     def test_titles_through_the_door_answer_the_lanes_cards_alone(self):
         self.assertIn(("GET", "/titles"), operator_link.AGENT_ROUTES)
         for q in ("q=mic+check", "q=mic+check&project=facilitator", "q=demo+work"):
@@ -385,6 +397,124 @@ class Lanes(Base):
         status, said = self.door("POST", "/reply", "box=m105&agent=claude", "[[Mic chek]]")
         self.assertEqual(status, 200, said)
         self.assertEqual(S._box("m105")["reply_refs"], {"Mic chek": ""})
+
+
+class Machines(Door):
+    NEW = "Probe plan"
+
+    def links(self, bid):
+        return [l["to"] for l in S._card_links(S._box(bid))]
+
+    def read(self, bid, field="replyRefs"):
+        """What the page's reading of /state says of a card's refs."""
+        status, said = self.page("GET", "/state")
+        self.assertEqual(status, 200)
+        return next(b for b in said["boxes"] if b["id"] == bid).get(field)
+
+    def rename(self, bid, title, door=False):
+        status, said = (self.door if door else self.agent)("POST", "/title", f"box={bid}&agent=claude", title)
+        self.assertEqual((status, said["title"]), (200, title))
+
+    def add_card(self, bid, title, project):
+        with S._lock:
+            S._state["boxes"].append({**json.loads(json.dumps(S._box("m101"))), "id": bid, "title": title,
+                                      "project": project})
+            S._save()
+
+    # a server's words
+    def test_a_server_cards_reply_naming_a_mac_card_stays_waiting(self):
+        status, said = self.door("POST", "/reply", "box=m105&agent=claude", "See [[Mic check]] for the setup.")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(S._box("m105")["reply_refs"], {"Mic check": ""})
+        self.assertEqual(S._box("m105")["waiting"], {"Mic check": "claude"})
+        self.assertEqual((self.links("m105"), self.links("m102")), ([], []))
+
+    def test_a_card_on_the_server_renamed_to_a_title_a_mac_card_waits_on_links_nothing(self):
+        self.assertEqual(self.reply("Needs [[%s]] first." % self.NEW)[0], 200)
+        self.assertEqual(S._box("m101")["reply_refs"], {self.NEW: ""})
+        self.rename("m106", self.NEW, door=True)
+        self.assertEqual((self.links("m101"), self.links("m106")), ([], []))
+        self.assertEqual(self.read("m101"), {self.NEW: ""}, "the waiting title read as a card on the server")
+
+    def test_a_mac_card_made_with_a_title_a_server_card_waits_on_links_nothing(self):
+        status, said = self.door("POST", "/reply", "box=m105&agent=claude", "Needs [[%s]] first." % self.NEW)
+        self.assertEqual(status, 200, said)
+        self.rename("m104", self.NEW)
+        self.assertEqual((self.links("m105"), self.links("m104")), ([], []))
+        self.assertEqual(self.read("m105"), {self.NEW: ""}, "the waiting title read as a card on this Mac")
+
+    # this Mac's words
+    def test_a_mac_cards_reply_naming_a_server_card_stays_waiting(self):
+        status, said = self.reply("Blocked on [[Demo work]].")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(S._box("m101")["reply_refs"], {"Demo work": ""})
+        self.assertEqual((self.links("m101"), self.links("m105")), ([], []))
+        self.assertEqual(self.read("m101"), {"Demo work": ""})
+
+    def test_a_message_the_mac_agent_sends_naming_a_server_card_stays_waiting(self):
+        self.assertEqual(self.agent("POST", "/send", "box=m101&agent=opus", "Wait for [[Demo work]].")[0], 200)
+        self.assertEqual((self.links("m101"), self.links("m105")), ([], []))
+        self.assertEqual(self.read("m101", "pendingRefs"), [{"Demo work": ""}])
+
+    def test_a_server_card_waiting_on_a_title_a_mac_card_has_links_only_to_a_card_on_its_server(self):
+        self.door("POST", "/reply", "box=m105&agent=claude", "Needs [[Mic check]].")
+        self.assertEqual(self.links("m105"), [])
+        self.rename("m106", "Mic check", door=True)
+        self.assertEqual(self.links("m105"), ["m106"])
+        self.assertEqual(self.links("m102"), [])
+
+    # a title two machines' cards share
+    def test_a_shared_title_names_the_card_on_the_writers_own_machine(self):
+        self.add_card("m107", "Notes card", "notes")
+        S._state["projects"].append({"id": "notes", "name": "notes", "dir": "/Users/you/notes"})
+        S._register_lane("notes")
+        for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
+            S._state[field].setdefault("notes", empty)
+        with S._lock:
+            first = S._box("m105")
+            S._state["boxes"].remove(first)
+            S._state["boxes"].insert(0, first)    # the server's card is first on the board
+            S._save()
+        self.rename("m105", "Shared title", door=True)
+        self.rename("m104", "Shared title")
+        self.assertEqual(S._state["boxes"][0]["id"], "m105")
+        status, said = self.reply("Both want [[Shared title]].", box="m107")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(S._box("m107")["reply_refs"], {"Shared title": "m104"})
+        self.assertEqual(self.links("m107"), ["m104"])
+        self.assertEqual(self.read("m107"), {"Shared title": "m104"})
+        # and the server's own words name its own
+        self.add_card("m108", "Second server card", "demo")
+        status, said = self.door("POST", "/reply", "box=m108&agent=claude", "See [[Shared title]].")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(S._box("m108")["reply_refs"], {"Shared title": "m105"})
+
+    # what did not change
+    def test_this_mac_links_and_connects_waiting_titles_as_before(self):
+        self.assertEqual(self.kept("See [[Mic check]].", "m101"), {"Mic check": "m102"})
+        self.assertEqual(self.links("m101"), ["m102"])
+        self.assertEqual(self.reply("Needs [[%s]] first." % self.NEW)[0], 200)
+        self.rename("m104", self.NEW)
+        self.assertEqual(self.links("m101"), ["m102", "m104"])
+        self.assertEqual(self.read("m101"), {self.NEW: "m104"})
+
+    def test_one_servers_project_links_and_connects_waiting_titles_as_before(self):
+        status, said = self.door("POST", "/reply", "box=m105&agent=claude", "After [[Sensor wiring]]. Then [[%s]]." % self.NEW)
+        self.assertEqual(status, 200, said)
+        self.assertEqual(S._box("m105")["reply_refs"], {"Sensor wiring": "m106", self.NEW: ""})
+        self.assertEqual(self.links("m105"), ["m106"])
+        self.add_card("m108", "Another", "demo")
+        self.rename("m108", self.NEW, door=True)
+        self.assertEqual(self.links("m105"), ["m106", "m108"])
+
+    def test_the_mac_can_still_link_a_server_card_and_a_mac_card_by_id(self):
+        status, said = self.agent("POST", "/link", "from=m101&to=m105&agent=opus")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.links("m101"), ["m105"])
+        status, said = self.agent("POST", "/link", "from=m105&to=m101&agent=opus")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.links("m105"), ["m101"])
+        self.assertEqual(self.agent("POST", "/unlink", "from=m101&to=m105&agent=opus")[0], 200)
 
 
 def tearDownModule():
