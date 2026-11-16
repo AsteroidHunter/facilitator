@@ -6328,9 +6328,7 @@ def _await_reader_test(b: dict) -> bool:
     work available."""
     if b.get("done"):
         return False
-    if _flag_live(b):
-        return False
-    if _state["busy"].get(b.get("project", "facilitator")) == b["id"]:
+    if _green_now(b):
         return False
     return b.get("state") == "yours"
 
