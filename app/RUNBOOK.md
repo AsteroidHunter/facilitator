@@ -493,9 +493,7 @@ It plays in place of the reply chime for that moment, on every Facilitator page 
 
 `GET $B/props?box=ID` shows `sound` (waiting for the mark and the reply) and `rang` (the last ring, `level` and `at`). `transcript.jsonl` keeps a row of kind `sound` for each set, change, off and ring.
 
-Only after the board answers `"ok": true`, tell the person in one line:
-
-"Set: when this card's work is done, the Attention sound plays on your Mac, and on your phone if the Facilitator app is open there."
+Once the board answers `"ok": true`, let the person know in your own words, in a natural conversational tone, that the chime is set, which sound it is, and when it will play.
 
 If the board refused, say it is not set and why.
 
