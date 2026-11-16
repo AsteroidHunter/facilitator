@@ -3815,7 +3815,7 @@ function drawListeners(state: BoardReading, gone = 0){
 // thousand cards written on every reading and every tick with the same words
 // cost a whole pass
 function writeAge(el: CardParts, b: BoardBox){
-  const text = age(b.ts);
+  const text = shortAge(b.ts);
   if (el.tageText === text) return;
   el.tageText = text;
   el.tage!.textContent = text;
@@ -8479,15 +8479,6 @@ function carouselRow(state: BoardReading){
   return [...you, ...wait, ...done];
 }
 
-function relAge(ts: number){
-  if (!ts) return "no reply yet";
-  const sec = Date.now() / 1000 - ts;
-  if (sec < 60) return "replied just now";
-  if (sec < 3600) return "replied " + Math.floor(sec / 60) + "m ago";
-  if (sec < 86400) return "replied " + Math.floor(sec / 3600) + "h ago";
-  return "replied " + Math.floor(sec / 86400) + "d ago";
-}
-
 // shortAge, ticketTs (the stamp it counts from) and the list's spinner
 // (syncSpinner, SPIN_FRAMES, spinGlyph) are shared with the phone page in card-logic.js
 // one section of the sheet: its own rows, its own scroll kept across a rebuild,
@@ -8792,15 +8783,6 @@ function binHide(state: BoardReading){
 }
 
 function ord(n: number){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].includes(n % 100) ? 0 : n % 10] || "th"); }
-
-function age(ts: number){
-  if (!ts) return "";
-  const s = Date.now() / 1000 - ts;
-  if (s < 60) return "now";
-  if (s < 3600) return Math.floor(s / 60) + "m";
-  if (s < 86400) return Math.floor(s / 3600) + "h";
-  return Math.floor(s / 86400) + "d";
-}
 
 // ---- the reply chime ---------------------------------------------------------
 // One soft two-note bell when a card turns to the reader's turn. The board's
