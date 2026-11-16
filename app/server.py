@@ -3897,9 +3897,7 @@ def _sync_lane_registries() -> None:
         for lane in [lane for lane in registry if lane not in LANES]:
             del registry[lane]
     for lane in LANES:
-        _waiters.setdefault(lane, 0)
-        _last_wait.setdefault(lane, 0.0)
-        _agent_names.setdefault(lane, None)
+        _register_lane(lane)
 
 
 def _lane_pwds() -> dict:
@@ -5286,8 +5284,7 @@ def _bin_clock() -> None:
 
 def _section_name(card: dict) -> str:
     """The section a card sits in, as the Bin and the links name it."""
-    return ("done" if card.get("done") else "deferred" if card.get("parked")
-            else "docked" if card.get("docked") else "doing")
+    return _section_of(card) or "doing"
 
 
 # ---- links between cards ------------------------------------------------------
@@ -5588,7 +5585,7 @@ def _connect_waiting(card: dict, ts: float | None = None) -> None:
     card first (two share it) is not linked to this one, and no card links to
     itself. Caller holds _lock and saves."""
     title = card.get("title")
-    if not isinstance(title, str) or not title.strip() or title == "…":
+    if not _titled(card):
         return
     ts = time.time() if ts is None else ts
     for writer in _state["boxes"] + [e["card"] for e in _bin_entries()]:
@@ -6329,9 +6326,7 @@ def _await_reader_test(b: dict) -> bool:
     work available."""
     if b.get("done"):
         return False
-    if _flag_live(b):
-        return False
-    if _state["busy"].get(b.get("project", "facilitator")) == b["id"]:
+    if _green_now(b):
         return False
     return b.get("state") == "yours"
 
@@ -13789,13 +13784,12 @@ def _post_done(q: Query, text: str):
         held = _green_move(q, box, "done" if want else None)
         if held:
             return held
-        box["done"] = want
-        if box["done"]:
-            box["docked"] = False
-            box["parked"] = False
-            box["testing"] = False   # a done card is not awaiting a test
-        _stamp_rest(box, time.time())
-        _log("done" if box["done"] else "undone", bid, "")
+        if want:
+            _mark_box_done(box)
+        else:
+            box["done"] = False
+            _stamp_rest(box, time.time())
+            _log("undone", bid, "")
         _save()
         return 200, {"ok": True}
 
@@ -15203,13 +15197,6 @@ def _post_bin(q: Query, text: str):
         _bin_box(box)
         _save()
         return 200, {"ok": True, "box": bid, "rev": _state["rev"]}
-
-
-def _section_name(card: dict) -> str:
-    """The section a card is in, by its flags: the one rule the Bin's list and
-    the search index both read it by."""
-    return ("done" if card.get("done") else "deferred" if card.get("parked")
-            else "docked" if card.get("docked") else "doing")
 
 
 def _get_bin(q: Query, _):
