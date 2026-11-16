@@ -247,6 +247,12 @@ CUT_OFF_GONE = ("This message is from Facilitator's operator, not from a card. F
                 "ask the person what is left, with the two calls the runbook gives for a reply. Nothing you write in "
                 "answer to this message is posted.")
 
+# the line above the first message an agent gets after its project's folder was renamed (lanes.py: the
+# record's moved_from, the folder it was last told of): where the project is now, and that the old path is
+# gone, for the paths earlier in its conversation too. agent-facing
+MOVED_FOLDER = ("This project's folder was renamed: it is now %s. %s no longer exists, so use the new path, "
+                "also for any path earlier in this conversation.")
+
 # what the agent is told with a card handed straight back to it after its program stopped while it
 # worked on it (lanes.py, a crash), and the workers that stopped with it, by name and ID
 CRASH_NOTE = ("Your last turn on this card ended because the agent's program stopped (%s). Check what you "
@@ -686,6 +692,11 @@ def crash_text(claim, reason, subagents=(), agent="claude"):
     if lines:
         text += "\n\n" + "\n\n".join([CUT_OFF_CRASH, "\n".join(lines), _worker_rules(agent)])
     return text
+
+
+def moved_text(old, new):
+    """The line telling an agent its project's folder was renamed from old to new."""
+    return MOVED_FOLDER % (new, old)
 
 
 def plain(text):

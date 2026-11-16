@@ -1741,6 +1741,27 @@
     padding:10px 12px; background:var(--paper); border:var(--edge) solid var(--line);
     border-radius:var(--sq); font:13px/1.4 var(--sans); color:var(--ink); text-align:center; pointer-events:none}
   body.home #remotenote{display:none}
+  /* the one line over the open project when the board cannot find its folder
+     (folderTrouble on the reading; showFolderTrouble in card-logic.js), where
+     the server's line stands, with Find folder and, for a folder another
+     folder now stands in, Use it. Unlike that line it takes a touch, for its
+     buttons, which are the height of a finger; the project under it is left as
+     it is. home shows none */
+  #foldernote{position:fixed; z-index:30; left:12px; right:12px;
+    top:calc(env(safe-area-inset-top, 0px) + var(--app-inset) + var(--cardbar-h) + 8px);
+    padding:10px 12px; background:var(--paper); border:var(--edge) solid var(--line);
+    border-radius:var(--sq); font:13px/1.4 var(--sans); color:var(--ink); text-align:center}
+  #foldernote[hidden], body.home #foldernote{display:none}
+  /* the toast stands in the same place: while it says why a folder chosen in
+     Find folder was refused, the line steps aside, and comes back with it */
+  #diagnostictoast:not(:empty) ~ #foldernote{visibility:hidden}
+  /* while the line is up, every card's title and what is under it move down
+     by its height (--fn-h, set on the body with the line), so it hides none of
+     the card's words; the card's bar stays above it */
+  body.foldertrouble:not(.home) #cards .box .head{margin-top:calc(var(--fn-h) + 10px)}
+  #foldernote .fnbtns{display:flex; gap:10px; justify-content:center; margin-top:8px}
+  #foldernote button{font:inherit; color:var(--ink); background:var(--card); min-height:36px;
+    padding:0 16px; border:var(--edge) solid var(--line); border-radius:999px}
   body:not(.phone-developer-mode) #setsrc [data-section="diagnostics"],
   body:not(.phone-developer-mode) #settings .sp-item[data-section="diagnostics"],
   body:not(.phone-developer-mode) #settings-diagnostics{display:none!important}
@@ -4682,6 +4703,18 @@ projMenu.addEventListener("click", e => {
 // a refusal is said in the drop, which stays open for another folder. the
 // focus goes back to the capsule, as Escape on the list gives it. the Mac's
 // narrow phone view is this page, so it opens the same
+// what the line on a project whose folder the board cannot find asks of this page (showFolderTrouble,
+// card-logic.js): the last reading, a refusal said in the toast, the board read again, and the folder
+// picker's drop over the capsule
+// (a function, so a reading drawn before this line has run finds it)
+function folderHost() {
+  return {
+    state: () => lastState,
+    say: words => toastNote(words),
+    poll: () => poll(),
+    picker: () => trustPlace(),
+  };
+}
 let folderPicking = false;
 async function pickFolder(){
   if (folderPicking) return;   // one picker at a time
@@ -6496,6 +6529,8 @@ function apply(state){
   draftKeep(onBoard);
   // a project on a server whose link has been down for 30 seconds is faded
   showRemoteFade(remoteFaded(state, activeProject));
+  // a project whose folder the board cannot find says so, with the way to find it
+  showFolderTrouble(state, activeProject, folderHost());
   // only the cards built are drawn, with the card on show and one just made
   // built first if they are not (reachCards builds the cards around it). any
   // other card is drawn from this reading when it is built

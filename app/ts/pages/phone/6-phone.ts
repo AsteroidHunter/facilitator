@@ -2138,6 +2138,18 @@ projMenu.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click"
 // a refusal is said in the drop, which stays open for another folder. the
 // focus goes back to the capsule, as Escape on the list gives it. the Mac's
 // narrow phone view is this page, so it opens the same
+// what the line on a project whose folder the board cannot find asks of this page (showFolderTrouble,
+// card-logic.js): the last reading, a refusal said in the toast, the board read again, and the folder
+// picker's drop over the capsule
+// (a function, so a reading drawn before this line has run finds it)
+function folderHost(): FolderTroubleHost {
+  return {
+    state: () => lastState,
+    say: words => toastNote(words),
+    poll: () => poll(),
+    picker: () => trustPlace(),
+  };
+}
 let folderPicking = false;
 async function pickFolder(){
   if (folderPicking) return;   // one picker at a time
@@ -3952,6 +3964,8 @@ function apply(state: PhoneBoard){
   draftKeep(onBoard);
   // a project on a server whose link has been down for 30 seconds is faded
   showRemoteFade(remoteFaded(state, activeProject));
+  // a project whose folder the board cannot find says so, with the way to find it
+  showFolderTrouble(state, activeProject, folderHost());
   // only the cards built are drawn, with the card on show and one just made
   // built first if they are not (reachCards builds the cards around it). any
   // other card is drawn from this reading when it is built

@@ -194,6 +194,31 @@ class Codex(unittest.TestCase):
         card = self.say(lane, "After", "after the restart")
         self.reply_is(card, "ECHO: after the restart")
 
+    def test_an_agent_that_is_off_is_picked_up_in_a_renamed_folder_on_the_same_conversation_and_told_once(self):
+        lane, first = self.running("rename-off")
+        card = self.say(lane, "Hello", "hello there")
+        self.reply_is(card, "ECHO: hello there")
+        before = self.entry(lane)
+        first.stop(lane)
+        folder = self.allowed / "rename-off"
+        folder.rename(self.allowed / "rename-off-new")
+        new = str((self.allowed / "rename-off-new").resolve())
+        again = self.generation()
+        for thread in again.want([{"lane": lane, "folder": new, "project": "rename-off", "since": 1e12, "trusted": True}]):
+            thread.join(60)
+        self.assertEqual(again.running(), [lane], again.notes)
+        picked = self.logged("picked_up")[-1]
+        self.assertEqual((picked["how"], picked["sessionId"], picked["cwd"]), ("resume", before["session"], new))
+        entry = self.entry(lane)
+        self.assertEqual((entry["name"], entry["folder"], entry["moved_from"]), (before["name"], new, before["folder"]))
+        card2 = self.say(lane, "After", "after the rename")
+        self.reply_is(card2, "ECHO: after the rename")
+        line = cards.moved_text(before["folder"], new)
+        self.assertEqual(self.prompts_seen()[-1], line + "\n\nCard %s: After\n\nMessage from the person:\nafter the rename" % card2)
+        card3 = self.say(lane, "Again", "once more")
+        self.reply_is(card3, "ECHO: once more")
+        self.assertEqual(sum(line in p for p in self.prompts_seen()), 1)
+
     def test_codex_that_will_not_take_auto_review_is_put_in_workspace_write_and_says_so(self):
         lane, mine = self.running("manual", FAKE_CODEX_MODES="no-agent")
         self.assertEqual(self.entry(lane)["mode"], "workspace-write")

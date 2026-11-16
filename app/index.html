@@ -381,6 +381,28 @@
     background:var(--card); border:var(--edge) solid var(--line); border-radius:7px;
   }
   body.home #remotenote{display:none}
+  /* ---- a project whose folder the board cannot find ----------------------- */
+  /* the one line on the open project when the board cannot find its folder
+     (folderTrouble on the state; showFolderTrouble in card-logic.js), with Find
+     folder and, for a folder another folder now stands in, Use it. It stands in
+     the card (main), just under the card's bar, across the card's words, and
+     the card's title and everything under it move down by its height while it
+     is up (--fn-h, which the line's code sets on the body), so it covers no
+     button of the bar and none of the card's words. home shows none */
+  #foldernote{
+    position:absolute; top:calc(var(--cardbar-h) + 1px); left:var(--pad-x); right:var(--pad-x); z-index:3;
+    padding:8px 14px;
+    font:13px/1.4 var(--sans); color:var(--ink); text-align:center;
+    background:var(--card); border:var(--edge) solid var(--line); border-radius:7px;
+  }
+  #foldernote[hidden], body.home #foldernote{display:none}
+  body.focus.foldertrouble:not(.home) main .box.sel .head{margin-top:calc(var(--fn-h) + 10px)}
+  #foldernote .fnbtns{display:flex; gap:8px; justify-content:center; margin-top:6px}
+  #foldernote button{
+    font:inherit; color:var(--ink); background:var(--paper); cursor:pointer;
+    padding:2px 12px; border:var(--edge) solid var(--line); border-radius:999px;
+  }
+  #foldernote button:hover{background:var(--line)}
 
   /* ---- the startup curtain: the phone's globe (m.html #loading) ----------- */
   /* over the whole window from the page's first paint until the board can be
@@ -5977,6 +5999,19 @@ document.getElementById("homeico").addEventListener("click", () => {
 // the pill's list, from wherever it is. the picker gives the focus back to
 // where it was, or to the pill when the list it was opened from has shut
 const homePick = { picking: false }, menuPick = { picking: false };
+// what the line on a project whose folder the board cannot find asks of this page (showFolderTrouble,
+// card-logic.js): the last reading, a refusal said in the project note, the board read again, the
+// folder picker's panel opened from the pill, and the card, which the line stands in under its bar
+// (a function, so a reading drawn before this line has run finds it)
+function folderHost() {
+  return {
+    state: () => lastState,
+    say: words => projNote(words),
+    poll: () => poll(),
+    picker: () => ({ kind: "panel", back: projPill }),
+    place: () => document.querySelector("main"),
+  };
+}
 document.getElementById("npstart").addEventListener("click", () => pickFolder(draft));
 async function pickFolder(slot){
   if (!slot || slot.picking) return;   // one picker at a time
@@ -8424,6 +8459,8 @@ function* applyPass(state){
   // a project on a server whose link has been down for 30 seconds is faded,
   // on every reading and at once on a switch to it or away
   showRemoteFade(remoteFaded(state, activeProject));
+  // a project whose folder the board cannot find says so, with the way to find it
+  showFolderTrouble(state, activeProject, folderHost());
   // a selection carried over from another lane (a reload into an empty lane,
   // or the selected card's lane changing) never renders on this tab
   if (FOCUS && selectedId && activeProject !== DRAFT){

@@ -77,7 +77,7 @@ WIDGET_PAGE = b"<!doctype html><p>a widget</p><script>facilitator.ready()</scrip
 #   frame   the lean reading's own framing, worked out from the revision the
 #           page names
 DESK = {
-    "saved": {"boxes", "rev", "pwds", "projects", "busy", "queued", "title", "tabs", "everListened",
+    "saved": {"boxes", "rev", "pwds", "projects", "folderTrouble", "busy", "queued", "title", "tabs", "everListened",
               "workspaces", "pages", "quicknotes"},
     "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "agentTyping",
                "speech", "crashes", "checks", "code"},
@@ -94,7 +94,7 @@ DESK_CARD = {
     "swept": {"bg"},
 }
 PHONE_READING = {
-    "saved": {"rev", "title", "tabs", "pwds", "projects", "boxes", "ops"},
+    "saved": {"rev", "title", "tabs", "pwds", "projects", "folderTrouble", "boxes", "ops"},
     "marked": {"version", "page", "live", "speech"},
     "clock": {"now"},
     "run": {"incidentSchema"},
@@ -436,6 +436,7 @@ class Fields(Board):
                 mock.patch.object(S, "_update_reading", lambda: {"offer": "v9.9.9", "version": "v0.3.37"}), \
                 mock.patch.object(S, "_serve_hold", "The phone is off for now."), \
                 mock.patch.object(S, "_speech_reading", lambda: {"provider": "cartesia"}), \
+                mock.patch.dict(S._folder_trouble, {"facilitator": {"kind": "gone", "was": "/Users/robin/gone"}}), \
                 mock.patch.object(S, "QUICK_NOTES_ON", True):
             readings = self.run_(go())
             with S._lock:

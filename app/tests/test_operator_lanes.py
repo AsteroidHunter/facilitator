@@ -55,6 +55,12 @@ starts.
   again     a card the person writes on again while the agent's turn on it is
             held open (after the agent's own reply) is answered by the newer
             turn alone: the held turn's last words are not posted as well
+  renamed   a project's folder renamed in Finder is followed by the board, and
+            the operator follows the board: an agent that is off is picked up
+            on the same conversation in the new folder by the next card, told
+            of the move once; a running agent is ended and brought back there,
+            its cut card handed again; a folder the board cannot find stops
+            its agent, and pointing the project at the folder brings it back
   stop      stopping ends the agent's whole process group and the listening, and
             records it stopped, and the next card starts it again; the operator
             ending ends it too (a SIGTERM to a real operator process, as the
@@ -593,6 +599,93 @@ class Lanes(unittest.TestCase):
                       self.notes)
 
     # -- the end
+    # -- a folder renamed in Finder
+    def renamed(self, folder, name):
+        new = folder.parent / name
+        folder.rename(new)
+        return str(new.resolve())
+
+    def project_dir(self, lane):
+        return next(p["dir"] for p in self.board.state()["projects"] if p["id"] == lane)
+
+    def test_a_folder_renamed_while_its_agent_is_off_is_followed_by_the_board_and_the_next_card_starts_it_there(self):
+        lane = self.lane("rename-off")
+        log = self.root / ("fake-%s.log" % secrets.token_hex(3))
+        self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_LOG=str(log))
+        first = self.running(lane, "First", "words of the first card")
+        self.assertEqual(self.reply_of(first), "ECHO: words of the first card")
+        before = self.entry(lane)
+        old = before["folder"]
+        self.lanes.stop(lane)
+        new = self.renamed(self.allowed / "rename-off", "rename-off-new")
+        # the card is sent before the board's watch has looked: the board follows the rename itself
+        # before it names the lane to the operator
+        second = self.say(lane, "Second", "words of the second card")
+        self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
+        self.assertEqual(self.project_dir(lane), new)
+        picked = [json.loads(line)["picked_up"] for line in log.read_text().splitlines() if "picked_up" in line]
+        self.assertEqual((picked[-1]["sessionId"], picked[-1]["cwd"]), (before["session"], new))
+        entry = self.entry(lane)
+        self.assertEqual((entry["name"], entry["session"], entry["folder"]), (before["name"], before["session"], new))
+        told = self.prompts_seen()[-1]
+        self.assertEqual(told, cards.moved_text(old, new) + "\n\nCard %s: Second\n\nMessage from the person:\n"
+                                                          "words of the second card" % second)
+        third = self.say(lane, "Third", "words of the third card")
+        self.assertEqual(self.reply_of(third), "ECHO: words of the third card")
+        self.assertEqual(sum("was renamed" in p for p in self.prompts_seen()), 1)
+
+    def test_a_running_agents_folder_renamed_is_followed_by_the_board_and_the_agent_is_brought_back_there(self):
+        lane = self.lane("rename-running")
+        log = self.root / ("fake-%s.log" % secrets.token_hex(3))
+        self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_STALL="1", FAKE_ACP_LOG=str(log))
+        card = self.running(lane, "A long job", "please stall here")
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 40))
+        before = self.entry(lane)
+        pgid = self.lanes._running[lane].client.pgid
+        self.use_env(FAKE_ACP_STALL="")             # the program brought back does not stall
+        new = self.renamed(self.allowed / "rename-running", "rename-running-new")
+        # the board's watch follows the rename, tells the operator at once, which ends the agent
+        # and brings it back in the new folder on the same conversation
+        self.assertTrue(until(lambda: (self.lanes._running.get(lane) or mine_none).client is not None
+                              and self.lanes._running[lane].client.pgid != pgid, 60), self.notes[-6:])
+        self.assertEqual(self.project_dir(lane), new)
+        self.assertEqual(self.reply_of(card), "ECHO: " + cards.AGAIN_NOTE)
+        picked = [json.loads(line)["picked_up"] for line in log.read_text().splitlines() if "picked_up" in line]
+        self.assertEqual((picked[-1]["sessionId"], picked[-1]["cwd"]), (before["session"], new))
+        again = self.prompts_seen()[-1]
+        self.assertTrue(again.startswith(cards.moved_text(before["folder"], new) + "\n\nCard %s" % card), again)
+        self.assertEqual(self.entry(lane)["name"], before["name"])
+        status, thread = self.board.call("GET", "/thread?box=" + card + "&n=50", page=True)
+        self.assertEqual(len([m for m in thread["messages"] if m["kind"] == "agent"]), 1, "answered once")
+
+    def test_a_folder_the_board_cannot_find_stops_its_agent_and_pointing_the_project_at_it_brings_the_agent_back(self):
+        lane = self.lane("moved-away")
+        log = self.root / ("fake-%s.log" % secrets.token_hex(3))
+        self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_STALL="1", FAKE_ACP_LOG=str(log))
+        card = self.running(lane, "A long job", "please stall here")
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 40))
+        before = self.entry(lane)
+        self.use_env(FAKE_ACP_STALL="")
+        (self.allowed / "inner").mkdir(exist_ok=True)
+        moved = self.allowed / "inner" / "moved-away"
+        (self.allowed / "moved-away").rename(moved)
+        new = str(moved.resolve())
+        # moved into another folder: the board cannot say it is the same folder, says so, and names no
+        # folder for the lane, so its agent is ended and the cards wait
+        self.assertTrue(until(lambda: (self.board.state().get("folderTrouble") or {}).get(lane, {}).get("kind") == "gone", 40))
+        self.assertTrue(until(lambda: lane not in self.lanes.running(), 40), self.notes[-6:])
+        self.assertEqual((self.entry(lane)["state"], self.entry(lane)["working"]), ("running", [card]))
+        self.assertFalse(self.board.card(card).get("reply"))
+        # the person points the project at the folder: it is the folder, so it is followed, and the
+        # agent comes back there
+        status, said = self.board.call("POST", "/project-folder?project=" + lane, new, page=True)
+        self.assertEqual(status, 200, said)
+        self.assertEqual(self.reply_of(card), "ECHO: " + cards.AGAIN_NOTE)
+        self.assertEqual(self.project_dir(lane), new)
+        picked = [json.loads(line)["picked_up"] for line in log.read_text().splitlines() if "picked_up" in line]
+        self.assertEqual((picked[-1]["sessionId"], picked[-1]["cwd"]), (before["session"], new))
+        self.assertIn(lane, self.lanes.running())
+
     def test_stop_ends_the_program_and_the_listening(self):
         lane = self.lane("stopping")
         log = self.root / "child.log"
@@ -1099,6 +1192,13 @@ try:
 except KeyboardInterrupt:
     pass
 """
+
+
+class _NoAgent:
+    client = None
+
+
+mine_none = _NoAgent()
 
 
 def bare(prompt):
