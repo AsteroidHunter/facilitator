@@ -14,7 +14,7 @@ import { PROJECT, WORKTREE } from "./env.mjs";
 
 export const PYTHON_MINOR = "3.14";
 export const PYTHON_BUILD = "3.14.10";
-export const PYTHON_RELEASE = "20261026";
+export const PYTHON_RELEASE = "20261110";
 const RELEASE_PAGE = `https://github.com/astral-sh/python-build-standalone/releases/download/${PYTHON_RELEASE}`;
 export const PYTHON_CACHE = path.join(PROJECT, ".cache", "python");
 export const UV_CACHE = path.join(PROJECT, ".cache", "uv");
@@ -38,8 +38,8 @@ function pinned(triple: string, sha256: string): PythonPin {
 
 // each SHA-256 is the one in that release's own SHA256SUMS file
 export const PINS: Record<Chip, PythonPin> = {
-  arm64: pinned("aarch64-apple-darwin", "95eb8c87d16af37c54e9765e31d8c56c0d8ffa9968ea0f704f73a9b83f84e9f9"),
-  x64: pinned("x86_64-apple-darwin", "2fd8becd48cf0ff5f0a15df3c0db7cae7aa708dcaacf901bd30d6cdd6229370b"),
+  arm64: pinned("aarch64-apple-darwin", "f15ec3d15460dd66c2eb88639b152cd9040e7d1ece11e38bf89e8f53f0171e02"),
+  x64: pinned("x86_64-apple-darwin", "85f8e54798e8e6aa58d2253f013d815c5616343cc0d15cbea882fca78bdfeae2"),
 };
 
 export function sha256Of(buf: Buffer): string {
