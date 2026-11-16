@@ -712,13 +712,20 @@ Endpoints:
                                turns to the person's turn (a plain reply with no
                                live working flag, or a working flag dropped or
                                expired while a reply waited in deferred) one
-                               push with that event's encrypted card id and
-                               title goes to every subscription with an active
+                               push goes to every subscription with an active
                                bridge session
                                only while Tailscale is connected and its HTTPS
                                Serve proxy targets this board. The push is
                                signed with a VAPID token openssl produces; the
-                               phone's worker uses that event identity directly.
+                               message is a declarative push message
+                               (web_push 8030): the card's title, the tap
+                               address https://<the Serve host>/m?box=<id>, the
+                               tag facilitator-<id> and the card id as data,
+                               encrypted for the phone. iOS 18.4 and later
+                               shows it itself and opens the address on a tap,
+                               without starting the phone app; other browsers
+                               hand it to the phone's worker, which shows it
+                               the same way.
                                A subscription the push service reports gone
                                (404, 410) is dropped, and so is one whose
                                bridge session has ended.
@@ -1262,7 +1269,11 @@ Endpoints:
                                the worker did with the tap), notifyarrive (the
                                card reaching the page and what stood over it)
                                and notifyresult (whether the card was shown
-                               once drawn). A field outside the list or a
+                               once drawn). A phone that shows the board's
+                               declarative push itself (iOS 18.4 and later)
+                               runs no worker for the push or its tap, so it
+                               sends no pushreceived and no notifytap. A
+                               field outside the list or a
                                value outside its words is a 400. A notifycheck
                                from a phone adds nothing to the daily counts.
                                Confirmation follows a successful log write/flush
@@ -6731,12 +6742,10 @@ OMNI_FILES = {
         (HERE / "assets" / f"ticket-{number}.webp", "image/webp")
     for number in range(1, 4)
 }
-# Web push without a payload: the push service only has to be told "wake the
-# phone's worker", and the worker reads /state itself, so nothing here is
-# encrypted and the one piece of cryptography left is the VAPID signature, an
-# ES256 JWT. The openssl command line does that, so this file stays standard
-# library only: openssl makes the key pair once, into a gitignored file beside
-# state.json, and signs each token. The DER signature it prints is turned into
+# Web push: each message is encrypted for the phone it goes to (RFC 8291,
+# aes128gcm, by http_ece) and signed with a VAPID token, an ES256 JWT the
+# openssl command line signs. openssl makes the key pair once, into a
+# gitignored file beside state.json; the DER signature it prints is turned into
 # the raw r||s form the JWT wants, which is plain byte handling.
 PUSH_KEY_PATH = DATA / "vapid-key.pem"
 def _push_contact() -> str:
@@ -6923,9 +6932,11 @@ def _proxy_targets_board(proxy) -> bool:
         return False
 
 
-def _serve_config_targets_board(config: dict) -> bool:
-    """Whether a background or live foreground Serve config exposes this
-    board at the root of HTTPS port 443."""
+def _serve_config_board_host(config: dict) -> str:
+    """The host a background or live foreground Serve config exposes this
+    board at, at the root of HTTPS port 443, lowercase and with no trailing
+    dot; "" when it exposes it nowhere. The phone app lives at this host, so
+    a notification's tap address is built on it."""
     configs = [config]
     foreground = config.get("Foreground")
     if isinstance(foreground, dict):
@@ -6950,26 +6961,30 @@ def _serve_config_targets_board(config: dict) -> bool:
             root = handlers.get("/") if isinstance(handlers, dict) else None
             if (on_https and isinstance(root, dict) and
                     _proxy_targets_board(root.get("Proxy"))):
-                return True
-    return False
+                return public.hostname.rstrip(".")
+    return ""
 
 
-def _push_bridge_available() -> tuple[bool, str]:
-    """A fresh, fail-closed check that this board's phone bridge is usable."""
+def _push_bridge_available() -> tuple[bool, str, str]:
+    """A fresh, fail-closed check that this board's phone bridge is usable:
+    whether it is, why not, and the phone app's address. The third value is the
+    https address the phone app is served at, and is "" whenever the first is
+    False."""
     ts = _tailscale_command()
     if ts is None:
-        return False, "tailscale unavailable"
+        return False, "tailscale unavailable", ""
     status = _tailscale_json(ts, ["status", "--json"])
     if status is None:
-        return False, "tailscale status unavailable"
+        return False, "tailscale status unavailable", ""
     if status.get("BackendState") != "Running":
-        return False, "tailscale disconnected"
+        return False, "tailscale disconnected", ""
     serve = _tailscale_json(ts, ["serve", "status", "--json"])
     if serve is None:
-        return False, "serve status unavailable"
-    if not _serve_config_targets_board(serve):
-        return False, "bridge not serving this board"
-    return True, ""
+        return False, "serve status unavailable", ""
+    host = _serve_config_board_host(serve)
+    if not host:
+        return False, "bridge not serving this board", ""
+    return True, "", "https://" + host
 
 
 def _push_rec(endpoint: str) -> str:
@@ -6978,6 +6993,26 @@ def _push_rec(endpoint: str) -> str:
     endpoint itself is never written; the same endpoint always gives the same
     name, a new subscription a new one."""
     return hashlib.sha256(endpoint.encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def _push_payload(bid: str, title: str, origin: str) -> bytes:
+    """One card's notification as a declarative push message (Push API,
+    "Declarative push message"). iOS 18.4 and later and Safari 18.5 and later
+    show it themselves from these words, without starting the phone app or
+    its worker, and open navigate when it is tapped; other browsers hand the
+    same JSON to the worker (m-sw.js), which shows it the same way. It must
+    never carry "mutable", at either level: with it iOS wakes the worker
+    again. navigate must be absolute: WebKit reads it with no base and drops
+    a message whose navigate does not parse."""
+    return json.dumps({
+        "web_push": 8030,
+        "notification": {
+            "title": title,
+            "navigate": f"{origin}/m?box={quote(bid, safe='')}",
+            "tag": "facilitator-" + bid,
+            "data": {"box": bid},
+        },
+    }, separators=(",", ":")).encode()
 
 
 def _push_turn(bid: str) -> None:
@@ -6989,9 +7024,12 @@ def _push_turn(bid: str) -> None:
     whose sign-in has ended."""
     with _lock:
         subs = list(_state.get("push_subs", []))
-        box = _box(bid)
-        payload = json.dumps({"box": bid, "title": (box or {}).get("title") or "facilitator"},
-                             separators=(",", ":")).encode()
+        title = (_box(bid) or {}).get("title")
+    # the words the phone's worker fell back to; iOS now shows the message
+    # itself, so the fallback is made here. The worker's trim() also dropped
+    # U+FEFF, which str.strip keeps
+    if not isinstance(title, str) or not title.replace("\ufeff", "").strip():
+        title = "facilitator"
     gone = []
     gone_status = {}
     ended = set()   # (endpoint, session) of the ones whose sign-in has ended
@@ -7011,7 +7049,7 @@ def _push_turn(bid: str) -> None:
         # Probe immediately before every service call. A bridge can go down
         # while an earlier phone's push service is answering, and that must
         # close the gate for every subscription still waiting in this turn.
-        available, reason = _push_bridge_available()
+        available, reason, origin = _push_bridge_available()
         if not available:
             _info("pushskip", bid, reason=reason)
             break
@@ -7020,7 +7058,7 @@ def _push_turn(bid: str) -> None:
         host = urlparse(sub.get("endpoint", "")).netloc
         rec = _push_rec(sub.get("endpoint", ""))
         try:
-            code, said = _push_one(sub, payload)
+            code, said = _push_one(sub, _push_payload(bid, title, origin))
         except Exception as e:   # a signing failure: reported, never fatal
             # the type alone: openssl's own words name the key file's path
             _error("pushfail", bid, host=host, rec=rec, reason=type(e).__name__)

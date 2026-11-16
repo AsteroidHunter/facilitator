@@ -215,7 +215,7 @@ class Push(Case):
         S._state["push_subs"] = [{"endpoint": ENDPOINT, "keys": {}, "session": "s"}]
         auth = mock.Mock(has_session_digest=lambda digest: True)
         with mock.patch.object(S, "_BRIDGE_AUTH", auth), \
-             mock.patch.object(S, "_push_bridge_available", return_value=(True, "")), \
+             mock.patch.object(S, "_push_bridge_available", return_value=(True, "", "https://phone.example.ts.net")), \
              mock.patch.object(S, "_push_one", side_effect=RuntimeError(
                  f"Could not open file or uri for loading private key from {HOME_PATH}")):
             S._push_turn("m1")
