@@ -291,9 +291,9 @@ test("only Mach-O files are signed one by one; everything else is sealed by the 
 test("the signing and disk image tools are pinned: osx-sign exactly, dmgbuild and its libraries by hash", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT, "package.json"), "utf8"));
   const lock = JSON.parse(fs.readFileSync(path.join(PROJECT, "package-lock.json"), "utf8"));
-  assert.equal(pkg.devDependencies["@electron/osx-sign"], "2.7.0");
-  assert.equal(lock.packages[""].devDependencies["@electron/osx-sign"], "2.7.0");
-  assert.equal(lock.packages["node_modules/@electron/osx-sign"].version, "2.7.0");
+  assert.equal(pkg.devDependencies["@electron/osx-sign"], "2.7.2");
+  assert.equal(lock.packages[""].devDependencies["@electron/osx-sign"], "2.7.2");
+  assert.equal(lock.packages["node_modules/@electron/osx-sign"].version, "2.7.2");
   assert.equal(pkg.scripts.release, "node scripts/release.mjs");
   const requirements = fs.readFileSync(path.join(SCRIPTS, "requirements-dmg.txt"), "utf8");
   const pins: Record<string, string[]> = {};
