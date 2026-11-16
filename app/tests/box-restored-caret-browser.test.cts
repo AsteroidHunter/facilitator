@@ -10,7 +10,7 @@
 // Mac's does too, a frame later, once a click has put the caret where it fell.
 //
 // Played in a background tab of a browser that is already running
-// (box-typing-fixture.cjs), on both faces of the row.
+// (box-typing-fixture.cts), on both faces of the row.
 "use strict";
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");

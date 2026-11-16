@@ -117,7 +117,7 @@ test("leaving fullscreen refits at constant width, though a bare height shrink s
   // (connect mode) the browser-testing policy forbids any real fullscreen, so skip
   // it explicitly with a reported reason rather than letting it attempt fullscreen
   // and silently pass when refused. The same-width refit is covered without any
-  // real fullscreen by tests/native-fullscreen-refit-browser.test.cjs.
+  // real fullscreen by tests/native-fullscreen-refit-browser.test.cts.
   skip: process.env.FACILITATOR_CDP_ENDPOINT
     ? "connect mode forbids the real Fullscreen API; covered by native-fullscreen-refit-browser"
     : false,
@@ -295,4 +295,4 @@ test("option-drag keeps the box under the pointer while the stage is scaled", as
 });
 
 // The former imitation portrait drawer tests were removed with that renderer.
-// mac-phone-view.test.cjs exercises the real phone handoff without a browser.
+// mac-phone-view.test.cts exercises the real phone handoff without a browser.

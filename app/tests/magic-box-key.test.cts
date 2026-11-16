@@ -60,7 +60,7 @@ function world({ editor = false, open = true, typing = true } = {}): MagicBoxKey
   const MB: MagicBoxKeyMB = { el, id: "c1" };
   const listeners: Record<string, MagicBoxKeyPointerListener[]> = {};
   // no response piped out beside the card, so the key is the box's (pipeJump
-  // is read in piped-reply-unit.test.cjs)
+  // is read in piped-reply-unit.test.cts)
   const sandbox: MagicBoxKeySandbox = {
     MB, els, document: doc, shownId: "c1", draft: false, pipeJump: () => false,
     boardResponseCard: () => sandbox.card, card: { id: "c1", el: els.c1 },
