@@ -79,7 +79,7 @@ WIDGET_PAGE = b"<!doctype html><p>a widget</p><script>facilitator.ready()</scrip
 DESK = {
     "saved": {"boxes", "rev", "pwds", "projects", "busy", "queued", "title", "tabs", "everListened",
               "workspaces", "pages", "quicknotes"},
-    "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "agentTyping",
+    "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "setup", "agentTyping",
                "speech", "crashes", "code"},
     "clock": {"now", "listenerGap"},
     "run": {"pwd", "imagePanelLane", "spotifyClientId", "navigatorLanes"},
@@ -100,7 +100,10 @@ PHONE_READING = {
     "run": {"incidentSchema"},
     "frame": {"changed", "epoch", "delta", "count", "gone", "after", "ids"},
 }
-PHONE_LIVE = {"marked": {"listening", "agents", "remote", "agentTyping", "crashes"}, "clock": {"listenerGap"}}
+# the downloads the agents wait on, as a reading carries them while the Mac's operator has some
+SETUP = {"by": "a1b2c3d4", "run": 1, "state": "running", "now": "claude",
+         "items": [{"agent": "claude", "state": "downloading"}], "done": 10, "total": 100}
+PHONE_LIVE = {"marked": {"listening", "agents", "remote", "agentTyping", "crashes", "setup"}, "clock": {"listenerGap"}}
 PHONE_CARD = {
     "saved": {"id", "bucket", "title", "replyFull", "done", "replies", "olderReplies", "ball", "docked",
               "dockedTs", "parked", "ts", "project", "parkedTs", "doneTs", "pending", "pendingTexts",
@@ -434,6 +437,7 @@ class Fields(Board):
             return whole, lean, phone, phone_lean
         with mock.patch.object(S, "_profile_needed", lambda: True), \
                 mock.patch.object(S, "_update_reading", lambda: {"offer": "v9.9.9", "version": "v0.3.37"}), \
+                mock.patch.object(S, "_setup_reading", lambda: dict(SETUP)), \
                 mock.patch.object(S, "_serve_hold", "The phone is off for now."), \
                 mock.patch.object(S, "_speech_reading", lambda: {"provider": "cartesia"}), \
                 mock.patch.object(S, "QUICK_NOTES_ON", True):
@@ -460,10 +464,11 @@ class Fields(Board):
     def test_the_mark_holds_exactly_the_marked_fields_as_the_readings_carry_them(self):
         whole, _, phone, _, quiet = self.readings()
         self.assertEqual(set(quiet), DESK["marked"] | {"version", "page"})
-        for field in ("listening", "agents", "remote", "settingsRev", "phoneOff", "onboarding", "update",
+        for field in ("listening", "agents", "remote", "settingsRev", "phoneOff", "onboarding", "update", "setup",
                       "agentTyping", "speech", "crashes", "code"):
             self.assertEqual(whole[field], quiet[field], field)
         self.assertEqual(phone["live"]["crashes"], quiet["crashes"])
+        self.assertEqual(phone["live"]["setup"], quiet["setup"])
         self.assertEqual(phone["version"], quiet["version"])
         self.assertEqual(phone["page"], quiet["page"])
         self.assertEqual(phone["speech"], quiet["speech"])
@@ -480,6 +485,7 @@ class Fields(Board):
             "remote": lambda: mock.patch.object(S, "_remote_reading", lambda: {"servers": {"s1": {"up": True}}}),
             "phoneOff": lambda: mock.patch.object(S, "_serve_hold", "The phone is off for now."),
             "update": lambda: mock.patch.object(S, "_update_reading", lambda: {"running": True}),
+            "setup": lambda: mock.patch.object(S, "_setup_reading", lambda: dict(SETUP)),
             "onboarding": lambda: mock.patch.object(S, "_profile_needed", lambda: False),
             "settingsRev": lambda: mock.patch.object(S, "_settings_rev", lambda: 99),
             "version": lambda: mock.patch.object(S, "_reading_version", lambda: "v9.9.9"),
