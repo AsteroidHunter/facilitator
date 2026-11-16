@@ -86,15 +86,18 @@ function macPage(stored: Record<string, string> = {}) {
     document: { getElementById: element, body: { classList: { add: c => classes.add(c), remove: c => classes.delete(c) } } },
     settingsStore: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)),
                      removeItem: k => store.delete(k) },
-    settingsOverlay: (host, source, opts) => { overlay = opts; return { open: () => opts.onOpen() } },
+    settingsOverlay: (host, source, opts) => { overlay = opts; return { open: () => opts.onOpen(), page: { shows: () => false, focus() {} } } },
     ComposeFormat: { enabled: () => false, setEnabled() {}, onChange() {}, preload() {} },
     waitNewestFirst: () => false, lastState: null, renderCarousel() {},   // the block beside this switch, not under test here
     fetch: async () => ({ ok: false }),   // the Profile section's reading, not under test here
-    feedbackBox: () => ({ setReady() {} }),   // the feedback box above the switch, tested in feedback-box.test.cjs
+    feedbackBox: () => ({ setReady() {} }),   // the feedback box above the switch, tested in feedback-box.test.cts
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),   // the bar's bug and its sheet, tested there too
     controlShiftEnter: () => false, bareControlEnter: () => false,
-    SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},   // the curse words switch, tested in curse-words-switch.test.cjs
+    SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},   // the curse words switch, tested in curse-words-switch.test.cts
     settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }),   // the Agents section's model pick and auto-handoff field, not under test here
+    // the agents' sign-in rows, tested in settings-sign-in-rows.test.cts; no Mac app is behind this window
+    window: {},
+    agentSignInRows: () => ({ read() {}, close() {}, lines: () => [], begin() {}, press() {}, stop() {}, isOpen: () => false }),
   } satisfies UsageCountsMacSandbox);
   vm.runInContext(between(MAC, "// ---- settings ----", "function buildHandles()"), context);
   const usage = element("setusage");

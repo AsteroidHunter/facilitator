@@ -2,7 +2,7 @@
 // the two paragraphs saying what Facilitator is, then only the installer's
 // "3. Mobile app" step, for someone who said no at install and for someone who
 // already set the phone up. Every run is on a throwaway home and copy of the
-// checkout with fake commands on PATH (see installer-sandbox.cjs); the output
+// checkout with fake commands on PATH (see installer-sandbox.cts); the output
 // is compared with what ./install.sh itself printed in the same sandbox, so
 // the two cannot drift apart.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");

@@ -118,7 +118,7 @@ test("no listener on the page may cancel a touch", () => {
   // dragging of its rows. the capsule in the row of buttons takes its tap from
   // the click and cancels nothing
   // The dedicated pinch guard cancels GestureEvents, not ordinary touches.
-  // Its registration and event behavior are tested in phone-page-zoom.test.cjs.
+  // Its registration and event behavior are tested in phone-page-zoom.test.cts.
   const touchSource = HTML.replace(/<script id="page-zoom-guard">[\s\S]*?<\/script>/, "");
   assert.deepEqual([...touchSource.matchAll(/passive\s*:\s*false/g)].map(m => m.index), []);
 });
