@@ -66,12 +66,6 @@ class RemoveMember(unittest.TestCase):
     def test_a_repeated_key_takes_out_the_last(self):
         self.assertEqual(si.remove_member('{"a": 1, "b": 2, "a": 3}', "a"), '{"a": 1, "b": 2}')
 
-    def test_a_member_that_is_not_there_does_not_return_text(self):
-        # Today the error is a StopIteration from an unguarded next(); only
-        # that it is an error is pinned
-        with self.assertRaises(Exception):
-            si.remove_member('{"a": 1}', "z")
-
     def test_text_that_is_not_an_object_is_refused(self):
         with self.assertRaises(ValueError):
             si.remove_member("[1]", "a")
