@@ -3850,15 +3850,23 @@ function backoffMs(tries){ return Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Mat
 // so a margin written onto it here could only lift it off the floor it keeps.
 // scale: the screen's pixels to the row's own, where the page draws it scaled
 // (the Mac board's stage), so the row's height on screen is read in the same
-// pixels as its lines; a tall row read unscaled pushed the square off the card
+// pixels as its lines; a tall row read unscaled pushed the square off the card.
+// the row's words are read as it draws them: while speech to text listens on
+// the plain field the words heard so far stand on a layer over it and are not
+// in its scroll height (ComposeFormat.heardHeight), so a row whose heard words
+// ran past its cap was read as not scrolling, its lines counted off the cap,
+// and the square dropped below the last line until the words landed. a page
+// with no speech to text (the onboarding page's stand-in) has no layer to read
 function seatSquare(ta, square, scale = 1){
   const cs = getComputedStyle(ta);
   const lh = parseFloat(cs.lineHeight);
   const pt = parseFloat(cs.paddingTop), pb = parseFloat(cs.paddingBottom);
   const hgt = ta.getBoundingClientRect().height / scale;
   if (!lh || !hgt) return;
-  const lines = Math.max(1, Math.round((ta.scrollHeight - pt - pb) / lh));
-  const foot = ta.scrollHeight > ta.clientHeight + 1 ? hgt - pb : pt + lines * lh;
+  const heard = (typeof ComposeFormat === "undefined" ? 0 : ComposeFormat.heardHeight?.(ta)) || 0;
+  const words = Math.max(ta.scrollHeight, heard);
+  const lines = Math.max(1, Math.round((words - pt - pb) / lh));
+  const foot = words > ta.clientHeight + 1 ? hgt - pb : pt + lines * lh;
   const mid = foot - lh / 2;
   square.style.marginBottom = (hgt - mid - square.offsetHeight / 2) + "px";
 }

@@ -569,6 +569,7 @@ interface ComposeFormatApi {
   listening(ta: unknown, state: ListeningState | null): void;
   shownText(ta: unknown): string;
   heardHeight(ta: unknown): number;
+  drawnScroll(ta: unknown): number;
   insertWords(ta: unknown, text: string): boolean;
   caretOf(ta: unknown): number;
   withWords(text: string, at: number, words: string): string;
@@ -589,15 +590,19 @@ interface ComposeListen {
   deco: import("@codemirror/view").DecorationSet;
 }
 // the plain field's side of a listening row (shadeOn): the layer laid over the field,
-// the field, the words, the field's own text fill from before, the frame that keeps
-// the layer over the field, and what the layer was last drawn from
+// the field, the words, the field's own text fill and caret colour from before, the
+// frame that keeps the layer over the field, what the layer was last drawn from, the
+// faint words' element in it, and whether the layer stands scrolled past the field
 interface ComposeShade {
   el: HTMLDivElement;
   ta: HTMLTextAreaElement;
   words: string;
   fill: string;
+  caret: string;
   frame: number;
   drawn: string;
+  faint: HTMLSpanElement | null;
+  apart: boolean;
 }
 // the words speech to text put in a row (insertWords), as dictated reads them: the row's
 // words when they were last looked at, and the spans of them, [from, to), that came from

@@ -11948,11 +11948,14 @@ addEventListener("keydown", e => {
     // marker offset, the field's own scroll and the ascent are all untransformed
     // pixels (the mirror sits outside the stage), so the vertical scale is
     // applied the same way the horizontal terms above already take it, to land
-    // the baseline in the field's viewport space under a scaled stage
+    // the baseline in the field's viewport space under a scaled stage. the
+    // scroll is the one the field's words are drawn at, which while speech to
+    // text listens is the layer over the field and can run on past the field's
+    // own (ComposeFormat.drawnScroll)
     return { x: r.left + (kr.left - mr.left) * rangeScaleX
                      - el.scrollLeft * fieldScaleX,
              base: r.top + ((kr.top - mr.top) * rangeScaleX
-                     - el.scrollTop * fieldScaleX + m.asc * fieldScaleX),
+                     - ComposeFormat.drawnScroll(el) * fieldScaleX + m.asc * fieldScaleX),
              fs: parseFloat(cs.fontSize), fbA: m.fbA, fbD: m.fbD,
              width, scaleX: fieldScaleX, clip: r };
   }
