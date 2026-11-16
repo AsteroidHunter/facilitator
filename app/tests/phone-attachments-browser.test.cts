@@ -378,7 +378,7 @@ test("a hostile file is refused with the red mark and no words, tried once, and 
   } finally { await closePage(page); }
 });
 
-test("a send pressed while a file uploads waits in the row and goes with it", async () => {
+test("a send pressed while a file uploads leaves the row at once, stands in the card under its files, and goes with them", async () => {
   const { page, id } = await openCard();
   try {
     let release!: () => void;
@@ -388,12 +388,16 @@ test("a send pressed while a file uploads waits in the row and goes with it", as
     await words(page, id, "Three files from the phone");
     await page.tap(`#box-${id} .sendbtn`);
     await pause(200);
-    const held = await page.evaluate(id => ({ text: els[id].ta.value, hold: !!els[id].trayHold }), id);
-    assert.equal(held.text, "Three files from the phone");
-    assert.equal(held.hold, true);
-    // a send waiting on its files says nothing: the squares still show the uploads
-    assert.ok((await squares(page, id)).every(s => ["up", "queued"].includes(s.state) && s.mark === "none"));
-    await noStatusText(page, id);
+    // the words and the files have left the row, and the message stands in the card as sending
+    const left = await page.evaluate(id => ({ text: els[id].ta.value, tray: els[id].trayItems.length,
+      squares: els[id].sentwrap.querySelectorAll(".answfiles .tsq").length,
+      line: els[id].sentwrap.querySelector(".answup .answupwords")?.textContent || "",
+      words: els[id].sentwrap.querySelector(".answmsg")?.textContent || "" }), id);
+    assert.equal(left.text, "");
+    assert.equal(left.tray, 0);
+    assert.equal(left.squares, 3);
+    assert.match(left.line, /^Sending|^Waiting to try again/);
+    assert.match(left.words, /Three files from the phone/);
     assert.equal(page.requests.filter(r => r.startsWith("POST /send")).length, 0, "the words went before their files");
     const sent = page.waitForResponse(response => new URL(response.url()).pathname === "/send");
     release();
@@ -486,7 +490,7 @@ test("every tap on the plus opens the picker, ten in a row choosing and cancelli
   } finally { await closePage(page); }
 });
 
-test("a held send whose file is refused stays in the row, and the square wears the mark", async () => {
+test("a send whose file is refused stays in the card marked not sent, and the cross gives its words and file back", async () => {
   const { page, id } = await openCard();
   try {
     let release!: () => void;
@@ -496,14 +500,15 @@ test("a held send whose file is refused stays in the row, and the square wears t
     await page.tap(`#box-${id} .sendbtn`);
     await pause(150);
     release();
-    await settled(page, id, 1);
-    await pause(200);
-    assert.equal(await page.evaluate(id => els[id].ta.value, id), "Words that wait");
-    assert.deepEqual((await squares(page, id)).map(s => [s.name, s.state, s.mark]), [["fake.mp4", "refused", "block"]]);
-    assert.equal(await page.evaluate(id => els[id].trayHold, id), null, "the held send is still waiting on a file that will never land");
-    await noStatusText(page, id);
+    await page.waitForFunction(id => /^Not sent/.test(els[id].sentwrap.querySelector(".answup .answupwords")?.textContent || ""), {}, id);
+    assert.equal(await page.evaluate(id => els[id].ta.value, id), "", "the words stay in the card, not in the row");
     assert.equal(page.requests.filter(r => r.startsWith("POST /send")).length, 0);
+    // the cross gives the words and the file back
+    await page.tap(`#box-${id} .answup .answact[data-act="cross"]`);
+    await page.waitForFunction(id => els[id].ta.value === "Words that wait" && els[id].trayItems.length === 1, {}, id);
+    assert.equal(await page.evaluate(id => els[id].sentwrap.querySelectorAll(".answmsg").length, id), 0, "the message left the card");
     // taken out, the words can go on their own
+    await settled(page, id, 1);
     await page.tap(`#box-${id} .tsqx`);
     await page.waitForFunction(id => els[id].trayItems.length === 0, {}, id);
     const sent = page.waitForResponse(response => new URL(response.url()).pathname === "/send");

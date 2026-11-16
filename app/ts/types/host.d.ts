@@ -69,6 +69,8 @@ interface CardParts {
   tray?: HTMLElement;
   trayItems?: TrayItem[];
   trayHold?: TrayHold | null;
+  // card-logic.js's: who the tray's files report to (trayOwner)
+  trayOwn?: UploadOwner;
   // card-logic.js's: the card the tray's files are for, the uploads it has held, and
   // its close still running
   trayCard?: string;

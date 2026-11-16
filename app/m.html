@@ -3451,9 +3451,11 @@ function sentOf(el, id){
   const onBoard = new Set(batch.map(m => m.op).filter(Boolean));
   for (const op of localSends(id)){
     if (onBoard.has(op.id)) continue;
+    // a send whose files are still on their way shows them under its words (answeredPending)
+    const pend = op.waitFiles ? outboxOf(op.id) : null;
     batch.push({ text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}), op: op.id, state: op.state,
       badge: opBadge(op), stage: "local", ...(op.refs ? { refs: op.refs } : {}),
-      ...(op.via === "dictation" ? { via: op.via } : {}) });
+      ...(op.via === "dictation" ? { via: op.via } : {}), ...(pend ? { pend } : {}) });
   }
   return batch;
 }
@@ -3462,7 +3464,8 @@ function drawSent(el, id, arrive){
   if (!el.sent) return;
   // a message newly refused, or whose fate is newly unknown, wears its mark,
   // and the bubble holding it, cut above that row, is opened once so the mark is seen
-  const ids = localSends(id).filter(o => o.state === "failed" || o.state === "unsure").map(o => o.id);
+  const ids = localSends(id).filter(o => o.state === "failed" || o.state === "unsure" ||
+    outboxOf(o.id)?.state === "failed").map(o => o.id);
   const warn = ids.join(",");
   if (warn && warn !== el.sentWarned)
     for (const panel of sentPanels(el))
@@ -3474,6 +3477,8 @@ function drawSent(el, id, arrive){
 // nothing, the fade says it; one being tried again on its own wears the ring;
 // one the phone has stopped sending wears the red mark and the cross
 function opBadge(op){
+  // a send waiting on its files is marked by its files and the line under them
+  if (op.kind === "send" && op.waitFiles) return "";
   if (op.state === "failed" && op.refused) return "refused";   // the board's no: "Report to developer" in the arrow's place
   return op.state === "failed" || op.state === "unsure" ? "fail" : op.waiting ? "ring" : "";
 }
@@ -3504,6 +3509,8 @@ async function crossOp(op){
   else if (said.status === "unknown" && Date.now() - op.ts < OP_CERTAIN_MS) takeBack(op);
 }
 function sentMarkAct(el, id, act){
+  // the arrow and the cross of a send that is waiting on its files are the files' own
+  if (outboxAct(id, act, { back: takeBackFiles })) return;
   const op = ops.find(o => o.id === id);
   if (!op) return;
   if (act === "retry") resendOp(op);
@@ -3772,7 +3779,7 @@ function runOps(lane){
         if (!op) return;
         // a send drawn at the press and still waiting for its last words stops the lane: the sends
         // behind it wait for it, in the order they were pressed, and the words coming calls runOps
-        if (op.kind === "send" && op.hold) return;
+        if (op.kind === "send" && (op.hold || op.waitFiles)) return;
         if (Date.now() - (op.since || op.ts) > OP_GIVE_UP_MS){ markUnsure(op, "no answer from the board for 15 minutes"); continue; }
         if (op.kind === "create"){
           const over = createPressOver(op);
@@ -4009,6 +4016,38 @@ function takeBack(op){
   // taking one back makes room: a send held for want of it may go now
   if (el.meta.textContent.indexOf("send held") === 0 && ops.length < OPS_MAX) el.meta.textContent = "";
 }
+// the cross on a send that was waiting on its files: the operation goes, and the words and
+// the files go back in the typing row, after what is there and never over it
+function takeBackFiles(rec, back){
+  ops = ops.filter(o => o.id !== rec.op);
+  saveOps();
+  const el = ensureCard(rec.box);
+  if (!el) return;
+  outboxReturn(el, rec.box, back);
+  drawSent(el, rec.box);
+  if (el.meta.textContent.indexOf("send held") === 0 && ops.length < OPS_MAX) el.meta.textContent = "";
+}
+// every file of a send that waited on its files is stored: it goes on as any send of this phone
+// does, as one message with its files as the board keeps them, under the operation it was made
+// as at the press. the record is let go, since the operation keeps it from here; a send behind
+// it on the card is let go behind it, and the lane sends them in the order they were pressed
+function letFilesGo(rec, text){
+  const op = ops.find(o => o.id === rec.op);
+  if (!op || op.kind !== "send"){ outboxDone(rec.op); return; }
+  op.text = text;
+  const saved = sentCurseFree(text);
+  if (saved !== null) op.saved = saved; else delete op.saved;
+  const refs = sentRefsFor(saved !== null ? saved : text, op.box);
+  if (refs) op.refs = refs; else delete op.refs;
+  delete op.waitFiles;
+  op.since = Date.now(); op.tries = 0;
+  saveOps();
+  outboxDone(rec.op);
+  const el = els[op.box];
+  if (el) drawSent(el, op.box);
+  // before the first reading the lanes are worked by it (wakeOps)
+  if (opsStarted) runOps(laneOf(op));
+}
 // an operation's state changed: the line under its message says so. the panel
 // keeps the message's block and changes only its dress and its line
 function drawOpState(op){
@@ -4062,11 +4101,47 @@ function doSend(id, opts){
   if (!el){ endPhoneTrace(trace); return; }
   const typed = ComposeFormat.outgoing(el.ta.value);
   if (!typed && !traySendable(el) && !speechHeard(id)){ endPhoneTrace(trace); return; }
-  // a file still on its way holds the send: the words stay in the row and go
-  // with their files the moment the last one lands (trayLanded)
-  if (trayBusy(el)){ trayHoldSend(id, opts); endPhoneTrace(trace); return; }
   const to = { box: id, ta: el.ta };
-  if (phoneDictation && phoneDictation.waits(to)){
+  const speech = !!phoneDictation && phoneDictation.waits(to);
+  // a file still on its way and words still to come from speech to text: the words stay in the
+  // row and go with their files the moment the last one lands (trayLanded)
+  if (speech && trayBusy(el)){ trayHoldSend(id, opts); endPhoneTrace(trace); return; }
+  if (trayBusy(el)){
+    // a file still on its way does not hold the message. it leaves the row at once and stands in
+    // the sent panel with its files under their marks, faded as any message the board has not
+    // saved; its operation is made now, so the card's later sends stand behind it in the lane,
+    // and it is sent when the last file is stored (letFilesGo). the files leave the tray with
+    // the words, their uploads going on
+    const saved = sentCurseFree(typed);
+    const refs = sentRefsFor(saved !== null ? saved : typed, id);
+    const dictated = ComposeFormat.dictated(el.ta);
+    const reopen = boxDone(id);
+    const op = mintOp("send", { box: id, text: typed, waitFiles: true, reopen, ...(saved !== null ? { saved } : {}),
+      ...(refs ? { refs } : {}), ...(dictated ? { via: "dictation" } : {}) });
+    if (!op){
+      el.meta.textContent = "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back";
+      endPhoneTrace(trace, { outcome: "failed" });
+      return;
+    }
+    tracePhone("note", "operation", { op: op.id, box: id, outcome: "minted" });
+    op.followView = captureSentView(id);
+    holdListOrder(id);   // the card keeps its place on screen while the reader is on it
+    op.advance = opts.advance !== false;
+    const motion = armSentMotion(el);
+    el.ta.value = "";
+    composeTurn(id, el);   // a send gives the empty box its next line
+    const rec = outboxStart(el, id, op.id, typed);   // the files go with the words, and keep uploading
+    draftClear(id);     // and the kept draft with them
+    el.tick();
+    drawSent(el, id, true);
+    outboxAttached(rec);
+    motion?.play();
+    if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
+    runOps(laneOf(op));   // the lane stops at it: its files are not all stored
+    endPhoneTrace(trace, { box: id, outcome: "waiting for files" });
+    return op;
+  }
+  if (speech){
     // speech to text still has words for the box, or an earlier send of this card is
     // waiting for its words: the box clears now, as at any send, and the message is
     // drawn at once as it stands (the faint words in it as black ones, the last words
@@ -7220,6 +7295,19 @@ function resume(){
   wakeOps();
 }
 loadOps();
+// the sends that were waiting on their files when the page last went are read back with their
+// files, and go on where they were; one whose operation is kept but whose files are not is
+// marked not sent, with the cross to take its words back
+Object.assign(outboxPage, {
+  layout: "phone",
+  redraw: (rec) => { const own = els[rec.box]; if (own) drawSent(own, rec.box); },
+  ready: letFilesGo,
+  restored: (rec) => ops.some(o => o.id === rec.op && o.kind === "send" && o.waitFiles) ? "yes" : "drop",
+});
+outboxLoad().then(() => {
+  for (const op of ops)
+    if (op.kind === "send" && op.waitFiles && !outboxOf(op.id)) outboxLost(op.id, op.box, op.text);
+});
 drawCreatePending();
 poll();
 // the board is asked for first; the phone's launch image is painted for the NEXT

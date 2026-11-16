@@ -40,6 +40,8 @@ function phone(kept: PhoneSendRetryKeptOp[] = [], macHost = false) {
     async fetch(url, init) { sent.push({ url, body: init && init.body }); return answer(url); },
     document: { getElementById: () => ({ classList: { toggle() {} }, setAttribute() {} }) },
     tracePhone() { return null; }, endPhoneTrace() {}, phoneTraceState: () => ({}), askReceipt: async () => null,
+    // a send waiting on its files has its own record (card-logic.js: outboxOf, outboxAct); none here
+    outboxOf: () => null, outboxAct: () => false, outboxDone() {}, sentCurseFree: () => null, sentRefsFor: () => null,
     phoneEnterAgain: null, clearPhoneEnterAgain() {}, letGoTitleCatch() {}, drawerNote() {},
     lastRev: null, poll() {},
     macHost,   // false on the phone itself; true in the Mac's narrow window, whose sends say so (&device=mac-narrow)
@@ -281,4 +283,50 @@ test("after a reload stops a new card's old request, the next press on the plus 
   assert.match(p.sent[0].url, /^\/create\?/);
   assert.equal(opOf(p.sent[0].url), press.id);
   assert.deepEqual(made, [press.id]);
+});
+
+// ---- a send waiting on its files (card-logic.js: outboxStart; m.html: letFilesGo) ----------
+test("a send waiting on its files stops its lane, and the sends behind it go after it, in the order pressed", async () => {
+  const p = phone();
+  p.answerWith(ok);
+  vm.runInContext("opsStarted = true", p.ctx);
+  const video = p.ctx.mintOp("send", { box: "1", text: "see the video below", waitFiles: true });
+  const rest = p.ctx.mintOp("send", { box: "1", text: "and the rest" });
+  const other = p.ctx.mintOp("send", { box: "2", text: "another card" });
+  p.ctx.runOps("send:1");
+  p.ctx.runOps("send:2");
+  await p.settle();
+  assert.deepEqual(p.sent.map(s => s.body), ["another card"], "only the other card's send went");
+  // its file is stored: the operation takes the finished message and the lane goes on
+  p.ctx.letFilesGo({ op: video.id }, "/uploads/17000-video.mp4\n\nsee the video below");
+  await p.settle();
+  assert.deepEqual(p.sent.map(s => s.body), ["another card", "/uploads/17000-video.mp4\n\nsee the video below", "and the rest"],
+    "the video goes before what was pressed after it");
+  assert.deepEqual(p.sent.map(s => opOf(s.url)), [other.id, video.id, rest.id]);
+  assert.equal(video.waitFiles, undefined);
+});
+
+test("a send waiting on its files is kept across a reload, still waiting, and sends nothing until its files are in", async () => {
+  const p = phone([{ id: "kept-files-1", kind: "send", box: "1", text: "my words", ts: 1_800_000_000_000 - 40 * MINUTE,
+    tries: 0, waiting: false, asked: 0, state: "pending", waitFiles: true }]);
+  p.ctx.loadOps();
+  const [op] = p.ops();
+  assert.equal(op.waitFiles, true, "the reload forgot what it waits for");
+  assert.equal(p.ctx.opBadge(op), "", "its files wear the marks, the row wears none");
+  p.ctx.wakeOps();
+  await p.settle();
+  p.tick(60 * MINUTE);
+  await p.wake();
+  assert.equal(p.sent.length, 0, "it went without its files, or gave up while waiting for them");
+  assert.equal(op.state, "pending", "forty minutes of waiting is not an answer from the board");
+});
+
+test("a send's words and its record are shown together: the row carries the record while the files are on their way", () => {
+  const p = phone();
+  const op = p.ctx.mintOp("send", { box: "1", text: "words", waitFiles: true });
+  const record = { op: op.id, state: "up", items: [] };
+  p.ctx.outboxOf = (id: string) => id === op.id ? record : null;
+  const [row] = p.ctx.sentOf({ sentItems: [] }, "1");
+  assert.equal(row.pend, record);
+  assert.equal(row.stage, "local");
 });

@@ -3376,11 +3376,37 @@ async function doSend(id: string, opts: DeskSendOpts){
   if (late && !el) return;
   const typed = late ? "" : ComposeFormat.outgoing(el.ta.value);
   if (!late && !typed && !traySendable(el) && !speechHeard(id)) return;
-  // a file still on its way holds the send: the words stay in the row and go
-  // with their files the moment the last one lands (trayLanded)
-  if (!late && trayBusy(el)){ trayHoldSend(id, opts); return; }
   const to = { box: id, ta: el.ta };
-  if (!late && dictation && dictation.waits(to)){
+  const speech = !late && !!dictation && dictation.waits(to);
+  // a file still on its way and words still to come from speech to text: the words stay in the
+  // row and go with their files the moment the last one lands (trayLanded)
+  if (speech && trayBusy(el)){ trayHoldSend(id, opts); return; }
+  if (!late && !speech && (trayBusy(el) || outboxAhead(id))){
+    // a file still on its way does not hold the message. it leaves the row at once and stands in
+    // the sent panel with its files under their marks, faded until the board has it, and is
+    // posted as a send that waited for its last words when its files are stored (deskRelease).
+    // a send pressed while an earlier one of this card still waits on its files stands behind
+    // it, with no files of its own to wait for, and goes after it: the card's messages keep the
+    // order they were pressed in. the files leave the tray with the words, their uploads going on
+    const place = sectionShown(id);
+    const followView = captureSentView(id);
+    const dictated = ComposeFormat.dictated(el.ta);
+    holdListOrder(id);   // the card keeps its place on screen while the reader is on it
+    const motion = armSentMotion(el);
+    el.ta.value = "";
+    composeTurn(id, el);   // a send gives the empty box its next line
+    const rec = outboxStart(el, id, newOpId(), typed, { dictated });
+    draftClear(id);     // and the kept draft with them
+    el.tick!();
+    queueFatCaret();
+    const item = sentLaunch(el, typed, deskRoute(id, dictated, false), dictated,
+      { op: rec.op, pend: rec, durable: true, held: true });
+    rec.press = { place, followView, advance: opts.advance !== false };
+    motion?.play();
+    outboxAttached(rec);
+    return;
+  }
+  if (speech){
     // speech to text still has words for the box, or an earlier send of this card is
     // waiting for its words: the box clears now, as at any send, and the message is
     // drawn at once as it stands (the faint words in it as black ones, the last words
@@ -3398,7 +3424,8 @@ async function doSend(id: string, opts: DeskSendOpts){
     // armed while the row and its faint words still show, played once the bubble stands
     const motion = /\S/.test(press.text) ? armSentMotion(el) : null;
     let item: SentItem | null = null, came = null as string | null;
-    const finish = (words: string) => { doSend(id, { ...opts, late: { held, words, place, item: item!, followView } }); };
+    // a message of the card's that waits on its files goes first
+    const finish = (words: string) => { outboxWhenClear(id, () => doSend(id, { ...opts, late: { held, words, place, item: item!, followView } })); };
     dictation.wait(to, words => { if (item) finish(words); else came = words; });
     el.ta.value = "";
     composeTurn(id, el);   // a send gives the empty box its next line
@@ -3457,6 +3484,7 @@ async function doSend(id: string, opts: DeskSendOpts){
   const sentItem = stood && late!.item ? late!.item : sentLaunch(el, text, route, dictated);
   motion?.play();
   sentItem.landed = () => {
+    if (sentItem.durable) outboxDone(sentItem.op!);   // the board has it: nothing of it is kept
     if (followView()) renderCarousel(lastState!);
     if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
     if (reopen) undone(id);   // the message is in; the flip rides behind it
@@ -3487,9 +3515,58 @@ async function doSend(id: string, opts: DeskSendOpts){
     el.send.disabled = false;
   }
 }
+// where a send of the large card is posted, without its id
+function deskRoute(id: string, dictated: boolean, stays: boolean){
+  return "/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : "") + (stays ? "&stay=1" : "");
+}
+// a send that waited on its files has them all stored: it is posted as a send that waited for its
+// last words, as the message it always was, its files after its words. the bubble it was drawn
+// as at the press takes the finished message in place. it keeps the record until the board has it
+function deskRelease(rec: OutboxSend, text: string){
+  const el = els[rec.box];
+  // its card is not there: it waits for it (outboxAttach), and nothing is let go
+  if (!el){ rec.attached = false; rec.released = false; return; }
+  if (!el.sentItems.some(m => m.op === rec.op)) deskRestored(rec);
+  const item = el.sentItems.find(m => m.op === rec.op);
+  if (!item){ rec.attached = false; rec.released = false; return; }
+  const press = rec.press || { place: sectionShown(rec.box), followView: captureSentView(rec.box), advance: false };
+  const held: WordsHeld = { row: rec.typed, at: rec.typed.length, dictated: !!rec.extra.dictated, build: () => text };
+  doSend(rec.box, { advance: press.advance, late: { held, words: "", place: press.place, item, followView: press.followView } });
+}
+// the cross on a send that was waiting on its files: its bubble goes, and the words and the files go
+// back in the typing row, after what is there and never over it
+function deskBack(rec: OutboxSend, back: OutboxBack){
+  const el = els[rec.box];
+  if (!el) return;
+  const item = el.sentItems.find(m => m.op === rec.op);
+  if (item) sentAway(el, item);
+  outboxReturn(el, rec.box, back);
+}
+// a send kept from before a reload is drawn as at the press, faded under its files, and is posted
+// again when its files are stored. its card must be there
+function deskRestored(rec: OutboxSend): "yes" | "wait" {
+  const el = els[rec.box];
+  if (!el) return "wait";
+  if (el.sentItems.some(m => m.op === rec.op)) return "yes";
+  const dictated = !!rec.extra.dictated;
+  sentLaunch(el, rec.typed, deskRoute(rec.box, dictated, false), dictated, { op: rec.op, pend: rec, durable: true, held: true });
+  rec.press = { place: sectionShown(rec.box), followView: captureSentView(rec.box), advance: false };
+  return "yes";
+}
+Object.assign(outboxPage, {
+  layout: "desk",
+  redraw: (rec: OutboxSend) => { const own = els[rec.box]; if (own && own.sentItems.some(m => m.op === rec.op)) syncSent(own, own.sentItems); },
+  ready: deskRelease,
+  restored: deskRestored,
+});
+// the sends that were waiting on their files when the page last went are read back with their
+// files, and go on where they were
+outboxLoad();
 // the arrow and the cross on a message of this page that did not get through,
 // on the large card and on the small one alike (sentRetry, sentCross)
 function sentMarkAct(el: Partial<CardParts>, id: string, act: string){
+  // the arrow and the cross of a send that is waiting on its files are the files' own
+  if (outboxAct(id, act, { back: deskBack })) return;
   const item = (el.sentHeld || []).find(m => m.op === id);
   if (!item) return;
   if (act === "retry") sentRetry(el, item);
@@ -3589,6 +3666,8 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
   }
   // and so does its kept draft, after the row's last word on the way out
   draftKeep(onBoard);
+  // and a send still waiting on its files, which has nowhere to land
+  if (onBoard.size) outboxCards(onBoard);
   // a project on a server whose link has been down for 30 seconds is faded,
   // on every reading and at once on a switch to it or away
   showRemoteFade(remoteFaded(state, activeProject!));
@@ -3805,6 +3884,8 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
   document.body.classList.toggle("phoneoff", !!phoneOff);
   const phoneLine = document.getElementById("phoneoff")!;
   if (phoneLine.textContent !== phoneOff) phoneLine.textContent = phoneOff;
+  // the sends kept from before a reload are drawn as soon as their cards stand
+  outboxAttach();
 }
 
 // listener presence, per agent: each is either long-polling (listening),
@@ -8296,6 +8377,9 @@ function renderMiniCards(state: BoardReading){
       // which went when the last words were in, has had its answer
       const fire = async (late?: WordsLate): Promise<boolean | null> => {
         const to = { box: b.id, ta };
+        // a send of this card that is waiting on its files goes first: the words wait in the box until it has gone
+        if (!late && outboxAhead(b.id) && !(dictation && dictation.waits(to)))
+          await new Promise<void>(resolve => outboxWhenClear(b.id, resolve));
         const text0 = late ? "" : ComposeFormat.outgoing(ta.value);
         if (!late && !text0 && !(dictation && dictation.pending(to))) return null;
         if (!late && dictation && dictation.waits(to)){
