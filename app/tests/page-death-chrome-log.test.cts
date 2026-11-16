@@ -6,20 +6,12 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
+const { freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
-
-async function freePort() {
-  const probe = createServer();
-  await new Promise<void>((resolve, reject) => { probe.once("error", reject); probe.listen(0, "127.0.0.1", resolve); });
-  const chosen = (probe.address() as import("node:net").AddressInfo).port;
-  await new Promise(resolve => probe.close(resolve));
-  return chosen;
-}
 
 // a board in a scratch copy, with the log tool set to `stub` (a script body, or
 // null for a path that does not exist)
@@ -32,7 +24,7 @@ async function board(stub: string | null, extra: Record<string, string> = {}) {
     await writeFile(tool, `#!/bin/sh\necho "$@" >> '${calls}'\n${stub}\n`);
     await chmod(tool, 0o755);
   }
-  const port = await freePort();
+  const port = await freePortPair();
   const origin = `http://127.0.0.1:${port}`;
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])")
