@@ -1172,7 +1172,9 @@ test("a real restart: the old server goes, the port frees, the new one answers w
       owned.add(first.pid);
       assert.ok(first.pid > 0);
 
-      const key = { Authorization: `Bearer ${(await readFile(path.join(dataOf(board), "agent.key"), "utf8")).trim()}` };
+      // the board makes a new key at every start: read it again after the restart
+      const keyNow = async () => ({ Authorization: `Bearer ${(await readFile(path.join(dataOf(board), "agent.key"), "utf8")).trim()}` });
+      const key = await keyNow();
       assert.equal((await fetch(`http://127.0.0.1:${livePort}/state`)).status, 401, "the live board is not locked");
       const before = await (await fetch(`http://127.0.0.1:${livePort}/state`, { headers: key })).json();
       assert.equal(before.title, "cli restart fixture");
@@ -1238,7 +1240,11 @@ test("a real restart: the old server goes, the port frees, the new one answers w
       try { process.kill(first.pid, 0); } catch { oldStillThere = false; }
       assert.equal(oldStillThere, false, "the old server is still running after the restart");
 
-      const back: { title: string; boxes: { id: string; pendingTexts: string[] }[]; rev: number } = await (await fetch(`http://127.0.0.1:${livePort}/state`, { headers: key })).json();
+      const fresh = await keyNow();
+      assert.notEqual(fresh.Authorization, key.Authorization, "the restart kept the board's key");
+      assert.equal((await fetch(`http://127.0.0.1:${livePort}/state`, { headers: key })).status, 401,
+        "the key from before the restart still opens the board");
+      const back: { title: string; boxes: { id: string; pendingTexts: string[] }[]; rev: number } = await (await fetch(`http://127.0.0.1:${livePort}/state`, { headers: fresh })).json();
       assert.equal(back.title, "cli restart fixture");
       assert.deepEqual(back.boxes.find(b => b.id === "0")!.pendingTexts, ["kept across the restart"],
         "the restart lost the queued message");

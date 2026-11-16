@@ -339,13 +339,49 @@ class Board:
         return key
 
     def call(self, method, route, query=None, body=None, timeout=30):
-        """(status, answer) for one call: answer is the JSON the board sent, or None."""
+        """(status, answer) for one call: answer is the JSON the board sent, or None.
+        The board makes a new key at every start, so a key read an instant
+        before one is turned away with a 401 (unsealed, when the call is
+        sealed): the file is read again and, when it holds another key, the
+        call is made once more with it."""
+        if self.aborted:
+            raise BoardError("the board is no longer called")
+        key = self._key()
+        try:
+            status, answer = self._send(method, route, query, body, timeout, key)
+        except Unsealed as turned_away:
+            newer = self._newer(key) if turned_away.status == 401 else None
+            if newer is None:
+                raise
+            return self._send(method, route, query, body, timeout, newer)
+        if status == 401:
+            newer = self._newer(key)
+            if newer is not None:
+                return self._send(method, route, query, body, timeout, newer)
+        return status, answer
+
+    # whether a call turned away is made again with a key read anew; a board
+    # through a server's door joins for a new key itself (door.DoorBoard)
+    _renews = True
+
+    def _newer(self, sent):
+        """The key the file holds now when it is not the one just sent, else None."""
+        if not self._renews:
+            return None
+        try:
+            key = self._key()
+        except BoardError:
+            return None
+        return key if key != sent else None
+
+    def _send(self, method, route, query, body, timeout, key):
+        """One call carrying this key: (status, answer)."""
         if self.aborted:
             raise BoardError("the board is no longer called")
         base = self._base() if callable(self._base) else self._base
         where = urllib.parse.urlsplit(base)
         path = route + ("?" + urllib.parse.urlencode(query) if query else "")
-        headers = {**self._headers, "Authorization": "Bearer " + self._key()}
+        headers = {**self._headers, "Authorization": "Bearer " + key}
         secret = nonce = None
         if self._seal_file is not None:
             secret = read_secret(self._seal_file)

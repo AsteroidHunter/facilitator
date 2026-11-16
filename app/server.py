@@ -3533,11 +3533,14 @@ def _wanted_now(server: str = "") -> list:
 # window, which carries the window cookie. The phone's door and the agent door
 # are not this port's: the bridge gate and RemoteGate decide those, as before.
 #
-# The agent key is made at the first start and kept in data/agent.key, with a
+# The agent key is made anew at every start and kept in data/agent.key, with a
 # curl config beside it, data/agent.curl, that sends it as a bearer key and
 # never through a proxy, the way a paired server's lane key goes, so
 # `curl -K data/agent.curl` carries it and it never shows in ps. Both are for
-# this account alone, in a folder for this account alone.
+# this account alone, in a folder for this account alone. A key caught while
+# the board is down stops working when it starts again, and whatever reads the
+# file at each call (the agents' curl, the command, the operator) carries the
+# new one by itself.
 #
 # The board's window is the Facilitator app's, and it gets its cookie this
 # way: its board guard has the facilitator command make a cookie's value
@@ -3554,19 +3557,18 @@ def _wanted_now(server: str = "") -> list:
 #
 # The limit, which no secret sent over a loopback port can close: while the
 # board is down, during a restart say, a program of another account can take
-# its port and catch what the window or an agent sends it. A cookie also
-# belongs to the host and not the port, so a browser holding a window cookie
-# sends it to every port of 127.0.0.1, and a page another account serves on
-# one of them could catch it when opened there.
+# its port and catch what the window or an agent sends it. What an agent sends
+# is a key the next start makes useless; the window's cookie is not part of
+# that, and is caught the same way. A cookie also belongs to the host and not
+# the port, so a browser holding a window cookie sends it to every port of
+# 127.0.0.1, and a page another account serves on one of them could catch it
+# when opened there.
 AGENT_KEY_PATH = DATA / "agent.key"
 AGENT_CURL_PATH = DATA / "agent.curl"
 # the key with the operator's mark that the agents the operator started were given
 # before only the operator listened; it is removed at the next start
 OLD_OPERATOR_CURL_PATH = DATA / "operator-agent.curl"
 WINDOW_KEYS_PATH = DATA / "window-keys.json"
-# the shape of secrets.token_urlsafe(32), the key's own shape: a file holding
-# anything else is made again
-AGENT_KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
 WINDOW_HASH_SHAPE = re.compile(r"[0-9a-f]{64}")
 # a name per port, since a cookie is the host's: two boards on this Mac each
 # keep their own window's, and one never takes the other's place
@@ -3647,27 +3649,19 @@ def _read_window_keys() -> list:
 
 def _lock_up() -> None:
     """As the board starts: whether this run asks for the key and the cookie,
-    the agent key and its curl config, made when there is none and kept after,
-    and the window cookies' hashes. A key that cannot be kept stops the start,
-    since a board that could not be asked for one would answer anybody. The
-    key file with the operator's mark an earlier board wrote is removed."""
+    a new agent key for this run and its curl config, and the window cookies'
+    hashes. Both files are written anew at every start, so a key caught while
+    the board was down, or kept from an earlier run, is refused from now on. A
+    key that cannot be kept stops the start, since a board that could not be
+    asked for one would answer anybody. The key file with the operator's mark
+    an earlier board wrote is removed."""
     global _board_lock, _agent_key, _window_keys
     _board_lock = (not os.environ.get("FACILITATOR_TEST_PORT")
                    or os.environ.get("FACILITATOR_TEST_LOCK") == "1")
+    key = secrets.token_urlsafe(32)
     try:
-        key = AGENT_KEY_PATH.read_text().strip()
-    except OSError:
-        key = ""
-    try:
-        if not AGENT_KEY_SHAPE.fullmatch(key):
-            key = secrets.token_urlsafe(32)
-            _write_private(AGENT_KEY_PATH, key + "\n")
-        try:
-            kept = AGENT_CURL_PATH.read_text() == _agent_curl(key)
-        except OSError:
-            kept = False
-        if not kept:
-            _write_private(AGENT_CURL_PATH, _agent_curl(key))
+        _write_private(AGENT_KEY_PATH, key + "\n")
+        _write_private(AGENT_CURL_PATH, _agent_curl(key))
         OLD_OPERATOR_CURL_PATH.unlink(missing_ok=True)
         for path in (AGENT_KEY_PATH, AGENT_CURL_PATH):
             if stat.S_IMODE(path.stat().st_mode) != 0o600:

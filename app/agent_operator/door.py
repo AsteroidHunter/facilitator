@@ -190,6 +190,8 @@ class DoorBoard(cards.Board):
     down; every call naming this server, and every answer sealed with the key
     the operator shares with the board; GET /state read as the lane's own cards."""
 
+    _renews = False      # a turned-away key is joined for again below, not read again
+
     def __init__(self, door, lane):
         super().__init__(door.base, lambda: door.key_file(lane), door.secret_file,
                          headers={SERVER_HEADER: door.server})

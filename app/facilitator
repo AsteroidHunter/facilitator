@@ -248,9 +248,9 @@ if str(HERE) not in sys.path:
 CLONE = HERE.parent
 DATA = CLONE / "data"
 CONFIG = DATA / "run.config.json"
-# the board's agent key, which it makes at its first start: every call this
+# the board's agent key, which it makes anew at every start: every call this
 # command makes to the board's own port carries it, as an agent's calls do,
-# and never through a proxy
+# and never through a proxy (local_open reads the file again after a 401)
 AGENT_KEY = DATA / "agent.key"
 AGENT_KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -515,6 +515,24 @@ def local_request(port, route, data=None, method=None):
     return request
 
 
+def local_open(port, route, data=None, method=None, timeout=5):
+    """LOCAL.open of local_request: the answer, or the HTTPError it raises. The
+    board makes a new key at every start, so a call made as it starts can carry
+    the key the file held an instant before and be turned away with a 401: the
+    file is read again and, when it holds another key than the one sent, the
+    call is made once more with it. A key turned away that has not changed is
+    the refusal, as it was."""
+    request = local_request(port, route, data, method)
+    try:
+        return LOCAL.open(request, timeout=timeout)
+    except urllib.error.HTTPError as refused:
+        key = agent_key()
+        if refused.code != 401 or key is None or request.get_header("Authorization") == "Bearer " + key:
+            raise
+        refused.close()
+        return LOCAL.open(local_request(port, route, data, method), timeout=timeout)
+
+
 # what state() gives when the port answered but turned this folder's agent
 # key away: this folder's board after data/agent.key was removed or changed
 # while it ran, or something else, another folder's board most likely. It is
@@ -524,7 +542,7 @@ REFUSED = object()
 
 def state(port, timeout=2):
     try:
-        with LOCAL.open(local_request(port, "/state"), timeout=timeout) as f:
+        with local_open(port, "/state", timeout=timeout) as f:
             return json.load(f)
     except urllib.error.HTTPError as refused:
         refused.close()
@@ -2825,11 +2843,10 @@ def cmd_magic(args):
     else:
         sys.exit(f"magic: {what} is not one of {', '.join(MAGIC_KINDS)}, {', '.join(MAGIC_ACTIONS)}, answer")
     port = board_port()
-    request = local_request(port, f"{route}?{urlencode(query)}", body, method)
     try:
         # a website or a web picture is fetched by the board before it answers,
         # within its own 15 seconds, so this waits a little longer than that
-        with LOCAL.open(request, timeout=60) as response:
+        with local_open(port, f"{route}?{urlencode(query)}", body, method, timeout=60) as response:
             answer = json.load(response)
     except urllib.error.HTTPError as refused:
         try:
@@ -2871,9 +2888,8 @@ PAIR_CHECK = ("import sys,hashlib as h;s=sys.stdin.buffer.read();h.sha256(s).hex
 def board_call(method, route, timeout=5):
     """One local call to the board's own port: (status, answer), or (None,
     None) when nothing answers there."""
-    request = local_request(board_port(), route, b"" if method == "POST" else None, method)
     try:
-        with LOCAL.open(request, timeout=timeout) as response:
+        with local_open(board_port(), route, b"" if method == "POST" else None, method, timeout) as response:
             return response.status, json.load(response)
     except urllib.error.HTTPError as refused:
         try:

@@ -2,7 +2,7 @@
 // of anything but its own window and reads as `Authorization: Bearer <key>`. the app's
 // two reads of the board's /state (the quit's agents question and the terminal's
 // folders) are not the window's, so they carry the key. it is read from the file each
-// time it is asked for, since the board makes a new one when its data is deleted, and
+// time it is asked for, since the board makes a new one at every start, and
 // it goes nowhere but in that one header: never into the log, an address or a message
 const fs = require("node:fs");
 const path = require("node:path");

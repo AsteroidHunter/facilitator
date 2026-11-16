@@ -14,7 +14,11 @@ folder. Never the real board, the real app or the real data folder.
             (start_operator) connects to the board; a second start finds it;
             status says so
   restart   the board stopped and started again: the operator is still the same
-            process and connects again by itself
+            process and connects again by itself; a cards.Board made before the
+            restart is used after it, and a call that reads a stale key is
+            asked again once with the key the file holds now (the board makes a
+            new key at every start), never twice for a key that has not
+            changed
   moved     the board on another pair (mac.json written again): the same
             operator finds it at its next poll
   stop      stop_operator ends it, and a second stop finds nothing to stop
@@ -29,6 +33,7 @@ folder. Never the real board, the real app or the real data folder.
     python3 -B -m unittest tests/test_operator_mac.py
 """
 
+import http.client
 import importlib.machinery
 import importlib.util
 import json
@@ -40,6 +45,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -48,6 +54,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "agent_operator"))
 import agent_operator  # noqa: E402
 import board as wire  # noqa: E402  the operator's own side of the poll
+import cards  # noqa: E402
 from scratch_board import NO_PROXY, ScratchBoard, free_pair, until  # noqa: E402
 
 
@@ -214,12 +221,12 @@ class MacOperator(unittest.TestCase):
         first = self.this_mac()
         self.assertIs(first["operator"]["connected"], False)
         # the agent key's poll does not count as the operator's
-        self.call("POST", "/operator/poll?hold=0", json.dumps({"answers": [], "version": "37"}), key=self.key())
+        self.call("POST", "/operator/poll?hold=0", json.dumps({"answers": [], "version": agent_operator.VERSION}), key=self.key())
         self.assertIs(self.this_mac()["operator"]["connected"], False)
-        self.assertEqual(self.proven({"answers": [], "version": "37"})[0], 200)
+        self.assertEqual(self.proven({"answers": [], "version": agent_operator.VERSION})[0], 200)
         later = self.this_mac()
         self.assertIs(later["operator"]["connected"], True)
-        self.assertEqual(later["operator"]["version"], "37")
+        self.assertEqual(later["operator"]["version"], agent_operator.VERSION)
 
     def test_4_started_stays_one_survives_the_board_and_is_stopped(self):
         # a whole run of the real operator, started as the command starts it
@@ -227,7 +234,7 @@ class MacOperator(unittest.TestCase):
         self.assertTrue(until(lambda: self.operator_pid(), 10))
         pid = self.operator_pid()
         self.assertTrue(until(lambda: self.this_mac()["operator"]["connected"], 20), "the operator did not connect")
-        self.assertEqual(self.this_mac()["operator"]["version"], "37")
+        self.assertEqual(self.this_mac()["operator"]["version"], agent_operator.VERSION)
 
         # a second start finds the one that runs
         self.assertTrue(self.cli.start_operator(self.board.port))
@@ -271,6 +278,61 @@ class MacOperator(unittest.TestCase):
         self.assertTrue(until(lambda: not _alive(pid), 10))
         self.assertFalse(self.cli.stop_operator())
 
+    def a_board(self):
+        """The Mac's board as the operator's agents reach it: made once, the key read at each call."""
+        return cards.Board(lambda: self.board.base, self.board.key_file, self.folder / "operator.key")
+
+    def test_5_a_board_made_before_a_restart_is_used_after_it(self):
+        board = self.a_board()
+        self.assertEqual(board.call("GET", "/state")[0], 200)
+        before = self.key()
+        self.board.stop()
+        self.board.start()
+        self.assertTrue(self.key())
+        self.assertEqual(board.call("GET", "/state")[0], 200)
+        self.assertIn("boxes", board.call("GET", "/state")[1])
+        self.assertNotEqual(self.key(), before)
+
+    def test_5_b_a_call_that_read_a_stale_key_asks_again_once_with_the_new_one(self):
+        board = self.a_board()
+        real, reads = board._key, []
+
+        def stale():
+            reads.append(1)
+            return "x" * 43 if len(reads) == 1 else real()
+
+        sent = []
+        request = http.client.HTTPConnection.request
+
+        def counted(conn, *args, **kwargs):
+            sent.append(args[:2])
+            return request(conn, *args, **kwargs)
+
+        with unittest.mock.patch.object(board, "_key", stale), \
+                unittest.mock.patch.object(http.client.HTTPConnection, "request", counted):
+            status, answer = board.call("GET", "/state")
+        self.assertEqual(status, 200)
+        self.assertIn("boxes", answer)
+        self.assertEqual(sent, [("GET", "/state")] * 2)
+
+    def test_5_c_a_key_turned_away_that_has_not_changed_is_not_asked_again(self):
+        board = self.a_board()
+        sent = []
+        request = http.client.HTTPConnection.request
+
+        def counted(conn, *args, **kwargs):
+            sent.append(args[:2])
+            return request(conn, *args, **kwargs)
+
+        with unittest.mock.patch.object(board, "_key", lambda: "x" * 43), \
+                unittest.mock.patch.object(http.client.HTTPConnection, "request", counted):
+            try:
+                status, _ = board.call("GET", "/state")
+            except cards.Unsealed as turned_away:
+                status = turned_away.status
+        self.assertEqual(status, 401)
+        self.assertEqual(sent, [("GET", "/state")])
+
     def test_6_an_operator_of_an_earlier_version_is_replaced_by_the_next_start(self):
         self.cli.stop_operator()
         self.cli.operator_set_up(self.board.port)
@@ -288,7 +350,7 @@ class MacOperator(unittest.TestCase):
         pid = until(lambda: (lambda p: p if p and p != old.pid and _alive(p) else 0)(self.operator_pid()), 10)
         self.assertTrue(pid, "no new operator took over")
         self.assertTrue(until(lambda: self.this_mac()["operator"]["connected"], 30), "the new operator did not connect")
-        self.assertEqual(self.state().get("version"), "37")
+        self.assertEqual(self.state().get("version"), agent_operator.VERSION)
         self.assertEqual(stat.S_IMODE((self.folder / "operator.key").stat().st_mode), 0o600)
         self.assertTrue(wire.KEY_SHAPE.fullmatch(self.secret()))
         self.assertIn("an operator of an earlier version was running; it is replaced",

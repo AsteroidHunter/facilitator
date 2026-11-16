@@ -225,20 +225,23 @@ test("the phone's door is the gate's: it asks for the phone's sign-in, not the k
   assert.deepEqual([forwarded.status, json(forwarded)], [401, { error: "sign in required" }]);
 });
 
-test("a restart keeps the key and the window's cookie, and puts back a loosened or edited key file", async () => {
+test("a restart makes a new key, refuses the old one and keeps the window's cookie", async () => {
   const before = board.key();
   const cookie = await windowCookie();
   await board.restart(async () => {
     await chmod(path.join(board.data, "agent.key"), 0o644);
     await writeFile(path.join(board.data, "agent.curl"), "edited\n");
   });
-  assert.equal(board.key(), before);
+  const after = board.key();
+  assert.match(after, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(after, before);
+  assert.equal((await raw("GET", "/state", { headers: { Authorization: `Bearer ${before}` } })).status, 401);
+  assert.equal((await raw("GET", "/state", { headers: key() })).status, 200);
   for (const name of ["agent.key", "agent.curl"])
     assert.equal((await stat(path.join(board.data, name))).mode & 0o777, 0o600, name);
   assert.equal(await readFile(path.join(board.data, "agent.curl"), "utf8"),
-               `header = "Authorization: Bearer ${before}"\nnoproxy = "*"\n`);
+               `header = "Authorization: Bearer ${after}"\nnoproxy = "*"\n`);
   assert.equal((await raw("GET", "/state", { headers: { ...page(), Cookie: cookie } })).status, 200);
-  assert.equal((await raw("GET", "/state", { headers: key() })).status, 200);
 });
 
 // the command, beside the board as on an install: what it asks the board
