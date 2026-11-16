@@ -170,10 +170,15 @@ comes before the first
 card handed over with no turn open. When the setting changes, the listen call
 of each agent with no turn open is cut (cards.Board.cut) and opened again, so
 the switch comes before the next card, and so does a turn's end that leaves no
-turn open. A pick of the other agent ends this one, as going off does (below),
-once nothing of it runs, and the lane's next card or reminder starts the agent
-asked for in a new conversation; the old conversation's id goes to
-past_sessions. A pick the agent lists only in a session opened naming it (the
+turn open. A pick of the other agent has this conversation write the handoff
+doc the other agent starts from, once nothing of it runs (the switch doc,
+below), then ends it, as going off does (below), and the lane's next card or
+reminder starts the agent asked for in a new conversation from that doc; the
+old conversation's id goes to past_sessions. A conversation that is off when
+the setting asks for the other agent is picked up on its own agent first, at
+the lane's next card or reminder, to write that doc before any card is handed
+to it. Without a doc to write (below) the pick ends this one, as going off
+does, and the other agent starts with no doc. A pick the agent lists only in a session opened naming it (the
 session was not, and its list lacks the model) ends the agent the same way, and
 the lane's next card or reminder picks the conversation up opened naming it. A
 conversation picked up again after the setting changed (an agent that went
@@ -207,8 +212,10 @@ card it last failed on and how many times running (failures, or None), the
 card its program stopped on, why and the names of the subagents that stopped
 with it until that card is handed back (crash, or None), whether
 its next start opens a new conversation from a handoff (fresh, below, or None),
-where a handoff of its conversation stands (handoff, below, or None), and its
-state (running, stopped, failed with the reason). It holds no key and no
+where a handoff of its conversation stands (handoff, below, or None), the
+agent model setting a switch to the other agent could not get a handoff doc for
+(no_doc_for, below, only while it is so), and its state (running, stopped,
+failed with the reason). It holds no key and no
 message text. A record written by an earlier operator, with the person's name
 for an agent and no effort or mode, is brought back with that name, and set to
 the default effort; one with no introduced was told in a turn of its own.
@@ -433,11 +440,50 @@ moment, and the lane's next start tries the new conversation again. The
 operator's own end at any stage posts nothing and counts no failure, as for any
 agent: the stage stays, and goes on when the agent is brought back. A switch of
 the agent model setting to the
-other agent ends the conversation before the safe moment (above); with a doc
-kept, the new conversation on the other agent starts from it, and with none
-yet, the other agent starts a new conversation with no doc, as before. Each
-lane's handoff is its own: lanes due at once each write their doc and end at
-their own safe moment.
+other agent ends the conversation before the safe moment (above), once it has
+written its switch doc (below); with a doc kept, the new conversation on the other agent starts from
+it. Each lane's handoff is its own: lanes due at once each write their doc and
+end at their own safe moment.
+
+The switch doc. When the agent model setting asks for the other agent, the
+conversation writes the handoff doc the other agent starts from, in the same
+kind of turn of the operator's own as the handoff turn above
+(Orchestrator.write_switch_doc, from Lanes.switch_off), at the first moment
+nothing of the agent runs (workers running included: a switch has no wind-down
+turn), on the listen thread with the lane taking no card, and the conversation
+ends for the doc as for any handoff doc (the record saying fresh due). The turn
+says that the person switched the project's agent to the other one and that the
+doc is what the new conversation starts from (cards.switch_text, which shares
+the rest of its words with the handoff turn's); the notes workers stopped for an
+earlier handoff left are named in it. It is asked at the lane's quiet moment
+whatever the conversation's fill, and the plan's marks do not hold it back (a
+Claude plan limit at 98 or 99 percent): its time limit alone ends it. Its mark in
+the record is writing, with switch (the agent asked for) and before (the
+handoff as it was before, or none), which mid_turn reads like a handoff turn's;
+once the doc is kept the stage is written, with switch. A turn that ends any
+other way, an operator or app that ended in it, or a record left writing,
+puts the handoff back as it was (before; Orchestrator._switch_back): the
+conversation is picked up again and writes the switch doc again. A kept doc
+whose agent the setting no longer asks for, before the conversation ended for
+it (also when it went back while the doc was written), is not used: the handoff is cleared (or due again when the conversation is
+at or above the threshold), and the doc stays in the handoffs folder. A
+conversation that is off is picked up for it (above); one picked up that
+cannot be, or whose agent no longer knows it, has the other agent start with no
+doc, with a line in the log and nothing posted for it.
+
+Without a doc. The switch is as it was, with no doc, for a conversation that
+never got its first card (nothing to hand on), when no handoff goes ahead
+(HANDOFF_GOES_AHEAD), for a conversation started from a doc that has not
+answered its first card (its mark already carries that doc to the other agent),
+and when the old agent cannot write the doc, for any reason (no handoff skill or
+folder, a turn that errors, ends in no doc or an unusable one, an agent
+program that ends in it, or, until a separate agent writes the doc, its plan's
+usage limit): the record then names the setting it could not switch for
+(no_doc_for), the handoff is as it was, the agent ends, and the lane's next card
+starts the other agent in a new conversation at once, which picks the old one
+up no more for that setting. A new conversation's record has no such field. A
+switch never waits for a doc. The operator's own end in the turn is none of
+these: nothing is recorded, and the switch is tried again from the start.
 
 Stopping one (Lanes.stop, which a test calls) ends its program's whole process
 group, cuts its listen call and records it stopped; its next card or reminder
@@ -705,6 +751,7 @@ HANDOFF_LISTEN = 5              # seconds a listen call waits while a handoff is
 HANDOFF_TURN_SECONDS = 30 * 60  # how long a handoff turn may take before it is stopped
 HANDOFF_STOP_SECONDS = 60       # how long a handoff turn may take to end once stopped, before its agent fails
 HANDOFF_DOC_MOST = 200 * 1024   # bytes of the largest handoff doc that is kept
+REGISTER_WAIT = 10              # seconds a switch waits for a pick-up to register its agent as the lane's (switch_off)
 HANDOFF_LIMIT_MARK = 98         # percent of the Claude plan's five-hour or weekly window, or of its weekly Fable window
                                 # for a conversation on Fable, at or above which no handoff starts for Claude Code
                                 # (Mac only: only its operator writes the limits file). The mark is the person's own
@@ -1196,6 +1243,8 @@ class Orchestrator:
             # it started meanwhile, which a restart is to tell it of
             fields = {name: entry.get(name) for name in OWN_FIELDS + ("folder",)}
             fields["workers"] = list(entry.get("workers") or [])
+            if before.get("no_doc_for") is not None:
+                fields["no_doc_for"] = None        # a new conversation has not failed to write a doc
             self.owner.record.update(self.lane, past_sessions=past[-PAST_KEPT:], fresh=None, **fields)
             self._pending = None
         self.owner.fresh_done(self.lane)
@@ -1700,10 +1749,12 @@ class Orchestrator:
         request for the person's OK waits (else at a later call). A setting
         for this agent switches the session's model in place (_switch), unless
         the agent lists the model only in a session opened naming it
-        (_unlisted); that one, and one for the other agent, end this agent once
-        nothing of it runs, so the lane's next card picks its conversation up
-        naming the model, or starts the other agent (Lanes.moved_off). False
-        when the agent ended (it failed, or was ended for the setting)."""
+        (_unlisted); that one ends this agent once nothing of it runs, so the
+        lane's next card picks its conversation up naming the model
+        (Lanes.moved_off). One for the other agent has this conversation write
+        the handoff doc the other agent starts from, once nothing of it runs
+        (Lanes.switch_off). False when the agent ended (it failed, or was ended
+        for the setting)."""
         if not self._due():
             return True
         client = self.client
@@ -1719,9 +1770,12 @@ class Orchestrator:
             return self._switch(setting, pick)
         if not self._nothing_running():
             return True
-        if self.owner.moved_off(self, pick[2] if mine else agent):
-            return False
-        return True
+        if mine:
+            ended = self.owner.moved_off(self, pick[2])
+        else:
+            # the other agent: this conversation writes the handoff doc it starts from first (Lanes.switch_off)
+            ended = self.owner.switch_off(self, agent)
+        return not ended
 
     def _switch(self, setting, pick):
         """Switch the session to the model the setting asks for (pick, or the
@@ -2983,9 +3037,30 @@ class Orchestrator:
         self._left_is_due()
         marks = self._own().get("handoff")
         stage = marks.get("stage") if isinstance(marks, dict) else None
+        if stage == "written" and _switch_unwanted(self.owner, marks):
+            # the setting went back before the conversation ended for its switch doc: the doc is not used
+            self._unswitch(marks)
+            marks = self._own().get("handoff")
+            stage = marks.get("stage") if isinstance(marks, dict) else None
         if stage in ("written", "fresh due"):
             return stage
         return "due" if stage in ("due", "winding") and self._handoff_due() else None
+
+    def _unswitch(self, marks):
+        """The kept doc of a switch (marks, stage written) is not used: the
+        agent model setting no longer asks for the agent it was written for,
+        so the handoff is cleared, or is due again when the conversation is at
+        or above the threshold (the doc stays in the handoffs folder), with a
+        line in the log."""
+        with self._handoff_lock:
+            if self._own().get("handoff") != marks:
+                return
+            handoff = _unswitched(marks, self._own().get("usage"), self.owner)
+            self._record_own(handoff=handoff)
+            if handoff is not None:
+                self._looked = self._moment_said = False
+                self._handoff_skips = set()
+        self.owner.note(_unswitched_words(self.lane, marks))
 
     def handoff_marks(self):
         """The record's handoff of this conversation (a copy), or None."""
@@ -3168,6 +3243,89 @@ class Orchestrator:
         self.owner.list_doc(self.lane, path)
         return path, text
 
+    def write_switch_doc(self, agent):
+        """The agent model setting moved the project to agent, the other one,
+        and nothing of this conversation runs (Lanes.switch_off, on the listen
+        thread, the lane taking no card): the conversation writes the handoff
+        doc the other agent starts from, with the person's handoff skill, in a
+        turn of the operator's own, as write_handoff's. The plan's marks do not
+        apply to it: a limit left is enough (_handoff_wait). Returns
+        ("kept", path, text) with the record saying written (with switch: agent)
+        and the doc made 0600 and listed; ("out", words) when the agent
+        answered with its own usage-limit error (acp.plan_used_up), the record
+        still saying writing, for the caller to put back (_switch_back);
+        ("failed", why) with the handoff put back as it was, for a turn that
+        could not go (no folder, no skill, a turn that could not be sent) or
+        did not end in a doc, or one whose program ended; None when the
+        operator ended meanwhile, which puts the handoff back too. The record
+        says writing for the whole turn (the stage mid_turn names), and holds
+        what the handoff was before (before) to put back."""
+        handoffs, skill, why = self._handoff_places()
+        path = _doc_path(handoffs, self.lane, self.name, now()) if why is None else None
+        if why is None and path is None:
+            why = "no free name for its doc in the project's handoffs folder"
+        if why is not None:
+            self.owner.note("the switch doc of lane %s was not written (%s)" % (self.lane, why))
+            return "failed", why
+        with self._handoff_lock:
+            before = self._own().get("handoff")
+            before = dict(before) if isinstance(before, dict) else None
+            notes = _notes(before)
+            since = int(now())
+            self._record_own(handoff={"stage": "writing", "since": since, "doc": path, "tries": 1, "switch": agent,
+                                      "before": before})
+        label = (self.table.get(agent) or {}).get("label") or agent
+        self.owner.note("asked the agent of lane %s to write its handoff doc with the handoff skill, since the agent "
+                        "model setting moves the project to %s" % (self.lane, label))
+        left = [(one["name"], one["card"], one["path"]) for one in notes if os.path.isfile(one["path"])]
+        tag = _HandoffTurn()
+        try:
+            turn = self.client.start_prompt(cards.switch_text(label, skill, path, _day(now()), left, name=self.name),
+                                            tag=tag)
+        except acp.AcpError as problem:
+            self._handoff_cut(since, 1, "the turn could not be sent (%s)" % _short(problem))
+            self._fail(str(problem))
+            return ("failed", self.failed) if self.failed is not None else None
+        self._handoff_wait(turn, tag, plan_marks=False)
+        refused = turn.error is not None and not isinstance(turn.error, acp.AcpClosed)
+        if (turn.error is not None and not refused) or self.stopping.is_set():
+            self._handoff_cut(since, 1, "its turn did not end (%s)" % _short(turn.error or self.failed
+                                                                              or "the agent ended"))
+            if turn.error is not None and not self.stopping.is_set():
+                self._fail(str(turn.error))
+            # a program that ended is a turn that failed; the operator's own end is none of the agent's doing
+            return ("failed", self.failed) if self.failed is not None else None
+        if refused and acp.plan_used_up((self.table.get(self.agent) or {}).get("limit_error"), turn.error):
+            return "out", _limit_words(self.table[self.agent]["limit_error"], turn.error)
+        if turn.blocked:
+            self.owner.note("auto mode blocked %d step(s) in the switch doc turn of lane %s; nothing was posted for "
+                            "them" % (len(turn.blocked), self.lane))
+        text = None
+        if refused:
+            why = "its agent refused the turn (%s)" % _short(turn.error)
+        elif tag.words:
+            why = "the person answered its request for an OK with words, which stop the turn"
+        elif tag.stopped:
+            why = tag.stopped
+        elif turn.stop_reason != "end_turn":
+            why = "its turn ended with %s, not end_turn" % _short(turn.stop_reason or "no stop reason")
+        else:
+            text, why = _handoff_doc(path)
+        if why is not None:
+            self._switch_back(why)
+            return "failed", why
+        with self._handoff_lock:
+            self._record_own(handoff={"stage": "written", "since": int(now()), "doc": path, "tries": 1,
+                                      "switch": agent})
+        self.owner.note("the agent of lane %s wrote its handoff doc for the switch to %s (%s, %d bytes) in the "
+                        "project's handoffs folder" % (self.lane, label, os.path.basename(path),
+                                                       len(text.encode("utf-8"))))
+        _owner_only(path)
+        for one in notes:
+            _owner_only(one["path"])        # the notes it names are this account's alone too
+        self.owner.list_doc(self.lane, path)
+        return "kept", path, text
+
     def _running_workers(self):
         """[(key, name, card)] of each worker running now, oldest first."""
         with self._ask_lock:
@@ -3301,20 +3459,22 @@ class Orchestrator:
                 return name, int(used)
         return None
 
-    def _handoff_wait(self, turn, tag):
+    def _handoff_wait(self, turn, tag, plan_marks=True):
         """Wait for the handoff turn's end. One that does not end within
         HANDOFF_TURN_SECONDS is stopped (tag.stopped says so), and so is one
         under way when the Claude plan's five-hour or weekly window, or its
         weekly Fable window for a conversation on Fable, reaches
         HANDOFF_LIMIT_STOP (_limit_near), which counts no try (tag.uncounted);
         one that does not end HANDOFF_STOP_SECONDS after its stop fails the
-        agent. Returns once the turn ended, or the agent ended."""
+        agent. plan_marks False (a switch doc, write_switch_doc): the plan's
+        marks do not stop the turn, and only the time limit does. Returns once
+        the turn ended, or the agent ended."""
         ends = time.monotonic() + HANDOFF_TURN_SECONDS
         while not turn.done.wait(1):
             if self.stopping.is_set():
                 return
             if tag.stopped is None:
-                near = self._limit_near(HANDOFF_LIMIT_STOP)
+                near = self._limit_near(HANDOFF_LIMIT_STOP) if plan_marks else None
                 if near is not None:
                     tag.stopped = ("the Claude plan's %s limit reached %d%%, at or above %d%%, so its turn was stopped"
                                    % (LIMIT_NAMES.get(near[0], near[0]), near[1], HANDOFF_LIMIT_STOP))
@@ -3340,13 +3500,37 @@ class Orchestrator:
         """The handoff rolled back: the record says due again (since: when it
         became due), with its tries, so it is tried again at the next safe
         moment, with no limit to the tries. The conversation goes on; a file the
-        turn left is not removed."""
+        turn left is not removed. A switch doc's turn (the marks carry switch)
+        puts the handoff back as it was instead (_switch_back)."""
+        with self._handoff_lock:
+            marks = self._own().get("handoff")
+            switching = isinstance(marks, dict) and isinstance(marks.get("switch"), str)
+        if switching:
+            self._switch_back(why)
+            return
         with self._handoff_lock:
             notes = _notes(self._own().get("handoff"))     # the notes stopped workers left stay named
             self._record_own(handoff={"stage": "due", "since": since, "doc": None, "tries": tries,
                                       **({"notes": notes} if notes else {})})
         self.owner.note("the handoff of lane %s did not go ahead (%s); the conversation goes on, and the handoff "
                         "is tried again at its next safe moment (try %d done)" % (self.lane, why, tries))
+
+    def _switch_back(self, why):
+        """The switch doc was not written (why): the handoff goes back as it
+        was before the turn (the marks' before, or none), and the file the
+        marks name as the conversation read back (read_back), when it sits in
+        the lane's handoffs folder, is removed. Nothing when the marks are not
+        a switch doc's."""
+        with self._handoff_lock:
+            marks = self._own().get("handoff")
+            if not (isinstance(marks, dict) and isinstance(marks.get("switch"), str)):
+                return
+            before = marks.get("before")
+            self._record_own(handoff=dict(before) if isinstance(before, dict) else None)
+            read_back = marks.get("read_back")
+        _remove_read_back(self.owner, self.lane, read_back)
+        self.owner.note("the switch doc of lane %s was not written (%s); the handoff is back as it was"
+                        % (self.lane, why))
 
     def _handoff_cut(self, since, tries, why):
         """The handoff turn was cut short by the agent's end: its program ended,
@@ -3584,6 +3768,54 @@ def _crash_reason(reason):
 
 def _short(words):
     return " ".join(str(words).split())[:200]
+
+
+def _limit_words(kind, error):
+    """What an agent's own usage-limit error (acp.plan_used_up says so, for an agent of
+    this kind) says, in its own words: Claude Code's message after "Internal error: ",
+    Codex's data message."""
+    if kind == "claude":
+        return _short(error.said[len(acp.INTERNAL_ERROR_WORDS):])
+    return _short((error.data or {}).get("message") or "")
+
+
+def _switch_unwanted(owner, marks):
+    """Whether marks, a kept doc's, say it was written to move the project to an agent (switch) that the
+    agent model setting the owner heard last no longer asks for. False for a doc with no switch, and while
+    no setting has been heard."""
+    agent = marks.get("switch") if isinstance(marks, dict) else None
+    if not isinstance(agent, str) or getattr(owner, "setting", None) is None:
+        return False
+    wanted = owner.wanted()[0]
+    return wanted is not None and wanted != agent
+
+
+def _unswitched(marks, usage, owner):
+    """The handoff once a kept switch doc (marks) is not used: due again, with its tries, when the
+    conversation's last usage report (usage) is at or above the threshold, else none."""
+    if not _over(usage, _threshold(owner)):
+        return None
+    return {"stage": "due", "since": int(now()), "doc": None,
+            "tries": marks["tries"] if _whole(marks.get("tries")) and marks["tries"] >= 0 else 0}
+
+
+def _unswitched_words(lane, marks):
+    return ("the switch doc of lane %s is not used: the agent model setting no longer asks for %s, so the "
+            "conversation goes on and its doc stays in the handoffs folder" % (lane, marks.get("switch")))
+
+
+def _remove_read_back(owner, lane, path):
+    """The file of a conversation read back for a switch doc (a switch's marks, read_back), removed when it
+    is a .txt file in the lane's own handoffs folder in the operator's folder: no other file is ever removed."""
+    if not isinstance(path, str) or not os.path.isabs(path) or not path.endswith(".txt"):
+        return
+    own = os.path.realpath(os.path.join(str(owner.folder), HANDOFFS, lane))
+    if os.path.dirname(path) != own:
+        return
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 def _span(seconds):
@@ -4521,6 +4753,100 @@ class Lanes:
                   % (mine.agent, mine.lane, agent))
         return True
 
+    def switch_off(self, mine, agent):
+        """mine runs another agent than the setting asks for (agent), and nothing
+        of it runs (Orchestrator._follow, on mine's listen thread, no listen
+        call open): the project moves to the other agent, which starts from a
+        handoff doc this conversation writes first, so it takes up where the
+        work stands. True once mine ended, as moved_off's; False, with mine
+        taking cards again, when it did not (the quiet watch or a safe moment
+        holds it, it is no longer this operator's agent on its lane, or the
+        doc turn could not go on), so its next listen call tries again.
+
+        With no doc to write it is moved_off's switch, as before: while no
+        handoff goes ahead (HANDOFF_GOES_AHEAD), for a conversation that never
+        got its first card (nothing to hand on), for one started from a doc
+        that has not answered its first card (its mark already carries that
+        doc to the other agent, _start_from), and for one that could not write
+        the doc for this setting already (the record's no_doc_for). A doc
+        already kept ends the conversation for it, as hand_off ends one
+        (_doc_ended). Otherwise the conversation writes the switch doc
+        (Orchestrator.write_switch_doc) and ends for it, the record saying fresh
+        due, so the lane's next card starts the other agent from it. When it
+        cannot write it, for any reason, the record names the setting
+        (no_doc_for) and the switch is moved_off's: the other agent starts at
+        the lane's next card with no doc, so a switch never waits on a doc. (A
+        conversation whose own plan has run out is one of these for now.)"""
+        if not mine._settling.acquire(blocking=False):
+            mine.stay_on()
+            return False
+        ended = False
+        try:
+            if not self._registered(mine):
+                mine.stay_on()
+                return False
+            setting = self.setting
+            own = mine._own()
+            if not HANDOFF_GOES_AHEAD or own.get("introduced") is False or mine._pending is not None \
+                    or (self.record.get(mine.lane) or {}).get("no_doc_for") == setting:
+                ended = self.moved_off(mine, agent)
+                return ended
+            marks = mine.handoff_marks() or {}
+            stage = marks.get("stage")
+            if stage in ("written", "fresh due"):
+                path = marks.get("doc")
+                text, why = self._doc_text(mine.lane, path, stage == "fresh due")
+                if text is not None:
+                    ended = self._doc_ended(mine, path, text)
+                    return ended
+                self._doc_lost(mine.lane, why)      # the handoff is due again: a new doc is written below
+            outcome = mine.write_switch_doc(agent)
+            if outcome is None:
+                return False        # the operator ended meanwhile, or the agent's program did
+            if outcome[0] == "kept":
+                kept = mine.handoff_marks()
+                if _switch_unwanted(self, kept):
+                    mine._unswitch(kept)    # the setting went back while the doc was written: it is not used
+                    return False
+                ended = self._doc_ended(mine, outcome[1], outcome[2])
+                return ended
+            if outcome[0] == "out":
+                # its own plan's usage limit: a separate agent writes the doc in a later step; until then it is
+                # a failure like any other
+                plan = (self.table.get(mine.agent) or {}).get("plan") or (self.table.get(mine.agent) or {}).get(
+                    "label") or mine.agent
+                why = "its %s plan's usage limit is reached (%s)" % (plan, outcome[1])
+                mine._switch_back(why)
+            else:
+                why = outcome[1]
+            self.record.update(mine.lane, no_doc_for=setting)
+            self.note("the agent of lane %s could not write its handoff doc for the switch (%s), so the other agent "
+                      "starts with no doc at the lane's next card" % (mine.lane, why))
+            ended = self.moved_off(mine, agent)
+            return ended
+        finally:
+            if not ended:
+                mine.stay_on()
+            mine._settling.release()
+
+    def _registered(self, mine):
+        """Whether mine is this operator's running agent on its lane and is not
+        ending. A pick-up that has not registered its agent yet (_pick_up
+        does a moment after the agent's listen thread has begun) is waited
+        for, REGISTER_WAIT seconds at most."""
+        ends = time.monotonic() + REGISTER_WAIT
+        while True:
+            with self._lock:
+                running = self._running.get(mine.lane) is mine
+                coming = self._loading.get(mine.lane) is mine
+            if mine.stopping.is_set():
+                return False
+            if running:
+                return True
+            if not coming or time.monotonic() >= ends:
+                return False
+            mine.stopping.wait(0.02)
+
     # -- the agents the board wants started
     def want(self, wanted):
         """The board's wanted lanes, [{lane, folder, project, since, trusted}],
@@ -4602,12 +4928,33 @@ class Lanes:
         project = "".join(c for c in project if c.isprintable())[:PROJECT_MAX] or lane
         entry = self.record.get(lane)
         if entry is not None and self._unusable(entry) is None and _marks(entry) is None \
+                and _stage(entry) == "written" and _switch_unwanted(self, entry["handoff"]):
+            # a doc written for a switch the setting has gone back on since: not used
+            self.record.update(lane, handoff=_unswitched(entry["handoff"], entry.get("usage"), self))
+            self.note(_unswitched_words(lane, entry["handoff"]))
+            entry = self.record.get(lane)
+        if entry is not None and self._unusable(entry) is None and _marks(entry) is None \
                 and _stage(entry) == "written":
             self._end_written(entry)
             entry = self.record.get(lane)
         if entry is not None and self._unusable(entry) is None and _marks(entry) is not None:
             if self._start_from(entry, real, project, top):
                 return
+            entry = self.record.get(lane)
+        if entry is not None and self._unusable(entry) is None and _marks(entry) is None and self._moved_on(entry) \
+                and HANDOFF_GOES_AHEAD and entry.get("introduced") is not False \
+                and entry.get("no_doc_for") != self.setting:
+            # the setting asks for the other agent and this conversation is off: it is picked up on its own agent
+            # first, to write the doc the other agent starts from, which its listen loop does before any card
+            # (Orchestrator._follow, switch_off). When it cannot be, the other agent starts with no doc.
+            try:
+                if self._pick_up(entry, real, project, top):
+                    return
+            except Refusal as refused:
+                if self._closing.is_set():
+                    raise
+                self.note("could not pick the conversation of lane %s up to write its handoff doc for the switch (%s); "
+                          "the other agent starts with no doc" % (lane, " ".join(str(refused).split())))
             entry = self.record.get(lane)
         if entry is not None and self._unusable(entry) is None and not self._moved_on(entry) \
                 and self._pick_up(entry, real, project, top):
@@ -4821,15 +5168,21 @@ class Lanes:
         try:
             mine.reload(self.table, entry, top)
         except Refusal as refused:
+            with self._lock:
+                self._loading.pop(lane, None)
             if refused.gone and not mine.stopping.is_set():
                 self.note("the agent of lane %s no longer knows its conversation (%s); a new one is started"
                           % (lane, refused))
                 return False
             raise
-        finally:
+        except BaseException:
             with self._lock:
                 self._loading.pop(lane, None)
+            raise
         with self._lock:
+            # registered in the same step the loading mark goes, so a switch that its listen thread decides
+            # before this returns (switch_off) finds the agent in one place or the other
+            self._loading.pop(lane, None)
             self._running[lane] = mine
         self.note("picked an agent's conversation up again (%s, lane %s, session %s) with session/%s"
                   % (entry["agent"], lane, entry["session"], mine.reloaded_by))

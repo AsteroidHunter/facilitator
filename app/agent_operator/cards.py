@@ -228,15 +228,22 @@ HANDOFF_NAME = ("Your code name is %s. Name yourself by it as the author in the 
                 "conversations and workers by their code names (a worker's begins with its conversation's, as in "
                 "opus-irm15/sonnet-irm15.2).")
 
-# what a conversation due for a handoff is asked in the operator's own turn (lanes.py, the handoff
+# what a conversation is asked in the operator's own turn to write its handoff doc (lanes.py, the handoff
 # turn): the person's handoff skill writes the doc, into the one file the operator names in the project's
-# handoffs folder, with the person's frontmatter linking the folder's list of docs ([[handover]])
-HANDOFF_NOTE = ("This message is from Facilitator's operator, not from a card. This conversation has used %d%% of "
-                "its context window, at or above the auto-handoff threshold of %d%%, so the project's work moves "
-                "to a new conversation, which starts from the handoff doc you write now. The new conversation "
-                "receives the doc in its first message, beside the project's cards, and knows nothing else of "
-                "this conversation.\n\n"
-                "%sRun your handoff skill (the skill named handoff; its instructions are in %s) and write the doc "
+# handoffs folder, with the person's frontmatter linking the folder's list of docs ([[handover]]). The turn
+# has an opening, which says why (HANDOFF_OPENING for a conversation due for a handoff, SWITCH_OPENING for one
+# the person's pick of the other agent moves), then, for a conversation with a code name, HANDOFF_NAME, then
+# the body, the same for both (HANDOFF_BODY)
+HANDOFF_OPENING = ("This message is from Facilitator's operator, not from a card. This conversation has used %d%% of "
+                   "its context window, at or above the auto-handoff threshold of %d%%, so the project's work moves "
+                   "to a new conversation, which starts from the handoff doc you write now. The new conversation "
+                   "receives the doc in its first message, beside the project's cards, and knows nothing else of "
+                   "this conversation.\n\n")
+SWITCH_OPENING = ("This message is from Facilitator's operator, not from a card. The person switched this project's "
+                  "agent to %s in Facilitator's Settings, so the project's work moves to a new conversation on %s, "
+                  "which starts from the handoff doc you write now. The new conversation receives the doc in its "
+                  "first message, beside the project's cards, and knows nothing else of this conversation.\n\n")
+HANDOFF_BODY = ("Run your handoff skill (the skill named handoff; its instructions are in %s) and write the doc "
                 "to exactly this file, in this project's own handoffs folder, which Facilitator keeps for the "
                 "project's handoff docs and which you can write in:\n\n%s\n\n"
                 "- Write that one file. It does not exist yet; do not choose another name or folder, even where "
@@ -254,6 +261,9 @@ HANDOFF_NOTE = ("This message is from Facilitator's operator, not from a card. T
                 "- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter's "
                 "importance, for one), make the choice yourself and write it into the doc; never ask.\n"
                 "- Once the doc is written and checked, end your turn with its path as your last message.")
+# a conversation due for a handoff is asked: its opening, the line that gives it its code name (%s, empty when
+# it has none), then the body
+HANDOFF_NOTE = HANDOFF_OPENING + "%s" + HANDOFF_BODY
 
 # a request for the person's OK, as the card shows it
 ASK_HEADER = "%s asks before going on: %s"
@@ -741,9 +751,28 @@ def handoff_text(filled, threshold, skill, path, day, notes=(), name=None):
     writes is posted."""
     text = HANDOFF_NOTE % (filled, threshold, HANDOFF_NAME % name + "\n\n" if name else "", skill, path, day, day)
     if notes:
-        text += HANDOFF_NOTES % "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place)
-                                          for name, card, place in notes)
+        text += _notes_text(notes)
     return text
+
+
+def switch_text(new_label, skill, path, day, notes=(), name=None):
+    """The message, with no card attached, asking a conversation whose project
+    the person's pick of the other agent moves (to new_label, the other
+    agent's name for the person) to write its handoff doc: the same turn as
+    handoff_text's, with the opening that says the person switched the
+    project's agent, so the other agent starts from the doc. skill, path, day,
+    notes and name are as there."""
+    text = SWITCH_OPENING % (new_label, new_label) + (HANDOFF_NAME % name + "\n\n" if name else "") \
+        + HANDOFF_BODY % (skill, path, day, day)
+    if notes:
+        text += _notes_text(notes)
+    return text
+
+
+def _notes_text(notes):
+    """What the message adds when workers stopped for the handoff left notes (HANDOFF_NOTES)."""
+    return HANDOFF_NOTES % "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place)
+                                     for name, card, place in notes)
 
 
 def wind_down_text(filled, threshold, workers, minutes, late, day):

@@ -4,7 +4,8 @@ codex-acp 2.5.0, read from its dist/index.js) for the operator's tests: no model
 no network, standard library only. It speaks ACP over standard input and
 output, one JSON message per line.
 
-  initialize               protocol version 1, loadSession and session/resume offered
+  initialize               protocol version 1, loadSession, session/resume and added folders
+                           (sessionCapabilities.additionalDirectories) offered
   session/new              config options as the adapter gives them: mode (category mode:
                            read-only, workspace-write, agent, agent-full-access; the session
                            starts in INITIAL_AGENT_MODE, else agent), collaboration_mode, model
@@ -56,7 +57,11 @@ What it does besides is asked for with environment variables:
                            error" and the data {"message": "You've hit your usage limit.",
                            "codexErrorInfo": "usageLimitExceeded"}; "ratelimit" is the same with
                            "rateLimitExceeded", a passing rate limit, which is no sign that the plan
-                           has run out. Any other value, and any other prompt, is answered as usual
+                           has run out; "write" writes FAKE_CODEX_HANDOFF_TEXT (or a short doc) to the file
+                           the prompt names (a line that is an absolute path ending .md), mode 644, and
+                           ends its turn with the path as its last message; "none" ends its turn the
+                           same way and writes nothing. Each writes {"handoff": path} to FAKE_ACP_LOG. Any
+                           other value, and any other prompt, is answered as usual
   FAKE_CODEX_WAKE_SECONDS  seconds a prompt telling it that work ended after its turn (one that
                            starts "Work you started") waits before its message, as a turn that
                            checks the result takes a while
@@ -98,6 +103,13 @@ COUNT = [0]
 HANDOFF_ASKED = "Run your handoff skill"
 # FAKE_CODEX_HANDOFF's modes that end the handoff turn in an error, and the codexErrorInfo each gives
 HANDOFF_ERRORS = {"out": "usageLimitExceeded", "ratelimit": "rateLimitExceeded"}
+HANDOFF_DOC = "---\nstatus: complete\n---\n\n# Handoff\n\nWhere the work stands, from the fake Codex agent.\n"
+
+
+def handoff_path(text):
+    """The file a handoff turn names (a line that is an absolute path ending .md), or None."""
+    return next((line.strip() for line in text.splitlines()
+                 if line.strip().startswith("/") and line.strip().endswith(".md")), None)
 
 
 def send(message):
@@ -230,6 +242,18 @@ def prompt(ident, text, session):
         error(ident, -32603, "Internal error", {"message": "You've hit your usage limit.",
                                                 "codexErrorInfo": HANDOFF_ERRORS[os.environ["FAKE_CODEX_HANDOFF"]]})
         return
+    if HANDOFF_ASKED in text and os.environ.get("FAKE_CODEX_HANDOFF") in ("write", "none") and handoff_path(text):
+        path = handoff_path(text)
+        log({"handoff": path})
+        if os.environ["FAKE_CODEX_HANDOFF"] == "write":
+            with open(path, "w") as f:
+                f.write(os.environ.get("FAKE_CODEX_HANDOFF_TEXT") or HANDOFF_DOC)
+            os.chmod(path, 0o644)
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "hm%d" % n,
+                "content": {"type": "text", "text": "Wrote the handoff doc.\n\n" + path}})
+        update({"sessionUpdate": "usage_update", "used": 2345, "size": 400000})
+        reply(ident, {"stopReason": "end_turn"})
+        return
     if "say nothing" in last:
         reply(ident, {"stopReason": "end_turn"})
         return
@@ -312,7 +336,8 @@ def main():
         if method == "initialize":
             reply(ident, {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp",
                                                                "title": "Codex", "version": "2.5.0"},
-                          "agentCapabilities": {"loadSession": True, "sessionCapabilities": {"resume": {}}},
+                          "agentCapabilities": {"loadSession": True,
+                                                 "sessionCapabilities": {"resume": {}, "additionalDirectories": {}}},
                           "authMethods": [{"id": "api-key", "name": "API Key"}]})
         elif method == "session/new":
             reply(ident, session_answer(session, sessionId=SESSION))

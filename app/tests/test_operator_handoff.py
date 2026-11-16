@@ -184,6 +184,25 @@ FAKE_ACP_NEW_SESSION, FAKE_ACP_RESUME_TROUBLE and FAKE_ACP_CRASH):
   two       two lanes due at once each write their own doc and start their own
             new conversation
 
+The switch doc (the setting moves the project to the other agent; the Claude Code stand-in runs as "claude" and
+the Codex stand-in as "codex", and the setting is picked as Settings saves it):
+
+  switch    a running agent at its first quiet moment, or an off conversation picked up on its own agent before
+            any card, writes the handoff doc in a turn of its own that names the agent the work moves to, and the
+            other agent starts from the doc at the lane's next card, the old id in past_sessions: Claude Code to
+            Codex and Codex to Claude Code; a card that waits meanwhile is answered once, by the other agent;
+            workers running hold the doc back; the plan's 98 and 99 percent marks do not apply to it, though they
+            still hold a threshold doc back; the threshold handoff's own text is unchanged
+  undone    switching back before the quiet moment writes nothing, and after the doc was kept clears it
+  plain     a conversation that never got its first card, one whose handoff cannot go ahead and one started from
+            a doc that has not answered yet are switched as before, with no doc
+  failed    an old agent that cannot write the doc (no skill, no file, an error, or its plan's usage limit, which
+            counts as failed until a separate agent writes it) is ended with the record's no_doc_for naming the
+            setting, and the other agent starts at the next card with no doc, the old conversation not picked up
+            again for that setting
+  restart   an operator that ends in the switch doc's turn puts the handoff back as it was, and so does the next
+            operator when the record was left writing, which then writes the switch doc again
+
 A newer operator and the handoff turn:
 
   waits     while the handoff turn runs, the turn of the card that made it due
@@ -225,6 +244,7 @@ import lanes  # noqa: E402
 from scratch_board import WindowBoard, until  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
+CODEX = str(HERE / "fixtures" / "fake_codex_agent.py")
 FIXED = calendar.timegm((2026, 11, 6, 22, 13, 51))      # the clock at the first conversation's start
 LATER = FIXED + 3600                                    # and at the new conversation's
 MINUTE = 60.0
@@ -2050,6 +2070,355 @@ class Handoff(unittest.TestCase):
                               == ("running", "due", 0), 10), (self.entry(lane), mine.notes))
         self.assertEqual(lanes.mid_turn(self.folder), [])
 
+    # -- the switch doc: the setting moves the project to the other agent, and the old agent writes the doc
+    OLD_NAMES = {"claude": "haiku-irm06", "codex": "astra-irm06"}        # each stand-in's code name on Nov 6
+    ASKS = {"claude": "gpt-6-astra", "codex": ""}       # the setting that moves the project away from each: Codex's
+    #                                                     model, and Default, which is Claude Code
+    LABELS = {"claude": "Codex", "codex": "Claude Code"}        # the agent the work moves to
+    SESSIONS = {"claude": "fake-session-1", "codex": "fake-codex-1"}        # each stand-in's first conversation
+
+    def duo_lanes(self, claude=None, codex=None, limits=None):
+        """A Lanes whose table holds the Claude Code stand-in as "claude" and the Codex stand-in as "codex" (the
+        operator's own entries, the stand-ins as their programs), so the setting (follow) moves a project between
+        them; each answers its handoff turn by writing the doc, unless claude or codex say another way."""
+        known = lanes.agents.KNOWN["codex"]
+        entry = {k: v for k, v in known.items() if k not in ("node", "package", "codex_native", "codex_package",
+                                                              "program")}
+        entry.update(program=sys.executable, args=[CODEX],
+                     env={**known["env"], **self.env, "FAKE_CODEX_HANDOFF": "write", "FAKE_CODEX_HANDOFF_TEXT": DOC,
+                          **(codex or {})})
+        table = {"claude": {"label": "Claude Code", "program": sys.executable, "args": [FAKE], "limit_error": "claude",
+                            "plan": "Claude", "env": {**self.env, "FAKE_ACP_HANDOFF": "write",
+                                                      "FAKE_ACP_HANDOFF_TEXT": DOC, **(claude or {})}},
+                 "codex": entry}
+        notes = []
+        mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file, table=table, home=str(self.allowed),
+                           note=notes.append, session_meta={"marker": "meta"},
+                           limits_file=str(limits) if limits else None)
+        mine.notes, mine.wait_seconds, mine.handoff_skill = notes, 2, str(self.skill)
+        self.addCleanup(mine.close_all)
+        return mine
+
+    def duo(self, name, old="claude", card=True, **more):
+        """A running lane on the stand-in of one agent (old: claude or codex), its handoff able to go ahead, that
+        has answered a card and is idle (card False: it was never handed one)."""
+        self.goes_ahead()
+        self.use(1000)
+        lane, folder = self.lane(name)
+        mine = self.duo_lanes(**more)
+        if old == "codex":
+            mine.follow(self.ASKS["claude"])        # Codex runs under the setting that picks it
+        with mock.patch.object(lanes, "now", lambda: FIXED):
+            mine.start(lane, old, "", "haiku" if old == "claude" else "", str(folder), name)
+        if card:
+            first = self.say(lane, "First", "words of the first card")
+            self.assertEqual(self.reply_of(first), "ECHO: words of the first card")
+            self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
+            self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        self.assertEqual(self.entry(lane)["name"], self.OLD_NAMES[old])
+        return mine, lane, folder, self.handoffs_of(lane)
+
+    def switch_runs(self, old):
+        mine, lane, folder, handoffs = self.duo("switch-" + old, old)
+        new, name = {"claude": "codex", "codex": "claude"}[old], self.OLD_NAMES[old]
+        before = self.posts()
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            mine.follow(self.ASKS[old])
+            self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 30), (self.entry(lane), mine.notes))
+        self.assertTrue(until(lambda: mine.running() == [], 15), mine.notes)
+        # the old conversation wrote the doc at its first quiet moment, in one turn of the operator's own that
+        # says which agent the work moves to, and the conversation ended for it
+        doc = self.doc_of(handoffs, lane, name)
+        self.assertEqual(self.entry(lane)["handoff"], {"stage": "fresh due", "since": LATER, "doc": str(doc),
+                                                       "tries": 1})
+        self.assertEqual(doc.read_text(), DOC)
+        self.assertEqual(stat.S_IMODE(doc.stat().st_mode), 0o600)
+        self.assertEqual(self.moc(lane), ["- [[%s]]" % doc.stem])
+        day = time.strftime("%Y%m%d", time.localtime(LATER))
+        asked = self.handoff_prompts()
+        self.assertEqual(asked, [lanes.cards.switch_text(self.LABELS[old], str(self.skill), str(doc), day, name=name)])
+        self.assertIn("The person switched this project's agent to %s in Facilitator's Settings"
+                      % self.LABELS[old], asked[0])
+        self.assertEqual((self.entry(lane)["state"], self.entry(lane)["session"]), ("off", self.SESSIONS[old]))
+        self.assertEqual(self.posts(), before)          # nothing of it is posted on any card
+        # the lane's next card starts the other agent, from the doc, and the old conversation is a past one
+        self.use(20000)
+        card = self.next_card(mine, lane, folder, "words for the other agent")
+        self.assertEqual(self.reply_of(card), "ECHO: words for the other agent")
+        first = self.prompts_seen()[-1]
+        self.assertTrue(first.startswith(self.first_prompt(lane, folder, card, text=DOC, previous=name)), first)
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == self.SESSIONS[new], 10), self.entry(lane))
+        done = self.entry(lane)
+        self.assertEqual((done["agent"], done["past_sessions"], done["handoff"], done["fresh"]),
+                         (new, [self.SESSIONS[old]], None, None))
+        self.assertEqual(self.posts(), {**before, card: 1})
+
+    def test_a_running_claude_code_switched_to_codex_writes_the_doc_at_its_first_quiet_moment_and_codex_starts_from_it(self):
+        self.switch_runs("claude")
+
+    def test_a_running_codex_switched_to_claude_code_writes_the_doc_at_its_first_quiet_moment_and_claude_code_starts_from_it(self):
+        self.switch_runs("codex")
+
+    def test_a_card_that_waits_while_the_old_agent_writes_the_switch_doc_is_answered_once_by_the_other_agent(self):
+        mine, lane, folder, handoffs = self.duo("switch-card", claude={"FAKE_ACP_HANDOFF_SECONDS": "3"})
+        mine.follow(self.ASKS["claude"])
+        self.assertTrue(until(lambda: len(self.handoff_prompts()) == 1, 20), mine.notes)
+        waiting = self.say(lane, "Meanwhile", "words that came during the switch doc")
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 30), mine.notes)
+        self.assertTrue(until(lambda: mine.running() == [], 15), mine.notes)
+        self.assertFalse(self.board.card(waiting).get("reply"))
+        self.assertEqual(sum("words that came during the switch doc" in p for p in self.prompts_seen()), 0)
+        self.use(20000)
+        self.wants(mine, lane, folder)
+        self.assertEqual(self.reply_of(waiting), "ECHO: words that came during the switch doc")
+        first = self.prompts_seen()[-1]
+        self.assertTrue(first.startswith(self.first_prompt(lane, folder, waiting, "Meanwhile", DOC)), first)
+        time.sleep(2)
+        self.assertEqual(self.posts()[waiting], 1)      # answered once, by the other agent
+        self.assertEqual(sum("words that came during the switch doc" in p for p in self.prompts_seen()), 1)
+
+    def test_an_off_conversation_is_picked_up_on_its_own_agent_to_write_the_doc_before_any_card(self):
+        mine, lane, folder, handoffs = self.duo("switch-off", "codex")
+        self.move(34)
+        self.assertTrue(until(lambda: mine.running() == [], 15), mine.notes)
+        self.assertEqual(self.entry(lane)["state"], "off")
+        mine.follow(self.ASKS["codex"])         # the setting asks for Claude Code while Codex is off
+        self.use(20000)
+        card = self.say(lane, "Second", "words after the quiet")
+        self.wants(mine, lane, folder)          # the lane's start picks the old conversation up first
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 30), (self.entry(lane), mine.notes))
+        self.assertTrue(until(lambda: mine.running() == [], 15), mine.notes)
+        self.assertEqual(self.picked_up(), [("resume", "fake-codex-1")])
+        asked = self.handoff_prompts()
+        self.assertEqual(len(asked), 1)
+        self.assertIn("The person switched this project's agent to Claude Code in Facilitator's Settings", asked[0])
+        self.assertEqual(sum("words after the quiet" in p for p in self.prompts_seen()), 0)    # no card was handed over
+        self.assertFalse(self.board.card(card).get("reply"))
+        doc = Path(self.entry(lane)["handoff"]["doc"])
+        self.assertEqual(doc.read_text(), DOC)
+        # the next start of the lane is the other agent's, from the doc, and it answers the card once
+        self.wants(mine, lane, folder)
+        self.assertEqual(self.reply_of(card), "ECHO: words after the quiet")
+        first = self.prompts_seen()[-1]
+        self.assertTrue(first.startswith(self.first_prompt(lane, folder, card, text=DOC, previous="astra-irm06")), first)
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-1", 10), self.entry(lane))
+        self.assertEqual((self.entry(lane)["agent"], self.entry(lane)["past_sessions"]), ("claude", ["fake-codex-1"]))
+        time.sleep(2)
+        self.assertEqual(self.posts()[card], 1)
+
+    def test_with_a_worker_running_the_switch_doc_waits_for_it(self):
+        mine, lane, folder, handoffs = self.duo("switch-worker", claude={
+            "FAKE_ACP_HOLD": "1", "FAKE_ACP_BOARD": self.board.base, "FAKE_ACP_KEY_FILE": str(self.board.key_file)})
+        held = self.say(lane, "Long job", "please start a worker for me")
+        self.assertEqual(self.reply_of(held), "Dispatched. The worker is running.")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        mine.follow(self.ASKS["claude"])
+        time.sleep(2.5)
+        self.assertEqual((self.handoff_prompts(), mine.running()), ([], [lane]))      # the turn held for the worker is open
+        card = self.say(lane, "Short one", "a plain question")
+        self.assertEqual(self.reply_of(card), "ECHO: a plain question")       # handed over before the switch
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 30), (self.entry(lane), mine.notes))
+        self.assertEqual(len(self.handoff_prompts()), 1)
+        self.assertTrue(until(lambda: mine.running() == [], 15), mine.notes)
+
+    def test_switching_back_before_the_quiet_moment_writes_nothing(self):
+        mine, lane, folder, handoffs = self.duo("switch-back", claude={
+            "FAKE_ACP_HOLD": "1", "FAKE_ACP_BOARD": self.board.base, "FAKE_ACP_KEY_FILE": str(self.board.key_file)})
+        held = self.say(lane, "Long job", "please start a worker for me")
+        self.assertEqual(self.reply_of(held), "Dispatched. The worker is running.")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        mine.follow(self.ASKS["claude"])
+        mine.follow(self.ASKS["codex"])             # back to Default, which is the agent it runs on
+        card = self.say(lane, "Short one", "a plain question")
+        self.assertEqual(self.reply_of(card), "ECHO: a plain question")
+        time.sleep(2.5)
+        self.assertEqual((self.handoff_prompts(), mine.running()), ([], [lane]))
+        self.assertEqual((self.entry(lane)["state"], self.entry(lane).get("handoff")), ("running", None))
+        self.assertEqual(list(handoffs.glob("handoff-*")), [])
+
+    def test_a_setting_that_goes_back_while_the_switch_doc_is_written_leaves_the_conversation_going_on(self):
+        mine, lane, folder, handoffs = self.duo("switch-back-during", claude={"FAKE_ACP_HANDOFF_SECONDS": "3"})
+        mine.follow(self.ASKS["claude"])
+        self.assertTrue(until(lambda: len(self.handoff_prompts()) == 1, 20), mine.notes)
+        mine.follow(self.ASKS["codex"])             # back, while the turn is under way
+        self.assertTrue(until(lambda: self.said(mine, "the switch doc of lane %s is not used" % lane), 30), mine.notes)
+        self.assertEqual((self.entry(lane)["state"], self.entry(lane)["handoff"], mine.running()),
+                         ("running", None, [lane]))
+        self.assertEqual(len(list(handoffs.glob("handoff-*"))), 1)      # the doc stays in the folder, unused
+        card = self.say(lane, "Next", "words after the switch back")
+        self.assertEqual(self.reply_of(card), "ECHO: words after the switch back")
+        self.assertEqual(len(self.handoff_prompts()), 1)
+        self.assertEqual(self.logged("new_session"), ["fake-session-1"])
+
+    def test_a_kept_switch_doc_is_cleared_when_the_setting_goes_back_before_the_conversation_ended_for_it(self):
+        mine, lane, folder, handoffs = self.duo("switch-clear")
+        doc = handoffs / "handoff-kept-by-hand.md"
+        doc.write_text(DOC)
+        mine.record.update(lane, handoff={"stage": "written", "since": FIXED, "doc": str(doc), "tries": 1,
+                                          "switch": "codex"})
+        mine.follow(self.ASKS["codex"])             # the setting asks for the agent it runs on: not Codex
+        self.assertTrue(until(lambda: self.entry(lane)["handoff"] is None, 20), (self.entry(lane), mine.notes))
+        self.assertTrue(self.said(mine, "the switch doc of lane %s is not used" % lane), mine.notes)
+        self.assertEqual((self.entry(lane)["state"], mine.running()), ("running", [lane]))
+        self.assertTrue(doc.exists())               # the doc stays in the folder
+        card = self.say(lane, "Next", "words after the switch back")
+        self.assertEqual(self.reply_of(card), "ECHO: words after the switch back")
+        self.assertEqual(self.handoff_prompts(), [])
+
+    # -- plain: what is switched as before, with no doc
+    def test_a_conversation_that_never_got_its_first_card_is_switched_with_no_doc(self):
+        mine, lane, folder, handoffs = self.duo("switch-new", card=False)
+        mine.follow(self.ASKS["claude"])
+        self.assertTrue(until(lambda: mine.running() == [], 20), mine.notes)
+        self.assertEqual((self.entry(lane)["state"], self.entry(lane).get("no_doc_for")), ("off", None))
+        self.assertEqual(self.handoff_prompts(), [])
+        card = self.next_card(mine, lane, folder, "words for the other agent")
+        self.assertEqual(self.reply_of(card), "ECHO: words for the other agent")
+        self.assertEqual(self.entry(lane)["agent"], "codex")
+        self.assertNotIn(PREVIOUS_WORDS, self.prompts_seen()[-1])
+
+    def test_a_switch_is_made_as_before_while_no_handoff_goes_ahead(self):
+        mine, lane, folder, handoffs = self.duo("switch-ahead-off")
+        patch = mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", False)       # guard: nothing changes
+        patch.start()
+        self.addCleanup(patch.stop)
+        mine.follow(self.ASKS["claude"])
+        self.assertTrue(until(lambda: mine.running() == [], 20), mine.notes)
+        self.assertEqual(self.handoff_prompts(), [])
+        self.assertEqual((self.entry(lane)["state"], self.entry(lane).get("handoff")), ("off", None))
+        card = self.next_card(mine, lane, folder, "words for the other agent")
+        self.assertEqual(self.reply_of(card), "ECHO: words for the other agent")
+        self.assertEqual(self.entry(lane)["agent"], "codex")
+        self.assertNotIn(PREVIOUS_WORDS, self.prompts_seen()[-1])
+
+    # -- the plan's marks
+    def test_a_switch_doc_goes_ahead_at_99_percent_of_the_plan_where_a_threshold_doc_does_not(self):
+        limits = self.root / "switch-limits.json"
+        limits.write_text(json.dumps({"five_hour": {"used_percentage": 99, "resets_at": time.time() + 3600}}))
+        mine, lane, folder, handoffs = self.duo("switch-limit", limits=limits)
+        # guard: a threshold doc still does not start at that mark
+        self.due_now(lane)
+        self.assertTrue(until(lambda: self.said(mine, "did not start: the Claude plan's five-hour limit is at 99%"),
+                              20), mine.notes)
+        self.assertEqual(self.handoff_prompts(), [])
+        # the switch doc does, and is kept, though the turn is under way at that mark
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            mine.follow(self.ASKS["claude"])
+            self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 30), (self.entry(lane), mine.notes))
+        asked = self.handoff_prompts()
+        self.assertEqual(len(asked), 1)
+        self.assertIn("switched this project's agent to Codex", asked[0])
+        self.assertEqual(self.doc_of(handoffs, lane).read_text(), DOC)
+        self.assertEqual(self.said(mine, "so its turn was stopped"), 0)
+
+    # -- restart
+    def test_an_operator_that_ends_in_the_switch_doc_turn_puts_the_handoff_back_and_the_next_start_writes_it_again(self):
+        mine, lane, folder, handoffs = self.duo("switch-restart", claude={"FAKE_ACP_HANDOFF": "stall"})
+        mine.follow(self.ASKS["claude"])
+        self.assertTrue(until(lambda: self.stage(lane) == "writing", 20), (self.entry(lane), mine.notes))
+        marks = self.entry(lane)["handoff"]
+        self.assertEqual((marks["switch"], marks["before"], marks["tries"]), ("codex", None, 1))
+        self.assertTrue(marks["doc"].startswith(str(handoffs) + "/handoff-"))
+        # the record says the agent is in the middle of a turn, so a newer operator waits, and it is not quiet
+        self.assertEqual(lanes.mid_turn(self.folder), [lane])
+        self.assertFalse(mine.nothing_running())
+        mine.close_all()
+        self.assertTrue(until(lambda: self.entry(lane)["handoff"] is None, 10), (self.entry(lane), mine.notes))
+        self.assertEqual(lanes.mid_turn(self.folder), [])
+        self.assertEqual((self.entry(lane)["state"], self.entry(lane).get("no_doc_for")), ("running", None))
+        # an operator killed in the same turn leaves the record saying writing: the next one puts it back at the
+        # conversation's next start, and the conversation writes the switch doc again
+        self.rewrite(lane, handoff=marks)
+        self.assertEqual(lanes.mid_turn(self.folder), [lane])
+        again = self.duo_lanes()
+        again.follow(self.ASKS["claude"])
+        again.reload()
+        self.assertEqual(self.entry(lane)["state"], "off")      # nothing was open in it, so it starts on its next card
+        self.use(20000)
+        card = self.next_card(again, lane, folder, "words after the restart")
+        self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 40), (self.entry(lane), again.notes))
+        self.assertTrue(self.said(again, "the switch doc of lane %s was not written (the operator or the app ended "
+                                         "during its turn, which was lost); the handoff is back as it was" % lane),
+                        again.notes)
+        self.assertEqual(len(self.handoff_prompts()), 2)
+        self.assertEqual(self.picked_up(), [("resume", "fake-session-1")])
+        self.assertTrue(until(lambda: again.running() == [], 15), again.notes)
+        self.wants(again, lane, folder)
+        self.assertEqual(self.reply_of(card), "ECHO: words after the restart")
+        self.assertEqual(self.entry(lane)["agent"], "codex")
+
+    # -- failed: the old agent cannot write it
+    def failed_switch(self, name, old="claude", claude=None, codex=None):
+        """The old agent cannot write the doc: it is ended, the record names the setting it could not switch for,
+        the handoff is as it was, and no doc is kept. The lane's next card starts the other agent at once with no
+        doc, and the old conversation is not picked up again. The Lanes and the lane's folder."""
+        mine, lane, folder, handoffs = self.duo(name, old, claude=claude, codex=codex)
+        new, setting = {"claude": "codex", "codex": "claude"}[old], self.ASKS[old]
+        mine.follow(setting)
+        self.assertTrue(until(lambda: mine.running() == [], 30), (self.entry(lane), mine.notes))
+        kept = self.entry(lane)
+        self.assertEqual((kept["state"], kept["no_doc_for"], kept["handoff"], kept.get("fresh")),
+                         ("off", setting, None, None))
+        self.assertEqual(list(handoffs.glob("handoff-*")), [])
+        self.assertTrue(self.said(mine, "the other agent starts with no doc"), mine.notes)
+        # the next card starts the other agent right away, from no doc; the old conversation stays a past one
+        self.use(20000)
+        card = self.next_card(mine, lane, folder, "words for the other agent")
+        self.assertEqual(self.reply_of(card), "ECHO: words for the other agent")
+        first = self.prompts_seen()[-1]
+        self.assertNotIn(PREVIOUS_WORDS, first)
+        told = self.told_of(lane)
+        self.assertTrue(first.startswith(lanes.intro_text(folder.name, lane, told["name"], told["day"])), first)
+        self.assertEqual(self.picked_up(), [])      # the old conversation was not picked up again
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == self.SESSIONS[new], 10), self.entry(lane))
+        done = self.entry(lane)
+        self.assertEqual((done["agent"], done["past_sessions"], done.get("no_doc_for")),
+                         (new, [self.SESSIONS[old]], None))     # a new conversation's record has no such field
+        self.assertEqual(self.posts()[card], 1)
+        return mine, lane
+
+    def test_an_old_agent_that_writes_no_file_is_ended_and_the_other_agent_starts_with_no_doc(self):
+        mine, lane = self.failed_switch("switch-none", claude={"FAKE_ACP_HANDOFF": "none"})
+        self.assertEqual(len(self.handoff_prompts()), 1)
+        self.assertTrue(self.said(mine, "the switch doc of lane %s was not written (no file was written at the path "
+                                        "its turn named); the handoff is back as it was" % lane), mine.notes)
+
+    def test_a_codex_that_writes_no_file_is_ended_and_claude_code_starts_with_no_doc(self):
+        mine, lane = self.failed_switch("switch-none-codex", "codex", codex={"FAKE_CODEX_HANDOFF": "none"})
+        self.assertEqual(len(self.handoff_prompts()), 1)
+
+    def test_an_old_agent_with_no_handoff_skill_is_switched_with_no_turn_and_no_doc(self):
+        mine, lane, folder, handoffs = self.duo("switch-no-skill")
+        mine.handoff_skill = str(self.root / "no-such-skill" / "SKILL.md")
+        mine.follow(self.ASKS["claude"])
+        self.assertTrue(until(lambda: mine.running() == [], 30), (self.entry(lane), mine.notes))
+        self.assertEqual(self.handoff_prompts(), [])
+        self.assertEqual((self.entry(lane)["state"], self.entry(lane)["no_doc_for"], self.entry(lane).get("handoff")),
+                         ("off", self.ASKS["claude"], None))
+        self.assertTrue(self.said(mine, "the switch doc of lane %s was not written (the handoff skill is not "
+                                        "installed)" % lane), mine.notes)
+        card = self.next_card(mine, lane, folder, "words for the other agent")
+        self.assertEqual(self.reply_of(card), "ECHO: words for the other agent")
+        self.assertEqual(self.entry(lane)["agent"], "codex")
+        self.assertEqual(self.picked_up(), [])
+
+    def test_an_old_agent_whose_plan_ran_out_is_switched_with_no_doc_until_a_separate_agent_writes_it(self):
+        # "out" is treated as failed for now: the error that tells a plan has run out (Claude Code's own words)
+        mine, lane = self.failed_switch("switch-out", claude={"FAKE_ACP_HANDOFF": "out"})
+        self.assertEqual(len(self.handoff_prompts()), 1)
+        self.assertTrue(self.said(mine, "the switch doc of lane %s was not written (its Claude plan's usage limit is "
+                                        "reached" % lane), mine.notes)
+
+    def test_a_codex_whose_plan_ran_out_is_switched_with_no_doc_until_a_separate_agent_writes_it(self):
+        mine, lane = self.failed_switch("switch-out-codex", "codex", codex={"FAKE_CODEX_HANDOFF": "out"})
+        self.assertTrue(self.said(mine, "the switch doc of lane %s was not written (its ChatGPT plan's usage limit is "
+                                        "reached" % lane), mine.notes)
+
+    def test_an_old_agent_that_only_met_a_rate_limit_is_switched_with_no_doc_as_any_failure_is(self):
+        mine, lane = self.failed_switch("switch-rate", "codex", codex={"FAKE_CODEX_HANDOFF": "ratelimit"})
+        self.assertFalse(self.said(mine, "usage limit is reached"), mine.notes)
+        self.assertTrue(self.said(mine, "its agent refused the turn"), mine.notes)
+
 
 # -- the safe moment's test, with a scripted client -------------------------------------
 
@@ -2557,6 +2926,343 @@ class Moment(unittest.TestCase):
         self.owner.record.update("demo", handoff={"stage": "written", "since": 1, "doc": "/x.md", "tries": 1})
         self.mine._pending = {"session": "s2", "handoff": None}     # a new conversation that has not answered
         self.assertIsNone(self.mine._handoff_step())
+
+    # -- the marks of a switch doc
+    def asks(self, agent):
+        """The agent model setting now asks for agent."""
+        self.owner.setting, self.owner.wanted = "a-setting", lambda setting=None: (agent, None)
+
+    def switch_marks(self, **more):
+        marks = {"stage": "written", "since": 1, "doc": str(self.root / "doc.md"), "tries": 1, "switch": "codex",
+                 **more}
+        self.owner.record.update("demo", handoff=marks)
+        return marks
+
+    def test_a_kept_switch_doc_waits_for_its_end_while_the_setting_asks_for_its_agent(self):
+        self.asks("codex")
+        marks = self.switch_marks()
+        self.report(1000)
+        self.assertEqual(self.mine._handoff_step(), "written")
+        self.assertEqual(self.owner.record.get("demo")["handoff"], marks)
+        # a doc with no switch in its marks is a threshold doc, whatever the setting asks
+        self.asks("claude")
+        self.owner.record.update("demo", handoff={"stage": "written", "since": 1, "doc": "/x.md", "tries": 1})
+        self.assertEqual(self.mine._handoff_step(), "written")
+        self.assertEqual(self.owner.notes, [])
+
+    def test_a_kept_switch_doc_is_cleared_once_the_setting_no_longer_asks_for_its_agent(self):
+        self.asks("claude")
+        self.report(1000)
+        self.switch_marks()
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            self.assertIsNone(self.mine._handoff_step())
+        self.assertIsNone(self.owner.record.get("demo")["handoff"])
+        self.assertEqual(self.owner.notes, ["the switch doc of lane demo is not used: the agent model setting no longer "
+                                            "asks for codex, so the conversation goes on and its doc stays in the "
+                                            "handoffs folder"])
+        self.assertIsNone(self.mine._handoff_step())            # said once, and nothing waits any more
+        self.assertEqual(len(self.owner.notes), 1)
+
+    def test_a_cleared_switch_doc_leaves_a_conversation_at_the_threshold_due(self):
+        self.asks("claude")
+        self.report(150000)
+        self.switch_marks(tries=2)
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            self.assertEqual(self.mine._handoff_step(), "due")
+        self.assertEqual(self.owner.record.get("demo")["handoff"],
+                         {"stage": "due", "since": LATER, "doc": None, "tries": 2})
+
+    def test_a_kept_switch_doc_is_left_alone_when_no_setting_has_been_heard(self):
+        self.owner.setting = None
+        self.owner.wanted = lambda setting=None: ("claude", None)
+        marks = self.switch_marks()
+        self.assertEqual(self.mine._handoff_step(), "written")
+        self.assertEqual(self.owner.record.get("demo")["handoff"], marks)
+
+    def test_a_switch_doc_turn_that_rolls_back_puts_the_handoff_back_as_it_was_and_removes_the_read_back_file(self):
+        for before in (None, {"stage": "due", "since": 5, "doc": None, "tries": 2}):
+            with self.subTest(before=before):
+                inside = Path(self.mine.handoffs) / "conversation-demo-20261106-221351.txt"
+                inside.write_text("the whole conversation")
+                outside = self.root / "conversation-elsewhere.txt"
+                outside.write_text("not in the handoffs folder")
+                self.owner.notes.clear()
+                self.owner.record.update("demo", handoff={"stage": "writing", "since": 7, "doc": "/x.md", "tries": 1,
+                                                          "switch": "codex", "before": before, "by": "codex",
+                                                          "read_back": str(inside)})
+                self.mine._handoff_back(7, 1, "its turn did not end")
+                self.assertEqual(self.owner.record.get("demo")["handoff"], before)
+                self.assertEqual(self.owner.notes, ["the switch doc of lane demo was not written (its turn did not "
+                                                    "end); the handoff is back as it was"])
+                self.assertFalse(inside.exists())
+                self.assertTrue(outside.exists())
+                self.owner.record.update("demo", handoff={"stage": "writing", "since": 7, "doc": "/x.md", "tries": 1,
+                                                          "switch": "codex", "before": before,
+                                                          "read_back": str(outside)})
+                self.mine._handoff_back(7, 1, "again")
+                self.assertTrue(outside.exists())               # never one outside the lane's handoffs folder
+
+    def test_a_threshold_handoff_that_rolls_back_still_goes_back_to_due_with_the_try_counted(self):
+        # guard: only a handoff whose marks carry switch goes back as it was
+        self.owner.record.update("demo", handoff={"stage": "writing", "since": 7, "doc": "/x.md", "tries": 2})
+        self.mine._handoff_back(7, 2, "its file is empty")
+        self.assertEqual(self.owner.record.get("demo")["handoff"], {"stage": "due", "since": 7, "doc": None, "tries": 2})
+
+    def test_a_record_left_writing_for_a_switch_goes_back_as_it_was_when_the_conversation_is_picked_up(self):
+        before = {"stage": "due", "since": 5, "doc": None, "tries": 2}
+        self.owner.record.update("demo", handoff={"stage": "writing", "since": 7, "doc": "/x.md", "tries": 1,
+                                                  "switch": "codex", "before": before})
+        self.mine._writing_lost()
+        self.assertEqual(self.owner.record.get("demo")["handoff"], before)
+        self.owner.record.update("demo", handoff={"stage": "writing", "since": 7, "doc": "/x.md", "tries": 3})
+        self.mine._writing_lost()           # guard: a threshold handoff goes back to due with the try counted
+        self.assertEqual(self.owner.record.get("demo")["handoff"], {"stage": "due", "since": 7, "doc": None, "tries": 3})
+
+
+# -- the lane's switch to the other agent, with its parts scripted ---------------------------
+
+class Switching(unittest.TestCase):
+    """Lanes.switch_off, which the listen loop calls once the setting asks for the other agent and nothing of the
+    agent runs, and the lane's start that picks an off conversation up for it (Lanes._bring_up); the agent, its
+    switch doc and the end of its conversation are scripted."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="operator-handoff-switching-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.folder = self.root / "operator"
+        self.folder.mkdir(mode=0o700)
+        self.notes = []
+        self.project = self.root / "demo"
+        self.project.mkdir()
+        self.lanes = lanes.Lanes(self.folder, "http://127.0.0.1:9", self.root / "agent.key", home=str(self.root),
+                                 table={"claude": {"label": "Claude Code", "plan": "Claude", "limit_error": "claude"},
+                                        "codex": {"label": "Codex", "plan": "ChatGPT", "limit_error": "codex"}},
+                                 note=self.notes.append)
+        self.lanes.setting = "gpt-6-astra"          # the setting asks for Codex, which this conversation is not on
+        self.lanes.record.put({"lane": "demo", "name": "haiku-irm06", "agent": "claude", "model": "Haiku 5.5",
+                               "folder": str(self.project), "session": "s1", "state": "running", "introduced": True,
+                               "follows": "", "usage": None, "working": [], "handoff": None})
+        self.mine = lanes.Orchestrator(self.lanes, "demo", "claude", "haiku-irm06", "", str(self.project), "demo")
+        self.mine.client, self.mine._follows = Client(), ""
+        self.lanes._running["demo"] = self.mine
+        self.calls = []
+        self.outcome = ("kept", str(self.root / "doc.md"), "the doc")
+        self.during = {"stage": "writing", "since": 7, "doc": str(self.root / "doc.md"), "tries": 1,
+                       "switch": "codex", "before": None}
+        self.lanes.moved_off = lambda mine, agent: self.calls.append(("moved_off", agent)) or True
+        self.lanes._doc_ended = lambda mine, path, text: self.calls.append(("doc_ended", path, text)) or True
+        self.mine.write_switch_doc = self.writes
+        self.mine._off_now = True               # what _follow's look for a quiet moment sets
+
+    def writes(self, agent):
+        self.calls.append(("write", agent))
+        self.lanes.record.update("demo", handoff=dict(self.during))
+        return self.outcome
+
+    def record(self):
+        return self.lanes.record.get("demo")
+
+    def test_a_kept_doc_ends_the_conversation_for_it(self):
+        self.assertTrue(self.lanes.switch_off(self.mine, "codex"))
+        self.assertEqual(self.calls, [("write", "codex"), ("doc_ended", str(self.root / "doc.md"), "the doc")])
+        self.assertTrue(self.mine._settling.acquire(blocking=False))        # the lock is let go
+
+    def test_a_kept_doc_that_could_not_end_the_conversation_leaves_it_going_on_to_try_again(self):
+        self.lanes._doc_ended = lambda mine, path, text: self.calls.append(("doc_ended",)) or False
+        self.assertFalse(self.lanes.switch_off(self.mine, "codex"))
+        self.assertEqual(self.calls, [("write", "codex"), ("doc_ended",)])
+
+    def test_a_doc_already_kept_ends_the_conversation_for_it_with_no_new_turn(self):
+        doc = self.root / "kept.md"
+        doc.write_text(DOC)
+        for stage in ("written", "fresh due"):
+            with self.subTest(stage=stage):
+                self.calls.clear()
+                self.lanes.record.update("demo", handoff={"stage": stage, "since": 1, "doc": str(doc), "tries": 1})
+                self.assertTrue(self.lanes.switch_off(self.mine, "codex"))
+                self.assertEqual(self.calls, [("doc_ended", str(doc), DOC)])
+
+    def test_a_kept_doc_that_is_gone_sends_the_handoff_back_to_due_and_a_new_switch_doc_is_written(self):
+        self.lanes.record.update("demo", handoff={"stage": "written", "since": 1, "doc": str(self.root / "gone.md"),
+                                                  "tries": 1})
+        self.assertTrue(self.lanes.switch_off(self.mine, "codex"))
+        self.assertEqual([c[0] for c in self.calls], ["write", "doc_ended"])
+        self.assertTrue(any("its handoff doc gone.md is gone" in n for n in self.notes), self.notes)
+
+    def test_a_failed_switch_doc_ends_the_agent_with_no_doc_and_records_the_setting(self):
+        self.outcome = ("failed", "no file was written at the path its turn named")
+        self.assertTrue(self.lanes.switch_off(self.mine, "codex"))
+        self.assertEqual(self.calls, [("write", "codex"), ("moved_off", "codex")])
+        self.assertEqual(self.record()["no_doc_for"], "gpt-6-astra")
+        self.assertTrue(any("the other agent starts with no doc" in n for n in self.notes), self.notes)
+
+    def test_a_plan_that_ran_out_is_treated_as_failed_for_now_with_the_handoff_put_back(self):
+        before = {"stage": "due", "since": 5, "doc": None, "tries": 2}
+        self.during = {**self.during, "before": before}
+        self.outcome = ("out", "You've hit your limit · resets 3pm")
+        self.assertTrue(self.lanes.switch_off(self.mine, "codex"))
+        self.assertEqual(self.calls, [("write", "codex"), ("moved_off", "codex")])
+        self.assertEqual((self.record()["no_doc_for"], self.record()["handoff"]), ("gpt-6-astra", before))
+        self.assertTrue(any("the switch doc of lane demo was not written (its Claude plan's usage limit is reached "
+                            "(You've hit your limit · resets 3pm)); the handoff is back as it was" in n
+                            for n in self.notes), self.notes)
+
+    def test_a_turn_the_operators_end_or_the_program_cut_short_ends_nothing_here(self):
+        self.outcome = None
+        self.assertFalse(self.lanes.switch_off(self.mine, "codex"))
+        self.assertEqual(self.calls, [("write", "codex")])
+
+    def test_these_are_switched_as_before_with_no_doc(self):
+        cases = {
+            "no handoff goes ahead": lambda: setattr(lanes, "HANDOFF_GOES_AHEAD", False),
+            "the conversation never got its first card": lambda: self.lanes.record.update("demo", introduced=False),
+            "a conversation that has not answered its first card after a doc": lambda: setattr(
+                self.mine, "_pending", {"session": "s2", "introduced": True, "handoff": None}),
+            "it could not write the doc for this setting before": lambda: self.lanes.record.update(
+                "demo", no_doc_for="gpt-6-astra"),
+        }
+        for name, change in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True):
+                    change()
+                    ahead = lanes.HANDOFF_GOES_AHEAD
+                    self.assertTrue(self.lanes.switch_off(self.mine, "codex"))
+                self.assertEqual(self.calls, [("moved_off", "codex")], ahead)
+                self.assertIsNone(self.record().get("handoff"))
+
+    def test_a_failure_for_another_setting_does_not_hold_this_one_back(self):
+        self.lanes.record.update("demo", no_doc_for="gpt-6-luna")
+        self.assertTrue(self.lanes.switch_off(self.mine, "codex"))
+        self.assertEqual(self.calls[0], ("write", "codex"))
+
+    def test_nothing_changes_while_the_quiet_watch_or_the_safe_moment_holds_the_agent(self):
+        self.mine._settling.acquire()
+        self.assertFalse(self.lanes.switch_off(self.mine, "codex"))
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.mine._off_now)            # it takes cards again, and the next listen call tries again
+
+    def test_nothing_changes_for_an_agent_that_is_not_the_lanes_running_one_or_is_ending(self):
+        self.lanes._running["demo"] = object()
+        self.assertFalse(self.lanes.switch_off(self.mine, "codex"))
+        self.assertFalse(self.mine._off_now)
+        self.lanes._running["demo"] = self.mine
+        self.mine._off_now = True
+        self.mine.stopping.set()
+        self.assertFalse(self.lanes.switch_off(self.mine, "codex"))
+        self.assertEqual(self.calls, [])
+
+    def test_a_pick_up_not_registered_yet_is_waited_for_and_one_that_never_is_not(self):
+        self.lanes._running.clear()
+        self.lanes._loading["demo"] = self.mine
+        timer = threading.Timer(0.4, lambda: self.lanes._running.__setitem__("demo", self.mine))
+        timer.start()
+        self.addCleanup(timer.cancel)
+        self.assertTrue(self.lanes.switch_off(self.mine, "codex"))
+        self.assertEqual([c[0] for c in self.calls], ["write", "doc_ended"])
+        self.calls.clear()
+        self.lanes._running.clear()
+        self.lanes._loading.clear()
+        self.mine._off_now = True
+        self.assertFalse(self.lanes.switch_off(self.mine, "codex"))
+        self.assertEqual(self.calls, [])
+
+    # -- the lane's start picks an off conversation up first
+    def off(self, **fields):
+        """The conversation is off, the setting asks for Codex, and the lane starts: what _bring_up did."""
+        self.lanes._running.clear()
+        self.lanes.record.update("demo", state="off", **fields)
+        self.starts = []
+        self.lanes._pick_up = lambda entry, real, project, top: self.starts.append(("pick_up", entry["agent"])) \
+            or self.pick_up
+        self.lanes._start = lambda lane, agent, model, real, project, previous=None: self.starts.append(
+            ("start", agent, previous)) or {}
+        self.lanes._bring_up("demo", str(self.project), "Demo")
+
+    pick_up = True
+
+    def test_an_off_conversation_is_picked_up_on_its_own_agent_first(self):
+        self.off()
+        self.assertEqual(self.starts, [("pick_up", "claude")])
+
+    def test_a_conversation_the_agent_no_longer_knows_has_the_other_agent_start_with_no_doc(self):
+        self.pick_up = False
+        self.off()
+        self.assertEqual(self.starts, [("pick_up", "claude"), ("start", "", None)])
+
+    def test_a_pick_up_that_is_refused_has_the_other_agent_start_with_no_doc_and_posts_nothing(self):
+        def refused(entry, real, project, top):
+            raise lanes.Refusal("Claude Code is signed out", "sign-in")
+        self.starts = []
+        self.lanes._running.clear()
+        self.lanes.record.update("demo", state="off")
+        self.lanes._pick_up = refused
+        self.lanes._start = lambda lane, agent, model, real, project, previous=None: self.starts.append(
+            ("start", agent, previous)) or {}
+        self.lanes._answer_refusal = lambda *a: self.starts.append("answer")
+        self.lanes._bring_up("demo", str(self.project), "Demo")
+        self.assertEqual(self.starts, [("start", "", None)])
+        self.assertTrue(any("could not pick the conversation of lane demo up to write its handoff doc for the switch "
+                            "(Claude Code is signed out); the other agent starts with no doc" in n
+                            for n in self.notes), self.notes)
+
+    def test_these_off_conversations_start_the_other_agent_with_no_doc_without_being_picked_up(self):
+        cases = {
+            "the conversation never got its first card": ({"introduced": False}, True),
+            "no handoff goes ahead": ({}, False),
+            "the doc could not be written for this setting before": ({"no_doc_for": "gpt-6-astra"}, True),
+            "the setting asks for its own agent": ({"follows": "gpt-6-astra", "agent": "codex"}, True),
+        }
+        for name, (fields, ahead) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", ahead):
+                    self.off(**fields)
+                if name == "the setting asks for its own agent":
+                    self.assertEqual(self.starts, [("pick_up", "codex")])       # picked up as before: no switch
+                else:
+                    self.assertEqual(self.starts, [("start", "", None)])
+
+    def test_a_failure_for_another_setting_still_has_an_off_conversation_picked_up(self):
+        self.off(no_doc_for="gpt-6-luna")
+        self.assertEqual(self.starts, [("pick_up", "claude")])
+
+
+# -- the text the old agent is sent ------------------------------------------------------
+
+GOLDEN_WITH = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 75% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation.\n\nYour code name is haiku-irm06. Name yourself by it as the author in the doc\'s description, and name earlier conversations and workers by their code names (a worker\'s begins with its conversation\'s, as in opus-irm15/sonnet-irm15.2).\n\nRun your handoff skill (the skill named handoff; its instructions are in /s/SKILL.md) and write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder, even where the handoff skill names another place.\n- Start the doc with this YAML frontmatter, whatever the handoff skill says about frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.\n\nWorkers you stopped for this handoff left these notes. Name each in the doc with its card, and say that the next conversation starts a fresh worker from each note:\n- w, for card mc1: /h/worker.md'
+GOLDEN_WITHOUT = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 80% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation.\n\nRun your handoff skill (the skill named handoff; its instructions are in /s/SKILL.md) and write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder, even where the handoff skill names another place.\n- Start the doc with this YAML frontmatter, whatever the handoff skill says about frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.'
+
+
+class SwitchText(unittest.TestCase):
+    def test_the_threshold_handoffs_text_is_unchanged_byte_for_byte(self):
+        # guard: GOLDEN_WITH and GOLDEN_WITHOUT are what cards.handoff_text gave before the opening and the body
+        # were split, for a conversation with a code name and a worker's note, and for one with neither
+        self.assertEqual(lanes.cards.handoff_text(75, 67, "/s/SKILL.md", "/h/doc.md", "20261106",
+                                                  [("w", "mc1", "/h/worker.md")], name="haiku-irm06"), GOLDEN_WITH)
+        self.assertEqual(lanes.cards.handoff_text(80, 67, "/s/SKILL.md", "/h/doc.md", "20261106"), GOLDEN_WITHOUT)
+
+    def test_the_switch_text_says_where_the_work_moves_and_shares_the_threshold_texts_body(self):
+        threshold = lanes.cards.handoff_text(75, 67, "/s/SKILL.md", "/h/doc.md", "20261106", name="haiku-irm06")
+        switch = lanes.cards.switch_text("Codex", "/s/SKILL.md", "/h/doc.md", "20261106", name="haiku-irm06")
+        self.assertEqual(switch.split("\n\n")[0] + "\n\n" + switch.split("\n\n")[1],
+                         "This message is from Facilitator's operator, not from a card. The person switched this "
+                         "project's agent to Codex in Facilitator's Settings, so the project's work moves to a new "
+                         "conversation on Codex, which starts from the handoff doc you write now. The new "
+                         "conversation receives the doc in its first message, beside the project's cards, and knows "
+                         "nothing else of this conversation.\n\n" + lanes.cards.HANDOFF_NAME % "haiku-irm06")
+        marker = "Run your handoff skill"
+        self.assertEqual(switch[switch.index(marker):], threshold[threshold.index(marker):])
+        self.assertNotIn("context window", switch)
+        self.assertNotIn("threshold", switch.split(marker)[0])
+
+    def test_the_switch_text_names_the_notes_workers_left_and_has_no_name_line_without_a_name(self):
+        notes = [("opus-irm15/sonnet-irm15.2", "mc1", "/h/worker-1.md")]
+        text = lanes.cards.switch_text("Claude Code", "/s/SKILL.md", "/h/doc.md", "20261106", notes)
+        self.assertNotIn("Your code name is", text)
+        self.assertTrue(text.endswith(lanes.cards.HANDOFF_NOTES % "- opus-irm15/sonnet-irm15.2, for card mc1: "
+                                                                  "/h/worker-1.md"))
+        self.assertIn("The person switched this project's agent to Claude Code in Facilitator's Settings", text)
 
 
 # -- the setting: on the board, and in the operator's poll ------------------------------
