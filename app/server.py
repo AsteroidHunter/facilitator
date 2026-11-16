@@ -3897,9 +3897,7 @@ def _sync_lane_registries() -> None:
         for lane in [lane for lane in registry if lane not in LANES]:
             del registry[lane]
     for lane in LANES:
-        _waiters.setdefault(lane, 0)
-        _last_wait.setdefault(lane, 0.0)
-        _agent_names.setdefault(lane, None)
+        _register_lane(lane)
 
 
 def _lane_pwds() -> dict:
