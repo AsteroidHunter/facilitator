@@ -96,7 +96,7 @@ function run() {
   const { mayRegister, turnOnAtFirstLaunch, openedAtLogin, loginItem, SETTINGS_PANE }: import("./pure/login").Api = require("./pure/login");
   const { trayTemplate, boardStateAfter }: import("./pure/tray-menu").Api = require("./pure/tray-menu");
   const { refusalWords }: import("./pure/refusal").Api = require("./pure/refusal");
-  const { keyHeaders, readState }: import("./pure/agent-key").Api = require("./pure/agent-key");
+  const { ProvenBoard, readState }: import("./pure/agent-key").Api = require("./pure/agent-key");
   const { WindowPass, lockRefusal, MISS_WINDOW_MS }: import("./window-pass").Api = require("./window-pass");
   const { UpdateRestart }: import("./update-restart").Api = require("./update-restart");
   const { SettingsSignIn }: import("./settings-sign-in").Api = require("./settings-sign-in");
@@ -131,6 +131,9 @@ function run() {
   // everywhere through boardOrigin
   let origin = config.error ? null : originOf(config.port!);
   const boardOrigin = () => origin;
+  // the board the guard last said is ready, which the agent key may go to (pure/agent-key.js)
+  const provenBoard = new ProvenBoard();
+  const keyFor = () => provenBoard.headers(origin, config.folder!);
   const runConfig = config.error ? null : readRunConfig(config.folder!);
   // the bundle a packaged app runs from, which the guard writes into the record the
   // CLI reads (data/desktop-app.json)
@@ -329,6 +332,7 @@ function run() {
   // once, and when it comes back the same, when it was tried (pure/refusal.js)
   function onGuardEvent(event: GuardEvent) {
     if (hooks) hooks.note({ event: event.event, mode: event.mode, reason: event.reason });
+    provenBoard.onGuardEvent(event);
     if (event.event === "pass") {
       if (windowPass) windowPass.onGuardEvent(event);
       return;
@@ -559,7 +563,7 @@ function run() {
       testRun,
       named,
       origin: boardOrigin,
-      headers: () => keyHeaders(config.folder!),
+      headers: keyFor,
       log,
     });
     appUpdate.start();
@@ -665,7 +669,7 @@ function run() {
   // that does not answer in time, or names none, asks nothing. "Don't ask again"
   // is kept in the profile
   async function askAgents() {
-    const state = origin ? await readState(origin, config.folder!, STATE_ASK_MS) : null;
+    const state = origin ? await readState(origin, config.folder!, STATE_ASK_MS, provenBoard) : null;
     const lanes = lanesAtStake(state);
     if (!lanes) return true;
     const words = agentsQuestion(lanes);
@@ -1004,7 +1008,7 @@ function run() {
     w.webContents.on("render-process-gone", () => { if (settingsSignIn) settingsSignIn.end(); });
     terminal = new TerminalPanel(w, {
       origin: () => origin || "http://127.0.0.1:0",
-      keyHeaders: () => keyHeaders(config.folder!),
+      keyHeaders: keyFor,
       log,
       stateFile: path.join(app.getPath("userData"), "terminal-state.json"),
       version: app.getVersion(),

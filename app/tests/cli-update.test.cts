@@ -6,6 +6,7 @@ const { createServer }: typeof import("node:net") = require("node:net");
 const { createServer: createHttpServer }: typeof import("node:http") = require("node:http");
 const { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { existsSync }: typeof import("node:fs") = require("node:fs");
+const { createHmac }: typeof import("node:crypto") = require("node:crypto");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 
@@ -1304,8 +1305,11 @@ print(json.dumps({"out": out.getvalue()}))`);
 // the downloaded app's board folder (program.json says "layout": "app"): update runs no
 // git, asks the board to look at once (POST /update/look, with the folder's agent key)
 // and says in one line what came of it; with the board down it says to open the app.
-// The board is a stand-in on a free port that answers the look as the test says
-async function appLayoutBoard(answer: object | null, status = 200) {
+// The board is a stand-in on a free port that answers the look as the test says, and
+// the question that asks a board to prove it holds the folder's key (a call with a board
+// nonce and no key) as the real board does, unless proves is false: a program with no key
+// to prove it with, which is then sent none
+async function appLayoutBoard(answer: object | null, status = 200, proves = true) {
   const base = await realpath(await mkdtemp(path.join(tmpdir(), "facilitator-cli-update-app-")));
   dirs.push(base);
   const board = path.join(base, "Application Support", "Facilitator", "board");
@@ -1326,11 +1330,19 @@ async function appLayoutBoard(answer: object | null, status = 200) {
   await writeFile(path.join(bin, "git"), `#!/bin/sh\necho "git $*" >> "${path.join(base, "git-calls.txt")}"\nexit 1\n`);
   await chmod(path.join(bin, "git"), 0o755);
   const asked: { method?: string; url?: string; auth?: string }[] = [];
+  const questions: { url?: string; auth?: string; nonce: string }[] = [];
   let server: import("node:http").Server | null = null;
   if (answer) {
     server = createHttpServer((req, res) => {
-      asked.push({ method: req.method, url: req.url, auth: req.headers.authorization });
-      res.writeHead(status, { "Content-Type": "application/json" });
+      const nonce = req.headers["x-facilitator-board-nonce"];
+      const head: Record<string, string> = { "Content-Type": "application/json" };
+      if (typeof nonce === "string") {
+        questions.push({ url: req.url, auth: req.headers.authorization, nonce });
+        if (proves) head["X-Facilitator-Board-Proof"] = createHmac("sha256", key).update(`facilitator-board-proof\n${port}\n${nonce}`).digest("hex");
+      } else {
+        asked.push({ method: req.method, url: req.url, auth: req.headers.authorization });
+      }
+      res.writeHead(status, head);
       res.end(JSON.stringify(answer));
     });
     await new Promise<void>(resolve => server!.listen(port, "127.0.0.1", resolve));
@@ -1339,7 +1351,7 @@ async function appLayoutBoard(answer: object | null, status = 200) {
                 FACILITATOR_LOG_DIR: path.join(base, "logs") };
   const result = await run("python3", [path.join(board, "facilitator"), "update"], { cwd: base, env });
   if (server) await new Promise(resolve => server!.close(resolve));
-  return { result, asked, key, gitCalls: existsSync(path.join(base, "git-calls.txt")) };
+  return { result, asked, questions, key, gitCalls: existsSync(path.join(base, "git-calls.txt")) };
 }
 
 test("in the downloaded app's board folder, update asks the board to look, runs no git and says one line", async () => {
@@ -1349,7 +1361,15 @@ test("in the downloaded app's board folder, update asks the board to look, runs 
   assert.equal(current.result.stdout, "Facilitator is up to date (v0.4.102).\n");
   assert.equal(current.result.stderr, "");
   assert.deepEqual(current.asked, [{ method: "POST", url: "/update/look", auth: "Bearer " + current.key }]);
+  // the key went after the board proved it holds it, asked with a nonce and no key
+  assert.deepEqual(current.questions.map(q => [q.url, q.auth]), [["/state", undefined]]);
+  assert.match(current.questions[0].nonce, /^[0-9a-f]{32}$/);
   assert.equal(current.gitCalls, false, "git was run");
+
+  // a program on the port that cannot prove it holds the key is sent none, and the look is asked of it keyless
+  const squatter = await appLayoutBoard({ ...LOOK, latest: null }, 200, false);
+  assert.deepEqual(squatter.asked, [{ method: "POST", url: "/update/look", auth: undefined }]);
+  assert.deepEqual(squatter.questions.map(q => [q.url, q.auth]), [["/state", undefined]]);
 
   // "downloading" only once the app has reported that version's download started
   const downloading = await appLayoutBoard({ ...LOOK, latest: "v0.5.0", download: { state: "downloading", version: "v0.5.0" } });

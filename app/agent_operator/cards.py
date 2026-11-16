@@ -121,7 +121,11 @@ the turn gave back, once it has ended: an object with `stop_reason`,
 one). The board's address
 and the file holding its key are parameters, either of them a function when it
 can change. The board is called on its own port with its key as a bearer
-header, never through a proxy, which would be handed the key. Given the file
+header, never through a proxy, which would be handed the key, and only once
+the board has proved it holds the key without being sent it (board_proof): a
+call with a nonce of its own and no key is answered with the key's HMAC over the
+board's port and the nonce, so a program that took the port while the board was
+down is sent nothing. Given the file
 of the key the operator shares with the board (seal_file), each call carries a
 new nonce and its answer must carry the board's seal (board.py): one that does
 not is a BoardError, so no card a program on the board's port made up while
@@ -131,14 +135,18 @@ the server's Tailscale is down could answer.
 
 Runs on python3 3.7 and newer, standard library only."""
 
+import hmac
 import http.client
 import json
+import os
 import re
 import socket
 import threading
 import urllib.parse
+from pathlib import Path
 
-from board import NONCE_HEADER, SEAL_HEADER, new_nonce, read_secret, sealed
+from board import (BOARD_NONCE_HEADER, BOARD_PROOF_HEADER, NONCE_HEADER, SEAL_HEADER, board_proof, new_nonce,
+                   read_secret, sealed)
 
 MORE_ROUNDS = 5         # most times new words or a refused reply go back to the agent, per card
 TYPING_TIMEOUT = 5      # seconds the board's answer to the word that the agent is writing may take
@@ -324,6 +332,7 @@ class Board:
         self._headers = dict(headers or {})
         self._calls = {}                # connection -> the route it calls
         self._cut = set()               # the connections cut on purpose (cut)
+        self._proven = set()            # (address, key) the board proved it holds
         self._lock = threading.Lock()
         self.aborted = False
 
@@ -346,23 +355,106 @@ class Board:
         call is made once more with it."""
         if self.aborted:
             raise BoardError("the board is no longer called")
-        key = self._key()
+        key = self._proof_of(self._key())
         try:
             status, answer = self._send(method, route, query, body, timeout, key)
         except Unsealed as turned_away:
             newer = self._newer(key) if turned_away.status == 401 else None
             if newer is None:
                 raise
-            return self._send(method, route, query, body, timeout, newer)
+            return self._send(method, route, query, body, timeout, self._proof_of(newer))
         if status == 401:
             newer = self._newer(key)
             if newer is not None:
-                return self._send(method, route, query, body, timeout, newer)
+                return self._send(method, route, query, body, timeout, self._proof_of(newer))
         return status, answer
 
-    # whether a call turned away is made again with a key read anew; a board
-    # through a server's door joins for a new key itself (door.DoorBoard)
+    def _proof_of(self, key):
+        """The key to send: this one, or the one the file holds now when the board
+        proved that (_proved). A BoardError when the board has not proved it holds
+        the key, so nothing is sent to it."""
+        if not self._proves:
+            return key
+        if self._seal_file is not None and not read_secret(self._seal_file):
+            raise BoardError("the operator's key file cannot be read")     # no call at all, not even this one
+        base = self._base() if callable(self._base) else self._base
+        proved = self._proved(base, key)
+        if proved is None:
+            raise BoardError("the board on this port could not show it is yours")
+        return proved
+
+    # whether a call turned away is made again with a key read anew, and whether the
+    # key goes only to a board that proved it holds it; a board through a server's
+    # door joins for a new key itself and sends its lane's key, which the door's
+    # seal checks (door.DoorBoard)
     _renews = True
+    _proves = True
+
+    def _proved(self, base, key):
+        """The key to send the board at this address, which is this one, or the
+        one the file holds now when that is the key the board proved, and None
+        when the board has not proved it holds either. Asked once for each
+        address and key (a new key, which every start makes, is proved anew): a
+        call with a new nonce and no key is answered with the key's HMAC over
+        the port and the nonce. An answer with no proof is a board from before
+        it, and then only this folder's own server is sent the key: the lock
+        beside the key file names the port and a live pid."""
+        if (base, key) in self._proven:
+            return key
+        where = urllib.parse.urlsplit(base)
+        port = where.port or (443 if where.scheme == "https" else 80)
+        nonce = new_nonce()
+        if where.scheme == "https":
+            conn = http.client.HTTPSConnection(where.hostname, port, timeout=5)
+        else:
+            conn = http.client.HTTPConnection(where.hostname, port, timeout=5)
+        with self._lock:
+            self._calls[conn] = "/state"
+        try:
+            conn.request("GET", "/state", headers={BOARD_NONCE_HEADER: nonce})
+            response = conn.getresponse()
+            response.read()
+            given = response.getheader(BOARD_PROOF_HEADER)
+        except (OSError, http.client.HTTPException, ValueError):
+            return None
+        finally:
+            with self._lock:
+                self._calls.pop(conn, None)
+            conn.close()
+        if given is None:
+            proved = key if self._own_server(port) else None
+        else:
+            # the file read again, since a board that has just made a new key is the one that answered
+            proved = None
+            for candidate in dict.fromkeys((key, self._read_key())):
+                if candidate and hmac.compare_digest(given.strip(), board_proof(candidate, port, nonce)):
+                    proved = candidate
+                    break
+        if proved is not None:
+            self._proven.add((base, proved))
+        return proved
+
+    def _read_key(self):
+        try:
+            return self._key()
+        except BoardError:
+            return None
+
+    def _own_server(self, port):
+        """Whether the lock beside the key file says this folder's board listens on
+        this port with a process that is still there."""
+        path = self._key_file() if callable(self._key_file) else self._key_file
+        try:
+            record = json.loads((Path(str(path)).parent / "server.lock").read_text())
+            pid, bound = record["pid"], record["port"]
+            if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0 or bound != port:
+                return False
+            os.kill(pid, 0)
+        except PermissionError:
+            return True
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        return True
 
     def _newer(self, sent):
         """The key the file holds now when it is not the one just sent, else None."""

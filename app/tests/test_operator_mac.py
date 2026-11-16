@@ -293,39 +293,46 @@ class MacOperator(unittest.TestCase):
         self.assertIn("boxes", board.call("GET", "/state")[1])
         self.assertNotEqual(self.key(), before)
 
+    def counted(self):
+        """The calls made through http.client, as (method, path), in a list."""
+        sent = []
+        request = http.client.HTTPConnection.request
+
+        def count(conn, *args, **kwargs):
+            sent.append(args[:2])
+            return request(conn, *args, **kwargs)
+
+        return sent, unittest.mock.patch.object(http.client.HTTPConnection, "request", count)
+
     def test_5_b_a_call_that_read_a_stale_key_asks_again_once_with_the_new_one(self):
         board = self.a_board()
+        self.assertEqual(board.call("GET", "/state")[0], 200)       # the key proved, and kept as proved
+        old = self.key()
+        self.board.stop()
+        self.board.start()
+        self.assertNotEqual(self.key(), old)
         real, reads = board._key, []
 
         def stale():
             reads.append(1)
-            return "x" * 43 if len(reads) == 1 else real()
+            return old if len(reads) == 1 else real()
 
-        sent = []
-        request = http.client.HTTPConnection.request
-
-        def counted(conn, *args, **kwargs):
-            sent.append(args[:2])
-            return request(conn, *args, **kwargs)
-
-        with unittest.mock.patch.object(board, "_key", stale), \
-                unittest.mock.patch.object(http.client.HTTPConnection, "request", counted):
+        sent, counting = self.counted()
+        with unittest.mock.patch.object(board, "_key", stale), counting:
             status, answer = board.call("GET", "/state")
         self.assertEqual(status, 200)
         self.assertIn("boxes", answer)
-        self.assertEqual(sent, [("GET", "/state")] * 2)
+        # the old key turned away, the new one proved, then sent
+        self.assertEqual(sent, [("GET", "/state")] * 3)
 
     def test_5_c_a_key_turned_away_that_has_not_changed_is_not_asked_again(self):
         board = self.a_board()
-        sent = []
-        request = http.client.HTTPConnection.request
-
-        def counted(conn, *args, **kwargs):
-            sent.append(args[:2])
-            return request(conn, *args, **kwargs)
-
-        with unittest.mock.patch.object(board, "_key", lambda: "x" * 43), \
-                unittest.mock.patch.object(http.client.HTTPConnection, "request", counted):
+        self.assertEqual(board.call("GET", "/state")[0], 200)
+        old = self.key()
+        self.board.stop()
+        self.board.start()
+        sent, counting = self.counted()
+        with unittest.mock.patch.object(board, "_key", lambda: old), counting:
             try:
                 status, _ = board.call("GET", "/state")
             except cards.Unsealed as turned_away:

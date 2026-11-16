@@ -191,6 +191,7 @@ class DoorBoard(cards.Board):
     the operator shares with the board; GET /state read as the lane's own cards."""
 
     _renews = False      # a turned-away key is joined for again below, not read again
+    _proves = False      # the lane's key goes to the door, whose answers carry the seal the operator checks
 
     def __init__(self, door, lane):
         super().__init__(door.base, lambda: door.key_file(lane), door.secret_file,

@@ -3559,10 +3559,15 @@ def _wanted_now(server: str = "") -> list:
 # board is down, during a restart say, a program of another account can take
 # its port and catch what the window or an agent sends it. What an agent sends
 # is a key the next start makes useless; the window's cookie is not part of
-# that, and is caught the same way. A cookie also belongs to the host and not
-# the port, so a browser holding a window cookie sends it to every port of
-# 127.0.0.1, and a page another account serves on one of them could catch it
-# when opened there.
+# that, and is caught the same way. The facilitator command, this Mac's
+# operator and the app's reads send the key only after the board has shown it
+# holds it without being sent it (BoardLock: a call with a board nonce and no
+# key is answered with the key's HMAC over the board's own port and the
+# nonce), so those send such a program nothing; an agent's own curl does not
+# ask, and its key is the one the next start makes useless. A cookie also
+# belongs to the host and not the port, so a browser holding a window cookie
+# sends it to every port of 127.0.0.1, and a page another account serves on
+# one of them could catch it when opened there.
 AGENT_KEY_PATH = DATA / "agent.key"
 AGENT_CURL_PATH = DATA / "agent.curl"
 # the key with the operator's mark that the agents the operator started were given
@@ -18733,12 +18738,20 @@ class BoardLock(SiteGuard):
     settings asks for. /operator/poll is let through to its route, which lets
     in only this Mac's operator, by its proof (OperatorPollRoute). The
     phone's door is the bridge gate's and passes through untouched. Refusals
-    are written down as SiteGuard writes its own."""
+    are written down as SiteGuard writes its own.
+
+    A request that carries a board nonce (operator_link.BOARD_NONCE_HEADER) is
+    answered with the board's proof that it holds the agent key
+    (BOARD_PROOF_HEADER, operator_link.board_proof), whatever the answer is,
+    the 401 of this lock included. A caller that holds the key asks before it
+    sends it, so it goes to the board and not to a program that took the port
+    while the board was down. The proof covers the board's own port."""
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http" or _via_gate(scope):
             await self.app(scope, receive, send)
             return
+        send = _proving(scope, send)
         method, path = scope.get("method", ""), scope.get("path", "")
         keyed, windowed = _keyed(scope), _windowed(scope)
         if keyed or windowed or not _board_lock or (method in ("GET", "HEAD") and path == "/unread") \
@@ -18760,6 +18773,26 @@ class BoardLock(SiteGuard):
             answer = Response(json.dumps({"error": LOCK_REFUSAL}).encode(), status_code=401,
                               media_type="application/json", headers={"Cache-Control": "no-store"})
         await answer(scope, receive, send)
+
+
+def _proving(scope: dict, send):
+    """send, with the board's proof that it holds the agent key on the answer's
+    start when the request carries a board nonce and the board has a key."""
+    key = _agent_key
+    if not key or operator_link is None:
+        return send
+    nonce = operator_link.header_of(scope, operator_link.BOARD_NONCE_HEADER)
+    if not operator_link.NONCE_SHAPE.fullmatch(nonce):
+        return send
+    proof = operator_link.board_proof(key, PORT, nonce).encode()
+
+    async def proven(message) -> None:
+        if message.get("type") == "http.response.start":
+            message = {**message, "headers": [*(message.get("headers") or []),
+                                              (operator_link.BOARD_PROOF_HEADER.encode(), proof)]}
+        await send(message)
+
+    return proven
 
 
 def _fetch_header(scope: dict, key: str) -> str:

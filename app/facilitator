@@ -218,6 +218,7 @@ import ctypes
 import errno
 import fcntl
 import hashlib
+import hmac
 import http.client
 import importlib.util
 import io
@@ -505,11 +506,65 @@ def agent_key():
     return key if AGENT_KEY_SHAPE.fullmatch(key) else None
 
 
-def local_request(port, route, data=None, method=None):
-    """A request for the board's own port carrying its agent key, for LOCAL
-    to open."""
-    request = urllib.request.Request(f"http://127.0.0.1:{port}{route}", data=data, method=method)
+# the board proves it holds its agent key before this command sends it: a call
+# with a nonce of its own and no key is answered, on the board's own port, with
+# the key's HMAC over that port and the nonce (server.py, BoardLock). A program
+# that took the port while the board was down cannot make it, so it is sent
+# nothing; one that passes the question on to the board from another port gets
+# a proof for the board's port and not the one asked
+BOARD_NONCE_HEADER = "X-Facilitator-Board-Nonce"
+BOARD_PROOF_HEADER = "X-Facilitator-Board-Proof"
+# the (port, key) pairs a board has proved this run, so the question is asked once
+# for a key: a new key, which every start of the board makes, is proved anew
+PROVEN = set()
+
+
+def board_proof(key, port, nonce):
+    return hmac.new(key.encode(), f"facilitator-board-proof\n{int(port)}\n{nonce}".encode(),
+                    hashlib.sha256).hexdigest()
+
+
+def key_for(port):
+    """The agent key to send to the board on this port, or None for none: when
+    there is no key, nothing answers the question, what answers proves a key
+    other than this folder's, or proves it for another port. A board from before
+    the proof answers with none: the key goes only when this folder's own server
+    is what listens there."""
     key = agent_key()
+    if key is None:
+        return None
+    if (port, key) in PROVEN:
+        return key
+    nonce = secrets.token_hex(16)
+    ask = urllib.request.Request(f"http://127.0.0.1:{port}/state", headers={BOARD_NONCE_HEADER: nonce})
+    try:
+        with LOCAL.open(ask, timeout=2) as answer:
+            given = answer.headers.get(BOARD_PROOF_HEADER)
+    except urllib.error.HTTPError as turned:
+        given = turned.headers.get(BOARD_PROOF_HEADER)
+        turned.close()
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    if given is None:
+        if server_process(port)[0] is None:
+            return None
+    else:
+        # the file read again, since a board that has just made a new key is the one that answered
+        for candidate in dict.fromkeys((key, agent_key())):
+            if candidate and hmac.compare_digest(given, board_proof(candidate, port, nonce)):
+                key = candidate
+                break
+        else:
+            return None
+    PROVEN.add((port, key))
+    return key
+
+
+def local_request(port, route, data=None, method=None):
+    """A request for the board's own port carrying its agent key when the board
+    has proved it holds it (key_for), for LOCAL to open."""
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{route}", data=data, method=method)
+    key = key_for(port)
     if key:
         request.add_header("Authorization", "Bearer " + key)
     return request
@@ -523,11 +578,12 @@ def local_open(port, route, data=None, method=None, timeout=5):
     call is made once more with it. A key turned away that has not changed is
     the refusal, as it was."""
     request = local_request(port, route, data, method)
+    sent = request.get_header("Authorization")
     try:
         return LOCAL.open(request, timeout=timeout)
     except urllib.error.HTTPError as refused:
         key = agent_key()
-        if refused.code != 401 or key is None or request.get_header("Authorization") == "Bearer " + key:
+        if refused.code != 401 or sent is None or key is None or sent == "Bearer " + key:
             raise
         refused.close()
         return LOCAL.open(local_request(port, route, data, method), timeout=timeout)
