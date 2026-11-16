@@ -428,3 +428,55 @@ test("only the Mac board page wires it, above the board's own screens and holdin
   assert.match(BOARD, /updates\.see\(state\.update,[^;\n]*appMoves\.isOpen\(\)/, "the update's pop-up is not held back while it shows");
   assert.match(BOARD, /setupCover\.see\(state\.setup,[^;]*appMoves\.isOpen\(\)/, "the download's cover is not held back while it shows");
 });
+
+test("the cover says when it asks the port itself: once the app opened, and on its last message", async () => {
+  const h = harness();
+  h.view.see(move({ stage: "downloading" }), false);
+  assert.equal(h.view.asksPort(), false, "it asks the port while the board it reads still runs");
+  h.view.see(move({ state: "opened", stage: null }), false);
+  assert.equal(h.view.asksPort(), true);
+  h.answer({ status: 401, body: null });
+  await h.pass(1000);
+  assert.equal(h.view.mode(), "final");
+  assert.equal(h.view.asksPort(), true, "the last message is not the cover's to give up");
+  const g = harness();
+  g.view.see(failed("network"), false);
+  assert.equal(g.view.asksPort(), false, "a failure leaves the board's own reading to decide");
+  g.view.see(move({ state: "opened", stage: null }), true);
+  assert.equal(g.view.asksPort(), false, "a cover held back asks nothing");
+});
+
+// the board page's own reading, which the app's board turns away (401) once the move is done, opens the
+// page again once (lockRefused): over the cover's last message that would put up the board's locked
+// page in its place, so it waits while the cover asks the port itself
+const LOCK_BLOCK = (() => {
+  const from = BOARD.indexOf("const LOCK_RELOAD_MARK");
+  const to = BOARD.indexOf("async function lockChecked", from);
+  assert.ok(from > 0 && to > from, "the board page's lockRefused is not where it was");
+  return BOARD.slice(from, to);
+})();
+
+function lockPage(asksPort: () => boolean) {
+  const stored: Record<string, string> = {};
+  const reloads: number[] = [];
+  const context = vm.createContext({
+    sessionStorage: { getItem: (k: string) => (k in stored ? stored[k] : null), setItem: (k: string, v: string) => { stored[k] = String(v); } },
+    location: { reload: () => { reloads.push(1); } },
+    appMoves: { asksPort },
+  });
+  vm.runInContext(LOCK_BLOCK + "\nthis.refused = lockRefused;", context);
+  return { refused: context.refused as () => Error, reloads, stored };
+}
+
+test("the board page does not open itself again over the cover while it asks the port itself", () => {
+  let asks = true;
+  const page = lockPage(() => asks);
+  const error = page.refused();
+  assert.equal(error.message, "the board's lock refused this window");
+  assert.equal(page.reloads.length, 0, "the page reloaded over the move's last message");
+  // with the cover not asking (no move, or a failure shown), the page opens itself again once, as before
+  asks = false;
+  page.refused();
+  page.refused();
+  assert.equal(page.reloads.length, 1);
+});

@@ -1250,6 +1250,7 @@ interface AppMoveViewApi {
   see(move: AppMoveReading | null | undefined, held: boolean): void;
   mode(): string;
   isOpen(): boolean;
+  asksPort(): boolean;
   root: HTMLElement;
 }
 

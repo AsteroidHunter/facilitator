@@ -13929,6 +13929,9 @@ function appMoveView(host, opts){
     },
     mode: () => mode,
     isOpen: () => mode !== "shut",
+    // whether the cover asks the port itself (the app opened) or shows its last message: the app's board
+    // turning this window away is then the move's end, which the cover says, not the page's to answer
+    asksPort: () => mode === "final" || (mode === "work" && looking),
     root: veil,
   };
 }

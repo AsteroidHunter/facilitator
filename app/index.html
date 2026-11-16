@@ -14171,12 +14171,15 @@ async function deskCopy(reading, pause){
 // itself again once; the board answers that open with its own page saying to
 // open the board in the Facilitator app. The mark kept for this tab stops a page
 // that is refused again from opening itself over and over, and the next good
-// reading lets it go
+// reading lets it go. While the move into the Mac app covers the page and asks
+// the port itself (appMoveView), the app's board turning this window away is the
+// move's end, which the cover says on its last message: the page does not open
+// itself again over it
 const LOCK_RELOAD_MARK = "facilitator-lock-reload";
 const LOCK_REFUSED = "the board's lock refused this window";
 function lockRefused(){
   try {
-    if (!sessionStorage.getItem(LOCK_RELOAD_MARK)){
+    if (!sessionStorage.getItem(LOCK_RELOAD_MARK) && !appMoves.asksPort()){
       sessionStorage.setItem(LOCK_RELOAD_MARK, "1");
       location.reload();
     }
