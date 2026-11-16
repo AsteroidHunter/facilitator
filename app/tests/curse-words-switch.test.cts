@@ -76,7 +76,7 @@ function macPage(stored: Record<string, string> = {}) {
     document: { getElementById: element, body: { classList: { add() {}, remove() {} } } },
     settingsStore: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)),
                      removeItem: k => store.delete(k) } as SettingsStore,
-    settingsOverlay: (host: unknown, source: unknown, opts: { onOpen(): void }) => ({ open: () => opts.onOpen() }),
+    settingsOverlay: (host: unknown, source: unknown, opts: { onOpen(): void }) => ({ open: () => opts.onOpen(), page: { shows: () => false, focus() {} } }),
     ComposeFormat: { enabled: () => false, setEnabled() {}, onChange() {}, preload() {} },
     waitNewestFirst: () => false, lastState: null, renderCarousel() {},
     fetch: async () => ({ ok: false }),
@@ -84,6 +84,9 @@ function macPage(stored: Record<string, string> = {}) {
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),
     settingsPick: () => ({ show() {}, close() {} }),
     handoffField: () => ({ show() {} }),     // the auto-handoff field, tested in auto-handoff-setting.test.cts
+    // the agents' sign-in rows, tested in settings-sign-in-rows.test.cts; no Mac app is behind this window
+    window: {},
+    agentSignInRows: () => ({ read() {}, close() {}, lines: () => [], begin() {}, press() {}, stop() {}, isOpen: () => false }),
     controlShiftEnter: () => false, bareControlEnter: () => false,
     // card-logic.js's side of the page's own swap at the press (sentCurseFree)
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() { reads.count++; },

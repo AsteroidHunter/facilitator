@@ -38,15 +38,6 @@ interface PhoneLastBreathPage {
   slow(): Promise<any[]>;
 }
 
-// node's http server, named so an interface can extend it (freePort in
-// phone-keyboard.test.cts, phone-motion.test.cts, phone-nearby-cards.test.cts and
-// phone-new-card-first.test.cts)
-type PhonePageHttpServer = import("node:http").Server;
-// the server those phone page tests' freePort binds to a tcp port before it reads its
-// address: bound to a port, its address is the port's, never a pipe's name
-interface PhonePagePortProbe extends PhonePageHttpServer {
-  address(): import("node:net").AddressInfo;
-}
 // the copied board's server.py a phone page test spawns, its output piped and read
 // (child in phone-keyboard, phone-launch-screen, phone-motion, phone-nearby-cards and
 // phone-new-card-first)

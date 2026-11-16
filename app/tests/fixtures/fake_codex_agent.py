@@ -55,9 +55,16 @@ What it does besides is asked for with environment variables:
 A prompt whose last line holds "background" starts a command ("npm test", call_bg<n>), says
 it runs in the background, and ends its turn; a moment later the command's output and then
 its end (completed) come with no prompt open. A prompt whose last line holds "subagent"
-starts a subagent (spawnAgent, naming its thread) and ends its turn; a moment later the
-subagent's end comes with no prompt open ("Complete subagent worker", naming the thread). A
-prompt that holds "say nothing" ends its turn with no message.
+starts a subagent as the pinned adapter reports a spawn_agent (a call "Start subagent
+worker" whose rawInput is {agentThreadId, agentPath: /root/worker, activityKind: started},
+then its completed update) and ends its turn; FAKE_CODEX_LATE_DELAY seconds later (0.5 by
+default) the subagent's end comes with no prompt open ("Complete subagent worker", naming the
+thread). A prompt with lines that hold "(path /root/NAME)" is a message to carry those
+subagents on: for each, a call "Interact with subagent NAME" (activityKind interacted, the
+thread child-thread-NAME, as followup_task reports it) and its completed update, then the turn
+ends with "Carried on: NAME." and, later as above, each one's end. A prompt that holds "say
+nothing" ends its turn with no message. The subagent's thread is child-thread-NAME, NAME being
+the last part of its path.
 """
 
 import json
@@ -208,6 +215,17 @@ def later(work):
     threading.Thread(target=run, daemon=True).start()
 
 
+def activity(call, title, thread, path, kind, ended=False):
+    """A subagent's activity as the pinned adapter reports it (SubagentActivityReporter): a tool call whose
+    rawInput names the thread, the path and the kind, and the update that completes it, which repeats the rawInput
+    for a subagent's end (ended), as the adapter's reports of one do."""
+    raw = {"agentThreadId": thread, "agentPath": path, "activityKind": kind}
+    update({"sessionUpdate": "tool_call", "toolCallId": call, "kind": "other", "title": title,
+            "status": "in_progress", "rawInput": raw})
+    update({"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed",
+            **({"rawInput": raw} if ended else {})})
+
+
 def prompt(ident, text, session):
     log({"prompt": text, "model": session["model"], "mode": session["mode"], "effort": session["effort"]},
         "FAKE_ACP_PROMPTS")
@@ -255,24 +273,26 @@ def prompt(ident, text, session):
             update({"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed"})
         later(ended)
         return
+    carried = [line.split("(path ", 1)[1].split(")", 1)[0] for line in text.splitlines() if "(path /root/" in line]
+    if carried:
+        names = [path.rstrip("/").rsplit("/", 1)[-1] for path in carried]
+        for path, name in zip(carried, names):
+            activity("interact%d-%s" % (n, name), "Interact with subagent " + name, "child-thread-" + name, path,
+                     "interacted")
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "m%d" % n,
+                "content": {"type": "text", "text": "Carried on: %s." % ", ".join(names)}})
+        reply(ident, {"stopReason": "end_turn"})
+        later(lambda: [activity("done%d-%s" % (n, name), "Complete subagent " + name, "child-thread-" + name, path,
+                                "completed", ended=True) for path, name in zip(carried, names)])
+        return
     if "subagent" in last:
-        thread = "child-thread-%d" % n
-        update({"sessionUpdate": "tool_call", "toolCallId": "spawn%d" % n, "title": "spawnAgent",
-                "status": "in_progress", "rawInput": {"receiverThreadIds": [thread], "prompt": "check the docs"}})
-        update({"sessionUpdate": "tool_call_update", "toolCallId": "spawn%d" % n, "status": "completed",
-                "rawInput": {"receiverThreadIds": [thread], "prompt": "check the docs", "status": "completed"}})
+        thread, path = "child-thread-worker", "/root/worker"
+        activity("spawn%d" % n, "Start subagent worker", thread, path, "started")
         update({"sessionUpdate": "agent_message_chunk", "messageId": "m%d" % n,
                 "content": {"type": "text", "text": "A subagent checks the docs."}})
         reply(ident, {"stopReason": "end_turn"})
-
-        def ended():
-            done = "subagent-completed-turn-%d" % n
-            update({"sessionUpdate": "tool_call", "toolCallId": done, "kind": "other",
-                    "title": "Complete subagent worker", "status": "in_progress",
-                    "rawInput": {"agentThreadId": thread, "agentPath": "/root/worker", "activityKind": "completed"}})
-            update({"sessionUpdate": "tool_call_update", "toolCallId": done, "status": "completed",
-                    "rawInput": {"agentThreadId": thread, "agentPath": "/root/worker", "activityKind": "completed"}})
-        later(ended)
+        later(lambda: activity("subagent-completed-turn-%d" % n, "Complete subagent worker", thread, path,
+                               "completed", ended=True))
         return
     update({"sessionUpdate": "agent_message_chunk", "messageId": "m%d" % n,
             "content": {"type": "text", "text": prefix + "ECHO: " + last}})

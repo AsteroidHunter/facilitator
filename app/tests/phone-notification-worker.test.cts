@@ -58,6 +58,46 @@ test("two pushes retain their independent titles and targets", async () => {
   }
 });
 
+// The board sends a declarative message (web_push 8030). iOS 18.4 and later
+// shows it itself and never runs the worker; a browser that does not know the
+// format hands the same JSON here, and it is shown as the old message was.
+test("a declarative message a browser hands to the worker is shown as before", async () => {
+  const harness = await worker();
+  await harness.dispatch("push", { data: { json: () => ({
+    web_push: 8030,
+    notification: {
+      title: "First card",
+      navigate: "https://board.test/m?box=m101",
+      tag: "facilitator-m101",
+      data: { box: "m101" },
+    },
+  }) } });
+  const [item] = harness.shown.map(shown => JSON.parse(JSON.stringify(shown)));
+  assert.equal(item.title, "First card");
+  assert.equal(item.options.tag, "facilitator-m101");
+  assert.equal(item.options.data.box, "m101");
+  // no navigate: a tap on these browsers still comes to notificationclick
+  assert.deepEqual(Object.keys(item.options), ["tag", "data"]);
+});
+
+test("a declarative message with a blank title or no card falls back as before", async () => {
+  for (const title of ["", "  ", 42, undefined]) {
+    const harness = await worker();
+    await harness.dispatch("push", { data: { json: () => ({
+      web_push: 8030, notification: { title, navigate: "https://board.test/m?box=m3", data: { box: "m3" } },
+    }) } });
+    assert.equal(harness.shown[0].title, "facilitator");
+    assert.equal(harness.shown[0].options.data.box, "m3");
+  }
+  const harness = await worker();
+  await harness.dispatch("push", { data: { json: () => ({
+    web_push: 8030, notification: { title: "Delivered words", navigate: "https://board.test/m" },
+  }) } });
+  assert.equal(harness.shown[0].title, "Delivered words");
+  assert.equal(harness.shown[0].options.data.box, "");
+  assert.equal(harness.shown[0].options.tag, "facilitator-board");
+});
+
 test("a missing or malformed payload safely shows the generic board notification", async () => {
   for (const data of [undefined, { json: () => { throw new Error("bad payload"); } }]) {
     const harness = await worker();

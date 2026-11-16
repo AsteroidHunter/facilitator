@@ -69,7 +69,7 @@ test("every link oldest first and every card it touches, across lanes, each card
   assert.deepEqual(ids(read.cards), order, "the cards in board order");
   assert.ok(!ids(read.cards).includes(lone), "a card with no link is not in it");
   for (const card of read.cards) {
-    assert.deepEqual(Object.keys(card), ["id", "title", "project", "section", "made", "changed", "branch", "status"]);
+    assert.deepEqual(Object.keys(card), ["id", "title", "project", "section", "made", "changed", "branch", "status", "workDone"]);
     assert.deepEqual(card, await get(`/props?box=${card.id}`), `${card.id} reads as /props reads it`);
   }
   const byId = Object.fromEntries(read.cards.map(x => [x.id, x]));

@@ -1,6 +1,6 @@
 // The limits box's height worked out from the sheet and the nodes the widget
 // draws, with no browser: the box is auto-height, so its height is the sum of
-// what it holds. Shared by limits-box-height.test.cjs and home-widgets-cache.
+// what it holds. Shared by limits-box-height.test.cts and home-widgets-cache.
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const ROOT = process.env.HOME_SOURCE_ROOT || path.resolve(__dirname, "..");

@@ -781,6 +781,9 @@ class Operator(unittest.TestCase):
             def __init__(self):
                 self.wanted = []
 
+            def follow_folders(self, folders):
+                pass
+
             def want(self, lanes_):
                 self.wanted.append(lanes_)
 

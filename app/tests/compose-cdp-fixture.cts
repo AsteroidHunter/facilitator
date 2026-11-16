@@ -24,7 +24,6 @@
 "use strict";
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
@@ -52,17 +51,6 @@ function origin() { return board.origin; }
 
 function settle(ms = 130) {
   return new Promise<void>(resolve => setTimeout(resolve, ms));
-}
-
-async function freePort() {
-  const probe = createServer() as ComposeCdpProbeServer;
-  await new Promise<void>((resolve, reject) => {
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", resolve);
-  });
-  const port = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
-  return port;
 }
 
 async function api(route: string, body?: string) {
@@ -99,7 +87,7 @@ async function start() {
   board.dir = require("./fixture-auth.cts").appFolder("facilitator-compose-audit-");
   const data: string = require("./fixture-auth.cts").dataOf(board.dir);
   await mkdir(path.join(board.dir, "logs"));
-  const port = await freePort();
+  const port = await require("./fixture-auth.cts").freePortPair();
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   assert.notEqual(patched, source, "fixture server port was not patched");

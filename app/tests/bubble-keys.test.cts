@@ -5,7 +5,7 @@
 // on that bubble's arrow does (toggleAnswered), on the Mac board and on the
 // phone page. The bubbles here are built by the panel's own code and folded by
 // its own run (openAnswered, in its no-motion flip), and the keys go through
-// each page's real handlers (hotkey-pages.cjs). Control + S alone is still the
+// each page's real handlers (hotkey-pages.cts). Control + S alone is still the
 // response scroll, and Control + Shift + S never scrolls. No browser.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs: typeof import("node:fs") = require("node:fs");
