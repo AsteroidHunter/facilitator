@@ -8,11 +8,12 @@ another port. Fake boards on free ports, never 8877, record every call.
   proof     the key goes to a board that proves it holds it, once for each key
             (a new key is proved anew), and the answer is read as before
   none      a program that gives no proof, a proof made with another key, one
-            for another port, or one of the wrong shape is sent no key, and the
-            call is a BoardError the operator treats as a board it cannot reach
-            yet; nothing answering is the same
+            for another port, or one of the wrong shape (a character past ASCII
+            included) is sent no key, and the call is a BoardError the operator
+            treats as a board it cannot reach yet; nothing answering is the same
   before    a board from before the proof (no proof header) is sent the key only
             when the lock beside the key file names its port and a live pid
+            this account may signal
   door      a board through a server's agent door asks for no proof: it is sent
             its lane's key, which its seal checks
 
@@ -176,7 +177,11 @@ class Proof(unittest.TestCase):
                              ("other port", lambda nonce, port: wire.board_proof(KEY, port + 1, nonce)),
                              ("relayed", lambda nonce, port: wire.board_proof(KEY, 1, nonce)),
                              ("empty", lambda nonce, port: ""), ("short", lambda nonce, port: "0" * 63),
-                             ("zeros", lambda nonce, port: "0" * 64)):
+                             ("zeros", lambda nonce, port: "0" * 64),
+                             # a byte past ASCII, read as latin-1, cannot be compared as a digest: no proof, and
+                             # never an error that ends the thread that called
+                             ("not ascii", lambda nonce, port: "\xe9" * 64),
+                             ("ends past ascii", lambda nonce, port: wire.board_proof(KEY, port, nonce)[:63] + "\xe9")):
             with self.subTest(name):
                 with Fake(KEY, proves=proves) as fake:
                     with self.assertRaises(cards.BoardError):
@@ -213,6 +218,9 @@ class Proof(unittest.TestCase):
                     ("this port and a live pid", {"pid": os.getpid(), "port": fake.port, "bridge": fake.port + 1}, True),
                     ("another port", {"pid": os.getpid(), "port": fake.port + 2, "bridge": fake.port + 3}, False),
                     ("a dead pid", {"pid": 2 ** 22 + 12345, "port": fake.port}, False),
+                    # the board runs as this account: a pid that may not be signalled is another account's
+                    # process now (the number was used again), never this folder's board (pid 1 is launchd's)
+                    ("another account's pid", {"pid": 1, "port": fake.port}, False),
                     ("no pid", {"port": fake.port}, False),
                     ("a text pid", {"pid": "1", "port": fake.port}, False),
                     ("a pid that is a group", {"pid": -1, "port": fake.port}, False),

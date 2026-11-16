@@ -15,9 +15,13 @@ answered with the key's HMAC over the board's port and the nonce.
   proof      the key goes to a board that proves it holds it, once for each key
              (a new key is proved anew), and to nothing else: no proof, a
              proof made with another key, a proof for another port (a program
-             that passes the question on to the board) and nothing answering
-             all send no key; a board from before the proof is sent the key
-             only when this folder's own server is what listens there
+             that passes the question on to the board), something that is not
+             a proof's shape (a character past ASCII included, which raises
+             nothing) and nothing answering all send no key; a question not
+             answered within the call's own wait is the call's no answer, and
+             no call goes on without the key; a board from before the proof
+             is sent the key only when this folder's own server is what
+             listens there
 
 The fake board is a loopback server this test runs on a free port, never the
 real board's. The command is loaded from this checkout, never run, and its
@@ -104,6 +108,9 @@ class FakeBoard(http.server.ThreadingHTTPServer):
 
     def probes(self):
         return [h for h in self.heard if h[3] is not None]
+
+    def handle_error(self, request, client_address):
+        pass    # an answer written after the caller stopped waiting for it
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -347,6 +354,39 @@ class Proof(Base):
                 squatter = self.board(NEW, proves=lambda nonce, port, made=made: made)
                 self.assertIs(self.cli.state(squatter.port), self.cli.REFUSED)
                 self.assertEqual(squatter.keyed(), [])
+
+    def test_a_proof_that_is_not_hex_proves_nothing_and_ends_nothing(self):
+        # a header with a byte past ASCII (read as latin-1) cannot be compared as a digest: it is no proof, and
+        # never an error the command, or the app's guard that loads it, falls over on
+        self.write(NEW)
+        for made in ("\xe9" * 64, proof_of(NEW, 0, "x")[:63] + "\xe9", " " * 64):
+            with self.subTest(made=made):
+                squatter = self.board(NEW, proves=lambda nonce, port, made=made: made)
+                with self.ours(True):
+                    self.assertIs(self.cli.state(squatter.port), self.cli.REFUSED)
+                self.assertEqual(squatter.keyed(), [])
+
+    def test_a_question_not_answered_in_time_is_no_answer_and_no_call_goes_without_the_key(self):
+        # a board busy for a moment: had the call gone on without the key, the board would have turned it
+        # away, which reads as a program that is not this folder's board (REFUSED, the guard's key-refused)
+        self.write(NEW)
+        free = threading.Event()
+        busy, other = (self.board(NEW, before_probe=lambda: free.wait(5)) for _ in range(2))
+        self.addCleanup(free.set)
+        self.assertIsNone(self.cli.state(busy.port, timeout=0.5))
+        self.cli.board_port = lambda: other.port
+        self.assertEqual(self.cli.board_call("GET", "/remote/servers", timeout=0.5), (None, None))
+        for board in (busy, other):
+            self.assertEqual([h for h in board.heard if h[3] is None], [], "a call went on with no key")
+
+    def test_the_question_waits_as_long_as_the_call_it_is_for(self):
+        # a call that waits five seconds for its answer waits as long for the proof before it
+        self.write(NEW)
+        board = self.board(NEW, before_probe=lambda: threading.Event().wait(2.5))
+        self.cli.board_port = lambda: board.port
+        status, said = self.cli.board_call("GET", "/remote/servers", timeout=5)
+        self.assertEqual((status, said["ok"]), (200, True))
+        self.assertEqual(board.keyed(), ["Bearer " + NEW])
 
     def test_a_call_that_gets_no_answer_drops_the_proof(self):
         # a long-lived caller (the app's guard) must not send the key it proved a board for to a program that

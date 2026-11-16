@@ -514,6 +514,9 @@ def agent_key():
 # a proof for the board's port and not the one asked
 BOARD_NONCE_HEADER = "X-Facilitator-Board-Nonce"
 BOARD_PROOF_HEADER = "X-Facilitator-Board-Proof"
+# a proof's own shape, a SHA-256 HMAC in lowercase hex: anything else proves nothing,
+# and is never handed to compare_digest, which raises on a character past ASCII
+BOARD_PROOF_SHAPE = re.compile(r"[0-9a-f]{64}")
 # the (port, key) pairs a board has proved this run, so the question is asked once
 # for a key: a new key, which every start of the board makes, is proved anew, and so is
 # the board on a port after a call to it got no answer (a long-lived caller, the app's
@@ -526,12 +529,15 @@ def board_proof(key, port, nonce):
                     hashlib.sha256).hexdigest()
 
 
-def key_for(port):
+def key_for(port, timeout=2):
     """The agent key to send to the board on this port, or None for none: when
-    there is no key, nothing answers the question, what answers proves a key
-    other than this folder's, or proves it for another port. A board from before
-    the proof answers with none: the key goes only when this folder's own server
-    is what listens there."""
+    there is no key, what answers proves a key other than this folder's, proves
+    it for another port, or gives something that is not a proof. A board from
+    before the proof answers with none: the key goes only when this folder's
+    own server is what listens there. Nothing answering the question within
+    timeout, the call's own wait, is the call's no answer, raised as LOCAL.open
+    raises it, so no call goes on without the key to a board that was only busy
+    and turns it away as if it were another program."""
     key = agent_key()
     if key is None:
         return None
@@ -540,17 +546,18 @@ def key_for(port):
     nonce = secrets.token_hex(16)
     ask = urllib.request.Request(f"http://127.0.0.1:{port}/state", headers={BOARD_NONCE_HEADER: nonce})
     try:
-        with LOCAL.open(ask, timeout=2) as answer:
+        with LOCAL.open(ask, timeout=timeout) as answer:
             given = answer.headers.get(BOARD_PROOF_HEADER)
     except urllib.error.HTTPError as turned:
         given = turned.headers.get(BOARD_PROOF_HEADER)
         turned.close()
-    except (OSError, ValueError, http.client.HTTPException):
-        return None
     if given is None:
         if server_process(port)[0] is None:
             return None
     else:
+        given = given.strip()
+        if not BOARD_PROOF_SHAPE.fullmatch(given):
+            return None
         # the file read again, since a board that has just made a new key is the one that answered
         for candidate in dict.fromkeys((key, agent_key())):
             if candidate and hmac.compare_digest(given, board_proof(candidate, port, nonce)):
@@ -562,11 +569,12 @@ def key_for(port):
     return key
 
 
-def local_request(port, route, data=None, method=None):
+def local_request(port, route, data=None, method=None, timeout=2):
     """A request for the board's own port carrying its agent key when the board
-    has proved it holds it (key_for), for LOCAL to open."""
+    has proved it holds it (key_for, which waits timeout for that), for LOCAL to
+    open."""
     request = urllib.request.Request(f"http://127.0.0.1:{port}{route}", data=data, method=method)
-    key = key_for(port)
+    key = key_for(port, timeout)
     if key:
         request.add_header("Authorization", "Bearer " + key)
     return request
@@ -579,18 +587,20 @@ def local_open(port, route, data=None, method=None, timeout=5):
     file is read again and, when it holds another key than the one sent, the
     call is made once more with it. A key turned away that has not changed is
     the refusal, as it was."""
-    request = local_request(port, route, data, method)
-    sent = request.get_header("Authorization")
+    sent = None
     try:
+        request = local_request(port, route, data, method, timeout)
+        sent = request.get_header("Authorization")
         return LOCAL.open(request, timeout=timeout)
     except urllib.error.HTTPError as refused:
         key = agent_key()
         if refused.code != 401 or sent is None or key is None or sent == "Bearer " + key:
             raise
         refused.close()
-        return LOCAL.open(local_request(port, route, data, method), timeout=timeout)
+        return LOCAL.open(local_request(port, route, data, method, timeout), timeout=timeout)
     except (OSError, http.client.HTTPException):
-        # nothing answered: the board may be down, and what answers next may be another program
+        # nothing answered, the call or the question for the board's proof before it: the board may
+        # be down, and what answers next may be another program
         PROVEN.difference_update({held for held in PROVEN if held[0] == port})
         raise
 

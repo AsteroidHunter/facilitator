@@ -292,6 +292,9 @@ START_SHORT = 240       # characters of the reason the shorter reply keeps, for 
 WAIT_ROUTE = "/wait"     # the listen call, which Board.cut can end early
 OMNI = re.compile(r"Omni Ticket #([1-9][0-9]*)")
 OMNI_ASKED = "Omni ticket"      # the title /create turns into the lane's next Omni ticket
+# a board's proof that it holds its key (board_proof): a SHA-256 HMAC in lowercase hex. Anything
+# else proves nothing and is never handed to compare_digest, which raises on a character past ASCII
+BOARD_PROOF_SHAPE = re.compile(r"[0-9a-f]{64}")
 MARKDOWN = re.compile(r"([\\`*_\[\]~|])")      # what the card's markdown would read as marks
 
 
@@ -398,7 +401,8 @@ class Board:
         call with a new nonce and no key is answered with the key's HMAC over
         the port and the nonce. An answer with no proof is a board from before
         it, and then only this folder's own server is sent the key: the lock
-        beside the key file names the port and a live pid."""
+        beside the key file names the port and a live pid of this account's.
+        What is not a proof's shape proves nothing."""
         if (base, key) in self._proven:
             return key
         where = urllib.parse.urlsplit(base)
@@ -421,11 +425,11 @@ class Board:
             with self._lock:
                 self._calls.pop(conn, None)
             conn.close()
+        proved = None
         if given is None:
             proved = key if self._own_server(port) else None
-        else:
+        elif BOARD_PROOF_SHAPE.fullmatch(given.strip()):
             # the file read again, since a board that has just made a new key is the one that answered
-            proved = None
             for candidate in dict.fromkeys((key, self._read_key())):
                 if candidate and hmac.compare_digest(given.strip(), board_proof(candidate, port, nonce)):
                     proved = candidate
@@ -442,7 +446,10 @@ class Board:
 
     def _own_server(self, port):
         """Whether the lock beside the key file says this folder's board listens on
-        this port with a process that is still there."""
+        this port with a process that is still there and is this account's. The
+        board runs as this account, so a pid this account may not signal is
+        another account's process now, its number used again after the board
+        ended: not the board."""
         path = self._key_file() if callable(self._key_file) else self._key_file
         try:
             record = json.loads((Path(str(path)).parent / "server.lock").read_text())
@@ -450,10 +457,8 @@ class Board:
             if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0 or bound != port:
                 return False
             os.kill(pid, 0)
-        except PermissionError:
-            return True
         except (OSError, ValueError, KeyError, TypeError):
-            return False
+            return False        # PermissionError among them: another account's process
         return True
 
     def _newer(self, sent):
