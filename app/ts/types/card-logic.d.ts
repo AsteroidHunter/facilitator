@@ -1336,7 +1336,8 @@ type WidgetRecordAnswer = MagicWidgetRecord & { error?: string };
 
 // the list of cards under a [[ in a card's typing row while it stands (cardLinkShown): the row
 // it is for and the card that row is on, the titles it offers, the one picked, what was typed
-// after the brackets to find them and where they start, and the element drawn
+// after the brackets to find them and where they start, the element drawn, and the side of the
+// line being typed it stands on, kept while it stays open on these brackets (cardLinkPlace)
 interface CardLinkShown {
   ta: HTMLTextAreaElement;
   id: () => string | null;
@@ -1345,6 +1346,7 @@ interface CardLinkShown {
   from: number;
   query: string;
   list: HTMLElement;
+  side: "above" | "below" | null;
 }
 
 // the cards a window has shown, for back and forward (cardTrailAdd): the steps, oldest first,

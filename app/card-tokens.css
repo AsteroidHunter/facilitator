@@ -1519,11 +1519,12 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .app-link-status:empty{display:none}
 
 /* the list of cards under [[ in a card's typing row (cardLinkPicker in card-logic.js), in the
-   link menu's shape: above the row, or below it where there is no room, kept in the page's
-   own px so it reads the same at any stage scale */
+   link menu's shape: next to the line being typed, above it or below it, never over it, and
+   scrolling inside where the window has less room than it needs (cardLinkPlace), kept in the
+   page's own px so it reads the same at any stage scale */
 .cardlinkpick{position:fixed; z-index:10000; box-sizing:border-box; max-width:calc(100vw - 16px);
   background:var(--card); border:var(--edge) solid var(--line); border-radius:7px;
-  box-shadow:0 4px 16px rgba(60,45,20,.16); padding:4px; overflow:hidden;
+  box-shadow:0 4px 16px rgba(60,45,20,.16); padding:4px; overflow-x:hidden; overflow-y:auto;
   font:13px/1.35 var(--sans); color:var(--ink); -webkit-user-select:none; user-select:none}
 .cardlinkpick[hidden]{display:none}
 .cardlinkrow{padding:7px 10px; border-radius:5px; cursor:pointer;

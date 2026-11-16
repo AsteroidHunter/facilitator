@@ -209,7 +209,7 @@ chmod +x "${target}"
 echo "the fake uv installer could not write uv" >&2
 exit 1
 ` : `echo "uv installer ran with UV_NO_MODIFY_PATH=$UV_NO_MODIFY_PATH" >> "${log}"
-echo "downloading uv 0.13.7 (fake installer)"
+echo "downloading uv 0.13.8 (fake installer)"
 echo "installing to $HOME/.local/bin"
 printf x > "$HOME/probe.txt"
 echo "uv installer checks with $(sha256sum -b "$HOME/probe.txt" | awk '{printf $1}')" >> "${log}"
