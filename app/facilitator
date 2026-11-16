@@ -5628,22 +5628,36 @@ def cmd_move_from(args):
         installer_step(move_with_steps, args[1])
         return
     try:
-        app_move.move_from(args[1], CLONE, statusline=statusline_retire)
+        app_move.move_from(args[1], CLONE, statusline=statusline_retire, restart_old=restart_old_wanted(args[1]))
     except app_move.Refused as refused:
+        app_move.note_failed(CLONE, args[1], refused.headline)
         print(refused.headline, file=sys.stderr)
         if refused.raw:
             print("  " + refused.raw, file=sys.stderr)
         sys.exit(refused.code)
+    app_move.note_done(CLONE, args[1])
     print(MOVED_LINE)
+
+
+def restart_old_wanted(old):
+    """Whether a move of this folder that is refused after its board was stopped starts that board
+    again: only when the note the Chrome-version board left names this folder and says the board
+    was up. The download route, which leaves no note, never does."""
+    import app_move
+    note = app_move.note_naming(CLONE, old)
+    return bool(note and note.get("board_up") is True)
 
 
 def move_with_steps(old):
     import app_move
     try:
-        app_move.move_from(old, CLONE, say=say_move_step, statusline=statusline_retire)
+        app_move.move_from(old, CLONE, say=say_move_step, statusline=statusline_retire,
+                           restart_old=restart_old_wanted(old))
     except app_move.Refused as refused:
+        app_move.note_failed(CLONE, old, refused.headline)
         sys.stdout.flush()
         sys.exit(problem(refused.headline, *([code_block(refused.raw)] if refused.raw else [])))
+    app_move.note_done(CLONE, old)
     print()
     print(f"{style('38;2;0;114;0', '✦')} {MOVED_LINE}")
 
@@ -5659,7 +5673,9 @@ def cmd_old_board(args):
         sys.exit("facilitator _old-board runs only in the Facilitator app's board folder.")
     if len(args) != 1:
         sys.exit("usage: facilitator _old-board")
-    found = app_move.find_old_clone(CLONE)
+    # the note the Chrome-version board's update leaves names the folder to move in, and is
+    # looked at before the links
+    found = app_move.noted_old(CLONE) or app_move.find_old_clone(CLONE)
     if found is not None:
         print(found)
 

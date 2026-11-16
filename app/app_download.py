@@ -75,10 +75,11 @@ CHUNK = 256 * 1024
 API_HOST = "api.github.com"
 HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 DOWNLOAD = ".app-download"          # in data/: the private folder the image is saved in and opened from
-STATE = "app-move.json"             # in data/: where the job stands
-LOCK = ".app-move.lock"             # in data/: held while a job runs
-OUTPUT = "app-move-output.txt"      # in data/: what a job the board started said
-NOTE = "move-from.json"             # in the app's profile: the folder to move in
+# the job's own files in data/ (app_move.JOB_FILES names them for the move, which never copies them)
+STATE = "app-move.json"             # where the job stands
+LOCK = ".app-move.lock"             # held while a job runs
+OUTPUT = "app-move-output.txt"      # what a job the board started said
+NOTE = app_move.NOTE                # in the app's profile: the folder to move in
 OPEN = "/usr/bin/open"
 CODESIGN = "/usr/bin/codesign"
 SPCTL = "/usr/sbin/spctl"
@@ -644,9 +645,7 @@ def write_note(profile, old, board_up):
     _write_private(profile / NOTE, {"version": 1, "old": os.path.realpath(str(old)), "at": now_iso(), "board_up": bool(board_up)})
 
 
-def read_note(profile):
-    note = _json(Path(profile) / NOTE)
-    return note if isinstance(note, dict) else None
+read_note = app_move.read_note     # the app's side reads it (app_move.noted_old)
 
 
 def open_app(bundle):
