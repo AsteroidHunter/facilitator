@@ -55,6 +55,8 @@ const sent: Array<{ url: string; body: string }> = [];
 let answer: { ok: boolean; status: number; json: unknown } = { ok: true, status: 200, json: { ok: true } };
 let opened: Record<string, unknown> | null = null;
 let chosen: { path: string } | null = { path: "/Users/robin/work/Seed stacks" };
+// the trust question the page asks about a project's folder (FolderPicker.ask, through trustHold)
+const asked: Array<{ folder: { path: string }; opts: Record<string, unknown> }> = [];
 const sandbox: Record<string, unknown> = {
   document: { createElement: el, getElementById: (id: string) => id === "fpsheet" ? { sheet: {} } : found(id),
     querySelector: () => null, querySelectorAll: () => [], addEventListener: noop, body },
@@ -65,7 +67,8 @@ const sandbox: Record<string, unknown> = {
     sent.push({ url, body: init.body });
     return { ok: answer.ok, status: answer.status, json: async () => answer.json };
   },
-  FolderPicker: { open: async (opts: Record<string, unknown>) => { opened = opts; return chosen; } },
+  FolderPicker: { open: async (opts: Record<string, unknown>) => { opened = opts; return chosen; },
+    ask: async (folder: { path: string }, opts: Record<string, unknown>) => { asked.push({ folder, opts }); return true; } },
 };
 sandbox.window = sandbox; sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
@@ -248,6 +251,21 @@ test("a folder outside home, a board that cannot be reached and any other refusa
   await folderTroublePost("gone", "/x", false, host);
   sandbox.fetch = real;
   assert.deepEqual(said, ["That folder is outside your home folder.", "Could not use that folder.", "Could not reach the board."]);
+});
+
+test("a folder the project takes is asked about at once, even where this page was told its old folder was trusted", async () => {
+  // the board drops its trust of the old folder when the project takes another, and starts no agent in a
+  // folder it does not trust; the page had the project as trusted from its opening, so without asking
+  // again the project's cards would wait with nothing on screen saying why
+  asked.length = 0; sent.length = 0;
+  run('trustedProjects.add("gone")');
+  state = { ...STATE, pwds: { ...STATE.pwds, gone: "/Users/robin/work/Seed stacks" } };
+  answer = { ok: true, status: 200, json: { ok: true } };
+  await folderTroublePost("gone", "/Users/robin/work/Seed stacks", true, host);
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(asked.map(a => a.folder.path), ["/Users/robin/work/Seed stacks"]);
+  assert.deepEqual(asked[0].opts, { kind: "panel", back: "the pill" }, "asked where the page's picker stands");
+  state = STATE;
 });
 
 test("a project that is no longer in question reads the board again and says nothing", async () => {

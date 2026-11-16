@@ -12407,6 +12407,10 @@ async function folderTroublePost(lane, path, confirm, host){
   if (r.ok){
     folderAsk = null;
     await host.poll();
+    // the project's folder may be another now, which the board trusts only if it knew the folder again: the
+    // page asks about it at once (trustHold), as an opening would, and a trusted folder is asked nothing
+    trustedProjects.delete(lane);
+    trustHold(host.state(), lane, () => {}, null, host.picker());
     return;
   }
   if (r.status === 409 && said?.error === "different folder"){
