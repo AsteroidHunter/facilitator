@@ -17556,8 +17556,7 @@ def _via_gate(scope: dict) -> bool:
 
 
 def _answer(status: int, payload, ctype: str | None = None, *,
-            route: str = "", box: str = "", close: bool = False,
-            retry_after: int | None = None) -> Response:
+            route: str = "", box: str = "", close: bool = False) -> Response:
     """The one door every answer leaves through. A dict is JSON; bytes carry
     the type they were handed with. A refusal is written down here, once, so
     one added a year from now is written down without anybody remembering to
@@ -17577,8 +17576,6 @@ def _answer(status: int, payload, ctype: str | None = None, *,
     headers = {"Cache-Control": "no-store"}
     if close:
         headers["Connection"] = "close"
-    if retry_after is not None:
-        headers["Retry-After"] = str(retry_after)
     return Response(body, status_code=status, media_type=ctype, headers=headers)
 
 
