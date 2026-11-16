@@ -120,6 +120,26 @@ test("each chip's files are named from the release feed, and the update file is 
   });
 });
 
+test("a Developer ID build whose Team ID is not the feed's stops the build, and a stand-in is never held to it", async () => {
+  const { teamProblem, readFeed } = await import(RELEASE_MODULE);
+  const real = { identity: "Developer ID Application: A Person (ABCDE12345)", keychain: "" };
+  assert.equal(teamProblem(real, "ABCDE12345", "ABCDE12345"), null);
+  assert.match(teamProblem(real, "ZZZZZZZZZZ", "ABCDE12345"), /signed by Team ID ZZZZZZZZZZ, not the ABCDE12345 app\/release-feed\.json names/);
+  assert.match(teamProblem(real, null, "ABCDE12345"), /Team ID none/);
+  assert.match(teamProblem(real, "not set", "ABCDE12345"), /not set/);
+  // no Team ID in the feed yet, or a malformed one: a Developer ID build waits for it
+  for (const feed of [null, undefined, "", "abcde12345", "ABCDE1234", "ABCDE-2345"])
+    assert.match(teamProblem(real, "ABCDE12345", feed), /holds no Team ID/, String(feed));
+  // the stand-in, ad hoc or local, has no Team ID and is not held to the feed's
+  for (const identity of ["", "Facilitator Local", "3A4612CC4B3DF46BA3D1B4EB097BD130C2E27D2B"])
+    assert.equal(teamProblem({ identity, keychain: "" }, null, null), null, identity);
+  // the feed file itself carries the field, null until the publisher's Team ID is set
+  assert.ok("team_id" in readFeed(), "release-feed.json has no team_id");
+  // and the real verify step asks it of the signed app
+  const release = fs.readFileSync(path.join(SCRIPTS, "release.mjs"), "utf8");
+  assert.match(release, /teamProblem\(asked, checked\.said\.team, readFeed\(\)\.team_id/, "verify does not ask for the Team ID");
+});
+
 const NONE = { key: "", keyId: "", issuer: "" };
 const ALL = { key: "/keys/AuthKey_TEST.p8", keyId: "KEYID12345", issuer: "issuer-0000-1111" };
 

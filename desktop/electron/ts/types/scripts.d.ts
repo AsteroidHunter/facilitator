@@ -229,6 +229,11 @@ interface ReleaseFeed {
   zip: string;
   update_file: string;
   update_address: string;
+  // the publisher's Team ID, which the Chrome-version board's download of the app checks every app against
+  // (app/app_download.py): null until it is set, and a Developer ID build waits for it
+  team_id?: string | null;
+  // where GitHub's answer for a release's files is read
+  release_api?: string;
 }
 
 // what a release runs for each of its steps (release.mjs, runRelease): the commands

@@ -5321,13 +5321,29 @@ def release_base(commit, tag):
     return parent, None
 
 
+def release_team_at(commit):
+    """The team_id the release feed (app/release-feed.json) holds in that commit, or None when
+    the file is missing, unreadable or names none."""
+    shown = run_git("show", f"{commit}:app/release-feed.json")
+    if shown.returncode != 0:
+        return None
+    try:
+        feed = json.loads(shown.stdout)
+    except ValueError:
+        return None
+    return feed.get("team_id") if isinstance(feed, dict) else None
+
+
 def cmd_release_check(args):
     """The internal `_release-check <commit> [--tag <tag>]`, for the release job
     on GitHub: exit 0 and one JSON line only when that commit is one a release
     key signed, judged as `facilitator update` judges it (newest_signed) against
     the list the previous release tag holds, so a key added by an unsigned
     commit, or by the commit itself, signs nothing; and, with --tag, when the tag
-    is vMAJOR.MINOR.PATCH and equals the version label in that commit."""
+    is vMAJOR.MINOR.PATCH and equals the version label in that commit, and the
+    release feed in it holds the publisher's Team ID, which the app's downloads check every
+    app against (app_download.py). The practice path, with no --tag, never asks
+    for it."""
     words = args[1:]
     tag = None
     if "--tag" in words:
@@ -5350,6 +5366,13 @@ def cmd_release_check(args):
             refuse(f"{tag!r} is not a version tag (vMAJOR.MINOR.PATCH)")
         if label != tag:
             refuse(f"tag {tag} does not equal the version label {label} in {commit[:12]}")
+        # the app the release holds is checked by the Chrome-version board against the publisher's Team ID
+        # (app_download.py), which the release feed in this commit names; until it does, no
+        # release is made
+        team = release_team_at(commit)
+        if not isinstance(team, str) or not re.fullmatch(r"[A-Z0-9]{10}", team):
+            refuse(f"the release feed in {commit[:12]} holds no Team ID (ten capital letters or digits), "
+                   "so the app's downloads could not check the app")
     base, base_tag = release_base(commit, tag)
     if not base:
         refuse("the commit has no earlier commit whose signers list could judge it")

@@ -154,6 +154,17 @@ export function timestampWanted(asked, notarize) {
   return notarize || /^Developer ID Application: /.test(asked.identity);
 }
 
+// a Developer ID build must be signed by the Team ID app/release-feed.json names, which the
+// Chrome-version board's download of the app checks every app against: null when it is, else the
+// sentence that stops the build. a stand-in, ad hoc or local, has no Team ID and is not held to it
+export function teamProblem(asked, signedTeam, feedTeam) {
+  if (isStandIn(asked)) return null;
+  if (typeof feedTeam !== "string" || !/^[A-Z0-9]{10}$/.test(feedTeam))
+    return "app/release-feed.json holds no Team ID yet (team_id), so a Developer ID build is not made: the app's downloads check every app against it";
+  if (signedTeam !== feedTeam) return `the app is signed by Team ID ${signedTeam || "none"}, not the ${feedTeam} app/release-feed.json names`;
+  return null;
+}
+
 // --- the release feed: the file names and where they are published ---
 
 export function readFeed(file = FEED_FILE) {
@@ -586,6 +597,8 @@ export function commandTools() {
       const adhoc = flagsOf(shown.out).includes("adhoc");
       const authority = (/^Authority=(.*)$/m.exec(shown.out) || [])[1] || null;
       const checked = hardenedChecks(app);
+      const stopped = teamProblem(asked, checked.said.team, readFeed().team_id);
+      if (stopped) throw new Error(stopped);
       const results = { ...checked.results, verify: whole.status === 0,
                         signature: asked.identity ? !adhoc && !!authority : adhoc };
       const ok = Object.values(results).every(Boolean);
