@@ -496,6 +496,7 @@ class Board:
         except (OSError, http.client.HTTPException, ValueError):
             with self._lock:
                 cut = conn in self._cut
+            self._proven.clear()    # nothing answered: what answers next is proved again
             if cut:
                 raise Cut("the call to %s was cut" % route)
             raise BoardError("the board did not answer %s" % route)

@@ -515,7 +515,9 @@ def agent_key():
 BOARD_NONCE_HEADER = "X-Facilitator-Board-Nonce"
 BOARD_PROOF_HEADER = "X-Facilitator-Board-Proof"
 # the (port, key) pairs a board has proved this run, so the question is asked once
-# for a key: a new key, which every start of the board makes, is proved anew
+# for a key: a new key, which every start of the board makes, is proved anew, and so is
+# the board on a port after a call to it got no answer (a long-lived caller, the app's
+# guard, would otherwise send the key to a program that took the port meanwhile)
 PROVEN = set()
 
 
@@ -587,6 +589,10 @@ def local_open(port, route, data=None, method=None, timeout=5):
             raise
         refused.close()
         return LOCAL.open(local_request(port, route, data, method), timeout=timeout)
+    except (OSError, http.client.HTTPException):
+        # nothing answered: the board may be down, and what answers next may be another program
+        PROVEN.difference_update({held for held in PROVEN if held[0] == port})
+        raise
 
 
 # what state() gives when the port answered but turned this folder's agent

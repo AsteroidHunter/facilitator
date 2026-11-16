@@ -79,11 +79,12 @@ class FakeBoard(http.server.ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, takes, on_refusal=None, proves=None, after_probe=None, key_file=None, before_probe=None):
+    def __init__(self, takes, on_refusal=None, proves=None, after_probe=None, key_file=None, before_probe=None,
+                 port=0):
         self.takes, self.on_refusal, self.proves = takes, on_refusal, proves
         self.after_probe, self.key_file, self.before_probe = after_probe, key_file, before_probe
         self.heard, self.refused = [], 0
-        super().__init__(("127.0.0.1", 0), Handler)
+        super().__init__(("127.0.0.1", port), Handler)
 
     @property
     def port(self):
@@ -346,6 +347,24 @@ class Proof(Base):
                 squatter = self.board(NEW, proves=lambda nonce, port, made=made: made)
                 self.assertIs(self.cli.state(squatter.port), self.cli.REFUSED)
                 self.assertEqual(squatter.keyed(), [])
+
+    def test_a_call_that_gets_no_answer_drops_the_proof(self):
+        # a long-lived caller (the app's guard) must not send the key it proved a board for to a program that
+        # took the port while the board was down
+        self.write(NEW)
+        board = self.board(NEW)
+        port = board.port
+        self.assertEqual(self.cli.state(port), STATE)
+        self.assertEqual(self.cli.state(port), STATE)
+        self.assertEqual(len(board.probes()), 1)
+        board.shutdown()
+        board.server_close()
+        self.assertIsNone(self.cli.state(port))
+        squatter = self.board(None, proves=False, port=port)
+        with self.ours(False):
+            self.assertEqual(self.cli.state(port), STATE)
+        self.assertEqual(squatter.keyed(), [], "the key went to a program that took the port")
+        self.assertEqual(len(squatter.probes()), 1, "the board was proved again")
 
     def test_nothing_answering_sends_nothing(self):
         self.write(NEW)

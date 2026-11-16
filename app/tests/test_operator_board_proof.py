@@ -53,7 +53,7 @@ class Fake:
     it takes; False, with none; FILE, with the key file's key as it is then; or a
     function of the nonce and the port. It never seals an answer."""
 
-    def __init__(self, takes, proves=None, key_file=None, after_proof=None):
+    def __init__(self, takes, proves=None, key_file=None, after_proof=None, port=0):
         fake = self
         self.takes, self.proves, self.key_file, self.after_proof = takes, proves, key_file, after_proof
         self.seen = []
@@ -86,7 +86,7 @@ class Fake:
 
             do_POST = do_GET
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
         self.port = self.server.server_address[1]
         assert self.port not in REAL_PORTS
         self.base = "http://127.0.0.1:%d" % self.port
@@ -182,6 +182,22 @@ class Proof(unittest.TestCase):
                     with self.assertRaises(cards.BoardError):
                         self.board(fake).call("GET", "/state")
                 self.assertEqual(fake.keyed(), [])
+
+    def test_a_call_that_gets_no_answer_drops_the_proof(self):
+        # the operator runs for days: a program that takes the port while the board is down is not sent the key
+        with Fake(KEY) as first:
+            board = self.board(first)
+            self.assertEqual(board.call("GET", "/state")[0], 200)
+            self.assertEqual(board.call("GET", "/state")[0], 200)
+            self.assertEqual(len(first.probes()), 1)
+            port = first.port
+        with self.assertRaises(cards.BoardError):
+            board.call("GET", "/state")
+        with Fake(None, proves=False, port=port) as squatter:
+            with self.assertRaises(cards.BoardError):
+                board.call("GET", "/state")
+        self.assertEqual(squatter.keyed(), [])
+        self.assertEqual(len(squatter.probes()), 1)
 
     def test_nothing_answering_is_a_board_error_and_sends_nothing(self):
         with Fake(KEY) as fake:
