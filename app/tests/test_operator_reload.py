@@ -490,7 +490,7 @@ class Reload(unittest.TestCase):
         self.assertIn("did not re-send interrupted cards (lane %s): already answered or left to the board" % lane,
                       second.notes)
 
-    def test_an_agent_whose_turn_was_held_for_a_worker_is_told_the_worker_was_ended(self):
+    def test_an_agent_whose_turn_was_held_for_a_worker_is_told_the_cards_workers_were_cut_off(self):
         lane, folder = self.lane("worker-ended")
         first = self.generation(FAKE_ACP_WAY="resume", FAKE_ACP_HOLD="1", FAKE_ACP_BOARD=self.board.base,
                                 FAKE_ACP_KEY_FILE=str(self.board.key_file))
@@ -509,11 +509,18 @@ class Reload(unittest.TestCase):
         self.assertEqual(second.running(), [lane], second.notes)
         self.assertTrue(until(lambda: len(self.prompts_seen()) > seen, 20), second.notes)
         told = self.prompts_seen()[seen:]
-        self.assertEqual(told, [cards.worker_ended_text(card)])
-        self.assertEqual(told[0], "The operator restarted, so any worker you started for card %s was ended. "
-                                  "Finish that card now. Nothing you write in answer to this message is posted for you, "
-                                  "so post what the person needs on that card yourself, with the two calls the runbook "
-                                  "gives for a reply." % card)
+        # the worker was not recorded (the agent holds its turn open for it, as a client that takes no background
+        # subagents does), so the message names no worker and says where its ID is; the agent's own turn on the
+        # card was cut off too, and whatever it was still doing there itself it is told to finish, as before
+        self.assertIn("A turn of yours on card %s was still open when Facilitator quit, so it was cut off too. If "
+                      "in that turn you were doing something for the card yourself" % card, told[0] if told else "")
+        self.assertEqual(told, [cards.workers_cut_off_text(card, [], "fake", held_open=True)])
+        self.assertTrue(told[0].startswith("This message is from Facilitator's operator, not from a card. Facilitator "
+                                           "quit while workers you started for card %s were running" % card), told[0])
+        self.assertIn("the workers you started for it (each one's agent ID is in the result of the call that "
+                      "started it)", told[0])
+        self.assertIn("Nothing you write in answer to this message is posted", told[0])
+        self.assertNotIn("The operator restarted, so any worker", told[0])
         # no card is attached and the operator posts nothing for it: the card keeps the agent's own note
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
         time.sleep(1)

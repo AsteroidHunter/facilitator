@@ -52,7 +52,7 @@ Nor is it posted when the card was handed over again while the turn was open
 then, but under the newer claim, whose turn answers it.
 
 A card whose turn was cut off by the operator's own end is dealt with when the
-operator comes back (cut_off_cards, again_text, worker_ended_text). The lane may
+operator comes back (cut_off_cards, again_text, workers_cut_off_text). The lane may
 still hold the card's claim, since nothing answered it, and then the card's title
 and the words still waiting on it are read from the board (GET /state), with the
 reminders the claim handed over and the claim's receipt (GET /fresh with
@@ -62,9 +62,24 @@ no longer holds was answered by the agent itself in that turn: its reply is on
 the card, work it started then died with the agent's program, and nothing would
 hand the card back. So is a card a worker running in the background was started
 for (lanes.py, the record's workers). The agent is told so in a message with no
-card attached, and finishes the card itself.
+card attached (workers_cut_off_text), which names each worker with its ID and says
+how to carry it on from where it stopped, or to start a new one on the same job
+where that is refused (below), and, for a card with a turn of the agent's cut off,
+to finish whatever the agent was doing for it there itself; a worker's card the lane
+still holds gets that in the same hand-over as the card itself (workers_paragraph).
 When words wait on such a card the board hands it out on its own, and nothing is
 done.
+
+Workers a quit cut off. The Claude agent's worker is carried on with the SendMessage
+tool, to its agent ID, which resumes it in the background with its whole
+conversation; Codex's subagent with followup_task, to its path, which restarts it
+with its own thread. Where that is refused (the Claude agent's "was stopped and
+won't be resumed", a missing transcript), the agent starts a new worker on the
+same job from the old one's brief, told to check what the old one left. A worker
+the agent or the person stopped on purpose stays stopped. A conversation that
+could not be picked up again has none of the briefs and cannot reach the workers,
+so the new conversation is told, with the card's title, only to check what each
+one left and start a new worker or ask the person (gone).
 
 A request the agent makes for the person's OK is asked on a card as a reply
 (ask_text): a header naming the agent and the step, the agent's own options
@@ -162,17 +177,70 @@ FILED_NOTE = ("The person put this card in %s after writing to it, so the board 
               "your own /reply call. Otherwise leave it.")
 AGAIN_NOTE = ("The operator restarted while you were working on this card, so your earlier turn on it was lost. "
               "Answer it again, in full.")
-WORKER_ENDED = ("The operator restarted, so any worker you started for card %s was ended. Finish that card now. "
-                "Nothing you write in answer to this message is posted for you, so post what the person needs "
-                "on that card yourself, with the two calls the runbook gives for a reply.")
+
+# what the agent is told when Facilitator quit while workers it started were running and is open again (lanes.py,
+# Workers): in a message with no card attached, or inside the hand-over of the card, or inside a crash message.
+# Agent-facing. {words} below are the words a worker itself is sent (CARRY_ON), and what a new worker's brief gets
+# added (NEW_WORKER)
+CARRY_ON = ("Facilitator quit while you were working, which stopped you part-way. Your last step may have run partly "
+            "or not at all, so check what it did before you run it again. Then carry on with your task.")
+NEW_WORKER = ("A worker on this job was stopped part-way when Facilitator quit. Check what it left (its branch, files "
+              "and commits) and carry on from there instead of starting over.")
+CUT_OFF_OPEN = ("This message is from Facilitator's operator, not from a card. Facilitator quit while workers you "
+                "started for card %s were running, which stopped them part-way. Facilitator is open again:")
+CUT_OFF_CARD = ("Facilitator also quit while workers you started for this card were running, which stopped them "
+                "part-way:")
+CUT_OFF_CRASH = "These workers were running when it stopped, and stopped with it:"
+CUT_OFF_ITEM = {"claude": "- %s (agent ID %s)", "codex": "- %s (path %s)"}
+CUT_OFF_NO_ID = {"claude": "- %s (its agent ID is in the result of the call that started it)",
+                 "codex": "- %s (its path is in the result of the call that started it)"}
+CUT_OFF_GONE_ITEM = "- %s"
+CUT_OFF_UNNAMED = {"claude": "the workers you started for it (each one's agent ID is in the result of the call that "
+                             "started it)",
+                   "codex": "the workers you started for it (each one's path is in the result of the call that "
+                            "started it)"}
+CUT_OFF_RULES = {
+    "claude": ("For each worker in the list:\n"
+               "- If you stopped it yourself, or the person asked for it to be stopped, leave it stopped.\n"
+               "- Otherwise send it this message with the SendMessage tool, with to set to its agent ID: \"%s\" "
+               "It goes on in the background with its whole conversation.\n"
+               "- If the message is refused, for example because the worker \"was stopped and won't be resumed\" or "
+               "part of its transcript is missing, start a new worker in the background on the same job, with the "
+               "brief you gave the old one and this added: \"%s\" That refusal comes from the quit, not from a stop "
+               "by the person, so do start the new worker."),
+    "codex": ("For each worker in the list:\n"
+              "- If you stopped it yourself, or the person asked for it to be stopped, leave it stopped.\n"
+              "- Otherwise send it this message with followup_task, to its path: \"%s\" It goes on with its own "
+              "thread.\n"
+              "- If that fails, start a new subagent with spawn_agent on the same job, with the task you gave the old "
+              "one and this added: \"%s\"")}
+CUT_OFF_END = ("End your turn once each worker is on its way. Nothing you write in answer to this message is posted, "
+               "and nothing needs posting now: when a worker ends, what you write is posted on its card, as for any "
+               "worker. Only if a job cannot go on at all, post on card %s yourself what happened and what is left, "
+               "with the two calls the runbook gives for a reply.")
+CUT_OFF_CARD_END = "When a worker ends, what you write is posted on this card, as for any worker."
+# added for a card with a turn of the agent's still open at the quit, which the lane did not hold (the agent had
+# answered the card itself and went on, or was writing what a message with no card attached asked, a worker's
+# result say, which the operator would have posted)
+CUT_OFF_OWN_TURN = ("A turn of yours on card %s was still open when Facilitator quit, so it was cut off too. If in that "
+                    "turn you were doing something for the card yourself, not only through a worker (writing up a "
+                    "worker's result, say), finish it now as well, and post on the card what the person needs, with "
+                    "the two calls the runbook gives for a reply.")
+# the same, for a new conversation that cannot reach them: the one before could not be picked up again
+CUT_OFF_GONE = ("This message is from Facilitator's operator, not from a card. Facilitator quit while workers that "
+                "this project's earlier conversation started for card %s%s were running, which stopped them "
+                "part-way. That conversation could not be picked up again, so you cannot reach those workers and do "
+                "not have their briefs:\n\n%s\n\nCheck what each worker left (its branch, files and commits). If the "
+                "card's work still needs doing, start a new worker in the background for it, with a brief made from "
+                "the card's title, the worker's name and what you found, telling it to carry on from what the old "
+                "worker left. Otherwise, or if you cannot tell what the job was, post on card %s what you found and "
+                "ask the person what is left, with the two calls the runbook gives for a reply. Nothing you write in "
+                "answer to this message is posted.")
 
 # what the agent is told with a card handed straight back to it after its program stopped while it
-# worked on it (lanes.py, a crash), and the subagents that stopped with it, by name
+# worked on it (lanes.py, a crash), and the workers that stopped with it, by name and ID
 CRASH_NOTE = ("Your last turn on this card ended because the agent's program stopped (%s). Check what you "
               "already did, such as files, branches and posts, before redoing anything, then carry on.")
-CRASH_LOST = ("These subagents were running when it stopped, and stopped with it. Start again any the card "
-              "still needs:\n%s")
-CRASH_LOST_ITEM = "- %s"
 
 # the line the first reply posted carries when the agent runs in Manual mode
 MANUAL_LINE = "Auto mode is not available to this agent, so it asks before any step that needs an OK."
@@ -521,22 +589,76 @@ def again_text(claim):
     return prompt_text(claim) + "\n\n" + AGAIN_NOTE
 
 
-def crash_text(claim, reason, subagents=()):
+def _kind(agent):
+    """Which way a worker is carried on: Codex's, else Claude Code's (the Claude agent, and every other)."""
+    return "codex" if agent == "codex" else "claude"
+
+
+def _worker_lines(workers, agent):
+    """One line for each worker, naming it and its ID (the Claude agent's agent ID, Codex's path), or saying where
+    its ID is when none was recorded; an entry may be a name alone (a record an earlier operator left)."""
+    kind, lines = _kind(agent), []
+    for one in workers or ():
+        name = str(one.get("name") if isinstance(one, dict) else one).strip()
+        found = (one.get("path" if kind == "codex" else "id") if isinstance(one, dict) else None)
+        if name:
+            lines.append(CUT_OFF_ITEM[kind] % (name, found) if found else CUT_OFF_NO_ID[kind] % name)
+    return lines
+
+
+def _worker_rules(agent):
+    """What the agent does for each worker in a list: carry it on, or start a new one on the same job."""
+    return CUT_OFF_RULES[_kind(agent)] % (CARRY_ON, NEW_WORKER)
+
+
+def workers_cut_off_text(card, workers, agent, title=None, gone=False, held_open=False):
+    """The message, with no card attached, telling the agent that Facilitator quit
+    while workers it started for the card were running, which stopped them
+    (workers: {name, id, call, path} of each, as the record keeps them; none
+    for a card whose worker was not recorded, which the message says without
+    naming one). It says how to carry each on (the Claude agent's SendMessage to
+    its agent ID, Codex's followup_task to its path), to leave one the agent or
+    the person stopped alone, and to start a new worker on the same job where
+    that is refused. held_open: a turn of the agent's on the card was still open
+    (it had answered the card itself, or was answering a message with no card
+    attached tied to it), so it was cut off too, and the agent is told to
+    finish whatever it was doing for the card there itself (CUT_OFF_OWN_TURN).
+    gone: the conversation that started them could not be picked up again, so
+    the agent cannot reach them: it is told only their names and the card's
+    title (when the board shows it), to check what each left."""
+    if gone:
+        names = [str(one.get("name") if isinstance(one, dict) else one).strip() for one in workers or ()]
+        listed = "\n".join(CUT_OFF_GONE_ITEM % name for name in names if name) or CUT_OFF_UNNAMED[_kind(agent)]
+        named = ' ("%s")' % " ".join(str(title).split())[:200] if title else ""
+        return CUT_OFF_GONE % (card, named, listed, card)
+    lines = _worker_lines(workers, agent)
+    listed = "\n".join(lines) if lines else CUT_OFF_UNNAMED[_kind(agent)]
+    parts = [CUT_OFF_OPEN % card, listed, _worker_rules(agent), CUT_OFF_END % card]
+    if held_open:
+        parts.append(CUT_OFF_OWN_TURN % card)
+    return "\n\n".join(parts)
+
+
+def workers_paragraph(workers, agent):
+    """The paragraph that goes inside the hand-over of a card the lane still
+    holds, when workers the agent started for it were cut off too (the rest
+    is again_text's): the list and the same rules as workers_cut_off_text."""
+    listed = "\n".join(_worker_lines(workers, agent))
+    return "\n\n".join([CUT_OFF_CARD, listed, _worker_rules(agent), CUT_OFF_CARD_END])
+
+
+def crash_text(claim, reason, subagents=(), agent="claude"):
     """The prompt for a card handed straight back after the agent's program
     stopped while it worked on it: the card as prompt_text gives it, then
-    CRASH_NOTE with why it stopped, and the subagents that stopped with it,
-    each on a line of its own, when there were any."""
+    CRASH_NOTE with why it stopped, and the workers that stopped with it, each on
+    a line of its own with its ID, and the rules for carrying each on
+    (workers_cut_off_text), when there were any. subagents: {name, id, path} of
+    each, or a name alone, as a record an earlier operator left has them."""
     text = prompt_text(claim) + "\n\n" + CRASH_NOTE % reason
-    lost = [str(name) for name in subagents or () if str(name).strip()]
-    if lost:
-        text += "\n\n" + CRASH_LOST % "\n".join(CRASH_LOST_ITEM % name for name in lost)
+    lines = _worker_lines(subagents, agent)
+    if lines:
+        text += "\n\n" + "\n\n".join([CUT_OFF_CRASH, "\n".join(lines), _worker_rules(agent)])
     return text
-
-
-def worker_ended_text(card):
-    """The message, with no card attached, for a card the agent answered itself
-    and then held its turn open on for a worker: the restart ended the worker."""
-    return WORKER_ENDED % card
 
 
 def plain(text):
@@ -797,9 +919,11 @@ def take_card(board, lane, agent_name, wait_seconds=30, keep=None):
     return claim
 
 
-def cut_off_cards(board, lane, cut_off):
+def cut_off_cards(board, lane, cut_off, titles=None):
     """What the cards a restart cut off (ids, in cut_off) need. A pair: the claim
-    to hand to the agent again, and the ids of the cards to tell it about.
+    to hand to the agent again, and the ids of the cards to tell it about. titles,
+    a dict, is given {card id: title} of every card the board shows, which a
+    message about workers that cannot be reached names the card by.
 
     The claim is the card the lane still holds, when it is one of cut_off; None
     when the lane holds no card or another one, or nothing waits on the card.
@@ -825,6 +949,8 @@ def cut_off_cards(board, lane, cut_off):
     if status != 200 or not isinstance(state, dict):
         raise BoardError("the board answered %s to the request for its state" % status)
     boxes = {b.get("id"): b for b in state.get("boxes") or [] if isinstance(b, dict)}
+    if titles is not None:
+        titles.update({i: b["title"] for i, b in boxes.items() if isinstance(i, str) and isinstance(b.get("title"), str)})
     claim = None
     if isinstance(held, str) and held in cut_off and held in boxes:
         found = boxes[held]
