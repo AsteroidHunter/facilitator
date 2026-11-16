@@ -1621,6 +1621,18 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
   .sp-veil.up-veil.su-veil.open, .sp-veil.up-veil.su-veil.open.frost{transition-duration:0s}
 }
 
+/* ---- the move into the Mac app (appMoveView in card-logic.js) ---------------------
+   the download cover's surface with one block above its line: the title, a lead and three
+   points, left aligned in one column as wide as the line's, so the bar under them reads as
+   the block's own. the glass box of a failure and of the last message is the update's own */
+.am-veil .su-work{width:min(520px, calc(100vw - 80px)); gap:20px}
+.am-block{display:block; width:100%; text-align:left}
+.am-title{margin:0 0 12px; font:625 22px/1.25 var(--inter); color:var(--ink); text-align:center; text-wrap:balance}
+.am-lead{margin:0 0 8px; font:15px/1.45 var(--sans); color:var(--sub)}
+.am-list{margin:0; padding:0 0 0 20px; font:15px/1.45 var(--sans); color:var(--ink)}
+.am-list li{margin:0 0 8px; padding-left:2px}
+.am-list li:last-child{margin-bottom:0}
+
 /* ---- the board restarting, and the page's own new code (restartCover in card-logic.js)
    a white screen over the whole page, or the whole window on the Mac, buttons
    and all, the phone's and the Mac's alike. each page says how high it stands

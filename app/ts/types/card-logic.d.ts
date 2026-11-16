@@ -1228,6 +1228,31 @@ interface SetupViewApi {
   root: HTMLElement;
 }
 
+// one answer of the board's port to GET /app-move, as the cover over a move into the Mac app asks it: the
+// status, and the JSON when there was one (the reading the readings carry, and the board's epoch)
+interface AppMoveAnswer {
+  status: number;
+  body: (Partial<AppMoveReading> & { epoch?: string }) | null;
+}
+// what the cover does with one answer (appMoveNext): show a line (with the fresh reading when the board
+// gave one), show a failure, end on the last message, shut, or hold what shows
+type AppMoveStep = { do: "line"; line: string; reading?: AppMoveReading } | { do: "fail"; reading: AppMoveReading } | { do: "final" } | { do: "shut" } | { do: "hold" };
+// what the cover over a move into the Mac app is made with (appMoveView's opts): the ask to the port,
+// the ask to try a failed move again (the status the board answered, 0 when none did), a fresh reading
+interface AppMoveViewOptions {
+  ask: () => Promise<AppMoveAnswer | null>;
+  again: () => Promise<number>;
+  refresh: () => unknown;
+}
+// the cover for its page (appMoveView): each reading's appMove shown, where it stands, whether it is
+// up, and its veil
+interface AppMoveViewApi {
+  see(move: AppMoveReading | null | undefined, held: boolean): void;
+  mode(): string;
+  isOpen(): boolean;
+  root: HTMLElement;
+}
+
 // a landed bubble's change to its saved words (sentReword): how it is landed at once;
 // quiet, by a redraw, which asks for the next merge itself (a frame's clock, when a frame
 // lands it, is not quiet)

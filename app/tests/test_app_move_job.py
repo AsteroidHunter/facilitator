@@ -471,5 +471,22 @@ class Command(World):
         self.assertIn("⚠ Your Applications folder already holds a different app named Facilitator, so nothing was installed. Move it to the Trash, then try again.", self.lines(text))
 
 
+class Words(unittest.TestCase):
+    """The words for each cause are said twice, on the terminal (facilitator) and on the page
+    (card-logic.js); they are the same."""
+
+    def test_the_terminals_words_for_each_cause_are_the_pages(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("words_facilitator", str(APP / "facilitator"))
+        cli = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(cli)
+        page = (APP / "card-logic.js").read_text(encoding="utf-8")
+        self.assertEqual(set(cli.APP_MOVE_WHY), set(dl.WHYS))
+        for why, line in cli.APP_MOVE_WHY.items():
+            self.assertIn('"%s"' % line, page, why)
+        self.assertEqual(set(dl.AUTOMATIC) - set(dl.WHYS), set())
+
+
 if __name__ == "__main__":
     unittest.main()
