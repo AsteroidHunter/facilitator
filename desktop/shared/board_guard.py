@@ -44,9 +44,10 @@ as the guard's own; SIGUSR2 (facilitator stop) asks the app to quit; SIGINFO
 the board running, which it does by sending detach. With --own-board the guard also
 keeps this Mac's operator (the board's command starts it, in data/operator) the same
 way: started at launch and at each ready, left running by a detach, by the app's death
-and by a board restart, and stopped by Quit after the board; the Electron app's guard
-tells it where the app's agent host listens, since the app runs the agents on its own
-Node. The guard
+and by a board restart, and stopped by Quit, which starts the operator's stop and the
+board's together, so the agents the operator keeps (it starts each one's program itself,
+on the copy of Node the app puts in its folder) end within the app's wait; nothing but
+the operator's own end ends them. The guard
 writes data/desktop-app.json, which the CLI reads to find the app. With
 --may-move, a pair something else holds moves the board to the next free pair, as
 facilitator run does, and a board of this folder's on another pair is adopted where
@@ -56,7 +57,6 @@ it is; the config is written either way.
 import argparse
 import importlib.machinery
 import importlib.util
-import inspect
 import json
 import os
 import queue
@@ -780,20 +780,14 @@ class Guard:
         self.log("operator", level="info" if started else "error", outcome="running" if started else "not-started")
 
     def operator_started(self, cli, port):
-        """The board's command starts the operator. The Electron app runs the
-        agents itself, through its agent host, so the operator is told where that
-        listens (FACILITATOR_AGENT_HOST, worked out by the board's command as the
-        app works it out), when the board's command can say."""
-        try:
-            takes = "agent_host" in inspect.signature(cli.start_operator).parameters
-        except (TypeError, ValueError):
-            takes = False
-        if self.engine != "electron" or not takes or not hasattr(cli, "agent_host_socket"):
-            return cli.start_operator(port)
-        return cli.start_operator(port, agent_host=cli.agent_host_socket())
+        """The board's command starts the operator. It tells the operator nothing
+        of the agents: the operator starts each one's program itself, on the copy
+        of Node the app put in its folder, whichever app or none started it."""
+        return cli.start_operator(port)
 
     def stop_operator(self):
-        """Quit: the operator stopped, after the board."""
+        """Quit: the operator stopped, which ends its agents (do_quit runs this
+        beside the board's stop)."""
         cli = self.cli
         if not self.own_board or not hasattr(cli, "stop_operator"):
             return
@@ -1072,6 +1066,12 @@ class Guard:
 
     def do_quit(self, why):
         self.log("quit", why=why, mode=self.mode_now())
+        # the operator's stop starts first, on a thread of its own, and runs beside the board's:
+        # it ends every agent the operator keeps (the end of its agents is what Quit means for
+        # them), which takes seconds, and both must finish inside the app's wait for the guard
+        self.quitting = True
+        stopper = threading.Thread(target=self.stop_operator, daemon=True)
+        stopper.start()
         if self.child is not None or (self.state == "attached" and self.adopted is not None):
             self.emit("stopping")
             _, stopped, ms = self.stop_board()
@@ -1081,7 +1081,7 @@ class Guard:
             else:
                 self.log("stop-refused", level="error", waited_ms=ms)
                 self.emit("stop-refused", text=STOP_REFUSED_TEXT.format(wait=STOP_WAIT))
-        self.stop_operator()
+        stopper.join()
         self.write_record(running=False)
         self.emit("bye")
 

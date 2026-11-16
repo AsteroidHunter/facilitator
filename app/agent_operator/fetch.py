@@ -79,6 +79,7 @@ NODE_LOCK = "install.lock"          # in the node folder
 MAX_NODE_TARBALL = 150 * 1024 * 1024     # bytes of Node's tarball
 MAX_NODE_UNPACKED = 900 * 1024 * 1024    # bytes of files it unpacks to
 NODE_VERSION = re.compile(r"22\.\d+\.\d+")
+RELEASE_FOLDER = re.compile(r"v\d+\.\d+\.\d+")     # a Node release's folder in node/
 SHA256 = re.compile(r"[0-9a-f]{64}")
 EXACT = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
 SIZE_SECONDS = 20                   # for the registry's answer to one HEAD request
@@ -410,6 +411,33 @@ def node_program(operator, machine=None, pin=None):
         return None
     program = folder / "bin" / "node"
     return program if wanted and said == wanted and program.is_file() and not program.is_symlink() else None
+
+
+def tidy_node(operator, keep=(), pin=None):
+    """Remove the Node releases in <operator folder>/node/ other than the pinned
+    one and those named in keep (folders some agent runs from now), and return
+    their names. On the Mac the app puts each release there and leaves the old
+    one in place, since an agent that started on it keeps running on it, so the
+    operator removes it once none does. Only a real folder named like a release
+    (v22.23.4) is touched, never a link or a staging folder."""
+    try:
+        version, _ = pin or node_pin()
+    except FetchError:
+        return []
+    room = Path(operator) / "node"
+    kept = {str(Path(k)) for k in keep if k}
+    gone = []
+    try:
+        found = sorted(room.glob("v*"))
+    except OSError:
+        return []
+    for old in found:
+        if old.name == "v" + version or str(old) in kept or old.is_symlink() or not old.is_dir() \
+                or not RELEASE_FOLDER.fullmatch(old.name):
+            continue
+        shutil.rmtree(str(old), ignore_errors=True)
+        gone.append(old)
+    return gone
 
 
 def install_node(operator, machine=None, base=None, seconds=SECONDS, pin=None):

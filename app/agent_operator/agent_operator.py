@@ -58,23 +58,32 @@ answer that does not carry the board's seal made with that key (board.py). The
 agent key goes only with the calls it makes for the agents it started, whose
 answers are sealed the same way. A start finds an operator of an earlier
 version running and replaces it, so a restart of the board brings this one in,
-but not while one of that operator's agents is in the middle of a turn, on a card
-or writing its handoff note: the replacement waits, in a process of its own (the
-word succeed), until no agent is, and stop ends that wait too.
+but not while one of that operator's agents is at work: in the middle of a
+turn, on a card or writing its handoff note, running a background command, or
+waiting for the person's OK (its own word that nothing runs, quiet.json, when
+that is fresh). The replacement waits, in a process of its own (the word
+succeed), until none is, and stop ends that wait too. An operator from before
+FIRST_OWN_NODE is replaced at once: its agents ran in the app's agent host,
+which ended them when the app closed, so it holds none and can start none.
 
 On the Mac it also starts the agents of the board's projects by itself: each
 sealed answer to its poll names the projects where a card or a reminder waits
 with no agent on the lane (wanted), and it starts each one's agent, or picks
 its conversation up again (lanes.py). It keeps its record of them in agents.json
-in that folder, and ends them when it ends. When it starts again it brings back
-the agents the record says were running, with their conversations, and hands a
-card cut off mid-turn to its agent again (lanes.py). When the board belongs to a Facilitator app, the app runs the agents'
-programs on its own Node, through its agent host's socket, which mac.json names
-(agent_host, written by the facilitator command whenever the board's app runs
-agents) and the app's guard also passes in FACILITATOR_AGENT_HOST; the operator
-then looks for no Node, and starts no agent while the app is closed. With no
-host named it starts none at all, on no Node of the Mac's: the lanes wait,
-with nothing posted, until a host is named (lanes.py).
+in that folder, and ends them when it ends. When it starts again it first ends the
+program any agent left running by an operator that died (their pids and start
+times are in the record), then brings back the agents the record says were
+running, with their conversations, and hands a card cut off mid-turn to its
+agent again (lanes.py). It starts each agent's program itself, as its own child
+process, on the copy of Node in node/ here, which the Facilitator app puts
+there at each start (the one node.json pins, checked against it, the same
+layout a server's downloaded Node has); the app's own Node is never used. So a
+restart of the board, an update of the app and a crash of the app leave the
+agents running, and stop, which Quit runs, ends them with the operator: stop
+sends it SIGTERM, whose handler ends each agent and everything it started, and,
+when the operator has not ended after STOP_WAIT, KILL, and ends each recorded
+program itself. While the copy of Node is not there the lanes wait, with
+nothing posted, until it is (lanes.py).
 
 On the Mac each poll also says how the copies of the agents it downloads ahead
 stand (setup: lanes.Lanes.finish_installs, agents.Downloads): the copy
@@ -149,14 +158,17 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "36"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "37"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on
+FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
+                                # the app puts in its folder; one before it kept them in the app's agent host
 ASKS_MAX = 8                   # questions one poll may bring
 SETUP_HOLD = 1                 # on the Mac: seconds the board holds a poll while copies are downloaded ahead
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
 QUIET_PUBLISH = 5              # seconds between the Mac operator's words that nothing of its agents runs (quiet.json)
 STOP_WAIT = 15                 # seconds a stop waits for the operator to end, and the agents it started with it
+QUIET_FRESH = 20               # seconds a quiet.json word counts as the operator's own current one
 
 
 # ---- this account's files -------------------------------------------------------------
@@ -164,10 +176,9 @@ STOP_WAIT = 15                 # seconds a stop waits for the operator to end, a
 def record():
     """On a server: remote.json beside this program, {server, name, board, home},
     server being its id on the board and home ~/.facilitator. On the Mac (--folder): mac.json in that folder,
-    {board, key[, agent_host]}, made by the facilitator command, as {board, home,
-    key, mac, agent_host}: agent_host is the socket of the app's agent host, from
-    mac.json, else from FACILITATOR_AGENT_HOST, else None (no app: the operator
-    starts its agents' programs itself). None when this was not set up."""
+    {board, key}, made by the facilitator command, as {board, home, key, mac}. A
+    mac.json an older facilitator command wrote may name an agent_host, which is
+    ignored. None when this was not set up."""
     try:
         rec = json.loads((FOLDER / MAC_FILE if FOLDER else REMOTE_FILE).read_text())
     except (OSError, ValueError):
@@ -178,11 +189,7 @@ def record():
     if FOLDER:
         if not isinstance(rec.get("key"), str) or not rec["key"].startswith("/"):
             return None
-        host = rec.get("agent_host")
-        if not (isinstance(host, str) and host.startswith("/")):
-            host = os.environ.get("FACILITATOR_AGENT_HOST") or None
-            host = host if host and host.startswith("/") else None
-        return {"board": rec["board"], "home": str(FOLDER), "key": rec["key"], "mac": True, "agent_host": host}
+        return {"board": rec["board"], "home": str(FOLDER), "key": rec["key"], "mac": True}
     if not isinstance(rec.get("home"), str) or not rec["home"].startswith("/") \
             or not isinstance(rec.get("server"), str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", rec["server"]):
         return None
@@ -374,11 +381,33 @@ def server_lanes(rec):
     door = door_module.Door(rec["board"], rec["server"], files(rec)["secret"], HERE,
                             note=lambda words: note(rec, words))
     fetch_again = None if os.environ.get("FACILITATOR_TEST_NO_DOWNLOADS") else (lambda: start_downloads(rec))
-    # host: never the Mac app's agent host, whatever FACILITATOR_AGENT_HOST says here; the operator starts
-    # the programs itself, on the downloaded Node
+    # the operator starts the programs itself, on the downloaded Node
     return lanes_module.Lanes(str(HERE), rec["board"], None, note=lambda words: note(rec, words), door=door,
-                              host=lambda: None, node_from=str(HERE), machine=rec.get("name"), waiting=downloading,
+                              node_from=str(HERE), machine=rec.get("name"), waiting=downloading,
                               node_failed=node_failed, fetch=fetch_again)
+
+
+def mac_lanes(rec):
+    """On the Mac: the lanes of its projects (lanes.Lanes, through the board's own
+    port), whose agents' programs the operator starts itself, on the copy of Node
+    in node/ of its folder and no other; while that copy is not there no agent
+    starts or is brought back (mac_node_missing)."""
+    import lanes as lanes_module
+    return lanes_module.Lanes(rec["home"], lambda: LIVE["rec"]["board"], lambda: LIVE["rec"]["key"],
+                              note=lambda words: note(LIVE["rec"], words), node_from=rec["home"],
+                              waiting=lambda: mac_node_missing(rec), waiting_words=lanes_module.MAC_WAITING_WORDS,
+                              limits_file=str(Path(rec["home"]).parent / "claude-limits.json"))
+
+
+def mac_node_missing(rec):
+    """On the Mac: whether the copy of Node the app puts in this folder is not
+    there yet (fetch.node_program: the pinned release's folder, whose stamp
+    names the pinned tarball, holding a program), so no agent can start."""
+    try:
+        import fetch
+        return fetch.node_program(rec["home"]) is None
+    except Exception:
+        return True
 
 
 def remove_downloads(folder=None):
@@ -497,11 +526,7 @@ def run(rec, lanes=None, stopping=None):
         if mac:
             write_state(rec, False)  # says which version runs, for a start that may replace it
         if mac and lanes is None:
-            import lanes as lanes_module   # a server is not given this file
-            lanes = lanes_module.Lanes(rec["home"], lambda: LIVE["rec"]["board"], lambda: LIVE["rec"]["key"],
-                                       note=lambda words: note(LIVE["rec"], words),
-                                       host=lambda: LIVE["rec"].get("agent_host"), need_host=True,
-                                       limits_file=str(Path(rec["home"]).parent / "claude-limits.json"))
+            lanes = mac_lanes(rec)
         if not mac and lanes is None:
             lanes = server_lanes(rec)
         LIVE["rec"] = rec
@@ -652,8 +677,81 @@ def outdated(rec, pid):
     return st.get("pid") == pid and st.get("version") != VERSION
 
 
-def end(rec, pid, which="lock"):
-    """The operator pid ended, and the agents it started with it. True once it is gone."""
+def before_own_node(rec, pid):
+    """Whether the operator that runs now, as pid, is of a version before
+    FIRST_OWN_NODE, or says none: it kept the agents in the app's agent host,
+    which ended them when the app closed, so it holds none, can start none, and
+    is replaced at once whatever its record says."""
+    st = read_state(rec)
+    version = st.get("version")
+    return st.get("pid") == pid and not (isinstance(version, str) and version.isdigit()
+                                         and int(version) >= FIRST_OWN_NODE)
+
+
+def not_quiet(rec, pid):
+    """Whether the operator that runs now, as pid, says in its own fresh word
+    (quiet.json, written every QUIET_PUBLISH seconds from what its agents run:
+    Lanes.nothing_running) that something of its agents runs: a turn, a
+    background command, a request for the person's OK, a model cycle after a
+    turn. A word that is missing, stale or another operator's says nothing, and
+    then the record's mid_turn alone is gone by."""
+    try:
+        said = json.loads(files(rec)["quiet"].read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(said, dict) or said.get("pid") != pid or said.get("quiet") is not False:
+        return False
+    when = said.get("t")
+    return isinstance(when, (int, float)) and not isinstance(when, bool) and 0 <= time.time() - when <= QUIET_FRESH
+
+
+def at_work(rec, pid):
+    """The lanes of the running operator's agents that are in the middle of a
+    turn or a worker (in_a_turn), else, when its own fresh word says something
+    of them runs (not_quiet), one entry for that: a replacement waits while
+    this is not empty."""
+    busy = in_a_turn(rec)
+    if not busy and not_quiet(rec, pid):
+        busy = ["a background command or a request for the person's OK"]
+    return busy
+
+
+def recorded_programs(rec):
+    """[(lane, pid, when it started)] of the programs the operator's record
+    (agents.json in its folder) names, as lanes.py keeps them: the pid of each
+    agent's program and when that process started (epoch seconds, or None)."""
+    folder = Path(rec["home"]) if rec.get("mac") else HERE
+    try:
+        data = json.loads((folder / "agents.json").read_text())
+    except (OSError, ValueError):
+        return []
+    found = []
+    for entry in (data.get("agents") if isinstance(data, dict) else None) or []:
+        pid = entry.get("pid") if isinstance(entry, dict) else None
+        started = entry.get("pid_start")
+        if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 \
+                and isinstance(started, (int, float)) and not isinstance(started, bool):
+            found.append((entry.get("lane"), pid, started))
+    return found
+
+
+def end_recorded(rec):
+    """Each program the record names that still runs with the start time the
+    record holds, ended with everything below it (acp.end_leftover); the
+    backstop of a stop that had to kill the operator. How many were ended."""
+    import acp
+    ended = 0
+    for lane, pid, started in recorded_programs(rec):
+        if acp.end_leftover(pid, started):
+            ended += 1
+            note(rec, "ended the program of an agent the operator left running (lane %s)" % lane)
+    return ended
+
+
+def end(rec, pid, which="lock", force=False):
+    """The operator pid ended, and the agents it started with it. True once it is gone.
+    force: an operator that has not ended after STOP_WAIT is sent KILL, and each
+    program its record names is ended (end_recorded), so a stop always ends the agents."""
     try:
         os.kill(pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -661,6 +759,18 @@ def end(rec, pid, which="lock"):
     ends = time.monotonic() + STOP_WAIT      # it ends the agents it started first
     while time.monotonic() < ends and holder(rec, which):
         time.sleep(0.1)
+    if force and holder(rec, which):
+        note(rec, "the operator (pid %d) did not end within %d seconds, so it is killed and its agents are ended"
+             % (pid, STOP_WAIT))
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        ends = time.monotonic() + 5
+        while time.monotonic() < ends and holder(rec, which):
+            time.sleep(0.1)
+        if rec.get("mac") or which == "lock":
+            end_recorded(rec)
     return not holder(rec, which)
 
 
@@ -692,10 +802,10 @@ def start(rec, quiet=False):
     replace it once none is, since replacing it ends its agents' turns."""
     pid = holder(rec)
     if pid and pid > 0 and rec.get("mac") and outdated(rec, pid):
-        busy = in_a_turn(rec)
+        busy = [] if before_own_node(rec, pid) else at_work(rec, pid)
         if busy:
             if not holder(rec, "successor"):
-                note(rec, "deferring replacement of outdated operator (pid %d): %d agent(s) mid-turn" % (pid, len(busy)))
+                note(rec, "deferring replacement of outdated operator (pid %d): %d agent(s) at work" % (pid, len(busy)))
                 in_background(rec, "succeed")
         else:
             note(rec, "an operator of an earlier version was running; it is replaced")
@@ -721,7 +831,9 @@ def start(rec, quiet=False):
 
 def succeed(rec):
     """On the Mac: wait until the operator of an earlier version that runs has no
-    agent in the middle of a turn, end it, and run in its place. One waits at a
+    agent at work (a turn, a worker, a background command or a request for the
+    person's OK; none to wait for in one from before FIRST_OWN_NODE), end it, and
+    run in its place. One waits at a
     time. Nothing is done when the operator that runs is not of an earlier
     version (someone replaced it) or none runs and a stop was asked."""
     waiting = take_lock(rec, "successor")
@@ -734,8 +846,8 @@ def succeed(rec):
                 break
             if not outdated(rec, pid):
                 return 0
-            if not in_a_turn(rec):
-                note(rec, "replacing outdated operator (pid %d): no agent mid-turn" % pid)
+            if before_own_node(rec, pid) or not at_work(rec, pid):
+                note(rec, "replacing outdated operator (pid %d): none of its agents is at work" % pid)
                 end(rec, pid)
                 break
             time.sleep(SUCCEED_POLL)
@@ -753,7 +865,7 @@ def stop(rec):
     if not pid or pid < 0:
         print("Not running, so there is nothing to stop." if not pid else "It is running, but it could not be found to stop it.")
         return 0 if not pid else 1
-    if not end(rec, pid):
+    if not end(rec, pid, force=True):
         print("Could not stop it (process " + str(pid) + ").")
         return 1
     write_state(rec, False)

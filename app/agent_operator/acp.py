@@ -150,29 +150,17 @@ Any other request from the agent is answered "method not found". The program's
 standard error is kept, a tail of it only, for the sentences that say what went
 wrong, and is never written anywhere whole.
 
-In the Mac app the agent's program is not started here: the app's agent host
-(desktop/electron/ts/agent-host.ts) runs it on the app's own Node, and the client
-talks to it through the host's socket (Client's host, HostProcess), which carries
-the same lines. The client proves to the host that it is the board's operator,
-answering the host's challenge with an HMAC under the key the operator shares
-with the board (operator.key), and acts on no answer that does not carry the
-host's seal made with the same key. The host is told which agent, its pin
-folder, the working folder and the environment, and answers with the process id
-the quiet check walks, the program's lines, its standard error and its end. Ending the program is the host's
-work then: the client asks for it, and the host ends the program's input, then
-its process and every one below it. A host that does not answer, or that goes
-while the program runs (the app closed or crashed, or is between its old and new
-copy), is told apart from the program ending on its own (HostGone, host_gone)."""
+The program is the client's own child on the Mac and on a server alike, started
+in a process group of its own and talked to over the pipes the client opened, which no
+other process can reach. Ending it (close) takes everything it started: the
+processes below the program are read by parent process id before its input
+closes, since a shell an agent started in a session of its own is outside the
+program's group, and each is ended with it."""
 
-import hashlib
-import hmac
 import json
 import os
-import queue
 import re
-import secrets
 import signal
-import socket
 import subprocess
 import threading
 import time
@@ -227,15 +215,12 @@ FABLE_WINDOW = "seven_day_overage_included"      # the weekly Fable limit, which
 # or null): the home page drops such a window (app/limits.py, settle)
 LEFT_OUT = "left_out"
 _limits_lock = threading.Lock()
-HOST_ENV = "FACILITATOR_AGENT_HOST"     # the socket of the Mac app's agent host, when the app runs the agents
-HOST_START_SECONDS = 30     # how long the host may take to answer a start
-HOST_PROBE_SECONDS = 2      # how long a look at whether the host answers may take
-HOST_CHALLENGE = re.compile(r"[0-9a-f]{32}")     # the shape of the host's challenge
 EXIT_SECONDS = 5            # how long the program's exit status is waited for once its output has closed, or its
                             # input has broken: the pipe closes a moment before the system lets the program be reaped
 STDERR_SECONDS = 1          # and how long its last error words are waited for after it has exited
-HOST_END_SECONDS = 15       # how long a close waits for the host to say the program ended (it allows a
-                            # grace of 4 seconds after SIGTERM, then sends SIGKILL)
+TREE_LOOK = 0.25            # seconds between a close's looks for new processes below the program
+CLOSE_GRACE = 4.0           # seconds a close gives the program and what it started after SIGTERM, before SIGKILL
+SAME_START = 3.0            # seconds either way two reads of a process's start time may differ and still be one process
 
 
 # the activities of a Codex subagent's thread that end it
@@ -269,11 +254,6 @@ class AcpClosed(AcpError):
     """The agent's program has ended, or its pipe is gone."""
 
 
-class HostGone(AcpError):
-    """The Mac app's agent host does not answer: the app is closed, or between
-    its old and new copy."""
-
-
 def clock():
     """Seconds on a clock that only goes forward; one function, so a test can move it."""
     return time.monotonic()
@@ -292,6 +272,35 @@ def processes_below(root):
     process root, as descendant_pids finds them, when it started being epoch
     seconds from ps's elapsed time (up to a second late), or None when ps did
     not say; None when ps could not be read."""
+    return processes_below_any([root])
+
+
+def processes_below_any(roots):
+    """processes_below for each of roots at once, from one read of ps: the
+    processes below any of them, the roots themselves left out. A close reads
+    the tree below a program and then goes on looking below every process it
+    found, since the program's own end hands what it started to process 1."""
+    table = process_table()
+    if table is None:
+        return None
+    children = {}
+    for pid, (parent, _, _) in table.items():
+        children.setdefault(parent, []).append(pid)
+    found = {}
+    roots = set(roots)
+    waiting = list(roots)
+    while waiting:
+        for pid in children.get(waiting.pop(), []):
+            if pid not in found and pid not in roots:
+                found[pid] = table[pid]
+                waiting.append(pid)
+    return found
+
+
+def process_table():
+    """{pid: (parent pid, state, when it started)} of every process, one read of
+    ps, the start being epoch seconds from ps's elapsed time (up to a second
+    late) or None when ps did not say; None when ps could not be read."""
     try:
         out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat=,etime="], stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, timeout=10, universal_newlines=True)
@@ -300,22 +309,102 @@ def processes_below(root):
     if out.returncode != 0:
         return None
     read_at = time.time()
-    children = {}
-    seen = {}
+    table = {}
     for line in out.stdout.splitlines():
         parts = line.split()
         if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit():
-            children.setdefault(int(parts[1]), []).append(int(parts[0]))
             elapsed = _elapsed(parts[3]) if len(parts) >= 4 else None
-            seen[int(parts[0])] = (int(parts[1]), parts[2], None if elapsed is None else read_at - elapsed)
-    found = {}
-    waiting = [root]
-    while waiting:
-        for pid in children.get(waiting.pop(), []):
-            if pid not in found and pid != root:
-                found[pid] = seen[pid]
-                waiting.append(pid)
-    return found
+            table[int(parts[0])] = (int(parts[1]), parts[2], None if elapsed is None else read_at - elapsed)
+    return table
+
+
+def same_process(started, seen):
+    """Whether a process seen now, (parent pid, state, when it started) or None
+    for none, is the one that started at started: it is there, it is not a
+    zombie, and the two reads of its start time agree to within SAME_START
+    seconds (a pid the system handed to another process later starts later).
+    A start either read did not give counts as the same."""
+    if seen is None or seen[1].startswith("Z"):
+        return False
+    return started is None or seen[2] is None or abs(started - seen[2]) <= SAME_START
+
+
+def signal_pids(pids, number):
+    """number sent to each pid, those that are gone or are not ours ignored."""
+    for pid in pids:
+        try:
+            os.kill(pid, number)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+def any_running(tree):
+    """Whether any pid in tree ({pid: start}) answers a signal 0, which is
+    cheap to ask often; a pid the system gave another process since counts as
+    running here, which only makes a close wait out its grace (still_running
+    tells them apart before anything is killed)."""
+    for pid in tree:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            pass
+        return True
+    return False
+
+
+def still_running(tree):
+    """The pids in tree ({pid: start}) that are still the same running
+    processes (same_process), from one read of ps."""
+    if not tree:
+        return []
+    table = process_table()
+    if table is None:
+        return []
+    return [pid for pid, started in tree.items() if same_process(started, table.get(pid))]
+
+
+def end_leftover(pid, started, grace=CLOSE_GRACE):
+    """End the program a dead operator left running, and everything below it:
+    pid is the program's process id, which was started in a process group of its
+    own, and started when it started (epoch seconds, as Client.started_at gave
+    it), so a pid the system gave another process since is never touched. The
+    group and each process below the program are sent TERM, and what is left
+    after the grace, KILL. True when it was found running and is gone, False
+    when there was nothing of it to end (not running, or another process now)."""
+    table = process_table()
+    if table is None or not same_process(started, table.get(pid)):
+        return False
+    tree = {pid: table[pid][2]}
+    for below, seen in (processes_below_any([pid]) or {}).items():
+        tree[below] = seen[2]
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        pass
+    signal_pids(list(tree), signal.SIGTERM)
+    stop = time.monotonic() + grace
+    looked = time.monotonic()
+    while time.monotonic() < stop and any_running(tree):
+        if time.monotonic() - looked >= TREE_LOOK:
+            looked = time.monotonic()
+            for new, seen in (processes_below_any(set(tree)) or {}).items():
+                if new not in tree:
+                    tree[new] = seen[2]
+                    signal_pids([new], signal.SIGTERM)
+        time.sleep(0.05)
+    left = still_running(tree)
+    if left:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        signal_pids(left, signal.SIGKILL)
+        stop = time.monotonic() + 5
+        while still_running({p: tree[p] for p in left}) and time.monotonic() < stop:
+            time.sleep(0.05)
+    return True
 
 
 def _elapsed(text):
@@ -798,211 +887,9 @@ class _Waiter:
         self.turn = turn        # the Turn a session/prompt request is for
 
 
-def host_answers(path, seconds=HOST_PROBE_SECONDS):
-    """Whether the Mac app's agent host listens on its socket at path: a
-    connection is made and closed, asking for nothing."""
-    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    probe.settimeout(seconds)
-    try:
-        probe.connect(str(path))
-        return True
-    except (OSError, socket.timeout):
-        return False
-    finally:
-        probe.close()
-
-
-class _Lines:
-    """One of a hosted program's outputs, read as a pipe is: readline gives what
-    came, in order, and b"" once it has ended."""
-
-    def __init__(self):
-        self._items = queue.Queue()
-        self._ended = False
-
-    def put(self, data):
-        self._items.put(data)
-
-    def end(self):
-        self._items.put(b"")
-
-    def readline(self):
-        if self._ended:
-            return b""
-        item = self._items.get()
-        if item == b"":
-            self._ended = True
-        return item
-
-    def close(self):
-        pass
-
-
-class _HostInput:
-    """A hosted program's input, written as a pipe is: each line goes to the
-    host as {"in": line}."""
-
-    def __init__(self, proc):
-        self._proc = proc
-
-    def write(self, data):
-        for line in data.split(b"\n"):
-            if line:
-                self._proc.send({"in": line.decode("utf-8", "replace")})
-
-    def flush(self):
-        pass
-
-    def close(self):
-        pass
-
-
-def host_mac(key, *parts):
-    """board.py's proofs and seals: an HMAC-SHA256 under the key of the parts, one
-    per line, in hex."""
-    return hmac.new(key.encode(), "\n".join(parts).encode("utf-8"), hashlib.sha256).hexdigest()
-
-
-class HostProcess:
-    """An agent program the Mac app's agent host runs for the client, with what
-    the client uses of a program it starts itself: stdin, stdout and stderr,
-    pid (the program's utility process, below which the quiet check looks),
-    poll() and wait(). request is {agent, folder, cwd, env}, sent with the proof
-    that the client holds key, the operator's. Raises HostGone when the host does
-    not answer, or answers with no seal of the same key (it is not this board's
-    host, or the app is closing), and AcpError when it refuses, with its reason.
-    gone says, once the program has ended, that it ended because the host went
-    (the connection closed with no end said) or because the app's own quit ended
-    it, not on its own."""
-
-    def __init__(self, path, request, key, seconds=HOST_START_SECONDS):
-        self.pid = None
-        self.returncode = None
-        self.gone = False
-        self._done = threading.Event()
-        self._send_lock = threading.Lock()
-        self.stdin = _HostInput(self)
-        self.stdout = _Lines()
-        self.stderr = _Lines()
-        self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._sock.settimeout(seconds)
-        try:
-            self._sock.connect(str(path))
-        except (OSError, socket.timeout) as problem:
-            self._sock.close()
-            raise HostGone("the Facilitator app's agent host does not answer (%s)"
-                           % (getattr(problem, "strerror", None) or type(problem).__name__))
-        self._reader = self._sock.makefile("rb")
-        nonce = secrets.token_hex(16)
-        try:
-            said = self._next()
-            challenge = said.get("challenge") if said is not None else None
-            if not (isinstance(challenge, str) and HOST_CHALLENGE.fullmatch(challenge)):
-                raise AcpError("no challenge")
-            self.send(dict(request, nonce=nonce, proof=host_mac(key, "facilitator-agent-host-start", challenge, nonce)))
-            first = self._next()
-            while first is not None and "pid" not in first and "refused" not in first and "exit" not in first:
-                first = self._next()
-        except (OSError, socket.timeout, AcpError) as problem:
-            self._shut()
-            raise HostGone("the Facilitator app's agent host did not answer the start (%s)"
-                           % (getattr(problem, "strerror", None) or problem))
-        if first is None:
-            self._shut()
-            raise HostGone("the Facilitator app's agent host closed the connection before the agent started")
-        seal = first.get("seal")
-        if not (key and isinstance(seal, str)
-                and hmac.compare_digest(seal, host_mac(key, "facilitator-agent-host-answer", nonce, challenge))):
-            self._shut()
-            raise HostGone("the program on the agent host's socket did not answer as this board's agent host"
-                           + (" (the Facilitator app is closing)" if first.get("closing") is True else ""))
-        if "refused" in first:
-            self._shut()
-            raise AcpError("the Facilitator app's agent host would not start it: %s" % one_line(first["refused"], 200))
-        if "exit" in first or not isinstance(first.get("pid"), int) or isinstance(first.get("pid"), bool):
-            self._shut()
-            raise AcpError("the agent's program did not start in the Facilitator app")
-        self.pid = first["pid"]
-        self._sock.settimeout(None)
-        threading.Thread(target=self._relay, daemon=True).start()
-
-    def send(self, message):
-        """One line to the host; OSError when the connection is gone."""
-        data = (json.dumps(message) + "\n").encode("utf-8")
-        with self._send_lock:
-            self._sock.sendall(data)
-
-    def _next(self):
-        """The host's next object, or None once the connection has ended."""
-        while True:
-            line = self._reader.readline()
-            if not line:
-                return None
-            try:
-                said = json.loads(line.decode("utf-8", "replace"))
-            except ValueError:
-                continue
-            if isinstance(said, dict):
-                return said
-
-    def _relay(self):
-        try:
-            while True:
-                said = self._next()
-                if said is None:
-                    break
-                if isinstance(said.get("out"), str):
-                    self.stdout.put((said["out"] + "\n").encode("utf-8"))
-                elif isinstance(said.get("err"), str):
-                    self.stderr.put(said["err"].encode("utf-8"))
-                elif "exit" in said:
-                    code = said.get("exit")
-                    self.returncode = code if isinstance(code, int) and not isinstance(code, bool) else -1
-                    self.gone = said.get("closing") is True
-        except (OSError, ValueError):
-            pass
-        if self.returncode is None:
-            self.returncode = -1
-            self.gone = True     # the connection ended with no end said: the host went
-        self.stdout.end()
-        self.stderr.end()
-        self._done.set()
-        self._shut()
-
-    def _shut(self):
-        for part in (self._reader if hasattr(self, "_reader") else None, self._sock):
-            try:
-                if part is not None:
-                    part.close()
-            except OSError:
-                pass
-
-    def poll(self):
-        return self.returncode if self._done.is_set() else None
-
-    def wait(self, timeout=None):
-        if not self._done.wait(timeout):
-            raise subprocess.TimeoutExpired("agent host", timeout)
-        return self.returncode
-
-    def end(self, seconds=HOST_END_SECONDS):
-        """Ask the host to end the program, and wait for it to say it has; the
-        connection is closed then, which ends the program too."""
-        try:
-            self.send({"end": True})
-        except OSError:
-            pass
-        self._done.wait(seconds)
-        try:
-            self._sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-        self._shut()
-
-
 class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
-                 on_blocked=None, on_late=None, host=None, on_ended=None, limits_file=None, on_words=None,
+                 on_blocked=None, on_late=None, on_ended=None, limits_file=None, on_words=None,
                  background_subagents=False, on_worker=None, on_worker_end=None, on_cycle=None):
         self.argv = list(argv)
         self.background_subagents = background_subagents   # declared at initialize (BACKGROUND_SUBAGENTS_META)
@@ -1011,9 +898,6 @@ class Client:
         self.on_worker_end = on_worker_end  # called with (its key, {name, tag, task, run}, status) as a worker
                                             # ends, on the reader thread
         self.on_cycle = on_cycle            # called with each Cycle once its result came, on the reader thread
-        # {"socket", "agent", "folder", "key"}: the Mac app's agent host starts the program (see the top of this file)
-        self.host = host
-        self.host_gone = False              # the program ended because the host went, or the app's quit ended it
         self.cwd = str(cwd)
         self.env = clean_environment(env_extra, environ)
         self.on_update = on_update
@@ -1062,15 +946,6 @@ class Client:
 
     # -- the program
     def start(self):
-        if self.host is not None:
-            self._proc = HostProcess(self.host["socket"], {"agent": self.host["agent"], "folder": self.host["folder"],
-                                                          "cwd": self.cwd, "env": self.env}, self.host.get("key") or "")
-            self.pgid = None
-            for target in (self._read, self._read_stderr):
-                thread = threading.Thread(target=target, daemon=True)
-                thread.start()
-                self._threads.append(thread)
-            return
         try:
             self._proc = subprocess.Popen(self.argv, cwd=self.cwd, env=self.env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -1091,8 +966,6 @@ class Client:
         """Why the program ended. wait is how many seconds to wait for its exit
         status when it is not known yet (a broken input is seen before the
         program is reaped; the reader has waited already when it ended)."""
-        if self.host_gone:
-            return "the Facilitator app closed, which ended the agent's program"
         proc = self._proc
         code = proc.poll() if proc else None
         if code is None and wait and proc:
@@ -1133,11 +1006,9 @@ class Client:
         # status and its last words on standard error can come a moment after its output closes,
         # so they are waited for first
         try:
-            proc.wait(HOST_END_SECONDS if self.host is not None else EXIT_SECONDS)
+            proc.wait(EXIT_SECONDS)
         except subprocess.TimeoutExpired:
             pass
-        if self.host is not None:
-            self.host_gone = bool(proc.gone)
         if proc.poll() is not None:
             self._stderr_done.wait(STDERR_SECONDS)
         with self._lock:
@@ -1553,9 +1424,9 @@ class Client:
         self._baseline = descendant_pids(self._proc.pid) if self._walked() else None
 
     def _walked(self):
-        """Whether the processes below the program can be looked at: one this
-        client started, or the host's, once it said its pid."""
-        return bool(self.pgid) or (self.host is not None and self._proc is not None and bool(self._proc.pid))
+        """Whether the processes below the program can be looked at: it is one
+        this client started."""
+        return bool(self.pgid)
 
     def new_processes(self, workers=True):
         """How many processes below it that were not there at mark_ready are
@@ -1942,35 +1813,68 @@ class Client:
         except (ProcessLookupError, PermissionError):
             pass
 
-    def close(self, grace=4.0):
-        """End the program's whole process group, TERM first and KILL after the
-        grace, and reap it; a program the host runs, the host ends (HostProcess.end).
-        Safe to call twice."""
+    def _tree(self, tree, program_running):
+        """The processes below the program and below each one already in tree,
+        {pid: start}, added to tree (a new one is returned too), from one read
+        of ps. The program is a root only while it is running here (its pid
+        is not reused before it is reaped); the rest are looked below by their
+        own pids, since a program's end hands what it started to process 1."""
+        roots = set(tree)
+        if program_running:
+            roots.add(self._proc.pid)
+        found = processes_below_any(roots) if roots else {}
+        fresh = {}
+        for pid, seen in (found or {}).items():
+            if pid not in tree:
+                tree[pid] = fresh[pid] = seen[2]
+        return fresh
+
+    def started_at(self):
+        """When the program's process started, as the process table says it
+        (epoch seconds, up to a second late), or None when it cannot be told:
+        recorded with its pid, so a later operator knows the process it finds
+        there is this one (end_leftover)."""
+        proc = self._proc
+        seen = (process_table() or {}).get(proc.pid) if proc is not None else None
+        return seen[2] if seen is not None else None
+
+    def close(self, grace=CLOSE_GRACE):
+        """End the program and everything below it: the processes below it are
+        read by parent process id before its input closes (a shell an agent
+        started in a session of its own is outside the program's group), then
+        its input is closed and the group and each of them is sent TERM; new
+        processes that come below the program or below any of them meanwhile
+        are sent TERM too, and whatever is left after the grace gets KILL.
+        Reaps the program. Safe to call twice."""
         proc = self._proc
         if proc is None:
             return
-        if self.host is not None:
-            proc.end()
-            for thread in self._threads:
-                thread.join(timeout=2)
-            self._proc = None
-            return
+        tree = {}
+        if self._walked():
+            self._tree(tree, proc.poll() is None)
         try:
             proc.stdin.close()
         except (OSError, ValueError):
             pass
         self._signal_group(signal.SIGTERM)
+        signal_pids(list(tree), signal.SIGTERM)
         stop = time.monotonic() + grace
-        while time.monotonic() < stop and not (proc.poll() is not None and not self._group_alive()):
+        looked = time.monotonic()
+        while time.monotonic() < stop and not (proc.poll() is not None and not self._group_alive()
+                                               and not any_running(tree)):
+            if time.monotonic() - looked >= TREE_LOOK:
+                looked = time.monotonic()
+                signal_pids(list(self._tree(tree, proc.poll() is None)), signal.SIGTERM)
             time.sleep(0.05)
         if proc.poll() is None or self._group_alive():
             self._signal_group(signal.SIGKILL)
+        signal_pids(still_running(tree), signal.SIGKILL)
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             pass
         stop = time.monotonic() + 5
-        while self._group_alive() and time.monotonic() < stop:
+        while (self._group_alive() or any_running(tree)) and time.monotonic() < stop:
             time.sleep(0.05)
         for thread in self._threads:
             thread.join(timeout=2)

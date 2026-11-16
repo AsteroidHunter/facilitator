@@ -25,6 +25,9 @@ const MOVE_CHECK_MS = 10 * 60 * 1000;
 const STOP_WAIT_MS = 60000;
 const VENV_WAIT_MS = 120000;
 const PROBE_MS = 800;
+// what the folder's own stop is told in its environment so it stops the board and leaves the operator (app/facilitator,
+// KEEP_OPERATOR): the agents the operator keeps then run on across an update that changed no Python
+const KEEP_OPERATOR = "FACILITATOR_KEEP_OPERATOR";
 // the first words of each failure, then the reason; drafts for the person to approve
 const WORDS = {
   folder: "Facilitator could not make its board folder.",
@@ -33,6 +36,7 @@ const WORDS = {
   program: "Facilitator could not put the board's program in place.",
   python: "Facilitator could not set up the board's Python.",
   venv: "Facilitator could not set up the board's Python.",
+  node: "Facilitator could not set up the program its agents run on.",
 };
 // a step whose command fails without saying why: a plain reason in place of the first
 // words, and the command's raw line under it, in a code block; drafts for the person to approve
@@ -213,7 +217,11 @@ function unoMissing(folder) {
 //  - the folder and its data/ (mode 0700) are made
 //  - when the folder's program differs from the bundle's (program "bundle", a release's),
 //    or the Python copy's list from the bundle's, a board answering on the port is stopped
-//    with the folder's own command, and what differs is copied in
+//    with the folder's own command, and what differs is copied in. the operator, and the
+//    agents it keeps, are left running by that stop (FACILITATOR_KEEP_OPERATOR=1 in the
+//    command's environment, which a program that knows it honours and an older one ignores)
+//    unless the Python copy changed: the operator runs on that Python, whose old files the copy
+//    is about to replace, so it stops too
 //  - data/.venv is made again unless it is a virtual environment of the Python copy, and
 //    whenever the copy was replaced: the environment sees the copy's packages
 //    (--system-site-packages) and its pyvenv.cfg names the same folder before and after,
@@ -262,7 +270,8 @@ async function prepareBoardFolder({ folder, resources, python, port, log, progra
   if (programChanged || pythonChanged) {
     const command = path.join(folder, "facilitator-command");
     if (fs.existsSync(command) && await probe(port)) {
-      const done = await run(command, ["stop"], { cwd: folder, env, timeout: STOP_WAIT_MS });
+      const done = await run(command, ["stop"], { cwd: folder, env: pythonChanged ? env : { ...env, [KEEP_OPERATOR]: "1" },
+                                                   timeout: STOP_WAIT_MS });
       if (done.status !== 0) {
         return said(done) ? fail("stop", said(done)) : failSilent("stop", `facilitator stop ended with ${done.status}.`);
       }

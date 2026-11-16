@@ -695,6 +695,32 @@ class Client(FakeAgent):
         self.assertTrue(until(lambda: _gone(child), 5))
         client.close()      # a second close does nothing
 
+    def test_close_ends_a_process_the_program_started_in_a_session_of_its_own(self):
+        """A shell an agent starts for a background command is outside the program's group, so the group's signal
+        misses it: the processes below the program are read by parent pid before its input closes, and each is ended
+        with it. Once with the program started directly (a server's operator, a test) and once with a Node in front
+        of it (the Mac's operator, as the copy of Node the app puts in its folder is), as the program's own child."""
+        node = self.dir / "node"
+        node.write_text('#!/bin/sh\nexec %s "$@"\n' % sys.executable)
+        node.chmod(0o755)
+        for name, argv in (("directly", [sys.executable, FAKE]), ("with a Node in front", [str(node), FAKE])):
+            with self.subTest(name):
+                log = self.dir / ("spawned-%s.log" % name.split()[0])
+                client = acp.Client(argv, self.dir, {"FAKE_ACP_BACKGROUND": "1", "FAKE_ACP_LOG": str(log)})
+                self.clients.append(client)
+                client.start()
+                client.initialize()
+                client.new_session(str(self.dir))
+                client.mark_ready()
+                client.prompt("spawn a process", timeout=30)
+                sleeper = until(lambda: next((json.loads(l)["spawned"] for l in log.read_text().splitlines()
+                                              if "spawned" in l), None) if log.exists() else None, 10)
+                self.assertTrue(sleeper)
+                self.assertNotEqual(os.getpgid(sleeper), client.pgid, "it is in a session of its own")
+                os.kill(sleeper, 0)
+                client.close()
+                self.assertTrue(until(lambda: _gone(sleeper), 10), "the process in a session of its own survived")
+
     def test_a_program_that_ends_says_why(self):
         script = self.dir / "dies.py"
         script.write_text("import sys\nsys.stderr.write('boom: no login')\nsys.exit(3)\n")

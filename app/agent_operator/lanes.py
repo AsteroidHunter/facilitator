@@ -191,7 +191,10 @@ failed (the model, the mode) is recorded as failed, with the reason.
 The record is agents.json in the operator's folder, for this account alone,
 written whole each time: per agent its name, which agent, the ACP
 conversation id, the lane and folder, the folder its program was started from
-(program_folder), the cards it has been handed (ids only), the cards whose
+(program_folder), the Node folder it runs on (node_folder), its program's process
+id and when that process started (pid, pid_start: epoch seconds), by which an
+operator that starts finds the program a dead operator left running and ends it
+(Lanes.end_leftovers), the cards it has been handed (ids only), the cards whose
 turns are open now (working, ids only), when it started (epoch seconds), the
 model (by its name), the effort (None when the model's own default stays), the
 mode, the agent model setting it was set up by (follows), the workers running
@@ -256,14 +259,14 @@ only in fresh's session, which the board counts as board use too. Then the
 record moves to the new conversation, the previous id goes to past_sessions,
 and fresh is cleared. Until then fresh also keeps a copy of the new
 conversation's own fields (entry; OWN_FIELDS). Before that, an operator
-restart, or the app's agent host going away, with a turn of the new
+restart with a turn of the new
 conversation open or a request of its own for the person's OK waiting, brings
 the new conversation back, as a reload does (its cards handed to it again, it
 told of the worker the restart ended), and the record stays on the previous
 one until a turn of it ends well; with nothing of it open, the lane's next
 card starts another new conversation. A new conversation that cannot start
 has the previous one picked up in its place (not when the setting asks for the
-other agent, nor while the host is away); and one that fails on its card
+other agent); and one that fails on its card
 counts the failure on the card as any agent's does. The mark stays in each
 case, so the lane's next start tries again, and a try that never answered is a
 past conversation from then on.
@@ -388,7 +391,7 @@ is no limit to the tries, and the count stays in the record and the log. It
 stops being due only when the conversation is due no more (its agent compacts
 it, or the threshold is raised above it). A record an earlier operator left at
 the stage left (after three tries) is read as due, its tries kept. A turn the
-operator's own end or the app's agent host going cut short counts no try. A file a refused turn left is never removed. A turn that
+operator's own end cut short counts no try. A file a refused turn left is never removed. A turn that
 does not end in time is stopped, and a program that ends in it, or that does
 not stop, fails as any agent does: the lane's next card picks the conversation
 up again.
@@ -426,10 +429,10 @@ stopped and rolls back with no try counted. A new
 conversation that cannot start, or that fails before it answered, counts a
 try of the handoff, and the mark stays, whatever the count; the previous
 conversation, picked up again, is ended for the same doc at its next safe
-moment, and the lane's next start tries the new conversation again. The app's
-agent host going away at any stage
-posts nothing and counts no failure, as for any agent: the stage stays, and
-goes on once the host answers. A switch of the agent model setting to the
+moment, and the lane's next start tries the new conversation again. The
+operator's own end at any stage posts nothing and counts no failure, as for any
+agent: the stage stays, and goes on when the agent is brought back. A switch of
+the agent model setting to the
 other agent ends the conversation before the safe moment (above); with a doc
 kept, the new conversation on the other agent starts from it, and with none
 yet, the other agent starts a new conversation with no doc, as before. Each
@@ -593,20 +596,17 @@ hand-over; a board that does not know the call (older than this operator) is
 told nothing more by this agent; and a board that does not answer changes
 nothing else.
 
-In the Mac app, the app's agent host runs each agent's program, on the app's own
-Node (Lanes.host_socket names its socket; acp.py, HostProcess), so agents run
-only while the app is open. On the Mac no agent runs anywhere else: with no host
-named (a board with no app, or with an app built before the app ran agents) the
-operator starts none, on no Node of the Mac's (Lanes need_host), and waits as
-for a host that does not answer, with a line in its log. While the host does not answer, no agent starts or
-is brought back, and nothing is posted on any card: the lanes that wait go on
-waiting. An agent that the host's going ended (the app quit, crashed, or is
-between its old and new copy) has not failed: nothing is posted and no failure
-is counted; one with a turn open or a request for the person's OK waiting is
-left in the record as running, with its cards, and one with nothing open is
-recorded off. Once the host answers again, the agents left running are brought
-back as at a reload, and the cards their turns were on are handed to them
-again; the others start on their next card or reminder.
+On the Mac the operator starts each agent's program itself, as its own child
+process on the copy of Node the Facilitator app puts in the operator folder
+(node/, Lanes node_from; agents.py), so a restart of the board, an update of
+the app and a crash of the app do not end the agents: only the operator's own
+end does (Quit stops it). While that copy is not there, or does not say its
+version (Lanes waiting), no agent starts or is brought back and nothing is posted
+on any card, with a line in the log; once it is there the agents left running in
+the record are brought back as at a reload, and the cards their turns were on
+are handed to them again. An operator that starts first ends any program a
+dead operator left running (end_leftovers), by the pid and start time its record
+holds, and then brings those agents back.
 
 On a paired server the server's operator runs the same lanes for that server's
 projects, which the board names in its answer to that operator's poll at the
@@ -640,8 +640,9 @@ from pathlib import Path
 import acp
 import agents
 import cards
+import fetch
 import folders
-from board import BACKOFF, KEY_FILE, read_secret
+from board import BACKOFF, KEY_FILE
 
 HERE = Path(__file__).resolve().parent
 RECORD_FILE = "agents.json"
@@ -663,7 +664,14 @@ START_STEPS = {"install": "download", "node": "node", "sign-in": "sign-in", "sto
 # why an agent whose program stopped could not be started again, by the refusal's kind, as the
 # board words it for its pop-up (server.py, CRASH_WHY)
 CRASH_WHY = {"sign-in": "sign-in", "install": "download", "node": "program", "stopped": "program"}
-HOST_KIND = "host"              # a start the app's agent host could not make, away or not named: nothing is posted
+# what the log says of a Node that is not ready, and of it being ready (Lanes waiting_words): a paired
+# server's, the default, and the Mac's
+WAITING_WORDS = ("Node or an agent copy is still downloading on this server, so no agent starts or is brought "
+                 "back until that is done",
+                 "the downloads on this server are done; agents whose turns were cut off are brought back")
+MAC_WAITING_WORDS = ("Facilitator's copy of Node is not in place in the operator folder yet, so no agent starts "
+                     "or is brought back until the app has put it there",
+                     "Facilitator's copy of Node is in place; agents whose turns were cut off are brought back")
 CARDS_KEPT = 100                # cards a record names, the newest
 STOP_JOIN = 6.0                 # seconds a stop waits for the listen to end
 WATCH_SECONDS = 5               # how often a waiting request's card is read while the lane holds another card
@@ -1028,7 +1036,8 @@ class Orchestrator:
         self._named = None              # the id of the model the session was opened naming (_meta), or None
         self.notice = cards.Notice()    # a line the next reply posted carries
         self.client = None
-        self.hosted = None              # the socket of the app's agent host that runs its program, or None
+        self.node_folder = None         # the Node folder its program runs on (the one node_from names), or None
+        self._program = {}              # its program's record fields: pid, pid_start, node_folder (_record_program)
         self.api = board_of(owner, lane)
         self.stopping = threading.Event()
         self._fail_lock = threading.Lock()
@@ -1101,12 +1110,12 @@ class Orchestrator:
         self.table = table
         self.client = self._client(argv, env)
         reason = None
-        away = False
         try:
             entry = table.get(self.agent) or {}
             self._follows = self.owner.setting or ""
             pick = self.owner.pick_for(self.agent, self._follows)
             self.client.start()
+            self._record_program()
             self.client.initialize()
             self.client.new_session(self.folder, meta=self._meta(entry, pick), directories=self._directories())
             model, effort, mode = self._set_up(entry, self.model, entry.get("effort"), None, pick)
@@ -1119,7 +1128,7 @@ class Orchestrator:
                 "folder": self.folder, "program_folder": self.program_folder, "cards": [], "working": [],
                 "workers": [], "started": started, "model": model, "effort": effort, "mode": mode, "follows": self._follows,
                 "usage": None, "asking": None, "introduced": False, "told": None, "state": "running", "reason": None,
-                "names": _names_with(before, self.name)}
+                "names": _names_with(before, self.name), **self._program}
             # the failures counted on a card go on into the new conversation, so a card the agent keeps
             # failing on is let go after FAILS_PER_CARD however often its conversation was lost
             failures = before.get("failures")
@@ -1137,11 +1146,8 @@ class Orchestrator:
                 self.owner.record.put(fresh)
         except acp.AcpError as problem:
             reason = _short(str(problem))
-            away = isinstance(problem, acp.HostGone) or self.client.host_gone
         if reason is not None:
             self.client.close()
-            if away:
-                raise Refusal(reason, HOST_KIND)
             raise Refusal(cards.START_STOPPED % (self._label(table), reason), "stopped")
         # what the agent is goes with its first card, made then (_hand_over); the record stays on the
         # previous conversation, whose name the first message says it continues, until this one answers
@@ -1151,8 +1157,8 @@ class Orchestrator:
     def _keep_back(self, before, entry):
         """A conversation started from the previous one's handoff: the lane's
         record stays the previous conversation's, its session, name, model and
-        past conversations as they are, so a restart, the app's agent host
-        coming back, or the next start picks that one up, until a turn of this
+        past conversations as they are, so a restart or the next start picks
+        that one up, until a turn of this
         one ends well (_answered). This one's own fields are kept here until
         then (entry, as a start records them); the record names it only in
         fresh's session, so the board counts its tokens as board use, and keeps
@@ -1163,7 +1169,7 @@ class Orchestrator:
             self._pending = dict(entry)
             marks = _marks(before) or {}
             fields = {"state": "running", "reason": None, "working": [], "workers": [], "asking": None,
-                      "names": entry["names"],
+                      "names": entry["names"], **self._program,
                       "fresh": {**marks, "session": entry["session"],
                                 "entry": {name: entry.get(name) for name in OWN_FIELDS}}}
             tried = marks.get("session")
@@ -1218,22 +1224,23 @@ class Orchestrator:
                 self.owner.record.update(self.lane, **fields)
 
     def _client(self, argv, env):
-        host = {"socket": self.hosted, "agent": self.agent, "folder": self.program_folder or "",
-                "key": read_secret(self.owner.seal_file)} if self.hosted else None
         return acp.Client(argv, self.folder, env, on_update=self._update, on_permission=self._permission,
-                          on_blocked=self._stray_step, on_late=self._late, host=host, on_ended=self._program_ended,
+                          on_blocked=self._stray_step, on_late=self._late,
                           limits_file=self.owner.limits_file if self.agent == "claude" else None,
                           on_words=self._wrote,
                           background_subagents=bool((self.table.get(self.agent) or {}).get("background_subagents")),
                           on_worker=self._worker_started, on_worker_end=self._worker_ended, on_cycle=self._cycle_ended)
 
-    def _program_ended(self, client):
-        """The program's output ended. One the app's agent host's going ended is
-        cut off at once, with a turn open or not (_cut_off_by_host); any other end
-        is found, as before, by the next step that needs the program."""
-        if self._listening and client is self.client and client.host_gone and not self.stopping.is_set():
-            thread = threading.Thread(target=self._cut_off_by_host, daemon=True)
-            thread.start()
+    def _record_program(self):
+        """The program just started is written in the record: its process id and
+        when that process started, and the Node folder it runs on, so an
+        operator that starts after this one died without ending it finds the
+        program and ends it (Lanes.end_leftovers). Written into the lane's
+        entry when there is one; start's own entry carries them too."""
+        started = self.client.started_at()
+        self._program = {"pid": self.client.pgid, "pid_start": None if started is None else round(started),
+                         "node_folder": self.node_folder}
+        self.owner.record.update(self.lane, **self._program)
 
     def _go(self):
         """Listen for the lane's cards, ask the agent's requests on cards, and
@@ -1288,9 +1295,7 @@ class Orchestrator:
         if refused is not None:
             if self.client is not None:
                 self.client.close()
-            # one the app's agent host could not bring back, being away or not there at all, stays in
-            # the record as it was, for when the host answers
-            if not self.stopping.is_set() and refused.kind != HOST_KIND:
+            if not self.stopping.is_set():
                 self.owner.record.update(self.lane, state="failed", reason=str(refused), working=[])
             raise refused
         self._name_old(entry)
@@ -1341,6 +1346,7 @@ class Orchestrator:
             self.client = self._client(argv, env)
             try:
                 self.client.start()
+                self._record_program()
                 self.client.initialize()
                 how = acp.way_back(self.client.capabilities)
                 if how is None:
@@ -1350,8 +1356,6 @@ class Orchestrator:
                     self.client.resume_session(entry.get("session"), self.folder, how, meta=meta,
                                                directories=self._directories())
                 except acp.AcpError as problem:
-                    if self.client.host_gone:
-                        return Refusal(_short(problem), HOST_KIND)
                     if acp.not_found(problem):
                         return Refusal("session/%s failed: %s" % (how, _short(problem)), "stopped", gone=True)
                     if tries >= PICK_UP_TRIES or self.stopping.is_set():
@@ -1373,8 +1377,6 @@ class Orchestrator:
                     self._took(due[0], model, effort, mode)
                 self.reloaded_by = how
             except acp.AcpError as problem:
-                if isinstance(problem, acp.HostGone) or self.client.host_gone:
-                    return Refusal(_short(problem), HOST_KIND)
                 return Refusal(cards.START_STOPPED % (self._label(table), _short(problem)), "stopped")
             return None
 
@@ -1531,16 +1533,16 @@ class Orchestrator:
         program is started from; Refusal with the reason when it cannot start.
         The environment carries MARK_ENV, by which the skill's inspect knows the
         agent as one the operator started (see the top of this file)."""
-        self.hosted = self.owner.host_socket()
-        if self.hosted is None and self.owner.need_host:
-            raise Refusal("no Facilitator app with an agent host is named for this board", HOST_KIND)
+        node_from = getattr(self.owner, "node_from", None)
         try:
             argv, env, where = agents.launch_from(self.agent, table, environ=self.owner.environ,
-                                                  folder=self.owner.folder, host=self.hosted is not None,
-                                                  node_from=getattr(self.owner, "node_from", None))
+                                                  folder=self.owner.folder, node_from=node_from,
+                                                  server=getattr(self.owner, "door", None) is not None)
         except agents.AgentUnavailable as refused:
             raise Refusal(str(refused), refused.kind, programs=refused.programs)
         self.program_folder = str(where) if where is not None else None
+        # the program is the Node, then the adapter's entry: the Node's folder is <folder>/bin/node's
+        self.node_folder = str(Path(argv[0]).parent.parent) if node_from is not None and argv else None
         self.launched = True
         return argv, {**env, MARK_ENV: "1", **lane_env(self.owner, self.lane)}
 
@@ -3133,8 +3135,7 @@ class Orchestrator:
         self._handoff_wait(turn, tag)
         # a prompt the agent answered with an error, its program going on (the plan's limit reached, say), is
         # a turn that did not end well: it rolls back, and the agent goes on
-        refused = turn.error is not None and not isinstance(turn.error, acp.AcpClosed) \
-            and not self.client.host_gone
+        refused = turn.error is not None and not isinstance(turn.error, acp.AcpClosed)
         if (turn.error is not None and not refused) or self.stopping.is_set():
             self._handoff_cut(since, tries, "its turn did not end (%s)" % _short(turn.error or "the agent ended"))
             if turn.error is not None and not self.stopping.is_set():
@@ -3243,7 +3244,7 @@ class Orchestrator:
             return
         self._handoff_wait(turn, tag)
         if turn.error is not None and not self.stopping.is_set():
-            if isinstance(turn.error, acp.AcpClosed) or self.client.host_gone:
+            if isinstance(turn.error, acp.AcpClosed):
                 self._fail(str(turn.error))
                 return
             self.owner.note("the agent of lane %s refused the turn that brings its workers to a close (%s)"
@@ -3350,11 +3351,10 @@ class Orchestrator:
     def _handoff_cut(self, since, tries, why):
         """The handoff turn was cut short by the agent's end: its program ended,
         or the operator ends. The handoff rolls back as for a refused doc, the
-        try uncounted when the operator's own end or the app's agent host going
-        cut it, as no failure is counted then."""
-        away = self.client is not None and self.client.host_gone
+        try uncounted when the operator's own end cut it, as no failure is
+        counted then."""
         ending = self.stopping.is_set() and self.failed is None
-        self._handoff_back(since, tries - 1 if (away or ending) else tries, why)
+        self._handoff_back(since, tries - 1 if ending else tries, why)
 
     # -- the agent writing: words of its message coming in for a card are told to the board, which
     # shows three dots under the person's last message there while they come
@@ -3483,8 +3483,7 @@ class Orchestrator:
         counted in the record (failures: the card and how many times running
         the agent failed on it); at FAILS_PER_CARD the operator answers that
         card itself and lets its claim go (Lanes.give_up), so the card is not
-        handed to the agent again and again. An agent the app's agent host's
-        going ended has not failed (_cut_off_by_host).
+        handed to the agent again and again.
 
         crash says the failure is a crash: its program exited, or its pipe
         closed, while it worked on the card (acp.AcpClosed), never a turn that
@@ -3500,9 +3499,6 @@ class Orchestrator:
         until the lane's agent is next brought back on its conversation. The
         second crash on the same card gives up on it as before, with a pop-up
         that says so."""
-        if self.client is not None and self.client.host_gone:
-            self._cut_off_by_host()
-            return
         with self._fail_lock:
             if self.stopping.is_set():
                 return
@@ -3540,30 +3536,6 @@ class Orchestrator:
             self.owner.crashed(self, failing, crashed)
         elif failing is not None and fields["failures"]["count"] >= FAILS_PER_CARD:
             self.owner.give_up(self.lane, failing, fields["failures"]["count"])
-
-    def _cut_off_by_host(self):
-        """The app's agent host went while the agent ran (the app quit, crashed, or
-        is between its old and new copy), which ended its program: nothing is
-        posted and no failure counted. With a turn open or a request for the
-        person's OK waiting, the record is left saying running, with its cards,
-        so the agent is brought back once the host answers again (Lanes.host_lost);
-        with nothing open it is recorded off, and starts on its next card."""
-        with self._fail_lock:
-            if self.stopping.is_set():
-                return
-            self.stopping.set()
-        self.owner.host_lost(self)
-        entry = self.owner.record.get(self.lane) or {}
-        busy = bool(entry.get("working") or entry.get("asking") or entry.get("workers"))
-        if not busy:
-            self.owner.record.update(self.lane, state="off", reason=None)
-        self.owner.note("the Facilitator app's agent host went, which ended an agent (%s, lane %s); %s"
-                        % (self.agent, self.lane, "it is brought back with its cut-off turn once the host answers again"
-                           if busy else "it starts on its next card"))
-        with self._ask_ready:
-            self._ask_ready.notify_all()
-        self.api.abort()
-        self.client.close()
 
     def _failing(self, hand):
         """The hand-over of the card the agent failed on: the one whose claim the
@@ -3970,29 +3942,27 @@ class Lanes:
     started on in place of the setting's or the entry's default (the operator
     itself passes neither). An agent program
     is installed into folder's agents/ the first time it is needed (agents.py).
-    host is the socket of the Mac app's agent host that runs the agents, or a
-    function giving it now (None when the operator starts them itself); left
-    out, FACILITATOR_AGENT_HOST in environ names it (host_socket). A server's
-    operator gives a function that names none, so it never reads that. need_host is
-    the Mac operator's: with no host named, no agent starts, and none is brought
-    back, and nothing is posted, until one is (a test and a server's operator
-    start the programs themselves).
+    node_from is the operator's folder, whose own Node is the only one the agents
+    run on: the one the Facilitator app put there on the Mac, the one the server
+    downloaded on a paired server; left out (a test), the node FACILITATOR_NODE
+    in environ names. waiting is a function saying whether that Node is not
+    ready yet (a server's downloads still run; on the Mac its copy is not in
+    place), while which no agent starts or is brought back, with nothing posted;
+    waiting_words is the log's two lines about it, said once each: that nothing
+    starts until it is ready, and that it is.
 
     On a paired server (see the top of this file) door is the door.Door that
     gives each lane its own key at the agent door, in place of base, key_file
-    and seal_file; node_from is the operator's folder, whose downloaded Node is
-    the only one the agents run on; machine is the server's name on the board,
-    which the replies for a start that failed name it by (agents.server_words);
-    waiting a function saying whether the server's downloads are still running,
-    while which no agent starts or is brought back, with nothing posted;
-    node_failed a function giving why the last download of Node failed, or
-    None; and fetch a function that starts the downloads again, which a start
-    refused for want of Node calls, so the next message tries with what it
-    brings."""
+    and seal_file; machine is the server's name on the board, which the replies
+    for a start that failed name it by (agents.server_words); node_failed a
+    function giving why the last download of Node failed, or None; and fetch a
+    function that starts the downloads again, which a start refused for want of
+    Node calls, so the next message tries with what it brings."""
 
     def __init__(self, folder, base, key_file, table=None, home=None, session_meta=None, environ=None, note=None,
-                 seal_file=None, agent=None, model=None, host=None, need_host=False, limits_file=None,
-                 door=None, node_from=None, machine=None, waiting=None, node_failed=None, fetch=None):
+                 seal_file=None, agent=None, model=None, limits_file=None,
+                 door=None, node_from=None, machine=None, waiting=None, node_failed=None, fetch=None,
+                 waiting_words=None):
         self.folder = Path(folder)
         self.record = Record(folder)
         self.base, self.key_file = base, key_file
@@ -4011,19 +3981,17 @@ class Lanes:
         self._untrusted = {}            # lane -> since of the waiting cards not started for an untrusted folder
         self._fresh_texts = {}          # lane -> the handoff text its next start opens a new conversation with
         self._closing = threading.Event()   # the operator is ending: nothing more is started or answered
-        self._host = host
-        self.need_host = need_host
         self.limits_file = limits_file  # the board's claude-limits.json, or None: only the Mac's operator names one
-        self._host_away = False         # the app's agent host did not answer, or went while agents ran
-        self._host_said = False         # the log says it does not answer, until it answers again
+        self._away = False              # the Node was not ready, so agents left running in the record wait to be brought back
         self.door = door                # on a paired server: the lanes' keys at the agent door (door.py)
         self.node_from = node_from      # on a paired server: the operator folder whose Node alone is used
         self.machine = machine          # on a paired server: its name on the board
         self.wait_seconds = DOOR_WAIT_SECONDS if door is not None else WAIT_SECONDS
-        self._waiting = waiting         # on a paired server: whether its downloads still run
+        self._waiting = waiting         # whether the Node the agents run on is not ready yet
+        self._waiting_words = waiting_words or WAITING_WORDS
         self._node_failed = node_failed
         self._fetch = fetch
-        self._wait_said = False         # the log says the downloads hold the starts up, until they are done
+        self._wait_said = False         # the log says the Node holds the starts up, until it is ready
         self.setting = None             # the agent model setting the board sent last ("" for Default), or None
         self.downloads = agents.Downloads()     # the copies finish_installs downloads ahead, as the board is told
         self._finishing = None          # finish_installs's thread, while one runs
@@ -4046,82 +4014,66 @@ class Lanes:
     def lane_env(self, lane):
         return lane_env(self, lane)
 
-    # -- the Mac app's agent host
-    def host_socket(self):
-        """The socket of the Mac app's agent host that runs this operator's
-        agents, or None when the operator starts their programs itself: host as
-        given (a function is asked each time, since the operator reads mac.json
-        afresh at every poll), else FACILITATOR_AGENT_HOST in environ."""
-        if self._host is not None:
-            found = self._host() if callable(self._host) else self._host
-        else:
-            found = (self.environ if self.environ is not None else os.environ).get(acp.HOST_ENV)
-        return str(found) if found and os.path.isabs(str(found)) else None
-
-    def host_lost(self, mine=None):
-        """The app's agent host went, or did not answer a start: mine, an agent it
-        cut off, is no longer this operator's running one, and the agents left
-        running in the record are brought back once the host answers (_host_ready)."""
-        with self._lock:
-            if mine is not None and self._running.get(mine.lane) is mine:
-                del self._running[mine.lane]
-            self._host_away = True
-
-    def _host_ready(self):
-        """Whether agents can be started now: always when the operator starts
-        their programs itself; with the app's agent host, while it answers. The
-        first time it answers after it was away, the agents left running in the
-        record are brought back (_reload). The log says once that it does not
-        answer, and once that it answers again. On a paired server, the same
-        while its downloads still run: nothing starts, nothing is posted, and
-        once they are done the agents left running are brought back."""
+    # -- the Node the agents run on
+    def _ready(self):
+        """Whether agents can be started now: always, unless waiting says the
+        Node they run on is not ready (a paired server's downloads still run; on
+        the Mac the app has not put its copy in the operator folder). Then
+        nothing starts, nothing is posted, and the log says so once; once it is
+        ready the agents left running in the record are brought back
+        (_reload), and the log says that once."""
         if self._waiting is not None and self._waiting():
             with self._lock:
-                told, self._host_away, self._wait_said = self._wait_said, True, True
+                told, self._away, self._wait_said = self._wait_said, True, True
             if not told:
-                self.note("Node or an agent copy is still downloading on this server, so no agent starts or is "
-                          "brought back until that is done")
+                self.note(self._waiting_words[0])
             return False
-        path = self.host_socket()
-        if path is None:
-            if not self.need_host:
-                with self._lock:
-                    back, self._host_away, self._wait_said = self._host_away, False, False
-                if back:
-                    self.note("the downloads on this server are done; agents whose turns were cut off are brought back")
-                    self._reload()
-                return True
-            # no host is named: as for one that does not answer, nothing starts and the lanes wait
-            with self._lock:
-                told, self._host_away, self._host_said = self._host_said, True, True
-            if not told:
-                self.note("no Facilitator app with an agent host is named for this board, so no agent starts or is "
-                          "brought back until one is")
-            return False
-        if acp.host_answers(path):
-            with self._lock:
-                back, self._host_away, self._host_said = self._host_away, False, False
-            if back:
-                self.note("the Facilitator app's agent host answers again; agents whose turns it cut off are brought back")
-                self._reload()
-            return True
         with self._lock:
-            told, self._host_away, self._host_said = self._host_said, True, True
-        if not told:
-            self.note("the Facilitator app's agent host does not answer, so no agent starts until the app is open")
-        return False
+            back, self._away, self._wait_said = self._away, False, False
+        if back:
+            self.note(self._waiting_words[1])
+            self._reload()
+        return True
 
     # -- coming back
     def reload(self):
         """Bring back the agents the record says were running when the operator
         last ended (see the top of this file), each on a thread of its own since
         starting a program takes seconds. An agent already running or starting
-        here is left alone. While the app's agent host does not answer, nothing
-        is brought back yet (_host_ready). Returns the threads, which a test can
+        here is left alone. The program a dead operator left running is ended
+        first (end_leftovers), and, while the Node is not ready (_ready),
+        nothing is brought back yet. Returns the threads, which a test can
         join."""
-        if not self._host_ready():
+        self.end_leftovers()
+        if not self._ready():
             return []
         return self._reload()
+
+    def end_leftovers(self):
+        """The programs the record says were started by an operator that died
+        without ending them: each recorded pid that still runs with the start
+        time the record holds (acp.end_leftover) is ended, with everything below
+        it, before any agent is brought back. A pid that no longer runs, or runs
+        as another process, is left alone. Their cut-off turns come back as at
+        any reload. Returns how many were ended."""
+        ended = 0
+        for entry in self.record.all():
+            pid, started = entry.get("pid"), entry.get("pid_start")
+            # a program whose start time was not recorded cannot be told from another process by the pid alone, so it is
+            # never touched
+            if not (_whole(pid) and pid > 1 and _whole(started)):
+                continue
+            lane = entry.get("lane")
+            with self._lock:
+                mine = self._running.get(lane) or self._loading.get(lane)
+            if mine is not None and mine.client is not None and mine.client.pgid == pid:
+                continue
+            if acp.end_leftover(pid, started):
+                ended += 1
+                self.note("ended the program of an agent a dead operator left running (%s, lane %s)"
+                          % (entry.get("agent"), lane))
+            self.record.update(lane, pid=None, pid_start=None)
+        return ended
 
     def _reload(self):
         self.tidy()
@@ -4341,11 +4293,7 @@ class Lanes:
             try:
                 mine.reload(self.table, entry, top, previous, before_name)
             except Refusal as refused:
-                if refused.kind == HOST_KIND:
-                    self.host_lost()
-                    self.note("did not reload an agent (lane %s): the Facilitator app's agent host is away; it is "
-                              "brought back once the host answers" % lane)
-                elif not mine.stopping.is_set():
+                if not mine.stopping.is_set():
                     self.note("could not reload an agent (lane %s): %s" % (lane, refused))
                 mine = None
                 return refused
@@ -4588,8 +4536,8 @@ class Lanes:
         threads = []
         if self._closing.is_set():
             return threads
-        if not self._host_ready():
-            return threads      # the app is closed: the lanes wait, and nothing is posted
+        if not self._ready():
+            return threads      # the Node is not ready: the lanes wait, and nothing is posted
         for item in wanted[:WANTED_MAX] if isinstance(wanted, list) else ():
             if not isinstance(item, dict):
                 continue
@@ -4632,11 +4580,6 @@ class Lanes:
             except Refusal as refused:
                 if self._closing.is_set():
                     return      # the operator ending cut the start short: nothing to tell the person
-                if refused.kind == HOST_KIND:
-                    # the app closed meanwhile: the lane waits for it, with nothing posted
-                    self.host_lost()
-                    self.note("did not start an agent (lane %s): the Facilitator app's agent host is away" % lane)
-                    return
                 refused = self._on_server(refused)
                 self.note("did not start an agent (lane %s): %s" % (lane, " ".join(str(refused).split())))
                 with self._lock:
@@ -4745,8 +4688,8 @@ class Lanes:
         text is neither kept here nor in the mark's file (a restart, no file),
         so the lane goes on with its conversation. A new conversation that
         cannot start has the previous one picked up instead, the mark kept,
-        unless the setting asks for the other agent or the app's agent host is
-        away; the refusal is raised when neither starts."""
+        unless the setting asks for the other agent; the refusal is raised when
+        neither starts."""
         lane = entry["lane"]
         text, why = self._fresh_text(lane, _marks(entry))
         if text is None:
@@ -4758,7 +4701,7 @@ class Lanes:
             self._start(lane, agent, (self.model or "").strip(), real, project, previous=text)
             return True
         except Refusal as refused:
-            if refused.kind == HOST_KIND or moved or self._closing.is_set():
+            if moved or self._closing.is_set():
                 raise
             self.note("could not start a new conversation from the previous one's handoff (lane %s): %s; the "
                       "previous conversation is picked up again" % (lane, " ".join(str(refused).split())))
@@ -5081,8 +5024,8 @@ class Lanes:
             if refused is None:
                 return
             self.record.update(lane, working=[], crash=None)
-            if getattr(refused, "kind", None) == HOST_KIND or self._closing.is_set():
-                return      # the app closed, or the operator ends: nothing to tell the person
+            if self._closing.is_set():
+                return      # the operator ends: nothing to tell the person
             # a start refused for any other reason (its program not there, say) is its program not starting
             why = CRASH_WHY.get(getattr(refused, "kind", None), "program")
             self._tell_crash(lane, hand.card, False, why, mine.agent, {**info, "reason": str(refused)})
@@ -5191,8 +5134,6 @@ class Lanes:
         fenced folder real. The lane is running here before the caller lets the
         mark go, so it is never taken for neither. previous is the handoff text
         of a start from one (_start_from, Orchestrator.start)."""
-        if self.need_host and self.host_socket() is None:
-            raise Refusal("no Facilitator app with an agent host is named for this board", HOST_KIND)
         self._await_copies(agent)
         if not agent:
             _, pick = self.wanted()
@@ -5201,7 +5142,7 @@ class Lanes:
             else:
                 try:
                     agent = agents.choose(self.table, environ=self.environ, folder=self.folder,
-                                          host=self.host_socket() is not None, node_from=self.node_from)
+                                          node_from=self.node_from, server=self.door is not None)
                 except agents.AgentUnavailable as refused:
                     raise Refusal(str(refused), refused.kind, programs=refused.programs)
         if agent not in self.table:
@@ -5247,7 +5188,9 @@ class Lanes:
         """Remove the operator folder's installs of pins other than the one each
         package is pinned to now (agents.tidy), keeping every folder one of this
         operator's agents was started from and every folder the record says a
-        running agent was started from. Nothing is removed while one of this
+        running agent was started from. On the Mac it also removes the copies
+        of Node in node/ that the pin has moved past, keeping each one an agent
+        runs on (node_folder). Nothing is removed while one of this
         operator's agents is starting and has not got its folder yet. A failure
         is only logged: a folder left behind is removed at a later tidy."""
         try:
@@ -5265,6 +5208,14 @@ class Lanes:
                 if isinstance(entry, dict) and entry.get("package"):
                     for gone in agents.tidy(name, entry, self.folder, keep):
                         self.note("removed an unused install of %s (pin %s)" % (name, gone.name))
+            if self.node_from is not None and self.door is None:
+                # on the Mac the app puts each Node release in node/ and leaves the old one for the
+                # agents that started on it; it goes once none of them runs from it
+                keep_node = {o.node_folder for o in mine if o.node_folder}
+                keep_node.update(e["node_folder"] for e in self.record.all()
+                                 if e.get("state") == "running" and isinstance(e.get("node_folder"), str))
+                for gone in fetch.tidy_node(self.node_from, keep_node):
+                    self.note("removed an unused copy of Node (%s)" % gone.name)
         except Exception as problem:
             self.note("could not remove unused agent installs: %s" % type(problem).__name__)
 

@@ -45,11 +45,13 @@ export function bakedMatches(kind, baked) {
 
 // the folders a build of a kind carries beside the archive, copied in after packaging:
 // a release carries the board's Python and the board's program, uno the Python alone,
-// test and `owner` neither
+// test and `owner` neither; every kind carries Node, whose licence and pin are in
+// Resources/node and whose program is in Contents/Helpers (node.mjs), since every kind
+// runs agents
 export function carried(kind) {
-  if (kind.baked === "layout") return ["python", "board"];
-  if (kind.baked === "uno") return ["python"];
-  return [];
+  if (kind.baked === "layout") return ["python", "board", "node"];
+  if (kind.baked === "uno") return ["python", "node"];
+  return ["node"];
 }
 
 // where an install puts a kind's app in a folder, and the copy staged beside it first

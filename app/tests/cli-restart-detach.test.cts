@@ -1,16 +1,17 @@
 // A restart that quits the app to replace it carries on when the app closing ends
 // whatever started it.
 //
-// The app owns the agents it runs, so closing it ends an agent and the restart
-// command that agent ran, before the new copy is put in place and opened. The
-// restart therefore detaches (detach_from_caller) just before it asks the app to
+// The app owns its own terminal, and the shells in it, so closing the app ends a
+// restart that was run there, before the new copy is put in place and opened. (The
+// agents are the board's operator's, not the app's: closing the app leaves them.)
+// The restart therefore detaches (detach_from_caller) just before it asks the app to
 // close: a session of its own, standard input from /dev/null, its lines in a file
 // in the logs folder and, while anything reads them, on the terminal it was run
 // from. These tests run the CLI in a nested temporary folder against stand-ins that
-// are real processes: a stand-in "agent host" that starts the app (/bin/sleep), its
+// are real processes: a stand-in terminal's shell that starts the app (/bin/sleep), its
 // board guard and the restart command in one process group, and a guard that kills
 // that whole group the moment it is asked to close the app, as the app's closing
-// ended its agents. Building, placing and opening the app are stubbed, and the new
+// ended its terminal. Building, placing and opening the app are stubbed, and the new
 // copy is a stand-in too, so nothing outside the folder is built, opened or quit,
 // and each test stops only what it started.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -112,7 +113,7 @@ while True:
 
 // the app's board guard, as far as the CLI sees it. Asked to close the app (SIGINFO) it
 // notes that, then ends the app and itself, and with STANDIN_KILL_GROUP the whole
-// process group it is in, as the app's closing ended the agents it ran. The group is only
+// process group it is in, as the app's closing ended its terminal and what ran there. The group is only
 // killed when it is the stand-in host's own (STANDIN_KILL_PGID), never any other. A guard
 // with STANDIN_ADOPT_PID takes that running board over, as the new copy of the app does;
 // SIGUSR1 restarts the board
@@ -242,7 +243,7 @@ function commandScript(words: string[], tail = "") {
   ].join("\n");
 }
 
-// the stand-in host: the app, its guard and (when it runs one) the restart command, all in
+// the stand-in host (the app's own terminal's shell): the app, its guard and (when it runs one) the restart command, all in
 // the host's own process group, which the guard kills when asked to close the app. It
 // writes the app's record as the guard would, and ready.json once it has
 function hostScript(runCommand: boolean) {

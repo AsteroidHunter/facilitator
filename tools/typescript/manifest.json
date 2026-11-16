@@ -89,14 +89,6 @@
       "output": "app/sw.js"
     },
     {
-      "source": "desktop/electron/ts/agent-host.ts",
-      "output": "desktop/electron/src/agent-host.js"
-    },
-    {
-      "source": "desktop/electron/ts/agent-shim.ts",
-      "output": "desktop/electron/src/agent-shim.js"
-    },
-    {
       "source": "desktop/electron/ts/app-settings.ts",
       "output": "desktop/electron/src/app-settings.js"
     },
@@ -151,6 +143,10 @@
     {
       "source": "desktop/electron/ts/measure/hook.mts",
       "output": "desktop/electron/measure/hook.mjs"
+    },
+    {
+      "source": "desktop/electron/ts/node-copy.ts",
+      "output": "desktop/electron/src/node-copy.js"
     },
     {
       "source": "desktop/electron/ts/permissions.ts",
@@ -295,6 +291,10 @@
     {
       "source": "desktop/electron/ts/scripts/kinds.mts",
       "output": "desktop/electron/scripts/kinds.mjs"
+    },
+    {
+      "source": "desktop/electron/ts/scripts/node.mts",
+      "output": "desktop/electron/scripts/node.mjs"
     },
     {
       "source": "desktop/electron/ts/scripts/program.mts",

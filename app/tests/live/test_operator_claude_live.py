@@ -94,8 +94,8 @@ class Owner:
 
 def guard_environment():
     """This process's environment as the app's guard gives it to the operator:
-    PATH is the guard's fixed one. Off the app's agent host the only Node is the
-    one FACILITATOR_NODE names, which a live run names."""
+    PATH is the guard's fixed one. The only Node is the one FACILITATOR_NODE names,
+    which a live run names."""
     fixed = re.search(r'^FIXED_PATH = "([^"]+)"$', GUARD.read_text(), re.M).group(1)
     environ = dict(os.environ)
     environ["PATH"] = fixed

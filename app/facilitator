@@ -605,86 +605,44 @@ def on_app_env():
 # reads: the operator polls the board's own port proving it holds that key,
 # without sending it, and acts only on answers the board sealed with it. A start
 # replaces an operator of an earlier version, so restart and run bring in the one
-# on disk, but not while one of its agents is in the middle of a turn: it is
-# replaced once none is. When this board belongs to a Facilitator app that has an
-# agent host, the app runs the agents' programs on its own Node through it, and
-# mac.json names its socket (agent_host, agent_host_socket) on every start,
-# however the operator was started, so an operator started from a terminal with
-# the app closed still uses the app's host once the app is open. A clone with no
-# app, or with an app built before the host came, leaves it out, and its operator
-# starts no agent until a host is named.
+# on disk, but not while one of its agents is at work: it is replaced once none is.
+# The operator starts each agent's program itself, as its own child process, on the
+# copy of Node the Facilitator app puts in data/operator/node at each start; so the
+# agents outlive a board restart, an app update and an app crash, and end only
+# when the operator does (Quit, `facilitator stop`, uninstall, cleanup). On a Mac
+# with the app installed only the app's guard starts or replaces the operator, so
+# that what macOS asks of an agent names Facilitator, never Terminal: restart with
+# the app closed restarts the board and opens the app, whose guard starts it, and run
+# opens the app.
 OPERATOR_PROGRAM = HERE / "agent_operator" / "agent_operator.py"
 OPERATOR_FOLDER = DATA / "operator"
-OPERATOR_WAIT = 20      # seconds a start or a stop of the operator may take
-AGENT_HOST_PREFIX = "facilitator-"     # the host's socket folder: this and 12 digits of a SHA-256
-AGENT_HOST_MARK = b'"agent-host.js"'     # in a built app's app.asar header, when the app has the host
-ASAR_HEAD = 1024 * 1024                  # bytes of app.asar read for it: the header comes first
+OPERATOR_WAIT = 20      # seconds a start of the operator may take
+OPERATOR_STOP_WAIT = 60     # and a stop: it waits for the operator to end its agents, and, when it does not, kills it and
+                            # ends each recorded program itself (agent_operator.py, STOP_WAIT), which must not be cut off
+# what an app update that left the Python copy unchanged sets for the folder's own stop, so the
+# board is stopped and the operator, with the agents it keeps, is left running (stop_directly)
+KEEP_OPERATOR = "FACILITATOR_KEEP_OPERATOR"
 
 
-def operator_command(*words, agent_host=None):
+def operator_command(*words, wait=OPERATOR_WAIT):
     """The operator's own program, run for this Mac's folder, its words and
-    whether it said it worked: (ok, output). agent_host, when given, is passed
-    as FACILITATOR_AGENT_HOST."""
-    env = {**os.environ, "PATH": os.environ.get("PATH", "")}
-    if agent_host:
-        env["FACILITATOR_AGENT_HOST"] = str(agent_host)
+    whether it said it worked: (ok, output)."""
     try:
         done = subprocess.run([server_python(), "-B", str(OPERATOR_PROGRAM), "--folder", str(OPERATOR_FOLDER), *words],
-                              capture_output=True, text=True, timeout=OPERATOR_WAIT, env=env,
+                              capture_output=True, text=True, timeout=wait, env=dict(os.environ),
                               stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return False, ""
     return done.returncode == 0, (done.stdout or "").strip()
 
 
-def app_runs_agents():
-    """Whether this board's app runs the agents itself, through its agent host: a
-    downloaded app's board folder (the app copied it in), or a checkout whose
-    installed app (data/desktop-app.json names a bundle that is there) was built
-    with the host, its app.asar listing agent-host.js. An app built before the
-    host came leaves the operator starting the agents' programs itself until it
-    is built again (facilitator restart does, when the app's code changed)."""
-    if app_layout():
-        return True
-    bundle = (read_desktop_app() or {}).get("bundle")
-    if not (isinstance(bundle, str) and bundle and os.path.isdir(os.path.join(bundle, "Contents", "MacOS"))):
-        return False
-    try:
-        with open(os.path.join(bundle, "Contents", "Resources", "app.asar"), "rb") as f:
-            return AGENT_HOST_MARK in f.read(ASAR_HEAD)
-    except OSError:
-        return False
-
-
-def agent_host_socket():
-    """The socket the app's agent host listens on for this board, worked out as
-    the app works it out (desktop/electron/ts/agent-host.ts, socketFor):
-    agent-host.sock in a folder of this account's alone under macOS's per-user
-    temporary folder (getconf DARWIN_USER_TEMP_DIR, else TMPDIR), named after the
-    real path of data/operator, so the path stays short enough for a socket."""
-    try:
-        named = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], capture_output=True, text=True,
-                               timeout=5, stdin=subprocess.DEVNULL).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        named = ""
-    root = named if named.startswith("/") else tempfile.gettempdir()
-    digest = hashlib.sha256(os.path.realpath(str(OPERATOR_FOLDER)).encode("utf-8")).hexdigest()[:12]
-    return os.path.join(root, AGENT_HOST_PREFIX + digest, "agent-host.sock")
-
-
-def operator_set_up(port, agent_host=None):
-    """data/operator and the file telling the operator where the board is and,
-    when the board's app runs the agents (app_runs_agents, or the app's guard
-    names its host), where the app's agent host listens; made for this account
-    alone and written again each time, since the board may have moved to another
-    pair."""
+def operator_set_up(port):
+    """data/operator and the file telling the operator where the board is; made
+    for this account alone and written again each time, since the board may have
+    moved to another pair."""
     OPERATOR_FOLDER.mkdir(mode=0o700, exist_ok=True)
     os.chmod(OPERATOR_FOLDER, 0o700)
-    fields = {"board": f"http://127.0.0.1:{int(port)}", "key": str(AGENT_KEY)}
-    host = agent_host or (agent_host_socket() if app_runs_agents() else None)
-    if host:
-        fields["agent_host"] = str(host)
-    record = json.dumps(fields) + "\n"
+    record = json.dumps({"board": f"http://127.0.0.1:{int(port)}", "key": str(AGENT_KEY)}) + "\n"
     target = OPERATOR_FOLDER / "mac.json"
     tmp = target.with_name("mac.json.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -693,17 +651,16 @@ def operator_set_up(port, agent_host=None):
     os.replace(tmp, target)
 
 
-def start_operator(port, agent_host=None):
+def start_operator(port):
     """The operator running for the board on this port: one that runs already is
     left as it is and finds the board's address afresh, unless it is of an
-    earlier version, which is replaced once none of its agents is in the middle
-    of a turn. agent_host is the app's agent host, which the app's guard names.
+    earlier version, which is replaced once none of its agents is at work.
     True when it runs."""
     try:
-        operator_set_up(port, agent_host)
+        operator_set_up(port)
     except OSError:
         return False
-    return operator_command("start", "--quiet", agent_host=agent_host)[0]
+    return operator_command("start", "--quiet")[0]
 
 
 def stop_operator():
@@ -714,7 +671,7 @@ def stop_operator():
     ok_, said = operator_command("status")
     if not ok_:
         return False
-    return operator_command("stop")[0]
+    return operator_command("stop", wait=OPERATOR_STOP_WAIT)[0]
 
 
 def start_server():
@@ -1357,9 +1314,11 @@ def wait_for_new_copy(old_pid, port):
 
 # --- carrying on once the app is closed ---------------------------------------
 #
-# The app is the parent of the agents it runs, so a restart that an agent started
-# ends with the app: closing the app (close_for_new_copy) ends the agent, and with
-# it the command it ran, before the new copy is put in place and opened. So
+# The app is the parent of its own terminal (and the shells in it), so a restart run
+# from there ends with the app: closing the app (close_for_new_copy) ends the shell,
+# and with it the command it ran, before the new copy is put in place and opened. The
+# agents are not the app's: the operator runs them, so closing the app leaves them
+# and what they started. So
 # the restart first becomes a program of its own that nothing the app owns can end:
 # it forks, the fork starts a session of its own and forks again (the grandchild is
 # no descendant of the command that was run, and is a child of launchd once that
@@ -1651,8 +1610,8 @@ def bring_in_new_copy(app, port, dry, always=False):
         return desktop_app()
     old_pid = app["app_pid"] if app["running"] else None
     if app["running"]:
-        # closing the app ends the agents it runs, and with them whatever one of them
-        # started: this command, if an agent ran it. Carrying on without them first
+        # closing the app ends its own terminal, and with it whatever was started there:
+        # this command, if it ran there. Carrying on without the terminal first
         detach_from_caller(f"app: closing {APP_TITLE} could end whatever started this command,")
         print(f"app: closing {APP_TITLE}; the board keeps running.")
         if not close_for_new_copy(app):
@@ -2565,16 +2524,19 @@ def cmd_restart(args):
     if refusal:
         stop_here(refusal)
     print("Board restarted." if owner is not None else "Board started.")
-    # one that runs finds the board again by itself; one of an earlier version is
-    # replaced, as the app's restart does through its guard
-    if OPERATOR_PROGRAM.is_file() and not start_operator(port):
-        print(f"The program that keeps your agents running could not start. The reason may be in {OPERATOR_FOLDER / 'operator.log'}.")
 
     # on the Mac only the app shows the board, and it is not running here (a
     # running one restarted the board itself above), so nothing shows it now
     app = desktop_app()
     if app["installed"]:
+        # the operator is the app's to start: its guard does, once it has adopted this board, so what
+        # macOS asks of an agent names Facilitator and not this terminal
         open_desktop_app(app["bundle"], False)
+        return
+    # no app: one that runs finds the board again by itself; one of an earlier version is
+    # replaced, as the app's restart does through its guard
+    if OPERATOR_PROGRAM.is_file() and not start_operator(port):
+        print(f"The program that keeps your agents running could not start. The reason may be in {OPERATOR_FOLDER / 'operator.log'}.")
 
 
 def restart_through_app(app, port, dry):
@@ -2650,7 +2612,7 @@ def stop_dry_run(cfg, port, owner, force):
         print(f"stop (dry run): would stop the board on port {port} (pid {owner[0]}).")
     else:
         print(f"stop (dry run): the board is not running on port {port}.")
-    if (OPERATOR_FOLDER / "mac.json").is_file():
+    if (OPERATOR_FOLDER / "mac.json").is_file() and os.environ.get(KEEP_OPERATOR) != "1":
         print("stop (dry run): the program that keeps your agents running would be stopped too, if it runs.")
     if force and owner is not None:
         print("stop (dry run): with --force the server would be ended outright if it "
@@ -2740,7 +2702,9 @@ def stop_directly(cfg, args):
         if refusal:
             sys.exit(f"stop: {refusal}")
         print("Board stopped.")
-    if stop_operator():
+    if os.environ.get(KEEP_OPERATOR) == "1":
+        pass    # an app update that changed no Python: the operator and the agents it keeps run on
+    elif stop_operator():
         print("The program that keeps your agents running stopped too.")
     # last, because it can be slow, and it must never change the outcome
     if bridge_set_up():
@@ -4711,6 +4675,14 @@ def remove_install_artifacts(owned, keep, labels=INSTALL_ARTIFACTS):
         INSTALL_RECORD.unlink()
 
 
+def remove_operator_node():
+    """The copy of Node the app made in data/operator/node for the agents, which
+    goes whatever is asked about the data (as data/.venv does): only the app
+    makes it, and the operator that ran on it is stopped by now."""
+    if remove_path(OPERATOR_FOLDER / "node"):
+        ok("Removed the copy of Node the app made for your agents.")
+
+
 def cmd_uninstall(args):
     """Take away exactly what install made. Right after the banner, asks
     whether to keep the board's data, and deletes it only after a no and
@@ -4736,6 +4708,7 @@ def cmd_uninstall(args):
     print()
     import shell_integration
     remove_shell_integration(shell_integration)
+    remove_operator_node()
     remove_install_artifacts(owned, keep)
 
     deleted = not keep and remove_board_data()
@@ -4959,6 +4932,7 @@ def cmd_cleanup(args):
                     + shlex.quote(str(library / PYTHON_COPY / "bin" / "python3")) + " "
                     + shlex.quote(str(HERE / "facilitator")) + " cleanup")
     remove_shell_integration(shell_integration)
+    remove_operator_node()
     # only what a record names: in the app's board folder the rest is the app's, not
     # an install's, and data/.venv goes below whatever the record says
     remove_install_artifacts(owned, keep, [label for label in INSTALL_ARTIFACTS if label in owned and label != ".venv"])

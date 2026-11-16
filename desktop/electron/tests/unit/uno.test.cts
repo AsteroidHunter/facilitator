@@ -13,21 +13,21 @@ const MAIN = path.join(__dirname, "..", "..", "src", "main.js");
 
 test("each kind of build's start steps, as the architecture's table has them", () => {
   // the test build (no layout) and the personal build (a cloned folder baked in) run the
-  // board from that folder as it is, with the agent host
+  // board from that folder as it is. no kind has an agent host step: every one carries Node, which the app puts in
+  // place at every start (node-copy.js), and the board's operator runs the agents on it
   const fromFolder = { stepAside: false, settingsFolder: null, program: null, setupMissing: null,
-                       moveCheck: false, selfMove: false, updates: false, agentHost: true };
+                       moveCheck: false, selfMove: false, updates: false };
   assert.deepEqual(startSteps(null), fromFolder);
   assert.deepEqual(startSteps("checkout"), fromFolder);
   // a release build: W1 first, electron's own folder, the program from the bundle, the setup
   // screen (with the move at first open), the 7-day check and its Trash, the move into
   // Applications and its own updates
   assert.deepEqual(startSteps("app"), { stepAside: true, settingsFolder: null, program: "bundle", setupMissing: "setup",
-                                        moveCheck: true, selfMove: true, updates: true, agentHost: true });
+                                        moveCheck: true, selfMove: true, updates: true });
   // Uno: its own folder, the program already there, W2 in place of the setup screen, and
   // never the 7-day check with its Trash, the move into Applications, updates or W1
   assert.deepEqual(startSteps("uno"), { stepAside: false, settingsFolder: "Facilitator Uno", program: "present",
-                                        setupMissing: "not-set-up", moveCheck: false, selfMove: false, updates: false,
-                                        agentHost: true });
+                                        setupMissing: "not-set-up", moveCheck: false, selfMove: false, updates: false });
   // each call is a table of its own: changing one changes no other start
   const first = startSteps("uno");
   first.moveCheck = true;
@@ -97,7 +97,10 @@ test("main.js steps aside first, sets Uno's folder before the lock, and asks the
   assert.equal(main.split("onSetupNeeded();").length - 1, 1, "the setup screen is shown from somewhere else too");
   assert.match(main, /status\.show\("error", NOT_SET_UP, begin\);/);
   assert.match(main, /if \(!steps\.selfMove \|\| !movesToApplications\(/);
-  assert.match(main, /if \(!steps\.agentHost \|\| agentHost \|\| !config\.folder\) return;/);
+  // Node is put in place before the program copy and before the guard, for every kind of build
+  assert.match(main, /if \(steps\.program === "bundle" && !await nodeInPlace\(\)\) return;\n\s+const got = await prepareBoardFolder\(/);
+  assert.match(main, /nodeInPlace\(\)\.then\(ok => \{ if \(ok && !\(guard && guard\.alive\(\)\)\) launchGuard\(\); \}/);
+  assert.doesNotMatch(main, /agentHost|AgentHost|agent-host|agent-shim/);
   // the layout itself is asked nowhere else for a start step
   assert.doesNotMatch(main, /layout === "app"/);
 });
