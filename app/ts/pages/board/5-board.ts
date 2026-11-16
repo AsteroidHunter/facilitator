@@ -8457,7 +8457,7 @@ function renderMiniCards(state: BoardReading){
 // ---- the carousel: the workspace's other chats as a queue -----------------
 // Front: chats the agent has addressed (yellow), newest first. Back: chats
 // answered and waiting on the agent (green), the just-answered one last.
-// cardState, queueState, awaitsYou, viewFilter, viewPool and poolOf are shared
+// cardState, queueState, awaitsYou, viewPool and poolOf are shared
 // with the phone page in card-logic.js. the desktop narrows the lane's pool to
 // the chosen workspace, and hands poolOf that test here
 poolScope = state => { const w = curWs(state); return w ? (b => b.ws === w.id) : null; };

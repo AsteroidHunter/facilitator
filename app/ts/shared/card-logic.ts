@@ -2729,7 +2729,6 @@ function viewFilterFor(b: HostBox, view: string){
        : view === "docked" ? !!b.docked && s !== "done" && s !== "parked"
        : (!b.docked && s !== "done" && s !== "parked");
 }
-function viewFilter(b: HostBox){ return viewFilterFor(b, curView()); }
 // the one section a card stands in, read off the very filter the four sections
 // are drawn from, so a card's chips can never name a section its tab disagrees
 // with. done outranks parked there, so a card the board holds both ways is done
