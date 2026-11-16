@@ -146,7 +146,7 @@ sys.path.insert(0, str(HERE))
 
 from board import (BACKOFF, CHALLENGE_SHAPE, HOLD, KEY_FILE, SLACK, Unreachable, door_post,  # noqa: E402
                    read_secret, sealed_post)
-from folders import OPS, answer  # noqa: E402
+from folders import answer  # noqa: E402
 
 REMOTE_FILE = HERE / "remote.json"
 MAC_FILE = "mac.json"          # in the Mac's folder: {board, key}
