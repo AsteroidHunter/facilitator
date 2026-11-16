@@ -561,7 +561,7 @@ test("the narrow view hears the board's lines through the board and reads by its
 
 test("the narrow view's host hands the line only to its own phone document, and lets go when it goes", () => {
   assert.match(HOST, /listen\(source, page\) \{\n\s+if \(!options\.line \|\| source !== childWindow\) return null;/);
-  assert.match(HOST, /lost\(source\) \{\n\s+if \(source !== childWindow\) return;\n\s+if \(relay\) \{ relay\.stop\(\); relay = null; \}/);
+  assert.match(HOST, /lost\(source, reloadingItself\) \{\n\s+if \(source !== childWindow\) return;\n\s+if \(relay\) \{ relay\.stop\(\); relay = null; \}/);
   assert.ok(DESK.includes("view.createHost({ window, adapter, line: deskLine,"), "the board does not hand its line to the narrow view");
 });
 
