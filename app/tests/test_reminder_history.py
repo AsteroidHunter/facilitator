@@ -19,7 +19,7 @@ demo's, the Mac in Phoenix, the schedules' clock in the test's hands.
   deleted   a card deleted for good ends the reminders on it
   save      a save that fails records nothing; a history that cannot be
             written never fails the save
-  route     box= or owner=, id=, limit= and before= pages, newest first, times
+  route     box= or project=, id=, limit= and before= pages, newest first, times
             in the person's zone, refusals in words, agents only
   door      a server's agent reads its own lane's history alone
   backfill  the posts an older board kept in the transcript and the reminders
@@ -126,9 +126,9 @@ class Answered(Base):
     def claim(self, agent="sonnet"):
         # the name the listener gives is the lane's from then on; later tests start without one
         self.addCleanup(S._agent_names.pop, "facilitator", None)
-        status, got = self.wait(f"owner=facilitator&timeout=2&agent={agent}")
+        status, got = self.wait(f"project=facilitator&timeout=2&agent={agent}")
         self.assertEqual((status, got.get("box")), (200, "m1"), got)
-        self.assertEqual(self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")[0], 200)
+        self.assertEqual(self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")[0], 200)
         return got
 
     def test_the_reply_to_the_claim_that_handed_it_over_is_an_answered_event(self):
@@ -277,25 +277,25 @@ class Save(Base):
 
 
 class Route(Base):
-    def test_box_owner_one_reminder_and_pages(self):
+    def test_box_project_one_reminder_and_pages(self):
         a = self.schedule({"text": "a", "every": "1 hour"})[1]["id"]
         b = self.schedule({"text": "b", "every": "2 hours"})[1]["id"]
         self.schedule({"text": "c", "every": "1 hour"}, box="m2")
         self.schedule({"text": "d", "every": "1 hour"}, box="m3")
         self.assertEqual([e["text"] for e in self.history()["events"]], ["b", "a"])
-        self.assertEqual([e["text"] for e in self.history("owner=facilitator")["events"]], ["c", "b", "a"])
-        self.assertEqual([e["text"] for e in self.history("owner=demo")["events"]], ["d"])
+        self.assertEqual([e["text"] for e in self.history("project=facilitator")["events"]], ["c", "b", "a"])
+        self.assertEqual([e["text"] for e in self.history("project=demo")["events"]], ["d"])
         self.assertEqual([e["id"] for e in self.history(f"box=m1&id={a}")["events"]], [a])
-        first = self.history("owner=facilitator&limit=2")
+        first = self.history("project=facilitator&limit=2")
         self.assertEqual(([e["text"] for e in first["events"]], first["more"]), (["c", "b"], True))
-        rest = self.history(f"owner=facilitator&limit=2&before={first['before']}")
+        rest = self.history(f"project=facilitator&limit=2&before={first['before']}")
         self.assertEqual(([e["text"] for e in rest["events"]], rest["more"], rest["before"]), (["a"], False, None))
         self.assertEqual(self.history("box=m99")["events"], [])
         self.assertNotEqual(a, b)
 
     def test_refusals_in_words(self):
-        for query, word in (("", "name the card"), ("box=m1&owner=facilitator", "name the card"),
-                            ("owner=nobody", "unknown owner"), ("box=m1&limit=0", "limit"),
+        for query, word in (("", "name the card"), ("box=m1&project=facilitator", "name the card"),
+                            ("project=nobody", "unknown project"), ("box=m1&limit=0", "limit"),
                             ("box=m1&limit=501", "limit"), ("box=m1&limit=x", "limit"),
                             ("box=m1&before=x", "before")):
             with self.subTest(query=query):
@@ -313,11 +313,11 @@ class Door(ts.Lanes):
     def test_a_servers_agent_reads_its_own_lanes_history_alone(self):
         self.schedule({"text": "mine", "every": "1 hour"}, box="m3")
         self.schedule({"text": "theirs", "every": "1 hour"}, box="m1")
-        status, said = self.door("GET", "/schedules/history", "owner=demo")
+        status, said = self.door("GET", "/schedules/history", "project=demo")
         self.assertEqual((status, [e["text"] for e in said["events"]]), (200, ["mine"]))
         status, said = self.door("GET", "/schedules/history", "box=m3")
         self.assertEqual((status, [e["text"] for e in said["events"]]), (200, ["mine"]))
-        self.assertEqual(self.door("GET", "/schedules/history", "owner=facilitator")[0], 403)
+        self.assertEqual(self.door("GET", "/schedules/history", "project=facilitator")[0], 403)
         self.assertEqual(self.door("GET", "/schedules/history", "box=m1")[0], 403)
         # a card no longer kept answers only what the lane's own events say
         status, said = self.door("GET", "/schedules/history", "box=m99")
@@ -366,7 +366,7 @@ class Backfill(Base):
             (self.dir / name).unlink(missing_ok=True)
         self.start()
         got = [(e["event"], e["outcome"], e["id"], e["box"], e["lane"], e["text"], e["source"])
-               for e in reversed(self.history("owner=facilitator&limit=500")["events"])]
+               for e in reversed(self.history("project=facilitator&limit=500")["events"])]
         self.assertEqual(got, [
             ("fired", "late", "r1", "m1", "facilitator", "Call the bank", "backfill"),
             ("ended", "ran out", "r1", "m1", "facilitator", "Call the bank", "backfill"),
@@ -378,7 +378,7 @@ class Backfill(Base):
             ("set", "", live, "m2", "facilitator", "Still to come", "backfill"),
             ("changed", "paused", live, "m2", "facilitator", "Still to come", "backfill"),
         ])
-        demo = self.history("owner=demo")["events"]
+        demo = self.history("project=demo")["events"]
         self.assertEqual([(e["event"], e["outcome"], e["details"].get("followUp")) for e in reversed(demo)],
                          [("fired", "on time", "done"), ("ended", "work done", None)])
         late = self.history("box=m1")["events"][1]

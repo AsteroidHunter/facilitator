@@ -14,8 +14,8 @@ const ROOT = path.resolve(__dirname, "..");
 const PAGE_FILES = ["index.html", "page.html", "m.html", "m-sw.js", "m-manifest.json", "sw.js", "manifest.json",
   "cm-markdown.js", "compose-format.js", "card-markdown.js", "card-logic.js", "card-report.js", "card-tokens.css"];
 const SEED = { title: "fixture board", items: [
-  { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-  { id: "1.1", bucket: "now", title: "Fixture lane", owner: "pastureland", context: "Invented lane" },
+  { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+  { id: "1.1", bucket: "now", title: "Fixture lane", project: "pastureland", context: "Invented lane" },
 ] };
 
 // seed, config: the board's first words and its run.config.json. env: extra

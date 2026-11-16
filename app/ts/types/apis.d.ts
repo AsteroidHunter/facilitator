@@ -310,11 +310,11 @@ interface PhoneViewParts {
   tick?: () => void;
 }
 // what a page hands the other at a hand-over (its adapter's capture): the project (null
-// from the board while the server names none, the board's activeOwner), the
+// from the board while the server names none, the board's activeProject), the
 // card on show and whether it is being browsed, whether the home page is up, the
 // reading's revision, the list's view, each project's last card, and the drafts
 interface PhoneViewState {
-  owner: string | null;
+  project: string | null;
   id: string | null;
   browsing: boolean;
   home: boolean;
@@ -1125,7 +1125,7 @@ interface FolderPickerApi {
 interface GraphNode {
   id: string;
   title: string;
-  owner: string;
+  project: string;
   section: string;
   made: number | null;
   changed: number | null;

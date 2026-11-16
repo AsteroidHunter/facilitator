@@ -41,10 +41,10 @@ async function boxState() {
 }
 
 async function claim() {
-  const delivery = await api("/wait?owner=facilitator&timeout=1&agent=test");
+  const delivery = await api("/wait?project=facilitator&timeout=1&agent=test");
   assert.equal(delivery.status, 200);
   assert.equal(delivery.body.box, "m1");
-  const ack = await api(`/ack?owner=facilitator&token=${delivery.body.ack}`, { method: "POST" });
+  const ack = await api(`/ack?project=facilitator&token=${delivery.body.ack}`, { method: "POST" });
   assert.equal(ack.status, 200);
   return delivery.body;
 }
@@ -101,7 +101,7 @@ before(async () => {
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "state test",
-    items: [{ id: "m1", bucket: "meta", title: "State test", owner: "facilitator" }],
+    items: [{ id: "m1", bucket: "meta", title: "State test", project: "facilitator" }],
   }));
 
   origin = `http://127.0.0.1:${port}`;
@@ -138,7 +138,7 @@ test("a stale /note is refused and leaves the card, its claim and its messages a
   assert.equal(after.board.rev, before.board.rev, "a refused note saved the board");
   assert.deepEqual((await api("/thread?box=m1&n=20")).body.messages, threadBefore,
     "a refused note wrote a row into the card's history");
-  assert.deepEqual((await api("/unread?owner=facilitator")).body, { queued: 0, claimed: 1 });
+  assert.deepEqual((await api("/unread?project=facilitator")).body, { queued: 0, claimed: 1 });
 
   // the older removed path now points at the same answer
   result = await api("/reply?box=m1&quiet=1", { method: "POST", body: "Legacy progress" });
@@ -252,7 +252,7 @@ test("a stale /progress is refused and leaves the card, its claim, its messages 
   assert.equal(after.board.busy.facilitator, "m1", "a refused progress update let the claim go");
   assert.equal(after.board.rev, before.board.rev, "a refused progress update saved the board");
   assert.deepEqual((await api("/thread?box=m1&n=50")).body.messages, threadBefore);
-  assert.deepEqual((await api("/unread?owner=facilitator")).body, { queued: 0, claimed: 1 });
+  assert.deepEqual((await api("/unread?project=facilitator")).body, { queued: 0, claimed: 1 });
   const savedAfter = await readFile(path.join(dataOf(fixtureDir), "state.json"), "utf8");
   assert.equal(savedAfter, savedBefore, "a refused progress update wrote the board's file");
   assert.ok(JSON.parse(savedAfter).busy_ts.facilitator > 0, "the claim's steal timer was not running");

@@ -37,13 +37,13 @@ const SECOND = 1000, MINUTE = 60 * SECOND;
 
 interface KeptOp {
   id: string; kind: "send" | "create"; ts: number; tries: number; waiting: boolean; asked: number; state: string;
-  box?: string; text?: string; owner?: string; src?: string;
+  box?: string; text?: string; project?: string; src?: string;
 }
 interface PhoneOps {
   state: string; kind: string; id: string; fresh?: boolean; why?: string;
 }
 interface PhoneCtx {
-  activeOwner: string;
+  activeProject: string;
   homeOpen: boolean;
   mintOp(kind: string, fields: object): PhoneOps;
   runOps(lane: string): void;
@@ -80,7 +80,7 @@ function phone(kept: KeptOp[] = []) {
     phoneEnterAgain: null, clearPhoneEnterAgain() {}, letGoTitleCatch() {},
     lastRev: null, poll() {},
     els: { 1: { sentItems: [] } },
-    homeOpen: false, activeOwner: "facilitator",
+    homeOpen: false, activeProject: "facilitator",
   };
   const ctx = vm.createContext(sandbox) as PhoneCtx & import("node:vm").Context;
   vm.runInContext(line(LOGIC, "const RETRY_MIN_MS") + block(LOGIC, "function backoffMs(") +
@@ -115,12 +115,12 @@ const noRecordNote = "The card could not be made: the board has no record of it"
 // the phone as the plus leaves it: a press that has just gone out and not got through
 async function pressed() {
   const p = phone();
-  const op = p.ctx.mintOp("create", { owner: "facilitator", src: "phone-plus" });
+  const op = p.ctx.mintOp("create", { project: "facilitator", src: "phone-plus" });
   op.fresh = true;
   p.ctx.runOps("create");
   await p.settle();
   assert.equal(p.sent.length, 1, "the press did not go out at once");
-  assert.match(p.sent[0], /^\/create\?owner=facilitator&op=/);
+  assert.match(p.sent[0], /^\/create\?project=facilitator&op=/);
   return { p, op };
 }
 
@@ -152,7 +152,7 @@ test("a new card's request is not sent again once the press is over 15 seconds o
   assert.equal(p.ops().length, 0);
   assert.deepEqual(p.notes, [unsureNote, noRecordNote]);
   // and the next press makes a card as it always did
-  const next = p.ctx.mintOp("create", { owner: "facilitator", src: "phone-plus" });
+  const next = p.ctx.mintOp("create", { project: "facilitator", src: "phone-plus" });
   next.fresh = true;
   p.ctx.runOps("create");
   await p.settle();
@@ -161,7 +161,7 @@ test("a new card's request is not sent again once the press is over 15 seconds o
 });
 
 for (const [name, leave] of [
-  ["the reader moves to another project", (p: ReturnType<typeof phone>) => { p.ctx.activeOwner = "other"; }],
+  ["the reader moves to another project", (p: ReturnType<typeof phone>) => { p.ctx.activeProject = "other"; }],
   ["the home page opens", (p: ReturnType<typeof phone>) => { p.ctx.homeOpen = true; }],
 ] as const) {
   test(`a new card's request is not sent again after ${name}, and nothing is said about it`, async () => {
@@ -180,7 +180,7 @@ for (const [name, leave] of [
 }
 
 test("a new card's request kept across a reload is not sent again", async () => {
-  const p = phone([{ id: "kept-create", kind: "create", owner: "facilitator", src: "phone-plus",
+  const p = phone([{ id: "kept-create", kind: "create", project: "facilitator", src: "phone-plus",
     ts: 1_800_000_000_000 - 3 * SECOND, tries: 2, waiting: true, asked: 0, state: "pending" }]);
   p.ctx.loadOps();
   p.ctx.wakeOps();
@@ -198,7 +198,7 @@ test("a new card's request kept across a reload is not sent again", async () => 
 });
 
 test("a card that did land after all is shown from the board's receipt, not made twice", async () => {
-  const p = phone([{ id: "kept-landed-create", kind: "create", owner: "facilitator", src: "phone-plus",
+  const p = phone([{ id: "kept-landed-create", kind: "create", project: "facilitator", src: "phone-plus",
     ts: 1_800_000_000_000 - 3 * SECOND, tries: 1, waiting: false, asked: 0, state: "pending" }]);
   p.ctx.loadOps();
   p.ctx.wakeOps();
@@ -213,7 +213,7 @@ test("a card that did land after all is shown from the board's receipt, not made
 test("a message keeps its retries: after a reload, in another project, with home open, ten minutes on", async () => {
   const p = phone([{ id: "kept-send", kind: "send", box: "1", text: "Typed with the network cut",
     ts: 1_800_000_000_000 - 10 * MINUTE, tries: 6, waiting: true, asked: 0, state: "pending" }]);
-  p.ctx.activeOwner = "other";
+  p.ctx.activeProject = "other";
   p.ctx.homeOpen = true;
   p.ctx.loadOps();
   p.ctx.wakeOps();

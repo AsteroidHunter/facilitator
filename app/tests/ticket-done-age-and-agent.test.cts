@@ -134,7 +134,7 @@ const PAINT = {
     const tiklist = new FakeElement("div"), chips = new FakeElement("div");
     const document: { getElementById(id: "tiklist" | "chips"): FakeElement } = { getElementById: id => ({ tiklist, chips })[id] };
     const render = new Function("document", "Date", "curWs", "poolOf", "viewFilter", "queueState",
-      "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeOwner",
+      "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeProject",
       "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket",
       `${functionSource(HTML.page, "renderCarousel", "ord")}; return renderCarousel;`,
@@ -160,7 +160,7 @@ const ticket = (where: keyof typeof PAINT, pool: Partial<BoardBox>[], view: stri
 
 const NOW = Date.now() / 1000;
 const live: (name: string) => Record<string, LaneAgent> = name => ({ lane: { name, alive: true } });
-const card: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "A card", owner: "lane", bg: false, task: "", ball: "you",
+const card: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "A card", project: "lane", bg: false, task: "", ball: "you",
   replies: 1, pending: 0, agentTs: NOW - 401 * 86400, state: "yours", ...extra });
 const done: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => card({ done: true, state: "done", ...extra });
 

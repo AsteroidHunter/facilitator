@@ -92,23 +92,23 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
                                                 [route, body]);
     const cards: any[] = [];
     for (const title of ["Tour card one", "Tour card two"]) {
-      const made = await h.api(info, "POST", "/create?owner=facilitator", title);
+      const made = await h.api(info, "POST", "/create?project=facilitator", title);
       await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id), "An answer for " + title + ".");
       cards.push(made.id);
     }
     await until(ids => ids.every(id => typeof els !== "undefined" && !!els[id]), cards, 15000);
 
     await item("the project pill and Command-1 to 3", async () => {
-      const owners = await read(() => rowsOf(lastState));
+      const projects = await read(() => rowsOf(lastState));
       await blur();
       await board.keyboard.press("Meta+3");
-      await until(o => activeOwner === o, owners[2]);
+      await until(o => activeProject === o, projects[2]);
       await board.keyboard.press("Meta+2");
-      await until(o => activeOwner === o, owners[1]);
+      await until(o => activeProject === o, projects[1]);
       await board.keyboard.press("Meta+1");
-      await until(o => activeOwner === o, owners[0]);
+      await until(o => activeProject === o, projects[0]);
       await h.capture(app, path.join(shots, "projects.png"));
-      return { owners, commandThree: owners[2], commandTwo: owners[1], commandOne: owners[0] };
+      return { projects, commandThree: projects[2], commandTwo: projects[1], commandOne: projects[0] };
     });
 
     await item("browsing and Enter", async () => {
@@ -150,7 +150,7 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
 
     await item("a card's picture opens in its viewer and Escape closes it", async () => {
       const url = (await h.api(info, "POST", "/upload?name=tour-picture.png", png(96, 64))).url;
-      const made = await h.api(info, "POST", "/create?owner=facilitator", "Picture card");
+      const made = await h.api(info, "POST", "/create?project=facilitator", "Picture card");
       await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id), "A picture:\n\n![tour](" + url + ")\n");
       await pick(made.id);
       const img = board.locator("#box-" + made.id + " img.shot").first();
@@ -193,7 +193,7 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
     });
 
     await item("the Bin: a card moved there is listed in Settings, and restored", async () => {
-      const made = await h.api(info, "POST", "/create?owner=facilitator", "Card for the Bin");
+      const made = await h.api(info, "POST", "/create?project=facilitator", "Card for the Bin");
       await until(id => typeof els !== "undefined" && !!els[id], made.id, 15000);
       const binned = await pagePost("/bin?box=" + encodeURIComponent(made.id));
       if (binned !== 200) throw new Error("the Bin refused the card: " + binned);
@@ -224,7 +224,7 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
     await item("the page view", async () => {
       await h.within(app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("page-view").click()), 5000);
       await h.waitFor(() => board.url(), u => u === info.origin + "/page", 15000);
-      await until(() => typeof ownerReady !== "undefined" && ownerReady && document.body.classList.contains("docview"), undefined, 15000);
+      await until(() => typeof projectReady !== "undefined" && projectReady && document.body.classList.contains("docview"), undefined, 15000);
       await h.capture(app, path.join(shots, "page-view.png"));
       const t = Date.now();
       await h.within(app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("board").click()), 5000);
@@ -244,7 +244,7 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
                                 alpha.id, 10000);
       await h.capture(app, path.join(shots, "search.png"));
       await board.keyboard.press("Enter");
-      await until(id => !searchOpen && selectedId === id && activeOwner === "alpha", alpha.id, 10000);
+      await until(id => !searchOpen && selectedId === id && activeProject === "alpha", alpha.id, 10000);
       await board.locator("#searchbtn").click();
       await until(() => searchOpen);
       await board.keyboard.press("Escape");
@@ -332,7 +332,7 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
       // the fixture lives in the temporary folder, which the server reads through its links
       const want = fs.realpathSync(path.join(info.env.HOME, "projects", "picked"));
       const lane = await until(folder => lastState && lastState.pwds &&
-        Object.keys(lastState.pwds).find(ow => lastState.pwds[ow] === folder), want, 10000).catch(() => null);
+        Object.keys(lastState.pwds).find(pid => lastState.pwds[pid] === folder), want, 10000).catch(() => null);
       if (!lane) throw new Error("no lane names the picked folder: " + JSON.stringify(await read(() => lastState.pwds || {})));
       const closed = await until(() => !document.querySelector(".fp-panel"), undefined, 5000).catch(() => false);
       return { shown, projectStatus, lane, pickerClosed: closed };

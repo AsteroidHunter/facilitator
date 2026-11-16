@@ -33,7 +33,7 @@ async function get<T = any>(route: string): Promise<T> {
 const statePath = () => path.join(board.data, "state.json");
 const transcriptPath = () => path.join(board.data, "transcript.jsonl");
 const saved: () => Promise<CardLinksState> = async () => JSON.parse(await readFile(statePath(), "utf8"));
-const make = async (title: string, owner = "facilitator"): Promise<string> => (await post(`/create?owner=${owner}`, title)).id;
+const make = async (title: string, project = "facilitator"): Promise<string> => (await post(`/create?project=${project}`, title)).id;
 const all: () => Promise<AllLinksAnswer> = () => get("/links/all");
 const pairs: (list: AllLinksAnswer["links"]) => string[][] = list => list.map(l => [l.from, l.to]);
 const ids: (list: { id: string }[]) => string[] = list => list.map(c => c.id);
@@ -69,12 +69,12 @@ test("every link oldest first and every card it touches, across lanes, each card
   assert.deepEqual(ids(read.cards), order, "the cards in board order");
   assert.ok(!ids(read.cards).includes(lone), "a card with no link is not in it");
   for (const card of read.cards) {
-    assert.deepEqual(Object.keys(card), ["id", "title", "owner", "section", "made", "changed", "branch", "status"]);
+    assert.deepEqual(Object.keys(card), ["id", "title", "project", "section", "made", "changed", "branch", "status"]);
     assert.deepEqual(card, await get(`/props?box=${card.id}`), `${card.id} reads as /props reads it`);
   }
   const byId = Object.fromEntries(read.cards.map(x => [x.id, x]));
   assert.equal(byId[a].section, "done", "the section as it is now");
-  assert.equal(byId[lane].owner, "pastureland", "a link may join cards of different lanes");
+  assert.equal(byId[lane].project, "pastureland", "a link may join cards of different lanes");
   assert.equal(byId[b].branch!.value, "v0/phase-one");
   assert.equal(byId[b].status!.value, "building");
   assert.equal(byId[c].branch, null);
@@ -133,7 +133,7 @@ test("a reading stores nothing: no save, no transcript row", async () => {
 test("the times of seed cards, a project's first card and an id used again are /props's own", async () => {
   // a new project's first card is made with the project's row, not a create row
   const project = await post("/project?name=links-all-lane", homedir());
-  const omni = (await saved()).boxes.find(x => x.owner === project.id)!.id;
+  const omni = (await saved()).boxes.find(x => x.project === project.id)!.id;
   const a = await make("Times: linked to the seed");
   await post(`/link?from=${a}&to=0&agent=claude`);
   await post(`/link?from=${omni}&to=${a}&agent=claude`);

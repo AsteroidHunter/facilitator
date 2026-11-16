@@ -27,7 +27,7 @@ test("the new tab's builder serves the new tab alone, and home's list is painted
   assert.equal(HTML.match(/id="nprows"/g)!.length, 1, "one set of markup");
   assert.doesNotMatch(HTML, /body\.focus\.home #newproj/, "the new tab's picker is not on home");
   assert.match(HTML, /if \(draft && draft\.screen === "home"\) renderHome\(state\);/);
-  assert.match(HTML, /renderProjList\(st, owners\);\n  renderHomeList\(st, owners\);/, "both lists from the same projects in one paint");
+  assert.match(HTML, /renderProjList\(st, projects\);\n  renderHomeList\(st, projects\);/, "both lists from the same projects in one paint");
   assert.doesNotMatch(HTML, /id="homeline"|#homeline/, "no line between the parts");
 });
 
@@ -158,9 +158,9 @@ async function clickHomeRow(page: import("puppeteer-core").Page, label: string) 
   await row.click({ delay: 10 });
 }
 const where = (page: import("puppeteer-core").Page, id: string) => page.evaluate(i => ({ home: document.body.classList.contains("home"), choosing: document.body.classList.contains("choosing"),
-  owner: activeOwner, draft: !!draft, saved: localStorage.getItem("activeproj"),
+  project: activeProject, draft: !!draft, saved: localStorage.getItem("activeproj"),
   closed: tabClosed(i, lastState), note: document.getElementById("projnote")!.textContent,
-  tabs: [...document.querySelectorAll("#tabbar .ptab")].map(t => t.dataset.owner + (t.classList.contains("on") ? "*" : "")) }), id);
+  tabs: [...document.querySelectorAll("#tabbar .ptab")].map(t => t.dataset.project + (t.classList.contains("on") ? "*" : "")) }), id);
 
 test("home splits its frame at a third with no line: the list at the right, the logo and charts centred at the left, at three sizes and after a resize", async () => {
   const { context, page } = await openPage(SIZES[0]);
@@ -211,7 +211,7 @@ test("a click on a name in home's list leaves home and shows that board, as the 
     await clickHomeRow(page, "harbor-notes");
     await page.waitForFunction(() => !document.body.classList.contains("home"));
     const at = await where(page, ids[1]);
-    assert.equal(at.owner, ids[1]);
+    assert.equal(at.project, ids[1]);
     assert.equal(at.saved, ids[1]);
     assert.equal(at.draft, false);
     await sleep(300);
@@ -243,7 +243,7 @@ test("+ Open a new folder on home names an open folder, reopens a closed one, ma
     await page.waitForFunction(() => !document.body.classList.contains("home"));
     at = await where(page, ids[2]);
     assert.equal(at.closed, false);
-    assert.equal(at.owner, ids[2]);
+    assert.equal(at.project, ids[2]);
     assert.deepEqual(Object.keys((await state()).pwds).sort(), Object.keys(st0.pwds).sort(), "no new project for a known folder");
     // a new folder: the project is made, home is left, it is the open project
     await goHome(page);
@@ -251,9 +251,9 @@ test("+ Open a new folder on home names an open folder, reopens a closed one, ma
     fs.mkdirSync(fresh, { recursive: true });
     await pick(page, fresh);
     await page.waitForFunction(() => !document.body.classList.contains("home"));
-    await page.waitForFunction(() => activeOwner === "fresh-folder");
+    await page.waitForFunction(() => activeProject === "fresh-folder");
     at = await where(page, "fresh-folder");
-    assert.equal(at.owner, "fresh-folder");
+    assert.equal(at.project, "fresh-folder");
     assert.equal(at.saved, "fresh-folder");
     assert.equal((await state()).pwds["fresh-folder"], fresh);
   } finally { await context.close(); await setTabs([ids[2]]); }
@@ -285,7 +285,7 @@ test("the new tab behaves as before: a marked row, an inert open row, a closed r
     await clickRow(page, "ledger-app");
     await page.waitForFunction(() => !document.body.classList.contains("choosing"));
     at = await where(page, ids[2]);
-    assert.equal(at.owner, ids[2]);
+    assert.equal(at.project, ids[2]);
     assert.equal(at.closed, false);
     assert.equal(at.draft, false);
   } finally { await context.close(); await setTabs([ids[2]]); }
@@ -423,7 +423,7 @@ test("the house on an unfinished new tab drops it, back on the tab it came from,
   const { context, page } = await openPage(SIZES[0]);
   try {
     await page.evaluate(i => setTab(i), ids[1]);
-    await page.waitForFunction(i => activeOwner === i, {}, ids[1]);
+    await page.waitForFunction(i => activeProject === i, {}, ids[1]);
     await goPlus(page);
     await page.click("#homeico", { delay: 10 });
     await page.waitForFunction(() => document.body.classList.contains("home"));
@@ -431,7 +431,7 @@ test("the house on an unfinished new tab drops it, back on the tab it came from,
     const at = await where(page, ids[1]);
     assert.equal(at.draft, false);
     assert.equal(at.choosing, false);
-    assert.equal(at.owner, ids[1], "the tab it came from");
+    assert.equal(at.project, ids[1], "the tab it came from");
     assert.equal(at.saved, ids[1], "the saved tab was not wiped");
     const m = await measure(page);
     placed(m, "home after the new tab");

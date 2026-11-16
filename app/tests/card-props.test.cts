@@ -47,7 +47,7 @@ const propRows: (kind: string) => Promise<CardPropsRow[]> = async kind => (await
 // the transcript's own word on one card: its create row and its newest row
 const createdAt: (id: string) => Promise<number> = async id => (await rows()).filter(r => r.kind === "create" && r.box === id).at(-1)!.ts;
 const newest: (id: string) => Promise<number> = async id => Math.max(...(await rows()).filter(r => r.box === id).map(r => r.ts));
-const make: (title: string) => Promise<string> = async title => (await post("/create?owner=facilitator", title)).id;
+const make: (title: string) => Promise<string> = async title => (await post("/create?project=facilitator", title)).id;
 const props: (id: string) => Promise<CardProps> = id => get(`/props?box=${id}`);
 // nothing of these is ever stored on a card: only made and changed are kept
 const COPIES = ["made_ts", "changed_ts", "created", "updated", "number"];
@@ -63,7 +63,7 @@ function logged(lines: CardPropsRow[], x: CardPropsCard) {
   let created = null, first = null, newest = null, project = null;
   for (const r of lines) {
     if (typeof r.ts !== "number") continue;
-    if (r.box === x.owner && r.kind === "project") project = r.ts;
+    if (r.box === x.project && r.kind === "project") project = r.ts;
     if (r.box !== x.id) continue;
     if (r.kind === "delete" || r.kind === "expire") { created = first = newest = null; continue; }
     if (r.kind === "create") created = r.ts;
@@ -77,10 +77,10 @@ function logged(lines: CardPropsRow[], x: CardPropsCard) {
 test("/props reads a card's id, lane, section and times from what the board keeps; a new card keeps when it was made", async () => {
   const a = await make("Props of a new card");
   const read = await props(a);
-  assert.deepEqual(Object.keys(read), ["id", "title", "owner", "section", "made", "changed", "branch", "status"]);
+  assert.deepEqual(Object.keys(read), ["id", "title", "project", "section", "made", "changed", "branch", "status"]);
   assert.equal(read.id, a);
   assert.equal(read.title, "Props of a new card");
-  assert.equal(read.owner, "facilitator");
+  assert.equal(read.project, "facilitator");
   assert.equal(read.section, "doing");
   assert.equal(read.made, await createdAt(a), "made is its create row's time");
   assert.equal(read.changed, await newest(a), "last changed is its newest row's time, here the create row");
@@ -93,7 +93,7 @@ test("/props reads a card's id, lane, section and times from what the board keep
   // a seed card has no rows at all: both times are its own ts
   const lane = await props("1.1");
   assert.equal(lane.id, "1.1");
-  assert.equal(lane.owner, "pastureland");
+  assert.equal(lane.project, "pastureland");
   const seeded = await card("1.1");
   assert.deepEqual([lane.made, lane.changed], [seeded.ts, seeded.ts]);
   assert.deepEqual(await kept("1.1"), [seeded.ts, seeded.ts]);
@@ -332,7 +332,7 @@ test("properties survive a restart exactly as they were", async () => {
 test("a board saved before the cards kept their times is given them once from its transcript, as /props read them", async () => {
   // a new project's first card is made with the project's row, not a create row
   const project = await post("/project?name=props-lane", homedir());
-  const omni = (await saved()).boxes.find(x => x.owner === project.id)!.id;
+  const omni = (await saved()).boxes.find(x => x.project === project.id)!.id;
   const projectRow = (await rows()).find(r => r.kind === "project" && r.box === project.id)!.ts;
   const created = (await card(omni)).ts;
   assert.deepEqual(await kept(omni), [created, created], "it keeps the time it was made, just before its project's row");

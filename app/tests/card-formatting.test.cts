@@ -249,7 +249,7 @@ test("index main and mini card prose have real DOM and style parity", async () =
       document.body.appendChild(main);
       const miniRoot = document.getElementById("magic2")!;
       renderMiniCards({ boxes: [{
-        id: "format-proof", owner: "facilitator", title: "proof",
+        id: "format-proof", project: "facilitator", title: "proof",
         done: false, parked: false, replies: 1, reply: "legacy fallback must not render",
         replyFull: source, replyShort: source,
         pending: 1, pendingTexts: [source], pendingStamps: [0],
@@ -411,7 +411,7 @@ test("index alternate thread call site uses shared safe Markdown", async () => {
     await page.goto(`${origin}/index.html`, { waitUntil: "domcontentloaded" });
     const result = await page.evaluate(() => {
       globalThis.__alternatePwned = 0;
-      activeOwner = C3_LANE;
+      activeProject = C3_LANE;
       chatBuild();
       c3Out = [];
       c3Msgs = [{

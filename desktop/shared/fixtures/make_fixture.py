@@ -345,7 +345,7 @@ def _fill(root, port, venv, lock=True):
         (folder / f"{lane}-internal").mkdir(parents=True)
         (folder / f"{lane}-wiki").mkdir()
         lanes.append({
-            "owner": lane,
+            "project": lane,
             "tmux": f"fixture-{lane}",
             "dir": str(folder),
             "instruction": f"Fixture lane {lane}: nothing listens here.",
@@ -379,9 +379,9 @@ def _fill(root, port, venv, lock=True):
     seed = {
         "title": "Fixture board",
         "items": [
-            {"id": "0", "bucket": "meta", "owner": "facilitator", "title": "Standing meta card"},
-            {"id": "1", "bucket": "meta", "owner": "alpha", "title": "Alpha standing card"},
-            {"id": "2", "bucket": "meta", "owner": "beta", "title": "Beta standing card"},
+            {"id": "0", "bucket": "meta", "project": "facilitator", "title": "Standing meta card"},
+            {"id": "1", "bucket": "meta", "project": "alpha", "title": "Alpha standing card"},
+            {"id": "2", "bucket": "meta", "project": "beta", "title": "Beta standing card"},
         ],
     }
     (data / "seed.json").write_text(json.dumps(seed, indent=2) + "\n")
@@ -586,18 +586,18 @@ def fill_judging(port, seed=20260927, board=None):
     for lane in ("facilitator",) + LANES:
         for n in range(20):
             title = sentence(rng, 3, 6)[:-1]
-            made = request(port, "POST", f"/create?owner={lane}", title)
+            made = request(port, "POST", f"/create?project={lane}", title)
             cards.append((lane, made["id"]))
     image_rounds = set(rng.sample(range(120), 10))
     count = 0
     for round_ in range(2):
         for lane, box in cards:
             request(port, "POST", f"/send?box={urllib.parse.quote(box)}", sentence(rng))
-            claim = request(port, "GET", f"/wait?owner={lane}&timeout=5&agent=judging", timeout=20.0)
+            claim = request(port, "GET", f"/wait?project={lane}&timeout=5&agent=judging", timeout=20.0)
             if not claim or claim.get("box") != box:
                 raise FixtureError(f"the judging fill expected a claim on {box}, got {claim}")
-            request(port, "POST", f"/ack?owner={lane}&token={urllib.parse.quote(claim['ack'])}")
-            request(port, "GET", f"/fresh?owner={lane}")
+            request(port, "POST", f"/ack?project={lane}&token={urllib.parse.quote(claim['ack'])}")
+            request(port, "GET", f"/fresh?project={lane}")
             image = urls[len([r for r in image_rounds if r < count])] if count in image_rounds else None
             request(port, "POST", f"/reply?box={urllib.parse.quote(box)}",
                      reply_text(rng, rng.randint(200, 2000), image))

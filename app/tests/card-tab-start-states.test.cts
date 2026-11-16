@@ -108,7 +108,7 @@ function page(which: string, { titled = false }: { titled?: boolean } = {}) {
     getSelection: () => ({ removeAllRanges() {}, addRange() {} }),
     fetch: () => Promise.resolve({}), poll() {}, omniRetitleCard() {},
     addEventListener: (type: string, fn: (e: CardTabStopsKey) => void) => listeners.push({ type, fn }),
-    els, selectedId: '7', activeOwner: 'facilitator', arrivedCard: null,
+    els, selectedId: '7', activeProject: 'facilitator', arrivedCard: null,
     // what the Mac page declares
     FOCUS: true, draft: false, pageWarn: null, pageMenu: null, setOpen: false, homeOpen: false,
     miniFocused: false, p3Zoom: false, onBoardPage: () => true,
@@ -146,9 +146,9 @@ function page(which: string, { titled = false }: { titled?: boolean } = {}) {
       ...mods,
     };
     for (const l of captures) if (l.type === 'keydown') l.fn(e);
-    const owner = ['7', '8'].find(id => els[id].box.contains(target));
-    if (owner && target === els[owner].titleEl && target.onkeydown) { target.onkeydown(e); return e; }
-    if (owner && cardListeners[owner]) cardListeners[owner](e);
+    const project = ['7', '8'].find(id => els[id].box.contains(target));
+    if (project && target === els[project].titleEl && target.onkeydown) { target.onkeydown(e); return e; }
+    if (project && cardListeners[project]) cardListeners[project](e);
     for (const l of listeners) if (l.type === 'keydown') l.fn(e);
     return e;
   }

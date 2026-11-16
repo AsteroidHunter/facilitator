@@ -829,7 +829,7 @@ class OneCard(unittest.TestCase):
         self.assertEqual(self.board.card(card)["reply"], done["reply"])
         # the reply answered it: nothing waits for the lane, and the history says who answered
         self.assertFalse(self.board.holds_claim(self.lane))
-        self.assertEqual(self.board.call("GET", "/unread?owner=" + self.lane)[1], {"queued": 0, "claimed": 0})
+        self.assertEqual(self.board.call("GET", "/unread?project=" + self.lane)[1], {"queued": 0, "claimed": 0})
         status, history = self.board.call("GET", "/schedules/history?box=%s&id=%s" % (card, made["id"]))
         self.assertEqual(status, 200, history)
         answered = history["events"][0]

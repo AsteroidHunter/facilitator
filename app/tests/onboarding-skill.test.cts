@@ -17,7 +17,7 @@ const { copyBridgeFiles, dataOf, freePortPair }: import("./fixture-auth.cts").Ap
 const exec = promisify(execFile);
 // what a ready inspect answers on the Mac: the lane, its port and runbook, and
 // the -K and key file the runbook's curl lines take, with the board's address
-const READY_KEYS = ['status', 'owner', 'port', 'runbook', 'curl', 'base'];
+const READY_KEYS = ['status', 'project', 'port', 'runbook', 'curl', 'base'];
 const ROOT = path.resolve(__dirname, '..');
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, '../data/.venv/bin/python3');
 
@@ -61,14 +61,14 @@ async function fixture(laneDirs?: (folders: OnboardingSkillFolders) => Onboardin
   await fs.mkdir(project);
   await fs.mkdir(second);
   const lanes = laneDirs ? laneDirs({ outer, app, project, second }) : [
-    { owner: 'garden', dir: project }, { owner: 'river', dir: second },
+    { project: 'garden', dir: project }, { project: 'river', dir: second },
   ];
   await fs.writeFile(path.join(dataOf(app), 'run.config.json'), JSON.stringify({ port, lanes }));
   await fs.writeFile(path.join(dataOf(app), 'seed.json'), JSON.stringify({
     title: 'onboarding fixture',
-    items: [{ id: '0', bucket: 'meta', title: 'Tool', owner: 'facilitator' },
-      { id: 'm1', bucket: 'meta', title: 'Project', owner: 'garden' },
-      { id: 'm2', bucket: 'meta', title: 'Second project card', owner: 'garden' }],
+    items: [{ id: '0', bucket: 'meta', title: 'Tool', project: 'facilitator' },
+      { id: 'm1', bucket: 'meta', title: 'Project', project: 'garden' },
+      { id: 'm2', bucket: 'meta', title: 'Second project card', project: 'garden' }],
   }));
   for (const host of ['.claude', '.agents']) {
     const skillDir = path.join(home, host, 'skills');
@@ -152,17 +152,17 @@ test('personal links resolve one source from another project and select folder, 
     }
     const nested = path.join(f.project, 'src', 'deep');
     await fs.mkdir(nested, { recursive: true });
-    assert.equal((await f.run(nested, 'inspect')).owner, 'garden');
+    assert.equal((await f.run(nested, 'inspect')).project, 'garden');
     const explicit = await f.run(f.second, 'inspect', '--path', f.project);
-    assert.equal(explicit.owner, 'garden');
+    assert.equal(explicit.project, 'garden');
     assert.equal(explicit.runbook, path.join(f.app, 'RUNBOOK.md'));
-    assert.equal((await f.run(f.second, 'inspect', '--board', 'garden')).owner, 'garden');
-    assert.equal((await f.run(f.second, 'inspect', '--board', 'RIVER')).owner, 'river');
+    assert.equal((await f.run(f.second, 'inspect', '--board', 'garden')).project, 'garden');
+    assert.equal((await f.run(f.second, 'inspect', '--board', 'RIVER')).project, 'river');
     const added = path.join(f.home, 'blue-garden');
     await fs.mkdir(added);
     assert.equal((await post(f, '/project?name=Blue%20Garden', added)).status, 200);
-    assert.equal((await f.run(f.second, 'inspect', '--board', 'Blue Garden')).owner, 'blue-garden');
-    assert.equal((await f.run(added, 'inspect')).owner, 'blue-garden');
+    assert.equal((await f.run(f.second, 'inspect', '--board', 'Blue Garden')).project, 'blue-garden');
+    assert.equal((await f.run(added, 'inspect')).project, 'blue-garden');
     const twin = path.join(f.home, 'second-blue-garden');
     await fs.mkdir(twin);
     assert.equal((await post(f, '/project?name=Blue%20Garden', twin)).status, 200);
@@ -173,7 +173,7 @@ test('personal links resolve one source from another project and select folder, 
       'commit', '--allow-empty', '-qm', 'initial']);
     const worktree = path.join(f.outer, 'project-worktree');
     await exec('git', ['-C', f.project, 'worktree', 'add', '-qb', 'fixture-worktree', worktree]);
-    assert.equal((await f.run(worktree, 'inspect')).owner, 'garden');
+    assert.equal((await f.run(worktree, 'inspect')).project, 'garden');
     assert.equal((await f.run(f.outer, 'inspect')).status, 'project_unknown');
     assert.equal((await f.run(f.outer, 'inspect', '--path', path.join(f.outer, 'absent'))).status, 'path_missing');
     assert.equal((await f.run(f.project, 'inspect', '--board', '')).status, 'project_unknown');
@@ -190,11 +190,11 @@ test('inspect names the key file for the runbook curl lines, and a curl without 
     assert.equal(ready.base, f.origin);
     assert.equal((await fs.stat(f.curl)).mode & 0o777, 0o600);
     const curl = async (...words: string[]) => (await exec('curl', ['-sS', ...words], { timeout: 30000 })).stdout;
-    const route = `${ready.base}/fresh?owner=garden`;
+    const route = `${ready.base}/fresh?project=garden`;
     assert.deepEqual(JSON.parse(await curl(...ready.curl.split(' '), route)).messages, []);
     const bare = JSON.parse(await curl(route));
     assert.match(bare.error, /such an agent runs scripts\/onboard\.py inspect and puts -K and the file it names in front of every curl/);
-    assert.equal(JSON.parse(await curl(`${ready.base}/unread?owner=garden`)).queued, 0);
+    assert.equal(JSON.parse(await curl(`${ready.base}/unread?project=garden`)).queued, 0);
     // a key file that is not the running board's: the helper says so and claims nothing
     const keyFile = path.join(dataOf(f.app), 'agent.key');
     const kept = await fs.readFile(keyFile, 'utf8');
@@ -215,10 +215,10 @@ test('the wrapper the skill names runs the helper through the linked skill folde
     const { stdout } = await exec(wrapper, ['inspect'], { cwd: f.project, env: f.env, timeout: 30000 });
     const said = JSON.parse(stdout.trim());
     assert.equal(said.status, 'ready');
-    assert.equal(said.owner, 'garden');
+    assert.equal(said.project, 'garden');
     assert.deepEqual(said, await f.run(f.project, 'inspect'), 'the same answer as the helper itself');
     // the helper has no listen and no reply command, through the wrapper or not
-    for (const words of [['wait', '--owner', 'garden', '--timeout', '1'], ['wait', '--reply', 'm1', '--owner', 'garden']]) {
+    for (const words of [['wait', '--project', 'garden', '--timeout', '1'], ['wait', '--reply', 'm1', '--project', 'garden']]) {
       await assert.rejects(exec(wrapper, words, { cwd: f.project, env: f.env, timeout: 30000 }),
         (error: any) => error.code === 2, words.join(' '));
     }
@@ -227,13 +227,13 @@ test('the wrapper the skill names runs the helper through the linked skill folde
 
 test('ambiguous paths ask for a project', async () => {
   const f = await fixture(({ project }) => [
-    { owner: 'garden', dir: project }, { owner: 'also-garden', dir: project },
+    { project: 'garden', dir: project }, { project: 'also-garden', dir: project },
   ]);
   try {
     const ambiguous = await f.run(f.project, 'inspect');
     assert.equal(ambiguous.status, 'ambiguous');
     assert.deepEqual(ambiguous.matches, ['also-garden', 'garden']);
-    assert.equal((await f.run(f.project, 'inspect', '--board', 'garden')).owner, 'garden');
+    assert.equal((await f.run(f.project, 'inspect', '--board', 'garden')).project, 'garden');
   } finally { await f.close(); }
 });
 
@@ -275,11 +275,11 @@ test('only the operator listens: a listen without its mark is refused and claims
   const f = await fixture();
   try {
     assert.equal((await post(f, '/send?box=m1', 'First message')).status, 200);
-    const refused = await raw(f, 'GET', '/wait?owner=garden&timeout=1&agent=opus', f.keyed());
+    const refused = await raw(f, 'GET', '/wait?project=garden&timeout=1&agent=opus', f.keyed());
     assert.equal(refused.status, 403);
     assert.match(JSON.parse(refused.text).error, /only Facilitator's operator listens on a lane/);
     assert.equal((await f.get<BoardState>('/state')).busy.garden, null, 'a listen without the mark claimed the card');
-    const marked = await raw(f, 'GET', '/wait?owner=garden&timeout=1&agent=opus',
+    const marked = await raw(f, 'GET', '/wait?project=garden&timeout=1&agent=opus',
       { ...f.keyed(), 'X-Facilitator-Nonce': '0'.repeat(32) });
     assert.equal(marked.status, 200);
     assert.equal(JSON.parse(marked.text).box, 'm1');
@@ -318,7 +318,7 @@ test('the RUNBOOK says once, in its reply rules, to use the name given at joinin
   assert.ok(runbook.split('\n## Replies\n')[1].split('\n## ')[0].includes(`\n- ${sentence}\n`));
   assert.doesNotMatch(runbook, /\{name\}/);
   const skill = await fs.readFile(path.join(ROOT, '../.agents/skills/facilitator/SKILL.md'), 'utf8');
-  assert.ok(skill.includes("names the lane (`owner`), the board's `port` on the Mac, the absolute path of the runbook "
+  assert.ok(skill.includes("names the lane (`project`), the board's `port` on the Mac, the absolute path of the runbook "
     + "(`runbook`) and, when the profile holds one, the person's first name (`name`)."));
 });
 
@@ -333,7 +333,7 @@ test('the skill and the RUNBOOK name no listen or reply command, and post a repl
   }
   assert.match(skill, /writing a message on one of the project's cards on the board starts it/);
   // the two calls an agent the operator started posts a reply with
-  assert.ok(runbook.includes('curl -sS -K "$KEY" "http://127.0.0.1:$PORT/fresh?owner=YOURLANE"'));
+  assert.ok(runbook.includes('curl -sS -K "$KEY" "http://127.0.0.1:$PORT/fresh?project=YOURLANE"'));
   assert.ok(runbook.includes('curl -sS -K "$KEY" -X POST --data-binary @- "http://127.0.0.1:$PORT/reply?box=ID" <<\'REPLY\''));
   assert.ok(runbook.includes('curl -sS -K ~/.facilitator/operator/lanes/LANE.curl -X POST --data-binary @reply.txt "http://board/reply?box=ID"'));
 });

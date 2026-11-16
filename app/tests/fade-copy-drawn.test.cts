@@ -221,7 +221,7 @@ test("the board hands stillCopy every card but the one on show", () => {
   const calls: [object, { leave: object[] }][] = [];
   const stage = { id: "stage" };
   const context = vm.createContext({
-    FOCUS: true, homeOpen: false, draft: false, activeOwner: "beta", els,
+    FOCUS: true, homeOpen: false, draft: false, activeProject: "beta", els,
     matchMedia: () => ({ matches: false }),
     document: {
       hidden: false,
@@ -232,7 +232,7 @@ test("the board hands stillCopy every card but the one on show", () => {
   });
   vm.runInContext(take, context);
   const fade = context.boardFadeTake();
-  assert.equal(fade.owner, "beta");
+  assert.equal(fade.project, "beta");
   assert.equal(calls.length, 1);
   assert.equal(calls[0][0], stage);
   const leave = [...calls[0][1].leave];

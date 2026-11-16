@@ -15,12 +15,12 @@ after(async () => { if (board) await board.stop(); });
 
 // a page's request has the page's headers (board.call); an agent's has none
 async function page(query: string) {
-  const r = await board.call("POST", "/create?owner=facilitator" + query, "");
+  const r = await board.call("POST", "/create?project=facilitator" + query, "");
   assert.equal(r.status, 200, r.text);
   return JSON.parse(r.text) as { id: string };
 }
 async function agent(query: string, body = "") {
-  const r = await fetch(board.origin + "/create?owner=facilitator" + query, { method: "POST", body });
+  const r = await fetch(board.origin + "/create?project=facilitator" + query, { method: "POST", body });
   assert.equal(r.status, 200);
   return (await r.json()) as { id: string };
 }
@@ -90,7 +90,7 @@ test("every request the pages make for a new card names its part of the board", 
   const root = path.resolve(__dirname, "..");
   const read = (name: string) => readFile(path.join(root, name), "utf8");
   for (const name of ["index.html", "m.html", "page.html"]) {
-    const asks = (await read(name)).split("\n").filter(line => line.includes('"/create?owner='));
+    const asks = (await read(name)).split("\n").filter(line => line.includes('"/create?project='));
     assert.ok(asks.length >= 1, `${name} asks for no new card`);
     for (const line of asks) assert.match(line, /src=|createSource/, `${name} asks for a card and does not say what for: ${line.trim()}`);
   }

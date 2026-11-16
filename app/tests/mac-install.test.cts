@@ -131,7 +131,7 @@ before(async () => {
   }
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "install fixture",
-    items: [{ id: "0", bucket: "meta", title: "Where the seedlings go", owner: "facilitator",
+    items: [{ id: "0", bucket: "meta", title: "Where the seedlings go", project: "facilitator",
               context: "The east bed has room for the new rows." }],
   }));
   origin = `http://127.0.0.1:${port}`;

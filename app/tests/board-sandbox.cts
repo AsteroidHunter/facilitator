@@ -36,7 +36,7 @@ function sandbox(name: string, { config = {}, seed }: BoardSandboxOptions = {}) 
   copyBridgeFiles(app);
   fs.writeFileSync(path.join(data, "seed.json"), JSON.stringify(seed || {
     title: "sandbox board",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" }],
   }));
   if (config !== null) writeConfig(app, { lanes: [], ...config });
   const bin = path.join(outer, "bin");

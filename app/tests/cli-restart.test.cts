@@ -1060,7 +1060,7 @@ test("--dry-run signals nothing, starts nothing and opens nothing", async () => 
 
 test("run with no app installed: the server and nothing else", async () => {
   const laneConfig = JSON.stringify({
-    port, lanes: [{ owner: "facilitator", instruction: "go and listen" }],
+    port, lanes: [{ project: "facilitator", instruction: "go and listen" }],
   });
   const { stdout } = await probe([
     harness({ listeners: [] }),
@@ -1152,7 +1152,7 @@ test("a real restart: the old server goes, the port frees, the new one answers w
     await writeFile(path.join(dataOf(board), "run.config.json"), JSON.stringify({ port: livePort, lanes: [] }));
     await writeFile(path.join(dataOf(board), "seed.json"), JSON.stringify({
       title: "cli restart fixture",
-      items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
+      items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" }],
     }));
     await symlink(path.join(ROOT, "..", "data", ".venv"), path.join(dataOf(board), ".venv"));
 

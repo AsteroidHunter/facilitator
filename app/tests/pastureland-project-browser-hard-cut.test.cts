@@ -18,16 +18,16 @@ let browser: import("puppeteer-core").Browser;
 let server: BoardCopyPortProbe;
 let origin: string;
 
-const box = (id: string, owner: string, title: string) => ({
+const box = (id: string, project: string, title: string) => ({
   id, bucket: "meta", title, reply: "", done: false, replies: 0,
-  ball: "you", parked: false, ts: 0, context: "", owner,
+  ball: "you", parked: false, ts: 0, context: "", project: project,
   pending: 0, pendingTexts: [], pendingStamps: [], ws: "w1", task: null,
   worktree: "", agentTs: 0, engine: "claude", writing: false, bg: false,
   state: "new", queuePos: 0,
 });
 
-const workspace: (owner: string) => Workspace = owner => ({
-  id: "w1", name: "main", started: 0, goal: `${owner} goal`, tasks: [], current: null,
+const workspace: (project: string) => Workspace = project => ({
+  id: "w1", name: "main", started: 0, goal: `${project} goal`, tasks: [], current: null,
 });
 
 const STATE = {
@@ -163,12 +163,12 @@ async function preparedPage(storage: Record<string, string>, options: { holdStat
   };
 }
 
-function ownerRequests(requests: string[], owner: string) {
+function projectRequests(requests: string[], project: string) {
   return requests.filter(raw => {
     const url = new URL(raw);
-    return url.searchParams.get("owner") === owner ||
-      url.searchParams.get("lane") === owner ||
-      url.pathname === "/laneimg/" + owner || url.pathname.startsWith("/laneimg/" + owner + "/");
+    return url.searchParams.get("project") === project ||
+      url.searchParams.get("lane") === project ||
+      url.pathname === "/laneimg/" + project || url.pathname.startsWith("/laneimg/" + project + "/");
   });
 }
 
@@ -183,17 +183,17 @@ for (const pageName of ["index.html", "page.html"]) {
       await page.keyboard.press("t");
       await page.keyboard.up("Meta");
       await new Promise(resolve => setTimeout(resolve, 50));
-      assert.equal(ownerRequests(requests, "missing-lane").length, 0,
+      assert.equal(projectRequests(requests, "missing-lane").length, 0,
         "an unvalidated active lane was used before state arrived");
       await fixture.releaseState();
-      await page.waitForFunction(() => activeOwner === "facilitator", { timeout: 5000 });
+      await page.waitForFunction(() => activeProject === "facilitator", { timeout: 5000 });
       const result = await page.evaluate(() => ({
-        runtimeOwner: activeOwner,
-        storedOwner: localStorage.getItem("activeproj"),
-        staleTabs: document.querySelectorAll('#tabbar [data-owner="missing-lane"]').length,
+        runtimeProject: activeProject,
+        storedProject: localStorage.getItem("activeproj"),
+        staleTabs: document.querySelectorAll('#tabbar [data-project="missing-lane"]').length,
       }));
-      assert.deepEqual(result, { runtimeOwner: "facilitator", storedOwner: null, staleTabs: 0 });
-      assert.equal(ownerRequests(requests, "missing-lane").length, 0,
+      assert.deepEqual(result, { runtimeProject: "facilitator", storedProject: null, staleTabs: 0 });
+      assert.equal(projectRequests(requests, "missing-lane").length, 0,
         "the page used an active lane absent from state");
     } finally {
       await fixture.releaseState().catch(() => {});
@@ -207,17 +207,17 @@ for (const pageName of ["index.html", "page.html"]) {
       const stateResponse = page.waitForResponse(
         response => new URL(response.url()).pathname === "/state");
       await page.goto(`${origin}/${pageName}?project=nowhere`, { waitUntil: "domcontentloaded" });
-      await page.waitForSelector("#owner-refused");
+      await page.waitForSelector("#project-refused");
       await stateResponse;
       const result = await page.evaluate(() => ({
-        message: document.getElementById("owner-refused")?.textContent || "",
+        message: document.getElementById("project-refused")?.textContent || "",
         lane: document.body.dataset.lane || "",
-        laneTabs: document.querySelectorAll('#tabbar [data-owner="nowhere"]').length,
+        laneTabs: document.querySelectorAll('#tabbar [data-project="nowhere"]').length,
       }));
       assert.match(result.message, /Project "nowhere" is not available/);
       assert.equal(result.lane, "", "the refused lane was rendered as an active lane");
       assert.equal(result.laneTabs, 0);
-      assert.equal(ownerRequests(requests, "nowhere").length, 0,
+      assert.equal(projectRequests(requests, "nowhere").length, 0,
         "the refused project issued a lane-scoped request");
     } finally {
       await page.close();
@@ -228,9 +228,9 @@ for (const pageName of ["index.html", "page.html"]) {
     const { page } = await preparedPage({ activeproj: PROJECT });
     try {
       await page.goto(`${origin}/${pageName}`, { waitUntil: "domcontentloaded" });
-      await page.waitForFunction(owner => activeOwner === owner, { timeout: 5000 }, PROJECT);
+      await page.waitForFunction(project => activeProject === project, { timeout: 5000 }, PROJECT);
       const tabs = await page.evaluate(
-        owner => document.querySelectorAll(`#tabbar [data-owner="${owner}"]`).length, PROJECT);
+        project => document.querySelectorAll(`#tabbar [data-project="${project}"]`).length, PROJECT);
       assert.ok(tabs > 0, "a valid project lane was not offered as a tab");
     } finally {
       await page.close();

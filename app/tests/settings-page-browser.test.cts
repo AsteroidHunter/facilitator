@@ -199,9 +199,9 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "settings page fixture",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator",
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator",
         context: "Invented content for the fixture board." },
-      { id: "1.1", bucket: "now", title: "A card in the other lane", owner: "pastureland",
+      { id: "1.1", bucket: "now", title: "A card in the other lane", project: "pastureland",
         context: "Its own lane." },
     ],
   }));
@@ -704,7 +704,7 @@ test("wide: three window buttons stand at the top left, and only the red one clo
 });
 
 test("wide: the red button and Escape put the page away, and Escape stays off the board", async () => {
-  const made = await fetch(origin + "/create?owner=facilitator", { method: "POST", body: "Card behind the page" });
+  const made = await fetch(origin + "/create?project=facilitator", { method: "POST", body: "Card behind the page" });
   const { id } = await made.json();
   const { page, problems } = await open("/", WIDE);
   try {
@@ -734,7 +734,7 @@ test("wide: the red button and Escape put the page away, and Escape stays off th
 });
 
 test("a press outside the page puts it away; a press inside it, or a drag out of it, does not", async () => {
-  const made = await fetch(origin + "/create?owner=facilitator", { method: "POST", body: "Card behind the overlay" });
+  const made = await fetch(origin + "/create?project=facilitator", { method: "POST", body: "Card behind the overlay" });
   const { id } = await made.json();
   const { page, problems } = await open("/", OWNER);
   try {

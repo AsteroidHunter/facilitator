@@ -157,12 +157,12 @@ interface PhoneSendOp extends PhoneOpBase {
   // as it stands (loadOps)
   hold?: boolean;
   followView?: () => boolean;
-  owner?: undefined;
+  project?: undefined;
 }
 // a new card (createCard): the project it is made in. it has no card or words of its own
 interface PhoneCreateOp extends PhoneOpBase {
   kind: "create";
-  owner: string;
+  project: string;
   // what made it, for the board's log: the plus or the key (createCard)
   src?: string;
   box?: undefined;

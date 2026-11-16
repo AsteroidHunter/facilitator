@@ -57,7 +57,7 @@ async function timeAuth(info?) {
 async function timeWait(info?, box?, label?) {
   const samples: any[] = [];
   for (let i = 0; i < WAIT_ROUNDS; i++) {
-    const waiting = fetch(info.origin + "/wait?owner=facilitator&timeout=20&agent=l13",
+    const waiting = fetch(info.origin + "/wait?project=facilitator&timeout=20&agent=l13",
                           { headers: h.keyHeaders(info), signal: AbortSignal.timeout(30000) }).then(r => r.json());
     await h.sleep(300);
     const t = performance.now();
@@ -65,8 +65,8 @@ async function timeWait(info?, box?, label?) {
     const claim = await waiting;
     samples.push(performance.now() - t);
     assert.equal(claim.box, box, "the wait answered with another card");
-    await h.api(info, "POST", "/ack?owner=facilitator&token=" + encodeURIComponent(claim.ack));
-    await h.api(info, "GET", "/fresh?owner=facilitator");
+    await h.api(info, "POST", "/ack?project=facilitator&token=" + encodeURIComponent(claim.ack));
+    await h.api(info, "GET", "/fresh?project=facilitator");
     await h.api(info, "POST", "/reply?box=" + encodeURIComponent(box), `Answer to ${label} round ${i + 1}.`);
   }
   return samples;
@@ -81,7 +81,7 @@ test("L13: the server answers as fast with the window closed for 60 minutes as w
       app = await h.launchApp(info);
       await h.boardPage(app, info.origin, 60000);
       await h.usable(info, "launch", began, 60000);
-      const made = await h.api(info, "POST", "/create?owner=facilitator", "Hidden all day card");
+      const made = await h.api(info, "POST", "/create?project=facilitator", "Hidden all day card");
       await timeState(info);   // warm
       await timeAuth(info);
       found.session = await h.sessionState(app);

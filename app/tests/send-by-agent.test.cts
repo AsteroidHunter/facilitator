@@ -19,12 +19,12 @@ const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixtu
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const PASS = "sender-fixture-pass-7";
 const SEED = { title: "sender board", items: [
-  { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-  { id: "7", bucket: "now", title: "Card spoken to and typed on", owner: "facilitator" },
-  { id: "8", bucket: "now", title: "Card for the receipts", owner: "facilitator" },
+  { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+  { id: "7", bucket: "now", title: "Card spoken to and typed on", project: "facilitator" },
+  { id: "8", bucket: "now", title: "Card for the receipts", project: "facilitator" },
   // lanes of their own, so their claims are not behind the cards above
-  { id: "9", bucket: "now", title: "Card another project's agent writes on", owner: "pastureland" },
-  { id: "10", bucket: "now", title: "Card typed on at the Mac and the phone", owner: "orchard" },
+  { id: "9", bucket: "now", title: "Card another project's agent writes on", project: "pastureland" },
+  { id: "10", bucket: "now", title: "Card typed on at the Mac and the phone", project: "orchard" },
 ] };
 
 let board: BoardFixture & { phoneCookie?: string };
@@ -44,9 +44,9 @@ before(async () => {
     await writeFile(file, patched);
   } });
   await typed("/send?box=7&via=voice", WARM);
-  const handed = (await get("/wait?owner=facilitator&timeout=5&agent=claude")).body;
+  const handed = (await get("/wait?project=facilitator&timeout=5&agent=claude")).body;
   assert.equal(handed.box, "7");
-  assert.equal((await post(`/ack?owner=facilitator&token=${handed.ack}`)).status, 200);
+  assert.equal((await post(`/ack?project=facilitator&token=${handed.ack}`)).status, 200);
   assert.equal((await post("/reply?box=7", "an invented answer before the test")).status, 200);
 });
 after(async () => { if (board) await board.stop(); });
@@ -147,22 +147,22 @@ test("a send with by=agent is stored with its sender, and every other send is th
 
 test("the lane's agent is told which messages an agent sent, in /wait, /fresh, the answer and the history", async () => {
   // no card held: the empty answer has the four lists
-  assert.deepEqual((await get("/fresh?owner=facilitator")).body,
+  assert.deepEqual((await get("/fresh?project=facilitator")).body,
     { messages: [], message_via: [], message_by: [], message_agent: [] });
-  const handed = (await get("/wait?owner=facilitator&timeout=5&agent=claude")).body;
+  const handed = (await get("/wait?project=facilitator&timeout=5&agent=claude")).body;
   assert.equal(handed.box, "7");
   assert.deepEqual(handed.message_via, ["voice", null, null, null, null, null]);
   assert.deepEqual(handed.message_by, ["agent", null, "agent", null, null, "agent"]);
   assert.deepEqual(handed.message_agent, ["voice-assistant", null, null, null, null, "a".repeat(100)]);
-  assert.equal((await post(`/ack?owner=facilitator&token=${handed.ack}`)).status, 200);
+  assert.equal((await post(`/ack?project=facilitator&token=${handed.ack}`)).status, 200);
 
   // nothing new yet: the empty answer has the same four lists
-  assert.deepEqual((await get("/fresh?owner=facilitator")).body,
+  assert.deepEqual((await get("/fresh?project=facilitator")).body,
     { box: "7", messages: [], message_via: [], message_by: [], message_agent: [] });
   // mid-work, one from the reader and one from a text assistant
   await typed("/send?box=7", "an invented message typed while the agent works");
   await sent("/send?box=7&by=agent&agent=text-assistant", "an invented message a text assistant sent");
-  assert.deepEqual((await get("/fresh?owner=facilitator")).body, {
+  assert.deepEqual((await get("/fresh?project=facilitator")).body, {
     box: "7", messages: ["an invented message typed while the agent works", "an invented message a text assistant sent"],
     message_via: [null, null], message_by: [null, "agent"], message_agent: [null, "text-assistant"],
   });
@@ -183,10 +183,10 @@ test("the lane's agent is told which messages an agent sent, in /wait, /fresh, t
 
   // a second answer puts the first in the history, its batch's senders with it
   await typed("/send?box=7&via=voice", "an invented message spoken by the reader");
-  const again = (await get("/wait?owner=facilitator&timeout=5&agent=claude")).body;
+  const again = (await get("/wait?project=facilitator&timeout=5&agent=claude")).body;
   assert.deepEqual(again.message_via, ["voice"]);
   assert.deepEqual(again.message_by, [null], "the reader's spoken words were taken for an agent's");
-  assert.equal((await post(`/ack?owner=facilitator&token=${again.ack}`)).status, 200);
+  assert.equal((await post(`/ack?project=facilitator&token=${again.ack}`)).status, 200);
   assert.equal((await post("/reply?box=7", "an invented second answer")).status, 200);
   const history = (await get<HistoryAnswer>("/history?box=7")).body;
   assert.deepEqual(senders(history.replyMeta.at(-1)!.answered!), first, "the history lost who sent the older batch");
@@ -239,13 +239,13 @@ test("every send an agent makes is an agent's, by=agent or not, and keeps the na
   assert.deepEqual((await get<PhoneState>("/m/state")).body.boxes!.find(b => b.id === "9")!.pendingBy, ["agent", "agent", "agent"]);
 
   // the lane's agent is told none of them is the reader's
-  const handed = (await get("/wait?owner=pastureland&timeout=5&agent=claude")).body;
+  const handed = (await get("/wait?project=pastureland&timeout=5&agent=claude")).body;
   assert.equal(handed.box, "9");
   assert.deepEqual(handed.message_by, ["agent", "agent", "agent"]);
   assert.deepEqual(handed.message_agent, [null, "lane-a-agent", "other"]);
-  assert.equal((await post(`/ack?owner=pastureland&token=${handed.ack}`)).status, 200);
+  assert.equal((await post(`/ack?project=pastureland&token=${handed.ack}`)).status, 200);
   await sent("/send?box=9", "an invented message an agent sent mid-work");
-  const fresh = (await get("/fresh?owner=pastureland")).body;
+  const fresh = (await get("/fresh?project=pastureland")).body;
   assert.deepEqual([fresh.messages, fresh.message_by], [["an invented message an agent sent mid-work"], ["agent"]]);
   assert.equal((await post("/reply?box=9", "an invented answer from the lane's agent")).status, 200);
 });
@@ -261,9 +261,9 @@ test("the board's own page and the phone send the reader's own words", async () 
     "an invented message the phone sent under an id"]);
   for (const m of pending)
     assert.ok(!("by" in m) && !("agent" in m), `the reader's own message carries a sender: ${JSON.stringify(m)}`);
-  const handed = (await get("/wait?owner=orchard&timeout=5&agent=claude")).body;
+  const handed = (await get("/wait?project=orchard&timeout=5&agent=claude")).body;
   assert.equal(handed.box, "10");
   assert.deepEqual(handed.message_by, [null, null, null, null]);
-  assert.equal((await post(`/ack?owner=orchard&token=${handed.ack}`)).status, 200);
+  assert.equal((await post(`/ack?project=orchard&token=${handed.ack}`)).status, 200);
   assert.equal((await post("/reply?box=10", "an invented answer from the lane's agent")).status, 200);
 });

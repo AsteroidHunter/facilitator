@@ -9,7 +9,7 @@ gate in this process (server.py is loaded, never run):
   wanted    a card waiting on a server's project makes its lane wanted for that
             server alone, trusted by the board's record kept for that server and
             never by Claude Code's record on the Mac; never for this Mac
-  gate      an operator of version AGENTS_VERSION or later whose poll proves
+  gate      an operator of version PROJECT_VERSION or later whose poll proves
             itself is answered with its server's wanted lanes, sealed; an older
             one, one that sends no version, or a poll with the server's key as a
             bearer, is never sent wanted, and shows as one to pair again
@@ -218,10 +218,10 @@ class Board(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="operator-server-run-")).resolve()
         (self.dir / "seed.json").write_text(json.dumps({"title": "servers", "items": [
-            {"id": "m1", "bucket": "meta", "title": "On the server", "owner": "demo"},
-            {"id": "m2", "bucket": "meta", "title": "On the other", "owner": "crops"},
-            {"id": "m3", "bucket": "meta", "title": "On this Mac", "owner": "mine"},
-            {"id": "m4", "bucket": "meta", "title": "Another on the server", "owner": "demo"},
+            {"id": "m1", "bucket": "meta", "title": "On the server", "project": "demo"},
+            {"id": "m2", "bucket": "meta", "title": "On the other", "project": "crops"},
+            {"id": "m3", "bucket": "meta", "title": "On this Mac", "project": "mine"},
+            {"id": "m4", "bucket": "meta", "title": "Another on the server", "project": "demo"},
         ]}))
         self.paths = mock.patch.multiple(
             S, STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
@@ -240,13 +240,13 @@ class Board(unittest.TestCase):
         S._state["projects"] = [{"id": "demo", "name": "Demo", "dir": "/home/you/demo", "server": "lab"},
                                 {"id": "crops", "name": "Crops", "dir": "/home/you/crops", "server": "farm"},
                                 {"id": "mine", "name": "Mine", "dir": "/Users/you/mine"}]
-        for ow in ("demo", "crops", "mine"):
-            S._register_owner(ow)
+        for lane in ("demo", "crops", "mine"):
+            S._register_lane(lane)
             for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
-                S._state[field].setdefault(ow, empty)
-        for ow in S.OWNERS:
-            S._waiters[ow] = 0
-            S._last_wait[ow] = 0.0
+                S._state[field].setdefault(lane, empty)
+        for lane in S.LANES:
+            S._waiters[lane] = 0
+            S._last_wait[lane] = 0.0
         S._state["agents_since"] = time.time() - 60
         S._state["listeners"], S._state["ever_listened"] = {}, {}
         S._trust("lab", "/home/you/demo", "accepted")
@@ -330,7 +330,7 @@ class Board(unittest.TestCase):
     def listen(self, key, lane="demo", keep=None):
         """One listen call through the door that answers at once; its connection
         is held open, as a listener's is, so the board does not take it for gone."""
-        query = "owner=%s&timeout=0&agent=opus" % lane + ("&keep=" + keep if keep else "")
+        query = "project=%s&timeout=0&agent=opus" % lane + ("&keep=" + keep if keep else "")
 
         async def listen():
             return await through(self.gate, "GET", "/wait", query, key=key, until_set=asyncio.Event())
@@ -364,7 +364,7 @@ class Board(unittest.TestCase):
     # -- gate
     def test_only_an_operator_that_starts_agents_is_sent_wanted(self):
         self.say("m1")
-        for version in (None, "15", "16", "x17", "1.7"):
+        for version in (None, "15", "16", "x17", "1.7", str(operator_link.PROJECT_VERSION - 1)):
             with self.subTest(version=version):
                 status, said = self.proven_poll(version)
                 self.assertEqual(status, 200, said)
@@ -372,7 +372,7 @@ class Board(unittest.TestCase):
                 self.assertTrue(S._remote.status()["lab"]["outdated"])
                 listed = next(s for s in S._remote.listing() if s["id"] == "lab")
                 self.assertTrue(listed["outdated"])
-        status, said = self.proven_poll(str(operator_link.AGENTS_VERSION))
+        status, said = self.proven_poll(str(operator_link.PROJECT_VERSION))
         self.assertEqual([w["lane"] for w in said["wanted"]], ["demo"])
         self.assertNotIn("outdated", S._remote.status()["lab"])
         self.assertFalse(next(s for s in S._remote.listing() if s["id"] == "lab")["outdated"])
@@ -396,7 +396,7 @@ class Board(unittest.TestCase):
         self.assertEqual(refused[0], 403)
         self.assertNotIn("key", refused[1])
         status, said = self.join({"board": "demo", "operator": True})
-        self.assertEqual((status, said["status"], said["owner"]), (200, "ready", "demo"))
+        self.assertEqual((status, said["status"], said["project"]), (200, "ready", "demo"))
         entry = json.loads((self.data / "remote" / "keys.json").read_text())["lanes"]["demo"]
         self.assertEqual((entry["by"], entry["pairing"]), ("operator", operator_link.digest(self.server_key)))
         self.assertNotIn(said["key"], json.dumps(entry))
@@ -414,8 +414,8 @@ class Board(unittest.TestCase):
         old = operator_link.new_key()
         S._remote._keys["demo"] = {"hash": operator_link.digest(old), "server": "lab", "ts": 1}
         self.assertIsNone(S._remote.lane_of(old))
-        for method, path, query in (("GET", "/wait", "owner=demo&timeout=0"), ("POST", "/reply", "box=m1"),
-                                    ("GET", "/fresh", "owner=demo")):
+        for method, path, query in (("GET", "/wait", "project=demo&timeout=0"), ("POST", "/reply", "box=m1"),
+                                    ("GET", "/fresh", "project=demo")):
             with self.subTest(path=path):
                 status, _ = self.run_(through(self.gate, method, path, query, key=old))
                 self.assertEqual(status, 401)
@@ -458,7 +458,7 @@ class Board(unittest.TestCase):
         self.say("m1")
         status, claim = self.listen(key)
         self.assertEqual((status, claim.get("box")), (200, "m1"), claim)
-        status, _ = self.run_(through(self.gate, "POST", "/ack", "owner=demo&token=" + claim["ack"], key=key))
+        status, _ = self.run_(through(self.gate, "POST", "/ack", "project=demo&token=" + claim["ack"], key=key))
         self.assertEqual(status, 200)
         S._state["busy_ts"]["demo"] = time.time() - 16 * MINUTE     # the turn has run 16 minutes
         self.assertEqual(self.listen(key, keep=claim["ack"]), (200, {"idle": True}))
@@ -495,14 +495,14 @@ class Board(unittest.TestCase):
         key = self.join({"board": "demo", "operator": True})[1]["key"]
         self.say("m1")
         claim = self.listen(key)[1]
-        self.run_(through(self.gate, "POST", "/ack", "owner=demo&token=" + claim["ack"], key=key))
+        self.run_(through(self.gate, "POST", "/ack", "project=demo&token=" + claim["ack"], key=key))
         self.assertEqual(self.run_(through(self.gate, "POST", "/release", "box=m3", key=key))[0], 403)
         status, said = self.run_(through(self.gate, "POST", "/release", "box=m1&claim=" + claim["ack"], key=key))
         self.assertEqual((status, said), (200, {"ok": True}))
         self.assertIsNone(S._state["busy"]["demo"])
 
     def test_the_lanes_operator_holds_it_while_its_agent_is_off(self):
-        self.proven_poll(str(operator_link.AGENTS_VERSION), hold="0")
+        self.proven_poll(str(operator_link.PROJECT_VERSION), hold="0")
         S._state["listeners"]["demo"] = "operator"
         with S._remote._lock:
             S._remote.channels["lab"].seen = time.time() - 2 * operator_link.GRACE     # its poll ended a while ago
@@ -511,7 +511,7 @@ class Board(unittest.TestCase):
 
         async def held():
             stays = asyncio.Event()
-            body = {"answers": [], "version": str(operator_link.AGENTS_VERSION)}
+            body = {"answers": [], "version": str(operator_link.PROJECT_VERSION)}
             polling = asyncio.ensure_future(self.proving("/remote/link", body, query="hold=5", until_set=stays))
             while not S._remote.is_up("lab"):
                 await asyncio.sleep(0.01)
@@ -674,7 +674,7 @@ class Operator(unittest.TestCase):
 
         def proven_post(base, target, server, secret, body, seconds):
             joins.append((base, target, server, secret, body))
-            return 200, {"status": "ready", "owner": "demo", "server": "lab", "key": next(keys),
+            return 200, {"status": "ready", "project": "demo", "server": "lab", "key": next(keys),
                          "name": "Ada Lovelace"}, True
 
         def call(self_, method, route, query=None, body=None, timeout=30):
@@ -706,7 +706,7 @@ class Operator(unittest.TestCase):
         (self.top / "operator.key").write_text("e" * 64 + "\n")
         gate = door.Door("http://100.64.0.1:8870", "lab", self.top / "operator.key", self.folder)
         with mock.patch.object(door, "proven_post",
-                               lambda *a: (200, {"status": "project_unknown", "owner": "demo"}, True)):
+                               lambda *a: (200, {"status": "project_unknown", "project": "demo"}, True)):
             with self.assertRaises(cards.BoardError):
                 cards.take_card(gate.board("demo"), "demo", "opus", 1)
             with self.assertRaises(cards.BoardError):
@@ -1108,7 +1108,7 @@ class EndToEnd(unittest.TestCase):
         return made["id"]
 
     def card(self, lane, title, words):
-        status, made = self.call("POST", "/create?owner=" + lane, title, page=True)
+        status, made = self.call("POST", "/create?project=" + lane, title, page=True)
         self.assertEqual(status, 200, made)
         self.say(made["id"], words)
         return made["id"]
@@ -1181,11 +1181,11 @@ class EndToEnd(unittest.TestCase):
                              capture_output=True, text=True, timeout=60)
         said = json.loads(run.stdout.strip().splitlines()[-1])
         config = self.folder / "lanes" / (lane + ".curl")
-        self.assertEqual((said["status"], said["owner"], said["curl"], said["base"], said["remote"]),
+        self.assertEqual((said["status"], said["project"], said["curl"], said["base"], said["remote"]),
                          ("ready", lane, "-K %s" % config, "http://board", True))
         self.assertEqual(json.loads((self.data / "remote" / "keys.json").read_text())["lanes"][lane], kept)
         fresh = subprocess.run(["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "-K", str(config),
-                                "http://board/fresh?owner=" + lane], capture_output=True, text=True, timeout=30)
+                                "http://board/fresh?project=" + lane], capture_output=True, text=True, timeout=30)
         self.assertEqual(fresh.stdout, "200")
 
     def test_a_drop_and_back(self):

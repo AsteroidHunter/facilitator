@@ -50,8 +50,8 @@ async function post(route: string) {
   return { status: response.status, body: await response.json() };
 }
 
-async function pagesOf(owner: string) {
-  return (await (await fetch(origin + "/state")).json()).pages[owner];
+async function pagesOf(project: string) {
+  return (await (await fetch(origin + "/state")).json()).pages[project];
 }
 
 async function until(check: () => Promise<unknown>, ms = 4000) {
@@ -210,9 +210,9 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "Kettle Drum",
     items: [
-      { id: "0", bucket: "meta", title: "Standing note for the tool lane", owner: "facilitator" },
-      { id: "m40", bucket: "meta", title: "Sanding the oar handle", owner: "facilitator" },
-      { id: "t0", bucket: "meta", title: "Standing note for the project lane", owner: "pastureland" },
+      { id: "0", bucket: "meta", title: "Standing note for the tool lane", project: "facilitator" },
+      { id: "m40", bucket: "meta", title: "Sanding the oar handle", project: "facilitator" },
+      { id: "t0", bucket: "meta", title: "Standing note for the project lane", project: "pastureland" },
     ],
   }));
   await startServer(port);
@@ -232,9 +232,9 @@ after(async () => {
 });
 
 beforeEach(async () => {
-  for (const [owner, list] of Object.entries<{ id: string }[]>(
+  for (const [project, list] of Object.entries<{ id: string }[]>(
     (await (await fetch(origin + "/state")).json()).pages)) {
-    for (const p of list) if (p.id !== "pg1") await post(`/pages/del?owner=${owner}&id=${p.id}`);
+    for (const p of list) if (p.id !== "pg1") await post(`/pages/del?project=${project}&id=${p.id}`);
   }
 });
 

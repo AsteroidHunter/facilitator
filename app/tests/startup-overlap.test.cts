@@ -123,7 +123,7 @@ test("a startup that loses the port cannot migrate under the running legacy serv
     await writeFile(path.join(outer, "seed.json"), JSON.stringify({
       title: "overlap fixture",
       items: [{
-        id: "m1", bucket: "meta", title: "Overlap", owner: "facilitator",
+        id: "m1", bucket: "meta", title: "Overlap", project: "facilitator",
         context: "Initial reply",
       }],
     }));
@@ -203,7 +203,7 @@ test("a truncated transcript tail stays separate from the durable schema boundar
     await writeFile(path.join(dataOf(fixture), "seed.json"), JSON.stringify({
       title: "truncated boundary fixture",
       items: [{
-        id: "m1", bucket: "meta", title: "Boundary", owner: "facilitator",
+        id: "m1", bucket: "meta", title: "Boundary", project: "facilitator",
         context: "Fresh text",
       }],
     }));

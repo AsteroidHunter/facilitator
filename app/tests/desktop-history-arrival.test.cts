@@ -53,8 +53,8 @@ async function api(route: string, body?: string) {
   return { status: response.status, body: await response.json() };
 }
 
-async function create(title: string, owner = "facilitator") {
-  const result = await api("/create?owner=" + encodeURIComponent(owner), title);
+async function create(title: string, project = "facilitator") {
+  const result = await api("/create?project=" + encodeURIComponent(project), title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
@@ -66,10 +66,10 @@ async function boardBox(id: string) {
 
 // every card a test before left is put out of the doing view, so each test
 // walks only the cards it made itself
-async function clearLane(owner = "facilitator") {
+async function clearLane(project = "facilitator") {
   const state = await (await fetch(origin + "/state")).json();
   for (const box of state.boxes) {
-    if (box.owner === owner && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
+    if (box.project === project && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
   }
 }
 
@@ -245,8 +245,8 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "history arrival test",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Meta notes." },
-      { id: "1.1", bucket: "now", title: "A second lane card", owner: "pastureland", context: "Its own lane." },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Meta notes." },
+      { id: "1.1", bucket: "now", title: "A second lane card", project: "pastureland", context: "Its own lane." },
     ],
   }));
 
@@ -271,8 +271,8 @@ after(async () => {
 
 // a card the board already holds several final replies for, the shape the
 // report was written about: two answers with a person message between them
-async function cardWithHistory(title: string, replies: number, owner = "facilitator") {
-  const id = await create(title, owner);
+async function cardWithHistory(title: string, replies: number, project = "facilitator") {
+  const id = await create(title, project);
   for (let i = 0; i < replies; i++) {
     assert.equal((await api(`/send?box=${id}`, `Person message ${i + 1} on ${title}.`)).status, 200);
     assert.equal((await api(`/reply?box=${id}`, `Reply ${i + 1} on ${title}.`)).status, 200);
@@ -361,14 +361,14 @@ test("stepping to another card and another project brings the arrows with them",
     assertShownThroughout(await sampled(page, deep, beforeStep), "stepping to a card with three replies");
 
     const beforeTab = await sampleCount(page);
-    await page.evaluate((owner, cardId) => { setTab(owner); select(cardId); }, "pastureland", other);
+    await page.evaluate((project, cardId) => { setTab(project); select(cardId); }, "pastureland", other);
     await page.waitForSelector(`#box-${other}.sel`, { timeout: 5000 });
     await settle(400);
     assertShownThroughout(await sampled(page, other, beforeTab), "switching to another project");
     await shot(page, "switched-project");
 
     const beforeBack = await sampleCount(page);
-    await page.evaluate((owner, cardId) => { setTab(owner); select(cardId); }, "facilitator", deep);
+    await page.evaluate((project, cardId) => { setTab(project); select(cardId); }, "facilitator", deep);
     await page.waitForSelector(`#box-${deep}.sel`, { timeout: 5000 });
     await settle(300);
     assertShownThroughout(await sampled(page, deep, beforeBack), "coming back to the first project");

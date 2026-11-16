@@ -103,14 +103,14 @@ class Board(E.Board):
             self.assertEqual(self.saved()["rev"], disk, "a crash saved the board")
             [notice] = await self.readings()
             self.assertEqual(notice["text"], RESTARTING)
-            self.assertEqual((notice["box"], notice["owner"], notice["restartable"]), ("m1", "facilitator", True))
+            self.assertEqual((notice["box"], notice["project"], notice["restartable"]), ("m1", "facilitator", True))
             self.assertEqual(notice["report"], {"step": "agent stopped unexpectedly: claude", "reason": RESTARTING,
                                                 "error": "the agent's program ended (exit 1)", "lines": "Error: boom"})
         self.run_(go())
 
     def test_the_pop_up_names_the_project_as_its_pill_does_by_its_folder(self):
         with S._lock:
-            S._box("m3")["owner"] = "scratchy"
+            S._box("m3")["project"] = "scratchy"
             self.assertEqual(S._lane_name("scratchy"), "scratchy", "a lane with no folder is named by its id")
             S._state["projects"] = [{"id": "scratchy", "name": "Not what the pill reads", "dir": "/Users/fixture/scratch/"}]
             self.assertEqual(S._lane_name("scratchy"), "scratch")
@@ -156,13 +156,13 @@ class Board(E.Board):
     def test_a_later_notice_for_the_same_agent_replaces_the_earlier_and_another_agents_stays(self):
         async def go():
             with S._lock:
-                S._box("m3")["owner"] = "other"      # a second project's agent
+                S._box("m3")["project"] = "other"      # a second project's agent
             await self.crash({"restartable": True, "agent": "claude"})
             await self.crash({"restartable": True, "agent": "claude"}, box="m3")
             # the agent could not be restarted after all: the earlier "is restarting it" is no longer true
             _, said = await self.crash({"restartable": False, "why": "sign-in", "agent": "claude"}, box="m1")
             shown = await self.readings()
-            self.assertEqual([(c["owner"], c["restartable"]) for c in shown], [("other", True), ("facilitator", False)])
+            self.assertEqual([(c["project"], c["restartable"]) for c in shown], [("other", True), ("facilitator", False)])
             self.assertEqual(shown[1]["id"], said["id"])
             self.assertEqual(shown[1]["text"], SIGNED_OUT)
         self.run_(go())
@@ -170,7 +170,7 @@ class Board(E.Board):
     def test_ok_on_either_page_takes_it_off_both_and_an_old_one_is_not_shown(self):
         async def go():
             with S._lock:
-                S._box("m2")["owner"] = "other"      # two projects' agents keep a notice each
+                S._box("m2")["project"] = "other"      # two projects' agents keep a notice each
             await self.crash({"restartable": True})
             _, said = await self.crash({"restartable": True}, box="m2")
             first, second = await self.readings()
@@ -210,7 +210,7 @@ class Board(E.Board):
             _, desk = await self.page("GET", "/state")
             self.assertNotIn("replyReport", next(b for b in desk["boxes"] if b["id"] == "m2"), status)
             await self.page("POST", "/send", "box=m1", b"Try again")
-            await self.agent("GET", "/wait", "owner=facilitator&timeout=2&agent=claude")
+            await self.agent("GET", "/wait", "project=facilitator&timeout=2&agent=claude")
             await self.agent("POST", "/reply", "box=m1", b"Started now.")
             _, desk = await self.page("GET", "/state")
             self.assertNotIn("replyReport", card(desk))

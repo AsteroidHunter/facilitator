@@ -22,7 +22,7 @@ interface FixtureBoardSeedItem {
   id: string;
   bucket: string;
   title: string;
-  owner?: string;
+  project?: string;
   context?: string;
 }
 // a seed.json: the board's title and its first cards
@@ -138,7 +138,7 @@ interface PhoneBoardFixtureBox {
   hb: number;
   ball: string;
   ts: number;
-  owner: string;
+  project: string;
   agent_ts: number;
   seen: number;
   turn_ts: number;
@@ -592,7 +592,7 @@ interface SnoozeFixtureStorage {
 interface SnoozeFixtureCardFields {
   id: string;
   title: string;
-  owner: string;
+  project: string;
   bucket: string;
   done: boolean;
   parked: boolean;
@@ -609,7 +609,7 @@ interface SnoozeFixtureCard extends SnoozeFixtureCardFields {
 }
 // a card a test gives makeBoard (openPage's cards): its id, title and lane, and any
 // field it sets over the defaults
-type SnoozeFixtureCardSeed = Pick<SnoozeFixtureCardFields, "id" | "title" | "owner"> & Partial<SnoozeFixtureCardFields>;
+type SnoozeFixtureCardSeed = Pick<SnoozeFixtureCardFields, "id" | "title" | "project"> & Partial<SnoozeFixtureCardFields>;
 // a rule for the requests to one path (board.drop, board.mute): the path, and how many
 // more times it holds (for ever when left out)
 interface SnoozeFixtureRule {

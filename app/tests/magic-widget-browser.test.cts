@@ -14,10 +14,10 @@ const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixtu
 
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const SEED = { title: "widget browser fixture", items: [
-  { id: "w1", bucket: "now", title: "Widget card", owner: "facilitator" },
-  { id: "w2", bucket: "now", title: "Probe card", owner: "facilitator" },
-  { id: "w3", bucket: "now", title: "Plain page card", owner: "facilitator" },
-  { id: "w4", bucket: "now", title: "Keys card", owner: "facilitator" },
+  { id: "w1", bucket: "now", title: "Widget card", project: "facilitator" },
+  { id: "w2", bucket: "now", title: "Probe card", project: "facilitator" },
+  { id: "w3", bucket: "now", title: "Plain page card", project: "facilitator" },
+  { id: "w4", bucket: "now", title: "Keys card", project: "facilitator" },
 ] };
 // a small widget: a field, a button that sends what it holds about "t7", and
 // the thread as the board tells it
@@ -78,12 +78,12 @@ test("a click and Enter in the page send; the agent's answer reaches the open pa
   await page.keyboard.type("Is this one still needed?");
   await page.keyboard.press("Enter");
   await frame.waitForFunction(() => document.body.dataset.sent === "yes", { timeout: 10000 });
-  const claim: MagicWidgetBrowserClaim = (await agent("GET", "/wait?owner=facilitator&timeout=12")).body;
+  const claim: MagicWidgetBrowserClaim = (await agent("GET", "/wait?project=facilitator&timeout=12")).body;
   assert.equal(claim.box, "w1");
   assert.deepEqual(claim.messages, []);
   assert.deepEqual(claim.widget_messages.map(({ ts, ...m }) => m),
     [{ from: "widget", widget: "demo", about: "t7", text: "Is this one still needed?" }]);
-  assert.equal((await agent("POST", `/ack?owner=facilitator&token=${claim.ack}`)).status, 200);
+  assert.equal((await agent("POST", `/ack?project=facilitator&token=${claim.ack}`)).status, 200);
   await frame.evaluate(() => { window.stillHere = true; });
   const answer = await agent("POST", "/magic/answer?box=w1&about=t7", "Yes, still needed.");
   assert.equal(answer.body.released, true);
@@ -108,7 +108,7 @@ test("a page's send with no click of the person's is refused, and the page reach
   const frame = await shown("#out");
   await frame.waitForFunction(() => document.getElementById("out")!.textContent !== "waiting", { timeout: 15000 });
   assert.deepEqual(await frame.$eval("#out", e => [e.textContent, e.dataset.net]), ["-32001", "blocked"]);
-  assert.equal((await agent("GET", "/wait?owner=facilitator&timeout=4")).body.idle, true);
+  assert.equal((await agent("GET", "/wait?project=facilitator&timeout=4")).body.idle, true);
 });
 
 test("keys typed on the card with the pointer resting on the box let no page send; a click on the page's button does", async () => {
@@ -130,14 +130,14 @@ test("keys typed on the card with the pointer resting on the box let no page sen
   await pause(1500);
   const said = (await frame.$eval("#out", e => e.textContent)).split(",");
   assert.ok(said.length >= 8 && said.every(s => s === "-32001"), said.join(","));
-  assert.equal((await agent("GET", "/wait?owner=facilitator&timeout=4")).body.idle, true);
+  assert.equal((await agent("GET", "/wait?project=facilitator&timeout=4")).body.idle, true);
   // the timer has stopped; a click on the page's own button sends
   await frame.click("#ok");
   await frame.waitForFunction(() => document.getElementById("out")!.dataset.ok, { timeout: 10000 });
   assert.equal(await frame.$eval("#out", e => e.dataset.ok), "sent");
-  const claim: MagicWidgetBrowserClaim = (await agent("GET", "/wait?owner=facilitator&timeout=12")).body;
+  const claim: MagicWidgetBrowserClaim = (await agent("GET", "/wait?project=facilitator&timeout=12")).body;
   assert.deepEqual(claim.widget_messages.map(m => m.text), ["yes"]);
-  await agent("POST", `/ack?owner=facilitator&token=${claim.ack}`);
+  await agent("POST", `/ack?project=facilitator&token=${claim.ack}`);
   assert.equal((await agent("POST", "/magic/answer?box=w4&about=t1", "Noted.")).body.released, true);
 });
 
@@ -156,5 +156,5 @@ test("a page that is not a widget has no way to talk, and what it posts is not h
   await frame.click("#go");
   await pause(1500);
   assert.deepEqual(asked, []);
-  assert.equal((await agent("GET", "/wait?owner=facilitator&timeout=4")).body.idle, true);
+  assert.equal((await agent("GET", "/wait?project=facilitator&timeout=4")).body.idle, true);
 });

@@ -57,7 +57,7 @@ before(async () => {
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "save failure fixture",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" }],
   }));
 
   child = spawn("python3", [path.join(fixtureDir, "server.py")], {

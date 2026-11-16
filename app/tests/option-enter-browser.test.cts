@@ -47,7 +47,7 @@ async function api(route: string, body?: string) {
 }
 
 async function create(title: string) {
-  const result = await api("/create?owner=facilitator", title);
+  const result = await api("/create?project=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
@@ -57,7 +57,7 @@ const settle = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms));
 async function clearLane() {
   const state = await (await fetch(origin + "/state")).json();
   for (const box of state.boxes) {
-    if (box.owner === "facilitator" && !box.done && !box.parked && !STANDING.includes(box.id)) {
+    if (box.project === "facilitator" && !box.done && !box.parked && !STANDING.includes(box.id)) {
       await api(`/park?box=${box.id}&v=1`);
     }
   }
@@ -183,7 +183,7 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "option enter test",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Drop meta thoughts here." },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Drop meta thoughts here." },
     ],
   }));
 

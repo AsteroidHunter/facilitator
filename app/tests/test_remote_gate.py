@@ -4,7 +4,7 @@ stand-ins for what lies behind it, so each case reads as let through,
 answered by the gate, or refused.
 
   keys      a lane's key works only for its own lane: on the routes that name
-            a lane by owner=, and on the routes that name a card by box=; a
+            a lane by project=, and on the routes that name a card by box=; a
             missing, wrong or replaced key is 401, and so is the server's own
             key on an agent's route, and a lane's key that is not the server
             operator's; the lane's state route is gone
@@ -162,14 +162,14 @@ class Gate(unittest.TestCase):
                  "git": "/home/you/notes/.git"},
                 {"id": "crops", "name": "crops", "dir": "/home/you/demo", "server": "farm"},
                 {"id": "mine", "name": "mine", "dir": "/Users/you/mine"}],
-            "boxes": [{"id": "m1", "owner": "demo"}, {"id": "m2", "owner": "notes"},
-                      {"id": "m3", "owner": "mine"}, {"id": "m4", "owner": "facilitator"},
-                      {"id": "m5", "owner": "crops"}],
+            "boxes": [{"id": "m1", "project": "demo"}, {"id": "m2", "project": "notes"},
+                      {"id": "m3", "project": "mine"}, {"id": "m4", "project": "facilitator"},
+                      {"id": "m5", "project": "crops"}],
             "busy": {"demo": None, "notes": None, "crops": None, "mine": None, "facilitator": None},
             "ack": {},
         }
         for lane in ("demo", "notes", "crops", "mine"):
-            server._register_owner(lane)
+            server._register_lane(lane)
             server._waiters[lane] = 0
             server._last_wait[lane] = 0.0
         self.outer = Seen("guards")
@@ -196,17 +196,37 @@ class Gate(unittest.TestCase):
         self.assertEqual((self.routes.scopes, self.outer.scopes), ([], []))
 
     # -- keys
-    def test_a_key_works_its_own_lane_by_owner(self):
+    def test_a_key_works_its_own_lane_by_project(self):
         for method, path in (("GET", "/wait"), ("POST", "/ack"), ("GET", "/fresh"),
                              ("GET", "/unread"), ("POST", "/create")):
             with self.subTest(route=path):
-                self.assertTrue(self.reached(method, path, "owner=demo&timeout=1", key=self.demo))
-                self.assertEqual(call(self.gate, method, path, "owner=notes", key=self.demo)[0], 403)
-                self.assertEqual(call(self.gate, method, path, "owner=mine", key=self.demo)[0], 403)
-                self.assertEqual(call(self.gate, method, path, "owner=facilitator", key=self.demo)[0], 403)
+                self.assertTrue(self.reached(method, path, "project=demo&timeout=1", key=self.demo))
+                self.assertEqual(call(self.gate, method, path, "project=notes", key=self.demo)[0], 403)
+                self.assertEqual(call(self.gate, method, path, "project=mine", key=self.demo)[0], 403)
+                self.assertEqual(call(self.gate, method, path, "project=facilitator", key=self.demo)[0], 403)
                 # no lane named would be the facilitator lane's, and two would be read as the first
                 self.assertEqual(call(self.gate, method, path, "", key=self.demo)[0], 403)
-                self.assertEqual(call(self.gate, method, path, "owner=demo&owner=notes", key=self.demo)[0], 403)
+                self.assertEqual(call(self.gate, method, path, "project=demo&project=notes", key=self.demo)[0], 403)
+
+    def test_an_old_call_that_still_says_owner_is_told_the_field_was_renamed(self):
+        for method, path in (("GET", "/wait"), ("POST", "/ack"), ("GET", "/fresh"), ("GET", "/unread"),
+                             ("POST", "/create"), ("GET", "/schedules/all"), ("GET", "/schedules/history")):
+            with self.subTest(route=path):
+                status, said = call(self.gate, method, path, "owner=demo&timeout=1", key=self.demo)
+                self.assertEqual((status, said), (400, {"error": "owner= is now project=: ask again with project=demo"}))
+        # the words name the key's own lane, whichever the call named, and not that the key is for another project
+        status, said = call(self.gate, "GET", "/fresh", "owner=notes", key=self.demo)
+        self.assertEqual((status, said), (400, {"error": "owner= is now project=: ask again with project=demo"}))
+        status, said = call(self.gate, "GET", "/fresh", "owner=demo&project=demo", key=self.demo)
+        self.assertEqual(status, 400)
+        self.nothing_behind()
+
+    def test_an_operator_of_the_version_before_project_is_sent_nothing_to_start(self):
+        status, said, *_ = self.proving("/remote/link", {"answers": [], "version": str(operator_link.PROJECT_VERSION - 1)})
+        self.assertEqual(status, 200, said)
+        self.assertNotIn("wanted", said)
+        self.assertFalse(server._remote.starts_agents("farm"))
+        self.assertTrue(server._remote.status()["farm"]["outdated"])
 
     def test_a_key_works_its_own_lanes_cards_by_box(self):
         # /note and /progress go through only so the board itself can refuse
@@ -224,7 +244,7 @@ class Gate(unittest.TestCase):
     def test_the_title_search_reaches_its_route_with_the_keys_own_lane(self):
         # the route answers the lane it is handed and nothing else, whatever
         # lane the request names (test_checked_links.py)
-        for query in ("q=mic", "q=mic&owner=notes", "q=mic&owner=demo"):
+        for query in ("q=mic", "q=mic&project=notes", "q=mic&project=demo"):
             with self.subTest(query=query):
                 self.assertTrue(self.reached("GET", "/titles", query, key=self.demo))
                 self.assertEqual(self.routes.scopes[-1]["facilitator.remote"],
@@ -233,7 +253,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(call(self.gate, "POST", "/titles", "q=mic", key=self.demo)[0], 403)
 
     def test_what_reaches_the_routes_names_the_lane(self):
-        self.assertTrue(self.reached("GET", "/wait", "owner=demo", key=self.demo))
+        self.assertTrue(self.reached("GET", "/wait", "project=demo", key=self.demo))
         self.assertEqual(self.routes.scopes[-1]["facilitator.remote"], {"lane": "demo", "server": "lab", "operator": True})
         self.assertEqual(self.outer.scopes, [])   # never through the Mac's guard or the phone's gate
 
@@ -268,7 +288,7 @@ class Gate(unittest.TestCase):
         status, said, nonce, data, head, _, _ = self.proving("/remote/join", {"board": "crops", "operator": True})
         self.assertEqual((status, said["status"]), (200, "ready"))
         self.assertTrue(self.sealed(nonce, "POST", "/remote/join", status, data, head))
-        self.assertTrue(self.reached("GET", "/wait", "owner=crops", key=said["key"]))
+        self.assertTrue(self.reached("GET", "/wait", "project=crops", key=said["key"]))
         self.assertEqual(self.routes.scopes[-1]["facilitator.remote"],
                          {"lane": "crops", "server": "farm", "operator": True})
         # it lets its lane's claim go, by the card, and reads its lane's cards, which the gate answers itself
@@ -288,14 +308,14 @@ class Gate(unittest.TestCase):
         old = operator_link.new_key()
         server._remote._keys["notes"] = {"hash": operator_link.digest(old), "server": "lab", "ts": 1}
         before = len(self.routes.scopes)
-        self.assertEqual(call(self.gate, "GET", "/wait", "owner=notes", key=old)[0], 401)
+        self.assertEqual(call(self.gate, "GET", "/wait", "project=notes", key=old)[0], 401)
         self.assertEqual(call(self.gate, "POST", "/reply", "box=m2", key=old)[0], 401)
         self.assertEqual(len(self.routes.scopes), before)
 
     # -- seal
     def test_the_operator_proves_itself_and_never_with_the_servers_key(self):
         from agent_operator import board as wire
-        poll = json.dumps({"answers": [], "version": str(operator_link.AGENTS_VERSION)}).encode()
+        poll = json.dumps({"answers": [], "version": str(operator_link.PROJECT_VERSION)}).encode()
         # the server's key as a bearer opens neither the poll nor a join of a server whose operator has a
         # key of its own, the operator's or an agent's own
         self.assertEqual(call(self.gate, "POST", "/remote/link", "hold=0", key=self.other_key, body=poll)[0], 403)
@@ -304,7 +324,7 @@ class Gate(unittest.TestCase):
             self.assertEqual(refused[0], 403)
             self.assertNotIn("key", refused[1])
         # a proven poll is answered, sealed, with the next challenge
-        status, said, nonce, data, head, challenge, raw = self.proving("/remote/link", {"answers": [], "version": "17"})
+        status, said, nonce, data, head, challenge, raw = self.proving("/remote/link", {"answers": [], "version": str(operator_link.PROJECT_VERSION)})
         self.assertEqual(status, 200, said)
         self.assertTrue(operator_link.CHALLENGE_SHAPE.fullmatch(said["challenge"]))
         self.assertTrue(self.sealed(nonce, "POST", "/remote/link?hold=0", status, data, head))
@@ -338,11 +358,11 @@ class Gate(unittest.TestCase):
         from agent_operator import board as wire
         key = self.proving("/remote/join", {"board": "crops", "operator": True})[1]["key"]
         for method, path, query, used, status in (
-                ("GET", "/wait", "owner=crops", key, 200),           # a route's own answer
+                ("GET", "/wait", "project=crops", key, 200),           # a route's own answer
                 ("GET", "/remote/lane", "", key, 403),               # the gate's own: a route that is gone
-                ("GET", "/wait", "owner=demo", key, 403),            # another lane
+                ("GET", "/wait", "project=demo", key, 403),            # another lane
                 ("GET", "/state", "", key, 403),                     # not an agent's
-                ("GET", "/wait", "owner=crops", "made-up-key", 401)):  # a key the board no longer takes
+                ("GET", "/wait", "project=crops", "made-up-key", 401)):  # a key the board no longer takes
             with self.subTest(path=path, status=status):
                 nonce = wire.new_nonce()
                 got = call(self.gate, method, path, query, key=used, full=True,
@@ -355,7 +375,7 @@ class Gate(unittest.TestCase):
                 self.assertFalse(self.sealed(nonce, method, target + "x", got[0], got[1], got[2]))
         # a lane's key named with another server is not taken
         nonce = wire.new_nonce()
-        got = call(self.gate, "GET", "/wait", "owner=crops", key=key, full=True,
+        got = call(self.gate, "GET", "/wait", "project=crops", key=key, full=True,
                    headers={wire.SERVER_HEADER: "lab", wire.NONCE_HEADER: nonce})
         self.assertEqual(got[0], 401)
         # with no nonce, nothing is sealed
@@ -397,12 +417,12 @@ class Gate(unittest.TestCase):
         self.assertNotIn("forgotten", said)
 
     def test_a_missing_wrong_or_replaced_key_is_refused(self):
-        self.assertEqual(call(self.gate, "GET", "/wait", "owner=demo")[0], 401)
-        self.assertEqual(call(self.gate, "GET", "/wait", "owner=demo", key="wrong")[0], 401)
-        self.assertEqual(call(self.gate, "GET", "/wait", "owner=demo", key=self.server_key)[0], 401)
+        self.assertEqual(call(self.gate, "GET", "/wait", "project=demo")[0], 401)
+        self.assertEqual(call(self.gate, "GET", "/wait", "project=demo", key="wrong")[0], 401)
+        self.assertEqual(call(self.gate, "GET", "/wait", "project=demo", key=self.server_key)[0], 401)
         fresh = server._remote.mint("demo", "lab")
-        self.assertEqual(call(self.gate, "GET", "/wait", "owner=demo", key=self.demo)[0], 401)
-        self.assertTrue(self.reached("GET", "/wait", "owner=demo", key=fresh))
+        self.assertEqual(call(self.gate, "GET", "/wait", "project=demo", key=self.demo)[0], 401)
+        self.assertTrue(self.reached("GET", "/wait", "project=demo", key=fresh))
         self.assertEqual(len(self.routes.scopes), 1)
 
     def test_the_lanes_state_route_a_listener_by_hand_read_is_gone(self):
@@ -464,8 +484,8 @@ class Gate(unittest.TestCase):
                              ("GET", "/thread"), ("GET", "/remote/pair"), ("POST", "/remote/setup"),
                              ("GET", "/profile"), ("POST", "/profile")):
             with self.subTest(route=path):
-                self.assertEqual(call(self.gate, method, path, "owner=demo&box=m1", key=self.demo)[0], 403)
-                self.assertEqual(call(self.gate, method, path, "owner=demo&box=m1")[0], 401)
+                self.assertEqual(call(self.gate, method, path, "project=demo&box=m1", key=self.demo)[0], 403)
+                self.assertEqual(call(self.gate, method, path, "project=demo&box=m1")[0], 401)
         self.nothing_behind()
 
     # -- the door's own routes
@@ -584,14 +604,14 @@ class Gate(unittest.TestCase):
         before = server._remote.mint("crops", "farm")
         status, said = self.join({"path": "/home/you/demo/src"})
         self.assertEqual(status, 200)
-        self.assertEqual((said["status"], said["owner"], said["server"]), ("ready", "crops", "farm"))
+        self.assertEqual((said["status"], said["project"], said["server"]), ("ready", "crops", "farm"))
         self.assertEqual(server._remote.lane_of(said["key"]), ("crops", "farm"))
         self.assertIsNone(server._remote.lane_of(before))   # the lane's old key is over
 
     def test_a_join_by_repository_and_by_name(self):
         server._state["projects"][2]["git"] = "/home/you/crops/.git"
-        self.assertEqual(self.join({"path": "/home/you/wt/x", "git": "/home/you/crops/.git"})[1]["owner"], "crops")
-        self.assertEqual(self.join({"board": "crops"})[1]["owner"], "crops")
+        self.assertEqual(self.join({"path": "/home/you/wt/x", "git": "/home/you/crops/.git"})[1]["project"], "crops")
+        self.assertEqual(self.join({"board": "crops"})[1]["project"], "crops")
 
     def test_a_join_sees_only_its_own_servers_lanes(self):
         for asked in ({"board": "demo"}, {"board": "mine"}):
@@ -636,7 +656,7 @@ class Gate(unittest.TestCase):
                 self.profile(name=given)
                 status, said = self.join({"board": "crops"})
                 self.assertEqual((status, said["status"], said["name"]), (200, "ready", first))
-                self.assertEqual(sorted(said), ["key", "name", "owner", "server", "status"])
+                self.assertEqual(sorted(said), ["key", "name", "project", "server", "status"])
         for given in ("", "   ", None, "A\x07da"):
             with self.subTest(name=given):
                 self.profile(name=given)
@@ -667,13 +687,13 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.routes.scopes, [])
         self.assertNotIn("facilitator.remote", self.outer.scopes[-1])
         # a key on the board's own port means nothing to the gate
-        self.assertEqual(call(self.gate, "GET", "/wait", "owner=demo", key=self.demo, door=False)[1],
+        self.assertEqual(call(self.gate, "GET", "/wait", "project=demo", key=self.demo, door=False)[1],
                          {"reached": "guards"})
 
     def test_a_board_keeping_no_servers_refuses_the_door(self):
         server._remote.stop()
         server._remote = None
-        self.assertEqual(call(self.gate, "GET", "/wait", "owner=demo", key=self.demo)[0], 503)
+        self.assertEqual(call(self.gate, "GET", "/wait", "project=demo", key=self.demo)[0], 503)
 
     # -- logs
     def test_no_key_or_code_reaches_the_log(self):
@@ -692,9 +712,9 @@ class Gate(unittest.TestCase):
         code = server._remote.new_code("x")
         try:
             said = self.join({"path": "/home/you/demo"})[1]
-            call(self.gate, "GET", "/wait", "owner=notes", key=said["key"])
+            call(self.gate, "GET", "/wait", "project=notes", key=said["key"])
             call(self.gate, "GET", "/state", key=said["key"])
-            call(self.gate, "GET", "/wait", "owner=demo", key="made-up-key")
+            call(self.gate, "GET", "/wait", "project=demo", key="made-up-key")
             self.bearer_join({"path": "/x"}, "made-up-server-key")
             self.bearer_join({"path": "/home/you/demo"}, self.server_key)
             body = json.dumps({"host": "x", "home": "/home/you", "top": "/home/you"}).encode()

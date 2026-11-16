@@ -177,7 +177,7 @@ test('with the list out, a swipe that starts on the typing row still shuts it', 
 // ---- the second press's move carries the caret ------------------------------------------
 
 function advance({ typing, waiting = true }: { typing: boolean; waiting?: boolean }) {
-  const card = (id: string, extra: object) => ({ id, owner: 'one', ws: 'work', state: 'yours', ball: 'you', done: false, ...extra });
+  const card = (id: string, extra: object) => ({ id, project: 'one', ws: 'work', state: 'yours', ball: 'you', done: false, ...extra });
   const boxes = [card('sent', { agentTs: 5, ball: 'agent' }), card('newer', { agentTs: 30 }), card('older', { agentTs: 10 }),
                  card('working', { agentTs: 1, writing: true })];
   if (!waiting) for (const b of boxes) if (b.id !== 'sent') b.ball = 'agent';

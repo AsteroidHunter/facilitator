@@ -116,7 +116,7 @@ const GUARD_SETUP = [
   "import json, server",
   "server._state = server._seed_state()",
   "server._state['boxes'].append({'id': 'm1', 'bucket': 'meta', 'title': 'Held', 'reply': '', 'pending': [{'mid': 1, 'text': 'waiting', 'ts': 1}],",
-  "    'done': False, 'parked': False, 'replies': 0, 'owner': 'facilitator'})",
+  "    'done': False, 'parked': False, 'replies': 0, 'project': 'facilitator'})",
   "server._migrate()",
   "st = server._state",
   "st['busy']['facilitator'] = 'm1'",
@@ -151,11 +151,11 @@ before(async () => {
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "claims fixture",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-      { id: "m1", bucket: "meta", title: "First", owner: "facilitator" },
-      { id: "m2", bucket: "meta", title: "Second", owner: "facilitator" },
-      { id: "m3", bucket: "meta", title: "Third", owner: "facilitator" },
-      { id: "p1", bucket: "meta", title: "Project meta", owner: "meadow" },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+      { id: "m1", bucket: "meta", title: "First", project: "facilitator" },
+      { id: "m2", bucket: "meta", title: "Second", project: "facilitator" },
+      { id: "m3", bucket: "meta", title: "Third", project: "facilitator" },
+      { id: "p1", bucket: "meta", title: "Project meta", project: "meadow" },
     ],
   }));
   await startServer();
@@ -208,7 +208,7 @@ test("a listener that hangs up while waiting claims nothing, and the next one ge
   // a raw wait, closed before anything is queued: the board sees the peer go
   const gone = await new Promise((resolve, reject) => {
     const socket = net.connect(port, "127.0.0.1", () => {
-      socket.write("GET /wait?owner=facilitator&timeout=20&agent=ghost HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+      socket.write("GET /wait?project=facilitator&timeout=20&agent=ghost HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
     });
     socket.on("error", reject);
     setTimeout(() => socket.destroy(), 150);
@@ -218,9 +218,9 @@ test("a listener that hangs up while waiting claims nothing, and the next one ge
   await stateUntil(s => s.listening.facilitator === false, 3000, "the board still counts the dead listener as listening");
   const claims = (await events()).filter(e => e.kind === "claim").length;
   assert.equal((await post("/send?box=m1", "for whoever is really there")).status, 200);
-  const live = await api("/wait?owner=facilitator&timeout=3&agent=real");
+  const live = await api("/wait?project=facilitator&timeout=3&agent=real");
   assert.equal(live.body.box, "m1", JSON.stringify(live.body));
-  assert.equal((await post(`/ack?owner=facilitator&token=${live.body.ack}`)).status, 200);
+  assert.equal((await post(`/ack?project=facilitator&token=${live.body.ack}`)).status, 200);
   assert.equal((await post("/reply?box=m1", "answered by the real one")).status, 200);
   assert.equal((await events()).filter(e => e.kind === "claim").length, claims + 1, "the dead listener took a claim");
   assert.equal((await events()).filter(e => e.kind === "bounce").length, 0, "a card bounced that was never handed to a dead listener");
@@ -237,7 +237,7 @@ test("a card handed to a listener that never reads comes back, and its token goe
     socket.on("error", () => {});
     socket.once("connect", () => {
       socket.pause();
-      socket.write("GET /wait?owner=facilitator&timeout=20&agent=deaf HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", error => error ? reject(error) : resolve(socket));
+      socket.write("GET /wait?project=facilitator&timeout=20&agent=deaf HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", error => error ? reject(error) : resolve(socket));
     });
   });
   const claimed = await stateUntil(s => s.busy.facilitator === "m2", 3000, "the deaf listener was never handed the card");
@@ -250,11 +250,11 @@ test("a card handed to a listener that never reads comes back, and its token goe
   assert.equal(bounced.length, 1);
   assert.equal(bounced[0].box, "m2");
   // the next listener gets it, and the old hand-off's token is refused
-  const live = await api("/wait?owner=facilitator&timeout=3&agent=real");
+  const live = await api("/wait?project=facilitator&timeout=3&agent=real");
   assert.equal(live.body.box, "m2");
   assert.equal(live.body.messages[0].length, big.length);
-  assert.equal((await post("/ack?owner=facilitator&token=000000000000")).status, 409);
-  assert.equal((await post(`/ack?owner=facilitator&token=${live.body.ack}`)).status, 200);
+  assert.equal((await post("/ack?project=facilitator&token=000000000000")).status, 409);
+  assert.equal((await post(`/ack?project=facilitator&token=${live.body.ack}`)).status, 200);
   assert.equal((await post("/reply?box=m2", "answered after the bounce")).status, 200);
 });
 
@@ -264,18 +264,18 @@ test("the lane's queue is handed out in order, one claim at a time, through acks
   }
   const order: string[] = [];
   for (let n = 0; n < 3; n++) {
-    const claim = await api("/wait?owner=facilitator&timeout=3&agent=orderly");
+    const claim = await api("/wait?project=facilitator&timeout=3&agent=orderly");
     order.push(claim.body.box);
     assert.equal(claim.body.queued_after, 2 - n);
     // a second listener on the same lane waits while the first holds the claim
-    const other = await api("/wait?owner=facilitator&timeout=1&agent=second");
+    const other = await api("/wait?project=facilitator&timeout=1&agent=second");
     assert.deepEqual(other.body, { idle: true }, "a second listener was handed a card while the lane was busy");
-    assert.equal((await post(`/ack?owner=facilitator&token=${claim.body.ack}`)).status, 200);
-    assert.equal((await post(`/ack?owner=facilitator&token=${claim.body.ack}`)).status, 200, "a resent ack was refused");
+    assert.equal((await post(`/ack?project=facilitator&token=${claim.body.ack}`)).status, 200);
+    assert.equal((await post(`/ack?project=facilitator&token=${claim.body.ack}`)).status, 200, "a resent ack was refused");
     assert.equal((await post(`/reply?box=${claim.body.box}`, `answered ${claim.body.box}`)).status, 200);
   }
   assert.deepEqual(order, ["m1", "m2", "m3"]);
-  assert.deepEqual((await api("/wait?owner=facilitator&timeout=1&agent=orderly")).body, { idle: true });
+  assert.deepEqual((await api("/wait?project=facilitator&timeout=1&agent=orderly")).body, { idle: true });
 });
 
 test("a first-ever wait whose save fails leaves no listener counted and writes no crash line", async () => {
@@ -288,7 +288,7 @@ test("a first-ever wait whose save fails leaves no listener counted and writes n
   await chmod(dataOf(app), 0o500);
   let answer;
   try {
-    answer = await api("/wait?owner=meadow&timeout=1&agent=firstlisten");
+    answer = await api("/wait?project=meadow&timeout=1&agent=firstlisten");
     // the count did not move, and the failure is a plain 500, not a crash
     const listening = (await api("/state")).body.listening.meadow;
     assert.equal(listening, false, "a failed first wait left the lane counted as listening");
@@ -304,7 +304,7 @@ test("a first-ever wait whose save fails leaves no listener counted and writes n
 
   // once the folder is writable the lane listens and leaves cleanly, and the
   // count is not stuck from the earlier failure
-  const clean = await api("/wait?owner=meadow&timeout=1&agent=firstlisten");
+  const clean = await api("/wait?project=meadow&timeout=1&agent=firstlisten");
   assert.deepEqual(clean.body, { idle: true });
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal((await api("/state")).body.listening.meadow, false, "the lane stayed counted as listening after a clean wait");

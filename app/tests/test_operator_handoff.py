@@ -436,7 +436,7 @@ class Handoff(unittest.TestCase):
         return len([n for n in list(mine.notes) if words in n])
 
     def unread(self, lane):
-        status, said = self.board.call("GET", "/unread?owner=" + lane)
+        status, said = self.board.call("GET", "/unread?project=" + lane)
         self.assertEqual(status, 200, said)
         return said["queued"]
 
@@ -2305,7 +2305,7 @@ class Moment(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.mine.api = Api(answer)
                 self.assertEqual(self.mine._lane_waits(), waits)
-                self.assertEqual(self.mine.api.asked, [("GET", "/unread", {"owner": "demo"})])
+                self.assertEqual(self.mine.api.asked, [("GET", "/unread", {"project": "demo"})])
 
     def test_going_off_and_the_safe_moment_are_never_decided_together(self):
         self.report(150000)

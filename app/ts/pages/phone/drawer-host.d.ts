@@ -17,7 +17,7 @@ interface PhoneDrawerHost {
   homeOpen: boolean;
   lastState: PhoneBoard | null;
   shownId: string | null;
-  activeOwner: string;
+  activeProject: string;
   closeDrawer: () => void;
   nearbyCards: () => { build: Set<string>; keep: Set<string>; };
   reachCards: () => void;

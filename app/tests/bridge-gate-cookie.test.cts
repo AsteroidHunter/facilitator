@@ -212,8 +212,8 @@ test("a cross-site GET of a route that acts is refused with the Lax cookie prese
   const reasonLines = () => refusals().lines.filter(line => line.reason === "cross-site-get");
   const before = board();
   const lineCount = reasonLines().length;
-  const routes = ["/wait?owner=facilitator&timeout=0", "/fresh?owner=facilitator", "/machines", "/state", "/m/state",
-    "/unread?owner=facilitator", "/dirs", "/log", "/push/key", "/page", `/thread?box=${card}`, "/navfiles",
+  const routes = ["/wait?project=facilitator&timeout=0", "/fresh?project=facilitator", "/machines", "/state", "/m/state",
+    "/unread?project=facilitator", "/dirs", "/log", "/push/key", "/page", `/thread?box=${card}`, "/navfiles",
     "/uploads/none.png"];
   for (const route of routes) {
     for (const method of ["GET", "HEAD"]) {
@@ -223,7 +223,7 @@ test("a cross-site GET of a route that acts is refused with the Lax cookie prese
       if (method === "GET") assert.deepEqual(JSON.parse(answer.text), { error: "origin refused" }, route);
     }
   }
-  assert.equal((await read("/fresh?owner=facilitator", { ...CROSS, "Sec-Fetch-Site": "Cross-Site" })).status, 403,
+  assert.equal((await read("/fresh?project=facilitator", { ...CROSS, "Sec-Fetch-Site": "Cross-Site" })).status, 403,
     "the header value is read without regard to case");
   assert.equal(board(), before, "a refused cross-site GET changed the board file");
   assert.equal((await read("/machines", CROSS)).text.includes(STUB), false);
@@ -237,7 +237,7 @@ test("a cross-site GET of a route that acts is refused with the Lax cookie prese
     sec_fetch_site: "cross-site", sec_fetch_mode: "navigate", sec_fetch_dest: "document", client: "phone",
     reason: "cross-site-get" });
   const { text } = refusals();
-  for (const secret of [fixture.value, PASS, "first words", "owner=facilitator", "none.png", STUB, "iPhone"])
+  for (const secret of [fixture.value, PASS, "first words", "project=facilitator", "none.png", STUB, "iPhone"])
     assert.equal(text.includes(secret), false, `the log holds ${secret.slice(0, 6)}`);
 
   // the same requests from the bridge's own page pass the gate, and the board
@@ -245,22 +245,22 @@ test("a cross-site GET of a route that acts is refused with the Lax cookie prese
   // either; the agent's own, on the board's port, do act: the claim lands, and
   // the second message is folded in
   assert.equal(JSON.parse((await read("/machines", { "Sec-Fetch-Site": "same-origin" })).text).machines[0].top, fixture.home);
-  const page = await read("/wait?owner=facilitator&timeout=0", { "Sec-Fetch-Site": "same-origin" });
+  const page = await read("/wait?project=facilitator&timeout=0", { "Sec-Fetch-Site": "same-origin" });
   assert.equal(page.status, 403);
   assert.deepEqual(JSON.parse(page.text), { error: "only the lane's agent asks this" });
   assert.equal(board(), before, "the phone page's /wait claimed the card");
-  const claim = await request(fixture.port, "/wait?owner=facilitator&timeout=0");
+  const claim = await request(fixture.port, "/wait?project=facilitator&timeout=0");
   assert.equal(claim.status, 200);
   assert.deepEqual(JSON.parse(claim.text).messages, ["first words"]);
   assert.notEqual(board(), before, "the agent's claim changed nothing, so the check above proved nothing");
 
   assert.equal((await write(`/send?box=${card}`, "second words")).status, 200);
   const held = board();
-  assert.equal((await read("/fresh?owner=facilitator", CROSS)).status, 403);
+  assert.equal((await read("/fresh?project=facilitator", CROSS)).status, 403);
   assert.equal(board(), held, "a refused cross-site GET of /fresh folded a message in");
-  assert.equal((await read("/fresh?owner=facilitator", { "Sec-Fetch-Site": "same-origin" })).status, 403);
+  assert.equal((await read("/fresh?project=facilitator", { "Sec-Fetch-Site": "same-origin" })).status, 403);
   assert.equal(board(), held, "the phone page's /fresh folded a message in");
-  const handed = await request(fixture.port, "/fresh?owner=facilitator");
+  const handed = await request(fixture.port, "/fresh?project=facilitator");
   assert.equal(handed.status, 200);
   assert.deepEqual(JSON.parse(handed.text).messages, ["second words"]);
   assert.notEqual(board(), held, "the agent's /fresh changed nothing, so the check above proved nothing");
@@ -313,7 +313,7 @@ test("same-origin, typed-address and header-less GETs of the same routes still w
     }
     // the gate lets these through as well, and the board answers them to the
     // lane's agent alone, never to anything through the phone's door
-    for (const route of ["/fresh?owner=facilitator", "/wait?owner=facilitator&timeout=0"]) {
+    for (const route of ["/fresh?project=facilitator", "/wait?project=facilitator&timeout=0"]) {
       const answer = await read(route, site);
       assert.equal(answer.status, 403, `${route} ${JSON.stringify(site)}`);
       assert.deepEqual(JSON.parse(answer.text), { error: "only the lane's agent asks this" }, route);

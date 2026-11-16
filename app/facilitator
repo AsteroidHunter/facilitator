@@ -260,7 +260,7 @@ CONFIG = DATA / "run.config.json"
 AGENT_KEY = DATA / "agent.key"
 AGENT_KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-RETIRED_OWNERS = frozenset({"triage"})
+RETIRED_LANES = frozenset({"triage"})
 # the Mac app keeps its command line inside the bundle and off PATH
 TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 # the bridge's own dated file, beside the server's, worked out from this script's
@@ -412,11 +412,35 @@ def bridge_log(kind, level="info", **fields):
         pass
 
 
-def load_config():
-    """The parsed run.config.json; a broken one ends the command with one plain line."""
+def move_project_field(dry=False):
+    """The one-time rename of a lane's `owner` to `project` in run.config.json,
+    made before the file is read, so no check below refuses a file the board
+    would move itself at its next start. Says so in one line when it moved
+    something; with dry it writes nothing and says what it would move, and
+    returns the number of lanes the file's reading must treat as moved."""
+    try:
+        import data_folder
+    except ImportError:
+        return 0
+    lanes = data_folder.move_project_field(DATA, write=not dry, seed=False)[0]
+    if lanes:
+        print(f'{CONFIG.name}: {lanes} lane{"" if lanes == 1 else "s"} {"would now name" if dry else "now name"} '
+              'their project "project" (was "owner").')
+    return lanes if dry else 0
+
+
+def load_config(dry=None):
+    """The parsed run.config.json; a broken one ends the command with one plain line.
+    A lane that names its project `owner`, as older versions wrote it, is renamed
+    `project` in the file first; on a --dry-run (dry, which is read from the
+    command line when not given) the file is left as it is and read as it would
+    be after the move."""
+    if dry is None:
+        dry = "--dry-run" in sys.argv[1:]
     if not CONFIG.exists():
         sys.exit(f"no {CONFIG.name} in {DATA}; run ./install.sh, or copy app/run.config.example.json "
                  "there and fill in real lanes")
+    unwritten = move_project_field(dry)
     try:
         text = CONFIG.read_text()
     except UnicodeDecodeError:
@@ -440,11 +464,14 @@ def load_config():
         sys.exit(f'{CONFIG.name}: "port" must be from 1 to 65534, the board using it and the one above, not {port}')
     if "lanes" in cfg and not isinstance(cfg["lanes"], list):
         sys.exit(f'{CONFIG.name}: "lanes" must be a list, not {json_kind(cfg["lanes"])}')
-    retired = sorted({lane.get("owner") for lane in cfg.get("lanes", [])
-                      if isinstance(lane, dict) and lane.get("owner") in RETIRED_OWNERS})
+    if unwritten:
+        import data_folder
+        cfg["lanes"] = data_folder.project_named(cfg["lanes"])[0]
+    retired = sorted({lane.get("project") for lane in cfg.get("lanes", [])
+                      if isinstance(lane, dict) and lane.get("project") in RETIRED_LANES})
     if retired:
-        names = ", ".join(repr(owner) for owner in retired)
-        sys.exit(f"{CONFIG.name} requires owner migration: retired owner {names} is not allowed")
+        names = ", ".join(repr(project) for project in retired)
+        sys.exit(f"{CONFIG.name} requires project migration: retired project {names} is not allowed")
     return cfg
 
 
@@ -463,15 +490,15 @@ def json_kind(value):
 
 
 def check_lanes(cfg):
-    """Lanes must be objects with an `owner`. The server reads a lane's dir;
+    """Lanes must be objects with a `project`. The server reads a lane's dir;
     the tmux, instruction and prompt older lanes carry are not read."""
     if "lanes" not in cfg:
         sys.exit(f'{CONFIG.name} has no "lanes"; copy run.config.example.json and fill in real lanes')
     for index, lane in enumerate(cfg["lanes"], 1):
         if not isinstance(lane, dict):
             sys.exit(f"{CONFIG.name}: lane {index} must be an object, not {json_kind(lane)}")
-        if not isinstance(lane.get("owner"), str) or not lane["owner"]:
-            sys.exit(f'{CONFIG.name}: lane {index} has no "owner"')
+        if not isinstance(lane.get("project"), str) or not lane["project"]:
+            sys.exit(f'{CONFIG.name}: lane {index} has no "project"')
 
 
 def agent_key():
@@ -2742,10 +2769,10 @@ def cmd_status():
     if st is None:
         sys.exit(f"server: DOWN (port {cfg['port']})")
     lanes = ", ".join(
-        f"{ow}: " + ("attached" if st["listening"][ow]
-                     else "last heard never" if st["listenerGap"][ow] > NEVER_HEARD_GAP
-                     else f"last heard {round(st['listenerGap'][ow] / 60)}m ago")
-        for ow in st["listening"])
+        f"{lane}: " + ("attached" if st["listening"][lane]
+                       else "last heard never" if st["listenerGap"][lane] > NEVER_HEARD_GAP
+                       else f"last heard {round(st['listenerGap'][lane] / 60)}m ago")
+        for lane in st["listening"])
     by_app = " | run by the Facilitator app" if desktop_app()["running"] else ""
     print(f"server up, {len(st['boxes'])} boxes, {st['queued']} queued | {lanes}{by_app}")
 

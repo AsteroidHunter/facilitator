@@ -69,7 +69,7 @@ async function startServer(config: Record<string, string>) {
   }
   await writeFile(path.join(dataOf(dir), "seed.json"), JSON.stringify({
     title: "spotify id fixture",
-    items: [{ id: "0", bucket: "meta", title: "Standing card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing card", project: "facilitator" }],
   }));
 
   const origin = "http://127.0.0.1:" + port;

@@ -32,7 +32,7 @@ async function fiveCards() {
   round++;
   const ids: string[] = [];
   for (let n = 1; n <= 5; n++) {
-    const made = await api("/create?owner=facilitator", `held ${round} Card ${n}`);
+    const made = await api("/create?project=facilitator", `held ${round} Card ${n}`);
     assert.equal(made.status, 200);
     assert.equal((await api(`/reply?box=${made.body.id}`, `An answer on Card ${n}.`)).status, 200);
     ids.push(made.body.id);

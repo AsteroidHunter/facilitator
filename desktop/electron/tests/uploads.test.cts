@@ -139,7 +139,7 @@ test("a PNG shows, a one-second WAV plays, a PDF opens outside; the formats chro
     app = await h.launchApp(info);
     const board = await h.boardPage(app, info.origin, 60000);
     await h.usable(info, "launch", began, 60000);
-    const made = await h.api(info, "POST", "/create?owner=facilitator", "Media card");
+    const made = await h.api(info, "POST", "/create?project=facilitator", "Media card");
     const urls: Record<string, any> = {};
     for (const [name, bytes] of [["figure.png", PNG], ["tone.wav", WAV], ["notes.pdf", PDF]])
       urls[name] = (await h.api(info, "POST", "/upload?name=" + name, bytes)).url;

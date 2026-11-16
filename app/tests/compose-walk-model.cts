@@ -274,10 +274,10 @@ function structure(doc: string) {
       let keep = stack.length;
       while (keep && indent <= stack[keep - 1].markCol) keep--;
       stack.length = keep;
-      const owner = stack[stack.length - 1];
+      const project = stack[stack.length - 1];
       rec.kind = "cont";
       rec.carried = stack.slice();
-      rec.cont = { owner, lazy: indent < owner.contentCol, indent };
+      rec.cont = { project: project, lazy: indent < project.contentCol, indent };
       // a marker still waiting for its space is an empty item, not words
       openText = !BARE.test(body) && !ENDS_TEXT.test(body.trimStart());
       blankAbove = false;
@@ -296,7 +296,7 @@ function structure(doc: string) {
       rec.carried = [...around, ...rec.carried];
       if (rec.kind === "plain") {
         rec.kind = "cont";
-        rec.cont = { owner: around[around.length - 1], lazy: false, indent: rec.quotes[0].from };
+        rec.cont = { project: around[around.length - 1], lazy: false, indent: rec.quotes[0].from };
       }
     }
     // a fence opened after a quote's angles or a list marker is a block of

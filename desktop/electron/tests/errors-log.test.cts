@@ -71,7 +71,7 @@ test("the app log holds no message text and no file path", { timeout: 180000 }, 
     app = await h.launchApp(info);
     const board = await h.boardPage(app, info.origin, 60000);
     await h.usable(info, "launch", began, 60000);
-    const made = await h.api(info, "POST", "/create?owner=facilitator", "Card titled " + marker);
+    const made = await h.api(info, "POST", "/create?project=facilitator", "Card titled " + marker);
     await h.waitFor(() => board.evaluate(id => typeof els !== "undefined" && !!els[id], made.id), ok => ok, 15000);
     await board.evaluate(id => select(id), made.id);
     await board.evaluate(([id, text]) => {

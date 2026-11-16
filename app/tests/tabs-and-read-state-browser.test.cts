@@ -109,10 +109,10 @@ async function openPage(route: string, viewport: import("puppeteer-core").Viewpo
   return { page, problems, context };
 }
 
-const barOrder: (page: import("puppeteer-core").Page) => Promise<(string | undefined)[]> = page => page.$$eval("#tabbar .ptab:not(.draft)", tabs => tabs.map(t => t.dataset.owner));
-const listOrder: (page: import("puppeteer-core").Page) => Promise<(string | undefined)[]> = page => page.$$eval("#projlist .projrow", rows => rows.map(t => t.dataset.owner));
+const barOrder: (page: import("puppeteer-core").Page) => Promise<(string | undefined)[]> = page => page.$$eval("#tabbar .ptab:not(.draft)", tabs => tabs.map(t => t.dataset.project));
+const listOrder: (page: import("puppeteer-core").Page) => Promise<(string | undefined)[]> = page => page.$$eval("#projlist .projrow", rows => rows.map(t => t.dataset.project));
 const barShown: (page: import("puppeteer-core").Page) => Promise<(string | undefined)[]> = page => page.$$eval("#tabbar .ptab:not(.draft)",
-  tabs => tabs.filter(t => t.getBoundingClientRect().width > 0).map(t => t.dataset.owner));
+  tabs => tabs.filter(t => t.getBoundingClientRect().width > 0).map(t => t.dataset.project));
 
 before(async () => {
   fixtureDir = appFolder("facilitator-tabbar-");
@@ -135,8 +135,8 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "Tab bar test",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-      { id: "1.1", bucket: "now", title: "A pastureland card", owner: "pastureland" },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+      { id: "1.1", bucket: "now", title: "A pastureland card", project: "pastureland" },
     ],
   }));
 
@@ -164,11 +164,11 @@ before(async () => {
   // one answered card in each lane, so the read marks have something to mark.
   // the claim is taken and confirmed the way a real agent takes it, or the
   // message stays queued and the card never turns to the reader's turn
-  for (const [box, owner] of [["0", "facilitator"], ["1.1", "pastureland"]]) {
+  for (const [box, project] of [["0", "facilitator"], ["1.1", "pastureland"]]) {
     await post(`/send?box=${box}`, "a question");
-    const claim = await (await fetch(`${origin}/wait?owner=${owner}&timeout=5`)).json();
+    const claim = await (await fetch(`${origin}/wait?project=${project}&timeout=5`)).json();
     assert.equal(claim.box, box);
-    await post(`/ack?owner=${owner}&token=${claim.ack}`);
+    await post(`/ack?project=${project}&token=${claim.ack}`);
     await post(`/reply?box=${box}`, "the answer on " + box);
   }
 
@@ -212,10 +212,10 @@ test("a tab dragged along the bar is written back to the board", async () => {
   const { page, problems, context } = await openBoard();
   try {
     const boxes = await page.$$eval("#tabbar .ptab:not(.draft)", tabs =>
-      tabs.map(t => { const r = t.getBoundingClientRect(); return { owner: t.dataset.owner, x: r.x, y: r.y, w: r.width, h: r.height }; }));
+      tabs.map(t => { const r = t.getBoundingClientRect(); return { project: t.dataset.project, x: r.x, y: r.y, w: r.width, h: r.height }; }));
     const [first, second] = boxes;
     await page.mouse.move(first.x + first.w / 2, first.y + first.h / 2);
-    await page.waitForFunction(ow => document.querySelector(`#tabbar .ptab[data-owner="${ow}"]`)!.classList.contains("armed"), {}, first.owner);
+    await page.waitForFunction(lane => document.querySelector(`#tabbar .ptab[data-project="${lane}"]`)!.classList.contains("armed"), {}, first.project);
     await page.mouse.down();
     // The visible cross at press latches the desktop's reorder gesture.
     for (let step = 1; step <= 8; step++) {
@@ -238,7 +238,7 @@ test("a tab closed on the board is written back to it", async () => {
   const { page, problems, context } = await openBoard();
   try {
     await page.evaluate(() =>
-      document.querySelector<HTMLElement>('#tabbar .ptab[data-owner="pastureland"] .ptabx')!.click());
+      document.querySelector<HTMLElement>('#tabbar .ptab[data-project="pastureland"] .ptabx')!.click());
     await settle(400);
     assert.deepEqual((await tabs()).closed, ["pastureland"]);
     assert.deepEqual(await barShown(page), ["facilitator"]);
@@ -253,12 +253,12 @@ test("a tab's close cross appears after the pointer has rested on it for 1.7 sec
   const { page, problems, context } = await openBoard();
   try {
     assert.equal(await page.evaluate(() => TAB_DWELL), 1700);
-    const spot = await page.$eval('#tabbar .ptab[data-owner="pastureland"]', t => {
+    const spot = await page.$eval('#tabbar .ptab[data-project="pastureland"]', t => {
       const r = t.getBoundingClientRect();
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
     });
-    const armed = () => page.$eval('#tabbar .ptab[data-owner="pastureland"]', t => t.classList.contains("armed"));
-    const shown = () => page.$eval('#tabbar .ptab[data-owner="pastureland"] .ptabx',
+    const armed = () => page.$eval('#tabbar .ptab[data-project="pastureland"]', t => t.classList.contains("armed"));
+    const shown = () => page.$eval('#tabbar .ptab[data-project="pastureland"] .ptabx',
       x => getComputedStyle(x).visibility === "visible" && Number(getComputedStyle(x).opacity) > 0.5);
     await page.mouse.move(spot.x, spot.y);
     const start = Date.now();
@@ -368,11 +368,11 @@ test("the phone's project list looks like nothing at rest, and a tap switches pr
     await settle(400);
     assert.deepEqual(await dressed(), [], "a row wore something at rest");
     // a plain tap is still a tap: it switches project and moves nothing
-    const spot = await page.$eval('#projlist .projrow[data-owner="pastureland"]',
+    const spot = await page.$eval('#projlist .projrow[data-project="pastureland"]',
       t => { const r = t.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
     await page.touchscreen.tap(spot.x, spot.y);
     await settle(400);
-    assert.equal(await page.evaluate(() => activeOwner), "pastureland");
+    assert.equal(await page.evaluate(() => activeProject), "pastureland");
     assert.deepEqual((await tabs()).order, ["facilitator", "pastureland"], "a tap moved the list");
     assert.deepEqual(await dressed(), [], "a row was left dressed after a tap");
     assert.deepEqual(problems, []);
@@ -386,7 +386,7 @@ test("a card tapped on the phone counts as read on the desktop board", async () 
   await post("/seen", JSON.stringify({ "0": 0 }));
   const board = await openBoard();
   try {
-    const bold = () => board.page.$eval('#tabbar .ptab[data-owner="facilitator"]',
+    const bold = () => board.page.$eval('#tabbar .ptab[data-project="facilitator"]',
       t => t.classList.contains("unread"));
     assert.equal(await bold(), true, "an unread reply did not bold the tab");
     const phone = await openPhone();

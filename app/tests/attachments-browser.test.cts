@@ -43,7 +43,7 @@ async function upload(name: string, bytes = PDF) {
   return (await response.json()).url;
 }
 async function createCard(title: string) {
-  return (await (await post("/create?owner=facilitator", title)).json()).id;
+  return (await (await post("/create?project=facilitator", title)).json()).id;
 }
 async function openPage(route: string, phone = false) {
   const page = await browser.newPage() as AttachmentsPage;
@@ -103,12 +103,12 @@ before(async () => {
   for (const name of await readdir(path.join(ROOT, "assets")))
     await copyFile(path.join(ROOT, "assets", name), path.join(app, "assets", name));
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({ title: "Attachment fixture", items: [
-    { id: "0", bucket: "meta", title: "Fixture card", owner: "facilitator", context: "Invented fixture" },
-    { id: "q", bucket: "meta", title: "Fixture chat", owner: "qchat", context: "Invented chat" },
-    { id: "1.1", bucket: "now", title: "Fixture lane", owner: "pastureland", context: "Invented lane" },
+    { id: "0", bucket: "meta", title: "Fixture card", project: "facilitator", context: "Invented fixture" },
+    { id: "q", bucket: "meta", title: "Fixture chat", project: "qchat", context: "Invented chat" },
+    { id: "1.1", bucket: "now", title: "Fixture lane", project: "pastureland", context: "Invented lane" },
   ] }));
   await writeFile(path.join(dataOf(app), "run.config.json"), JSON.stringify({
-    compose_format_default: true, lanes: [{ owner: "facilitator", dir: app }] }));
+    compose_format_default: true, lanes: [{ project: "facilitator", dir: app }] }));
   await mkdir(path.join(app, "facilitator-internal"));
   await writeFile(path.join(app, "facilitator-internal", "lane.png"), PNG);
   await writeFile(path.join(app, "facilitator-internal", "lane.pdf"), PDF);
@@ -454,7 +454,7 @@ test("chat stages mixed files and retries only incomplete uploads before sending
   const page = await openPage("/");
   try {
     await page.evaluate(() => {
-      activeOwner = C3_LANE;
+      activeProject = C3_LANE;
       // the thread's box is empty on this board, so its sends and reads are
       // pointed at the fixture's chat card here, in the page only
       const real = window.fetch.bind(window);
@@ -562,7 +562,7 @@ test("a reloaded chat cannot silently send a file set that never finished upload
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => lastState !== null);
     const result = await page.evaluate(async () => {
-      activeOwner = C3_LANE; chatBuild();
+      activeProject = C3_LANE; chatBuild();
       const realFetch = window.fetch;
       let sent = false;
       window.fetch = async (...args) => { if (String(args[0]).startsWith("/send")) sent = true; return realFetch(...args); };

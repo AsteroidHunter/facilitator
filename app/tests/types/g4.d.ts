@@ -568,7 +568,7 @@ interface MagicBoxUnitPhoneSpring {
 // its box
 interface MagicBoxUnitPhoneCard {
   id: string;
-  owner: string;
+  project: string;
   done: boolean;
   magic?: { open: boolean; rev: number };
 }

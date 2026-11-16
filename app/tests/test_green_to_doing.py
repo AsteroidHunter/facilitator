@@ -127,7 +127,7 @@ class Base(unittest.TestCase):
         time.tzset()
         self.dir = Path(tempfile.mkdtemp(prefix="green-doing-run-")).resolve()
         (self.dir / "seed.json").write_text(json.dumps({"title": "green to doing", "items": [
-            {"id": bid, "bucket": "meta", "title": f"Card {bid}", "owner": "facilitator"} for bid in self.CARDS]}))
+            {"id": bid, "bucket": "meta", "title": f"Card {bid}", "project": "facilitator"} for bid in self.CARDS]}))
         self.paths = mock.patch.multiple(
             S, STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
             SEED_PATH=self.dir / "seed.json", MAGIC_DIR=self.dir / "magic-boxes",
@@ -170,7 +170,7 @@ class Base(unittest.TestCase):
         the board has answered."""
         async def listen():
             done = asyncio.Event()
-            task = asyncio.ensure_future(ask(self.app, "GET", "/wait", "owner=facilitator&timeout=2&agent=claude",
+            task = asyncio.ensure_future(ask(self.app, "GET", "/wait", "project=facilitator&timeout=2&agent=claude",
                                              b"", CURL, until=done))
             try:
                 return await asyncio.wait_for(asyncio.shield(task), 5)
@@ -181,7 +181,7 @@ class Base(unittest.TestCase):
         return got
 
     def answer(self, got, words=b"Handled it."):
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         self.agent("POST", "/reply", f"box={got['box']}", words)
 
     # -- what the board holds
@@ -457,7 +457,7 @@ class Pending(Moves):
         self.page("POST", "/send", f"box={bid}", words)
         got = self.wait()
         self.assertEqual(got["box"], bid)
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         return got
 
     def rows(self, bid):
@@ -607,7 +607,7 @@ class Held(Moves):
         self.page("POST", "/send", f"box={bid}", words)
         got = self.wait()
         self.assertEqual(got["box"], bid)
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         return got
 
     def rows(self, bid):
@@ -706,7 +706,7 @@ class Filed(Base):
                 if json.loads(line).get("box") == bid and json.loads(line)["kind"] in self.MOVE_ROWS]
 
     def fresh(self):
-        return self.agent("GET", "/fresh", "owner=facilitator")
+        return self.agent("GET", "/fresh", "project=facilitator")
 
     def file_after_writing(self, bid, route, words=b"thanks, closing this"):
         self.page("POST", "/send", f"box={bid}", words)
@@ -737,7 +737,7 @@ class Filed(Base):
     def test_a_claim_that_ends_with_no_answer_puts_the_card_back_too(self):
         self.file_after_writing("m1", "park")
         got = self.wait()
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         self.agent("POST", "/release", "box=m1")
         self.assertEqual(self.section("m1"), "parked")
         self.assertNotIn("move_after", self.saved("m1"))
@@ -755,7 +755,7 @@ class Filed(Base):
             with self.subTest(section=flag):
                 self.file_after_writing(bid, route, b"also fix the bubble")
                 got = self.wait()
-                self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+                self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
                 said = self.agent("POST", "/reply", f"box={bid}&doing=1", b"Fixing the bubble now.")
                 self.assertEqual(said, {"ok": True, "doing": True})
                 self.assertEqual(self.section(bid), "doing")
@@ -769,7 +769,7 @@ class Filed(Base):
             with self.subTest(section=flag):
                 self.file_after_writing(bid, route, b"also fix the bubble")
                 got = self.wait()
-                self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+                self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
                 said = self.agent("POST", "/doing", f"box={bid}")
                 self.assertEqual((said["ok"], said["doing"], said["done"], said["parked"], said["docked"]),
                                  (True, True, False, False, False))
@@ -780,7 +780,7 @@ class Filed(Base):
         # the move back to Doing from the section's own route does the same, as it always could
         self.file_after_writing("m4", "park", b"also fix the bubble")
         got = self.wait()
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         self.agent("POST", "/park", "box=m4&v=0")
         self.agent("POST", "/reply", "box=m4", b"Fixing the bubble now.")
         self.assertEqual(self.section("m4"), "doing")
@@ -801,7 +801,7 @@ class Filed(Base):
     def test_the_call_lets_go_of_the_persons_held_move_and_changes_nothing_on_a_card_in_doing(self):
         self.page("POST", "/send", "box=m1", b"Look at this")
         got = self.wait()
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         self.page("POST", "/dock", "box=m1&v=1")
         self.assertEqual(self.saved("m1")["move_after"]["by"], "person")
         self.agent("POST", "/doing", "box=m1")
@@ -826,7 +826,7 @@ class Filed(Base):
     def test_a_reply_that_asks_for_something_else_than_doing_is_refused(self):
         self.file_after_writing("m1", "done")
         got = self.wait()
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         for value in ("0", "yes", "true", "11"):
             status, said = asyncio.run(ask(self.app, "POST", "/reply", f"box=m1&doing={value}", b"Fixing.", CURL))
             self.assertEqual(status, 400, said)
@@ -914,7 +914,7 @@ class Filed(Base):
         got = self.wait()
         self.agent("POST", "/working", "box=m1&v=1")
         self.assertNotIn("move_after", self.saved("m1"))
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         self.agent("POST", "/reply", "box=m1", b"Starting.")
         self.agent("POST", "/working", "box=m1&v=0")
         self.assertEqual(self.section("m1"), "doing")
@@ -922,7 +922,7 @@ class Filed(Base):
     def test_another_message_while_the_card_is_in_doing_lets_the_filing_go(self):
         self.file_after_writing("m1", "done")
         got = self.wait()
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         self.page("POST", "/send", "box=m1", b"Actually, one more thing")
         self.assertNotIn("move_after", self.saved("m1"))
         self.agent("POST", "/reply", "box=m1", b"Answered.")
@@ -933,7 +933,7 @@ class Filed(Base):
     def test_filing_it_again_during_the_claim_is_the_newer_move(self):
         self.file_after_writing("m1", "done")
         got = self.wait()
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         status, said = asyncio.run(ask(self.app, "POST", "/dock", "box=m1&v=1", b"", PAGE_WRITE))
         self.assertEqual((status, said["pending"]), (200, "docked"), said)
         self.assertEqual(self.saved("m1")["move_after"]["by"], "person")
@@ -952,7 +952,7 @@ class Filed(Base):
     def test_a_restart_keeps_the_filing_and_puts_the_card_back_once(self):
         self.file_after_writing("m1", "done")
         got = self.wait()
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         S._load()
         self.assertEqual((self.section("m1"), S._box("m1")["move_after"]["by"]), ("doing", "filed"))
         self.agent("POST", "/reply", "box=m1", b"Done.")
@@ -981,7 +981,7 @@ class Filed(Base):
     def test_a_board_from_before_reads_a_move_with_no_mark_as_the_agents(self):
         self.page("POST", "/send", "box=m1", b"Put this away")
         got = self.wait()
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         with S._lock:
             S._box("m1")["move_after"] = {"to": "docked", "ts": time.time()}
             S._save()

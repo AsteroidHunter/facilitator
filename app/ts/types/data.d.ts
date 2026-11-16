@@ -68,7 +68,7 @@ interface BoardBox {
   doneTs: number;
   ts: number;
   context: string;
-  owner: string;
+  project: string;
   pending: number;
   pendingTexts: string[];
   pendingStamps: number[];
@@ -308,7 +308,7 @@ interface PhoneBox {
   dockedTs: number;
   parked: boolean;
   ts: number;
-  owner: string;
+  project: string;
   parkedTs: number;
   doneTs: number;
   pending: number;
@@ -445,7 +445,7 @@ interface CardProp {
 interface CardProps {
   id: string;
   title: string;
-  owner: string;
+  project: string;
   section: CardSection;
   made: number | null;
   changed: number | null;
@@ -460,7 +460,7 @@ type LinkKind = "continues" | "split" | "merge";
 interface LinkRow {
   id: string;
   title: string;
-  owner: string;
+  project: string;
   section: CardSection;
   ts: number;
   agent: string;

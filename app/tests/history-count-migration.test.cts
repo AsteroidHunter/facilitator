@@ -156,7 +156,7 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "history counts",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "" },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "" },
     ],
   }));
   await startServer();
@@ -170,24 +170,24 @@ after(async () => {
 test("a board answered before the count existed is counted once, from its transcript", async () => {
   // Four cards built through the board's own routes, so state.json and the
   // transcript hold exactly what a working board would have left behind.
-  const twice = (await post("/create?owner=facilitator", "Answered twice")).body.id;
+  const twice = (await post("/create?project=facilitator", "Answered twice")).body.id;
   await post(`/send?box=${twice}`, "First person message.");
   await post(`/reply?box=${twice}`, "First answer.");
   await post(`/send?box=${twice}`, "Second person message.");
   await post(`/reply?box=${twice}`, "Second answer.");
 
-  const noteOnTop = (await post("/create?owner=facilitator", "A note over one answer")).body.id;
+  const noteOnTop = (await post("/create?project=facilitator", "A note over one answer")).body.id;
   await post(`/send?box=${noteOnTop}`, "The question.");
   await post(`/reply?box=${noteOnTop}`, "The one answer.");
   await post(`/send?box=${noteOnTop}`, "A follow-up.");
   await savedNotes(noteOnTop, ["Started on the follow-up."]);
 
-  const notesUnder = (await post("/create?owner=facilitator", "Notes under one answer")).body.id;
+  const notesUnder = (await post("/create?project=facilitator", "Notes under one answer")).body.id;
   await post(`/send?box=${notesUnder}`, "The question.");
   await savedNotes(notesUnder, ["Reading it.", "Still reading it."]);
   await post(`/reply?box=${notesUnder}`, "The one answer.");
 
-  const untouched = (await post("/create?owner=facilitator", "Never answered")).body.id;
+  const untouched = (await post("/create?project=facilitator", "Never answered")).body.id;
   await post(`/send?box=${untouched}`, "A question nobody has answered.");
 
   // and two cards standing in for what an older board left: one whose replies
@@ -274,13 +274,13 @@ test("a board answered before the count existed is counted once, from its transc
 // before the cap and by the card's own record, so the count sent with the card
 // and the list the arrows walk say the same thing at both.
 test("a long note run and a repeated answer are counted the way they are walked", async () => {
-  const buried = (await post("/create?owner=facilitator", "An answer under a long run")).body.id;
+  const buried = (await post("/create?project=facilitator", "An answer under a long run")).body.id;
   await post(`/send?box=${buried}`, "The question this answers.");
   await post(`/reply?box=${buried}`, "The answer under the long run.");
   await post(`/send?box=${buried}`, "One more thing.");
   await savedNotes(buried, Array.from({ length: 201 }, (_, i) => `Progress note number ${i + 1}.`));
 
-  const repeated = (await post("/create?owner=facilitator", "A note repeating its answer")).body.id;
+  const repeated = (await post("/create?project=facilitator", "A note repeating its answer")).body.id;
   const words = "The same words, in the answer and in the note.";
   await post(`/send?box=${repeated}`, "The question.");
   await post(`/reply?box=${repeated}`, words);
@@ -321,7 +321,7 @@ test("a long note run and a repeated answer are counted the way they are walked"
 // the cap is one number on both sides, so the board never counts a page the
 // history route will not hand out
 test("the count and the list stop at the same cap", async () => {
-  const deep = (await post("/create?owner=facilitator", "Answered more times than the cap")).body.id;
+  const deep = (await post("/create?project=facilitator", "Answered more times than the cap")).body.id;
   for (let i = 0; i < 202; i++) await post(`/reply?box=${deep}`, `Answer number ${i + 1}.`);
   const card = await boardBox(deep);
   const list = await walkable(deep);
@@ -338,7 +338,7 @@ test("the count and the list stop at the same cap", async () => {
 });
 
 test("the board keeps the count itself from there on", async () => {
-  const card = (await post("/create?owner=facilitator", "Kept from here on")).body.id;
+  const card = (await post("/create?project=facilitator", "Kept from here on")).body.id;
   await agreed(card, 0, "a card just made");
 
   await post(`/send?box=${card}`, "The first question.");
@@ -371,7 +371,7 @@ test("the board keeps the count itself from there on", async () => {
 // way a note does, and it is not a page itself. The board no longer takes
 // them, so this one is saved into a stopped board's files
 test("a progress update saved before /progress was removed stands over its answer as it always did", async () => {
-  const card = (await post("/create?owner=facilitator", "Progress over one answer")).body.id;
+  const card = (await post("/create?project=facilitator", "Progress over one answer")).body.id;
   await post(`/send?box=${card}`, "The question.");
   await post(`/reply?box=${card}`, "The answer under the progress.");
   await stopServer();

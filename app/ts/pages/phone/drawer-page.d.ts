@@ -12,7 +12,7 @@ declare var drawerOpen: PhoneDrawerHost["drawerOpen"];
 declare let homeOpen: PhoneDrawerHost["homeOpen"];
 declare let lastState: PhoneDrawerHost["lastState"];
 declare let shownId: PhoneDrawerHost["shownId"];
-declare let activeOwner: PhoneDrawerHost["activeOwner"];
+declare let activeProject: PhoneDrawerHost["activeProject"];
 declare var closeDrawer: PhoneDrawerHost["closeDrawer"];
 declare var nearbyCards: PhoneDrawerHost["nearbyCards"];
 declare var reachCards: PhoneDrawerHost["reachCards"];

@@ -216,7 +216,7 @@ async function makeWorld({ fresh = false } = {}): Promise<DataMoveWorld> {
 function fillOldBoard(w: DataMoveWorld) {
   const top = (name: string, text: string) => fs.writeFileSync(path.join(w.user, name), text);
   const state = { title: "older board", boxes: CARDS.map((id, n) => ({ id, bucket: "meta", title: `Card ${n}`,
-    owner: "facilitator", reply: `reply ${id}`, pending: [], done: n % 2 === 0, replies: 1 })),
+    project: "facilitator", reply: `reply ${id}`, pending: [], done: n % 2 === 0, replies: 1 })),
     bin: [], inbox: [], busy: {}, claimed: {}, busy_ts: {}, ack: {}, next_mid: 1, next_bid: 10, rev: 3, ops: {} };
   top("state.json", JSON.stringify(state));
   top("state.json.bak-20260906T230745", JSON.stringify({ boxes: [] }));

@@ -30,7 +30,7 @@ async function get<T = any>(route: string): Promise<T> {
   assert.equal(r.status, 200, `${route}: ${r.text}`);
   return JSON.parse(r.text);
 }
-const make: (title: string) => Promise<string> = async title => (await post("/create?owner=facilitator", title)).id;
+const make: (title: string) => Promise<string> = async title => (await post("/create?project=facilitator", title)).id;
 const outOf: (id: string) => Promise<KindLink[]> = async id => (await get<{ links: KindLink[] }>(`/links?box=${id}`)).links;
 const into: (id: string) => Promise<KindLink[]> = async id => (await get<{ backlinks: KindLink[] }>(`/links?box=${id}`)).backlinks;
 const kindsOf = async (id: string) => (await outOf(id)).map(l => [l.id, l.kind]);
@@ -216,7 +216,7 @@ test("kinds outlast a restart, a stored kind that is not one of the three reads 
       assert.equal(r.status, 200, `${route}: ${r.text}`);
       return JSON.parse(r.text);
     };
-    const id = async (title: string) => (await call("POST", "/create?owner=facilitator", title)).id as string;
+    const id = async (title: string) => (await call("POST", "/create?project=facilitator", title)).id as string;
     const [one, two, three, four] = [await id("Restart: one"), await id("Restart: two"), await id("Restart: three"), await id("Restart: four")];
     await call("POST", `/send?box=${two}&by=agent&agent=codex`, "continues:: [[Restart: one]]");
     await call("POST", `/send?box=${three}&by=agent&agent=codex`, "split from:: [[Restart: one]]");

@@ -90,7 +90,7 @@ async function api(route: string, body?: string) {
 }
 
 async function card(title: string, ...replies: string[]) {
-  const made = await api("/create?owner=facilitator", title);
+  const made = await api("/create?project=facilitator", title);
   assert.equal(made.status, 200);
   for (const reply of replies) await api(`/reply?box=${made.body.id}`, reply);
   return made.body.id;
@@ -101,7 +101,7 @@ async function card(title: string, ...replies: string[]) {
 async function clearLane() {
   const state = await (await fetch(origin + "/state")).json();
   for (const box of state.boxes) {
-    if (box.owner === "facilitator" && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
+    if (box.project === "facilitator" && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
   }
 }
 
@@ -378,9 +378,9 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "compose column fixture",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator",
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator",
         context: "Invented content for the fixture board." },
-      { id: "1.1", bucket: "now", title: "A card in the other lane", owner: "pastureland",
+      { id: "1.1", bucket: "now", title: "A card in the other lane", project: "pastureland",
         context: "Its own lane." },
     ],
   }));

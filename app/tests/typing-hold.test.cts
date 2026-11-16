@@ -20,11 +20,11 @@ const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixtu
 const HOLD_MS = 3500;   // TYPING_HOLD in server.py
 const LATE_MS = 500;    // how late the waiting listener may be told, at most
 const SEED = { title: "typing hold board", items: [
-  { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-  { id: "7", bucket: "now", title: "Card A, being typed on", owner: "facilitator" },
-  { id: "8", bucket: "now", title: "Card B, left alone", owner: "facilitator" },
+  { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+  { id: "7", bucket: "now", title: "Card A, being typed on", project: "facilitator" },
+  { id: "8", bucket: "now", title: "Card B, left alone", project: "facilitator" },
   // spoken to by the voice layer; its title is not what makes it a voice card
-  { id: "9", bucket: "now", title: "Card C, spoken to", owner: "facilitator" },
+  { id: "9", bucket: "now", title: "Card C, spoken to", project: "facilitator" },
 ] };
 
 let board: BoardFixture;
@@ -46,12 +46,12 @@ async function get<T = any>(route: string): Promise<{ status: number; body: T }>
 // the agent's own calls, and its answer, so the lane is free again
 async function claim(timeout: number) {
   const started = Date.now();
-  const said = await get(`/wait?owner=facilitator&timeout=${timeout}&agent=claude`);
+  const said = await get(`/wait?project=facilitator&timeout=${timeout}&agent=claude`);
   assert.equal(said.status, 200);
   return { ...said.body, at: Date.now(), took: Date.now() - started };
 }
 async function ack(handed: { ack: string }) {
-  assert.equal((await post(`/ack?owner=facilitator&token=${handed.ack}`)).status, 200);
+  assert.equal((await post(`/ack?project=facilitator&token=${handed.ack}`)).status, 200);
 }
 async function reply(box: string, text = "an invented answer") {
   assert.equal((await post(`/reply?box=${box}`, text)).status, 200);
@@ -191,21 +191,21 @@ test("an agent holding the card gets its new messages from /fresh only 3.5 secon
   await send("7", "a first thought while the agent works");
   const last = await send("7", "and a second");
   // right after: the held card is named, and nothing new is handed over
-  assert.deepEqual((await get("/fresh?owner=facilitator")).body,
+  assert.deepEqual((await get("/fresh?project=facilitator")).body,
     { box: "7", messages: [], message_via: [], message_by: [], message_agent: [] });
-  assert.deepEqual((await get("/unread?owner=facilitator")).body, { queued: 2, claimed: 1 });
+  assert.deepEqual((await get("/unread?project=facilitator")).body, { queued: 2, claimed: 1 });
   assert.deepEqual((await card("7")).pendingStates, ["delivered", "sent", "sent"]);
 
   // asked every tenth of a second, /fresh hands both over once the hold is out
   let fresh;
   for (;;) {
-    fresh = (await get("/fresh?owner=facilitator")).body;
+    fresh = (await get("/fresh?project=facilitator")).body;
     if (fresh.messages.length || Date.now() - last > HOLD_MS + 2000) break;
     await sleep(100);
   }
   assert.deepEqual(fresh.messages, ["a first thought while the agent works", "and a second"]);
   onTime(t, Date.now() - last, "/fresh's messages");
-  assert.deepEqual((await get("/unread?owner=facilitator")).body, { queued: 0, claimed: 3 });
+  assert.deepEqual((await get("/unread?project=facilitator")).body, { queued: 0, claimed: 3 });
   assert.deepEqual((await card("7")).pendingStates, ["delivered", "delivered", "delivered"]);
 
   await reply("7");
@@ -225,7 +225,7 @@ test("a reply before the hold runs out leaves the message it was never handed qu
   await send("7", "a follow-up typed while the agent works");
   const last = await typing("7");
   // the agent reads /fresh before its reply, as it must, and is handed nothing
-  assert.deepEqual((await get("/fresh?owner=facilitator")).body.messages, []);
+  assert.deepEqual((await get("/fresh?project=facilitator")).body.messages, []);
   await reply("7", "an answer to the question alone");
 
   // the reply answered what it was handed and nothing more
@@ -235,7 +235,7 @@ test("a reply before the hold runs out leaves the message it was never handed qu
   assert.deepEqual(after.pendingStates, ["sent"]);
   assert.equal(after.state, "queued");
   assert.equal(after.queuePos, 1);
-  assert.deepEqual((await get("/unread?owner=facilitator")).body, { queued: 1, claimed: 0 });
+  assert.deepEqual((await get("/unread?project=facilitator")).body, { queued: 1, claimed: 0 });
 
   // the follow-up waits on the card as a queued message, and goes out with the
   // card once the hold is out
@@ -280,14 +280,14 @@ test("an agent holding the voice card gets a second spoken message from /fresh a
   // a report on the voice card starts nothing either
   await typing("9");
   const spoken = await speak("9", "a second thing said while the agent works");
-  const fresh = (await get("/fresh?owner=facilitator")).body;
+  const fresh = (await get("/fresh?project=facilitator")).body;
   const took = Date.now() - spoken;
   // spoken by the reader, not sent by an agent for them
   assert.deepEqual(fresh, { box: "9", messages: ["a second thing said while the agent works"],
                             message_via: ["voice"], message_by: [null], message_agent: [null] });
   t.diagnostic(`/fresh had it ${took} ms after the send began`);
   assert.ok(took < LATE_MS, `/fresh had it ${took} ms after the send began`);
-  assert.deepEqual((await get("/unread?owner=facilitator")).body, { queued: 0, claimed: 2 });
+  assert.deepEqual((await get("/unread?project=facilitator")).body, { queued: 0, claimed: 2 });
 
   await reply("9");
   const after = await card("9");

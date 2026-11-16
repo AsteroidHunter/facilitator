@@ -106,8 +106,8 @@ async function fixture(t: import("node:test").TestContext, options: { schema?: n
   }
   await fs.cp(path.join(ROOT, "assets"), path.join(dir, "assets"), { recursive: true });
   await fs.writeFile(path.join(require("./fixture-auth.cts").dataOf(dir), "seed.json"), JSON.stringify({ title: "Diagnostic fixture", items: [
-    { id: "0", bucket: "meta", title: "Invented standing card", owner: "facilitator" },
-    ...Array.from({ length: 20 }, (_, i) => ({ id: "m" + (i + 1), bucket: "meta", owner: "facilitator", title: "Invented card " + (i + 1) })),
+    { id: "0", bucket: "meta", title: "Invented standing card", project: "facilitator" },
+    ...Array.from({ length: 20 }, (_, i) => ({ id: "m" + (i + 1), bucket: "meta", project: "facilitator", title: "Invented card " + (i + 1) })),
   ] }));
   const logs = path.join(dir, "logs");
   child = spawn(process.env.FACILITATOR_TEST_PYTHON || "python3", [path.join(dir, "server.py")], {

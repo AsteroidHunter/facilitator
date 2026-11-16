@@ -65,7 +65,7 @@ before(async () => {
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "refusals fixture",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" }],
   }));
 
   child = spawn("python3", [path.join(fixtureDir, "server.py")], {
@@ -101,8 +101,8 @@ after(async () => {
 test("one refusal from each family writes one line naming route, card, code and reason", async () => {
   const cases = [
     { name: "a lane this board does not have",
-      call: () => fetch(origin + "/wait?owner=nobody&timeout=1"),
-      route: "/wait", box: "", code: 400, reason: "unknown owner" },
+      call: () => fetch(origin + "/wait?project=nobody&timeout=1"),
+      route: "/wait", box: "", code: 400, reason: "unknown project" },
     { name: "a card this board does not have",
       call: () => fetch(origin + "/reply?box=nosuchbox", { method: "POST", body: "an answer" }),
       route: "/reply", box: "nosuchbox", code: 400, reason: "bad box" },
@@ -111,7 +111,7 @@ test("one refusal from each family writes one line naming route, card, code and 
         { method: "POST", body: "an answer" }),
       route: "/reply", box: "0", code: 400, reason: "context strip over 50 words" },
     { name: "a token no claim was minted for",
-      call: () => fetch(origin + "/ack?owner=facilitator&token=deadbeef", { method: "POST" }),
+      call: () => fetch(origin + "/ack?project=facilitator&token=deadbeef", { method: "POST" }),
       route: "/ack", box: "", code: 409, reason: "unknown or stale token" },
     // named as one word: a path nobody serves is whatever the caller typed
     { name: "a route nobody serves",
@@ -138,7 +138,7 @@ test("an answer the board meant to give writes no refusal line at all", async ()
     () => fetch(origin + "/state"),
     () => fetch(origin + "/reply?box=0", { method: "POST", body: "a good answer" }),
     () => fetch(origin + "/send?box=0", { method: "POST", body: "a good message" }),
-    () => fetch(origin + "/unread?owner=facilitator"),
+    () => fetch(origin + "/unread?project=facilitator"),
   ]) {
     const response = await call();
     assert.equal(response.status, 200);

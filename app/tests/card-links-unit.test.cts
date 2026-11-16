@@ -226,16 +226,16 @@ test("the brackets being written are found at the caret", () => {
   assert.deepEqual({ ...cardLinkQuery("split from:: [[Pl]] x", 17) }, { from: 15, to: 19, query: "Pl" });
 });
 
-type Card = { id: string; title: string; owner: string; ts?: number };
+type Card = { id: string; title: string; project: string; ts?: number };
 const cards: Card[] = [
-  { id: "m1", title: "Garden plan", owner: "facilitator", ts: 10 },
-  { id: "m2", title: "Plan the garden", owner: "pastureland", ts: 30 },
-  { id: "m3", title: "Backyard planning", owner: "facilitator", ts: 20 },
-  { id: "m4", title: "Garden plan", owner: "pastureland", ts: 5 },
-  { id: "m5", title: "…", owner: "facilitator" },
-  { id: "m6", title: "Has [brackets] plan", owner: "facilitator" },
-  { id: "m7", title: "", owner: "facilitator" },
-  { id: "m8", title: "Unrelated", owner: "facilitator" },
+  { id: "m1", title: "Garden plan", project: "facilitator", ts: 10 },
+  { id: "m2", title: "Plan the garden", project: "pastureland", ts: 30 },
+  { id: "m3", title: "Backyard planning", project: "facilitator", ts: 20 },
+  { id: "m4", title: "Garden plan", project: "pastureland", ts: 5 },
+  { id: "m5", title: "…", project: "facilitator" },
+  { id: "m6", title: "Has [brackets] plan", project: "facilitator" },
+  { id: "m7", title: "", project: "facilitator" },
+  { id: "m8", title: "Unrelated", project: "facilitator" },
 ];
 // the sandbox makes its own arrays, which the assertions compare by realm as well as by contents
 const titles = (rows: { title: string }[]) => Array.from(rows, r => r.title);
@@ -255,7 +255,7 @@ test("the titles offered hold what was typed, the best first", () => {
     "with nothing typed every title is offered, but never the card itself, a card not yet named, " +
     "one that cannot be written between brackets, or one with no title");
   assert.deepEqual(ids(cardLinkMatches(cards, "zzz", "m8", null)), []);
-  const many = Array.from({ length: 20 }, (_, i) => ({ id: "n" + i, title: "Plan " + i, owner: "x", ts: i }));
+  const many = Array.from({ length: 20 }, (_, i) => ({ id: "n" + i, title: "Plan " + i, project: "x", ts: i }));
   assert.equal(cardLinkMatches(many, "plan", null, null).length, 8, "no more than eight rows");
 });
 
@@ -263,8 +263,8 @@ test("the titles offered hold what was typed, the best first", () => {
 
 test("a title is read against the cards on the board: the lane's own first, \"\" when none has it", () => {
   sandbox.lastState = { boxes: [
-    { id: "m1", title: "Garden plan", owner: "facilitator" }, { id: "m4", title: "Garden plan", owner: "pastureland" },
-    { id: "m5", title: "…", owner: "facilitator" } ] };
+    { id: "m1", title: "Garden plan", project: "facilitator" }, { id: "m4", title: "Garden plan", project: "pastureland" },
+    { id: "m5", title: "…", project: "facilitator" } ] };
   assert.equal(cardIdForTitle("Garden plan", "pastureland"), "m4");
   assert.equal(cardIdForTitle("Garden plan", "facilitator"), "m1");
   assert.equal(cardIdForTitle("Garden plan", null), "m1", "else the first on the board");
@@ -278,7 +278,7 @@ test("a title is read against the cards on the board: the lane's own first, \"\"
 });
 
 test("a history page's waiting titles are read against the cards now, and its other ids are kept", () => {
-  sandbox.lastState = { boxes: [ { id: "m9", title: "Made since", owner: "facilitator" } ] };
+  sandbox.lastState = { boxes: [ { id: "m9", title: "Made since", project: "facilitator" } ] };
   const list = Object.assign(["older", "oldest"], { meta: [
     { refs: { "Made since": "", "Still waiting": "", "Kept": "m2" } }, { id: "x" }] });
   assert.deepEqual({ ...histRefs(list, 2, "facilitator") }, { "Made since": "m9", "Still waiting": "", "Kept": "m2" });
@@ -292,10 +292,10 @@ test("a link reads the title its card has on the board now, and as typed where t
   const { cardTitleNow, fmt } = sandbox;
   sandbox.CardMarkdown = markdown;
   sandbox.lastState = { boxes: [
-    { id: "m12", title: "Garden plan, renamed", owner: "facilitator" },
-    { id: "m13", title: "Garden plan", owner: "facilitator" },
-    { id: "m14", title: "Its own project's card", owner: "pastureland" },
-    { id: "m15", title: "…", owner: "facilitator" }, { id: "m16", title: "  ", owner: "facilitator" } ] };
+    { id: "m12", title: "Garden plan, renamed", project: "facilitator" },
+    { id: "m13", title: "Garden plan", project: "facilitator" },
+    { id: "m14", title: "Its own project's card", project: "pastureland" },
+    { id: "m15", title: "…", project: "facilitator" }, { id: "m16", title: "  ", project: "facilitator" } ] };
   assert.equal(cardTitleNow("m12"), "Garden plan, renamed");
   assert.equal(cardTitleNow("m14"), "Its own project's card", "a card in another project is read the same");
   assert.equal(cardTitleNow("m99"), null, "a card the board does not hold (in the Bin, deleted)");
@@ -316,8 +316,8 @@ test("a link reads the title its card has on the board now, and as typed where t
 test("what a drawn message is keyed by moves when a card it names is renamed, and only then", () => {
   const { refsKey } = sandbox;
   const refs = { "Garden plan": "m12", "Later card": "" };
-  sandbox.lastState = { boxes: [ { id: "m12", title: "Garden plan", owner: "facilitator" },
-    { id: "m20", title: "Unrelated", owner: "facilitator" } ] };
+  sandbox.lastState = { boxes: [ { id: "m12", title: "Garden plan", project: "facilitator" },
+    { id: "m20", title: "Unrelated", project: "facilitator" } ] };
   const before = refsKey(refs);
   assert.equal(refsKey(refs), before, "the same board reads the same");
   sandbox.lastState.boxes[1].title = "Unrelated, renamed";

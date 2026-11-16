@@ -26,7 +26,7 @@ function world() {
     document: { getElementById: id => nodes[id], createElement: node, body: node() },
     localStorage: { getItem: k => store.get(k), setItem: (k, v) => store.set(k, v) },
     window: {}, matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ transform: 'matrix(1, 0, 0, 1, 0, 0)' }),
-    els: {}, lastState: { boxes: [], now: Date.now()/1000, fetchedAt: Date.now() }, activeOwner: 'lane', selectedId: null,
+    els: {}, lastState: { boxes: [], now: Date.now()/1000, fetchedAt: Date.now() }, activeProject: 'lane', selectedId: null,
     fetch: url => { requests.push(url); return new Promise(() => {}); }, poll() {}, select() {}, deselect() {},
   } satisfies DockedSectionsSandbox) as DockedSectionsContext;
   vm.runInContext(source('card-logic.js'), ctx);
@@ -38,7 +38,7 @@ function world() {
   } };
   return { ctx, nodes, requests, store };
 }
-const box: (extra?: Partial<DockedSectionsBox>) => DockedSectionsBox = extra => ({ id: 'a', owner: 'lane', bucket: 'meta', state: 'yours', replies: 1, agentTs: 1,
+const box: (extra?: Partial<DockedSectionsBox>) => DockedSectionsBox = extra => ({ id: 'a', project: 'lane', bucket: 'meta', state: 'yours', replies: 1, agentTs: 1,
   ts: 1, ball: 'you', done: false, parked: false, docked: false, pending: 0, ...extra });
 const plain: (v: unknown) => any = v => JSON.parse(JSON.stringify(v));
 
@@ -67,9 +67,9 @@ test('header shows the current pair and enables its outgoing arrow, including re
     assert.equal(nodes['tik-page'].tabIndex, back ? -1 : 0);
     assert.equal(nodes['tik-page-back'].tabIndex, back ? 0 : -1);
   }
-  ctx.activeOwner = 'fresh'; ctx.paintViewTabs();
+  ctx.activeProject = 'fresh'; ctx.paintViewTabs();
   assert.equal(ctx.curView(), 'todo');
-  ctx.activeOwner = 'lane'; assert.equal(ctx.curView(), 'done');
+  ctx.activeProject = 'lane'; assert.equal(ctx.curView(), 'done');
   assert.ok([...store.values()].includes('done'));
 });
 

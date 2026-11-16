@@ -115,8 +115,8 @@ function world({ clientHeight = 400, scrollHeight = 2000, scrollTop = 1000, comp
   const a = makeCard(), b = makeCard();
   const mdnav = node(node(doc.body, { cm: true }), { editor: true });
   const search = node(doc.body, { editor: true });
-  const state = { id: "c1", owner: "p1", el: a.el, open: true };
-  const find = () => state.open ? { id: state.id, owner: state.owner, el: state.el } : null;
+  const state = { id: "c1", project: "p1", el: a.el, open: true };
+  const find = () => state.open ? { id: state.id, project: state.project, el: state.el } : null;
   return { doc, a, b, mdnav, search, state, find };
 }
 
@@ -731,7 +731,7 @@ test("the motion stops when the card, its render, project, focus, page or overla
   const changes: Record<string, (f: Awaited<ReturnType<typeof setup>>) => void> = {
     card: f => { f.state.id = "c2"; },
     render: f => { f.state.el = { ...f.a.el }; },
-    project: f => { f.state.owner = "p2"; },
+    project: f => { f.state.project = "p2"; },
     focus: f => { f.doc.activeElement = f.search; },
     hidden: f => { f.doc.visibilityState = "hidden"; },
     detached: f => { f.a.el.box.isConnected = false; },
@@ -790,7 +790,7 @@ async function page(name: string, extra: (calls: unknown[][]) => ResponsePageKey
   w.doc.activeElement = w.a.parts.content;
   const calls: unknown[][] = [];
   const l = await logic({
-    document: w.doc, els: { c1: w.a.el, c2: w.b.el }, selectedId: "c1", activeOwner: "p1",
+    document: w.doc, els: { c1: w.a.el, c2: w.b.el }, selectedId: "c1", activeProject: "p1",
     histStep: (id, dir) => calls.push(["history", id, dir]),
     ...extra(calls),
   });
@@ -1218,7 +1218,7 @@ test("PWA drawer accepts Ctrl+S from its buttons, leaves typing alone, and setti
 test("PWA drawer motion stops when its section, project, focus, visibility or drawer changes", async () => {
   for (const [name, leave] of Object.entries({
     section: f => { f.state.view = "done"; },
-    project: f => { f.context.activeOwner = "p2"; },
+    project: f => { f.context.activeProject = "p2"; },
     focus: f => { f.doc.activeElement = node(f.doc.body); },
     hidden: f => { f.doc.visibilityState = "hidden"; },
     detached: f => { f.panes.todo.isConnected = false; },

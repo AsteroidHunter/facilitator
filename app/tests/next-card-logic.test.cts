@@ -16,7 +16,7 @@ function logicWith(state: object | null, selected: string | null) {
     AbortSignal: { timeout: () => undefined },
     CardMarkdown: { render: text => String(text || "") } satisfies Pick<CardMarkdownApi, "render">,
     fetch: () => Promise.resolve({ ok: true, status: 200, json: async () => ({}) }),
-    els: {}, lastState: state, selectedId: selected, activeOwner: "lane", lastSel: {},
+    els: {}, lastState: state, selectedId: selected, activeProject: "lane", lastSel: {},
     select: (id: string, opts?: { hop?: boolean }) => calls.push({ select: id, hop: !!(opts && opts.hop) }),
     deselect: () => calls.push({ deselect: true }),
   };
@@ -24,7 +24,7 @@ function logicWith(state: object | null, selected: string | null) {
   vm.runInContext(require("node:fs").readFileSync(path.join(ROOT, "card-logic.js"), "utf8"), sandbox, { filename: "card-logic.js" });
   return { sandbox, calls };
 }
-const card = (id: string, extra?: object) => ({ id, owner: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
+const card = (id: string, extra?: object) => ({ id, project: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
   replies: 1, agentTs: 1, ts: 1, pending: 0, done: false, parked: false, ...extra });
 
 test("the card below takes the screen, else the card above, else nothing", () => {

@@ -59,9 +59,9 @@ async function state(): Promise<BoardState> {
 }
 
 // one card in a lane, put into the shape the view it belongs to needs
-async function makeCard(owner: string, shape: string, n: number) {
-  const title = `${owner} ${shape} ${n}`;
-  const made = await post(`/create?owner=${encodeURIComponent(owner)}`, title);
+async function makeCard(project: string, shape: string, n: number) {
+  const title = `${project} ${shape} ${n}`;
+  const made = await post(`/create?project=${encodeURIComponent(project)}`, title);
   assert.equal(made.status, 200, `card ${title} was refused`);
   if (shape === "deferred") assert.equal((await post(`/park?box=${made.body.id}&v=1`)).status, 200);
   if (shape === "done") assert.equal((await post(`/done?box=${made.body.id}&v=1`)).status, 200);
@@ -71,17 +71,17 @@ async function makeCard(owner: string, shape: string, n: number) {
 
 // what a lane's list is expected to hold, newest card of the view on top: the
 // board sorts every group by its stamp, and these are made oldest first
-const expected: Record<ProjectListViewName, (owner: string) => string[]> = {
-  todo: owner => [`${owner} todo 2`, `${owner} todo 1`],
-  deferred: owner => [`${owner} deferred 1`],
-  done: owner => [`${owner} done 2`, `${owner} done 1`],
+const expected: Record<ProjectListViewName, (project: string) => string[]> = {
+  todo: project => [`${project} todo 2`, `${project} todo 1`],
+  deferred: project => [`${project} deferred 1`],
+  done: project => [`${project} done 2`, `${project} done 1`],
 };
 // the page view's document keeps the board's own order instead, which is the
 // order the cards were made in
-const docExpected: Record<ProjectListViewName, (owner: string) => string[]> = {
-  todo: owner => [`${owner} todo 1`, `${owner} todo 2`],
-  deferred: owner => [`${owner} deferred 1`],
-  done: owner => [`${owner} done 1`, `${owner} done 2`],
+const docExpected: Record<ProjectListViewName, (project: string) => string[]> = {
+  todo: project => [`${project} todo 1`, `${project} todo 2`],
+  deferred: project => [`${project} deferred 1`],
+  done: project => [`${project} done 1`, `${project} done 2`],
 };
 
 async function openPage(route: string, viewport: import("puppeteer-core").Viewport, storage?: Record<string, string>) {
@@ -127,29 +127,29 @@ const rowTitles: (page: import("puppeteer-core").Page) => Promise<string[]> = pa
   return scope ? [...scope.querySelectorAll(".trow .ttl")].map(r => r.textContent) : [];
 });
 const walkTitles: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.evaluate(() => viewPool(lastState).map(b => b.title));
-const openTab: (page: import("puppeteer-core").Page) => Promise<string> = page => page.evaluate(() => activeOwner);
-const stored = (page: import("puppeteer-core").Page, owner: string) => page.evaluate(key => localStorage.getItem(key), "tikview." + owner);
+const openTab: (page: import("puppeteer-core").Page) => Promise<string> = page => page.evaluate(() => activeProject);
+const stored = (page: import("puppeteer-core").Page, project: string) => page.evaluate(key => localStorage.getItem(key), "tikview." + project);
 
-async function clickTab(page: import("puppeteer-core").Page, owner: string) {
-  await page.click(`#tabbar .ptab[data-owner="${owner}"]`);
+async function clickTab(page: import("puppeteer-core").Page, project: string) {
+  await page.click(`#tabbar .ptab[data-project="${project}"]`);
   await settle(350);
-  assert.equal(await openTab(page), owner, `the bar did not switch to ${owner}`);
+  assert.equal(await openTab(page), project, `the bar did not switch to ${project}`);
 }
 
 // the phone's projects are rows of the list its capsule in the row of buttons
 // opens: a tap on the capsule, then the finger on the project's row, brought
 // into the list's view first since a long list scrolls
-async function tapTab(page: import("puppeteer-core").Page, owner: string) {
+async function tapTab(page: import("puppeteer-core").Page, project: string) {
   await page.tap("#projbtn");
   await settle(400);
-  const selector = `#projlist .projrow[data-owner="${owner}"]`;
+  const selector = `#projlist .projrow[data-project="${project}"]`;
   await page.$eval(selector, t => t.scrollIntoView({ block: "nearest" }));
   await settle(150);
   const spot = await page.$eval(selector,
     t => { const r = t.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
   await page.touchscreen.tap(spot.x, spot.y);
   await settle(350);
-  assert.equal(await openTab(page), owner, `the phone's project list did not switch to ${owner}`);
+  assert.equal(await openTab(page), project, `the phone's project list did not switch to ${project}`);
 }
 
 async function clickView(page: import("puppeteer-core").Page, view: string) {
@@ -165,12 +165,12 @@ async function listState(page: import("puppeteer-core").Page) {
 
 // the lane is showing exactly the view named: its button is lit alone, its rows
 // are that view's cards, and the arrow keys walk exactly those rows
-async function assertShowing(page: import("puppeteer-core").Page, owner: string, view: ProjectListViewName, where: string) {
+async function assertShowing(page: import("puppeteer-core").Page, project: string, view: ProjectListViewName, where: string) {
   const label = { todo: "doing", deferred: "deferred", done: "done" }[view];
   const { lit, rows, walk } = await listState(page);
-  assert.deepEqual(lit, [label], `${where}: ${owner} lit ${lit.join()} instead of ${label}`);
-  assert.deepEqual(rows, expected[view](owner), `${where}: ${owner} listed the wrong cards for ${label}`);
-  assert.deepEqual(walk, rows, `${where}: ${owner}'s arrow keys and its list walk different cards`);
+  assert.deepEqual(lit, [label], `${where}: ${project} lit ${lit.join()} instead of ${label}`);
+  assert.deepEqual(rows, expected[view](project), `${where}: ${project} listed the wrong cards for ${label}`);
+  assert.deepEqual(walk, rows, `${where}: ${project}'s arrow keys and its list walk different cards`);
 }
 
 before(async () => {
@@ -232,18 +232,18 @@ before(async () => {
     // project's empty default Omni card so its view/order assertions stay about
     // those five fixture cards rather than the product's lane-opening default.
     const initial = (await state()).boxes.find(box =>
-      box.owner === made.body.id && box.title === "Omni Ticket #1");
+      box.project === made.body.id && box.title === "Omni Ticket #1");
     assert.ok(initial, `lane ${name} did not receive its default Omni card`);
     assert.equal((await post(`/close?box=${initial.id}`)).status, 200);
   }
   const lanes = Object.keys((await state()).pwds);
-  for (const owner of [B, C, D]) assert.ok(lanes.includes(owner), `lane ${owner} is not on the board`);
+  for (const project of [B, C, D]) assert.ok(lanes.includes(project), `lane ${project} is not on the board`);
 
   // five cards per lane, oldest first, so every view has something in it and
   // two of them have enough for the arrow keys to walk
-  for (const owner of [A, B, C, D]) {
+  for (const project of [A, B, C, D]) {
     for (const [shape, n] of [["todo", 1], ["todo", 2], ["deferred", 1], ["done", 1], ["done", 2]] as const) {
-      await makeCard(owner, shape, n);
+      await makeCard(project, shape, n);
     }
   }
 
@@ -299,13 +299,13 @@ test("the board: three projects hold three views through switches in both direct
     await clickTab(page, C);          // picked for nothing: this one stays on doing
 
     for (let round = 0; round < 2; round++) {
-      for (const [owner, view] of [[A, "done"], [B, "deferred"], [C, "todo"]] as const) {
-        await clickTab(page, owner);
-        await assertShowing(page, owner, view, `round ${round} forwards`);
+      for (const [project, view] of [[A, "done"], [B, "deferred"], [C, "todo"]] as const) {
+        await clickTab(page, project);
+        await assertShowing(page, project, view, `round ${round} forwards`);
       }
-      for (const [owner, view] of [[C, "todo"], [B, "deferred"], [A, "done"]] as const) {
-        await clickTab(page, owner);
-        await assertShowing(page, owner, view, `round ${round} backwards`);
+      for (const [project, view] of [[C, "todo"], [B, "deferred"], [A, "done"]] as const) {
+        await clickTab(page, project);
+        await assertShowing(page, project, view, `round ${round} backwards`);
       }
     }
     await page.screenshot({ path: path.join(SHOTS, "board-4-three-views.png") });

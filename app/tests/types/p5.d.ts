@@ -333,7 +333,7 @@ interface PhoneTypingRowTray {
 interface PhoneStartupBox {
   id: string;
   title: string;
-  owner: string;
+  project: string;
   bucket: string;
   ball: string;
   state: string;
