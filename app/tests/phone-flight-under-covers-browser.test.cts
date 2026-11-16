@@ -317,17 +317,23 @@ test("while a full-screen overlay is up the phone's flight stands under each one
   assert.ok(own !== null, "the shared sheet gives the flight no z-index");
 
   // the phone's rule that lowers it while an overlay is up, and the number it lowers it to
-  const at = PAGE.search(/\n\s*body\.down > \.sentmorph,/);
+  const at = PAGE.search(/\n\s*body:is\(\.down, \.overlayup\) > \.sentmorph\{/);
   assert.ok(at >= 0, "the phone's sheet has no rule lowering the flight under its overlays");
-  const lowering = PAGE.slice(at, PAGE.indexOf("}", at) + 1);
-  const lowered = zOf(lowering);
+  const lowRule = PAGE.slice(at, PAGE.indexOf("}", at) + 1);
+  const lowered = zOf(lowRule);
   assert.ok(lowered !== null, "the rule lowering the flight gives it no z-index");
+  // the server-down screen marks the body itself (body.down); the overlays the body holds as
+  // children are named in the page's script, which marks the body with overlayup while one of
+  // them is up (markCovers)
+  const marked = /\nmarkCovers\("([^"]+)"\);/.exec(PAGE);
+  assert.ok(marked, "the phone's script marks no overlay on the body");
+  const lowering = lowRule + "\n" + marked[1];
 
   // every full-screen overlay the phone has: each a fixed box over the whole screen, named
   // by the rule as it stands when it is up, and over the lowered flight
   const covers: [string, string, number][] = [];
   for (const [id, named] of [["setupcover", ".qn-veil.open"], ["restarting", "#restarting:is(.on, .said)"],
-    ["loading", "> #loading,"], ["serverdown", "body.down > .sentmorph"], ["signoutask", "#signoutask:not([hidden])"]]) {
+    ["loading", "#loading,"], ["serverdown", "body:is(.down,"], ["signoutask", "#signoutask:not([hidden])"]]) {
     const found = PAGE.match(new RegExp("\\n\\s*#" + id + "\\{[^}]*\\}", "g")) || [];
     const z = [...found, ...(id === "restarting" ? [rule(SHEET, "#restarting")] : [])].map(zOf).find(value => value !== null);
     assert.ok(z !== undefined && z !== null, "#" + id + " has no z-index on the phone");

@@ -221,8 +221,8 @@ test("the flight is topmost with no overlay, and every overlay of the board is o
 // the sheets, for the overlays a test cannot put up as the page puts them up
 const ROOT = path.resolve(__dirname, "..");
 // the board's sheet is the style block of its page; the page's script is not read for rules
-const PAGE = [...fs.readFileSync(path.join(ROOT, "index.html"), "utf8").matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)]
-  .map(found => found[1]).join("\n");
+const HTML = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+const PAGE = [...HTML.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(found => found[1]).join("\n");
 const SHEET = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
 const PICKER = fs.readFileSync(path.join(ROOT, "folder-picker.css"), "utf8");
 
@@ -258,7 +258,12 @@ test("while a full-screen overlay is up the board's flight stands under each one
   const lowered = /z-index:\s*(\d+)/.exec(lowering[0].body);
   assert.ok(lowered, "the rule lowering the flight gives it no z-index");
   const low = Number(lowered[1]);
-  const named = lowering[0].selectors.join(", ");
+  // the overlays the body holds as children are named in the board's script, which marks the
+  // body with overlayup while one of them is up (markCovers), and the rule reads that mark
+  const covers = /\nmarkCovers\("([^"]+)"\);/.exec(HTML);
+  assert.ok(covers, "the board's script marks no overlay on the body");
+  assert.ok(lowering[0].selectors.join(", ").includes(".overlayup"), "the rule lowering the flight does not read the body's mark");
+  const named = lowering[0].selectors.join(", ") + ", " + covers[1];
 
   // every full-screen overlay that stands under the flight's own 10000: each named by the
   // rule as it stands when it is up, and over the lowered flight

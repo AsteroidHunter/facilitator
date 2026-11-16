@@ -5291,6 +5291,12 @@ if (MB.el) new MutationObserver(() => document.body.classList.toggle("mbheld",
 // window too narrow for it leaves the card as if it had none
 if (MB.el) new MutationObserver(() => document.body.classList.toggle("mbon",
   MB.el.classList.contains("on") && MB.el.style.visibility !== "hidden")).observe(MB.el, { attributeFilter: ["class", "style"] });
+// and when a full-screen overlay the body holds is up that stands under the sent
+// bubble's own height (body.overlayup, for the flight lowered under it in the sheet):
+// a picture zoomed in the player's panel, a veil, the folder picker's shade, a picture
+// opened full screen. the project list's, the search's and the expanded box's shades
+// mark the body themselves
+markCovers("#p3zoom.on, .qn-veil.open, .fp-veil, #picfull.on");
 // which of the two is being worked in, the card or its box. clicking or
 // focusing into the box hands it over; clicking anywhere else, or the focus
 // going into the card to type, hands it back, as magic box 2 takes and gives

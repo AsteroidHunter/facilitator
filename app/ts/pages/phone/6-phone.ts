@@ -4409,6 +4409,11 @@ const restart = restartCover({
   },
   reload: () => location.reload(),
 });
+// the body says when one of the page's full-screen overlays is up (body.overlayup), for
+// the sent bubble's flight lowered under it in the sheet: the startup curtain, the sign
+// out question, the board restarting or reloading until its white has faded, a veil, a
+// picture opened full screen. the server-down screen marks the body itself (body.down)
+markCovers("#loading, #signoutask:not([hidden]), #restarting:is(.on, .said), .qn-veil.open, #picfull.on");
 // a reading that was not answered: the response, when one came. A refusal (401,
 // 403) is the board answering
 function boardAway(response: Response | null){
