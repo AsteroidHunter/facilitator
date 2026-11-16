@@ -311,6 +311,9 @@ test("once the app opens it says the cards and settings are moving in, asks the 
   assert.equal(h.boxTitle.textContent, FINAL_TITLE);
   assert.equal(h.why.textContent, FINAL_LINE);
   assert.equal(h.row.hidden, true, "the last message has buttons");
+  // the row is a flex box (.up-row), which a hidden attribute alone does not take off the page
+  assert.match(fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8"), /\.am-veil \.up-row\[hidden\]\{display:none\}/,
+    "the last message shows Close and Try again");
   assert.ok(!h.veil.classList.contains("frost"), "the work stands over the message");
   const asked = h.asked();
   await h.pass(5000);

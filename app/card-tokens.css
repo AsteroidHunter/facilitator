@@ -1632,6 +1632,8 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .am-list{margin:0; padding:0 0 0 20px; font:15px/1.45 var(--sans); color:var(--ink)}
 .am-list li{margin:0 0 8px; padding-left:2px}
 .am-list li:last-child{margin-bottom:0}
+/* the last message has no buttons: its row goes, which the row's own display:flex would keep */
+.am-veil .up-row[hidden]{display:none}
 
 /* ---- the board restarting, and the page's own new code (restartCover in card-logic.js)
    a white screen over the whole page, or the whole window on the Mac, buttons
