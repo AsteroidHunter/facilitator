@@ -6143,11 +6143,14 @@ activityStart();
 // the card's rang. While the app is open the phone plays it, in the Glass set's level,
 // unless the speaker on the Mac's bar is muted (the chimemuted setting, read from the
 // board as the sound is about to play; a board that does not answer leaves the last
-// reading). The phone's browser plays nothing until the person taps, so the audio is
-// made inside the first tap, press or key while some card has a sound waiting, with a
-// one-sample silent buffer started in that same event for older iPhones, and woken again
-// in such an event whenever it sleeps. It is put to sleep as soon as no sound waits and
-// the last one has ended, so the page holds no audio open the rest of the time. The
+// reading). The phone's browser starts a page's audio only inside a tap, and audio that
+// has started once may be woken again later with no tap (WebKit, AudioContext.cpp,
+// willBeginPlayback), so the audio is made inside the page's first tap, press or key,
+// with a one-sample silent buffer started in that same event for older iPhones, and put
+// to sleep at once. A sound asked for wakes it with no tap, so a tap at any time since the
+// page opened is enough, the one that asked for the sound included; a tap while a sound
+// waits wakes it too. It is put to sleep as soon as no sound waits and the last one has
+// ended, so the page holds no audio open the rest of the time. The
 // phone's audio is left to the browser ("auto"): the sound follows the silent switch,
 // plays beside the person's music and takes nothing from it. The Mac's narrow window
 // (macHost) does nothing: the Mac board around its frame plays it
@@ -6170,8 +6173,14 @@ function alertEnsure(){
         source.buffer = silent; source.connect(alertCtx.destination); source.start(0);
       } catch (_) {}
     }
-    if (alertCtx.state !== "running") Promise.resolve(alertCtx.resume()).catch(() => {});
+    alertWake();
   } catch (_) {}
+}
+// the audio wakes, and goes back to sleep at once when nothing waits for it
+function alertWake(){
+  const ctx = alertCtx;
+  if (!ctx || ctx.state === "running") return;
+  try { Promise.resolve(ctx.resume()).then(alertRest, () => {}); } catch (_) {}
 }
 // the audio goes to sleep once nothing waits for it and the last sound has ended
 function alertRest(){
@@ -6198,7 +6207,7 @@ function alertPlay(level: AlertLevel){
   const asked = Date.now();
   try {
     Promise.resolve(ctx.resume()).then(() => {
-      if (ctx.state === "running" && Date.now() - asked < ALERT_WAIT_MS) go();
+      if (ctx.state === "running" && Date.now() - asked < ALERT_WAIT_MS) go(); else alertRest();
     }).catch(() => {});
   } catch (_) {}
 }
@@ -6210,13 +6219,14 @@ function alertHeard(level: AlertLevel){
 }
 if (!macHost){
   for (const type of ["pointerdown", "touchend", "keydown", "click"])
-    document.addEventListener(type, () => { if (alertArmed && (!alertCtx || alertCtx.state !== "running")) alertEnsure(); }, true);
+    document.addEventListener(type, () => { if (!alertCtx || (alertArmed && alertCtx.state !== "running")) alertEnsure(); }, true);
 }
 // every changed reading goes through here
 function alertWatch(state: PhoneBoardRaw){
   if (macHost) return;
   const boxes = state.boxes || [];
   alertArmed = boxes.some(b => !!b.sound);
+  if (alertArmed) alertWake();
   const level = alertLoudest(alertRings(boxes, state.now, alertSeen));
   if (level) alertHeard(level);
   alertRest();

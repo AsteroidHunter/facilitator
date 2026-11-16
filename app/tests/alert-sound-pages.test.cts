@@ -11,8 +11,9 @@
 //           ring counts for the chime's two minutes; a reading with no ring leaves the
 //           chime exactly as it was; the audio waking within 2 s plays and waking later
 //           does not
-//   phone   the audio is made only while some card has a sound waiting and inside a tap,
-//           press or key, with a silent buffer started in the same event; a ring reads
+//   phone   the audio is made inside the page's first tap, press or key, with a silent
+//           buffer started in the same event, and sleeps until a sound waits, which wakes
+//           it with no tap, so a tap before the sound was asked for is enough; a ring reads
 //           the board's settings first and plays unless the speaker is muted, or the last
 //           reading says so when the board does not answer; one ring plays once; the Mac's
 //           narrow window plays nothing and listens to nothing; the audio goes to sleep
@@ -306,25 +307,40 @@ function phone({ macHost = false, audioState = "suspended", wakes = true, hasAud
 }
 const waiting = (id = "m1", level: Level = "attention", marked = true) => card(id, { sound: { level, marked } });
 
-test("phone: the audio is made only while a card has a sound waiting, and only inside a tap", async () => {
+test("phone: the audio is made inside the page's first tap, and sleeps until a sound waits", async () => {
   const p = phone();
-  p.fire("pointerdown");
-  assert.equal(p.made.length, 0, "no sound waits yet");
   p.watch(100, [card("m1")]);
-  p.fire("click");
-  assert.equal(p.made.length, 0, "a reading with no sound does not arm it");
-  p.watch(110, [waiting()]);
-  assert.equal(p.made.length, 0, "armed, but not made until a tap");
+  assert.equal(p.made.length, 0, "nothing is made before a tap");
   p.fire("pointerdown");
-  assert.equal(p.made.length, 1);
+  assert.equal(p.made.length, 1, "made inside the first tap, though no sound waits yet");
   const c = p.made[0];
   assert.deepEqual([c.buffers, c.sources], [1, 1], "a one-sample silent buffer started in the same event");
-  assert.ok(c.resumed >= 1, "and woken in it");
+  assert.equal(c.resumed, 1, "and woken in it");
   await settle();
-  assert.equal(c.state, "running");
+  assert.equal(c.suspended, 1, "then put to sleep, as no sound waits");
+  assert.equal(c.state, "suspended");
   p.fire("touchend"); p.fire("keydown"); p.fire("click");
   assert.equal(p.made.length, 1, "one context, however many taps");
-  assert.equal(c.resumed, 1, "and a running one is not woken again");
+  assert.equal(c.resumed, 1, "and taps while no sound waits leave it asleep");
+  p.watch(110, [waiting()]);
+  assert.equal(c.resumed, 2, "a sound asked for wakes it, with no tap");
+  await settle();
+  assert.equal(c.state, "running");
+  assert.equal(c.suspended, 1, "and it stays awake while the sound waits");
+  p.fire("click");
+  assert.equal(c.resumed, 2, "a running one is not woken again");
+});
+
+test("phone: a tap before the sound was asked for is enough: the ring plays with no tap after it", async () => {
+  const p = phone();
+  p.watch(100, [card("m1")]);
+  p.fire("pointerdown");
+  await settle();
+  p.watch(110, [waiting("m1", "attention")]);
+  await settle();
+  p.watch(120, [card("m1", rang("attention", 119))]);
+  await settle();
+  assert.equal(p.oscillators, 18);
 });
 
 test("phone: the taps that make it are a press, a touch, a key and a click, in the capture pass", () => {
@@ -388,7 +404,7 @@ test("phone: the speaker muted on the board plays nothing; a board that does not
   assert.equal(q.oscillators, 6, "the board did not answer and the last reading said not muted: it plays");
 });
 
-test("phone: with no tap since a sound was asked for there is no audio and the ring is dropped quietly", async () => {
+test("phone: with no tap since the page opened there is no audio and the ring is dropped quietly", async () => {
   const p = phone();
   p.watch(100, [waiting()]);
   p.watch(110, [card("m1", rang("attention", 109))]);
@@ -478,6 +494,7 @@ test("phone: audio that wakes later than 2 s after a ring drops the sound", asyn
   p.made[0].wake();
   await settle();
   assert.equal(p.oscillators, 0);
+  assert.equal(p.made[0].state, "suspended", "and the audio that woke too late goes back to sleep, as nothing waits");
 });
 
 test("phone: the phone's audio session is never touched, so the silent switch and the music are the phone's own", async () => {

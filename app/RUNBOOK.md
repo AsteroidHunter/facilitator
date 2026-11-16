@@ -489,7 +489,7 @@ A card holds one request. Asking again with another level changes the level (`"a
 
 It rings once, when the card's work is marked done and the reply saying so reaches the person. So mark the card's work done (see Mark a card's work done) when, and only when, that task is done, as you post its done note. If the card is already the person's turn when you mark it, it rings at once; otherwise it rings when your reply lands, or when the working flag drops under a reply already posted. A reply with no mark rings nothing.
 
-It plays in place of the reply chime for that moment, on every Facilitator page open: the Mac board whether its window is in front or behind, and the phone while the app is open on screen and has been tapped since the sound was asked for, where it follows the silent switch. The speaker on the Mac board's top bar mutes it on both. Nothing plays where no page is open, and it does not ring again later.
+It plays in place of the reply chime for that moment, on every Facilitator page open: the Mac board whether its window is in front or behind, and the phone while the app is open on screen and has been tapped since it was opened, where it follows the silent switch. The speaker on the Mac board's top bar mutes it on both. Nothing plays where no page is open, and it does not ring again later.
 
 `GET $B/props?box=ID` shows `sound` (waiting for the mark and the reply) and `rang` (the last ring, `level` and `at`). `transcript.jsonl` keeps a row of kind `sound` for each set, change, off and ring.
 
