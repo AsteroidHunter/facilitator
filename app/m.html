@@ -7063,6 +7063,10 @@ async function readBoard(){
         }
         if (data.changed){
           const state = { ...data, ...(data.live || {}), boxes: served.boxes, fetchedAt: asked };
+          // a sound a card asked for when its work is done, on its own try (alertWatch)
+          try { alertWatch(state); } catch (e) {
+            if (typeof reportProblem === "function") reportProblem("error", e);
+          }
           delete state.live; delete state.ops;
           // and the reading's own bookkeeping, which is no part of the board
           delete state.epoch; delete state.delta; delete state.gone; delete state.after; delete state.ids; delete state.count;
@@ -8668,14 +8672,99 @@ function speechWatch(data){
 // starts (beforeMic above); a board that does not answer leaves the last reading as it was
 let soundMuted = false;
 function soundRead(){
-  fetch("/settings").then(r => r.ok ? r.json() : null)
+  return fetch("/settings").then(r => r.ok ? r.json() : null)
     .then((answer) => { if (answer && answer.values) soundMuted = answer.values.chimemuted === "1"; }, () => {});
 }
 soundRead();
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") soundRead(); });
+
 // the minutes this page is in front and touched, told to the board (card-logic.js); the
 // Mac's narrow window runs it too, since input inside its frame never reaches the board page
 activityStart();
+// ---- a sound when a card's work is done ----------------------------------------------
+// A card the person asked a sound for (card-logic.js, the sound a card's finished work
+// asks for) rings once, when its done note reaches them, and every reading carries it as
+// the card's rang. While the app is open the phone plays it, in the Glass set's level,
+// unless the speaker on the Mac's bar is muted (the chimemuted setting, read from the
+// board as the sound is about to play; a board that does not answer leaves the last
+// reading). The phone's browser plays nothing until the person taps, so the audio is
+// made inside the first tap, press or key while some card has a sound waiting, with a
+// one-sample silent buffer started in that same event for older iPhones, and woken again
+// in such an event whenever it sleeps. It is put to sleep as soon as no sound waits and
+// the last one has ended, so the page holds no audio open the rest of the time. The
+// phone's audio is left to the browser ("auto"): the sound follows the silent switch,
+// plays beside the person's music and takes nothing from it. The Mac's narrow window
+// (macHost) does nothing: the Mac board around its frame plays it
+const ALERT_WAIT_MS = 2000;   // how long a sound waits for the audio to wake, as the dictation cues do
+const ALERT_LINGER_MS = 200;  // after a sound ends, before the audio goes to sleep
+const alertSeen = { first: true, at: new Map(), clock: 0 };
+let alertCtx = null;
+let alertArmed = false;       // some card has a sound waiting
+let alertBusyUntil = 0;       // when the sound playing now ends, in ms
+let alertPending = 0;         // rings whose sound is still to be started
+let alertRestTimer = 0;
+function alertEnsure(){
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!alertCtx){
+      if (!AC) return;
+      alertCtx = new AC();
+      try {
+        const silent = alertCtx.createBuffer(1, 1, 22050), source = alertCtx.createBufferSource();
+        source.buffer = silent; source.connect(alertCtx.destination); source.start(0);
+      } catch (_) {}
+    }
+    if (alertCtx.state !== "running") Promise.resolve(alertCtx.resume()).catch(() => {});
+  } catch (_) {}
+}
+// the audio goes to sleep once nothing waits for it and the last sound has ended
+function alertRest(){
+  if (alertRestTimer){ window.clearTimeout(alertRestTimer); alertRestTimer = 0; }
+  const ctx = alertCtx;
+  if (!ctx || alertArmed || alertPending || ctx.state !== "running") return;
+  const rest = alertBusyUntil - Date.now();
+  if (rest > 0){ alertRestTimer = window.setTimeout(alertRest, rest); return; }
+  try { ctx.suspend().catch(() => {}); } catch (_) {}
+}
+// plays at once if the audio runs, or when it wakes if that comes within 2 s; otherwise
+// the sound is dropped, never held for later
+function alertPlay(level){
+  const ctx = alertCtx;
+  if (!ctx) return;
+  const go = () => {
+    try {
+      const len = alertSound(ctx, ctx.currentTime + 0.03, level);
+      alertBusyUntil = Date.now() + (0.03 + len) * 1000 + ALERT_LINGER_MS;
+    } catch (_) {}
+    alertRest();
+  };
+  if (ctx.state === "running"){ go(); return; }
+  const asked = Date.now();
+  try {
+    Promise.resolve(ctx.resume()).then(() => {
+      if (ctx.state === "running" && Date.now() - asked < ALERT_WAIT_MS) go();
+    }).catch(() => {});
+  } catch (_) {}
+}
+// a ring: the speaker's state is read from the board first
+function alertHeard(level){
+  alertPending++;
+  soundRead().then(() => { if (!soundMuted) alertPlay(level); })
+    .finally(() => { alertPending--; alertRest(); });
+}
+if (!macHost){
+  for (const type of ["pointerdown", "touchend", "keydown", "click"])
+    document.addEventListener(type, () => { if (alertArmed && (!alertCtx || alertCtx.state !== "running")) alertEnsure(); }, true);
+}
+// every changed reading goes through here
+function alertWatch(state){
+  if (macHost) return;
+  const boxes = state.boxes || [];
+  alertArmed = boxes.some(b => !!b.sound);
+  const level = alertLoudest(alertRings(boxes, state.now, alertSeen));
+  if (level) alertHeard(level);
+  alertRest();
+}
 // Editor, Speech to text: the key the board keeps for the provider, which this phone
 // never sees (Dictation.settings in dictation.js). Read from the board when the page
 // starts and again when its section is opened; a key added or taken away arms or

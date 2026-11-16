@@ -285,9 +285,22 @@ Endpoints:
   POST /work-done?box=ID[&agent=NAME] -> the agent working the card marks its
                                work finished: kept on the card as workDone
                                {ts, agent}, which GET /props reads, and every
-                               follow-up waiting on the card posts. Closing a
-                               card does not do this. Answers {ok, box,
-                               workDone, posted, later}
+                               follow-up waiting on the card posts, and a
+                               sound the card asks for (POST /sound) is marked
+                               and rings when the done note reaches the person.
+                               Closing a card does not do this. Answers {ok,
+                               box, workDone, posted, later, sound}
+  POST /sound?box=ID[&level=gentle|attention|urgent|off][&agent=NAME] -> the
+                               agent working the card asks for a sound to play
+                               when its work is done (see "a sound when a
+                               card's work is done" below): gentle when no
+                               level is named, off takes the request away, and
+                               asking again changes the level. Kept on the
+                               card as sound {level, by, made}, which GET
+                               /props reads with rang {level, at}, the last
+                               time one rang. Answers {ok, box, sound, added},
+                               or {ok, box, sound: null, removed} for off.
+                               Only an agent asks this
   POST /done?box=ID&v=1|0[&sid=S&seq=N] -> mark a box done / not done
   POST /close?box=ID[&sid=S&seq=N] -> atomically close from the authoritative card:
                                a card with a reply, reply count, or pending
@@ -3457,6 +3470,7 @@ LANE_ROUTES = {
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
     "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/snooze": "box", "/schedule/edit": "box", "/schedules/all": "owner",
     "/work-done": "box", "/crash": "box",
+    "/sound": "box",
 }
 
 
@@ -6359,9 +6373,12 @@ def _turn_to_you(b: dict) -> None:
     bridge check and the push run on their own thread, so no request waits on
     either. Exactly two events lead here: a plain reply with no live working
     flag, and a deferred turn handed over when its flag drops or expires. A
-    progress note never does."""
+    progress note never does. A sound the card asks for, once its work is
+    marked done, rings here, at this moment (see a sound when a card's work is
+    done)."""
     b["ball"] = "you"
     b["turn_ts"] = time.time()
+    _sound_ring(b, b["turn_ts"])
     if _state.get("push_subs"):
         _push_due.append(b["id"])
 
@@ -7310,6 +7327,7 @@ def _phone_box(b: dict) -> dict:
         **_card_refs_reading(b),
         **_reply_report_reading(b),
         "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
+        **_sound_reading(b),
         # the card's last COMPLETED reply: its own name, when it was completed,
         # and the messages it was given, which is what the box above the answer
         # is drawn from. replyKind says what wrote the words the card is
@@ -7648,6 +7666,7 @@ def _ui_state() -> dict:
                 # when the card last turned to the reader's turn: the phone's push
                 # handler reads the board and names the card that turned last
                 "turnTs": b.get("turn_ts", 0),
+                **_sound_reading(b),
                 "engine": b.get("engine", "claude"),
                 "writing": st["busy"].get(b.get("owner", "facilitator")) == b["id"],
                 # green only while the flag is up and the lane's agent is
@@ -13334,9 +13353,12 @@ def _followups_orphaned(card: dict) -> None:
 def _post_work_done(q: Query, text: str):
     """The agent working a card marks its work finished (see follow-ups). The
     mark is kept on the card, and every follow-up waiting on the card is
-    readied in the same save and posted at once. Answers {ok, box, workDone,
-    posted, later}: posted the follow-ups that posted now, later those that
-    post when they can (their card in the Bin, paused, or a save refused)."""
+    readied in the same save and posted at once. A sound the card asks for
+    (POST /sound) is marked, and rings now when the card already is the
+    person's turn, else when the reply lands. Answers {ok, box, workDone,
+    posted, later, sound}: posted the follow-ups that posted now, later those
+    that post when they can (their card in the Bin, paused, or a save
+    refused), sound {level, rang} or null when none waited."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
     bid = q.one("box")
@@ -13353,6 +13375,14 @@ def _post_work_done(q: Query, text: str):
         for _, s in waiting:
             s["ready"] = {"at": now, "why": "done", "agent": agent, "title": box.get("title", "")}
         _log("workdone", bid, "", agent=agent)
+        # a sound the card asks for is marked now and rings at the person's
+        # turn: at once when the card already is theirs, else when the reply lands
+        sound, rang = _sound_waiting(box), False
+        if sound is not None:
+            if not _a_time(sound.get("marked")):
+                sound["marked"] = now
+            if _sound_turn_now(box):
+                rang = _sound_ring(box, time.time())
         _save()
         _info("schedule", bid, outcome="workdone", followUps=len(waiting) or None)
         mark, posted = _work_done(box), []
@@ -13363,7 +13393,8 @@ def _post_work_done(q: Query, text: str):
             except SaveFailed:
                 break   # the mark is kept; the board's next look posts the rest
         return 200, {"ok": True, "box": bid, "workDone": mark, "posted": posted,
-                     "later": [s["id"] for _, s in waiting if s["id"] not in posted]}
+                     "later": [s["id"] for _, s in waiting if s["id"] not in posted],
+                     "sound": {"level": sound["level"], "rang": rang} if sound is not None else None}
 
 
 def _followup_head(s: dict, why: str, due: float, title: str, now: float) -> str:
@@ -13414,6 +13445,140 @@ def _followup_fire(box: dict, s: dict, now: float) -> bool:
                       ended_by=marked if isinstance(marked, str) and marked else HISTORY_BOARD)
     _info("schedule", bid, outcome="posted", id=s["id"], repeat=False, followUp=why, late=round(now - due))
     return True
+
+
+# ---- a sound when a card's work is done -------------------------------------------
+# The person can ask, on a card, for a sound to play when that card's task is
+# done (POST /sound?box=ID[&level=...], by the agent working it). The card keeps
+# the request, sound {level, by, made}, beside its work-done mark; it is not one
+# of the card's schedules, which all need words and a time. One request to a
+# card: asking again changes the level, and level=off takes it away. No level is
+# gentle.
+#
+# It rings once, at the moment the done note reaches the person. The agent marks
+# the card's work done (POST /work-done, see follow-ups) as it posts that note,
+# and the mark stamps the request (marked). The ring is the board's one "card
+# turns to the person's turn" moment (_turn_to_you), the one the reply chime and
+# a phone's notification are made at: at the mark when the card already is the
+# person's turn, otherwise when the reply lands or the working flag drops under
+# a reply already posted. A request with no mark never rings, and a request
+# rings once: the card then keeps rang {level, at} in its place, and a page
+# that reads rang rise plays the sound in place of the reply chime for that
+# moment (card-logic.js, alertRings). Nothing plays where no page is open, and
+# the board does not ring again later.
+#
+# New code here never reads a card's lane key: who set the request is
+# _history_actor, and whether the lane holds the card is a look through
+# _state["busy"].
+SOUND_LEVELS = ("gentle", "attention", "urgent")
+SOUND_LEVEL_ERROR = "level is gentle, attention or urgent, or off to take the sound away"
+
+
+def _sound_waiting(card: dict) -> dict | None:
+    """The sound a card asks for, {level, by, made} and marked once the mark has
+    come, or None for none and for a record damaged on disk."""
+    sound = card.get("sound")
+    if not isinstance(sound, dict) or sound.get("level") not in SOUND_LEVELS or not _a_time(sound.get("made")):
+        return None
+    return sound
+
+
+def _sound_rang(card: dict) -> dict | None:
+    """The last sound that rang for a card, {level, at}, or None."""
+    rang = card.get("rang")
+    if not isinstance(rang, dict) or rang.get("level") not in SOUND_LEVELS or not _a_time(rang.get("at")):
+        return None
+    return rang
+
+
+def _sound_reading(card: dict) -> dict:
+    """What a page's reading carries of a card's sound: sound {level, marked}
+    while one waits, rang {level, at} once one rang, both when both hold, and
+    nothing for neither."""
+    out = {}
+    waiting = _sound_waiting(card)
+    if waiting is not None:
+        out["sound"] = {"level": waiting["level"], "marked": _a_time(waiting.get("marked"))}
+    rang = _sound_rang(card)
+    if rang is not None:
+        out["rang"] = {"level": rang["level"], "at": rang["at"]}
+    return out
+
+
+def _sound_out(sound: dict) -> dict:
+    """A waiting sound as an answer shows it."""
+    return {"level": sound["level"], "by": sound.get("by") if isinstance(sound.get("by"), str) else "",
+            "made": sound["made"], "marked": sound["marked"] if _a_time(sound.get("marked")) else None}
+
+
+def _sound_row(card: dict) -> dict:
+    """The sound and the last ring a card has in /props and /links/all, as
+    copies: sound {level, by, made, marked} or null, rang {level, at} or null."""
+    waiting, rang = _sound_waiting(card), _sound_rang(card)
+    return {"sound": _sound_out(waiting) if waiting is not None else None,
+            "rang": {"level": rang["level"], "at": rang["at"]} if rang is not None else None}
+
+
+def _sound_ring(card: dict, at: float) -> bool:
+    """A marked sound rings: the card keeps rang in its place, with a row in the
+    transcript and a line in the log. True when one rang. Callers hold _lock and
+    save."""
+    waiting = _sound_waiting(card)
+    if waiting is None or not _a_time(waiting.get("marked")):
+        return False
+    card["rang"] = {"level": waiting["level"], "at": at}
+    card.pop("sound", None)
+    _log("sound", card["id"], "", event="rang", level=waiting["level"])
+    _info("sound", card["id"], outcome="rang", level=waiting["level"])
+    return True
+
+
+def _sound_turn_now(card: dict) -> bool:
+    """Whether the card is the person's turn as it stands: the ball is theirs,
+    no working flag keeps it green and no lane holds it. A mark that comes now
+    rings at once."""
+    return (card.get("ball", "you") == "you" and not _flag_live(card)
+            and card["id"] not in _state["busy"].values())
+
+
+def _post_sound(q: Query, text: str):
+    """The agent working a card asks for a sound when its work is done, or takes
+    the request away (see a sound when a card's work is done). Answers {ok,
+    box, sound, added}, sound being {level, by, made, marked} and added false
+    when the same level already waited; with level=off, {ok, box, sound: null,
+    removed}."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    bid = q.one("box")
+    if not bid:
+        return 400, {"error": "name the card: box=ID"}
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": f"no card {bid} on the board"}
+        level = (q.one("level") or "gentle").strip().lower()
+        if level != "off" and level not in SOUND_LEVELS:
+            return 400, {"error": SOUND_LEVEL_ERROR}
+        waiting = _sound_waiting(box)
+        if level == "off":
+            removed = "sound" in box
+            if removed:
+                box.pop("sound", None)
+                _log("sound", bid, "", event="off")
+                _save()
+                _info("sound", bid, outcome="off")
+            return 200, {"ok": True, "box": bid, "sound": None, "removed": removed}
+        if waiting is not None and waiting["level"] == level:
+            return 200, {"ok": True, "box": bid, "sound": _sound_out(waiting), "added": False}
+        if waiting is not None:
+            waiting["level"] = level
+            _log("sound", bid, "", event="changed", level=level)
+        else:
+            box["sound"] = {"level": level, "by": _history_actor(q, box), "made": time.time()}
+            _log("sound", bid, "", event="set", level=level)
+        _save()
+        _info("sound", bid, outcome="set", level=level)
+        return 200, {"ok": True, "box": bid, "sound": _sound_out(box["sound"]), "added": True}
 
 
 # ---- reminder history -------------------------------------------------------------
@@ -14508,7 +14673,8 @@ def _get_links_all(q: Query, _):
             cards.append({"id": card["id"], "title": card.get("title", ""),
                           "owner": card.get("owner", "facilitator"), "section": _section_name(card),
                           "made": made, "changed": changed,
-                          **{name: _card_prop(card, name) for name in CARD_PROPS}, "workDone": _work_done(card)})
+                          **{name: _card_prop(card, name) for name in CARD_PROPS}, "workDone": _work_done(card),
+                          **_sound_row(card)})
         now = time.time()
     links.sort(key=lambda link: link["ts"])   # stable, so a tie keeps board order
     return 200, {"now": now, "cards": cards, "links": links}
@@ -14529,7 +14695,8 @@ def _get_props(q: Query, _):
         return 200, {"id": bid, "title": card.get("title", ""),
                      "owner": card.get("owner", "facilitator"), "section": _section_name(card),
                      "made": made, "changed": changed,
-                     **{name: _card_prop(card, name) for name in CARD_PROPS}, "workDone": _work_done(card)}
+                     **{name: _card_prop(card, name) for name in CARD_PROPS}, "workDone": _work_done(card),
+                     **_sound_row(card)}
 
 
 def _post_props(q: Query, text: str):
@@ -15477,7 +15644,7 @@ def _post_delete(q: Query, text: str):
 # what a card holds that only some other hand could have put there: a reminder, a magic
 # box, the agent's context strip, a link from it (and one to it, which the other card
 # holds), its work-done mark or its worktree. /discard leaves a card holding any of them
-_DISCARD_KEEPS = ("schedules", "magic", "context", "links", "workDone", "worktree")
+_DISCARD_KEEPS = ("schedules", "magic", "context", "links", "workDone", "worktree", "sound")
 
 
 def _post_discard(q: Query, text: str):
@@ -18781,6 +18948,7 @@ ROUTES = [
     Route("/schedules/all", _endpoint(_get_schedules_all), methods=["GET"]),
     Route("/schedules/history", _endpoint(_get_schedules_history), methods=["GET"]),
     Route("/work-done", _state_endpoint(_post_work_done, "text"), methods=["POST"]),
+    Route("/sound", _state_endpoint(_post_sound, "text"), methods=["POST"]),
     Route("/typing", _state_endpoint(_post_typing), methods=["POST"]),
     Route("/ack", _state_endpoint(_post_ack, "text"), methods=["POST"]),
     Route("/reply", _state_endpoint(_post_reply, "text"), methods=["POST"]),
