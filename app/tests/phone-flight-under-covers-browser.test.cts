@@ -178,7 +178,7 @@ test("the flight is topmost with no overlay, and every overlay is over it", asyn
 });
 
 // the page's own frames, held along with the flight's animations: the flight lands on its
-// own frame clock (its step, in sentMorph in card-logic.js), not when its animations end,
+// own frame clock (its step, in armSentMotion in card-logic.js), not when its animations end,
 // so a moment later in the flight can only be read with both held
 type FrameHold = { raw: (cb: FrameRequestCallback) => number; held: FrameRequestCallback[]; on: boolean };
 type HoldingWindow = { frameHold?: FrameHold };
