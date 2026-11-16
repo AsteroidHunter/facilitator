@@ -145,10 +145,11 @@ function pageHelpers() {
 // pass over the same section changes those rows in place
 const phonePainter = () => new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
   "spinGlyph", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
-  "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen",
+  "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen", "questionRows", "questionNode",
   `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
 )(queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], "none", testReady, appendOmniRowArt, sandbox.omniRowFace,
-  record("select"), record("closeDrawer"), logic("onFold"), logic("unfoldTicket"), false, record("setHome"), () => false);
+  record("select"), record("closeDrawer"), logic("onFold"), logic("unfoldTicket"), false, record("setHome"), () => false,
+  sandbox.questionRows, sandbox.questionNode);
 
 // each surface's painter, handed one pool and the view it is drawing, answers
 // with the rows it drew
@@ -156,10 +157,10 @@ const PAINT = {
   desktop: (pool: Partial<BoardBox>[], view = "todo") => {
     const paint = new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
-      "select", "onFold", "unfoldTicket",
+      "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
       `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
     )(DateStub, queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], () => view, "none", null, testReady,
-      appendOmniRowArt, record("select"), logic("onFold"), logic("unfoldTicket"));
+      appendOmniRowArt, record("select"), logic("onFold"), logic("unfoldTicket"), sandbox.questionRows, sandbox.questionNode);
     const pane = new FakeElement("div");
     paint(pane, pool, view, { agents: {} }, "lane");
     return pane.children;

@@ -2485,11 +2485,15 @@ document.addEventListener("DOMContentLoaded", () => {
 // selects the card and leaves the list out, so selection never travels the
 // sheet; only a tab tap does.
 // one section of the list's sheet. touch() is called before the first change
-// the pass makes; the answer says whether a row started or stopped working
+// the pass makes; the answer says whether a row started or stopped working. in
+// Doing a question card's row stands in a .qkid (questionNode) that holds it stepped
+// in under the card it asks about, with the line (card-tokens.css): the part's node is
+// what the section holds, the row or its wrapper
 function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: PhoneBoard, touch: () => void){
   let kept = phonePanes.get(pane);
   if (!kept){ kept = { rows: new Map(), none: null }; phonePanes.set(pane, kept); }
   const rows = kept.rows;
+  const shape = view === "todo" ? questionRows(pool) : null;
   let keep: number | null = null, spin = false;
   // rows come and go and change places, and the scroll position stays where it was
   const shift = () => { touch(); if (keep == null) keep = pane.scrollTop; };
@@ -2498,7 +2502,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
   for (const [id, part] of rows){
     if (here.has(id)) continue;
     shift();
-    part.row.remove();
+    part.node.remove();
     rows.delete(id);
     spin = true;
   }
@@ -2511,10 +2515,12 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
     const age = busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b));
     const ag = state.agents?.[b.project];
     const eng = b.agent || (ag ? (ag.alive ? ag.name : "offline") : "");
+    const kid = shape?.get(b.id) || null;
     let part = rows.get(b.id);
     if (!part){
       touch();
       part = phoneRow(b, marks, age, eng);
+      part.node = questionNode(part.row, kid);
       rows.set(b.id, part);
       if (marks & 1) spin = true;
     } else {
@@ -2529,8 +2535,22 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
       if (part.ttl.textContent !== b.title){ touch(); omniRowFace(r, b.title); }
       if (part.age.textContent !== age){ touch(); part.age.textContent = age; }
       if (part.eng.textContent !== eng){ touch(); part.eng.textContent = eng; part.eng.title = eng; }
+      // the step-in: a row moves into a wrapper or out of one, or the last question changes.
+      // the node it stood in leaves the section (it is gone from it, or holds the row no
+      // more) and the walk below puts the new one where it belongs
+      const stood = part.node, now = stood.classList.contains("qkid");
+      if (now !== !!kid || (kid && stood.classList.contains("qlast") !== kid.last)){
+        touch();
+        shift();
+        const after = stood.nextElementSibling;
+        part.node = questionNode(part.row, kid, stood);
+        if (part.node !== stood){
+          if (at === stood) at = after;
+          if (now) stood.remove();
+        }
+      }
     }
-    const r = part.row;
+    const r = part.node;
     if (r === at) at = at.nextElementSibling;
     else if (at && r === at.nextElementSibling) at = r.nextElementSibling;   // the row ahead of it is moving on
     else { shift(); pane.insertBefore(r, at); }
@@ -2584,7 +2604,7 @@ function phoneRow(b: HostBox, marks: number, age: string, eng: string): PhoneRow
   inner.appendChild(meta);
   r.appendChild(inner);
   r.dataset.id = b.id;
-  const part = { row: r, ttl, age: ageEl, eng: engEl, marks };
+  const part: PhoneRowParts = { row: r, node: r, ttl, age: ageEl, eng: engEl, marks };
   // a tap on the folded corner unfolds the ticket; anywhere else on the row
   // selects the card below immediately. a second tap on the same ticket also
   // shuts the list, including touch clicks that never produce a dblclick

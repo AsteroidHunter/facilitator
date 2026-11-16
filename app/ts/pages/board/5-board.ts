@@ -2494,7 +2494,9 @@ function fitTicketList(){
   const cs = getComputedStyle(pane), rows = pane.children, first = rows[0];
   let need = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
   if (first){
-    // the rows share one height, so one read stands for all of them
+    // the rows share one height, so one read stands for all of them. a question
+    // card's row stands in a wrapper (.qkid) exactly as tall as the row and is never
+    // the first, so the pane's children are one height each all the same
     need += rows.length * parseFloat(getComputedStyle(first).height) + (rows.length - 1) * (parseFloat(cs.rowGap) || 0);
   }
   const fit = Math.ceil(need) + "px";
@@ -8492,8 +8494,12 @@ function relAge(ts: number){
 // (syncSpinner, SPIN_FRAMES, spinGlyph) are shared with the phone page in card-logic.js
 // one section of the sheet: its own rows, its own scroll kept across a rebuild,
 // and the row-glide of survivors. drawn only when its own group's signature
-// changes, so a change in one section never rebuilds the others.
+// changes, so a change in one section never rebuilds the others. in Doing a
+// question card's row stands in a .qkid (questionNode) that holds it stepped in
+// under the card it asks about, with the line (card-tokens.css); the wrapper is
+// the pane's child, with the card's data-id, so the glide below moves it whole
 function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state: BoardReading, laneSig: string){
+  const shape = view === "todo" ? questionRows(pool) : null;
   const sig = view + "|" + laneSig + "|" +
               pool.map(b => b.id + b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.done ? "d" : "") + b.pending +
                       // the state the row's colour is drawn from: the board can
@@ -8508,7 +8514,9 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
                       // the age the row shows ("5m", "3h"), not the minute: with
                       // hundreds of rows some minute turns on nearly every poll,
                       // which rebuilt the whole section while nothing shown changed
-                      shortAge(ticketTs(b)) + (b.agent || "")).join(",") +
+                      shortAge(ticketTs(b)) + (b.agent || "") +
+                      // a question card's step-in, and whether it is the last under its card
+                      (shape?.get(b.id) ? (shape.get(b.id)!.last ? "K" : "k") : "")).join(",") +
               "|" + selectedTask;
   if (pane.dataset.sig === sig) return;
   pane.dataset.sig = sig;
@@ -8523,7 +8531,9 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
   // redraw has run, and the ticket dropped back down before it rose again
   const kept = [...pane.children];
   const inPlace = kept.some(r => r.style?.transition) && kept.length === pool.length &&
-                  pool.every((b, i) => kept[i].dataset?.id === b.id);
+                  pool.every((b, i) => kept[i].dataset?.id === b.id &&
+                    kept[i].classList.contains("qkid") === !!shape?.get(b.id) &&
+                    (!shape?.get(b.id) || kept[i].classList.contains("qlast") === shape.get(b.id)!.last));
   const oldPos: Record<string, number> = {};
   if (!inPlace){
     for (const prev of kept) if (prev.dataset && prev.dataset.id) oldPos[prev.dataset.id] = prev.getBoundingClientRect().top;
@@ -8570,12 +8580,15 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
     // where it is; anywhere else on the row opens the card. the fold is read
     // off the row, since a row kept below may have taken a new face
     r.addEventListener("click", e => { if (r.classList.contains("testc") && onFold(r, e)) unfoldTicket(b.id); else select(b.id); });
-    if (!inPlace){ pane.appendChild(r); continue; }
+    const node = questionNode(r, shape?.get(b.id) || null);
+    if (!inPlace){ pane.appendChild(node); continue; }
     const old = kept[i];
-    if (!old.style.transition){ pane.replaceChild(r, old); continue; }
-    old.className = r.className;
-    old.textContent = "";
-    for (const part of [...r.children]) old.appendChild(part);
+    if (!old.style.transition){ pane.replaceChild(node, old); continue; }
+    // a gliding row keeps its node and takes the new face in place: inside its wrapper, if it has one
+    const face = old.classList.contains("qkid") ? old.firstElementChild! : old;
+    face.className = r.className;
+    face.textContent = "";
+    for (const part of [...r.children]) face.appendChild(part);
   }
   pane.ages = ages;
   if (!pool.length) pane.appendChild(h("div", "tempty", view === "done" ? "no done chats yet" : view === "docked" ? "no docked chats yet" : view === "deferred" ? "no deferred chats yet" : "no open chats here"));
