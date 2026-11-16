@@ -518,17 +518,20 @@ test("both pages hand the cover every reading, and keep it from the onboarding, 
   }
   for (const reading of ["state", "clock"])
     assert.ok(BOARD.includes("try { setupWatch(" + reading + "); }"), "the Mac page does not hand it every reading");
-  assert.ok(BOARD.includes('setupCover.see(state.setup, !!state.onboarding || !!onboard.frame || updates.mode() !== "shut" ||'));
+  // the Mac page's move into the app (appMoveView) is one more screen it keeps back for
+  assert.ok(BOARD.includes('setupCover.see(state.setup, !!state.onboarding || !!onboard.frame || updates.mode() !== "shut" || appMoves.isOpen() ||'));
   assert.ok(BOARD.includes("document.body.classList.contains(\"phoneview-active\")"));
-  assert.ok(BOARD.includes("updates.see(state.update, !!state.onboarding || !!onboard.frame || setupCover.isOpen());"),
+  assert.ok(BOARD.includes("updates.see(state.update, !!state.onboarding || !!onboard.frame || setupCover.isOpen() || appMoves.isOpen());"),
     "the update's pop-up can stand over the cover");
   assert.ok(PHONE.includes("setupCover.see(data.live?.setup, false);"), "the phone does not read it from every reading");
 });
 
 test("an agent's crash notice waits for the cover, and the board restarting stands over it", () => {
-  for (const [name, page, calls] of [["index.html", BOARD, 2], ["m.html", PHONE, 1]] as const) {
+  // the Mac page also waits for its move into the app (appMoveView); the phone has none
+  for (const [name, page, calls, held_by] of [["index.html", BOARD, 2, "if (!setupCover.isOpen() && !appMoves.isOpen()) crashNotices("],
+                                              ["m.html", PHONE, 1, "if (!setupCover.isOpen()) crashNotices("]] as const) {
     const all = page.split("crashNotices(").length - 1;
-    const held = page.split("if (!setupCover.isOpen()) crashNotices(").length - 1;
+    const held = page.split(held_by).length - 1;
     assert.equal(all, calls, name + " hands crash notices on in another place");
     assert.equal(held, calls, name + " opens a crash notice over the cover, where it cannot be pressed");
   }

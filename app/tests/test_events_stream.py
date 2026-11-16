@@ -80,7 +80,7 @@ DESK = {
     "saved": {"boxes", "rev", "pwds", "projects", "folderTrouble", "busy", "queued", "title", "tabs", "everListened",
               "workspaces", "pages", "quicknotes"},
     "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "setup", "agentTyping",
-               "speech", "crashes", "checks", "code"},
+               "speech", "crashes", "checks", "code", "appMove"},
     "clock": {"now", "listenerGap"},
     "run": {"pwd", "imagePanelLane", "spotifyClientId", "navigatorLanes"},
     "frame": {"epoch", "delta", "count", "gone", "after", "ids", "keys", "set"},
@@ -438,6 +438,8 @@ class Fields(Board):
         with mock.patch.object(S, "_profile_needed", lambda: True), \
                 mock.patch.object(S, "_update_reading", lambda: {"offer": "v9.9.9", "version": "v0.3.37"}), \
                 mock.patch.object(S, "_setup_reading", lambda: dict(SETUP)), \
+                mock.patch.object(S, "_app_move_reading", lambda: {"run": 1, "state": "running", "stage": "downloading",
+                                                                   "done": 5, "total": 10, "why": None}), \
                 mock.patch.object(S, "_serve_hold", "The phone is off for now."), \
                 mock.patch.object(S, "_speech_reading", lambda: {"provider": "cartesia"}), \
                 mock.patch.dict(S._folder_trouble, {"facilitator": {"kind": "gone", "was": "/Users/robin/gone"}}), \
@@ -465,7 +467,7 @@ class Fields(Board):
     def test_the_mark_holds_exactly_the_marked_fields_as_the_readings_carry_them(self):
         whole, _, phone, _, quiet = self.readings()
         self.assertEqual(set(quiet), DESK["marked"] | {"version", "page"})
-        for field in ("listening", "agents", "remote", "settingsRev", "phoneOff", "onboarding", "update", "setup",
+        for field in ("listening", "agents", "remote", "settingsRev", "phoneOff", "onboarding", "update", "setup", "appMove",
                       "agentTyping", "speech", "crashes", "checks", "code"):
             self.assertEqual(whole[field], quiet[field], field)
         self.assertEqual(phone["live"]["crashes"], quiet["crashes"])
@@ -488,6 +490,8 @@ class Fields(Board):
             "phoneOff": lambda: mock.patch.object(S, "_serve_hold", "The phone is off for now."),
             "update": lambda: mock.patch.object(S, "_update_reading", lambda: {"running": True}),
             "setup": lambda: mock.patch.object(S, "_setup_reading", lambda: dict(SETUP)),
+            "appMove": lambda: mock.patch.object(S, "_app_move_reading", lambda: {"run": 1, "state": "running", "stage": "downloading",
+                                                                                    "done": 5, "total": 10, "why": None}),
             "onboarding": lambda: mock.patch.object(S, "_profile_needed", lambda: False),
             "settingsRev": lambda: mock.patch.object(S, "_settings_rev", lambda: 99),
             "version": lambda: mock.patch.object(S, "_reading_version", lambda: "v9.9.9"),
