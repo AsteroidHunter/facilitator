@@ -27,9 +27,10 @@ AUTO_UNAVAILABLE into the conversation, which no Turn keeps.
 A conversation the agent already holds is picked up again after the program
 was ended and started anew (resume_session): with session/resume when the agent
 offers it, which sends no history, else with session/load, which sends the
-whole history back as session/update messages; those are read and thrown away,
-and neither the callback nor any turn sees them (way_back says which the agent
-offers). An agent that no longer knows the conversation answers with ACP's
+whole history back as session/update messages; those are read, and neither the
+callback nor any turn sees them: they are thrown away, or handed one by one to
+the history sink resume_session is given, which a read-back of the conversation
+uses (way_back says which the agent offers). An agent that no longer knows the conversation answers with ACP's
 Resource not found error (NOT_FOUND), which both the Claude agent and Codex
 give for an unknown session; not_found says whether a refusal was that one.
 
@@ -977,6 +978,7 @@ class Client:
         self._turns = []                    # the prompts sent whose turn has not ended, oldest first
         self._ended = None                  # why the program ended, once it has
         self._replaying = False             # a session/load is under way: its history is read and dropped
+        self._history = None                # called with each update of that history, or None to drop them
         self._stderr = ""
         self._stderr_done = threading.Event()   # set once the program's error output has ended
         self._threads = []
@@ -1135,9 +1137,17 @@ class Client:
         update = params.get("update")
         if isinstance(update, dict):
             with self._lock:
-                if self._replaying:
-                    return      # the history of a conversation being loaded: read, and thrown away
+                replaying, sink = self._replaying, self._history
                 turn = self._turns[0] if self._turns else None
+            if replaying:
+                # the history of a conversation being loaded: read, and thrown away, or handed to the sink, which is
+                # called outside the lock and never feeds on_update, a turn or the limits file
+                if sink is not None and params.get("sessionId") == self.session_id:
+                    try:
+                        sink(update)
+                    except Exception:
+                        pass
+                return
             step = late = worker = cycle = None
             mine = params.get("sessionId") == self.session_id
             if mine:
@@ -1722,12 +1732,15 @@ class Client:
         self._options(result.get("configOptions"), result.get("modes"))
         return result
 
-    def resume_session(self, session_id, folder, how, meta=None, directories=None):
+    def resume_session(self, session_id, folder, how, meta=None, directories=None, history=None):
         """Pick up the conversation session_id, which this agent held before its
         program was ended, in folder: how is "resume" or "load" (way_back), with
         directories beside the folder as for new_session. The history a load
-        sends back is read and thrown away. Raises AcpError when the agent will
-        not (it no longer knows the conversation, say)."""
+        sends back is read and thrown away, unless history is given (a function
+        of one update): it is called with each update of the loaded session's
+        history, in order, on the reader thread, until the load is answered; a
+        resume sends no history, so it is never called then. Raises AcpError
+        when the agent will not (it no longer knows the conversation, say)."""
         if how not in ("resume", "load"):
             raise AcpError("the agent offers neither session/resume nor session/load")
         if not isinstance(folder, str) or not os.path.isabs(folder):
@@ -1743,12 +1756,14 @@ class Client:
         self.session_id = session_id
         with self._lock:
             self._replaying = how == "load"
+            self._history = history if self._replaying and callable(history) else None
         try:
             result = self.request("session/" + how, params, timeout=PICK_UP_SECONDS)
         finally:
             # the program sends the history before it answers, and this reads in order
             with self._lock:
                 self._replaying = False
+                self._history = None
         self.mode_id = None
         self._options(result.get("configOptions"), result.get("modes"))
         return result

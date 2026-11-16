@@ -127,11 +127,16 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            as an agent that answers a card itself
   FAKE_ACP_WAY             how it offers to pick up a conversation again: "resume" offers
                            session/resume (and session/load), "load" offers session/load only,
-                           and without it (or "none") it offers neither. Either one answers
+                           "resume-only" offers session/resume only, and without it (or "none")
+                           it offers neither. Either one answers
                            only the session id it was given at session/new, with a model
                            option that starts on opus as a new program does; session/load
                            sends back a short history first (a user message, an agent message
-                           and a usage report of 99999) and then answers
+                           and a usage report of 99999), then each prompt recorded in
+                           FAKE_ACP_PROMPTS, when that file is set, as a user message holding
+                           the prompt and an agent message "ECHO: " and its last line, then a
+                           tool call ("Read a file", its input {"path": "x"}) and its update
+                           holding the text "FILE TEXT", and then answers
   FAKE_ACP_SESSIONS        a file holding the ids of the sessions it opened (a JSON list), kept
                            across its programs: each session/new answers a new id, fake-session-N
                            with N one more than the ids there (fake-session-1 first, as without
@@ -389,7 +394,7 @@ def reply(ident, result):
 def way_back():
     way = os.environ.get("FAKE_ACP_WAY")
     caps = {"loadSession": way in ("resume", "load")}
-    if way == "resume":
+    if way in ("resume", "resume-only"):
         caps["sessionCapabilities"] = {"resume": {}}
     if os.environ.get("FAKE_ACP_CLOSE") == "1":
         caps.setdefault("sessionCapabilities", {})["close"] = {}
@@ -400,6 +405,28 @@ def way_back():
 
 def update(body):
     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": CURRENT[0], "update": body}})
+
+
+def replay_recorded():
+    """What a session/load sends back after its short history: each prompt recorded in FAKE_ACP_PROMPTS (when
+    that file is set) as a user message and the agent's "ECHO: " reply to it, then one tool call and its update."""
+    path = os.environ.get("FAKE_ACP_PROMPTS")
+    recorded = []
+    if path:
+        try:
+            with open(path) as f:
+                recorded = [json.loads(line)["prompt"] for line in f if line.strip()]
+        except (OSError, ValueError, KeyError):
+            recorded = []
+    for n, text in enumerate(recorded, 1):
+        last = text.splitlines()[-1] if text.splitlines() else ""
+        update({"sessionUpdate": "user_message_chunk", "messageId": "ru%d" % n, "content": {"type": "text", "text": text}})
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "ra%d" % n,
+                "content": {"type": "text", "text": "ECHO: " + last}})
+    update({"sessionUpdate": "tool_call", "toolCallId": "rt1", "title": "Read a file", "kind": "read",
+            "status": "completed", "rawInput": {"path": "x"}})
+    update({"sessionUpdate": "tool_call_update", "toolCallId": "rt1", "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "FILE TEXT"}}]})
 
 
 def usage(used):
@@ -887,7 +914,7 @@ def main():
             reply(ident, {"protocolVersion": 1, "agentCapabilities": way_back(),
                           "agentInfo": {"name": "fake-acp-agent", "version": "0"}})
         elif method in ("session/resume", "session/load") and os.environ.get("FAKE_ACP_WAY") in (
-                ("resume", "load") if method == "session/load" else ("resume",)):
+                ("resume", "load") if method == "session/load" else ("resume", "resume-only")):
             trouble = resume_trouble()
             if trouble == "stall":
                 continue
@@ -906,6 +933,7 @@ def main():
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "old1",
                         "content": {"type": "text", "text": "HISTORY agent words"}})
                 update({"sessionUpdate": "usage_update", "used": 99999, "size": 200000})
+                replay_recorded()
             reply(ident, session_answer(session))
         elif method == "session/close":
             log({"closed": params.get("sessionId")})

@@ -471,6 +471,23 @@ conversation that is off is picked up for it (above); one picked up that
 cannot be, or whose agent no longer knows it, has the other agent start with no
 doc, with a line in the log and nothing posted for it.
 
+Reading a conversation back. A helper (_Helper) is an orchestrator that never
+listens and is never one of the lane's running agents: a second program of the
+operator's for a lane, started as any agent is and recorded in the lane's pid
+fields while it runs (so an operator that dies leaves nothing the next one's
+end_leftovers cannot end), and cleared once it ends. It judges no usage, hears no
+worker, writes none of the lane's own record fields and posts nothing; a request
+for the person's OK that comes to it is refused at once, with its reject option
+or by cancelling (_refuse). _Helper.read_back starts the old agent's program
+again and has it load the lane's conversation (session/load, which uses no
+model, so it works with the agent's plan used up; each program reads its own
+saved files), and writes every message, thought, tool call and plan of the
+replay as plain text into one private file, a .txt in the lane's handoffs folder
+(_ReadBack, written as the updates come, none of it held in memory but the
+newest tool call titles), which the caller removes. An agent that offers no
+session/load, does not know the conversation or does not answer in time fails it
+with a why, leaving no file; the program is always ended.
+
 Without a doc. The switch is as it was, with no doc, for a conversation that
 never got its first card (nothing to hand on), when no handoff goes ahead
 (HANDOFF_GOES_AHEAD), for a conversation started from a doc that has not
@@ -763,6 +780,10 @@ HANDOFFS = "handoffs"           # in the operator's folder: a folder per lane fo
 HANDOFF_MOC = "handover.md"     # in each lane's handoffs folder: the list of its handoff docs (handoff_folder,
                                 # list_doc), the map of content each doc's frontmatter links as [[handover]]
 HANDOFF_MOC_MOST = 1024 * 1024  # bytes of the largest handover.md a line is added to
+READ_BACK = "conversation-"     # the start of the name of a conversation read back for a separate agent (_ReadBack),
+                                # a .txt file in the lane's handoffs folder, which no doc, handover.md or note is
+READ_BACK_TITLES = 2000         # tool call titles a read-back keeps, the newest, to head the updates of those calls
+READ_BACK_TITLE = 300           # characters of a tool call's title a read-back writes
 LIMIT_NAMES = {"five_hour": "five-hour", "seven_day": "weekly",
                acp.FABLE_WINDOW: "weekly Fable"}  # the limits file's windows, as the log names them
 
@@ -3754,6 +3775,312 @@ class Orchestrator:
         for thread in list(self._threads):
             if thread is not threading.current_thread():
                 thread.join(max(0.1, ends - time.monotonic()))
+
+
+# -- a conversation read back, and the second program the operator starts for a lane
+
+READ_BACK_HEADINGS = {"user_message_chunk": "Message to the agent", "agent_message_chunk": "The agent",
+                      "agent_thought_chunk": "The agent's thinking"}
+
+
+def _read_back_path(handoffs, name, at):
+    """The file a conversation of the code name name is read back into, in the lane's handoffs folder, at the epoch
+    seconds at, local time: conversation-<name>-<yyyymmdd-hhmmss>.txt (a slash in the name is written as an
+    underscore). It is .txt so that nothing takes it for a doc: docs, handover.md and notes are .md."""
+    return os.path.join(handoffs, "%s%s-%s.txt" % (READ_BACK, (name or "agent").replace("/", "_"),
+                                                   time.strftime("%Y%m%d-%H%M%S", time.localtime(at))))
+
+
+def _read_back_head(name, label, session, project, at):
+    """The first line of a conversation read back (_ReadBack): which conversation it is and when it was read."""
+    stamp = time.localtime(at)
+    return ("The conversation %s (%s, session %s) on the project %s, as %s read it back from its saved file on %s at "
+            "%s. Oldest first; the newest part is at the end."
+            % (name, label, session, project, label, time.strftime("%Y-%m-%d", stamp), time.strftime("%H:%M", stamp)))
+
+
+def _compact(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _block_text(block):
+    """The words of one content block of a message, or None: text as it is, a link as "Linked: <uri>", a resource
+    as its text else its uri, an image or audio as [image] or [audio]."""
+    if not isinstance(block, dict):
+        return None
+    kind = block.get("type")
+    if kind == "text":
+        return block["text"] if isinstance(block.get("text"), str) else None
+    if kind == "resource_link":
+        return "Linked: %s" % block["uri"] if isinstance(block.get("uri"), str) else None
+    if kind == "resource":
+        one = block.get("resource") if isinstance(block.get("resource"), dict) else {}
+        if isinstance(one.get("text"), str):
+            return one["text"]
+        return one["uri"] if isinstance(one.get("uri"), str) else None
+    if kind in ("image", "audio"):
+        return "[%s]" % kind
+    return None
+
+
+def _tool_text(item):
+    """The words of one item of a tool call's content, or None: a block of content as that block, a diff as
+    "Changed file: <path>", a terminal as "[terminal <id>]"."""
+    if not isinstance(item, dict):
+        return None
+    kind = item.get("type")
+    if kind == "content":
+        return _block_text(item.get("content"))
+    if kind == "diff":
+        return "Changed file: %s" % item["path"] if isinstance(item.get("path"), str) else None
+    if kind == "terminal":
+        return "[terminal %s]" % item["terminalId"] if isinstance(item.get("terminalId"), str) else None
+    return None
+
+
+class _ReadBack:
+    """The conversation an agent sends back at session/load, written as plain text into one private file (0600) as
+    the updates come, on the client's reader thread, so none of it is held in memory but the titles of the newest
+    READ_BACK_TITLES tool calls (add is the client's history sink, acp.Client.resume_session).
+
+    The file starts with a line naming the conversation (head) and goes on in sections, oldest first, each a line
+    "=== <heading> ===" (plain markers, since the content may hold Markdown) and its words, then a blank line:
+    a message to the agent, the agent's own message, its thinking (chunks of one kind with the same message id, or
+    none, that follow one another are one section; a machine update between them splits nothing), a tool call (its
+    title, kind and status, its input as compact JSON, its content), an update of one (the title its id gave, its
+    status, its content, else its output) and a plan. Usage reports and every other kind of update, which are the
+    agent's machine talk, are left out.
+
+    The file is made new with O_EXCL, after the earlier conversation files in its folder (a run that was cut off left
+    them) were removed. problem is why a write failed, once one did, and after it nothing more is written. close
+    returns (bytes, lines) as written."""
+
+    def __init__(self, path, head):
+        self.path = path
+        self.problem = None
+        self.bytes = self.lines = 0
+        self._lock = threading.Lock()
+        self._closed = False
+        self._chunk = None              # (the kind, the message id) of the section chunks are being joined into
+        self._open = False              # a section is open: its words may go on, and it ends with a blank line
+        self._tail = "\n"               # the last character written
+        self._titles = {}               # tool call id -> its title, the newest READ_BACK_TITLES
+        folder = os.path.dirname(path)
+        try:
+            for name in os.listdir(folder):
+                other = os.path.join(folder, name)
+                if name.startswith(READ_BACK) and name.endswith(".txt") \
+                        and (os.path.islink(other) or not os.path.isdir(other)):
+                    try:
+                        os.unlink(other)        # a link is removed, never followed
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        self._file = os.fdopen(fd, "wb")
+        self._write(head + "\n\n")
+
+    def _write(self, text):
+        if not text:
+            return
+        data = text.encode("utf-8", "replace")
+        self._file.write(data)
+        self.bytes += len(data)
+        self.lines += data.count(b"\n")
+        self._tail = text[-1]
+
+    def _end(self):
+        """The section open, if any, ends with a blank line."""
+        if self._open:
+            if self._tail != "\n":
+                self._write("\n")
+            self._write("\n")
+            self._open = False
+        self._chunk = None
+
+    def _section(self, heading, lines):
+        self._end()
+        self._write("=== %s ===\n" % heading)
+        for line in lines:
+            self._write(line if line.endswith("\n") else line + "\n")
+        self._write("\n")
+
+    def add(self, update):
+        """One update of the history, written. Never raises: a write that fails is kept as the problem."""
+        with self._lock:
+            if self._closed or self.problem is not None or not isinstance(update, dict):
+                return
+            try:
+                self._add(update)
+            except (OSError, ValueError) as problem:
+                self.problem = "the conversation file could not be written (%s)" % (
+                    getattr(problem, "strerror", None) or type(problem).__name__)
+
+    def _add(self, update):
+        kind = update.get("sessionUpdate")
+        if kind in READ_BACK_HEADINGS:
+            words = _block_text(update.get("content"))
+            if not words:
+                return
+            key = (kind, update["messageId"] if isinstance(update.get("messageId"), str) else None)
+            if self._chunk != key:
+                self._end()
+                self._write("=== %s ===\n" % READ_BACK_HEADINGS[kind])
+                self._open, self._chunk = True, key
+            self._write(words)
+        elif kind == "tool_call":
+            ident = update.get("toolCallId")
+            title = " ".join(str(update.get("title") or "untitled").split())[:READ_BACK_TITLE]
+            if isinstance(ident, str):
+                self._titles.pop(ident, None)
+                self._titles[ident] = title
+                while len(self._titles) > READ_BACK_TITLES:
+                    del self._titles[next(iter(self._titles))]
+            lines = []
+            if update.get("rawInput") is not None:
+                lines.append("Input: " + _compact(update["rawInput"]))
+            lines += self._content(update)
+            self._section("Tool call: %s (%s, %s)" % (title, update.get("kind") or "other",
+                                                      update.get("status") or "pending"), lines)
+        elif kind == "tool_call_update":
+            lines = self._content(update)
+            if not lines and update.get("rawOutput") is not None:
+                raw = update["rawOutput"]
+                lines = ["Output: " + (raw if isinstance(raw, str) else _compact(raw))]
+            if not lines:
+                return          # a change of status alone says nothing
+            ident = update.get("toolCallId")
+            title = self._titles.get(ident) or (ident if isinstance(ident, str) else "a tool call")
+            status = update.get("status")
+            self._section("Tool call update: %s%s" % (title, " (%s)" % status if isinstance(status, str) else ""),
+                          lines)
+        elif kind == "plan":
+            entries = update.get("entries") if isinstance(update.get("entries"), list) else []
+            self._section("Plan", ["- [%s] %s" % (one.get("status") or "pending", one.get("content") or "")
+                                   for one in entries if isinstance(one, dict)])
+
+    @staticmethod
+    def _content(update):
+        items = update.get("content") if isinstance(update.get("content"), list) else []
+        return [words for words in (_tool_text(item) for item in items) if words]
+
+    def close(self):
+        """The file ends: (bytes, lines) as written. An update that comes after it is ignored."""
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                try:
+                    self._end()
+                    self._file.close()
+                except (OSError, ValueError) as problem:
+                    if self.problem is None:
+                        self.problem = "the conversation file could not be written (%s)" % (
+                            getattr(problem, "strerror", None) or type(problem).__name__)
+            return self.bytes, self.lines
+
+
+class _Helper(Orchestrator):
+    """An orchestrator that never listens and is never in Lanes._running: the operator's second program for a lane,
+    started to read its conversation back (read_back) and to write its handoff doc in a session of its own. It is
+    started the way any agent is (Orchestrator._launch: the pinned program, the sign-in check, MARK_ENV), and its
+    program is recorded in the lane's pid fields (_record_program) while it runs, so an operator that dies leaves
+    nothing the next one cannot end (Lanes.end_leftovers), and cleared once it ends (_done). It judges no usage,
+    hears no worker, posts nothing and writes none of the lane's own record fields."""
+
+    def _client(self, argv, env):
+        return acp.Client(argv, self.folder, env, on_permission=self._refuse,
+                          limits_file=self.owner.limits_file if self.agent == "claude" else None)
+
+    def _fail(self, reason, hand=None, crash=False):
+        """The program ended or broke: it counts as failed and ends. The lane's record is never written."""
+        with self._fail_lock:
+            if self.stopping.is_set():
+                return
+            self.failed = _short(reason)
+            self.stopping.set()
+        self.owner.note("the helper agent of lane %s failed: %s" % (self.lane, self.failed))
+        if self.client is not None:
+            self.client.close()
+
+    def _limit_near(self, mark=HANDOFF_LIMIT_MARK):
+        return None     # no plan mark applies to a helper
+
+    def _record_own(self, **fields):
+        pass            # the fields are the lane's conversation's, which a helper is not
+
+    def _refuse(self, request):
+        """A request for the person's OK comes to a helper, which has no card and no one to ask: it is answered at
+        once with its reject_once option, or the session is cancelled when it has none. The log names the step;
+        nothing is posted."""
+        option = next((one for one in request.options if one.get("kind") == "reject_once"), None)
+        try:
+            if option is not None:
+                self.client.answer_permission(request.id, option["optionId"])
+            else:
+                self.client.cancel()
+        except acp.AcpError:
+            pass
+        self.owner.note("refused a request for an OK from the helper agent of lane %s (%s): no one can answer it there"
+                        % (self.lane, request.title or "a step"))
+
+    def _open(self, table):
+        """Start the program and initialize it, recording its program in the lane's pid fields. Raises Refusal when it
+        cannot start (its words), acp.AcpError when it will not initialize; the caller ends it (_done)."""
+        self.owner._await_copies(self.agent)
+        argv, env = self._launch(table)
+        self.table = table
+        self.client = self._client(argv, env)
+        self.client.start()
+        self._record_program()
+        self.client.initialize()
+
+    def _done(self):
+        """Close the session, end the program, and clear the lane's pid fields."""
+        self.close_session()
+        self.end()
+        self.owner.record.update(self.lane, pid=None, pid_start=None)
+
+    def read_back(self, entry, path):
+        """Start the agent's program again and have it load the conversation the record entry names (session/load,
+        which uses no model, so it works with the agent's plan used up), written as plain text into the file path
+        (_ReadBack, in the lane's handoffs folder) as it comes. (bytes, lines, None) of the file once the
+        conversation was read; (None, None, why) with no file left when it could not be: the program would not
+        start, the agent offers no session/load or no longer knows the conversation, its load did not answer in
+        time (acp.PICK_UP_SECONDS) or the file could not be written. The program is always ended."""
+        writer, why, table = None, None, self.owner.table
+        try:
+            self._open(table)
+            if self.client.capabilities.get("loadSession") is not True:
+                why = "its agent offers no session/load"
+            else:
+                head = _read_back_head(entry.get("name"), self._label(table), entry.get("session"), self.project,
+                                       now())
+                writer = _ReadBack(path, head)
+                self.client.resume_session(entry.get("session"), self.folder, "load", history=writer.add)
+        except Refusal as refused:
+            why = _short(refused)
+        except acp.AcpError as problem:
+            why = _short(problem)
+        except OSError as problem:
+            why = "the conversation file could not be written (%s)" % (problem.strerror or type(problem).__name__)
+        finally:
+            done = writer.close() if writer is not None else None
+            if why is None and writer is not None and writer.problem is not None:
+                why = writer.problem
+            self._done()
+        if why is not None:
+            if writer is not None:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+            return None, None, why
+        return done[0], done[1], None
 
 
 def _crash_reason(reason):

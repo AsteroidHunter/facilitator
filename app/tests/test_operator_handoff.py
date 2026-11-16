@@ -203,6 +203,25 @@ the Codex stand-in as "codex", and the setting is picked as Settings saves it):
   restart   an operator that ends in the switch doc's turn puts the handoff back as it was, and so does the next
             operator when the record was left writing, which then writes the switch doc again
 
+Reading a conversation back (the old agent's own program is started again and loads its saved conversation,
+session/load, which calls no model; the stand-ins replay the prompts they recorded, a tool call and its output,
+beside a usage report):
+
+  readback  for each stand-in, Claude Code's and Codex's, a recorded conversation is written as plain text into one
+            private file (0600, .txt) in the lane's handoffs folder: a first line naming the conversation, the
+            agent, the session, the project and the time, then a section for each message, thought, tool call, tool
+            call update and plan, oldest first, with no usage report and no other machine update; the program is
+            started with session/load, its session closed and its program ended, no prompt is sent, nothing is
+            posted and the lane's record is as it was, but for its pid fields, which are set while the program
+            runs and cleared after; an earlier conversation file in the folder is removed first
+  refused   an agent that offers no session/load, one that does not know the conversation, one whose load never
+            answers, a program that cannot start and a file that cannot be written each fail with their own words,
+            no file left, the program ended and the pid fields cleared; a request for an OK that comes to a helper
+            is refused at once with its reject option, or by cancelling, and nothing is posted
+  text      the file's sections as the plan lays them out: chunks of one message joined, tool calls with their input
+            and content, updates headed by the call's title, content blocks of every kind, machine updates left
+            out, its size and lines counted as written, and nothing of the replay held in memory
+
 A newer operator and the handoff turn:
 
   waits     while the handoff turn runs, the turn of the card that made it due
@@ -2419,6 +2438,139 @@ class Handoff(unittest.TestCase):
         self.assertFalse(self.said(mine, "usage limit is reached"), mine.notes)
         self.assertTrue(self.said(mine, "its agent refused the turn"), mine.notes)
 
+    # -- reading a conversation back, through the agent's own program
+    def off_with_two_cards(self, name, old, **more):
+        """A conversation of the stand-in old that answered two cards and went off, its program ended: (the
+        Lanes, the lane, the folder, its record entry, the lane's handoffs folder, a path for the file)."""
+        mine, lane, folder, handoffs = self.duo(name, old, **more)
+        second = self.say(lane, "Second", "more words for the record")
+        self.assertEqual(self.reply_of(second), "ECHO: more words for the record")
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        self.move(34)
+        self.assertTrue(until(lambda: mine.running() == [], 15), mine.notes)
+        self.assertEqual(self.entry(lane)["state"], "off")
+        entry = self.entry(lane)
+        path = lanes._read_back_path(handoffs, entry["name"], LATER)
+        return mine, lane, folder, entry, handoffs, path
+
+    def helper_of(self, mine, lane, folder, entry, agent=None):
+        return lanes._Helper(mine, lane, agent or entry["agent"], None, "", entry["folder"], folder.name)
+
+    def read_back_runs(self, old):
+        mine, lane, folder, entry, handoffs, path = self.off_with_two_cards("readback-" + old, old)
+        stale = handoffs / "conversation-opus-irm01-20261101-010101.txt"
+        stale.write_text("left by a run that was cut off")
+        kept = handoffs / "conversation-notes.md"
+        kept.write_text("not a read-back file")
+        helper = self.helper_of(mine, lane, folder, entry)
+        runs, closed = [], self.logged("closed")
+        real = helper._record_program
+
+        def recorded():
+            real()
+            runs.append(self.entry(lane))
+        helper._record_program = recorded
+        prompts, posts = self.prompts_seen(), self.posts()
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            size, count, why = helper.read_back(entry, path)
+        self.assertIsNone(why)
+        text = Path(path).read_text()
+        self.assertEqual((size, count), (len(text.encode()), text.count("\n")))
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        stamp = time.localtime(LATER)
+        label = mine.table[old]["label"]
+        self.assertEqual(text.split("\n")[0], "The conversation %s (%s, session %s) on the project %s, as %s read it "
+                         "back from its saved file on %s at %s. Oldest first; the newest part is at the end."
+                         % (entry["name"], label, self.SESSIONS[old], folder.name, label,
+                            time.strftime("%Y-%m-%d", stamp), time.strftime("%H:%M", stamp)))
+        self.assertIn("=== Message to the agent ===\nHISTORY user words", text)
+        self.assertIn("=== The agent ===\nHISTORY agent words", text)
+        for prompt in prompts:
+            self.assertIn(prompt, text)
+        self.assertIn("ECHO: words of the first card", text)
+        self.assertIn("ECHO: more words for the record", text)
+        self.assertIn("=== Tool call: Read a file (read, completed) ===\nInput: {\"path\":\"x\"}", text)
+        self.assertIn("FILE TEXT", text)
+        self.assertNotIn("99999", text)
+        self.assertNotIn("usage", text)
+        # the program was started again and loaded the conversation, then its session was closed and it ended
+        self.assertEqual(self.picked_up(), [("load", self.SESSIONS[old])])
+        self.assertEqual(self.logged("closed"), closed + [self.SESSIONS[old]])
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(helper.client.pgid, 0)
+        # its pid fields were in the record while it ran (so a dead operator's leftover is ended), and are cleared
+        self.assertEqual([one["pid"] for one in runs], [helper.client.pgid])
+        self.assertTrue(all(isinstance(one["pid_start"], int) for one in runs), runs)
+        after = self.entry(lane)
+        self.assertEqual((after.get("pid"), after.get("pid_start")), (None, None))
+        self.assertEqual({k: v for k, v in after.items() if k not in ("pid", "pid_start")},
+                         {k: v for k, v in entry.items() if k not in ("pid", "pid_start")})
+        # nothing was asked of the agent or posted, and the earlier file is gone
+        self.assertEqual((self.prompts_seen(), self.posts()), (prompts, posts))
+        self.assertEqual(sorted(p.name for p in handoffs.glob("conversation-*")),
+                         sorted(["conversation-notes.md", Path(path).name]))
+        self.assertFalse(stale.exists())
+        self.assertTrue(kept.exists())
+
+    def test_a_claude_code_conversation_is_read_back_into_a_private_text_file_through_session_load(self):
+        self.read_back_runs("claude")
+
+    def test_a_codex_conversation_is_read_back_into_a_private_text_file_through_session_load(self):
+        self.read_back_runs("codex")
+
+    def test_an_agent_that_offers_no_session_load_fails_the_read_back_with_that_why(self):
+        mine, lane, folder, entry, handoffs, path = self.off_with_two_cards(
+            "readback-no-load", "claude", claude={"FAKE_ACP_WAY": "resume-only"})
+        helper = self.helper_of(mine, lane, folder, entry)
+        self.assertEqual(helper.read_back(entry, path), (None, None, "its agent offers no session/load"))
+        self.assertFalse(os.path.lexists(path))
+        self.assertEqual(self.picked_up(), [])
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(helper.client.pgid, 0)
+        self.assertEqual((self.entry(lane).get("pid"), self.entry(lane).get("pid_start")), (None, None))
+
+    def test_a_conversation_the_agent_no_longer_knows_fails_the_read_back_and_leaves_no_file(self):
+        mine, lane, folder, entry, handoffs, path = self.off_with_two_cards("readback-gone", "codex")
+        helper = self.helper_of(mine, lane, folder, entry)
+        size, count, why = helper.read_back({**entry, "session": "fake-codex-9"}, path)
+        self.assertEqual((size, count), (None, None))
+        self.assertIn("Session not found", why)
+        self.assertFalse(os.path.lexists(path))
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(helper.client.pgid, 0)
+        self.assertEqual((self.entry(lane).get("pid"), self.entry(lane).get("pid_start")), (None, None))
+
+    def test_a_load_that_never_answers_fails_the_read_back_within_its_time_limit_and_ends_the_program(self):
+        trouble = self.root / "trouble.json"
+        trouble.write_text(json.dumps({"left": 1, "how": "stall"}))
+        mine, lane, folder, entry, handoffs, path = self.off_with_two_cards(
+            "readback-stall", "claude", claude={"FAKE_ACP_RESUME_TROUBLE": str(trouble)})
+        helper = self.helper_of(mine, lane, folder, entry)
+        with mock.patch.object(acp, "PICK_UP_SECONDS", 2):
+            size, count, why = helper.read_back(entry, path)
+        self.assertEqual((size, count), (None, None))
+        self.assertTrue(why, why)
+        self.assertFalse(os.path.lexists(path))
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(helper.client.pgid, 0)
+
+    def test_an_agent_the_table_does_not_know_and_a_file_that_cannot_be_written_each_fail_with_their_words(self):
+        mine, lane, folder, entry, handoffs, path = self.off_with_two_cards("readback-words", "claude")
+        helper = self.helper_of(mine, lane, folder, entry, agent="nope")
+        size, count, why = helper.read_back(entry, path)
+        self.assertEqual((size, count), (None, None))
+        self.assertIn("does not know an agent called 'nope'", why)
+        self.assertIsNone(helper.client)
+        helper = self.helper_of(mine, lane, folder, entry)
+        size, count, why = helper.read_back(entry, str(handoffs / "no-such-folder" / "conversation-x.txt"))
+        self.assertEqual((size, count), (None, None))
+        self.assertIn("could not be written", why)
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(helper.client.pgid, 0)
+        self.assertEqual((self.entry(lane).get("pid"), self.entry(lane).get("pid_start")), (None, None))
+        self.assertEqual(self.picked_up(), [])
+
 
 # -- the safe moment's test, with a scripted client -------------------------------------
 
@@ -3263,6 +3415,315 @@ class SwitchText(unittest.TestCase):
         self.assertTrue(text.endswith(lanes.cards.HANDOFF_NOTES % "- opus-irm15/sonnet-irm15.2, for card mc1: "
                                                                   "/h/worker-1.md"))
         self.assertIn("The person switched this project's agent to Claude Code in Facilitator's Settings", text)
+
+
+class ReadBackText(unittest.TestCase):
+    """The file a conversation read back is written to (lanes._ReadBack), fed the updates a session/load sends."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="operator-readback-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.path = str(self.dir / "conversation-opus-irm15-20261106-221351.txt")
+
+    @staticmethod
+    def chunk(kind, text, message=None):
+        return {"sessionUpdate": kind, **({"messageId": message} if message else {}),
+                "content": {"type": "text", "text": text}}
+
+    def written(self, *updates, head="HEAD"):
+        """The file's text after the updates, its counts checked against the file."""
+        writer = lanes._ReadBack(self.path, head)
+        for update in updates:
+            writer.add(update)
+        size, count = writer.close()
+        data = Path(self.path).read_bytes()
+        self.assertEqual((size, count), (len(data), data.count(b"\n")))
+        self.assertIsNone(writer.problem)
+        return data.decode()
+
+    def test_the_file_is_private_and_made_new_and_earlier_read_backs_in_its_folder_are_removed(self):
+        (self.dir / "conversation-opus-irm01-20261101-010101.txt").write_text("a cut-off run's")
+        (self.dir / "conversation-notes.md").write_text("a doc, not a read-back")
+        (self.dir / "handover.md").write_text("the list")
+        (self.dir / "other.txt").write_text("another text file")
+        text = self.written()
+        self.assertEqual(text, "HEAD\n\n")
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()),
+                         ["conversation-notes.md", "conversation-opus-irm15-20261106-221351.txt", "handover.md",
+                          "other.txt"])
+        os.unlink(self.path)
+        os.mkdir(self.path)         # something the sweep leaves is never written into: the file is made new or not at all
+        with self.assertRaises(OSError):
+            lanes._ReadBack(self.path, "HEAD")
+
+    def test_a_link_is_never_followed_when_the_file_is_made(self):
+        target = self.dir / "target.txt"
+        target.write_text("kept")
+        os.symlink(target, self.path)
+        # the sweep removes the link, which is a conversation file in the folder, and never what it points to
+        self.written()
+        self.assertEqual(target.read_text(), "kept")
+        self.assertFalse(os.path.islink(self.path))
+
+    def test_the_path_is_named_for_the_conversation_and_the_time(self):
+        at = calendar.timegm((2026, 11, 6, 22, 13, 51))
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(at))
+        self.assertEqual(lanes._read_back_path("/h", "opus-irm15", at), "/h/conversation-opus-irm15-%s.txt" % stamp)
+        self.assertEqual(lanes._read_back_path("/h", "a/b", at), "/h/conversation-a_b-%s.txt" % stamp)
+        self.assertEqual(lanes._read_back_path("/h", None, at), "/h/conversation-agent-%s.txt" % stamp)
+
+    def test_the_first_line_names_the_conversation_the_agent_the_session_the_project_and_the_time(self):
+        at = calendar.timegm((2026, 11, 6, 22, 13, 51))
+        stamp = time.localtime(at)
+        self.assertEqual(lanes._read_back_head("opus-irm15", "Claude Code", "sess-1", "Demo project", at),
+                         "The conversation opus-irm15 (Claude Code, session sess-1) on the project Demo project, as "
+                         "Claude Code read it back from its saved file on %s at %s. Oldest first; the newest part is "
+                         "at the end." % (time.strftime("%Y-%m-%d", stamp), time.strftime("%H:%M", stamp)))
+
+    def test_messages_and_thoughts_are_sections_and_chunks_of_one_message_are_joined(self):
+        text = self.written(
+            self.chunk("user_message_chunk", "Hello"),
+            self.chunk("agent_message_chunk", "Hi ", "m1"),
+            {"sessionUpdate": "usage_update", "used": 1, "size": 2},        # a machine update splits nothing
+            self.chunk("agent_message_chunk", "there", "m1"),
+            self.chunk("agent_message_chunk", "Next\n", "m2"),
+            self.chunk("agent_thought_chunk", "Hmm"),
+            self.chunk("agent_thought_chunk", " well"),
+            self.chunk("user_message_chunk", "A", "u1"),
+            self.chunk("user_message_chunk", "B", "u2"))
+        self.assertEqual(text, "HEAD\n\n=== Message to the agent ===\nHello\n\n=== The agent ===\nHi there\n\n"
+                               "=== The agent ===\nNext\n\n=== The agent's thinking ===\nHmm well\n\n"
+                               "=== Message to the agent ===\nA\n\n=== Message to the agent ===\nB\n\n")
+
+    def test_a_tool_call_in_the_middle_of_a_message_ends_its_section(self):
+        text = self.written(
+            self.chunk("agent_message_chunk", "Before ", "m1"),
+            {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Run it", "kind": "execute",
+             "status": "pending"},
+            self.chunk("agent_message_chunk", "after", "m1"))
+        self.assertEqual(text, "HEAD\n\n=== The agent ===\nBefore \n\n=== Tool call: Run it (execute, pending) ===\n\n"
+                               "=== The agent ===\nafter\n\n")
+
+    def test_a_tool_call_has_its_input_and_its_content_and_its_update_the_title_its_id_gave(self):
+        call = {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read a file", "kind": "read",
+                "status": "completed", "rawInput": {"path": "x", "n": 1},
+                "content": [{"type": "content", "content": {"type": "text", "text": "first"}},
+                            {"type": "diff", "path": "/p/f.py", "newText": "a"},
+                            {"type": "terminal", "terminalId": "term1"}]}
+        text = self.written(
+            call,
+            {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed",
+             "content": [{"type": "content", "content": {"type": "text", "text": "FILE TEXT"}}]},
+            {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "in_progress"},       # says nothing
+            {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "rawOutput": "raw words"},
+            {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "rawOutput": {"exit": 0, "out": "caf\u00e9"}},
+            {"sessionUpdate": "tool_call_update", "toolCallId": "zz", "status": "failed", "rawOutput": "gone"},
+            {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "rawOutput": "x",
+             "content": [{"type": "content", "content": {"type": "text", "text": "content wins"}}]})
+        self.assertEqual(text, (
+            "HEAD\n\n=== Tool call: Read a file (read, completed) ===\nInput: {\"path\":\"x\",\"n\":1}\nfirst\n"
+            "Changed file: /p/f.py\n[terminal term1]\n\n"
+            "=== Tool call update: Read a file (completed) ===\nFILE TEXT\n\n"
+            "=== Tool call update: Read a file (completed) ===\nOutput: raw words\n\n"
+            "=== Tool call update: Read a file ===\nOutput: {\"exit\":0,\"out\":\"caf\u00e9\"}\n\n"
+            "=== Tool call update: zz (failed) ===\nOutput: gone\n\n"
+            "=== Tool call update: Read a file (completed) ===\ncontent wins\n\n"))
+
+    def test_a_tool_call_with_no_kind_or_status_is_headed_as_the_protocol_defaults_them(self):
+        text = self.written({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Two\nlines"})
+        self.assertEqual(text, "HEAD\n\n=== Tool call: Two lines (other, pending) ===\n\n")
+
+    def test_a_plan_is_one_line_for_each_entry(self):
+        text = self.written({"sessionUpdate": "plan", "entries": [
+            {"content": "write it", "priority": "high", "status": "pending"},
+            {"content": "test it", "priority": "low", "status": "completed"}]})
+        self.assertEqual(text, "HEAD\n\n=== Plan ===\n- [pending] write it\n- [completed] test it\n\n")
+
+    def test_every_kind_of_content_block_is_read_the_way_the_plan_says(self):
+        for block, words in (({"type": "text", "text": "plain"}, "plain"),
+                             ({"type": "resource_link", "uri": "file:///a.txt", "name": "a"}, "Linked: file:///a.txt"),
+                             ({"type": "resource", "resource": {"uri": "file:///b.txt", "text": "its text"}}, "its text"),
+                             ({"type": "resource", "resource": {"uri": "file:///c.bin", "blob": "AAAA"}},
+                              "file:///c.bin"),
+                             ({"type": "image", "data": "AAAA", "mimeType": "image/png"}, "[image]"),
+                             ({"type": "audio", "data": "AAAA", "mimeType": "audio/wav"}, "[audio]")):
+            with self.subTest(block["type"]):
+                self.dir.joinpath(Path(self.path).name).unlink(missing_ok=True)
+                text = self.written({"sessionUpdate": "agent_message_chunk", "content": block})
+                self.assertEqual(text, "HEAD\n\n=== The agent ===\n%s\n\n" % words)
+
+    def test_machine_updates_and_things_it_cannot_read_are_left_out(self):
+        text = self.written(
+            {"sessionUpdate": "usage_update", "used": 99999, "size": 200000},
+            {"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "help"}]},
+            {"sessionUpdate": "current_mode_update", "currentModeId": "auto"},
+            {"sessionUpdate": "config_option_update", "configOptions": []},
+            {"sessionUpdate": "session_info_update", "title": "a title"},
+            {"sessionUpdate": "some_future_update", "content": {"type": "text", "text": "x"}},
+            {"sessionUpdate": "agent_message_chunk", "content": {"type": "video"}},
+            {"sessionUpdate": "agent_message_chunk", "content": "no block"},
+            {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": ""}},
+            {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "content": [{"type": "unknown"}]},
+            {"no": "kind"}, "not a dict", None)
+        self.assertEqual(text, "HEAD\n\n")
+
+    def test_it_holds_no_more_than_the_newest_tool_titles_however_long_the_conversation_is(self):
+        writer = lanes._ReadBack(self.path, "HEAD")
+        for n in range(lanes.READ_BACK_TITLES + 500):
+            writer.add({"sessionUpdate": "tool_call", "toolCallId": "t%d" % n, "title": "call %d" % n})
+        self.assertEqual(len(writer._titles), lanes.READ_BACK_TITLES)
+        writer.add({"sessionUpdate": "tool_call_update", "toolCallId": "t%d" % (lanes.READ_BACK_TITLES + 499),
+                    "status": "completed", "rawOutput": "out"})
+        writer.add({"sessionUpdate": "tool_call_update", "toolCallId": "t0", "status": "completed",
+                    "rawOutput": "old"})
+        writer.close()
+        text = Path(self.path).read_text()
+        self.assertIn("=== Tool call update: call %d (completed) ===\nOutput: out" % (lanes.READ_BACK_TITLES + 499), text)
+        self.assertIn("=== Tool call update: t0 (completed) ===\nOutput: old", text)       # the id, once forgotten
+
+    def test_a_write_that_fails_is_kept_as_the_problem_and_ends_the_writing_and_an_update_after_the_end_is_ignored(self):
+        writer = lanes._ReadBack(self.path, "HEAD")
+
+        class Full:
+            def write(self, data):
+                raise OSError(28, "No space left on device")
+
+            def close(self):
+                pass
+
+        real, writer._file = writer._file, Full()
+        writer.add(self.chunk("agent_message_chunk", "words"))
+        real.close()
+        self.assertIn("No space left on device", writer.problem)
+        self.assertIn("could not be written", writer.problem)
+        writer.add(self.chunk("agent_message_chunk", "more"))
+        writer.close()
+        writer.add(self.chunk("agent_message_chunk", "after the end"))
+        self.assertNotIn("after the end", Path(self.path).read_text())
+
+    def test_a_chunk_of_lone_surrogates_is_written_not_raised(self):
+        text = self.written(self.chunk("agent_message_chunk", "bad \ud800 text"))
+        self.assertIn("=== The agent ===\nbad ", text)
+
+
+class Helper(unittest.TestCase):
+    """What a helper (lanes._Helper) overrides of an orchestrator, with no program."""
+
+    class Stub:
+        def __init__(self):
+            self.calls = []
+
+        def close(self, *more):
+            self.calls.append("close")
+
+        def close_session(self):
+            self.calls.append("close_session")
+
+        def answer_permission(self, ident, option):
+            self.calls.append(("answer", ident, option))
+            return True
+
+        def cancel(self):
+            self.calls.append("cancel")
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="operator-handoff-helper-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.owner = Owner(self.root)
+        self.owner.record.put({"lane": "demo", "name": "opus-irm15", "agent": "claude", "state": "running",
+                               "reason": None, "usage": None, "session": "s1", "handoff": None, "pid": 4321,
+                               "pid_start": 99})
+        self.helper = lanes._Helper(self.owner, "demo", "claude", None, "", str(self.root / "demo"), "Demo")
+        self.helper.client = self.Stub()
+
+    def request(self, *kinds, title="Write the doc"):
+        return acp.Request(7, {"sessionId": "s2", "toolCall": {"toolCallId": "t1", "title": title},
+                               "options": [{"optionId": "o%d" % n, "name": kind, "kind": kind}
+                                           for n, kind in enumerate(kinds)]}, None)
+
+    def test_it_is_an_orchestrator_that_never_listens_and_is_in_no_lanes_table_of_running_agents(self):
+        self.assertIsInstance(self.helper, lanes.Orchestrator)
+        self.assertFalse(self.helper._listening)
+        self.assertIsNone(self.helper.name)
+        self.assertEqual(self.helper.lane, "demo")
+
+    def test_its_client_hears_no_update_and_no_worker_and_refuses_every_request(self):
+        for agent, limits in (("claude", "/limits.json"), ("codex", None)):
+            with self.subTest(agent):
+                self.owner.limits_file = "/limits.json"
+                helper = lanes._Helper(self.owner, "demo", agent, None, "", str(self.root), "Demo")
+                client = helper._client(["not-started"], {})
+                self.assertIsInstance(client, acp.Client)
+                self.assertEqual(client.on_permission, helper._refuse)
+                self.assertEqual(client.limits_file, limits)
+                self.assertEqual([client.on_update, client.on_blocked, client.on_late, client.on_words,
+                                  client.on_worker, client.on_worker_end, client.on_cycle], [None] * 7)
+                self.assertFalse(client.background_subagents)
+                self.assertEqual(client.cwd, str(self.root))
+
+    def test_it_judges_no_plan_limit_and_writes_no_record_field_of_its_own(self):
+        limits = self.root / "limits.json"
+        limits.write_text(json.dumps({"five_hour": {"used_percentage": 100, "resets_at": time.time() + 3600}}))
+        self.owner.limits_file = str(limits)
+        self.assertIsNone(self.helper._limit_near())
+        self.assertIsNone(self.helper._limit_near(1))
+        before = self.owner.record.get("demo")
+        self.helper._record_own(handoff={"stage": "writing"}, model="x", state="failed")
+        self.assertEqual(self.owner.record.get("demo"), before)
+        # an orchestrator of the same agent on the same limits does see the window
+        mine = lanes.Orchestrator(self.owner, "demo", "claude", "opus-irm15", "", str(self.root), "Demo")
+        self.assertEqual(mine._limit_near(98), ("five_hour", 100))
+
+    def test_a_failure_ends_it_and_says_so_and_never_writes_the_lanes_record(self):
+        before = self.owner.record.get("demo")
+        self.helper._fail("it broke", crash=True)
+        self.assertEqual(self.helper.failed, "it broke")
+        self.assertTrue(self.helper.stopping.is_set())
+        self.assertEqual(self.helper.client.calls, ["close"])
+        self.assertEqual(self.owner.record.get("demo"), before)
+        self.assertTrue(any("it broke" in n for n in self.owner.notes), self.owner.notes)
+        self.helper._fail("another")        # once
+        self.assertEqual((self.helper.failed, self.helper.client.calls), ("it broke", ["close"]))
+
+    def test_a_request_for_an_ok_is_answered_with_its_reject_option_and_logged_and_posted_nowhere(self):
+        self.helper._refuse(self.request("allow_always", "reject_once", "allow_once", "reject_once"))
+        self.assertEqual(self.helper.client.calls, [("answer", 7, "o1")])
+        self.assertEqual(len(self.owner.notes), 1)
+        self.assertIn("Write the doc", self.owner.notes[0])
+        self.assertIn("demo", self.owner.notes[0])
+        self.assertEqual(self.helper.owner.record.get("demo")["state"], "running")
+
+    def test_a_request_with_no_reject_option_cancels_the_session_and_is_logged(self):
+        self.helper._refuse(self.request("allow_once", "allow_always", title="Delete it"))
+        self.assertEqual(self.helper.client.calls, ["cancel"])
+        self.assertIn("Delete it", self.owner.notes[0])
+
+    def test_a_request_the_program_ended_on_does_not_break_the_refusal(self):
+        class Gone(self.Stub):
+            def answer_permission(self, ident, option):
+                raise acp.AcpError("the agent's program ended")
+
+            def cancel(self):
+                raise acp.AcpError("the agent's program ended")
+
+        self.helper.client = Gone()
+        self.helper._refuse(self.request("reject_once"))
+        self.helper._refuse(self.request("allow_once"))
+        self.assertEqual(len(self.owner.notes), 2)
+
+    def test_done_closes_the_session_ends_the_program_and_clears_the_pid_fields_of_the_lane(self):
+        self.helper._done()
+        self.assertEqual(self.helper.client.calls, ["close_session", "close"])
+        self.assertTrue(self.helper.stopping.is_set())
+        entry = self.owner.record.get("demo")
+        self.assertEqual((entry["pid"], entry["pid_start"], entry["state"]), (None, None, "running"))
+
+    def test_done_with_no_program_started_still_clears_the_pid_fields(self):
+        self.helper.client = None
+        self.helper._done()
+        self.assertEqual((self.owner.record.get("demo")["pid"], self.owner.record.get("demo")["pid_start"]),
+                         (None, None))
 
 
 # -- the setting: on the board, and in the operator's poll ------------------------------

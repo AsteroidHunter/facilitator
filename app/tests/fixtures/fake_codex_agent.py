@@ -4,9 +4,12 @@ codex-acp 2.5.0, read from its dist/index.js) for the operator's tests: no model
 no network, standard library only. It speaks ACP over standard input and
 output, one JSON message per line.
 
-  initialize               protocol version 1, loadSession, session/resume and added folders
-                           (sessionCapabilities.additionalDirectories) offered
-  session/new              config options as the adapter gives them: mode (category mode:
+  initialize               protocol version 1, loadSession, session/resume, session/close and added
+                           folders (sessionCapabilities.additionalDirectories) offered, as the adapter does
+                           (dist/index.js 49715)
+  session/new              a session id (fake-codex-1, or a new one for each session when
+                           FAKE_CODEX_SESSIONS is set), its added folders logged when it is given
+                           any, and config options as the adapter gives them: mode (category mode:
                            read-only, workspace-write, agent, agent-full-access; the session
                            starts in INITIAL_AGENT_MODE, else agent), collaboration_mode, model
                            (gpt-6.1-sol, gpt-6-astra, gpt-6-luna, named as the adapter names
@@ -15,6 +18,13 @@ output, one JSON message per line.
                            session starts on gpt-6.1-sol at xhigh
   session/resume           the session again, its mode back to INITIAL_AGENT_MODE, as the
                            adapter does
+  session/load             the same, and the conversation sent back first as updates: a short
+                           history (a user message, an agent message and a usage report of
+                           99999), then each prompt recorded in FAKE_ACP_PROMPTS, when that file is
+                           set, as a user message holding the prompt and an agent message "ECHO: "
+                           and its last line, then a tool call ("Read a file", its input
+                           {"path": "x"}) and its update holding the text "FILE TEXT"
+  session/close            answered {}, and {"closed": sessionId} logged
   session/set_mode         changes the mode and answers {} with no update at all (the
                            adapter's way: the client cannot read the mode back from it)
   session/set_config_option  mode, model and effort, answered with the options; a model
@@ -27,9 +37,17 @@ output, one JSON message per line.
 What it does besides is asked for with environment variables:
 
   FAKE_ACP_ENV_FILE        write the environment it was started with to this file, as JSON
+  FAKE_CODEX_SESSIONS      a file holding the ids of the sessions it opened (a JSON list), kept
+                           across its programs, as fake_acp_agent.py's FAKE_ACP_SESSIONS is: each
+                           session/new answers a new id, fake-codex-N with N one more than the ids
+                           there, and adds it; session/resume and session/load answer any id there.
+                           Without it there is the one id, fake-codex-1, for every session/new
   FAKE_ACP_LOG             append what it learned of the client, one JSON object per line:
                            {"permission": <outcome>}, {"cancel": true} for a session/cancel,
-                           {"picked_up": {"how": "resume", "sessionId": ...}}
+                           {"picked_up": {"how": "resume" or "load", "sessionId": ..., "cwd": ...}},
+                           {"directories": {"how": "new", "resume" or "load", "folders": the
+                           session's additionalDirectories}} when it was given any, and
+                           {"closed": sessionId} for a session/close
   FAKE_ACP_PROMPTS         append each prompt's text to this file, as {"prompt": text, "model",
                            "mode", "effort"}
   FAKE_ACP_SETTINGS        append each change asked for, in order, as {"set": [what, value],
@@ -80,6 +98,7 @@ import threading
 import time
 
 SESSION = "fake-codex-1"
+CURRENT = [SESSION]         # the session in use: updates and requests name it
 BACKLOG = []
 OUT = threading.Lock()
 MODES = [("read-only", "Read-only"), ("workspace-write", "Workspace access"), ("agent", "Auto review"),
@@ -135,7 +154,63 @@ def error(ident, code, message, data=None):
 
 
 def update(body):
-    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": SESSION, "update": body}})
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": CURRENT[0], "update": body}})
+
+
+def known_sessions():
+    """The ids it opened (FAKE_CODEX_SESSIONS), else the one it always opens."""
+    path = os.environ.get("FAKE_CODEX_SESSIONS")
+    if not path:
+        return [SESSION]
+    try:
+        said = json.loads(open(path).read())
+    except (OSError, ValueError):
+        return []
+    return [i for i in said if isinstance(i, str)] if isinstance(said, list) else []
+
+
+def open_session():
+    """The id a session/new answers: a new one for each (FAKE_CODEX_SESSIONS), else SESSION."""
+    path = os.environ.get("FAKE_CODEX_SESSIONS")
+    if not path:
+        return SESSION
+    ids = known_sessions()
+    made = "fake-codex-%d" % (len(ids) + 1)
+    with open(path, "w") as f:
+        f.write(json.dumps(ids + [made]))
+    return made
+
+
+def opened(params, how):
+    """The folders a session was given beside its own, when it was given any, logged."""
+    if "additionalDirectories" in params:
+        log({"directories": {"how": how, "folders": params["additionalDirectories"]}})
+
+
+def replay_recorded():
+    """What a session/load sends back: a short history, then each prompt recorded in FAKE_ACP_PROMPTS (when
+    that file is set) as a user message and the agent's "ECHO: " reply to it, then one tool call and its update."""
+    update({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "HISTORY user words"}})
+    update({"sessionUpdate": "agent_message_chunk", "messageId": "old1",
+            "content": {"type": "text", "text": "HISTORY agent words"}})
+    update({"sessionUpdate": "usage_update", "used": 99999, "size": 400000})
+    path = os.environ.get("FAKE_ACP_PROMPTS")
+    recorded = []
+    if path:
+        try:
+            with open(path) as f:
+                recorded = [json.loads(line)["prompt"] for line in f if line.strip()]
+        except (OSError, ValueError, KeyError):
+            recorded = []
+    for n, text in enumerate(recorded, 1):
+        last = text.splitlines()[-1] if text.splitlines() else ""
+        update({"sessionUpdate": "user_message_chunk", "messageId": "ru%d" % n, "content": {"type": "text", "text": text}})
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "ra%d" % n,
+                "content": {"type": "text", "text": "ECHO: " + last}})
+    update({"sessionUpdate": "tool_call", "toolCallId": "rt1", "title": "Read a file", "kind": "read",
+            "status": "completed", "rawInput": {"path": "x"}})
+    update({"sessionUpdate": "tool_call_update", "toolCallId": "rt1", "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "FILE TEXT"}}]})
 
 
 def models():
@@ -269,7 +344,7 @@ def prompt(ident, text, session):
     if os.environ.get("FAKE_CODEX_PERMISSION") and "run something" in text:
         update({"sessionUpdate": "tool_call", "toolCallId": "call_ask%d" % n, "kind": "execute",
                 "title": "npm install", "status": "pending"})
-        answer = ask(9000 + n, {"sessionId": SESSION, "options": PERMISSIONS[os.environ["FAKE_CODEX_PERMISSION"]],
+        answer = ask(9000 + n, {"sessionId": CURRENT[0], "options": PERMISSIONS[os.environ["FAKE_CODEX_PERMISSION"]],
                                 "toolCall": {"toolCallId": "call_ask%d" % n, "title": "npm install",
                                              "kind": "execute", "status": "pending"}})
         outcome = (answer or {}).get("result", {}).get("outcome") if answer else {"outcome": "cancelled"}
@@ -337,17 +412,29 @@ def main():
             reply(ident, {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp",
                                                                "title": "Codex", "version": "2.5.0"},
                           "agentCapabilities": {"loadSession": True,
-                                                 "sessionCapabilities": {"resume": {}, "additionalDirectories": {}}},
+                                                 "sessionCapabilities": {"resume": {}, "close": {},
+                                                                         "additionalDirectories": {}}},
                           "authMethods": [{"id": "api-key", "name": "API Key"}]})
         elif method == "session/new":
-            reply(ident, session_answer(session, sessionId=SESSION))
-        elif method == "session/resume":
-            if params.get("sessionId") != SESSION:
+            opened(params, "new")
+            CURRENT[0] = open_session()
+            session.update(mode=initial_mode(), model="gpt-6.1-sol", effort="xhigh")
+            reply(ident, session_answer(session, sessionId=CURRENT[0]))
+        elif method in ("session/resume", "session/load"):
+            if params.get("sessionId") not in known_sessions():
                 error(ident, -32002, "Session not found")
                 continue
-            log({"picked_up": {"how": "resume", "sessionId": params.get("sessionId"), "cwd": params.get("cwd")}})
+            how = method.split("/")[1]
+            CURRENT[0] = params["sessionId"]
+            log({"picked_up": {"how": how, "sessionId": params.get("sessionId"), "cwd": params.get("cwd")}})
+            opened(params, how)
             session.update(mode=initial_mode(), model="gpt-6.1-sol", effort="xhigh")
+            if how == "load":
+                replay_recorded()
             reply(ident, session_answer(session))
+        elif method == "session/close":
+            log({"closed": params.get("sessionId")})
+            reply(ident, {})
         elif method == "session/set_mode":
             settled("mode", params.get("modeId"), "set_mode")
             if not set_mode(session, params.get("modeId")):

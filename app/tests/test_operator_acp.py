@@ -50,6 +50,12 @@ of the board on a free port in a /tmp folder, never 8877.
             error's data; a rate limit, a near-miss sentence, another code, a
             closed program and an unknown agent are not, through the stand-ins'
             real answers too
+  history   a session/load hands each update of the history it sends back, in order, to the
+            sink resume_session is given (and to nothing else, on_update and the limits file
+            included), only while the load is under way and only for the loaded session; a
+            sink that fails does not stop the load; a session/resume sends none; each stand-in
+            replays the prompts it recorded, a tool call and its output, and Codex's offers
+            session/close and gives each session its own id
   prompt    a reminder or follow-up that went off on the card is in the
             agent's prompt, marked as the board's, with its line, its words
             and its details, after the person's words when there are any;
@@ -935,6 +941,161 @@ class PlanLimit(FakeAgent):
     def test_the_codex_stand_ins_usage_limit_modes_answer_only_the_turn_asking_for_the_handoff_skill(self):
         client = self.codex_client(FAKE_CODEX_HANDOFF="out")
         self.assertEqual(client.prompt("an ordinary card").last_message(), "ECHO: an ordinary card")
+
+
+class History(FakeAgent):
+    """What session/load sends back goes to the sink resume_session is given, and nowhere else."""
+
+    def program(self, kind="claude", on_update=None, limits_file=None, **env):
+        """A started, initialized client on a stand-in, with no session yet."""
+        if kind == "claude":
+            argv, extra = agents.launch("fake", fake_table(**env))
+        else:
+            argv, extra = agents.launch("fake", {"fake": {"label": "The fake Codex", "program": sys.executable,
+                                                         "args": [FAKE_CODEX], "env": env}})
+        client = acp.Client(argv, self.dir, extra, on_update=on_update, limits_file=limits_file)
+        self.clients.append(client)
+        client.start()
+        client.initialize()
+        return client
+
+    def recorded(self, *prompts):
+        """A file of prompts, as the stand-ins record them (FAKE_ACP_PROMPTS), which each replays on a load."""
+        path = self.dir / "prompts"
+        path.write_text("".join(json.dumps({"prompt": p}) + "\n" for p in prompts))
+        return str(path)
+
+    def replayed(self, kind, how="load", **env):
+        """(the updates the sink got, the updates on_update got) for a conversation loaded or resumed."""
+        seen, heard = [], []
+        first = "fake-session-1" if kind == "claude" else "fake-codex-1"
+        client = self.program(kind, on_update=heard.append, FAKE_ACP_WAY="resume",
+                              FAKE_ACP_PROMPTS=self.recorded("first words\nthe first last line", "second words"),
+                              **env)
+        client.resume_session(first, str(self.dir), how, history=seen.append)
+        return seen, heard, client
+
+    def test_a_load_hands_every_replayed_update_in_order_to_the_sink_and_none_to_on_update(self):
+        for kind in ("claude", "codex"):
+            with self.subTest(kind):
+                seen, heard, client = self.replayed(kind)
+                self.assertEqual([u["sessionUpdate"] for u in seen],
+                                 ["user_message_chunk", "agent_message_chunk", "usage_update",
+                                  "user_message_chunk", "agent_message_chunk",
+                                  "user_message_chunk", "agent_message_chunk", "tool_call", "tool_call_update"])
+                self.assertEqual(seen[0]["content"]["text"], "HISTORY user words")
+                self.assertEqual(seen[3]["content"]["text"], "first words\nthe first last line")
+                self.assertEqual(seen[4]["content"]["text"], "ECHO: the first last line")
+                self.assertEqual(seen[6]["content"]["text"], "ECHO: second words")
+                self.assertEqual((seen[7]["title"], seen[7]["rawInput"]), ("Read a file", {"path": "x"}))
+                self.assertEqual(seen[8]["content"][0]["content"]["text"], "FILE TEXT")
+                self.assertEqual(heard, [])
+                # the sink is let go once the load is over: what comes later is the session's own
+                before = len(seen)
+                client.prompt("a card after the load")
+                self.assertEqual(len(seen), before)
+                self.assertIsNone(client._history)
+                self.assertFalse(client._replaying)
+
+    def test_a_resume_sends_no_history_and_the_sink_is_never_called(self):
+        seen, heard, client = self.replayed("claude", "resume")
+        self.assertEqual((seen, heard), ([], []))
+        self.assertIsNone(client._history)
+
+    def test_a_load_with_no_sink_throws_the_history_away_as_before(self):
+        heard = []
+        client = self.program("claude", on_update=heard.append, FAKE_ACP_WAY="load")
+        client.resume_session("fake-session-1", str(self.dir), "load")
+        self.assertEqual(heard, [])
+
+    def test_only_an_update_of_the_loaded_session_goes_to_the_sink_while_the_load_is_under_way(self):
+        client = acp.Client(["not-started"], self.dir)
+        seen = []
+        client.session_id, client._history, client._replaying = "mine", seen.append, True
+        update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x"}}
+        client._on_update({"sessionId": "another", "update": update})
+        client._on_update({"sessionId": "mine", "update": update})
+        client._on_update({"sessionId": "mine", "update": "not an update"})
+        self.assertEqual(seen, [update])
+        client._replaying = False
+        client._on_update({"sessionId": "mine", "update": update})
+        self.assertEqual(seen, [update])        # nothing outside a load
+
+    def test_a_sink_that_fails_does_not_stop_the_load(self):
+        calls = []
+
+        def broken(update):
+            calls.append(update["sessionUpdate"])
+            raise RuntimeError("the sink broke")
+
+        client = self.program("claude", FAKE_ACP_WAY="load")
+        client.resume_session("fake-session-1", str(self.dir), "load", history=broken)
+        self.assertEqual(calls[:3], ["user_message_chunk", "agent_message_chunk", "usage_update"])
+        self.assertEqual(client.prompt("still here").last_message(), "ECHO: still here")
+
+    def test_a_load_the_agent_refuses_lets_the_sink_go_too(self):
+        client = self.program("claude", FAKE_ACP_WAY="load")
+        with self.assertRaises(acp.AcpError) as raised:
+            client.resume_session("fake-session-9", str(self.dir), "load", history=lambda update: None)
+        self.assertTrue(acp.not_found(raised.exception))
+        self.assertIsNone(client._history)
+        self.assertFalse(client._replaying)
+
+    def test_the_limits_file_is_never_fed_a_replayed_report_though_the_sink_gets_it(self):
+        limits = self.dir / "claude-limits.json"
+        seen = []
+        client = self.program("claude", limits_file=str(limits), FAKE_ACP_WAY="load")
+        client.session_id = "mine"
+        client._history, client._replaying = seen.append, True
+        five = {"utilization": 0.99, "resetsAt": 4000000000}
+        update = {"sessionUpdate": "usage_update", "used": 1, "size": 2,
+                  "_meta": {"_claude/rateLimit": {"rateLimitType": "five_hour", "status": "allowed",
+                                                  "unifiedWindows": {"five_hour": five}}}}
+        client._on_update({"sessionId": "mine", "update": update})
+        self.assertEqual(seen, [update])
+        self.assertFalse(limits.exists())
+        client._history = client._replaying = None      # the same report outside a load is written
+        client._on_update({"sessionId": "mine", "update": update})
+        self.assertTrue(limits.exists())
+
+    def test_codex_stand_in_offers_what_the_real_adapter_does_and_gives_each_session_its_own_id(self):
+        log, sessions = self.dir / "log", self.dir / "codex-sessions"
+        client = self.program("codex", FAKE_ACP_LOG=str(log), FAKE_CODEX_SESSIONS=str(sessions))
+        self.assertEqual(client.capabilities["sessionCapabilities"], {"resume": {}, "close": {}, "additionalDirectories": {}})
+        self.assertTrue(client.capabilities["loadSession"])
+        added = str(self.dir / "handoffs")
+        client.new_session(str(self.dir), directories=[added])
+        self.assertEqual(client.session_id, "fake-codex-1")
+        client.new_session(str(self.dir))
+        self.assertEqual(client.session_id, "fake-codex-2")
+        self.assertEqual(json.loads(sessions.read_text()), ["fake-codex-1", "fake-codex-2"])
+        # a conversation a program before it opened is known to the next program
+        again = self.program("codex", FAKE_ACP_LOG=str(log), FAKE_CODEX_SESSIONS=str(sessions))
+        again.resume_session("fake-codex-1", str(self.dir), "resume")
+        again.resume_session("fake-codex-2", str(self.dir), "load", directories=[added])
+        self.assertTrue(again.close_session())
+        with self.assertRaises(acp.AcpError) as raised:
+            again.resume_session("fake-codex-3", str(self.dir), "load")
+        self.assertTrue(acp.not_found(raised.exception))
+        seen = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual([e["directories"] for e in seen if "directories" in e],
+                         [{"how": "new", "folders": [added]}, {"how": "load", "folders": [added]}])
+        self.assertEqual([(e["picked_up"]["how"], e["picked_up"]["sessionId"]) for e in seen if "picked_up" in e],
+                         [("resume", "fake-codex-1"), ("load", "fake-codex-2")])
+        self.assertEqual([e["closed"] for e in seen if "closed" in e], ["fake-codex-2"])
+
+    def test_codex_stand_in_keeps_its_one_session_id_when_no_file_is_given(self):
+        client = self.program("codex")
+        client.new_session(str(self.dir))
+        first = client.session_id
+        client.new_session(str(self.dir))
+        self.assertEqual((first, client.session_id), ("fake-codex-1", "fake-codex-1"))
+
+    def test_the_claude_stand_in_can_offer_resume_and_no_load(self):
+        client = self.program("claude", FAKE_ACP_WAY="resume-only")
+        self.assertFalse(client.capabilities["loadSession"])
+        self.assertEqual(acp.way_back(client.capabilities), "resume")
+        client.resume_session("fake-session-1", str(self.dir), "resume")
 
 
 class OneCard(unittest.TestCase):
