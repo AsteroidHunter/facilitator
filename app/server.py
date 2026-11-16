@@ -5286,8 +5286,7 @@ def _bin_clock() -> None:
 
 def _section_name(card: dict) -> str:
     """The section a card sits in, as the Bin and the links name it."""
-    return ("done" if card.get("done") else "deferred" if card.get("parked")
-            else "docked" if card.get("docked") else "doing")
+    return _section_of(card) or "doing"
 
 
 # ---- links between cards ------------------------------------------------------
