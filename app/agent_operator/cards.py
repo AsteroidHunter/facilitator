@@ -38,6 +38,12 @@ it is writing for (typing, POST /agent-typing), and the board shows three dots
 under the person's last message there until the words stop or the reply lands.
 The board's no, or no answer, changes nothing else.
 
+As a subagent the agent started begins, the lane asks the board which card the
+agent named for it in its call right before (take_worker_card, POST
+/worker-card/take): handed over once, and the subagent's results, requests and
+notices go on that card. A board that does not know the route, or cannot be
+reached, leaves the subagent with the card of the turn it started in.
+
 A claim is never left held. Nothing is posted for a turn that wrote nothing,
 nor for a reply the board kept refusing: the lane's claim on the card is let go
 with nothing posted (release, POST /release, naming the claim's receipt), so
@@ -142,6 +148,7 @@ from board import NONCE_HEADER, SEAL_HEADER, new_nonce, read_secret, sealed
 
 MORE_ROUNDS = 5         # most times new words or a refused reply go back to the agent, per card
 TYPING_TIMEOUT = 5      # seconds the board's answer to the word that the agent is writing may take
+WORKER_CARD_TIMEOUT = 10    # seconds the board's answer to the ask which card a subagent is for may take
 
 VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken",
              "dictation": "dictated with speech to text",
@@ -178,8 +185,8 @@ CRASH_LOST_ITEM = "- %s"
 MANUAL_LINE = "Auto mode is not available to this agent, so it asks before any step that needs an OK."
 
 # what an agent is told when work it started ends after its turn and nothing it wrote about it could be posted
-LATE_NOTE = ("Work you started while answering card %s ended after that turn closed:\n%s\n\nCheck the result. What "
-             "you write in answer to this message is posted on card %s, unless you post on that card yourself.")
+LATE_NOTE = ("Work you started for card %s ended after the turn you started it in closed:\n%s\n\nCheck the result. "
+             "What you write in answer to this message is posted on card %s, unless you post on that card yourself.")
 LATE_WORK = "- %s (%s)"
 LATE_STATUS = {"completed": "finished", "failed": "failed"}
 LATE_UNNAMED = "a step it did not name"
@@ -714,8 +721,9 @@ def new_omni(board, lane, op):
 
 def late_text(card, works):
     """The message, with no card attached, telling an agent that work it started
-    while answering card ended after that turn closed. works: (title, status)
-    for each, status completed or failed."""
+    for card ended after the turn it started it in closed: the card the agent
+    tied it to (the runbook's /worker-card call), else the card of that turn.
+    works: (title, status) for each, status completed or failed."""
     lines = [LATE_WORK % (title or LATE_UNNAMED, LATE_STATUS.get(status, status)) for title, status in works]
     return LATE_NOTE % (card, "\n".join(lines), card)
 
@@ -955,6 +963,29 @@ def typing(board, card, claim, timeout=TYPING_TIMEOUT):
     if status == 404:
         return None
     return status == 200 and _ok(said)
+
+
+def take_worker_card(board, lane, agent, timeout=WORKER_CARD_TIMEOUT):
+    """Ask the board which card the agent named for the subagent that is
+    starting (POST /worker-card/take, which the agent's own call before the
+    start made): handed over once, and the board forgets it, with every other
+    call of the lane. (card, known): card is the card's id when the board
+    answered 200, ok, with a box that is a non-empty string, else None (no call
+    waited, or its card is gone or another project's now); known is False for
+    a 404 or a 403, sealed or not (an Unsealed with that status too): a board
+    older than this operator, or a door that does not let the route through,
+    which is asked no more. Raises BoardError when the board cannot be reached,
+    or another answer cannot be checked as the board's."""
+    try:
+        status, said = board.call("POST", "/worker-card/take", {"project": lane, "agent": agent}, timeout=timeout)
+    except Unsealed as unsealed:
+        if unsealed.status in (404, 403):
+            return None, False
+        raise
+    if status in (404, 403):
+        return None, False
+    box = said.get("box") if status == 200 and _ok(said) else None
+    return (box if isinstance(box, str) and box else None), True
 
 
 def _line(board, card, text, op=None):

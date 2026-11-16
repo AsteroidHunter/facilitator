@@ -104,9 +104,12 @@ A client made with background_subagents declares, at initialize, that it takes
 background subagents (BACKGROUND_SUBAGENTS_META): the Claude agent then answers
 a prompt as soon as the model is done writing, while a subagent it started in
 the background goes on, where it would otherwise hold its answer until every
-such subagent ended. A subagent that runs in the background is a worker: tied
-to the tag of the turn its Agent call was started in (or to the cycle open
-then, below), told to on_worker once it runs in the background, and to
+such subagent ended. Each subagent the agent itself started is told to
+on_subagent as it begins, in the foreground or the background, before
+on_worker (the operator asks the board then which card the agent named for it,
+lanes.py). A subagent that runs in the background is a worker: tied to the
+tag of the turn its Agent call was started in (or to the cycle open then,
+below), told to on_worker once it runs in the background, and to
 on_worker_end with its status and run when it ends. Every update a subagent
 makes is stamped with the call that started it (_meta.claudeCode.
 parentToolUseId), which the client keeps for each tool call (a later update of
@@ -890,9 +893,12 @@ class _Waiter:
 class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
                  on_blocked=None, on_late=None, on_ended=None, limits_file=None, on_words=None,
-                 background_subagents=False, on_worker=None, on_worker_end=None, on_cycle=None):
+                 background_subagents=False, on_worker=None, on_worker_end=None, on_cycle=None, on_subagent=None):
         self.argv = list(argv)
         self.background_subagents = background_subagents   # declared at initialize (BACKGROUND_SUBAGENTS_META)
+        self.on_subagent = on_subagent      # called with (its key, {name, tag, task, run}) as a subagent the agent
+                                            # itself started begins, in the foreground or the background, on the
+                                            # reader thread, before on_worker
         self.on_worker = on_worker          # called with (its key, {name, tag, task, run}) as a subagent comes to
                                             # run in the background, on the reader thread
         self.on_worker_end = on_worker_end  # called with (its key, {name, tag, task, run}, status) as a worker
@@ -1285,14 +1291,15 @@ class Client:
         end (a notification, or a change to an ending status). A run that ends
         with no start of its own, a resumed subagent's, is one of the subagent
         its task names, in the background, tied to the turn the call that
-        resumed it was started in when known. Workers are told (on_worker,
-        on_worker_end)."""
+        resumed it was started in when known. Each subagent's start is told
+        (on_subagent), in the foreground or the background; workers are told
+        (on_worker, on_worker_end)."""
         kind, task = message.get("subtype"), message.get("task_id")
         if not isinstance(task, str) or not task:
             return
         run = message.get("run_id") if isinstance(message.get("run_id"), str) and message.get("run_id") else None
         call = message.get("tool_use_id") if isinstance(message.get("tool_use_id"), str) else None
-        started = ended = status = None
+        began = started = ended = status = None
         with self._lock:
             key = self._tasks.get(task)
             one = self._subagents.get(key) if key is not None else None
@@ -1312,6 +1319,7 @@ class Client:
                 _trim(self._subagents)
                 self._tasks[task] = key
                 _trim(self._tasks)
+                began = (key, one)
                 if one["background"]:
                     started = (key, one)
             elif kind == "task_updated":
@@ -1341,6 +1349,11 @@ class Client:
                 self._subagents.pop(key, None)
                 self._done_tasks[task] = {"key": key, "name": one["name"], "tag": one["tag"], "run": one["run"]}
                 _trim(self._done_tasks)
+        if began is not None and self.on_subagent is not None:
+            try:
+                self.on_subagent(began[0], {k: began[1][k] for k in ("name", "tag", "task", "run")})
+            except Exception:
+                pass
         if started is not None and self.on_worker is not None:
             try:
                 self.on_worker(started[0], {k: started[1][k] for k in ("name", "tag", "task", "run")})

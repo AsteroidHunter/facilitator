@@ -278,7 +278,8 @@ class Binder(unittest.TestCase):
     """The operator's pieces that ask the board which card a subagent is for, with a scripted board and no program."""
 
     def orchestrator(self, board):
-        owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None, notes=[])
+        owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None, notes=[],
+                                record=SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: None))
         owner.note = owner.notes.append
         mine = lanes.Orchestrator(owner, "demo", "claude", NAME, "Opus 5.5", "/", "demo")
         mine.api = board
@@ -332,6 +333,37 @@ class Binder(unittest.TestCase):
         gate.set()
         waiter.join(5)
         self.assertEqual(answers, ["m9"])
+
+    def test_a_worker_that_ends_before_the_board_answers_gets_its_card_once_it_is_known(self):
+        gate = threading.Event()
+
+        class Slow(FakeBoard):
+            def call(self, method, route, query=None, body=None, timeout=30):
+                if route == "/worker-card/take":
+                    gate.wait(10)
+                    return 200, {"ok": True, "box": "m9"}
+                return 200, {"boxes": [{"id": "m9", "replyId": "r9"}, {"id": "m1", "replyId": "r1"}]}
+
+        mine, _ = self.orchestrator(Slow())
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        info = self.info(tag=hand)
+        mine._subagent_started("toolu_1", info)
+        mine._worker_started("toolu_1", info)
+        mine._worker_ended("toolu_1", info, "completed")
+        [result] = mine._results
+        # its card is not known yet, so its card's last reply is not read: it would be the wrong card's
+        self.assertEqual((result.card, result.later), (None, ("toolu_1", "a1", hand)))
+        time.sleep(0.3)
+        self.assertFalse(result.ref_ready.is_set())
+        gate.set()
+        self.assertTrue(result.ref_ready.wait(5))
+        self.assertEqual((result.card, result.later, result.ref), ("m9", None, "r9"))
+        # one that ends after the answer takes its card at once
+        mine._subagent_started("toolu_2", self.info(task="a2", tag=hand))
+        self.assertEqual(mine._card_for("toolu_2", "a2", hand, wait=True), "m9")
+        mine._worker_started("toolu_2", self.info(task="a2", tag=hand))
+        mine._worker_ended("toolu_2", self.info(task="a2", tag=hand), "completed")
+        self.assertEqual([r.card for r in mine._results if r.key == "toolu_2"], ["m9"])
 
     def test_a_board_that_does_not_know_the_route_is_asked_no_more(self):
         board = FakeBoard(404, {"error": "not found"})

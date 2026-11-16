@@ -530,6 +530,7 @@ subagent it started in the background goes on, so the turn's reply is posted
 at once and the lane takes its next card and words. Such a subagent is a
 worker, kept by the exact id of the Agent call that started it from Claude
 Code's own task messages (acp.py), never by matching text, and tied to the
+card the agent named for it right before it started it (below), else to the
 card of the turn that call was started in (or of the cycle, below); the record
 keeps each running worker's card and name (workers). When a worker ends,
 Claude Code runs a model cycle of the agent's own with no prompt open, whose
@@ -553,6 +554,30 @@ and the lane does not hold it, since the result never saw them, as the turn's
 check for new words does for a reply. A result not posted for such words is
 said, with the words, in the card's next hand-over (cards.result_held_text),
 whose answer carries it.
+
+The card a subagent is for. An agent starts a subagent for a card it is not
+answering, or in a model cycle, which has no card: so it names the card first,
+with one call inside its turn (POST /worker-card with its project, the card and
+its code name, which the runbook gives), and starts the subagent once the board
+answered. The call is a command in the turn, not a turn of its own, and posts
+nothing. The board checks that the card is on the board and in the agent's own
+project, keeps it, one for each agent of a project (the newest replacing an
+older one), and refuses a card it cannot tie in plain words. As the client
+tells that a subagent the agent started began (acp.py, on_subagent), the lane
+asks the board, on a thread of its own (_binder) so the client's reader thread
+never waits, which card the agent named (cards.take_worker_card, POST
+/worker-card/take), which the board hands over once. That subagent is tied to
+the card for all its runs, whichever turn or cycle each ran in: what the agent
+writes when it ends, the idle notice for the end of a later run no cycle
+answered (told by _settle_ends), its requests for an OK, its blocked steps,
+the record and the handoff list all go to it (_card_for). A call no subagent
+followed is let go (the same ask, its answer ignored) when the agent has no
+turn open and no cycle open after a hand-over finishes or a cycle ends
+(_let_go_if_quiet), and once as the agent starts, so an old call is never
+taken. With no call, a call the board refused, a board that does not know the
+ask (asked no more by this agent), or one that cannot be reached, the subagent
+keeps the card of its turn or cycle, as before. A subagent that ended before
+the board answered has its result's card set once it did (_Result.later).
 
 Codex never starts a turn by itself, so work it started in a turn that ends
 after the turn closed (a background command, a subagent) would wait unseen
@@ -630,6 +655,7 @@ Runs on python3 3.7 and newer, standard library only."""
 import importlib.util
 import json
 import os
+import queue
 import re
 import secrets
 import stat
@@ -684,6 +710,7 @@ STOPPED = ("stopped", "killed")     # how a worker someone stopped ends (acp.TAS
 HANDOFF_FINISH = 10 * 60        # seconds the workers a due conversation expects to end soon are given, before
                                 # each one still running is asked to stop (_wind_down)
 OWN_POSTS_KEPT = 500            # the operator's own posts with no claim kept for a result's check (_own_ref)
+BINDINGS_KEPT = 500             # subagents whose card the agent named are remembered, the newest (_bindings)
 PICK_UP_TRIES = 3               # programs started to pick a conversation up before the try is given up
 FAILS_PER_CARD = 2              # times an agent may fail on one card before the operator answers it and lets it go
 GIVE_UP_TRIES = 6               # tries at answering such a card while the board cannot be reached
@@ -724,7 +751,7 @@ INTRO = """You are the Facilitator orchestrator for the project "{project}" (boa
 - A message that starts with "Card" and then a card's id and title is one card, with the person's words under it. A message that starts with "More came on card" holds further words on the card you are answering; when one comes, your last reply was not posted, so answer the whole card again in full.
 - You never listen to the board. Do not open a listen call (/wait); the board takes one only from the operator.
 - Your last message in a turn is your reply to the card. The operator posts it for you after it checks for new words, so write it as the reply should show on the card: complete, and understood without the question.
-- Post a reply yourself only for a card that is not this turn's. A card you answered yourself is not answered again. When a worker you started ends, what you write about it is posted on the card it was started for.
+- Post a reply yourself only for a card that is not this turn's. A card you answered yourself is not answered again. When a worker you started ends, what you write about it is posted on the card it was started for. Right before you start a subagent, name the card it is for with one call, the runbook's POST /worker-card, so its results go there whichever card you are answering.
 - A message marked "typed in the small card" gets a reply of at most 100 words.
 - The rules for a reply, and the two calls that post one yourself, are in the section "Agents the operator starts" of the Facilitator runbook, app/RUNBOOK.md in the Facilitator folder. The facilitator skill's scripts/onboard.py inspect names the board and its key file.
 {naming}
@@ -1010,6 +1037,19 @@ class _Result:
         self.state = "pending"
         self.ref = None         # the card's last reply before the agent wrote about it (_ref_of), None if unread
         self.ref_ready = threading.Event()      # set once ref was read, or could not be
+        self.later = None       # (key, task, tag) of a worker whose card the board had not answered for when it
+                                # ended: card is None until _read_ref has it (_card_for)
+
+
+class _Binding:
+    """The card the agent named for one subagent, as the board answered the ask
+    made as the subagent started (Orchestrator._binder): card is None until
+    then, and stays None when no card was named or the board could not be
+    asked; done is set once the board answered, or failed to."""
+
+    def __init__(self):
+        self.card = None
+        self.done = threading.Event()
 
 
 class _HandoffTurn:
@@ -1040,6 +1080,14 @@ class Orchestrator:
         self._program = {}              # its program's record fields: pid, pid_start, node_folder (_record_program)
         self.api = board_of(owner, lane)
         self.stopping = threading.Event()
+        self._bindings = {}             # subagent key -> its _Binding: the card the agent named for it, the newest
+                                        # BINDINGS_KEPT
+        self._task_cards = {}           # Claude Code task id -> the card a call tied it to, so a later run of the
+                                        # same subagent keeps it
+        self._bind_lock = threading.Lock()      # guards the two tables above and nothing else (taken after _ask_lock)
+        self._record_workers_lock = threading.Lock()    # one write of the record's workers at a time
+        self._binds = queue.Queue()     # jobs for the binder, in order: ("take" or "let go", key, task, _Binding)
+        self._worker_card_known = True  # False once the board did not know the ask (404, or a door's 403)
         self._fail_lock = threading.Lock()
         self.failed = None
         self.reloaded_by = None         # "resume" or "load" once this agent was brought back
@@ -1069,7 +1117,8 @@ class Orchestrator:
         self._gathering = False
         self._late_work = []            # (card or None, title, status) of work that ended with no turn open
         self._late_gathering = False
-        self._workers = {}              # key of a worker running now -> {"card", "name", "tag"} (the record's workers)
+        self._workers = {}              # key of a worker running now -> {"name", "tag", "task"}; its card is
+                                        # _card_for's (the record's workers)
         self._results = []              # the _Results not settled yet: pending, posting, or the agent being told
         self._settling_ends = False     # a thread waits to tell the agent of workers' ends no cycle answered
         self._held_cards = set()        # cards whose next hand-over says a result for them was not posted
@@ -1229,7 +1278,8 @@ class Orchestrator:
                           limits_file=self.owner.limits_file if self.agent == "claude" else None,
                           on_words=self._wrote,
                           background_subagents=bool((self.table.get(self.agent) or {}).get("background_subagents")),
-                          on_worker=self._worker_started, on_worker_end=self._worker_ended, on_cycle=self._cycle_ended)
+                          on_worker=self._worker_started, on_worker_end=self._worker_ended, on_cycle=self._cycle_ended,
+                          on_subagent=self._subagent_started)
 
     def _record_program(self):
         """The program just started is written in the record: its process id and
@@ -1247,7 +1297,9 @@ class Orchestrator:
         watch for the agent to go quiet."""
         self.client.mark_ready()
         self._listening = True
-        for target in (self._listen, self._asker, self._quiet_watch, self._typing):
+        # a card an agent named before this start (an earlier operator's, a reload) is never taken: it is let go first
+        self._binds.put(("let go", None, None, None))
+        for target in (self._listen, self._asker, self._quiet_watch, self._typing, self._binder):
             thread = threading.Thread(target=target, daemon=True)
             thread.start()
             self._threads.append(thread)
@@ -1899,6 +1951,7 @@ class Orchestrator:
             self._open_hands.discard(hand)
             if self._kept is not None and hand.mine is not None and self._kept[0] == hand.mine:
                 self._kept = None
+        self._let_go_if_quiet()
 
     def _finish(self, hand, first):
         card, mine = hand.card, hand.mine
@@ -2422,10 +2475,13 @@ class Orchestrator:
         the client's reader thread: gathered for GATHER_SECONDS, then posted on
         the card the worker was started for, else on the agent's most recent
         card."""
-        card = self._worker_card(step.get("worker"))
+        worker = step.get("worker")
         step = {k: v for k, v in step.items() if k != "worker"}
         with self._ask_lock:
-            self._stray.append((card, step))
+            one = self._workers.get(worker) if worker is not None else None
+            # the worker's card is settled after the gather, once the board has said which card the agent named for it
+            owner = (worker, one.get("task"), one["tag"]) if one is not None else None
+            self._stray.append((owner, step))
             if self._gathering:
                 return
             self._gathering = True
@@ -2438,7 +2494,8 @@ class Orchestrator:
         if self.stopping.is_set() or not stray:
             return
         by_card = {}
-        for card, step in stray:
+        for owner, step in stray:
+            card = self._card_for(*owner, wait=True) if owner is not None else None
             by_card.setdefault(card or self._last_card, []).append(step)
         for card, steps in by_card.items():
             if card is None:
@@ -2559,27 +2616,142 @@ class Orchestrator:
             return tag.card
         return None
 
+    def _subagent_started(self, key, info):
+        """A subagent the agent itself started begins, in the foreground or the
+        background (on the client's reader thread, which never waits here): the
+        board is asked, in order on the binder's thread, which card the agent
+        named for it in its call right before (_binder, cards.take_worker_card).
+        Its _Binding is kept under key at once, so everything about the
+        subagent waits for the answer where it may (_card_for). A board that
+        does not know the ask is not asked again: the subagent keeps the card
+        of its turn or cycle."""
+        binding = _Binding()
+        with self._bind_lock:
+            self._bindings[key] = binding
+            while len(self._bindings) > BINDINGS_KEPT:
+                self._bindings.pop(next(iter(self._bindings)))
+        if not self._worker_card_known:
+            binding.done.set()
+            return
+        self._binds.put(("take", key, info.get("task"), binding))
+
+    def _binder(self):
+        """Ask the board, one job at a time in the order they came, which card
+        the agent named for a subagent that started (a "take"), or only to let
+        a call no subagent followed go (a "let go": the answer is ignored). A
+        take ties the subagent to the card the board gave, if any, and the
+        record then holds it (_record_workers). A board that cannot be reached
+        leaves the subagent with the card of its turn, with a line in the log,
+        and one that does not know the ask ends the asking for this agent
+        (_worker_card_known). Every job's binding is done in the end, whatever
+        happened, and nothing makes the thread end but the agent's."""
+        while not self.stopping.is_set():
+            try:
+                job, key, task, binding = self._binds.get(timeout=1)
+            except queue.Empty:
+                continue
+            try:
+                self._bind_one(job, task, binding)
+            except Exception as problem:
+                if job == "take":
+                    self.owner.note("could not ask the board which card a subagent is for (unexpected %s); it keeps "
+                                    "the card of the turn it started in (lane %s)" % (type(problem).__name__, self.lane))
+            finally:
+                if binding is not None:
+                    binding.done.set()
+
+    def _bind_one(self, job, task, binding):
+        if not self._worker_card_known:
+            return
+        try:
+            card, known = cards.take_worker_card(self.api, self.lane, self.name)
+        except cards.BoardError as problem:
+            if job == "take":
+                self.owner.note("could not ask the board which card a subagent is for (%s); it keeps the card of the "
+                                "turn it started in (lane %s)" % (problem, self.lane))
+            return
+        if not known:
+            self._worker_card_known = False
+            self.owner.note("the board does not know the ask which card a subagent is for, so subagents keep the "
+                            "card of the turn they start in (lane %s)" % self.lane)
+            return
+        if job != "take":
+            if card is not None:
+                self.owner.note("let go of a card the agent named for a subagent it did not start (lane %s)" % self.lane)
+            return
+        with self._bind_lock:
+            binding.card = card
+            if card is not None and task:
+                self._task_cards[task] = card
+                while len(self._task_cards) > BINDINGS_KEPT:
+                    self._task_cards.pop(next(iter(self._task_cards)))
+        if card is not None:
+            self.owner.note("tied a subagent to the card the agent named for it (lane %s)" % self.lane)
+            self._record_workers()
+
+    def _let_go_if_quiet(self):
+        """When nothing of the agent's runs (no turn open, no cycle of its own),
+        ask the board to let go of a card the agent named that no subagent
+        followed: the call was made inside a turn or a cycle, and the subagent
+        would have started in that same one, so it is stale now. Called as each
+        hand-over finishes and each cycle ends, both after the client read
+        any start of a subagent of that turn or cycle, so the take of that
+        subagent is queued first."""
+        client = self.client
+        if not self._worker_card_known or client is None:
+            return
+        if client.turns_open() == 0 and not client.cycle_open():
+            self._binds.put(("let go", None, None, None))
+
+    def _card_for(self, key, task, tag, wait):
+        """The card everything about a subagent goes to: the card the agent
+        named for it (the binding under key, waited for when wait is True,
+        which only a caller holding no lock may do; else not counted until the
+        board answered), or the one a call tied to a task of the same id (a
+        later run of a subagent started earlier), else the card of the turn or
+        cycle it was started in (tag), as before any call was made. Takes only
+        _bind_lock, which nothing takes before _ask_lock."""
+        with self._bind_lock:
+            binding = self._bindings.get(key) if key is not None else None
+        if binding is not None:
+            if wait:
+                while not binding.done.wait(1):
+                    if self.stopping.is_set():
+                        break
+            if binding.done.is_set() and binding.card is not None:
+                return binding.card
+        with self._bind_lock:
+            tied = self._task_cards.get(task) if task else None
+        return tied if tied is not None else self._card_of(tag)
+
     def _worker_card(self, key):
         """The card the worker key was started for, or None: no such worker,
-        or its card is not known yet."""
+        or its card is not known yet. Waits for the board's answer to the ask
+        made as it started, so it is called with no lock held."""
         if key is None:
             return None
         with self._ask_lock:
             one = self._workers.get(key)
-        return self._card_of(one["tag"]) if one is not None else None
+        if one is None:
+            return None
+        return self._card_for(key, one.get("task"), one["tag"], wait=True)
 
     def _worker_started(self, key, info):
         """A subagent runs in the background (on the client's reader thread):
-        a worker for the card of the turn it was started in, which the record
-        keeps (workers), so a restart tells the agent of it."""
+        a worker for the card the agent named for it, else the card of the
+        turn it was started in, which the record keeps (workers), so a restart
+        tells the agent of it."""
         with self._ask_lock:
-            self._workers[key] = {"name": info["name"], "tag": info["tag"]}
+            self._workers[key] = {"name": info["name"], "tag": info["tag"], "task": info.get("task")}
         self._record_workers()
 
     def _record_workers(self):
-        with self._ask_lock:
-            kept = [{"card": self._card_of(one["tag"]), "name": one["name"]} for one in self._workers.values()]
-        self._record_own(workers=[one for one in kept if one["card"] is not None])
+        # the reader thread and the binder both write it: one at a time, so the later write is the newer list
+        with self._record_workers_lock:
+            with self._ask_lock:
+                kept = [{"card": self._card_for(key, one.get("task"), one["tag"], wait=False), "name": one["name"]}
+                        for key, one in self._workers.items()]
+            self._record_own(workers=[one for one in kept if one["card"] is not None])
 
     def _worker_ended(self, key, info, status):
         """A worker ended (on the client's reader thread), matched by the
@@ -2603,7 +2775,17 @@ class Orchestrator:
             self.owner.note("a worker stopped for the handoff left its note, so nothing is posted for it (lane %s)"
                             % self.lane)
             return
-        result = _Result(self._card_of(info["tag"]), info["run"], key, info["name"], status)
+        task = info.get("task")
+        with self._bind_lock:
+            binding = self._bindings.get(key)
+        if binding is not None and not binding.done.is_set():
+            # it ended within moments of starting, before the board said which card the agent named for it: its
+            # card is read once that is known (_read_ref), ahead of its card's last reply
+            result = _Result(None, info["run"], key, info["name"], status)
+            result.later = (key, task, info["tag"])
+        else:
+            result = _Result(self._card_for(key, task, info["tag"], wait=False), info["run"], key, info["name"],
+                             status)
         with self._results_cv:
             self._results.append(result)
             start, self._settling_ends = not self._settling_ends, True
@@ -2615,8 +2797,15 @@ class Orchestrator:
 
     def _read_ref(self, result):
         """A worker's result's ref: its card's last reply, read once no
-        hand-over of the card that holds a claim is open (_ref_of)."""
+        hand-over of the card that holds a claim is open (_ref_of). A result
+        whose worker's card was not known when it ended (later) gets it first."""
         try:
+            if result.later is not None:
+                key, task, tag = result.later
+                card = self._card_for(key, task, tag, wait=True)
+                with self._results_cv:
+                    result.card, result.later = card, None
+                    self._results_cv.notify_all()
             if result.card is not None:
                 result.ref = self._ref_of(result.card)
         finally:
@@ -2651,6 +2840,7 @@ class Orchestrator:
         a turn took over (taken) holds no words of its own: an end it took in
         on its own card's turn is carried by that turn's reply, and any other
         is told to the agent once it is quiet (_settle_ends)."""
+        self._let_go_if_quiet()
         with self._ask_lock:
             mine = [r for r in self._results if r.state == "pending" and r.run is not None and r.run in cycle.runs]
         if cycle.taken is not None:
@@ -3171,7 +3361,8 @@ class Orchestrator:
     def _running_workers(self):
         """[(key, name, card)] of each worker running now, oldest first."""
         with self._ask_lock:
-            return [(key, one["name"], self._card_of(one["tag"])) for key, one in self._workers.items()]
+            return [(key, one["name"], self._card_for(key, one.get("task"), one["tag"], wait=False))
+                    for key, one in self._workers.items()]
 
     def _note_of(self, key):
         """The note file named for the worker key at the handoff (the record's
