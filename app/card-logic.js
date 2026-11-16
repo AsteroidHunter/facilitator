@@ -385,12 +385,21 @@ function cardLinkMark(at){
   shown.list.children[at]?.scrollIntoView({ block: "nearest" });
 }
 // the line the caret is on in the row, on the screen: the editor's own reading of it where the
-// row wears the editor, kept inside the row's box and taken out to the row's edge where no other
-// line stands between them, so a row of one line is the whole row. a plain row is its box
+// row wears the editor, and in a plain row its last line while the caret stands at the end of
+// the words with that line in sight (the row's line height over its foot padding, at the scale
+// the row is drawn at). kept inside the row's box and taken out to the row's edge where no other
+// line stands between them, so a row of one line is the whole row. a plain row with the caret
+// anywhere else is its box
 function cardLinkLine(ta){
   const box = ta.getBoundingClientRect(), view = ComposeFormat.fieldOf(ta)?.view;
   let at = null;
   if (view) try { at = view.coordsAtPos(view.state.selection.main.head); } catch (_) { at = null; }
+  else if (ta.selectionEnd === ta.value.length && ta.scrollHeight - ta.scrollTop - ta.clientHeight <= 1){
+    const css = getComputedStyle(ta), scale = ta.offsetHeight ? box.height / ta.offsetHeight : 1;
+    const high = (parseFloat(css.lineHeight) || 0) * scale;
+    const foot = box.bottom - ((parseFloat(css.paddingBottom) || 0) + (parseFloat(css.borderBottomWidth) || 0)) * scale;
+    if (high > 0) at = { top: foot - high, bottom: foot };
+  }
   if (!at) return { top: box.top, bottom: box.bottom };
   const line = at.bottom - at.top;
   let top = Math.min(Math.max(at.top, box.top), box.bottom), bottom = Math.max(Math.min(at.bottom, box.bottom), box.top);

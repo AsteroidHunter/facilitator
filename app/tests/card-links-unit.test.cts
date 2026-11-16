@@ -362,19 +362,25 @@ Object.defineProperties(listItself, {
 type Band = { top: number; bottom: number };
 type Room = { height: number; keyboard?: number };
 
-// a board of twelve cards: [[ alone offers eight of them, [[Garden three, [[Garden p one
-function listCase(room: Room, row: Band, caret: Band) {
+// a board of twelve cards: [[ alone offers eight of them, [[Garden three, [[Garden p one. a plain
+// row wears no editor: it is a textarea of 20 px lines over 10 px of foot padding, drawn at the
+// page's scale, its words all in sight
+function listCase(room: Room, row: Band, caret: Band, plain = false) {
   const frames: (() => void)[] = [];
   const ta: any = { value: "", selectionStart: 0, selectionEnd: 0, attrs: {},
     setAttribute(name: string, value: string) { ta.attrs[name] = value; }, removeAttribute(name: string) { delete ta.attrs[name]; },
     getBoundingClientRect: () => ({ top: row.top, bottom: row.bottom, left: 120, right: 620, width: 500, height: row.bottom - row.top }) };
+  for (const name of ["offsetHeight", "clientHeight", "scrollHeight"])
+    Object.defineProperty(ta, name, { get: () => row.bottom - row.top });
+  ta.scrollTop = 0;
   const view = { state: { selection: { main: { get head() { return ta.selectionStart; } } } },
     coordsAtPos: () => ({ top: caret.top, bottom: caret.bottom, left: 300, right: 300 }) };
   Object.assign(sandbox, {
     innerWidth: 1200, innerHeight: room.height,
     visualViewport: room.keyboard ? { offsetTop: 0, offsetLeft: 0, width: 1200, height: room.height - room.keyboard } : undefined,
     requestAnimationFrame: (step: () => void) => { frames.push(step); return frames.length; },
-    ComposeFormat: { focused: () => true, fieldOf: (field: unknown) => field === ta ? { ta, view } : null },
+    ComposeFormat: { focused: () => true, fieldOf: (field: unknown) => field === ta && !plain ? { ta, view } : null },
+    getComputedStyle: () => ({ lineHeight: "20px", paddingBottom: "10px", borderBottomWidth: "0px" }),
     lastState: { boxes: [{ id: "self", title: "The card being written on", project: "facilitator" },
       ...["Garden plan", "Garden tools", "Garden fence", "Bug list", "Release notes", "Phone page", "Mac board",
         "Weekly review", "Logging plan", "Startup sound", "Dock icon"].map((title, i) =>
@@ -383,9 +389,9 @@ function listCase(room: Room, row: Band, caret: Band) {
   sandbox.document.getElementById = (id: string) => id === "cardlinkpick" ? listItself : null;
   sandbox.document.createElement = () => listNode();
   // what is typed after the row's other words, and where the list stands once the frame is drawn
-  const type = (words: string) => {
-    ta.value = "a reply that names " + words;
-    ta.selectionStart = ta.selectionEnd = ta.value.length;
+  const type = (words: string, after = "") => {
+    ta.value = "a reply that names " + words + after;
+    ta.selectionStart = ta.selectionEnd = ta.value.length - after.length;
     sandbox.cardLinkRefresh(ta, () => "self");
     while (frames.length) frames.shift()!();
     const top = parseFloat(listItself.style.top);
@@ -448,4 +454,26 @@ test("on the phone with the keyboard up the list stands in what can be seen", ()
     assert.ok(list.top >= 0 && list.bottom <= 330, `${words}: the list (${list.top} to ${list.bottom}) is under the keyboard`);
     assert.ok(!covers(list, phone.row), words);
   }
+});
+
+test("in a plain row the list stands by its last line while the caret is at the end of the words", () => {
+  // the plain row grows above its last line and rises to its second step: the list's foot stays
+  // over the last line, the one being typed, and never covers it
+  const growing = listCase({ height: 900 }, { top: 600, bottom: 700 }, { top: 670, bottom: 690 }, true);
+  const opened = growing.type("[[");
+  assert.equal(opened.bottom, 700 - 10 - 20 - 6, "the list does not stand over the row's last line");
+  for (const [rowTop, words] of [[560, "[[G"], [520, "[[Ga"], [300, "[[Gar"], [300, "[[Garden"]] as const) {
+    growing.row.top = rowTop;
+    const list = growing.type(words);
+    assert.equal(list.bottom, opened.bottom, `${words}: the list jumped from ${opened.bottom} to ${list.bottom} as the row grew to ${rowTop}`);
+    assert.ok(!covers(list, growing.caret), words);
+  }
+  // with the caret back in the words the line it is on is not known, and the list keeps clear of
+  // the whole row
+  const inside = listCase({ height: 900 }, { top: 600, bottom: 700 }, { top: 670, bottom: 690 }, true);
+  const list = inside.type("[[G", " and more words after it");
+  assert.ok(!covers(list, inside.row), `the list (${list.top} to ${list.bottom}) covers the row`);
+  // a plain row of one line is the whole row, as it was
+  const one = listCase({ height: 900 }, { top: 660, bottom: 700 }, { top: 670, bottom: 690 }, true);
+  assert.equal(one.type("[[").bottom, 660 - 6);
 });
