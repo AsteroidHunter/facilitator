@@ -13788,13 +13788,12 @@ def _post_done(q: Query, text: str):
         held = _green_move(q, box, "done" if want else None)
         if held:
             return held
-        box["done"] = want
-        if box["done"]:
-            box["docked"] = False
-            box["parked"] = False
-            box["testing"] = False   # a done card is not awaiting a test
-        _stamp_rest(box, time.time())
-        _log("done" if box["done"] else "undone", bid, "")
+        if want:
+            _mark_box_done(box)
+        else:
+            box["done"] = False
+            _stamp_rest(box, time.time())
+            _log("undone", bid, "")
         _save()
         return 200, {"ok": True}
 
