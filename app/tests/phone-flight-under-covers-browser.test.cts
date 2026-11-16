@@ -87,7 +87,7 @@ let round = 0;
 async function sendAndHold(page: Page) {
   await clearLane();
   round++;
-  const made = await api("/create?owner=facilitator", `flight ${round} Card`);
+  const made = await api("/create?project=facilitator", `flight ${round} Card`);
   assert.equal(made.status, 200);
   const id: string = made.body.id;
   assert.equal((await api(`/reply?box=${id}`, "An answer on the card.")).status, 200);
