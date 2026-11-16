@@ -686,7 +686,10 @@ class Reload(unittest.TestCase):
         self.assertEqual(first.running(), [lane], first.notes)
         self.assertTrue(until(lambda: len(self.prompts_seen()) > seen, 20), first.notes)
         told = self.prompts_seen()[seen:]
-        self.assertEqual(told, [cards.moved_text(old, new) + "\n\n" + cards.worker_ended_text(card)])
+        # the worker was not recorded with an ID, so the message names none, and the turn held open on the card was
+        # cut off too
+        cut_off = cards.workers_cut_off_text(card, [], "fake", held_open=True)
+        self.assertEqual(told, [cards.moved_text(old, new) + "\n\n" + cut_off])
         self.assertEqual(self.logged("picked_up")[-1]["cwd"], new)
 
     def test_a_lane_the_board_stops_naming_is_ended_and_held_until_it_names_a_folder_again(self):
