@@ -108,7 +108,8 @@ function board({ local = storage(), settings = storage(), state = "running", wak
     settingsStore: settings, localStorage: local,
     addEventListener(){},
     Date: { now: () => clock.now },
-    homeOpen: false, activeOwner: "facilitator", DRAFT: "draft",
+    // the project on screen, by its name before and after the rename of a card's lane key
+    homeOpen: false, activeOwner: "facilitator", activeProject: "facilitator", DRAFT: "draft",
   });
   vm.runInContext(SOUND, page);
   vm.runInContext(CHIME + "\nthis.api = { chimeWatch };", page);

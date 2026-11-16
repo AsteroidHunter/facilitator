@@ -54,11 +54,13 @@ class Base(ts.Base):
     def send(self, box="m1", words=b"Start on this"):
         self.assertEqual(self.page("POST", "/send", f"box={box}", words)[0], 200)
 
-    def take(self, box="m1", owner="facilitator"):
-        """The lane's agent takes the card: its claim is held, nothing posted yet."""
-        status, got = self.wait(f"owner={owner}&timeout=2&agent=claude")
+    def take(self, box="m1"):
+        """The facilitator lane's agent takes the card: its claim is held,
+        nothing posted yet. The lane is the board's default, so the call
+        names no lane key."""
+        status, got = self.wait("timeout=2&agent=claude")
         self.assertEqual((status, got.get("box")), (200, box), got)
-        self.assertEqual(self.agent("POST", "/ack", f"owner={owner}&token={got['ack']}")[0], 200)
+        self.assertEqual(self.agent("POST", "/ack", f"token={got['ack']}")[0], 200)
 
     def reply(self, box="m1", words=b"Done."):
         status, said = self.agent("POST", "/reply", f"box={box}", words)
