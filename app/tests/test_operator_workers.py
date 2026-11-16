@@ -40,6 +40,11 @@ folder.
             nothing, and the doc and the next conversation's first message name
             its note; a request for an OK in that turn is asked on an Omni
             ticket and the turn waits
+  filed     a result, or a reply, posted on a card the person put in Done while
+            the agent worked is told to the agent once, in a message with no card
+            attached that names the section and the call that brings the card
+            back to Doing; nothing the agent writes in answer is posted, no turn
+            of it is recorded, and a card not put away is told nothing
   restart   a restart while a worker runs tells the agent, on that worker's card,
             that the worker was ended
 
@@ -630,6 +635,53 @@ class Workers(unittest.TestCase):
         first, term = self.order_after_end("order-failed", {"end_program_first": True}, fail)
         self.assertFalse(first["child_alive"], "the adapter was ended while its own program still ran")
         self.assertGreaterEqual(first["at"] - term, 0.2)
+
+    # -- filed
+    def put_away(self, card, route="done"):
+        status, said = self.board.call("POST", "/%s?box=%s&v=1" % (route, card), "", page=True)
+        self.assertEqual(status, 200, said)
+
+    def filed_told(self, card, section):
+        return cards.filed_after_text(card, section)
+
+    def test_a_result_posted_on_a_card_the_person_put_away_is_told_to_the_agent_once_and_posts_nothing_for_it(self):
+        mine, lane, _ = self.started("filed")
+        # a card the person did not put away: its result is posted and nothing more is told
+        plain = self.worker(lane, "beta", "Plain")
+        self.end("beta", text="Beta's result.")
+        self.rows_are(plain, ["ECHO: please start a background worker called beta", "Beta's result."])
+        # a card the person put in Done while its worker ran
+        card = self.worker(lane, "alpha")
+        self.put_away(card)
+        self.end("alpha", text="Alpha found the bug in the parser.")
+        self.rows_are(card, ["ECHO: please start a background worker called alpha",
+                             "Alpha found the bug in the parser."])
+        told = self.filed_told(card, "done")
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen()[-3:])
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10), self.entry(lane))
+        time.sleep(2)
+        # once, and nothing written in answer to it is posted: the card holds the result and nothing else
+        self.assertEqual(self.prompts_seen().count(told), 1)
+        self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha",
+                                           "Alpha found the bug in the parser."])
+        self.assertEqual([p for p in self.prompts_seen() if "What you wrote for card" in p], [told])
+        self.assertTrue(self.board.card(card)["done"], "the card stays where the person put it")
+        self.assertEqual(self.entry(lane)["working"], [], "its turn was never recorded as open")
+        self.assertTrue(any("told an agent a card it answered stands in done" in n for n in mine.notes), mine.notes[-10:])
+
+    def test_a_reply_that_landed_on_a_card_put_away_during_the_turn_is_told_to_the_agent_once(self):
+        mine, lane, _ = self.started("filedturn", FAKE_ACP_TAKES="4")
+        card = self.say(lane, "Long", "take your time please")
+        self.assertTrue(until(lambda: self.board.holds_claim(lane), 10))
+        self.put_away(card, "dock")
+        self.assertEqual(self.reply_of(card), "ECHO: take your time please")
+        told = self.filed_told(card, "docked")
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen()[-3:])
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        time.sleep(1)
+        self.assertEqual(self.prompts_seen().count(told), 1)
+        self.assertEqual(self.rows(card), ["ECHO: take your time please"])
+        self.assertTrue(self.board.card(card)["docked"])
 
     # -- restart
     def restarted(self, mine, **env):

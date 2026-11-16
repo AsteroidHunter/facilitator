@@ -5096,7 +5096,7 @@ function rowMarks(b, s, busy){
          (s === "yours" && read >= (b.replies || 0) ? 2 : 0) |
          (s === "yours" || (s === "new" && b.ball === "you") ? 4 : 0) |
          (s === "queued" || (s === "new" && b.ball !== "you") ? 8 : 0) |
-         (s === "done" ? 16 : 0) |
+         (s === "done" && !busy ? 16 : 0) |
          (testReady(b) ? ROW_FOLDED : 0);
 }
 function setRowMarks(row, marks){

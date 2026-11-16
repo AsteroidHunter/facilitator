@@ -2058,12 +2058,10 @@ function makeBox(b, i, state){
     x.dataset.tip = "Done";
     x.addEventListener("click", async e => {
       e.stopPropagation();
-      // a green card stays in Doing: the board holds the close and makes it when the green ends
-      const held = greenStays(b.id);
       // classify against the current server record, never this render's copy
       await fetch("/close?box=" + encodeURIComponent(b.id), { method: "POST" }).catch(() => {});
       // dismiss this card from the center and jump to the next ongoing chat, so no extra click is needed
-      if (!held) selectNextDoing(b.id);
+      selectNextDoing(b.id);
       poll();
     });
     head.appendChild(x);
@@ -2355,21 +2353,11 @@ function selectNextDoing(id){
   if (doing.length) select(doing[0].id); else deselect();
 }
 
-// a green card stays in Doing, which the board holds to (server.py
-// _green_move): while its lane holds the claim on it or its working flag is
-// live, a move to Done or Deferred is asked but not drawn, and the board makes
-// it when the green ends. A move back always goes
-function greenStays(id){
-  const b = lastState?.boxes.find(x => x.id === id);
-  return !!b && !!(b.writing || b.bg);
-}
-
 async function toggleFlag(id, kind){
   const cls = kind === "done" ? "done" : "parked";
   const on = els[id].box.classList.contains(cls);
-  const held = !on && greenStays(id);   // asked, not drawn: the card stays in Doing
   const current = lastState?.boxes.find(b => b.id === id);
-  const advance = kind === "park" && !on && !held && selectedId === id && curView() === "todo" &&
+  const advance = kind === "park" && !on && selectedId === id && curView() === "todo" &&
     current && current.project === activeProject && !current.done && !current.parked;
   els[id].box.classList.remove("peek");
   await fetch("/" + kind + "?box=" + encodeURIComponent(id) + "&v=" + (on ? 0 : 1), { method: "POST" }).catch(() => {});
@@ -3058,7 +3046,7 @@ function renderCarousel(state){
                   (s === "yours" && seenTs >= (b.agentTs || 0) ? " seen" : "") +
                   (isYours ? " yours" : "") +
                   (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
-                  (s === "done" ? " donec" : "") +
+                  (s === "done" && !busy ? " donec" : "") +
                   (isMatch ? " match" : "") +
                   (isTest ? " testc" : ""));
       const inner = h("div", "trowin");

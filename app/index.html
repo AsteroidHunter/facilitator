@@ -805,9 +805,10 @@
   body.focus .box.sel .arcbtn{grid-area:moon}
   body.focus .box.sel :is(.arcbtn, .sunbtn, .dockbtn) svg{width:calc(var(--bar-mark) * var(--chip-scale)); height:calc(var(--bar-mark) * var(--chip-scale))}
   body.focus .box.sel .arcbtn:hover, body.focus .box.sel .sunbtn:hover, body.focus .box.sel .dockbtn:hover{background:color-mix(in srgb, #000 var(--press), var(--card))}
-  /* the working spinner takes the sun's place on a green card, and fades with
-     the sun's mark, by the shared sheet's rules (card-tokens.css): the bar's
-     grid above names the sun's cell they put it in */
+  /* the working spinner takes the sun's place on a green card in Doing, and
+     the seat of its own section's faded chip in Docked, Deferred or Done, and
+     fades with that chip's mark, by the shared sheet's rules (card-tokens.css):
+     the bar's grid above names the cells they put it in */
   /* the chip naming the section the card is already in: lighter, with no
      press and no pointer, and it outranks the half fade of a tap still waiting
      on the board, since off is the lasting word about it */
@@ -13078,7 +13079,7 @@ function renderMiniCards(state){
       x.dataset.tip = SECTION_CHIP_TIPS.done;
       x.addEventListener("click", async e => {
         e.stopPropagation();
-        if (chipOff(x)) return;   // a green card stays in Doing: the board holds the close (askHeld)
+        if (chipOff(x)) return;   // the cross stands faded on a card already in Done
         await fetch(closeCardUrl(b.id), { method: "POST" }).catch(() => {});
         poll();
       });
@@ -13391,7 +13392,7 @@ function paintTicketPane(pane, pool, view, state, laneSig){
                 (s === "yours" && read >= (b.replies || 0) ? " seen" : "") +
                 (isYours ? " yours" : "") +
                 (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
-                (s === "done" ? " donec" : "") +
+                (s === "done" && !busy ? " donec" : "") +
                 (isMatch ? " match" : "") +
                 (isTest ? " testc" : ""));
     const inner = h("div", "trowin");

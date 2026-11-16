@@ -62,6 +62,10 @@ starts.
             it ran
   record    agents.json is for this account alone and holds no key and no message
             text
+  failed    the operator's own word that an agent failed on a card (it could not
+            start, it could not be started again, or it kept failing) is posted
+            to bring the card back to Doing, since it needs the person wherever
+            they put the card and no agent is left to judge it
 
     python3 -B -m unittest tests/test_operator_lanes.py -v
 """
@@ -698,9 +702,10 @@ class Scripted:
     (none is), or the posts to turn down. A release lets the claim go while the
     lane holds the card, as on the board."""
 
-    def __init__(self, held="m1", fresh=(), take=True, down=0):
+    def __init__(self, held="m1", fresh=(), take=True, down=0, filed=None, fresh_filed=None):
         self.held, self.fresh, self.take, self.down = held, list(fresh), take, down
-        self.asked, self.posted, self.released = [], [], []
+        self.filed, self.fresh_filed = filed, fresh_filed   # the section the board names in /reply's answer, in /fresh
+        self.asked, self.posted, self.released, self.queries = [], [], [], []
 
     def call(self, method, route, query=None, body=None, timeout=30):
         self.asked.append(route)
@@ -710,13 +715,17 @@ class Scripted:
         if route == "/state":
             return 200, {"busy": {"lane": self.held}, "boxes": []}
         if route == "/fresh":
-            return 200, {"box": self.held, "messages": self.fresh.pop(0) if self.fresh else []}
+            said = {"box": self.held, "messages": self.fresh.pop(0) if self.fresh else []}
+            if self.fresh_filed is not None:
+                said["filed"] = self.fresh_filed
+            return 200, said
         if route == "/reply":
+            self.queries.append(dict(query or {}))
             if not self.take or (self.take is not True and body.decode() in self.take):
                 return 400, {"error": "small card reply over 100 words: 140 words"}
             self.posted.append(body.decode())
             self.held = None
-            return 200, {"ok": True}
+            return 200, {"ok": True} if self.filed is None else {"ok": True, "filed": self.filed}
         if route == "/release":
             if self.held != query["box"]:
                 return 409, {"error": "the lane holds no such claim on this card", "held": False}
@@ -772,9 +781,9 @@ class Claimed:
 class Lines(unittest.TestCase):
     """cards.finish_card's outcomes against a scripted board."""
 
-    def finish(self, board, turns, newest=None, notice=None):
+    def finish(self, board, turns, newest=None, notice=None, **claim):
         given = iter(turns)
-        return cards.finish_card(board, "lane", {"box": "m1", "title": "A card"}, lambda: next(given),
+        return cards.finish_card(board, "lane", {"box": "m1", "title": "A card", **claim}, lambda: next(given),
                                  lambda text: next(given), newest, notice)
 
     def test_a_turn_cut_short_posts_what_it_wrote_on_a_card_the_lane_still_holds_read_off_the_state(self):
@@ -834,6 +843,60 @@ class Lines(unittest.TestCase):
         board = Scripted()
         done = self.finish(board, [Turn("an answer"), Turn("", "cancelled")], newest=lambda: False)
         self.assertEqual((board.asked, done["reply"]), ([], None))
+
+    def test_a_reply_that_lands_on_a_card_put_away_is_named_unless_the_claim_or_the_new_words_said_so(self):
+        # the board's answer names the section, and no line of the claim told the agent: told afterwards
+        for filed in ("done", "docked", "deferred"):
+            with self.subTest(filed):
+                done = self.finish(Scripted(filed=filed), [Turn("An answer")])
+                self.assertEqual((done["reply"], done["filed"]), ("An answer", filed))
+        # the claim said so already, in the same section: nothing more to tell
+        done = self.finish(Scripted(filed="docked"), [Turn("An answer")], filed="docked")
+        self.assertEqual((done["reply"], done["filed"]), ("An answer", None))
+        # the claim said Docked, and the person moved it to Done meanwhile: that is told
+        done = self.finish(Scripted(filed="done"), [Turn("An answer")], filed="docked")
+        self.assertEqual(done["filed"], "done")
+        # the words that came after the claim said so (More came), and the reply landed there
+        done = self.finish(Scripted(fresh=[["more"]], fresh_filed="done", filed="done"),
+                           [Turn("first answer"), Turn("second answer")])
+        self.assertEqual((done["reply"], done["filed"]), ("second answer", None))
+        # new words that did not say so leave the claim's own line as the last one told
+        done = self.finish(Scripted(fresh=[["more"]], filed="docked"), [Turn("first"), Turn("second")], filed="docked")
+        self.assertEqual(done["filed"], None)
+        # a card in Doing, a board that does not say, and a section the operator does not know tell nothing
+        for named in (None, "", "elsewhere", 7):
+            with self.subTest(named):
+                self.assertIsNone(self.finish(Scripted(filed=named), [Turn("An answer")])["filed"])
+        # nothing is named for a reply that was not posted
+        done = self.finish(Scripted(held=None, filed="done"), [Turn("An answer", "max_tokens")])
+        self.assertIsNone(done["filed"])
+
+    def test_a_turn_cut_short_whose_words_land_on_a_card_put_away_is_named_unless_the_claim_said_so(self):
+        # what a turn cut short wrote is posted as it is, and lands where the person put the card
+        for stop in ("max_tokens", "max_turn_requests", "refusal", "cancelled"):
+            with self.subTest(stop):
+                done = self.finish(Scripted(filed="deferred"), [Turn("half an ans", stop)])
+                self.assertEqual((done["reply"], done["filed"]), ("half an ans", "deferred"))
+        # the claim said so already, in the same section: nothing more to tell
+        done = self.finish(Scripted(filed="done"), [Turn("half an ans", "max_tokens")], filed="done")
+        self.assertEqual((done["reply"], done["filed"]), ("half an ans", None))
+        # posted with the claim a request for an OK let go: named the same way
+        done = cards.finish_card(Scripted(held=None, filed="docked"), "lane", {"box": "m1", "title": "A card"},
+                                 lambda: Turn("half an ans", "max_tokens"), lambda text: None, released=lambda: True)
+        self.assertEqual((done["reply"], done["filed"]), ("half an ans", "docked"))
+
+    def test_a_request_for_an_ok_is_posted_to_bring_its_card_back_to_doing_and_no_other_line_is(self):
+        board = Scripted(held=None)
+        cards.post_ask(board, "m1", "May I run it?", op="a" * 16)
+        self.assertEqual(board.queries, [{"box": "m1", "op": "a" * 16, "doing": "1"}])
+        board = Scripted(held=None)
+        cards.post_lines(board, "lane", "m1", "A line", op="b" * 16)
+        self.assertEqual(board.queries, [{"box": "m1", "op": "b" * 16}])
+
+    def test_a_reply_is_posted_with_no_wish_to_bring_the_card_back_to_doing(self):
+        board = Scripted(filed="done")
+        self.finish(board, [Turn("An answer")])
+        self.assertEqual(board.queries, [{"box": "m1"}])      # the agent decides, never the operator
 
     def test_new_words_open_with_the_held_back_line_and_count_the_reply_not_posted(self):
         board = Scripted(fresh=[["more"]])
@@ -1050,6 +1113,42 @@ def _gone(pid):
     except ProcessLookupError:
         return True
     return False
+
+
+class Failed(unittest.TestCase):
+    """The operator's own word that an agent failed on a card needs the person
+    wherever the card stands, and no agent is left to judge it as an agent judges
+    its own reply on a card the person put away: it is posted with doing=1, which
+    brings a card in Done, Docked or Deferred back to Doing, as a request for an
+    OK is. The agent's own replies are posted without it (Lines)."""
+
+    def owner(self, board):
+        me = mock.Mock()
+        me.board_for.return_value = board
+        me._lock, me._held_off, me._closing = threading.Lock(), {}, threading.Event()
+        return me
+
+    def test_why_the_agent_did_not_start_brings_its_card_back_to_doing(self):
+        board = Scripted()
+        with mock.patch.object(cards, "take_card", return_value={"box": "m1", "ack": "t1"}):
+            lanes.Lanes._answer_refusal(self.owner(board), "lane", lanes.Refusal("The agent is not installed."))
+        self.assertEqual(len(board.posted), 1, board.posted)
+        self.assertEqual(board.queries[-1].get("doing"), "1", board.queries)
+
+    def test_why_the_agent_could_not_be_started_again_brings_its_card_back_to_doing(self):
+        board = Scripted()
+        hand = mock.Mock(card="m1", claim={"box": "m1", "ack": "t1"})
+        lanes.Lanes._answer_held(self.owner(board), "lane", hand, lanes.Refusal("Its program is missing.", "stopped"))
+        self.assertEqual(len(board.posted), 1, board.posted)
+        self.assertEqual(board.queries[-1].get("doing"), "1", board.queries)
+
+    def test_what_an_agent_that_kept_failing_wrote_brings_its_card_back_to_doing(self):
+        board = Scripted()
+        hand = mock.Mock(card="m1", claim={"box": "m1", "ack": "t1"}, turns=[Turn("Partial words.", "max_tokens")],
+                         taken=[])
+        lanes.Lanes._give_up(self.owner(board), "lane", hand)
+        self.assertEqual(board.posted, ["Partial words."])
+        self.assertEqual(board.queries[-1].get("doing"), "1", board.queries)
 
 
 if __name__ == "__main__":
