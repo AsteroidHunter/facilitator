@@ -525,9 +525,11 @@
      drawn over it and not under it: the startup curtain, the sign out question,
      the board restarting or reloading (until its white has faded), every veil
      (the downloads' cover, the report sheet), a picture opened full screen, and
-     the server-down screen (body.down) */
-  body.down > .sentmorph,
-  body:has(> #loading, > #signoutask:not([hidden]), > #restarting:is(.on, .said), > .qn-veil.open, > #picfull.on) > .sentmorph{z-index:34}
+     the server-down screen (body.down). which one is up is a class on the body:
+     down for the server-down screen, and overlayup for the others, which the body
+     holds as children (markCovers in card-logic.js, which says why it is not a
+     :has() on the body) */
+  body:is(.down, .overlayup) > .sentmorph{z-index:34}
 
   /* ---- the app is being opened and the board does not answer: a white screen and one line */
   /* over everything, the startup curtain included, and measured the way the
@@ -6997,6 +6999,11 @@ const restart = restartCover({
   },
   reload: () => location.reload(),
 });
+// the body says when one of the page's full-screen overlays is up (body.overlayup), for
+// the sent bubble's flight lowered under it in the sheet: the startup curtain, the sign
+// out question, the board restarting or reloading until its white has faded, a veil, a
+// picture opened full screen. the server-down screen marks the body itself (body.down)
+markCovers("#loading, #signoutask:not([hidden]), #restarting:is(.on, .said), .qn-veil.open, #picfull.on");
 // a reading that was not answered: the response, when one came. A refusal (401,
 // 403) is the board answering
 function boardAway(response){

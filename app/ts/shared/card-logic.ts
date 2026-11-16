@@ -5180,6 +5180,37 @@ function sentView(seat: HTMLElement | null | undefined){
     width:Math.max(0, view.right - view.left), height:Math.max(0, view.bottom - view.top) };
 }
 
+// The flight is a child of the body, and each page lowers it under its full-screen
+// overlays while one of them is up (index.html, m.html: body.overlayup > .sentmorph).
+// covers names those overlays as each stands while it is up, all of them children of
+// the body too. Whether one is up is read off the body's children here, as a child
+// comes or goes or changes its class, id or hidden, and written on the body as a
+// class. It is not asked by a :has() on the body: in Chrome, the Mac app's engine and
+// the narrow view's, the body would then be restyled for nearly any change to one of
+// its children (a child coming or going with any attribute, since another :has() on
+// the page reads an attribute, or a child's "on" changing), and the restyle takes in
+// the whole page, since every :has() on a page shares one list of what to restyle and
+// one of them (.sp-box:has(> .setpickrow) > *) puts every element on it. Naming a card
+// changes the body's children on every key (the title's measuring copies,
+// titleLinesWith, and the block caret's "on"), so each key restyled the whole board
+// several times over and the typing lagged
+function markCovers(covers: string){
+  const body = document.body;
+  if (!body || typeof MutationObserver !== "function") return;
+  const look = () => {
+    const up = Array.from<Element>(body.children || []).some(n => typeof n.matches === "function" && n.matches(covers));
+    if (body.classList.contains("overlayup") !== up) body.classList.toggle("overlayup", up);
+  };
+  const each: MutationObserverInit = { attributes: true, attributeFilter: ["class", "id", "hidden"] };
+  const watch = new MutationObserver(found => {
+    for (const m of found) for (const n of Array.from(m.addedNodes)) if (n.nodeType === 1 && n.parentNode === body) watch.observe(n, each);
+    look();
+  });
+  watch.observe(body, { childList: true });
+  for (const n of Array.from<Element>(body.children || [])) watch.observe(n, each);
+  look();
+}
+
 // Arm before the page empties its composer; play in that same task after the
 // message has its seat. Every send flies into a bubble of its own, the way the
 // first one always has, under the bubbles already standing; they make room on
