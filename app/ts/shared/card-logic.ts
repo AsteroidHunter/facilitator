@@ -384,15 +384,57 @@ function cardLinkMark(at: number){
   });
   shown.list.children[at]?.scrollIntoView({ block: "nearest" });
 }
-// the list stands above the row, as wide as the row up to a fixed width, or below it where there
-// is no room above
+// the line the caret is on in the row, on the screen: the editor's own reading of it where the
+// row wears the editor, kept inside the row's box and taken out to the row's edge where no other
+// line stands between them, so a row of one line is the whole row. a plain row is its box
+function cardLinkLine(ta: HTMLTextAreaElement){
+  const box = ta.getBoundingClientRect(), view = ComposeFormat.fieldOf(ta)?.view;
+  let at: { top: number; bottom: number } | null = null;
+  if (view) try { at = view.coordsAtPos(view.state.selection.main.head); } catch (_) { at = null; }
+  if (!at) return { top: box.top, bottom: box.bottom };
+  const line = at.bottom - at.top;
+  let top = Math.min(Math.max(at.top, box.top), box.bottom), bottom = Math.max(Math.min(at.bottom, box.bottom), box.top);
+  if (top - box.top < line) top = box.top;
+  if (box.bottom - bottom < line) bottom = box.bottom;
+  return { top, bottom };
+}
+// which side of the line the list stands on, and how tall it may be there. it stands above the
+// line where it fits, else below it where it fits, else on the side with more room and as tall
+// as that room, scrolling inside. once open it keeps its side (kept) while that side has room
+// for one of its rows (least), so rows coming and going grow and shrink it away from the line
+// and never move it across. room is the part of the window that can be seen, in its 8 px margin
+function cardLinkSpot(line: { top: number; bottom: number }, tall: number, least: number,
+  room: { top: number; bottom: number }, kept: "above" | "below" | null){
+  const above = line.top - 6 - room.top, below = room.bottom - line.bottom - 6;
+  const side = kept && (kept === "above" ? above : below) >= least ? kept
+    : tall <= above ? "above" : tall <= below ? "below" : above >= below ? "above" : "below";
+  const high = Math.max(0, Math.min(tall, side === "above" ? above : below));
+  return { side, high, top: side === "above" ? line.top - 6 - high : line.bottom + 6 };
+}
+// the list stands next to the line being typed, as wide as the row up to a fixed width (left as
+// it was). read once the row has taken its new height for the key, the frame after it
 function cardLinkPlace(shown: CardLinkShown){
-  const list = shown.list, box = shown.ta.getBoundingClientRect(), win = window;
+  const list = shown.list, box = shown.ta.getBoundingClientRect(), win = window, seen = win.visualViewport;
   const wide = Math.min(Math.max(box.width, 220), 360, win.innerWidth - 16);
   list.style.width = wide + "px";
   list.style.left = Math.max(8, Math.min(box.left, win.innerWidth - wide - 8)) + "px";
-  const tall = list.offsetHeight, above = box.top - tall - 6;
-  list.style.top = (above >= 8 ? above : Math.max(8, Math.min(box.bottom + 6, win.innerHeight - tall - 8))) + "px";
+  const tall = list.scrollHeight + list.offsetHeight - list.clientHeight;
+  const room = seen ? { top: seen.offsetTop + 8, bottom: seen.offsetTop + seen.height - 8 } : { top: 8, bottom: win.innerHeight - 8 };
+  const spot = cardLinkSpot(cardLinkLine(shown.ta), tall, tall / Math.max(1, shown.rows.length), room, shown.side);
+  shown.side = spot.side;
+  list.style.maxHeight = spot.high + "px";
+  list.style.top = spot.top + "px";
+  if (spot.high < tall) list.children[shown.at]?.scrollIntoView({ block: "nearest" });
+}
+// the list is placed the frame after a key: the row's own listeners, heard after the list's,
+// give it its height for the key first
+let cardLinkFrame = 0;
+function cardLinkPlaceSoon(){
+  if (cardLinkFrame) return;
+  cardLinkFrame = requestAnimationFrame(() => {
+    cardLinkFrame = 0;
+    if (cardLinkShown) cardLinkPlace(cardLinkShown);
+  });
 }
 // look at the words in the row: open the list for a [[ at the caret that some card's title
 // holds, keep it open, or shut it
@@ -407,8 +449,9 @@ function cardLinkRefresh(ta: HTMLTextAreaElement, id: () => string | null){
   cardLinkQuiet = null;
   const was = cardLinkShown;
   const list = cardLinkList();
+  const same = !!was && was.ta === ta && was.from === where.from;
   const shown: CardLinkShown = cardLinkShown = { ta, id, rows, at: was && was.ta === ta && was.query === where.query ? was.at : 0,
-    from: where.from, query: where.query, list };
+    from: where.from, query: where.query, list, side: same ? was!.side : null };
   list.textContent = "";
   rows.forEach((row, i) => {
     const one = h("div", "cardlinkrow", row.title);
@@ -419,7 +462,7 @@ function cardLinkRefresh(ta: HTMLTextAreaElement, id: () => string | null){
   ta.setAttribute("aria-expanded", "true");
   list.hidden = false;
   cardLinkMark(Math.min(shown.at, rows.length - 1));
-  cardLinkPlace(shown);
+  cardLinkPlaceSoon();
 }
 // the pick written into the row in place of what was typed, through the editor where the row
 // wears one so its undo and its listeners go on as for any typing
