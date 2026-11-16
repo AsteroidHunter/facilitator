@@ -286,7 +286,8 @@ test("a try that is cut is tried again on its own, and the file is stored once",
     await add(page, id, [["retry-once.pdf", PDF, "application/pdf"]]);
     const [item] = await settled(page, id, 1);
     assert.equal(item.state, "done");
-    assert.equal(item.tries, 2);
+    // the count is of tries in a row that came to nothing, and a stored file starts it again
+    assert.equal(item.tries, 0);
     assert.match(item.url, /^\/uploads\/\d+-retry-once\.pdf$/);
     assert.equal(await page.evaluate(id => els[id].ta.value, id), "Draft before upload");
     assert.equal((await kept("retry-once.pdf")).length, 1);
@@ -355,8 +356,9 @@ test("a hostile file is refused with the red mark and no words, tried once, and 
       ["clean.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>', "image/svg+xml"],
     ]);
     const items = await settled(page, id, 3);
+    // none came to nothing, so none counts a try against it (one request each, below)
     assert.deepEqual(items.map(it => [it.name, it.state, it.tries]),
-      [["holiday.png", "refused", 1], ["drawing.svg", "refused", 1], ["clean.svg", "done", 1]]);
+      [["holiday.png", "refused", 0], ["drawing.svg", "refused", 0], ["clean.svg", "done", 0]]);
     // the two the board refused wear the red mark, the clean one does not, and no line says why
     assert.deepEqual((await squares(page, id)).map(s => [s.name, s.mark, s.tappable]),
       [["holiday.png", "block", false], ["drawing.svg", "block", false], ["clean.svg", "none", false]]);

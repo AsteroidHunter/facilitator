@@ -3405,6 +3405,9 @@ function trayBeat(){
 }
 function trayMoving(it){ return it.state === "up" || it.state === "queued" || it.state === "wait"; }
 function trayBusy(el){ return !!el && el.trayItems.some(trayMoving); }
+// a file the message waits on at the press: one still on its way, or one whose tries ran out in the
+// tray, which goes with the message on a new round rather than being left behind (outboxStart)
+function trayOwed(el){ return !!el && el.trayItems.some(it => trayMoving(it) || it.state === "failed"); }
 // something in the tray can go with a message: uploaded, or still on its way
 function traySendable(el){ return !!el && el.trayItems.some(it => it.state === "done" || trayMoving(it)); }
 // sizes the way the phone's own Files app writes them: KB under a megabyte
@@ -4081,14 +4084,18 @@ function outboxNew(op, box, typed, extra){
 
 // the press: the card's files that are stored or still on their way leave its
 // tray for the new record, their uploads going on as they were, and the record
-// is written down at once. one that failed or was refused stays in the tray, as it
-// always did, under its mark. a send pressed behind another of its card, with no
+// is written down at once. one whose tries ran out in the tray goes too, on a new
+// round of tries, so the words never leave without it; one the board refused stays
+// in the tray under its mark. a send pressed behind another of its card, with no
 // file moving, is a record too (it goes after the one before it)
 function outboxStart(el, id, op, typed, extra = {}){
   trayListen();
   const rec = outboxNew(op, id, typed, extra);
-  rec.items = el.trayItems.filter(it => it.state === "done" || trayMoving(it));
-  for (const it of rec.items) it.owner = rec.owner;
+  rec.items = el.trayItems.filter(it => it.state === "done" || it.state === "failed" || trayMoving(it));
+  for (const it of rec.items){
+    it.owner = rec.owner;
+    if (it.state === "failed"){ it.state = "queued"; it.tries = 0; it.failedAt = 0; }
+  }
   OUTBOX.push(rec);
   trayHandOff(el, rec.items);
   outboxSettle(rec);

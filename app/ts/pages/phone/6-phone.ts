@@ -1452,13 +1452,28 @@ function takeBack(op: PhoneSendOp){
 // the cross on a send that was waiting on its files: the operation goes, and the words and
 // the files go back in the typing row, after what is there and never over it
 function takeBackFiles(rec: OutboxSend, back: OutboxBack){
+  const at = ops.findIndex(o => o.id === rec.op);
+  const gone = ops[at];
   ops = ops.filter(o => o.id !== rec.op);
+  if (gone) freeBehind(rec.box, at);
   saveOps();
+  // a second press it armed has nothing to move on from now
+  if (phoneEnterAgain && phoneEnterAgain.op === gone) clearPhoneEnterAgain(phoneEnterAgain);
+  // the card's sends that waited behind it go now
+  if (gone && opsStarted) runOps(laneOf(gone));
   const el = ensureCard(rec.box);
   if (!el) return;
   outboxReturn(el, rec.box, back);
   drawSent(el, rec.box);
   if (el.meta.textContent.indexOf("send held") === 0 && ops.length < OPS_MAX) el.meta.textContent = "";
+}
+// the card's sends pressed after one that waited on its files had no try while it waited: their
+// fifteen minutes of tries (OP_GIVE_UP_MS) start when it is out of their way, so a long upload
+// never has them marked as not sent before they were sent once
+function freeBehind(box: string, from: number){
+  const now = Date.now();
+  for (const o of ops.slice(from))
+    if (o.kind === "send" && o.box === box && o.state === "pending" && !o.waitFiles) o.since = now;
 }
 // every file of a send that waited on its files is stored: it goes on as any send of this phone
 // does, as one message with its files as the board keeps them, under the operation it was made
@@ -1474,6 +1489,7 @@ function letFilesGo(rec: OutboxSend, text: string){
   if (refs) op.refs = refs; else delete op.refs;
   delete op.waitFiles;
   op.since = Date.now(); op.tries = 0;
+  freeBehind(op.box, ops.indexOf(op) + 1);
   saveOps();
   outboxDone(rec.op);
   const el = els[op.box];
@@ -1539,7 +1555,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
   // a file still on its way and words still to come from speech to text: the words stay in the
   // row and go with their files the moment the last one lands (trayLanded)
   if (speech && trayBusy(el)){ trayHoldSend(id, opts); endPhoneTrace(trace); return; }
-  if (trayBusy(el)){
+  if (trayOwed(el)){
     // a file still on its way does not hold the message. it leaves the row at once and stands in
     // the sent panel with its files under their marks, faded as any message the board has not
     // saved; its operation is made now, so the card's later sends stand behind it in the lane,

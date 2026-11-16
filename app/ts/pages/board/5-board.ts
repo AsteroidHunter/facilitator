@@ -3313,9 +3313,9 @@ function composerArrow(id: string){
   if (arrowAgainFor(id) && askEnterAdvance(id, "arrow")) return;
   const el = els[id];
   if (!el?.ta.value.trim() && !traySendable(el) && !speechHeard(id)) return;
-  // a send held for a file still on its way arms no second press: it goes by
-  // itself once the file lands
-  const intent = trayBusy(el) ? null : armEnterAgain(id, "arrow");
+  // a send that waits on its files arms no second press: it goes by itself once
+  // the files are stored
+  const intent = trayOwed(el) ? null : armEnterAgain(id, "arrow");
   doSend(id, { advance: false, enterIntent: intent });
 }
 function composerEnter(e: KeyboardEvent, id: string){
@@ -3333,7 +3333,7 @@ function composerEnter(e: KeyboardEvent, id: string){
     if (now) boardAdvance(id);
     return;
   }
-  const intent = trayBusy(el) ? null : armEnterAgain(id);
+  const intent = trayOwed(el) ? null : armEnterAgain(id);
   doSend(id, { advance: false, enterIntent: intent });
   if (intent && now) askEnterAdvance(id);
 }
@@ -3381,7 +3381,7 @@ async function doSend(id: string, opts: DeskSendOpts){
   // a file still on its way and words still to come from speech to text: the words stay in the
   // row and go with their files the moment the last one lands (trayLanded)
   if (speech && trayBusy(el)){ trayHoldSend(id, opts); return; }
-  if (!late && !speech && (trayBusy(el) || outboxAhead(id))){
+  if (!late && !speech && (trayOwed(el) || outboxAhead(id))){
     // a file still on its way does not hold the message. it leaves the row at once and stands in
     // the sent panel with its files under their marks, faded until the board has it, and is
     // posted as a send that waited for its last words when its files are stored (deskRelease).
@@ -8377,9 +8377,25 @@ function renderMiniCards(state: BoardReading){
       // which went when the last words were in, has had its answer
       const fire = async (late?: WordsLate): Promise<boolean | null> => {
         const to = { box: b.id, ta };
-        // a send of this card that is waiting on its files goes first: the words wait in the box until it has gone
-        if (!late && outboxAhead(b.id) && !(dictation && dictation.waits(to)))
-          await new Promise<void>(resolve => outboxWhenClear(b.id, resolve));
+        // a send of this card that is waiting on its files goes first. the words leave the box at the
+        // press all the same and stand in the sent panel, faded, as the large card's do, and go once it has gone
+        if (!late && outboxAhead(b.id) && !(dictation && dictation.waits(to))){
+          const held = wordsHeldTake(ta, typed => typed);
+          const press = wordsHeldMessage(held, "");
+          if (!press.text) return null;
+          const place = sectionShown(b.id);
+          const stands = miniEls[b.id];
+          holdListOrder(b.id);
+          const motion = stands ? armSentMotion(stands) : null;
+          ta.value = ""; stands.tick();
+          composeTurn(b.id, stands);
+          queueFatCaret();
+          const item = sentLaunch(stands, press.text, "/send?box=" + encodeURIComponent(b.id) +
+            "&via=" + (press.dictated ? "mini-dictation" : "mini"), press.dictated);
+          item.held = true;   // not tried until the send ahead of it has gone
+          motion?.play();
+          return new Promise<boolean | null>(resolve => outboxWhenClear(b.id, () => { resolve(fire({ held, words: "", place, item })); }));
+        }
         const text0 = late ? "" : ComposeFormat.outgoing(ta.value);
         if (!late && !text0 && !(dictation && dictation.pending(to))) return null;
         if (!late && dictation && dictation.waits(to)){

@@ -330,3 +330,35 @@ test("a send's words and its record are shown together: the row carries the reco
   assert.equal(row.pend, record);
   assert.equal(row.stage, "local");
 });
+
+test("a send behind one that waited a long time on its files is tried on its own once that one goes, not given up on", async () => {
+  const p = phone();
+  p.answerWith(ok);
+  vm.runInContext("opsStarted = true", p.ctx);
+  const video = p.ctx.mintOp("send", { box: "1", text: "the video", waitFiles: true });
+  const rest = p.ctx.mintOp("send", { box: "1", text: "and the rest" });
+  p.ctx.runOps("send:1");
+  await p.settle();
+  // a large upload over a slow line: far past the fifteen minutes the sends behind it never had a try in
+  p.tick(40 * MINUTE);
+  p.ctx.letFilesGo({ op: video.id }, "/uploads/17000-video.mp4\n\nthe video");
+  await p.settle();
+  assert.deepEqual(p.sent.map(s => opOf(s.url)), [video.id, rest.id], "the send behind it was marked not sent untried");
+  assert.equal(p.ops().length, 0);
+});
+
+test("taking back a send that waits on its files lets the card's sends behind it go at once", async () => {
+  const p = phone();
+  p.answerWith(ok);
+  vm.runInContext("opsStarted = true", p.ctx);
+  p.ctx.ensureCard = () => null;   // the card's row is not what is pinned here
+  const video = p.ctx.mintOp("send", { box: "1", text: "the video", waitFiles: true });
+  const rest = p.ctx.mintOp("send", { box: "1", text: "and the rest" });
+  p.ctx.runOps("send:1");
+  await p.settle();
+  p.tick(20 * MINUTE);
+  p.ctx.takeBackFiles({ op: video.id, box: "1" }, { typed: "the video", stored: [], files: [] });
+  await p.settle();
+  assert.deepEqual(p.sent.map(s => opOf(s.url)), [rest.id], "the sends behind it waited for the app to come back");
+  assert.equal(p.ops().length, 0);
+});

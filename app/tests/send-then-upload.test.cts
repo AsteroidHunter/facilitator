@@ -252,6 +252,24 @@ test("a file that failed stays in the tray when the rest is sent", async () => {
   assert.deepEqual(el.trayItems.map(it => it.name), ["notes.txt"], "the refused square is not lost");
 });
 
+test("a file whose tries ran out in the tray goes with the message on a new round, and the words wait for it", async () => {
+  const page = makePage(), el = card(page);
+  page.ctx.trayAdd("c1", [file("clip.mp4", 3000, "video/mp4")]);
+  for (let i = 0; i < 5; i++) { await tick(20); XHR.all.at(-1)!.cut(); }
+  await tick(20);
+  assert.equal(el.trayItems[0].state, "failed", "the tray gave up on it before the press");
+  assert.equal(page.ctx.trayOwed(el), true, "the press takes the send that waits on its files");
+  const rec = page.ctx.outboxStart(el, "c1", "op-1", "see the clip");
+  page.ctx.outboxAttached(rec);
+  assert.deepEqual(el.trayItems, [], "the file left the tray with the words");
+  assert.equal(rec.items[0].tries, 0, "a new round of tries");
+  assert.equal(rec.state, "up");
+  await tick(20);
+  XHR.all.at(-1)!.reply(200, OK("clip.mp4"));
+  await tick();
+  assert.deepEqual(page.ready, [{ op: "op-1", text: "/uploads/17000-clip.mp4\n\nsee the clip" }], "the words went without their file");
+});
+
 // ---- pieces ----------------------------------------------------------------------------
 test("a large file goes up a piece at a time, each from where the board's copy ends", async () => {
   const page = makePage(), el = card(page);
