@@ -43,7 +43,7 @@ export const SOURCE = [
   "desktop/shared/probes/usable.js",
   "desktop/shared/terminal",
   "desktop/shared/icon",
-  "app/assets/m-icon-phone-512.png",
+  "app/assets/m-icon-mac-1024.png",
   "app/assets/m-splash-squid.png",
   "app/requirements.txt",
   "app/build-constraints.txt",

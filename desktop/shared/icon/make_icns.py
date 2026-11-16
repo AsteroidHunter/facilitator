@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""The app icon both builds share: the board's mark as the phone app's icon draws it,
-app/assets/m-icon-phone-512.png (the squid at 90% of full width, PHONE_ICON_SCALE in
-app/tools/squid-logo/build_logo.py), turned into desktop/shared/build/facilitator.icns
-with macOS's own sips and iconutil (root S1). A Python script because the builders'
-commands include no sh or bash.
+"""The app icon both builds share: the board's mark as a Mac icon, the rounded tile with
+a transparent margin and a drop shadow on Apple's 1024 px grid,
+app/assets/m-icon-mac-1024.png (drawn by app/tools/squid-logo/build_logo.py, which
+cites Apple's numbers), turned into desktop/shared/build/facilitator.icns with macOS's
+own sips and iconutil (root S1). A Python script because the builders' commands
+include no sh or bash.
 
     <worktree>/.venv/bin/python3 desktop/shared/icon/make_icns.py
 
-Prints the sizes it wrote. The 1024 px slot is scaled up from the 512 px mark.
+Prints the sizes it wrote. Every slot, the 1024 px one included, is scaled from the 1024
+px picture, which keeps its alpha channel, so the margin stays transparent at every size.
 """
 
 import json
@@ -17,7 +19,7 @@ import sys
 from pathlib import Path
 
 WORKTREE = Path(__file__).resolve().parents[3]
-SOURCE = WORKTREE / "app" / "assets" / "m-icon-phone-512.png"
+SOURCE = WORKTREE / "app" / "assets" / "m-icon-mac-1024.png"
 BUILD = WORKTREE / "desktop" / "shared" / "build"
 ICONSET = BUILD / "facilitator.iconset"
 ICNS = BUILD / "facilitator.icns"
@@ -26,7 +28,7 @@ POINTS = (16, 32, 128, 256, 512)
 
 def main():
     if not SOURCE.is_file():
-        print(json.dumps({"error": "app/assets/m-icon-phone-512.png is missing"}))
+        print(json.dumps({"error": "app/assets/m-icon-mac-1024.png is missing"}))
         return 1
     if ICONSET.exists():
         shutil.rmtree(ICONSET)
