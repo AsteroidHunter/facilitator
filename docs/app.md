@@ -26,7 +26,7 @@ On a new install, the app's first window opens full screen (`"app_fullscreen": t
 
 ## The facilitator command
 
-Setup adds a `facilitator` command to your Mac (see [What setup puts on your Mac](install.md#what-setup-puts-on-your-mac)). Two of its commands matter for the app: `facilitator update` looks for a new version at once (see [Updating Facilitator](updating.md#looking-right-now)), and `facilitator cleanup` removes what the app leaves behind after you drag it to the Trash.
+Setup adds a `facilitator` command to your Mac, for Terminal (see [What setup puts on your Mac](install.md#what-setup-puts-on-your-mac)). `facilitator update` looks for a new version at once (see [Updating Facilitator](updating.md#looking-right-now)), and `facilitator cleanup` removes what the app leaves behind after you drag it to the Trash (see [Uninstalling](install.md#uninstalling)). The `facilitator bridge` commands set up and switch the phone link (see [The phone page and the bridge](phone.md)), and `facilitator remote` pairs your own servers (see [Agents on your own servers](servers.md)).
 
 ## If it will not start
 

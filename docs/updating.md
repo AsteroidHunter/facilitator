@@ -8,7 +8,7 @@ The Facilitator app updates itself. You do not download anything or run anything
 2. When there is a newer version, the app downloads it in the background. It asks nothing first. Before it uses the download, it checks that the update is signed the same way as the app you have.
 3. When the download is ready, the board tells you with an "Update ready" box.
 
-The look only happens while "Check for updates" in Settings, Improvements, is on (see [The settings page](settings.md#the-settings-page)).
+These looks happen only while "Check for updates" in Settings, Improvements, is on (see [The settings page](settings.md#the-settings-page)).
 
 ## The "Update ready" box
 

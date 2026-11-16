@@ -2,7 +2,7 @@
 
 ## The board's settings
 
-The Mac board's settings (the background colour, the switches on the settings page, the chime's mute and where the board's boxes sit) belong to the board, not to one window, so they stay the same after a port move or a restart. Each window keeps its own open card and project. The phone keeps its own settings, apart from the four it shares with the Mac (see [The settings page](#the-settings-page)). The phone also follows the chime's mute, though it has no switch for it: while the speaker on the Mac board's top bar is muted, the soft sounds speech to text plays when the microphone turns on and off are silent on the phone too (see [Speech to text](board.md#speech-to-text)).
+The Mac board's settings (the background colour, the switches on the settings page, the chime's mute and where the board's boxes sit) belong to the board, not to one window, so they stay the same after a port move or a restart. Each window keeps its own open card and project. The phone keeps its own settings, apart from the five it shares with the Mac (see [The settings page](#the-settings-page)). The phone also follows the chime's mute, though it has no switch for it: while the speaker on the Mac board's top bar is muted, the soft sounds speech to text plays when the microphone turns on and off are silent on the phone too (see [Speech to text](board.md#speech-to-text)).
 
 ## The settings page
 
@@ -37,7 +37,7 @@ The field is emptied whatever the answer, and the key is never shown again: the 
 
 AssemblyAI may use the audio you send it to train its own models unless the account has opted out; only a paid account can, in the dashboard under Data Controls, and it counts only for audio sent after (see [Speech to text](privacy.md#speech-to-text)).
 
-The key belongs to the board, not to one screen. It is kept on the Mac, in `data/settings.json` beside the board's other settings: a plain text file that only your Mac account can read, in the `data` folder, which never goes into the repository. It is not kept in the macOS keychain. No page, phone, agent or log line is ever given the key, and each key leaves the Mac only for the service it belongs to (see [Speech to text](privacy.md#speech-to-text)). The phone's drawer has the same item under Editor, with the same choice of service: a key added there goes to the Mac and is kept there, and the service in use, with its key, serves the Mac board and the phone together. A board that only ever had a Cartesia key keeps working as it did. With no key kept, the space bar, the paperclip and the typing box do exactly what they did before.
+The key belongs to the board, not to one screen. It is kept on the Mac, in `data/settings.json` beside the board's other settings: a plain text file that only your Mac account can read, in the board's `data` folder on your Mac (see [What setup puts on your Mac](install.md#what-setup-puts-on-your-mac)). It is not kept in the macOS keychain. No page, phone, agent or log line is ever given the key, and each key leaves the Mac only for the service it belongs to (see [Speech to text](privacy.md#speech-to-text)). The phone's drawer has the same item under Editor, with the same choice of service: a key added there goes to the Mac and is kept there, and the service in use, with its key, serves the Mac board and the phone together. A board that only ever had a Cartesia key keeps working as it did. With no key kept, the space bar, the paperclip and the typing box do exactly what they did before.
 
 ## The onboarding and the profile
 
