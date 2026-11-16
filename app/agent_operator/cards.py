@@ -889,7 +889,7 @@ def holding(board, lane):
     return held if isinstance(held, str) else None
 
 
-def let_go(board, lane, card, text, claim=None, report=None):
+def let_go(board, lane, card, text, claim=None, report=None, doing=False):
     """Post text on the card when the lane still holds it, which lets the claim
     go. claim, when given, is the claim's receipt (ack): the post then names it,
     and the board takes it only while the lane holds the card under that same
@@ -897,7 +897,10 @@ def let_go(board, lane, card, text, claim=None, report=None):
     on a newer claim made by words that came since. report, when given, is
     (where it failed, the raw error) of a failure the reply says (an agent
     that could not start): the board then shows "Report to developer" under
-    the reply. The board's answer when it was posted (a dict, so true, which
+    the reply. doing, for the operator's own word that the agent failed, which
+    needs the person wherever the card stands, brings a card they put in Done,
+    Docked or Deferred back to Doing with the post (doing=1), as post_ask does.
+    The board's answer when it was posted (a dict, so true, which
     names the section the post landed in, filed, when there is one),
     False when the lane holds no claim on the card, or not that one (it was
     answered, or taken back). Raises Refused when the board turns the text
@@ -905,9 +908,9 @@ def let_go(board, lane, card, text, claim=None, report=None):
     if not claim:
         if holding(board, lane) != card:
             return False
-        status, posted = _post(board, card, text, report=report)
+        status, posted = _post(board, card, text, report=report, doing=doing)
     else:
-        status, posted = _post(board, card, text, claim, report)
+        status, posted = _post(board, card, text, claim, report, doing=doing)
         if status == 409 and isinstance(posted, dict) and posted.get("held") is False:
             return False
     _refused_unless_ok(status, posted)

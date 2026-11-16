@@ -62,6 +62,10 @@ starts.
             it ran
   record    agents.json is for this account alone and holds no key and no message
             text
+  failed    the operator's own word that an agent failed on a card (it could not
+            start, it could not be started again, or it kept failing) is posted
+            to bring the card back to Doing, since it needs the person wherever
+            they put the card and no agent is left to judge it
 
     python3 -B -m unittest tests/test_operator_lanes.py -v
 """
@@ -1105,6 +1109,42 @@ def _gone(pid):
     except ProcessLookupError:
         return True
     return False
+
+
+class Failed(unittest.TestCase):
+    """The operator's own word that an agent failed on a card needs the person
+    wherever the card stands, and no agent is left to judge it as an agent judges
+    its own reply on a card the person put away: it is posted with doing=1, which
+    brings a card in Done, Docked or Deferred back to Doing, as a request for an
+    OK is. The agent's own replies are posted without it (Lines)."""
+
+    def owner(self, board):
+        me = mock.Mock()
+        me.board_for.return_value = board
+        me._lock, me._held_off, me._closing = threading.Lock(), {}, threading.Event()
+        return me
+
+    def test_why_the_agent_did_not_start_brings_its_card_back_to_doing(self):
+        board = Scripted()
+        with mock.patch.object(cards, "take_card", return_value={"box": "m1", "ack": "t1"}):
+            lanes.Lanes._answer_refusal(self.owner(board), "lane", lanes.Refusal("The agent is not installed."))
+        self.assertEqual(len(board.posted), 1, board.posted)
+        self.assertEqual(board.queries[-1].get("doing"), "1", board.queries)
+
+    def test_why_the_agent_could_not_be_started_again_brings_its_card_back_to_doing(self):
+        board = Scripted()
+        hand = mock.Mock(card="m1", claim={"box": "m1", "ack": "t1"})
+        lanes.Lanes._answer_held(self.owner(board), "lane", hand, lanes.Refusal("Its program is missing.", "stopped"))
+        self.assertEqual(len(board.posted), 1, board.posted)
+        self.assertEqual(board.queries[-1].get("doing"), "1", board.queries)
+
+    def test_what_an_agent_that_kept_failing_wrote_brings_its_card_back_to_doing(self):
+        board = Scripted()
+        hand = mock.Mock(card="m1", claim={"box": "m1", "ack": "t1"}, turns=[Turn("Partial words.", "max_tokens")],
+                         taken=[])
+        lanes.Lanes._give_up(self.owner(board), "lane", hand)
+        self.assertEqual(board.posted, ["Partial words."])
+        self.assertEqual(board.queries[-1].get("doing"), "1", board.queries)
 
 
 if __name__ == "__main__":

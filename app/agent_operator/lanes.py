@@ -558,7 +558,10 @@ claim and the check for new words say which section the card stands in (filed),
 and when a reply, or a worker's result, lands on such a card with no line of
 the claim having said so, the board's answer names it and the agent is sent one
 message with no card attached (_tell_filed, cards.filed_after_text), whose
-answer is posted nowhere.
+answer is posted nowhere. The operator's own word that the agent failed on a
+card (it could not start, could not be started again, or kept failing) brings
+the card back to Doing with the post, as a request for an OK does, since no
+agent is left to judge it.
 
 Codex never starts a turn by itself, so work it started in a turn that ends
 after the turn closed (a background command, a subagent) would wait unseen
@@ -4977,7 +4980,9 @@ class Lanes:
             report = ("agent start: %s" % (START_STEPS.get(refused.kind) or "other"), str(refused))
             for text in cards.start_failed_texts(str(refused), again):
                 try:
-                    if cards.let_go(api, lane, claim["box"], text, claim.get("ack"), report=report):
+                    # a failure needs the person wherever the card stands, and no agent is there to
+                    # judge it: it brings a card they put away back to Doing (doing=1)
+                    if cards.let_go(api, lane, claim["box"], text, claim.get("ack"), report=report, doing=True):
                         self.note("answered a card with why the agent did not start (lane %s)" % lane)
                     return
                 except cards.Refused:
@@ -5019,7 +5024,9 @@ class Lanes:
         while fails < GIVE_UP_TRIES and not self._closing.is_set():
             try:
                 if texts:
-                    if cards.let_go(api, lane, card, texts[0], receipt):
+                    # the agent failed on the card and is not handed it again, so it cannot judge
+                    # what was posted: the card comes back to Doing (doing=1), as on any failure
+                    if cards.let_go(api, lane, card, texts[0], receipt, doing=True):
                         self.note("answered a card the agent kept failing on with what it wrote (lane %s)" % lane)
                     else:
                         self.note("a card the agent kept failing on was answered or taken back already (lane %s)"
@@ -5169,7 +5176,8 @@ class Lanes:
         try:
             for text in cards.start_failed_texts(str(refused), again):
                 try:
-                    if cards.let_go(api, lane, hand.card, text, receipt, report=report):
+                    # a failure brings a card the person put away back to Doing (doing=1)
+                    if cards.let_go(api, lane, hand.card, text, receipt, report=report, doing=True):
                         self.note("answered a card with why its agent could not be started again (lane %s)" % lane)
                     return
                 except cards.Refused:
