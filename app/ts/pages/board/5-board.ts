@@ -3010,7 +3010,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
       // a row at its foot, standing a padding above it
       if (ta.scrollHeight > ta.clientHeight + 1 && ta.selectionEnd === ta.value.length &&
           ComposeFormat.focused(ta)) ta.scrollTop = ta.scrollHeight;
-      pageStep("seatSquare", () => seatSquare(ta, send, stageScale || 1));
+      pageStep("seatSquare", () => seatSquare(ta, send));
       send.classList.toggle("show", ta.value.trim().length > 0 || traySendable(els[b.id]) || arrowAgainFor(b.id));
       pageStep("riseBand", () => riseBand(ta));
     };

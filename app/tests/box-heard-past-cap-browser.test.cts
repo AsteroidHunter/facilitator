@@ -15,9 +15,9 @@
 // Here the words come the way dictation.js gives them, the faint words a word at
 // a time, then the phrase put in and the faint ones cleared, on the phone page at
 // 390 by 844 with the keyboard down (a hold on the box) and on the Mac page, on
-// both faces of the row. At every step from the second line on the newest line
-// is wholly inside the box at its foot, the send square stands beside it, and the
-// square does not move.
+// both faces of the row. At every step the send square stands where it stood at
+// the first word, and from the second line on the newest line is wholly inside
+// the box at its foot with the square beside it.
 //
 // Played in a background tab of a browser that is already running
 // (box-typing-fixture.cts).
@@ -140,16 +140,18 @@ async function hear(fx: BoxTypingBoard, mac: boolean) {
       return out;
     }, [SPOKEN, MORE], mac);
 
-    const grown = steps.filter(s => s.lines >= 2);
     assert.ok(Math.max(...steps.map(s => s.lines)) >= 12, "the words ran well past the box's cap");
-    const seat = grown[0].send;
+    // the square holds its seat from the first word on, the first wrap included,
+    // where a row of one line at its floor once dropped it a couple of pixels
+    const seat = steps[0].send;
     const off: string[] = [];
-    for (const s of grown) {
+    for (const s of steps) {
       const say = (why: string) => off.push(s.what + ": " + why);
+      if (Math.abs(s.send - seat) > 0.25) say(`the send square moved ${(s.send - seat).toFixed(2)}px`);
+      if (s.lines < 2) continue;
       if (s.top < s.boxTop - 0.5) say(`the newest line starts ${(s.boxTop - s.top).toFixed(1)}px above the box`);
       if (s.bottom > s.foot + 1.5) say(`the newest line is cut ${(s.bottom - s.foot).toFixed(1)}px at the box's foot`);
       if (Math.abs(s.send - s.mid) > 1.5) say(`the send square stands ${(s.send - s.mid).toFixed(1)}px off the newest line`);
-      if (Math.abs(s.send - seat) > 1.5) say(`the send square moved ${(s.send - seat).toFixed(1)}px`);
       if (s.caret && s.caret !== "here" && s.caret !== "off") say("the block caret is " + s.caret);
     }
     assert.deepEqual(off, [], "the box lost its newest line or moved its send square");

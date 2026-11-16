@@ -3841,34 +3841,31 @@ function backoffMs(tries: number){ return Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 
 
 // the send square's seat. it is bottom aligned in the row, the way the chat
 // panel pins its arrow to the pill's bottom edge so it holds still while the
-// box grows, and the margin written here drops it so its middle lands on the
-// middle of the last line of type. while the field is at its cap and scrolling,
-// the last line on screen is the one it takes, which is the line being written.
+// box grows, and the margin written here lifts its middle to the middle of the
+// line the row's last line stands on once the row has grown past its floor:
+// a half line over the row's bottom padding. the margin reads nothing of the
+// words, so the square holds still from the first word to the cap and past it.
+// it once followed the last line of type, which moved it: a row of one line
+// stands at its floor, which is taller than a line and its padding, with the
+// line at its top, so the first wrap dropped the square by the difference
+// (about 2px at the usual size, 6px at the smallest); each new line moved it
+// by the row's rounding; and while speech to text listened the words heard so
+// far, on a layer over the plain field, were not in the field's scroll height,
+// so past the cap the row was read as not scrolling and the square dropped below
+// the last line until the words landed. on a row of one line at its floor the
+// square stands that difference under the line's middle, nearer the middle of
+// the letters themselves, which sit low in their line.
 // the plus is not seated here: it has left the row for a bar of its own, and
 // that bar stands it on the row's own floor, so it holds
 // the bottom however many lines the row has grown to. css alone puts it there,
 // so a margin written onto it here could only lift it off the floor it keeps.
-// scale: the screen's pixels to the row's own, where the page draws it scaled
-// (the Mac board's stage), so the row's height on screen is read in the same
-// pixels as its lines; a tall row read unscaled pushed the square off the card.
-// the row's words are read as it draws them: while speech to text listens on
-// the plain field the words heard so far stand on a layer over it and are not
-// in its scroll height (ComposeFormat.heardHeight), so a row whose heard words
-// ran past its cap was read as not scrolling, its lines counted off the cap,
-// and the square dropped below the last line until the words landed. a page
-// with no speech to text (the onboarding page's stand-in) has no layer to read
-function seatSquare(ta: HTMLElement, square: HTMLElement, scale = 1){
+// the padding, the line and the square are all the row's own pixels, so a page
+// drawn scaled (the Mac board's stage) seats it the same
+function seatSquare(ta: HTMLElement, square: HTMLElement){
   const cs = getComputedStyle(ta);
-  const lh = parseFloat(cs.lineHeight);
-  const pt = parseFloat(cs.paddingTop), pb = parseFloat(cs.paddingBottom);
-  const hgt = ta.getBoundingClientRect().height / scale;
-  if (!lh || !hgt) return;
-  const heard = (typeof ComposeFormat === "undefined" ? 0 : ComposeFormat.heardHeight?.(ta)) || 0;
-  const words = Math.max(ta.scrollHeight, heard);
-  const lines = Math.max(1, Math.round((words - pt - pb) / lh));
-  const foot = words > ta.clientHeight + 1 ? hgt - pb : pt + lines * lh;
-  const mid = foot - lh / 2;
-  square.style.marginBottom = (hgt - mid - square.offsetHeight / 2) + "px";
+  const lh = parseFloat(cs.lineHeight), pb = parseFloat(cs.paddingBottom);
+  if (!lh || !ta.getBoundingClientRect().height) return;
+  square.style.marginBottom = (pb + lh / 2 - square.offsetHeight / 2) + "px";
 }
 
 // ---- the messages the answer was given ------------------------------------------
