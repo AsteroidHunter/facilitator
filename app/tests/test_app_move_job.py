@@ -362,6 +362,49 @@ class Lock(World):
         done = dl.follow(self.clone, observe=self.observe, poll=0.1)
         self.assertEqual((done["state"], done["why"]), ("failed", "closed"))
 
+    def test_a_job_that_ends_between_two_looks_is_followed_to_its_own_end(self):
+        """The job writes its end and lets the lock go just after the follower read the state:
+        the follower takes that end, and never writes closed over it."""
+        dl.write_state(self.clone, run=1, state="opened", stage=None)
+        held = dl.take_lock(self.clone)
+        real = dl.job_running
+
+        def ends_now(folder):
+            if not held.closed:
+                dl.write_state(self.clone, state="moved", stage=None)
+                held.close()
+            return real(folder)
+        with mock.patch.object(dl, "job_running", side_effect=ends_now):
+            done = dl.follow(self.clone, observe=self.observe, poll=0.05)
+        self.assertEqual(done["state"], "moved")
+        self.assertEqual(dl.read_state(self.clone)["state"], "moved")
+        self.assertEqual(self.steps(), [("opened", None), ("moved", None)])
+
+    def test_the_end_of_the_run_before_is_not_taken_for_the_running_jobs(self):
+        """A job that holds the lock and has not yet written its first state leaves the last run's
+        failure in the file: the follower waits for this run's own states."""
+        dl.write_state(self.clone, run=1, state="failed", stage=None, why="network")
+        held = dl.take_lock(self.clone)
+
+        def second():
+            time.sleep(0.3)
+            dl.write_state(self.clone, run=2, state="running", stage="downloading", why=None)
+            time.sleep(0.3)
+            dl.write_state(self.clone, state="moved", stage=None)
+            held.close()
+        threading.Thread(target=second, daemon=True).start()
+        done = dl.follow(self.clone, observe=self.observe, poll=0.05)
+        self.assertEqual((done["run"], done["state"]), (2, "moved"))
+        self.assertEqual(self.steps(), [("running", "downloading"), ("moved", None)])
+
+    def test_a_job_already_over_when_followed_is_its_own_end(self):
+        """The job wrote its end and let the lock go before the follower's first look."""
+        dl.write_state(self.clone, run=2, state="failed", stage=None, why="network")
+        done = dl.follow(self.clone, observe=self.observe, poll=0.05)
+        self.assertEqual((done["run"], done["state"], done["why"]), (2, "failed", "network"))
+        self.assertEqual(dl.read_state(self.clone)["why"], "network")
+        self.assertEqual(self.steps(), [("failed", None)])
+
     def test_the_lock_is_let_go_when_the_job_ends(self):
         self.job(ticks=[self.move_ends_well])
         self.assertFalse(dl.job_running(self.clone))

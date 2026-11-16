@@ -838,20 +838,35 @@ def _watch(folder, bundle, put, sleep, clock, processes, open_wait, poll):
 
 
 def follow(folder, observe=None, poll=0.25, sleep=time.sleep):
-    """Another job's state file followed until it ends, each change told to observe. A job that
-    let go of the lock with no end state is gone: failed, closed."""
+    """Another job's state file followed until it ends, each change told to observe. The end the
+    file holds at the start is the run before's while the job still holds the lock (it has not
+    written its first state yet), so it is passed over until then. A job that let go of the lock
+    is looked at once more, since it may have written its end just after the last look; with no
+    end state it is gone: failed, closed."""
     observe = observe or (lambda state: None)
+    ends = ("moved", "failed")
     told = None
-    while True:
-        state = read_state(folder)
-        if state is not None and state != told:
+
+    def tell(state):
+        nonlocal told
+        if state != told:
             told = state
             observe(dict(state))
-        if state is not None and state.get("state") in ("moved", "failed"):
-            return state
+    first = read_state(folder)
+    before = first if first is not None and first.get("state") in ends else None
+    while True:
+        state = read_state(folder)
+        if state is not None and state != before:
+            tell(state)
+            if state.get("state") in ends:
+                return state
         if not job_running(folder):
+            state = read_state(folder)
+            if state is not None and state.get("state") in ends:
+                tell(state)
+                return state
             state = write_state(folder, state="failed", stage=None, why="closed", detail="the job ended with no result")
-            observe(dict(state))
+            tell(state)
             return state
         sleep(poll)
 
