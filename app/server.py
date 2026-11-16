@@ -459,9 +459,23 @@ Endpoints:
                                arriving and UPLOAD_TIME_LIMIT in all (408). ID is
                                the caller's operation id: a repeat under the same
                                ID is answered with the file already stored
+  POST /upload?name=F&op=ID&offset=N&total=T -> one piece of a large attachment, the
+                               body being bytes N up to the next piece of T in all
+                               (a piece is at most UPLOAD_PIECE_MAX). ID is
+                               required. The pieces gather in a hidden part file
+                               named for ID, and a piece is kept only whole, so the
+                               file is always a clean prefix. {"received": n} while
+                               more is needed; once the last piece is in, the same
+                               checks as the single request and {"url": ...}. A piece
+                               that does not start where the part file ends is
+                               answered 409 with {"received": n}, so the caller goes
+                               on from there. A part file is kept UPLOAD_PART_KEEP
+                               since its last piece
   GET  /upload?op=ID        -> the receipt of that upload: {"url": ...} once
                                stored, {"arriving": true} while it is still coming,
-                               404 when this server run has no record of it
+                               {"received": n} when pieces have come and more are
+                               needed (a caller resumes at n), 404 when this server
+                               run has no record of it
   GET  /uploads/<file>      -> a previously uploaded attachment: served from
                                data/uploads/, falling back to data/uploads-old/ for
                                images saved in the repo before attachments moved out
@@ -3296,6 +3310,8 @@ MAX_UPLOAD_BODY = 100 * 1024 * 1024   # bytes of one attachment
 UPLOAD_STALL_TIMEOUT = 60.0     # seconds an upload may go with no bytes arriving
 UPLOAD_TIME_LIMIT = 3600.0      # seconds a whole upload may take
 UPLOAD_RECEIPTS = 256           # finished uploads remembered by operation id, newest kept
+UPLOAD_PIECE_MAX = 8 * 1024 * 1024    # bytes of one piece of a resumable upload
+UPLOAD_PART_KEEP = 24 * 3600.0  # seconds the part file of a resumable upload waits for its next piece
 MAX_IMG_PREVIEW = 25 * 1024 * 1024    # bytes of an in-root image the navigator will preview inline
 # a card's magic box: the box beside the card an agent fills. What it
 # holds lives here, beside state.json and as private as it, one file per card
@@ -9729,6 +9745,8 @@ UPLOAD_WORDS = {
     "op": "That upload id is not one this board can use.",
     "other": "That upload id belongs to another file.",
     "arriving": "That upload is still arriving.",
+    "piece": "That piece does not follow the ones the board has.",
+    "size": "That piece does not fit the size the upload said.",
 }
 # the operation ids of finished uploads, oldest first, and the ones still
 # coming in. Both are this server run's alone and touched only on the loop: an
@@ -10839,11 +10857,14 @@ def _post_magic_store(q: Query, text: str):
 def _sweep_upload_parts() -> None:
     """Part files an upload left behind when the server stopped under it. One
     still younger than an upload may take could belong to a server starting
-    beside this one, so only older ones go."""
+    beside this one, so only older ones go. The part file of a resumable upload
+    (named for its operation id) waits much longer for its next piece, since
+    the sender picks it up again when its network comes back."""
     try:
         for part in UPLOADS.glob(".*.part"):
+            keep = UPLOAD_PART_KEEP if part.name.startswith(".up-") else UPLOAD_TIME_LIMIT
             try:
-                if time.time() - part.stat().st_mtime > UPLOAD_TIME_LIMIT:
+                if time.time() - part.stat().st_mtime > keep:
                     part.unlink()
             except OSError:
                 pass
@@ -18857,6 +18878,43 @@ async def _upload_to_part(request: Request, part: Path, got: dict) -> bytes:
     return bytes(head)
 
 
+async def _upload_store(part: Path, safe: str, ext: str, head: bytes, size: int, stamp: int, op: str) -> str:
+    """The finished part file put in place under its kept name, once its first
+    bytes are the kind its name says; the address it is served at. Raises
+    _UploadRefused for a file that may not be kept, and the part is left for the
+    caller to remove."""
+    if not size:
+        raise _UploadRefused(400, UPLOAD_WORDS["empty"])
+    wrong = _upload_kind_error(ext, head)
+    if wrong:
+        raise _UploadRefused(415, wrong)
+    if ext == ".svg" and await run_in_threadpool(_svg_carries_script, part):
+        raise _UploadRefused(415, UPLOAD_WORDS["script"])
+    # the kept name is taken with an exclusive create, so two uploads
+    # stamped alike stay two files, and the part is then renamed over it
+    # in one step, so no reader ever sees half a file under that name
+    for bump in range(8):
+        fname = f"{stamp + bump}-{safe}"
+        try:
+            os.close(os.open(UPLOADS / fname, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise _UploadRefused(409, "Another upload took that name; try again.")
+    try:
+        os.replace(part, UPLOADS / fname)
+    except OSError:
+        (UPLOADS / fname).unlink(missing_ok=True)
+        raise
+    url = "/uploads/" + quote(fname)
+    if op:
+        _upload_receipts[op] = {"url": url, "name": safe, "size": size}
+        while len(_upload_receipts) > UPLOAD_RECEIPTS:
+            del _upload_receipts[next(iter(_upload_receipts))]
+    return url
+
+
 async def _post_upload(request: Request) -> Response:
     q = _query(request.scope)
     route = q.path
@@ -18866,6 +18924,8 @@ async def _post_upload(request: Request) -> Response:
     # first, and the connection is closed with its unread bytes
     if ext not in UPLOAD_TYPES:
         return _answer(415, {"error": UPLOAD_WORDS["type"]}, route=route, close=True)
+    if q.one("total"):
+        return await _post_upload_piece(request, q, safe, ext)
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > MAX_UPLOAD_BODY:
         return _answer(413, {"error": UPLOAD_WORDS["large"]}, route=route, close=True)
@@ -18891,35 +18951,7 @@ async def _post_upload(request: Request) -> Response:
             # the retry of an upload already stored: its bytes are let go and
             # the answer is the one its first try was given
             return _answer(200, {"url": kept["url"], "replayed": True}, route=route)
-        if not size:
-            raise _UploadRefused(400, UPLOAD_WORDS["empty"])
-        wrong = _upload_kind_error(ext, head)
-        if wrong:
-            raise _UploadRefused(415, wrong)
-        if ext == ".svg" and await run_in_threadpool(_svg_carries_script, part):
-            raise _UploadRefused(415, UPLOAD_WORDS["script"])
-        # the kept name is taken with an exclusive create, so two uploads
-        # stamped alike stay two files, and the part is then renamed over it
-        # in one step, so no reader ever sees half a file under that name
-        for bump in range(8):
-            fname = f"{stamp + bump}-{safe}"
-            try:
-                os.close(os.open(UPLOADS / fname, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-                break
-            except FileExistsError:
-                continue
-        else:
-            raise _UploadRefused(409, "Another upload took that name; try again.")
-        try:
-            os.replace(part, UPLOADS / fname)
-        except OSError:
-            (UPLOADS / fname).unlink(missing_ok=True)
-            raise
-        url = "/uploads/" + quote(fname)
-        if op:
-            _upload_receipts[op] = {"url": url, "name": safe, "size": size}
-            while len(_upload_receipts) > UPLOAD_RECEIPTS:
-                del _upload_receipts[next(iter(_upload_receipts))]
+        url = await _upload_store(part, safe, ext, head, size, stamp, op)
         _info("upload", route=route, bytes=size, ms=round((time.monotonic() - started) * 1000))
         return _answer(200, {"url": url}, route=route)
     except _UploadRefused as refused:
@@ -18936,10 +18968,103 @@ async def _post_upload(request: Request) -> Response:
         part.unlink(missing_ok=True)
 
 
+async def _upload_piece_body(request: Request) -> bytes:
+    """One piece of a resumable upload, whole in memory (it is at most
+    UPLOAD_PIECE_MAX) and only once all of it has come: a piece cut off by the
+    sender going away adds nothing, so the part file only ever grows by whole
+    pieces. The same silence clock as a single request."""
+    loop = asyncio.get_running_loop()
+    ends = loop.time() + UPLOAD_TIME_LIMIT
+    piece = bytearray()
+    try:
+        async with asyncio.timeout(min(UPLOAD_STALL_TIMEOUT, UPLOAD_TIME_LIMIT)) as clock:
+            async for chunk in request.stream():
+                clock.reschedule(min(loop.time() + UPLOAD_STALL_TIMEOUT, ends))
+                piece += chunk
+                if len(piece) > UPLOAD_PIECE_MAX:
+                    raise _UploadRefused(413, UPLOAD_WORDS["large"])
+    except TimeoutError:
+        raise _UploadRefused(408, UPLOAD_WORDS["late" if loop.time() >= ends - 1 else "stalled"])
+    return bytes(piece)
+
+
+def _append_piece(part: Path, piece: bytes, offset: int) -> int:
+    """The piece onto the end of the part file, which must be exactly offset
+    bytes long; the new length. Runs on a thread."""
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "ab") as target:
+        if os.fstat(target.fileno()).st_size != offset:
+            raise _UploadRefused(409, UPLOAD_WORDS["piece"])
+        target.write(piece)
+    return offset + len(piece)
+
+
+async def _post_upload_piece(request: Request, q: Query, safe: str, ext: str) -> Response:
+    route = q.path
+    op = q.one("op")
+    if not INCIDENT_OP.fullmatch(op):
+        return _answer(400, {"error": UPLOAD_WORDS["op"]}, route=route, close=True)
+    offset, total = q.one("offset", "0"), q.one("total")
+    if not (offset.isdigit() and total.isdigit() and len(total) < 12 and len(offset) < 12):
+        return _answer(400, {"error": UPLOAD_WORDS["size"]}, route=route, close=True)
+    offset, total = int(offset), int(total)
+    if total > MAX_UPLOAD_BODY:
+        return _answer(413, {"error": UPLOAD_WORDS["large"]}, route=route, close=True)
+    if not total:
+        return _answer(400, {"error": UPLOAD_WORDS["empty"]}, route=route, close=True)
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > UPLOAD_PIECE_MAX:
+        return _answer(413, {"error": UPLOAD_WORDS["large"]}, route=route, close=True)
+    kept = _upload_receipts.get(op)
+    if kept is not None:
+        if kept["name"] != safe:
+            return _answer(409, {"error": UPLOAD_WORDS["other"]}, route=route, close=True)
+        return _answer(200, {"url": kept["url"], "replayed": True}, route=route, close=True)
+    if op in _uploads_arriving:
+        return _answer(409, {"error": UPLOAD_WORDS["arriving"]}, route=route, close=True)
+    UPLOADS.mkdir(parents=True, exist_ok=True)
+    part = UPLOADS / f".up-{op}.part"
+    started = time.monotonic()
+    _uploads_arriving.add(op)
+    try:
+        try:
+            have = part.stat().st_size
+        except FileNotFoundError:
+            have = 0
+        if offset != have:
+            return _answer(409, {"error": UPLOAD_WORDS["piece"], "received": have}, route=route, close=True)
+        try:
+            piece = await _upload_piece_body(request)
+        except ClientDisconnect:
+            _info("uploadcut", route=route, bytes=offset, ms=round((time.monotonic() - started) * 1000))
+            return Response(status_code=400)
+        if not piece or offset + len(piece) > total:
+            return _answer(400, {"error": UPLOAD_WORDS["size"]}, route=route, close=True)
+        received = await run_in_threadpool(_append_piece, part, piece, offset)
+        if received < total:
+            return _answer(200, {"received": received}, route=route)
+        with part.open("rb") as source:
+            head = source.read(UPLOAD_HEAD)
+        try:
+            url = await _upload_store(part, safe, ext, head, received, time.time_ns(), op)
+        except BaseException:
+            # a whole file that cannot be kept is not asked for again; a piece
+            # refused on the way leaves the part for the sender to continue
+            part.unlink(missing_ok=True)
+            raise
+        _info("upload", route=route, bytes=received, ms=round((time.monotonic() - started) * 1000))
+        return _answer(200, {"url": url}, route=route)
+    except _UploadRefused as refused:
+        return _answer(refused.status, {"error": refused.words}, route=route, close=True)
+    finally:
+        _uploads_arriving.discard(op)
+
+
 async def _get_upload_receipt(request: Request) -> Response:
     """Whether an upload under this operation id is stored, still coming in,
-    or unknown to this server run. On the loop, like the upload itself, so the
-    two never read the receipts from different threads."""
+    partly in (how many bytes a resumable upload has), or unknown to this
+    server run. On the loop, like the upload itself, so the two never read the
+    receipts from different threads."""
     q = _query(request.scope)
     op = q.one("op")
     if not INCIDENT_OP.fullmatch(op):
@@ -18947,9 +19072,15 @@ async def _get_upload_receipt(request: Request) -> Response:
     if op in _uploads_arriving:
         return _answer(200, {"arriving": True}, route=q.path)
     kept = _upload_receipts.get(op)
-    if kept is None:
-        return _plain(404, {"error": "no upload under that id"})
-    return _answer(200, {"url": kept["url"], "size": kept["size"]}, route=q.path)
+    if kept is not None:
+        return _answer(200, {"url": kept["url"], "size": kept["size"]}, route=q.path)
+    try:
+        have = (UPLOADS / f".up-{op}.part").stat().st_size
+    except OSError:
+        have = 0
+    if have:
+        return _answer(200, {"received": have}, route=q.path)
+    return _plain(404, {"error": "no upload under that id"})
 
 
 # -- the agent's long poll ----------------------------------------------------------
