@@ -101,7 +101,7 @@ The keys, on the Mac board and on the phone with a paired keyboard:
 - On the phone, Control + Shift + comma opens and shuts the card list; with it out, up and down walk the tickets, Enter selects the lifted one and shuts the list, and Escape just shuts it.
 - On the phone, Control + Shift + period opens and shuts the card's magic box the same way. Either key swaps out whatever else is open: the card list, the box or the settings. Between the list and the box the card stays down, and one takes the other's place. On a card with no magic box the period opens nothing, and the card bounces to show the key was heard.
 
-The keys with Command or Control also work from a card's typing box and title. The board turns off Chrome shortcuts that would get in the way, such as Save Page, Print, zoom and new tabs; Command + F still finds and Command + R still reloads.
+The keys with Command or Control also work from a card's typing box and title. The board turns off browser shortcuts that would get in the way, such as Save Page, Print, zoom and new tabs; Command + F still finds and Command + R still reloads.
 
 A link in a reply opens a small menu with Copy link and Open in browser (your default browser on the Mac, the phone's browser on the phone); an attachment's link adds Download. A click or tap on a picture shows it large: on the phone as large as the screen holds, on the Mac in the Settings window's place. Pinch it, on the phone's screen or the Mac's trackpad, to zoom up to four times; zoomed, drag it or scroll with two fingers to look around. A double tap or double click zooms to twice at that point and back. At its fitted size a click or tap puts it back; zoomed, Escape does, which works at any size. On the phone, hold a finger on a picture for its menu.
 
@@ -127,7 +127,7 @@ A page an agent made keeps what you set in it: its sliders, boxes and fields, an
 
 ## The reply chime
 
-The Mac board plays a soft two-note bell when an agent's reply makes a card your turn; a burst of replies rings once. While the board's window is in front, replies on the project you are looking at stay quiet. Chrome lets a page play sound only after a click or key press in it, so the chime works from your first one. The speaker at the right end of the top bar mutes it. The phone gets notifications instead (see [The phone page and the bridge](phone.md)).
+The Mac board plays a soft two-note bell when an agent's reply makes a card your turn; a burst of replies rings once. While the board's window is in front, replies on the project you are looking at stay quiet. The speaker at the right end of the top bar mutes it. The phone gets notifications instead (see [The phone page and the bridge](phone.md)).
 
 ## Changes as they happen
 
