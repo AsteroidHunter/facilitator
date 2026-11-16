@@ -1542,7 +1542,7 @@ test("a move that fails in a terminal update says why and when it is tried again
   const done = await world.update({ FAKE_MOVE_STATES: FAILED_STATES });
   assert.equal(done.code, 0, done.stdout + done.stderr);
   assert.match(done.stderr, /⚠ The Facilitator app could not be downloaded\. Check that the Mac is connected to the internet, then try again\./);
-  assert.match(done.stderr, /^  It is tried again the next time the board starts\. To try now: facilitator app install$/m);
+  assert.match(done.stderr, /^  Facilitator tries again the next time the board starts\. To try again now, run: facilitator app install$/m);
   assert.match(done.stdout, /Facilitator updated\./);
   assert.match(done.stdout, /New version: v0\.2\.2/);
   // another cause that is not tried again by itself says only its own line
@@ -1551,7 +1551,7 @@ test("a move that fails in a terminal update says why and when it is tried again
   const held = await other.update({ FAKE_MOVE_STATES: holds });
   assert.equal(held.code, 0, held.stdout + held.stderr);
   assert.match(held.stderr, /⚠ The Facilitator app on this Mac already has a board of its own, so this board was not moved into it\./);
-  assert.doesNotMatch(held.stderr, /tried again the next time/);
+  assert.doesNotMatch(held.stderr, /tries again the next time/);
 });
 
 test("an update the board started leaves the move to the board, and one with nothing asked has no such section", async () => {

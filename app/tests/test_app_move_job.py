@@ -504,8 +504,8 @@ class Command(World):
         self.assertEqual(code, 1, text)
         lines = self.lines(text)
         self.assertIn("⚠ The Facilitator app could not be downloaded. Check that the Mac is connected to the internet, then try again.", lines)
-        self.assertEqual(lines[-1], "It is tried again the next time the board starts. To try now: facilitator app install")
-        self.assertIn("  It is tried again the next time the board starts. To try now: facilitator app install", text.split("\n"))
+        self.assertEqual(lines[-1], "Facilitator tries again the next time the board starts. To try again now, run: facilitator app install")
+        self.assertIn("  Facilitator tries again the next time the board starts. To try again now, run: facilitator app install", text.split("\n"))
 
     def test_an_app_that_is_not_ours_names_its_own_line_and_no_next_try(self):
         fixtures.make_app(self.apps, identifier="com.example.other")

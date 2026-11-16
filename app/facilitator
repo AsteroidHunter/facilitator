@@ -68,12 +68,13 @@
   facilitator app install
       in a cloned folder that is not a developer's: download the Facilitator
       Mac app for this Mac from GitHub, check its signature, put it in
-      Applications and open it; it moves this folder's board in, and
-      facilitator run opens it from then on. The app owns the board: it keeps
-      it running with its window closed and stops it at Quit. In a developer's
-      folder (one set up with tests or a built app): build the app from this
-      checkout's desktop/electron with node and npm and put it in
-      ~/Applications, as before.
+      /Applications (in ~/Applications when /Applications cannot be written)
+      and open it; the app moves this folder's board in, and facilitator run
+      opens it from then on. The app owns the board: it keeps it running with
+      its window closed and stops it at Quit. In a developer's folder (one set
+      up with tests or a built app): build the app from this checkout's
+      desktop/electron with node and npm and put it in ~/Applications, as
+      before.
   facilitator app restart [--dry-run]
       build the app again when its code here changed since your copy was
       built, close the running copy with the board left running, put the new
@@ -4225,9 +4226,11 @@ APP_HELP = """usage: facilitator app install
        facilitator app restart [--dry-run]
 
 install: download the Facilitator app for this Mac from GitHub, check its
-signature, put it in Applications and open it; it moves this folder's board in.
-In a developer's folder (one set up with tests or a built app), it builds the
-app from desktop/electron with node and npm as before.
+signature, put it in /Applications (in ~/Applications when /Applications cannot
+be written) and open it; the app moves this folder's board in. An app already
+in one of those folders is used, and nothing is downloaded. In a developer's
+folder (one set up with tests or a built app), it builds the app from
+desktop/electron with node and npm and puts it in ~/Applications as before.
 
 restart: build the app again when its code here changed since your copy was
 built, close the running copy with the board left running, put the new copy in
@@ -5039,8 +5042,9 @@ pages changed, the board keeps running and a reload shows them.
 
 A cloned folder that is not a developer's moves into the Facilitator Mac app
 with its update: a numbered step asks for it, and the board, on its new code,
-downloads the app for this Mac, checks its signature, puts it in Applications
-and opens it, which moves the board in. Run in a terminal, the update shows
+downloads the app for this Mac, checks its signature, puts it in /Applications
+(~/Applications when /Applications cannot be written) and opens it, which moves
+the board in. Run in a terminal, the update shows
 those steps itself after the board's, or follows the board's run of them; a
 move that fails does not fail the update, and is tried again by itself the
 next time the board starts and with each daily look, or at once with
@@ -5730,8 +5734,9 @@ def cmd_old_board(args):
 # `facilitator _app-move` is one run of it for this cloned folder: the board starts it at
 # its start and with each daily update look, and `facilitator update` and
 # `facilitator app install` run it themselves (or follow the one the board started). The
-# words below are drafts for the person's OK; the page's are in card-logic.ts, and a test
-# keeps the two the same. A failure's line goes with the cause's word (app_download.WHYS).
+# causes' lines in APP_MOVE_WHY are the cover's words (card-logic.ts, a test keeps the two
+# the same) and wait for the person's OK; a failure's line goes with the cause's word
+# (app_download.WHYS). The other words below show only in the terminal and are final.
 APP_MOVE_WHY = {
     "network": "The Facilitator app could not be downloaded. Check that the Mac is connected to the internet, then try again.",
     "server": "The Facilitator app could not be downloaded, because the download site did not answer properly. Try again in a few minutes.",
@@ -5754,7 +5759,7 @@ APP_MOVE_SIGNED = "It is signed by Facilitator's developer and approved by Apple
 APP_MOVE_PLACED = "Put Facilitator in {folder}."
 APP_MOVE_OPENING = "Opening Facilitator. It moves your cards and settings in."
 APP_MOVE_DONE = "Your board is in the Facilitator app now. Open Facilitator from your Applications folder from now on."
-APP_MOVE_LATER = "  It is tried again the next time the board starts. To try now: facilitator app install"
+APP_MOVE_LATER = "  Facilitator tries again the next time the board starts. To try again now, run: facilitator app install"
 # facilitator app install in the app's own board folder
 APP_OWN_BOARD = "This is the Facilitator app's own board, so there is nothing to install."
 
