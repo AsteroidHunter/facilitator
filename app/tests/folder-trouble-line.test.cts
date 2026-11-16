@@ -268,6 +268,14 @@ test("a folder the project takes is asked about at once, even where this page wa
   state = STATE;
 });
 
+test("on the phone the line steps aside while a refusal's toast, which takes the same place, is up", () => {
+  // the toast (toastNote) and the line stand in one place; the line is put after it in the body, so it
+  // would paint over the words saying why a folder chosen in Find folder was refused
+  const html: string = fs.readFileSync(require("node:path").resolve(__dirname, "..", "m.html"), "utf8");
+  assert.match(html, /\n<div id="diagnostictoast" role="status"><\/div>\n/, "the toast is the body's own child");
+  assert.match(html, /#diagnostictoast:not\(:empty\) ~ #foldernote\{visibility:hidden\}/);
+});
+
 test("a project that is no longer in question reads the board again and says nothing", async () => {
   said.length = 0; polled = 0;
   answer = { ok: false, status: 409, json: { error: "this project's folder is not in question" } };

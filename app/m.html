@@ -1742,6 +1742,9 @@
     padding:10px 12px; background:var(--paper); border:var(--edge) solid var(--line);
     border-radius:var(--sq); font:13px/1.4 var(--sans); color:var(--ink); text-align:center}
   #foldernote[hidden], body.home #foldernote{display:none}
+  /* the toast stands in the same place: while it says why a folder chosen in
+     Find folder was refused, the line steps aside, and comes back with it */
+  #diagnostictoast:not(:empty) ~ #foldernote{visibility:hidden}
   #foldernote .fnbtns{display:flex; gap:10px; justify-content:center; margin-top:8px}
   #foldernote button{font:inherit; color:var(--ink); background:var(--card); min-height:36px;
     padding:0 16px; border:var(--edge) solid var(--line); border-radius:999px}
