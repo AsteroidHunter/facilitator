@@ -2792,14 +2792,14 @@ function restedSince(b: HostBox, field: "dockedTs" | "parkedTs" | "doneTs"){ ret
 // screen (heldCards). real asks for the order below alone, which is what the jump
 // to the card that has waited longest reads
 function poolOf(state: HostState, real = false){
-  return sortedPool(state, true, real ? null : heldCards());
+  return sortedPool(state, real ? null : heldCards());
 }
-// the order the board's record gives. scoped narrows it to the page's own scope
+// the order the board's record gives, narrowed to the page's own scope
 // (poolScope), which leaves the order of the cards it keeps as it was. held: the
 // cards that sort in Doing as they stood when they were sent on, each by its
 // copy from that moment, while the rest sort as they are
-function sortedPool(state: HostState, scoped: boolean, held: Map<string, HostBox> | null = null){
-  const keep = scoped && poolScope ? poolScope(state) : null;
+function sortedPool(state: HostState, held: Map<string, HostBox> | null = null){
+  const keep = poolScope ? poolScope(state) : null;
   const sortAs = (x: HostBox) => held?.get(x.id) || x;
   const legacy = (a: HostBox, b: HostBox, newest?: boolean) => {
     // an untouched new card stays on top; the first send drops it into the
@@ -3953,9 +3953,6 @@ function answeredKey(e: Targeted<KeyboardEvent, MaybeElement>, el: Partial<CardP
 // measured, the way the height is, so a press that catches a run turns the
 // fade round from where it stands as well. nothing in a run is a mask, so no
 // frame of it has a dissolve to draw again.
-// change, when given, is what the caller changes in the panel after the run's
-// start is read and before its far end is: a send puts its message into an open
-// sent panel as it cuts it back, so the run starts from what was on screen.
 // the two ends stay on the panel for the length of the run (answSpan), for a
 // page that has to hold one of its own measures still while the panel moves.
 //
@@ -3988,7 +3985,7 @@ function answeredKey(e: Targeted<KeyboardEvent, MaybeElement>, el: Partial<CardP
 // motion the reader has asked not to see is a plain flip, as the old fold's was,
 // and the view is held for it too
 const FOLD_TIMER_MS = 430;   // behind the sheet's run, for a fold with nothing to transition
-function openAnswered(panel: AnsweredPanel, open: boolean, change?: () => void){
+function openAnswered(panel: AnsweredPanel, open: boolean){
   const clip = panel.querySelector<HTMLElement>(".answclip")!;
   const mine = panel.answRun = (panel.answRun || 0) + 1;
   // a cut back, from its start until its landing has told the room: the band
@@ -4016,7 +4013,6 @@ function openAnswered(panel: AnsweredPanel, open: boolean, change?: () => void){
   const whole = view ? view.scrollHeight - heldSlack(view) : 0;
   const wide = view ? clip.getBoundingClientRect().height : 0;
   if (view) holdSlack(view, heldSlack(view) + from);   // room enough that no layout below can pull the scroll
-  if (change) change();
   // a cut always shows the head of the batch, so a lane that was scrolled while
   // the panel stood open starts there; the run below carries the words down
   // to it rather than the lane jumping
@@ -8384,7 +8380,7 @@ function setFlag(id: string, kind: string, want: boolean){
   const section = current && cardSection(current);
   const advance = (kind === "park" || kind === "dock") && want &&
     typeof selectedId !== "undefined" && selectedId === id &&
-    typeof curView === "function" && curView() === section &&
+    curView() === section &&
     current && current.project === activeProject &&
     (section === "todo" || (kind === "park" && section === "docked"));
   const order = advance ? cardDeparture(lastState, id).order : null;
@@ -9543,12 +9539,12 @@ function spinCardId(el: Element){
   const box = el.closest("article.box");
   return box && box.id ? box.id.slice(4) : "";
 }
-// forget every card that no longer works, then (when asked) stamp the frame of
+// forget every card that no longer works, then stamp the frame of
 // each one that does. a card the board still reports green counts as working
 // even while no row or card on the page shows it. this walks every card the
 // board holds, so it runs when the page draws (syncSpinner), which is the only
 // time a card can stop working; the timer's step stamps alone (spinStamp)
-function spinRefresh(stamp: boolean){
+function spinRefresh(){
   const rows = document.querySelectorAll("#tiklist .trow.working");
   const cards = document.querySelectorAll(".cardspin.on");
   const live = new Set<string>();
@@ -9559,7 +9555,7 @@ function spinRefresh(stamp: boolean){
   }
   for (const id of [...spinStarts.keys()]) if (!live.has(id)) spinStarts.delete(id);
   for (const id of [...spinTs.keys()]) if (!live.has(id)) spinTs.delete(id);
-  if (stamp) spinStamp(rows, cards);
+  spinStamp(rows, cards);
 }
 // the frame of each row and card that shows a spinner, and nothing else
 function spinStamp(rows = document.querySelectorAll("#tiklist .trow.working"),
@@ -9586,7 +9582,7 @@ function syncSpinner(){
   } else if (!has && spinTimer != null){
     clearInterval(spinTimer); spinTimer = null;
   }
-  spinRefresh(true);
+  spinRefresh();
 }
 
 // ---- the card's own spinner ------------------------------------------------------------
