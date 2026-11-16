@@ -519,11 +519,15 @@
      that stopped answering says so over it, as on the Mac board */
   #setupcover{z-index:38}
   /* the bubble flying out of a send (.sentmorph, card-tokens.css) is a child of
-     the body too, and stands one under the lowest full-screen overlay this page
-     has (the sign out question, 35), so every one of them, the covers above and
-     the startup curtain among them, is drawn over it and not under it. it stays
-     over the page, the settings and the toasts, which it crosses */
-  :root{--sent-z:34}
+     the body too, and stands over the page, its toasts and its lists, the card
+     link list among them, as it always has. while a full-screen overlay is up it
+     stands one under the lowest of them (the sign out question, 35), so each is
+     drawn over it and not under it: the startup curtain, the sign out question,
+     the board restarting or reloading (until its white has faded), every veil
+     (the downloads' cover, the report sheet), a picture opened full screen, and
+     the server-down screen (body.down) */
+  body.down > .sentmorph,
+  body:has(> #loading, > #signoutask:not([hidden]), > #restarting:is(.on, .said), > .qn-veil.open, > #picfull.on) > .sentmorph{z-index:34}
 
   /* ---- the app is being opened and the board does not answer: a white screen and one line */
   /* over everything, the startup curtain included, and measured the way the
