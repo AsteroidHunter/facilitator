@@ -103,14 +103,14 @@ class Board(E.Board):
             self.assertEqual(self.saved()["rev"], disk, "a crash saved the board")
             [notice] = await self.readings()
             self.assertEqual(notice["text"], RESTARTING)
-            self.assertEqual((notice["box"], notice["owner"], notice["restartable"]), ("m1", "facilitator", True))
+            self.assertEqual((notice["box"], notice["project"], notice["restartable"]), ("m1", "facilitator", True))
             self.assertEqual(notice["report"], {"step": "agent stopped unexpectedly: claude", "reason": RESTARTING,
                                                 "error": "the agent's program ended (exit 1)", "lines": "Error: boom"})
         self.run_(go())
 
     def test_the_pop_up_names_the_project_as_its_pill_does_by_its_folder(self):
         with S._lock:
-            S._box("m3")["owner"] = "scratchy"
+            S._box("m3")["project"] = "scratchy"
             self.assertEqual(S._lane_name("scratchy"), "scratchy", "a lane with no folder is named by its id")
             S._state["projects"] = [{"id": "scratchy", "name": "Not what the pill reads", "dir": "/Users/fixture/scratch/"}]
             self.assertEqual(S._lane_name("scratchy"), "scratch")
@@ -156,13 +156,13 @@ class Board(E.Board):
     def test_a_later_notice_for_the_same_agent_replaces_the_earlier_and_another_agents_stays(self):
         async def go():
             with S._lock:
-                S._box("m3")["owner"] = "other"      # a second project's agent
+                S._box("m3")["project"] = "other"      # a second project's agent
             await self.crash({"restartable": True, "agent": "claude"})
             await self.crash({"restartable": True, "agent": "claude"}, box="m3")
             # the agent could not be restarted after all: the earlier "is restarting it" is no longer true
             _, said = await self.crash({"restartable": False, "why": "sign-in", "agent": "claude"}, box="m1")
             shown = await self.readings()
-            self.assertEqual([(c["owner"], c["restartable"]) for c in shown], [("other", True), ("facilitator", False)])
+            self.assertEqual([(c["project"], c["restartable"]) for c in shown], [("other", True), ("facilitator", False)])
             self.assertEqual(shown[1]["id"], said["id"])
             self.assertEqual(shown[1]["text"], SIGNED_OUT)
         self.run_(go())
@@ -170,7 +170,7 @@ class Board(E.Board):
     def test_ok_on_either_page_takes_it_off_both_and_an_old_one_is_not_shown(self):
         async def go():
             with S._lock:
-                S._box("m2")["owner"] = "other"      # two projects' agents keep a notice each
+                S._box("m2")["project"] = "other"      # two projects' agents keep a notice each
             await self.crash({"restartable": True})
             _, said = await self.crash({"restartable": True}, box="m2")
             first, second = await self.readings()
@@ -210,7 +210,7 @@ class Board(E.Board):
             _, desk = await self.page("GET", "/state")
             self.assertNotIn("replyReport", next(b for b in desk["boxes"] if b["id"] == "m2"), status)
             await self.page("POST", "/send", "box=m1", b"Try again")
-            await self.agent("GET", "/wait", "owner=facilitator&timeout=2&agent=claude")
+            await self.agent("GET", "/wait", "project=facilitator&timeout=2&agent=claude")
             await self.agent("POST", "/reply", "box=m1", b"Started now.")
             _, desk = await self.page("GET", "/state")
             self.assertNotIn("replyReport", card(desk))
@@ -234,7 +234,7 @@ class Operator(unittest.TestCase):
 
     @staticmethod
     def names(client):
-        return [name for name, _ in client.subagents()]
+        return [one["name"] for one in client.subagents()]
 
     def test_the_subagents_running_are_kept_by_the_exact_id_that_started_each_until_each_ends(self):
         c = self.client()
@@ -252,6 +252,9 @@ class Operator(unittest.TestCase):
         self.update(c, sessionUpdate="tool_call", toolCallId="sp", title="spawnAgent", status="completed",
                     rawInput={"receiverThreadIds": ["th1"], "prompt": "Read the logs"})
         self.assertEqual(self.names(c), ["Check the docs", "Older task", "Read the logs"])
+        # each is named by its ID, which the crash message gives the agent: a Claude subagent's task, a Codex one's thread
+        self.assertEqual([(one["id"], one["path"]) for one in c.subagents()],
+                         [("ta1", None), ("tt1", None), ("th1", None)])
         # the command's end, and the Agent call's own tool call ending, end no subagent
         self.task(c, subtype="task_notification", task_id="tb1", tool_use_id="b1", run_id="r3", status="completed")
         self.update(c, sessionUpdate="tool_call_update", toolCallId="a1", status="completed",
@@ -268,15 +271,27 @@ class Operator(unittest.TestCase):
         self.task(c, subtype="task_notification", task_id="tt1", tool_use_id="t1", run_id="r2", status="completed")
         self.assertEqual(self.names(c), [])
 
-    def test_the_agent_is_told_why_its_program_stopped_and_the_subagents_it_lost(self):
+    def test_the_agent_is_told_why_its_program_stopped_and_the_workers_it_lost_with_their_ids_and_what_to_do(self):
         claim = {"box": "m1", "title": "stt", "messages": ["fix it"]}
-        text = cards.crash_text(claim, "exit 1: Error: boom", ["Check the docs", "Read the logs"])
+        # a name alone is how a record an earlier operator left names one
+        lost = [{"name": "Check the docs", "id": "ta1"}, "Read the logs"]
+        text = cards.crash_text(claim, "exit 1: Error: boom", lost)
         self.assertTrue(text.startswith(cards.prompt_text(claim) + "\n\n"))
         self.assertIn("Your last turn on this card ended because the agent's program stopped (exit 1: Error: boom). "
                       "Check what you already did, such as files, branches and posts, before redoing anything, "
                       "then carry on.", text)
-        self.assertTrue(text.endswith("still needs:\n- Check the docs\n- Read the logs"))
-        self.assertNotIn("subagents", cards.crash_text(claim, "exit 1"))
+        tail = text.split("then carry on.\n\n", 1)[1]
+        self.assertEqual(tail, "These workers were running when it stopped, and stopped with it:\n\n"
+                               "- Check the docs (agent ID ta1)\n"
+                               "- Read the logs (its agent ID is in the result of the call that started it)\n\n"
+                               + cards.CUT_OFF_RULES["claude"] % (cards.CARRY_ON, cards.NEW_WORKER))
+        self.assertIn("with the SendMessage tool, with to set to its agent ID", tail)
+        self.assertNotIn("workers", cards.crash_text(claim, "exit 1"))
+        # Codex's are named by their paths and carried on with followup_task
+        codex = cards.crash_text(claim, "exit 1", [{"name": "counter", "id": "T1", "path": "/root/counter"}], "codex")
+        self.assertIn("- counter (path /root/counter)", codex)
+        self.assertIn("with followup_task, to its path", codex)
+        self.assertNotIn("SendMessage", codex)
 
     def test_the_reason_is_said_by_the_exit_status_and_the_last_words(self):
         self.assertEqual(lanes._crash_reason("the agent's program ended (exit 1): Error: boom"), "exit 1: Error: boom")

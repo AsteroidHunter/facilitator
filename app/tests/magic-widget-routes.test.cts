@@ -18,7 +18,7 @@ const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixtu
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const PASS = "widget-fixture-pass-7";
 const SEED = { title: "widget fixture", items: [
-  { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
+  { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
 ] };
 const PAGE = "<!doctype html><p>a widget</p><script>facilitator.ready()</script>";
 let board: BoardFixture;
@@ -59,9 +59,9 @@ async function ownHistory(id: string) {
   return { pending: c!.pendingTexts, reply: c!.reply, replies: c!.replies, answered: c!.answered, thread };
 }
 async function claim(): Promise<WidgetTestsClaim> {
-  const r = await agent("GET", "/wait?owner=facilitator&timeout=12&agent=opus");
+  const r = await agent("GET", "/wait?project=facilitator&timeout=12&agent=opus");
   assert.equal(r.status, 200);
-  if (r.body.ack) assert.equal((await agent("POST", `/ack?owner=facilitator&token=${r.body.ack}`)).status, 200);
+  if (r.body.ack) assert.equal((await agent("POST", `/ack?project=facilitator&token=${r.body.ack}`)).status, 200);
   return r.body;
 }
 
@@ -79,7 +79,7 @@ test("only an html page named with widget= is a widget, and other boxes read as 
     assert.match((await fill("0", extra)).body.error, words);
   assert.match((await agent("POST", "/magic?box=0&kind=text&widget=issues", "words")).body.error, /only an html page/);
   // a plain page and a text box are no widget: nothing reaches their agent
-  const other = (await agent("POST", "/create?owner=facilitator", "plain boxes")).body.id;
+  const other = (await agent("POST", "/create?project=facilitator", "plain boxes")).body.id;
   for (const [kind, body] of [["html", "<p>a mock</p>"], ["text", "words"]]) {
     await agent("POST", `/magic?box=${other}&kind=${kind}`, body);
     assert.deepEqual(Object.keys((await card(other))!.magic!).sort(), ["kind", "open", "rev", "ts"]);
@@ -100,7 +100,7 @@ test("the person's message reaches the agent beside the card's messages, marked,
   assert.deepEqual(Object.keys(sent.body).sort(), ["box", "id", "ok"]);
   assert.deepEqual(await ownHistory("0"), before, "the message landed on the card");
   assert.equal((await card("0"))!.magic!.wrev, 1);
-  assert.deepEqual(await agent("GET", "/unread?owner=facilitator").then(r => r.body), { queued: 1, claimed: 0 });
+  assert.deepEqual(await agent("GET", "/unread?project=facilitator").then(r => r.body), { queued: 1, claimed: 0 });
   const [row] = await rows("widget");
   assert.deepEqual({ box: row.box, text: row.text, widget: row.widget, about: row.about },
     { box: "0", text: "Is this still needed?", widget: "issues", about: "t12-login" });
@@ -114,17 +114,17 @@ test("the person's message reaches the agent beside the card's messages, marked,
     [{ from: "widget", widget: "issues", about: "t12-login", text: "Is this still needed?" }]);
   assert.ok(got.widget_messages![0].ts > 0);
   // nothing new: /fresh reads exactly as it always did
-  assert.deepEqual((await agent("GET", "/fresh?owner=facilitator")).body,
+  assert.deepEqual((await agent("GET", "/fresh?project=facilitator")).body,
     { box: "0", messages: [], message_via: [], message_by: [], message_agent: [] });
   // a second message mid-work comes from /fresh, once the hold has run out
   await pause(1100);
   assert.equal((await send("0", "And on the phone?", "t12-login")).status, 200);
-  assert.equal((await agent("GET", "/fresh?owner=facilitator")).body.widget_messages, undefined, "handed over inside the hold");
+  assert.equal((await agent("GET", "/fresh?project=facilitator")).body.widget_messages, undefined, "handed over inside the hold");
   await pause(3700);
-  const fresh: WidgetTestsFresh = (await agent("GET", "/fresh?owner=facilitator")).body;
+  const fresh: WidgetTestsFresh = (await agent("GET", "/fresh?project=facilitator")).body;
   assert.deepEqual(fresh.widget_messages!.map(m => m.text), ["And on the phone?"]);
   assert.deepEqual(fresh.messages, []);
-  assert.deepEqual(await agent("GET", "/unread?owner=facilitator").then(r => r.body), { queued: 0, claimed: 2 });
+  assert.deepEqual(await agent("GET", "/unread?project=facilitator").then(r => r.body), { queued: 0, claimed: 2 });
   // a page cannot answer for the agent; an answer about another id answers nothing
   assert.equal((await page("POST", "/magic/answer?box=0&about=t12-login", "forged")).status, 403);
   let answer = await agent("POST", "/magic/answer?box=0&about=t13-other&agent=opus", "Not this one.");
@@ -132,7 +132,7 @@ test("the person's message reaches the agent beside the card's messages, marked,
   answer = await agent("POST", "/magic/answer?box=0&about=t12-login&agent=opus", "Yes, and the phone too.");
   assert.equal(answer.status, 200);
   assert.deepEqual([answer.body.answered, answer.body.released], [2, true]);
-  assert.deepEqual(await agent("GET", "/unread?owner=facilitator").then(r => r.body), { queued: 0, claimed: 0 });
+  assert.deepEqual(await agent("GET", "/unread?project=facilitator").then(r => r.body), { queued: 0, claimed: 0 });
   assert.deepEqual(await ownHistory("0"), before, "the answer landed on the card");
   const rec = await record("0");
   assert.deepEqual(rec.thread.map(({ ts, ...m }) => m), [
@@ -143,7 +143,7 @@ test("the person's message reaches the agent beside the card's messages, marked,
   ]);
   assert.deepEqual((await rows("widget_answer")).map(e => [e.about, e.text, e.answered]),
     [["t13-other", "Not this one.", 0], ["t12-login", "Yes, and the phone too.", 2]]);
-  assert.equal((await agent("GET", "/wait?owner=facilitator&timeout=1")).body.idle, true, "the card was handed out again");
+  assert.equal((await agent("GET", "/wait?project=facilitator&timeout=1")).body.idle, true, "the card was handed out again");
 });
 
 test("a reply on the card still works, and takes the widget messages its claim held", async () => {
@@ -159,15 +159,15 @@ test("a reply on the card still works, and takes the widget messages its claim h
   assert.deepEqual([answer.body.answered, answer.body.released], [1, false]);
   assert.equal((await agent("POST", "/reply?box=0", "Answered on the card.")).status, 200);
   assert.equal((await card("0"))!.reply, "Answered on the card.");
-  assert.deepEqual(await agent("GET", "/unread?owner=facilitator").then(r => r.body), { queued: 0, claimed: 0 });
+  assert.deepEqual(await agent("GET", "/unread?project=facilitator").then(r => r.body), { queued: 0, claimed: 0 });
   // a widget message answered by a reply alone is not handed out again
   await pause(1100);
   assert.equal((await send("0", "Only in the widget", "t2")).status, 200);
   got = await claim();
   assert.deepEqual([got.messages, got.widget_messages!.length], [[], 1]);
   assert.equal((await agent("POST", "/reply?box=0", "A reply on the card.")).status, 200);
-  assert.deepEqual(await agent("GET", "/unread?owner=facilitator").then(r => r.body), { queued: 0, claimed: 0 });
-  assert.equal((await agent("GET", "/wait?owner=facilitator&timeout=1")).body.idle, true);
+  assert.deepEqual(await agent("GET", "/unread?project=facilitator").then(r => r.body), { queued: 0, claimed: 0 });
+  assert.equal((await agent("GET", "/wait?project=facilitator&timeout=1")).body.idle, true);
 });
 
 test("the widget's messages, answers and memory outlast a new page of its name and a restart; another name starts empty", async () => {
@@ -257,7 +257,7 @@ test("the phone may read a widget and send in it, and never reaches the answer r
 });
 
 test("a card deleted for good takes its widget's record with it, and one with a conversation is not empty", async () => {
-  const id = (await agent("POST", "/create?owner=facilitator", "")).body.id;
+  const id = (await agent("POST", "/create?project=facilitator", "")).body.id;
   await fill(id);
   const rev = (await card(id))!.magic!.rev;
   assert.equal((await page("POST", `/magic/state?box=${id}&rev=${rev}`, JSON.stringify({ state: { shown: "t1" } }))).status, 200);
@@ -267,7 +267,7 @@ test("a card deleted for good takes its widget's record with it, and one with a 
   assert.equal(await card(id), undefined, "an empty card was kept");
   assert.deepEqual(await mine(), []);
   // a card whose widget holds a conversation is closed, never deleted
-  const talked = (await agent("POST", "/create?owner=facilitator", "")).body.id;
+  const talked = (await agent("POST", "/create?project=facilitator", "")).body.id;
   await fill(talked);
   await pause(1100);
   assert.equal((await send(talked, "keep this", "t1")).status, 200);

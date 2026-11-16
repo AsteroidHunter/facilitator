@@ -90,7 +90,7 @@ interface ComposeWalkOwnItem extends ComposeWalkContainer {
 // a line inside a list that is not an item of its own (cont): the item it belongs to,
 // whether it is a lazy line, written short of the item's words, and its indent
 interface ComposeWalkCont {
-  owner: ComposeWalkItem;
+  project: ComposeWalkItem;
   lazy: boolean;
   indent: number;
 }

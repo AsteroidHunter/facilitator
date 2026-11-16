@@ -37,7 +37,7 @@ function logicWith(state: { boxes: object[] }, newest?: string) {
     AbortSignal: { timeout: () => undefined },
     CardMarkdown: { render: text => String(text || "") },
     fetch: () => Promise.resolve({ ok: true, status: 200, json: async () => ({}) }),
-    els: {}, lastState: state, selectedId: null, activeOwner: "lane", lastSel: {},
+    els: {}, lastState: state, selectedId: null, activeProject: "lane", lastSel: {},
     select: (id, opts) => calls.push(id),
     deselect: () => {},
   };
@@ -47,7 +47,7 @@ function logicWith(state: { boxes: object[] }, newest?: string) {
   if (newest !== undefined) vm.runInContext(`waitNewestFirst = () => ${newest}`, sandbox);
   return { sandbox, calls };
 }
-const card = (id: string, extra: Record<string, unknown>) => ({ id, owner: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
+const card = (id: string, extra: Record<string, unknown>) => ({ id, project: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
   replies: 1, agentTs: 1, ts: 1, pending: 0, done: false, parked: false, ...extra });
 
 function board() {
@@ -152,9 +152,11 @@ test("the store keeps it like its neighbours: set, read back, removed, and sent 
 // ---- the row, on both pages ------------------------------------------------------------
 function row(source: string, from: string, to: string) {
   const html = between(source, from, to);
-  const group = /<div data-section="appearance" data-label="Appearance">[\s\S]*?<\/div>\s*<\/div>/.exec(html);
-  assert.ok(group, "no Appearance section");
-  return group[0];
+  // the Appearance group runs from its own opening to the next section's
+  const at = html.indexOf('<div data-section="appearance" data-label="Appearance">');
+  assert.ok(at >= 0, "no Appearance section");
+  const next = html.indexOf('<div data-section="', at + 1);
+  return html.slice(at, next < 0 ? undefined : next);
 }
 const ROWS = {
   mac: () => row(MAC, '<div id="setsrc"', '<div id="appframe"'),
@@ -187,7 +189,7 @@ function macPage(stored: Record<string, string> = {}) {
     document: { getElementById: element, body: { classList: { add() {}, remove() {} } } },
     settingsStore: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)),
                      removeItem: k => store.delete(k) },
-    settingsOverlay: (host, source, opts) => ({ open: () => opts.onOpen() }),
+    settingsOverlay: (host, source, opts) => ({ open: () => opts.onOpen(), page: { shows: () => false, focus() {} } }),
     ComposeFormat: { enabled: () => false, setEnabled() {}, onChange() {}, preload() {} },
     lastState: { boxes: [] }, renderCarousel: state => repaints.push(state),
     fetch: async () => ({ ok: false }),   // the Profile section's reading, not under test here
@@ -195,6 +197,10 @@ function macPage(stored: Record<string, string> = {}) {
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),   // the bar's bug and its sheet, tested there too
     controlShiftEnter: () => false, bareControlEnter: () => false,
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},   // the curse words switch, tested in curse-words-switch.test.cjs
+    settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }),   // the Agents section's model pick and auto-handoff field, not under test here
+    // the agents' sign-in rows, tested in settings-sign-in-rows.test.cts; no Mac app is behind this window
+    window: {},
+    agentSignInRows: () => ({ read() {}, close() {}, lines: () => [], begin() {}, press() {}, stop() {}, isOpen: () => false }),
   } satisfies WaitOrderMacSandbox);
   // the page's own line that answers for the option, then its settings block
   vm.runInContext(between(MAC, "waitNewestFirst = () =>", "\n") + "\n", context);

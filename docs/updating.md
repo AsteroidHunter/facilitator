@@ -20,7 +20,7 @@ The box says which version is downloaded and has two buttons, Restart now and La
 
 Until then the box waits. Once it is up, it stays until you answer it.
 
-- **Restart now** closes Facilitator and opens it again on the new version. If something is running by then, Facilitator first asks its usual "Quit Facilitator?" question. Its other quit questions still apply, such as a command still running in the app's terminal or a file with changes you have not saved. Cancel keeps everything as it was.
+- **Restart now** closes Facilitator and opens it again on the new version. Your agents keep running through it, so it does not ask "Quit Facilitator?". An update that brings a new Python is the exception: it ends the agents for that moment, and each picks its conversation up again. The other quit questions still apply, such as a command still running in the app's terminal or a file with changes you have not saved. Cancel keeps everything as it was.
 - **Later** puts the box away for 24 hours. It comes back at the next quiet moment after that.
 
 Nothing restarts by itself, so an update never cuts an agent's work short. If you ignore the box, the new version is used the next time you quit and open Facilitator.

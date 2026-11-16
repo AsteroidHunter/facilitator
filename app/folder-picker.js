@@ -144,6 +144,8 @@
     constructor(opts = {}, deps = {}){
       this.kind = opts.kind === "drop" ? "drop" : "panel";
       this.chooseFn = typeof opts.choose === "function" ? opts.choose : null;
+      this.startAt = typeof opts.start === "string" ? opts.start : "";   // the folder it opens on, when it is not home
+      this.skipTrust = opts.skipTrust === true;     // a chosen folder is not asked about, as for a project's folder found again
       this.ask = deps.ask || askBoard;
       this.store = "store" in deps ? deps.store : storeOf();
       this.now = deps.now || (() => Date.now());
@@ -187,6 +189,8 @@
       this.machines = list;
       this.machineId = list[0].id;
       this.place = "home";
+      // the folder asked for first, and the home folder when that cannot be listed
+      if (this.startAt && await this.go(this.startAt, { place: "home", base: list[0].top })) return true;
       return this.go(list[0].home, { place: "home", base: list[0].top });
     }
 
@@ -381,7 +385,7 @@
       const folder = { machine: this.machineId, path: L.path, name: L.name, short: L.short };
       this.busy = true; this.note = "";
       this.changed();
-      const known = await this.trusted(folder);
+      const known = this.skipTrust ? null : await this.trusted(folder);
       this.busy = false;
       if (typeof known === "string"){ this.note = known; this.changed(); return null; }
       if (known && !known.trusted){

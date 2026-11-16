@@ -38,6 +38,30 @@ interface BoardFolderOptions {
   probe?: (port: number) => Promise<boolean>;
 }
 
+// the Node the app puts in the board folder (node-copy.js): the board folder, the app's resources (where
+// Resources/node holds the licence and pin.json, and Helpers/node is beside it), the log, and, for the tests,
+// the per-user temporary folder to look in for the retired agent host's socket folder
+interface NodeCopyOptions {
+  folder: string;
+  resources: string;
+  log: Logger;
+  temp?: string;
+}
+
+// Resources/node/pin.json as the build writes it (scripts/node.mjs, bundlePin): the Node release, the chip and the
+// SHA-256 of the pinned tarball, which stamps the copy
+interface NodeCopyPin {
+  version: string;
+  arch: "arm64" | "x64";
+  tarball_sha256: string;
+}
+
+// what putting the Node in place came to: ready (whether a copy was made now, and whether the retired host's socket
+// folder was removed), or the step that failed with the sentence the status view shows
+type NodeCopyResult =
+  | { ok: true; placed: boolean; version: string; hostFolderRemoved: boolean }
+  | { ok: false; step: "damaged" | "node"; text: string; code?: string };
+
 // what laying out a release build's board folder came to (board-folder.js): either
 // ready (what was done, and whether the first-open setup still has to run; for a
 // Facilitator Uno board, whether it is not set up yet, in which case nothing was made), or the step
@@ -334,58 +358,6 @@ interface PassOptions {
   now?: () => number;
 }
 
-// the agent host (agent-host.js): one agent it runs, as its table names it (the adapter's
-// entry inside the pin folder, the variables the entry adds, and those of them that name a
-// place, which must be inside the pin folder); a request checked, ready to fork; one row of ps
-interface HostAgent {
-  package: string;
-  entry: string;
-  env: string[];
-  inside: string[];
-}
-interface HostStart {
-  agent: string;
-  pin: string;
-  entry: string;
-  cwd: string;
-  env: Record<string, string>;
-}
-interface ProcessRow {
-  pid: number;
-  ppid: number;
-  zombie: boolean;
-}
-// what the host forks with, and the part of electron's UtilityProcess it uses (a test passes a stand-in)
-interface HostForkOptions {
-  cwd: string;
-  env: Record<string, string>;
-  stdio: ["ignore", "pipe", "pipe"];
-  serviceName: string;
-}
-interface HostChild {
-  pid: number | undefined;
-  stdout: NodeJS.ReadableStream | null;
-  stderr: NodeJS.ReadableStream | null;
-  postMessage(message: unknown): void;
-  kill(): boolean;
-  on(event: "spawn", listener: () => void): unknown;
-  on(event: "exit", listener: (code: number) => void): unknown;
-  on(event: "error", listener: (type: string, location: string, report: string) => void): unknown;
-}
-// what the host is given: the board's folder, the home folder, agent-shim.js and the fork; a
-// test also passes its own signals, its own read of the processes, a shorter grace and a socket
-interface AgentHostOptions {
-  board: string;
-  home: string;
-  shim: string;
-  fork: (modulePath: string, args: string[], options: HostForkOptions) => HostChild;
-  log: Logger;
-  kill?: (pid: number, signal: NodeJS.Signals | 0) => void;
-  processes?: () => Promise<ProcessRow[] | null>;
-  graceMs?: number;
-  socket?: string;
-}
-
 // what the downloaded app's update is given (app-update.js): electron's updater (or a
 // stand-in), the app's own version, the release feed's address for this chip, whether
 // this is a test run and the loopback address it names, the board's address and the
@@ -434,12 +406,12 @@ type ReportSent = { ok: true; report: ReportProperties } | { ok: false; error: s
 // usual, how its own Quit is started (with its agents question skipped or not), and the log. the
 // update's part: the plan Restart now follows, and the updater's restart
 interface UpdateRestartUpdate {
-  restartPlan(): Promise<{ go: boolean; ask: boolean }>;
+  restartPlan(): { go: boolean };
   install(): void;
 }
 interface UpdateRestartOptions {
   update: () => UpdateRestartUpdate | null;
   running: () => boolean;
-  startQuit: (skipAgents: boolean) => void;
+  startQuit: () => void;
   log: Logger;
 }

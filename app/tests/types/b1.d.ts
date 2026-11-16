@@ -146,7 +146,7 @@ interface ChatFailedMarkNet {
 // (boardBox): its id, lane and place, and the final replies the board counts on it
 interface DesktopHistoryArrivalBox {
   id: string;
-  owner: string;
+  project: string;
   done: boolean;
   parked: boolean;
   replies: number;

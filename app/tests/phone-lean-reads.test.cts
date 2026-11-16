@@ -44,16 +44,17 @@ before(async () => {
       // these cases are about lean reads, not the typing hold
       // (typing-hold.test.cjs), so a message sent here is free to go out at once
       ["TYPING_HOLD = 3.5", "TYPING_HOLD = 0.0"],
-      [`            box["title"] = _entered_title(box.get("owner", "facilitator"), text)\n        _log("title", bid, box["title"])`,
-       `            box["title"] = _entered_title(box.get("owner", "facilitator"), text)\n` +
+      [`            box["title"] = _entered_title(box.get("project", "facilitator"), text)\n        _log("title", bid, box["title"])`,
+       `            box["title"] = _entered_title(box.get("project", "facilitator"), text)\n` +
        `        if box["title"] == "Moved to the end":\n` +
        `            _state["boxes"].remove(box)\n` +
        `            _state["boxes"].append(box)\n` +
        `        _log("title", bid, box["title"])`],
-      [`        "testing": bool(b.get("testing", False)),\n    }\n\n\ndef _live_section`,
+      // the last field of a card as the phone reads it (_phone_box), and the closing of its dict
+      [`        "testing": bool(b.get("testing", False)),\n    }\n`,
        `        "testing": bool(b.get("testing", False)),\n` +
        `        "probe": (HERE / "probe.txt").read_text() if b["id"] == "m1" and (HERE / "probe.txt").exists() else "",\n` +
-       `    }\n\n\ndef _live_section`],
+       `    }\n`],
     ],
   });
 });
@@ -94,7 +95,9 @@ const plain: (value: unknown) => any = value => JSON.parse(JSON.stringify(value)
 // the page's mergeReading on its own
 function pageMerge(){
   const ctx = vm.createContext({});
-  vm.runInContext(html.slice(html.indexOf("function mergeReading("), html.indexOf("// the fetch and the render each get")), ctx);
+  // the function alone, up to its own closing brace: the page's covers are made after it
+  const from = html.indexOf("function mergeReading(");
+  vm.runInContext(html.slice(from, html.indexOf("\n}\n", from) + 3), ctx);
   return ctx.mergeReading;
 }
 
@@ -122,11 +125,17 @@ function page({ legacy = false, patches = [] }: { legacy?: boolean; patches?: [s
                 querySelector: () => ({ textContent: "", classList: flags, querySelector: () => ({ textContent: "" }) }) },
     window: {}, phoneDeveloperMode: false,
     tracePhone: () => ({}), endPhoneTrace(){}, noteDoing(){}, askIds: () => [], reconcileOps(){},
-    validateOwners(){}, holdFlags: state => state, apply(){}, renderTickets(){ drawn++; }, syncSelectedHistory(){},
+    validateProjects(){}, holdFlags: state => state, apply(){}, renderTickets(){ drawn++; }, syncSelectedHistory(){},
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, wakeOps(){},
     cardsMoving: () => false, stampText: () => "",
     remoteFaded: () => false, showRemoteFade(){},   // a server's projects fade while its link is down; none is here
     sentCatchUp(){},   // no card is built here, so no sent panel waits on a send (phone-sent-catch-up.test.cjs)
+    // the cover over a board that is restarting or a page reloading onto new files (restartCover,
+    // phone-restart-cover.test.cts) and the one over the downloads the agents wait on (setupView,
+    // setup-view-unit.test.cts), never up here, and the pop-ups and page checks a reading can carry
+    restartCover: () => ({ away(){}, answered(){}, codeSeen(){}, listens(){}, waiting: () => false, listening: () => false }),
+    setupView: () => ({ see(){}, isOpen: () => false }), crashNotices(){}, magicChecks(){},
+    speechWatch(){},   // speech to text's own watch on a reading (speech-watch tests), off here
     reportProblem(kind, e){ problems.push(e.message); },
     async fetch(url, opts = {}){
       const target = new URL(url, board.origin);
@@ -149,7 +158,7 @@ function page({ legacy = false, patches = [] }: { legacy?: boolean; patches?: [s
     },
   } satisfies PhoneLeanReadsSandbox);
   vm.runInContext(
-    `let lastState = null, pollFails = 0, wantBox = null, validOwners = new Set(), activeOwner = "facilitator",` +
+    `let lastState = null, pollFails = 0, wantBox = null, validProjects = new Set(), activeProject = "facilitator",` +
     ` selectedId = null, opsStarted = true;\n${block}\n` +
     `globalThis.probe = { poll, settle: async () => { while (pollRun) await pollRun; },` +
     ` get lastState(){ return lastState; }, get lastRev(){ return lastRev; }, get pollFails(){ return pollFails; } };`,
@@ -218,7 +227,7 @@ test("the page takes only the changed cards and draws the board a whole reading 
   await sameAsWhole(p, "first reading");
   assert.equal((await p.read()).changed, false);
   const start = p.lastState.boxes;
-  const open = start.filter(b => !b.done && !b.parked && b.owner === "facilitator").map(b => b.id);
+  const open = start.filter(b => !b.done && !b.parked && b.project === "facilitator").map(b => b.id);
   const step = async (label: string, change: () => Promise<unknown>, expect: (got: PhoneLeanReadsPageAnswer) => void) => {
     await change();
     const got = await p.read();
@@ -239,7 +248,7 @@ test("the page takes only the changed cards and draws the board a whole reading 
     assert.deepEqual(got.cards, ["m651"]);
   });
   let made: { id: string };
-  await step("a new card", async () => { made = await post("/create?owner=facilitator&op=lean-make-0001", ""); }, got => {
+  await step("a new card", async () => { made = await post("/create?project=facilitator&op=lean-make-0001", ""); }, got => {
     assert.deepEqual(got.cards, [made.id]);
     assert.equal(typeof got.after![made.id], "string", "the new card came without its place");
     assert.equal(got.ids, false);
@@ -247,13 +256,13 @@ test("the page takes only the changed cards and draws the board a whole reading 
   });
   const three: string[] = [];
   await step("three new cards, two of them one after the other", async () => {
-    for (const owner of ["wiki", "wiki", "tokens"]) three.push((await post(`/create?owner=${owner}`, "")).id);
+    for (const project of ["wiki", "wiki", "tokens"]) three.push((await post(`/create?project=${project}`, "")).id);
   }, got => {
     assert.deepEqual([...got.cards].sort(), [...three].sort());
     assert.equal(got.after![three[1]], three[0], "the second wiki card was not placed after the first");
   });
   await step("a card in an empty lane, first on the board", async () => {
-    three.push((await post("/create?owner=spare", "")).id);
+    three.push((await post("/create?project=spare", "")).id);
   }, got => {
     assert.equal(got.after![three.at(-1)!], "");
   });
@@ -397,7 +406,7 @@ test("a message's delivery state alone reaches the phone in a lean reading", asy
   for (const b of (await whole()).boxes) if (b.pending) await post(`/dismiss?box=${b.id}`);
   const p = page(), late = page();
   await p.read();
-  const target = p.lastState.boxes.find(b => b.owner === "facilitator" && !b.done && !b.parked).id;
+  const target = p.lastState.boxes.find(b => b.project === "facilitator" && !b.done && !b.parked).id;
   const mine = () => plain(p.lastState.boxes.find(b => b.id === target));
   const moved = (before: Record<string, unknown>, after: Record<string, unknown>) => Object.keys(after).filter(k => JSON.stringify(after[k]) !== JSON.stringify(before[k]));
   const step = async (label: string, change: () => Promise<unknown>, states: string[]) => {
@@ -414,11 +423,11 @@ test("a message's delivery state alone reaches the phone in a lean reading", asy
   await late.read();
   let token: string;
   await step("the message handed over, not yet confirmed", async () => {
-    const got = (await get<{ box: string; ack: string }>("/wait?owner=facilitator&timeout=3&agent=marks")).body;
+    const got = (await get<{ box: string; ack: string }>("/wait?project=facilitator&timeout=3&agent=marks")).body;
     assert.equal(got.box, target, JSON.stringify(got));
     token = got.ack;
   }, ["sent"]);
-  const acked = await step("the claim confirmed", () => post(`/ack?owner=facilitator&token=${token}`), ["delivered"]);
+  const acked = await step("the claim confirmed", () => post(`/ack?project=facilitator&token=${token}`), ["delivered"]);
   assert.deepEqual(acked, ["pendingStates"], "the ack moved more than the message's state, so this is not the state alone");
   // a page that last read before the hand-over takes the hand-over and the ack in one reading
   const caught = await late.read();
@@ -432,7 +441,7 @@ test("a message's delivery state alone reaches the phone in a lean reading", asy
   assert.equal(refused.status, 400);
   await sameAsWhole(p, "a refused progress update over the claim");
   await step("a second message while the claim is held", () => post(`/send?box=${target}`, "Invented second message"), ["delivered", "sent"]);
-  const folded = await step("the second message folded into the confirmed claim", () => get("/fresh?owner=facilitator"),
+  const folded = await step("the second message folded into the confirmed claim", () => get("/fresh?project=facilitator"),
     ["delivered", "delivered"]);
   assert.ok(folded.includes("pendingStates"), `the fold did not move the states: ${folded}`);
   await step("the answer lands", () => post(`/reply?box=${target}`, "Invented answer"), []);

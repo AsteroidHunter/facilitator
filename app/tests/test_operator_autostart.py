@@ -172,10 +172,10 @@ class Wanted(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="autostart-run-")).resolve()
         (self.dir / "seed.json").write_text(json.dumps({"title": "autostart", "items": [
-            {"id": "m1", "bucket": "meta", "title": "A question", "owner": "demo"},
-            {"id": "m2", "bucket": "meta", "title": "Another", "owner": "other"},
-            {"id": "m3", "bucket": "meta", "title": "On the server", "owner": "lab"},
-            {"id": "m4", "bucket": "meta", "title": "No words yet", "owner": "demo"},
+            {"id": "m1", "bucket": "meta", "title": "A question", "project": "demo"},
+            {"id": "m2", "bucket": "meta", "title": "Another", "project": "other"},
+            {"id": "m3", "bucket": "meta", "title": "On the server", "project": "lab"},
+            {"id": "m4", "bucket": "meta", "title": "No words yet", "project": "demo"},
         ]}))
         self.paths = mock.patch.multiple(
             S, STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
@@ -190,17 +190,18 @@ class Wanted(unittest.TestCase):
         S._lane_start = self.now - 60 * MINUTE      # the board started a while ago
         for kept in (S._lane_heard, S._keepers, S._keep_ended, S._typed_at):
             kept.clear()
+        S._folder_trouble.clear()
         S._load()
         S._state["projects"] = [{"id": "demo", "name": "Demo", "dir": "/home/you/demo"},
                                 {"id": "other", "name": "Other", "dir": "/home/you/other"},
                                 {"id": "lab", "name": "Lab", "dir": "/home/me/lab", "server": "lab"}]
-        for ow in ("demo", "other", "lab"):
-            S._register_owner(ow)
+        for lane in ("demo", "other", "lab"):
+            S._register_lane(lane)
             for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
-                S._state[field].setdefault(ow, empty)
-        for ow in S.OWNERS:
-            S._waiters[ow] = 0
-            S._last_wait[ow] = 0.0
+                S._state[field].setdefault(lane, empty)
+        for lane in S.LANES:
+            S._waiters[lane] = 0
+            S._last_wait[lane] = 0.0
         S._state["agents_since"] = time.time() - 60
         S._state["listeners"], S._state["ever_listened"] = {}, {}
         for folder in ("/home/you/demo", "/home/you/other"):     # trusted in the folder picker
@@ -211,6 +212,7 @@ class Wanted(unittest.TestCase):
     def tearDown(self):
         self.clock.stop()
         self.paths.stop()
+        S._folder_trouble.clear()
         S._lane_start = self.start
         for kept in (S._lane_heard, S._keepers, S._keep_ended, S._typed_at):
             kept.clear()
@@ -239,7 +241,7 @@ class Wanted(unittest.TestCase):
         """One listen call on the lane: (status, answer) of one that answers at
         once, or with keep_open, a coroutine runner that holds it open. keep is
         the receipt of the claim it names, if any."""
-        query = "owner=%s&timeout=0&agent=opus" % lane + ("&keep=" + keep if keep else "")
+        query = "project=%s&timeout=0&agent=opus" % lane + ("&keep=" + keep if keep else "")
 
         async def listen():
             stays = asyncio.Event()
@@ -256,7 +258,10 @@ class Wanted(unittest.TestCase):
             self.assertEqual([w["lane"] for w in S._wanted_lanes()], ["demo"])
             self.assertTrue(S._operator_holds("other", True))
             self.assertFalse(S._operator_holds("demo", True), "a lane the operator never listened on is kept alive")
-        self.assertEqual([w["lane"] for w in S._wanted_now()], ["demo"])
+        # the folders of this fixture are not on the disk, which the board's look at a wanted lane's folder
+        # (the folder watch) would take for folders gone
+        with mock.patch.object(S, "_folder_look", lambda only=None: False):
+            self.assertEqual([w["lane"] for w in S._wanted_now()], ["demo"])
 
     # -- wanted
     def test_a_waiting_card_makes_its_lane_wanted_with_its_folder_and_project(self):
@@ -269,7 +274,7 @@ class Wanted(unittest.TestCase):
         self.assertEqual(self.wanted(), [{"lane": "demo", "folder": "/home/you/demo", "project": "Demo", "since": came,
                                           "trusted": True}])
         # a built-in lane sits in the checkout, and is named for itself
-        S._state["boxes"].append({**S._box("m4"), "id": "m9", "owner": "facilitator", "pending": []})
+        S._state["boxes"].append({**S._box("m4"), "id": "m9", "project": "facilitator", "pending": []})
         self.say("m9")
         found = {w["lane"]: w for w in self.wanted()}
         self.assertEqual((found["facilitator"]["folder"], found["facilitator"]["project"]),
@@ -360,7 +365,7 @@ class Wanted(unittest.TestCase):
         self.say("m1")
         status, claim = self.listen("demo", OPERATOR)
         self.assertEqual((status, claim.get("box")), (200, "m1"), claim)
-        status, _ = self.run_(ask(self.app, "POST", "/ack", "owner=demo&token=" + claim["ack"], headers=OPERATOR))
+        status, _ = self.run_(ask(self.app, "POST", "/ack", "project=demo&token=" + claim["ack"], headers=OPERATOR))
         self.assertEqual(status, 200)
         S._state["busy_ts"]["demo"] = time.time() - 16 * MINUTE                    # the turn has run 16 minutes
         self.assertEqual(self.listen("demo", OPERATOR, keep=claim["ack"]), (200, {"idle": True}))
@@ -393,7 +398,7 @@ class Wanted(unittest.TestCase):
     def test_the_routes_that_started_and_stopped_an_agent_are_gone(self):
         for path in ("/orchestrator/start", "/orchestrator/stop"):
             with self.subTest(path):
-                status, _ = self.run_(ask(self.app, "POST", path, "owner=demo",
+                status, _ = self.run_(ask(self.app, "POST", path, "project=demo",
                                           json.dumps({"agent": "claude", "model": "opus"}).encode(), PAGE_WRITE))
                 self.assertEqual(status, 404)
         self.assertFalse(hasattr(S, "ORCHESTRATOR_WHO"))
@@ -405,13 +410,13 @@ class Wanted(unittest.TestCase):
         names = ["lane-%d" % i for i in range(12)]
         S._state["projects"] += [{"id": n, "name": n, "dir": "/home/you/" + n} for n in names]
         for n in names:
-            S._register_owner(n)
+            S._register_lane(n)
             for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
                 S._state[field].setdefault(n, empty)
 
         async def all_at_once():
             done = asyncio.Event()
-            calls = [asyncio.ensure_future(ask(self.app, "GET", "/wait", "owner=%s&timeout=30&agent=opus" % n,
+            calls = [asyncio.ensure_future(ask(self.app, "GET", "/wait", "project=%s&timeout=30&agent=opus" % n,
                                                headers=OPERATOR, until_set=done)) for n in names]
             while sum(S._waiters.get(n, 0) for n in names) < len(names) and not any(c.done() for c in calls):
                 await asyncio.sleep(0.01)
@@ -896,7 +901,9 @@ class Autostart(unittest.TestCase):
         self.assertTrue(told.startswith("Card %s: Breaks once" % card), told)
         self.assertIn("Your last turn on this card ended because the agent's program stopped (exit 1: Error: the "
                       "fake agent broke). Check what you already did", told)
-        self.assertTrue(told.endswith("still needs:\n- Check the docs"), told)
+        self.assertIn("These workers were running when it stopped, and stopped with it:\n\n"
+                      "- Check the docs (agent ID asub1)\n\n", told)
+        self.assertTrue(told.endswith(cards.CUT_OFF_RULES["claude"] % (cards.CARRY_ON, cards.NEW_WORKER)), told)
         self.assertEqual([p["sessionId"] for p in self.picked_up()], [session], "not picked up again once")
         # the pop-up, the moment it was confirmed
         [notice] = self.crashes(card)
@@ -1073,7 +1080,7 @@ class Autostart(unittest.TestCase):
         cli = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(cli)
         routes = ("/magic/answer?box=%s&about=x" % first, "/reply?box=%s" % first,
-                  "/wait?owner=%s&timeout=1" % lane, "/ack?owner=%s&token=abc" % lane)
+                  "/wait?project=%s&timeout=1" % lane, "/ack?project=%s&token=abc" % lane)
         for value in (None, "1"):
             for route in routes:
                 with mock.patch.dict(os.environ, {}, clear=False):

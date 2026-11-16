@@ -161,10 +161,10 @@ before(async () => {
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "rollback fixture",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
       // not an m-number: a lane the first case makes gets its first card from
       // the board's own counter, and that card is m1
-      { id: "5", bucket: "meta", title: "Answered once", owner: "facilitator", context: "an earlier reply" },
+      { id: "5", bucket: "meta", title: "Answered once", project: "facilitator", context: "an earlier reply" },
     ],
   }));
   const python = execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
@@ -191,7 +191,7 @@ after(async () => {
 test("a failed project save leaves the lane registries as they were: reads and waits keep answering, and the retry makes the lane under its own name", async () => {
   // the lane has listened once, so a wait under the failing disk needs no
   // save of its own and can only be refused by the defect this test is for
-  assert.deepEqual((await api("/wait?owner=facilitator&timeout=0.2")).body, { idle: true });
+  assert.deepEqual((await api("/wait?project=facilitator&timeout=0.2")).body, { idle: true });
   const lanesBefore = Object.keys((await state()).listening);
   await chmod(dataOf(app), 0o500);
   let made, read, phone, wait;
@@ -199,7 +199,7 @@ test("a failed project save leaves the lane registries as they were: reads and w
     made = await post("/project?name=probe-lane", homedir());
     read = await api("/state");
     phone = await api("/m/state");
-    wait = await api("/wait?owner=facilitator&timeout=0.2");
+    wait = await api("/wait?project=facilitator&timeout=0.2");
   } finally {
     await chmod(dataOf(app), 0o700);
   }
@@ -213,14 +213,14 @@ test("a failed project save leaves the lane registries as they were: reads and w
   assert.deepEqual(wait.body, { idle: true });
   // after recovery, still without a restart
   assert.equal((await api("/state")).status, 200);
-  assert.equal((await api("/wait?owner=facilitator&timeout=0.2")).status, 200);
+  assert.equal((await api("/wait?project=facilitator&timeout=0.2")).status, 200);
   const retried = await post("/project?name=probe-lane", homedir());
   assert.equal(retried.status, 200, JSON.stringify(retried.body));
   assert.equal(retried.body.id, "probe-lane", "the rolled-back lane's name was still taken, so the retry walked to a suffix");
   const after = await state();
   assert.ok(Object.hasOwn(after.listening, "probe-lane"), "the retried lane is not in the registries");
   assert.ok(Object.hasOwn(after.pwds, "probe-lane"));
-  assert.equal((await api("/wait?owner=probe-lane&timeout=0.2")).status, 200, "the new lane cannot be waited on");
+  assert.equal((await api("/wait?project=probe-lane&timeout=0.2")).status, 200, "the new lane cannot be waited on");
   assert.equal((await api("/m/state")).status, 200);
   const crashes = (await events()).filter(e => e.kind === "crash");
   assert.deepEqual(crashes, [], "a crash line was written: " + JSON.stringify(crashes.map(c => [c.route, c.error])));
@@ -285,7 +285,7 @@ test("a push for a turn that did not commit is never sent, and one for a turn th
 
 test("a reader survives a failing disk: a clock whose save fails answers the restored board, and lands once the disk is back", async () => {
   assert.equal((await post("/send?box=0", "claimed and never confirmed")).status, 200);
-  const claim = await api("/wait?owner=facilitator&timeout=2&agent=probe");
+  const claim = await api("/wait?project=facilitator&timeout=2&agent=probe");
   assert.equal(claim.body.box, "0");
   const rowsBefore = (await transcript()).length;
   await chmod(dataOf(app), 0o500);
@@ -309,7 +309,7 @@ test("a reader survives a failing disk: a clock whose save fails answers the res
   assert.equal(landed.body.boxes.find(b => b.id === "0")!.queuePos, 1);
   const rows = await transcript();
   assert.deepEqual(rows.slice(rowsBefore).map(r => r.kind), ["unacked"]);
-  assert.equal((await post(`/ack?owner=facilitator&token=${claim.body.ack}`)).status, 409, "the bounced claim's token was still good");
+  assert.equal((await post(`/ack?project=facilitator&token=${claim.body.ack}`)).status, 409, "the bounced claim's token was still good");
 });
 
 test("a claim whose save fails answers the wait with the plain 500, not a crash line, and the card is not held", async () => {
@@ -317,7 +317,7 @@ test("a claim whose save fails answers the wait with the plain 500, not a crash 
   await chmod(dataOf(app), 0o500);
   let wait;
   try {
-    wait = await api("/wait?owner=facilitator&timeout=1&agent=probe");
+    wait = await api("/wait?project=facilitator&timeout=1&agent=probe");
   } finally {
     await chmod(dataOf(app), 0o700);
   }
@@ -325,9 +325,9 @@ test("a claim whose save fails answers the wait with the plain 500, not a crash 
   assert.deepEqual(wait.body, { error: "the board could not save its state" });
   assert.equal((await state()).busy.facilitator, null, "a claim the disk could not keep is still held");
   assert.equal((await events()).filter(e => e.kind === "crash").length, crashesBefore, "the failed claim wrote a crash line");
-  const claim = await api("/wait?owner=facilitator&timeout=2&agent=probe");
+  const claim = await api("/wait?project=facilitator&timeout=2&agent=probe");
   assert.equal(claim.body.box, "0", "the card was not handed out once the disk was back");
-  assert.equal((await post(`/ack?owner=facilitator&token=${claim.body.ack}`)).status, 200);
+  assert.equal((await post(`/ack?project=facilitator&token=${claim.body.ack}`)).status, 200);
   assert.equal((await post("/reply?box=0", "answered after the failing claim")).status, 200);
 });
 

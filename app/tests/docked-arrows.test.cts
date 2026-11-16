@@ -123,7 +123,7 @@ function header(page: string): DockedArrowsHeader {
     tickets: nodes.tickets, drawerOpen: () => nodes.tickets.classList.contains('open'),
     localStorage: { getItem: k => stored.get(k), setItem: (k, v) => stored.set(k, v) },
     setTimeout(fn, ms) { timers.set(++serial, { fn, due: now + ms }); return serial; },
-    clearTimeout: id => timers.delete(id), activeOwner: 'one', selectedId: 'card', lastState: {},
+    clearTimeout: id => timers.delete(id), activeProject: 'one', selectedId: 'card', lastState: {},
     apply: () => calls.push('apply'), renderTickets: () => calls.push('render'),
     cancelAutoNext: () => calls.push('cancel-next'), dropResponseScroll: () => calls.push('stop-scroll'),
   } satisfies DockedArrowsHeaderSandbox);
@@ -274,7 +274,7 @@ for (const page of ['index.html', 'm.html']) {
 
   test(`${page}: a project switch cancels the previous project's return`, () => {
     const f = header(page); f.click('arrow'); f.advance(10000);
-    f.ctx.activeOwner = 'two'; f.ctx.setTicketViewOf('two', 'done'); f.ctx.paintViewTabs();
+    f.ctx.activeProject = 'two'; f.ctx.setTicketViewOf('two', 'done'); f.ctx.paintViewTabs();
     f.advance(30000); assert.equal(f.ctx.curView(), 'done'); assert.equal(f.page(), 1); assert.equal(f.timers.size, 0);
   });
 }

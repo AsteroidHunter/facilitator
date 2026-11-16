@@ -4,7 +4,7 @@
 // what was open before stays in that board's browser. Every later load reopens
 // what was open last, as before. The board's own lines (index.html) for the
 // project it opens, the ?home it is asked for, home's restore at load, setHome,
-// validateActiveOwner and setTab run in a VM over one localStorage kept from one
+// validateActiveProject and setTab run in a VM over one localStorage kept from one
 // load to the next, with card-logic.js; painting is stubbed. No browser starts.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
@@ -24,7 +24,7 @@ function between(page: string, start: string, end: string) {
 // a moved board: its own lane, the quick chat and two projects, none closed
 const board = {
   boxes: [], tabs: { order: ["orchard", "quarry"], closed: [] },
-  projects: ["orchard", "quarry"].map(ow => ({ id: ow, name: ow, dir: "/Users/me/" + ow })),
+  projects: ["orchard", "quarry"].map(lane => ({ id: lane, name: lane, dir: "/Users/me/" + lane })),
   pwds: { facilitator: "/Users/me/board", qchat: "/Users/me/board", orchard: "/Users/me/orchard", quarry: "/Users/me/quarry" },
 };
 
@@ -53,11 +53,11 @@ function load(store: Map<string, string>, address: string) {
     window: { requestIdleCallback() {} },
     FOCUS: true, DRAFT: "__draft__", draft: null, editMode: false, lastState: null, selectedId: null,
     homeOpen: false, homeTimer: null, limitsTimer: null, limitsTick: null,
-    ownerReady: false, sampleLeft: false, knownOwnerIds: new Set(), validActiveOwnerIds: new Set(), projPill: node,
+    projectReady: false, sampleLeft: false, knownProjectIds: new Set(), validActiveProjectIds: new Set(), projPill: node,
     // the folder trust question a project asks as it opens, noted and answered later
-    trustHold(state: unknown, owner: string) { asked.push(owner); return false; },
+    trustHold(state: unknown, project: string) { asked.push(project); return false; },
     homeMake() {}, homeWarm() {}, homeShow() {}, homePause() {}, boardFadeStop() {}, renderTabs() {},
-    magicSync() {}, handMadeMoved() {}, cardTrailSaw() {}, showOwnerRefusal() {}, clearOwnerRefusal() {},
+    magicSync() {}, handMadeMoved() {}, cardTrailSaw() {}, showProjectRefusal() {}, clearProjectRefusal() {},
     migrateLegacyVisibility() {}, migratePlayerVisibility() {}, applySavedLayout() {},
     boardFadeTake() { return null; }, boardFadeLand() {}, endDraft() {}, browse() {}, deselect() {},
     panelPoll() {}, chatPoll() {}, fileNavPoll() {}, apply() {},
@@ -65,16 +65,16 @@ function load(store: Map<string, string>, address: string) {
   // the page's lines in the order it runs them: the open project from the store, home's
   // key and setHome, the ?home the app asks for and home's restore once the page has
   // loaded, then the first reading of the board
-  run(between(MAC, "const LOCKED = new URLSearchParams(location.search)", "let ownerReady = false;"));
+  run(between(MAC, "const LOCKED = new URLSearchParams(location.search)", "let projectReady = false;"));
   run(between(MAC, 'const HOME_KEY = "homeopen";', "const HOME_EVERY"));
   run(between(MAC, "function setHome(on){", "// the house is a place, like a tab:"));
-  run(between(MAC, "function validateActiveOwner(state){", 'for (const type of ["click"'));
-  run(between(MAC, "function setTab(owner){", "// clear the selection entirely:"));
+  run(between(MAC, "function validateActiveProject(state){", 'for (const type of ["click"'));
+  run(between(MAC, "function setTab(project){", "// clear the selection entirely:"));
   run(between(MAC, "// the Mac app's first load of a board its setup box", "// ---- the project's pages"));
   assert.equal(ready.length, 1, "home's restore waits for the page to load");
   ready[0]();
   c.lastState = board;
-  assert.equal(run("validateActiveOwner(lastState)"), true);
+  assert.equal(run("validateActiveProject(lastState)"), true);
   return { run, replaced, asked };
 }
 
@@ -84,7 +84,7 @@ test("the first load after a move opens home, and the next load reopens the proj
   assert.equal(first.run("homeOpen"), true, "the moved board opens on home");
   assert.equal(store.get("homeopen"), "1");
   assert.deepEqual(first.replaced, ["/"], "the address loses ?home, so a reload is an ordinary one");
-  assert.equal(first.run("activeOwner"), "facilitator", "the pill names the project a click on it opens");
+  assert.equal(first.run("activeProject"), "facilitator", "the pill names the project a click on it opens");
   assert.deepEqual(first.asked, [], "home asks no folder question");
   // the person opens a project from home
   first.run('setTab("orchard")');
@@ -94,7 +94,7 @@ test("the first load after a move opens home, and the next load reopens the proj
   // the app opened again: no ?home, and the project left open opens
   const next = load(store, "/");
   assert.equal(next.run("homeOpen"), false);
-  assert.equal(next.run("activeOwner"), "orchard");
+  assert.equal(next.run("activeProject"), "orchard");
   assert.deepEqual(next.replaced, []);
   assert.deepEqual(next.asked, ["orchard"], "it asks the folder question as any load on a project does");
 });
@@ -111,7 +111,7 @@ test("a first load with no move keeps today's rule: the facilitator project, not
   const store = new Map<string, string>();
   const first = load(store, "/");
   assert.equal(first.run("homeOpen"), false);
-  assert.equal(first.run("activeOwner"), "facilitator");
+  assert.equal(first.run("activeProject"), "facilitator");
   assert.deepEqual(first.replaced, []);
   assert.deepEqual(first.asked, ["facilitator"]);
   assert.equal(store.has("homeopen"), false);
@@ -121,6 +121,6 @@ test("a project's own window never takes ?home", () => {
   const store = new Map<string, string>([["activeproj", "quarry"]]);
   const own = load(store, "/?project=orchard&home");
   assert.equal(own.run("homeOpen"), false);
-  assert.equal(own.run("activeOwner"), "orchard");
+  assert.equal(own.run("activeProject"), "orchard");
   assert.equal(store.has("homeopen"), false);
 });

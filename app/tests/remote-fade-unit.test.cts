@@ -128,7 +128,7 @@ test("a connected server to pair again says so on its projects and fades nothing
 test("each page fades by the same rule and its sheet never lets the fade take the pointer", () => {
   for (const name of ["index.html", "m.html"]) {
     const text = fs.readFileSync(path.join(ROOT, name), "utf8");
-    assert.match(text, /showRemoteFade\(remoteFaded\(state, activeOwner\)\)/, name + " fades on every reading");
+    assert.match(text, /showRemoteFade\(remoteFaded\(state, activeProject\)\)/, name + " fades on every reading");
     const rule = text.match(/#remotenote\{[^}]*\}/);
     assert.ok(rule, name + " styles the line");
     assert.match(rule[0], /pointer-events:none/, name + "'s line must not take the pointer");

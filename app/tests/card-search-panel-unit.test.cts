@@ -327,7 +327,7 @@ function element(tag: string, cls = "") {
   return el;
 }
 
-const box = (id: string, owner: string, extra: Record<string, unknown> = {}) => ({ id, owner, title: id, bucket: "must", ball: "you", replies: 0, ts: 1, agentTs: 1, ...extra });
+const box = (id: string, project: string, extra: Record<string, unknown> = {}) => ({ id, project: project, title: id, bucket: "must", ball: "you", replies: 0, ts: 1, agentTs: 1, ...extra });
 function page(over: CardSearchPanelPageOptions = {}): CardSearchPanelPage {
   dom.active = null;
   const ids: Record<string, CardSearchPanelElement> = {}, win: Record<string, ((e: any) => void)[]> = {}, doc: Record<string, ((e: any) => void)[]> = {}, calls: string[] = [], store = new Map<string, string>();
@@ -356,15 +356,15 @@ function page(over: CardSearchPanelPageOptions = {}): CardSearchPanelPage {
     },
     addEventListener(type, fn) { (win[type] ||= []).push(fn); },
     fetch: (url, opts) => b.ask(url, opts && opts.signal).then(({ status, body }) => ({ status, json: async () => body })),
-    FOCUS: true, LOCKED: over.LOCKED || null, lastState: state, activeOwner: over.activeOwner || "facilitator",
+    FOCUS: true, LOCKED: over.LOCKED || null, lastState: state, activeProject: over.activeProject || "facilitator",
     homeOpen: !!over.homeOpen, draft: null, pageMenu: null, lastSel: {}, els: {},
-    validActiveOwnerIds: new Set(["facilitator", "garden", "house"]),
+    validActiveProjectIds: new Set(["facilitator", "garden", "house"]),
     closeProjMenu: () => calls.push("closeProjMenu"), shutPageMenu: () => calls.push("shutPageMenu"),
     miniHold: inside => calls.push("miniHold " + inside),
-    tabClosed: ow => (over.closed || []).includes(ow),
-    setTab: ow => { calls.push("setTab " + ow); context.activeOwner = ow; context.homeOpen = false; },
-    reopenTab: ow => { calls.push("reopenTab " + ow); context.activeOwner = ow; context.homeOpen = false; },
-    setView: v => { calls.push("setView " + v); context.setTicketViewOf(context.activeOwner, v); },
+    tabClosed: lane => (over.closed || []).includes(lane),
+    setTab: lane => { calls.push("setTab " + lane); context.activeProject = lane; context.homeOpen = false; },
+    reopenTab: lane => { calls.push("reopenTab " + lane); context.activeProject = lane; context.homeOpen = false; },
+    setView: v => { calls.push("setView " + v); context.setTicketViewOf(context.activeProject, v); },
     select: id => calls.push("select " + id),
     queueFatCaret: () => calls.push("caret"),
     chromeShortcutBlocked: e => !!e.metaKey && e.key === "s",
@@ -525,7 +525,7 @@ test("the arrows move the pick without building the list again, and keep the pic
 });
 
 test("Enter opens a card in another project the way its ticket does: its project, its section, then the card", async () => {
-  const p = page({ activeOwner: "facilitator" });
+  const p = page({ activeProject: "facilitator" });
   p.open();
   await found(p, "gutter", [["g2", "garden", "Gutter repair"]]);
   p.calls.length = 0;
@@ -535,32 +535,32 @@ test("Enter opens a card in another project the way its ticket does: its project
   assert.deepEqual(p.calls, ["setTab garden", "select g2"]);
   assert.equal(p.store.get("tikview.garden"), "docked", "the project did not open on the card's section");
   assert.equal(p.context.lastSel.garden, "g2", "the project opened on another card first");
-  assert.equal(p.context.activeOwner, "garden");
+  assert.equal(p.context.activeProject, "garden");
 });
 
 test("a card in the project on screen opens in its own section; a closed project opens again; Home is left for it", async () => {
-  const same = page({ activeOwner: "garden" });
+  const same = page({ activeProject: "garden" });
   same.store.set("tikview.garden", "todo");
   same.open();
   await found(same, "x", [["g3", "garden", "Done one"]]);
   same.calls.length = 0;
   same.key("Enter");
   assert.deepEqual(same.calls, ["setView done", "select g3"]);
-  const here = page({ activeOwner: "garden" });
+  const here = page({ activeProject: "garden" });
   here.open();
   await found(here, "x", [["g1", "garden", "Doing one"]]);
   here.calls.length = 0;
   here.key("Enter");
   assert.deepEqual(here.calls, ["select g1"], "a card already in the section on show switches nothing");
 
-  const shut = page({ activeOwner: "facilitator", closed: ["house"] });
+  const shut = page({ activeProject: "facilitator", closed: ["house"] });
   shut.open();
   await found(shut, "x", [["h1", "house", "House"]]);
   shut.calls.length = 0;
   shut.key("Enter");
   assert.deepEqual(shut.calls, ["reopenTab house", "select h1"]);
 
-  const home = page({ activeOwner: "garden", homeOpen: true });
+  const home = page({ activeProject: "garden", homeOpen: true });
   home.open();
   await found(home, "x", [["g1", "garden", "Doing one"]]);
   home.calls.length = 0;
@@ -576,7 +576,7 @@ test("a card the board no longer holds, or one in another project from a project
   p.key("Enter");
   assert.equal(p.isOpen(), false);
   assert.deepEqual(p.calls, []);
-  const own = page({ LOCKED: "garden", activeOwner: "garden" });
+  const own = page({ LOCKED: "garden", activeProject: "garden" });
   assert.equal(own.list()[0].textContent, "Card titles and everything in them, in this project");
   own.open();
   await found(own, "x", [["f1", "facilitator", "Elsewhere"]]);
@@ -587,7 +587,7 @@ test("a card the board no longer holds, or one in another project from a project
 });
 
 test("Enter typed before the pause has run searches at once and opens the first card it finds", async () => {
-  const p = page({ activeOwner: "garden" });
+  const p = page({ activeProject: "garden" });
   p.open();
   p.type("shed");
   p.calls.length = 0;

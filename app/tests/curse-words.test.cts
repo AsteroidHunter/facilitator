@@ -20,11 +20,11 @@ const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixtu
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const PASS = "curse-fixture-pass-7";
 const SEED = { title: "curse words board", items: [
-  { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-  { id: "7", bucket: "now", title: "Card the reader types on", owner: "facilitator" },
-  { id: "8", bucket: "now", title: "Card typed on with the switch off", owner: "orchard" },
-  { id: "9", bucket: "now", title: "Card an agent writes on", owner: "pastureland" },
-  { id: "10", bucket: "now", title: "Card with a widget", owner: "meadow" },
+  { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+  { id: "7", bucket: "now", title: "Card the reader types on", project: "facilitator" },
+  { id: "8", bucket: "now", title: "Card typed on with the switch off", project: "orchard" },
+  { id: "9", bucket: "now", title: "Card an agent writes on", project: "pastureland" },
+  { id: "10", bucket: "now", title: "Card with a widget", project: "meadow" },
 ] };
 // the reader's words, and what the board keeps of them with the switch on
 const TYPED = "this is fucking broken, you ass, and unfuckingbelievable";
@@ -110,9 +110,9 @@ async function everyFile(folder = board.data): Promise<[string, string][]> {
   return out;
 }
 const clean = (answer: unknown, what: string) => assert.doesNotMatch(JSON.stringify(answer), RAW, `${what} holds a raw curse word`);
-async function claim(owner: string) {
-  const handed = ok(await agent<WidgetTestsClaim>(`/wait?owner=${owner}&timeout=5&agent=claude`), "/wait");
-  ok(await agent(`/ack?owner=${owner}&token=${handed.ack}`, ""), "/ack");
+async function claim(project: string) {
+  const handed = ok(await agent<WidgetTestsClaim>(`/wait?project=${project}&timeout=5&agent=claude`), "/wait");
+  ok(await agent(`/ack?project=${project}&token=${handed.ack}`, ""), "/ack");
   return handed;
 }
 
@@ -161,7 +161,7 @@ test("with the switch on, the reader's messages are saved masked and every readi
   clean(handed, "/wait");
   // /fresh, for a message sent while it works
   ok(await page("/send?box=7&via=mini", LATER), "the small card's send");
-  const fresh = ok(await agent("/fresh?owner=facilitator"), "/fresh");
+  const fresh = ok(await agent("/fresh?project=facilitator"), "/fresh");
   assert.deepEqual(fresh.messages, [LATER_KEPT]);
   ok(await agent("/reply?box=7", "an invented answer"), "/reply");
   // /thread, and once a second answer lands, the history

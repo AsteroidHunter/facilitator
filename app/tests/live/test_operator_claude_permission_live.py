@@ -210,7 +210,7 @@ class PermissionLive(unittest.TestCase):
         def answered():
             now = board.card(card)
             reply = now.get("reply") or ""
-            done = reply and reply != request and not reply.endswith(CLOSING) and not board.holds_claim(now["owner"])
+            done = reply and reply != request and not reply.endswith(CLOSING) and not board.holds_claim(now["project"])
             return reply if done else None
 
         found = until(answered, 150)

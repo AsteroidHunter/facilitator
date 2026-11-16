@@ -95,7 +95,7 @@ function pageRendererFrom(html: string, clock: { now: number }) {
   const renderCarousel = new Function(
     "document", "Date", "curWs", "poolOf", "viewFilter", "queueState",
     "cardState", "h", "seenReplies", "shortAge", "syncSpinner",
-    "SPIN_FRAMES", "spinFrame", "activeOwner", "curView", "paintViewTabs",
+    "SPIN_FRAMES", "spinFrame", "activeProject", "curView", "paintViewTabs",
     "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
     `${source}; return renderCarousel;`,
   )(
@@ -132,7 +132,7 @@ function paneRendererFrom(html: string, clock: { now: number }) {
 
 function pool(clock: { now: number }) {
   return Array.from({ length: 20 }, (_, index) => ({
-    id: `m${index + 1}`, owner: "facilitator", ball: "me", writing: false, bg: false,
+    id: `m${index + 1}`, project: "facilitator", ball: "me", writing: false, bg: false,
     done: false, pending: 0, task: "", title: `Card ${index + 1}`, agentTs: clock.now / 1000 - 30,
   }));
 }

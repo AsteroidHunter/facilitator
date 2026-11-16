@@ -88,7 +88,7 @@ test("a send from the Mac's narrow window says where it is, as every try of the 
   // a create has no such word
   const q = phone([], true);
   q.answerWith(ok);
-  q.ctx.mintOp("create", { owner: "facilitator", text: "" });
+  q.ctx.mintOp("create", { project: "facilitator", text: "" });
   q.ctx.runOps("create:facilitator");
   await q.settle();
   assert.ok(q.sent.every(s => !s.url.includes("device=")), "a create carried a device");
@@ -245,10 +245,26 @@ test("after a reload stops an old send, a new message on that card goes out", as
   assert.equal(p.ops()[0].state, "unsure", "the old one was sent again on its own");
 });
 
+test("a create kept under owner by an earlier page loads as project and is kept that way", () => {
+  const earlier = { id: "kept-owner-create", kind: "create", owner: "garden", src: "phone-plus", box: "",
+    text: "", ts: 1_800_000_000_000 - 2 * MINUTE, tries: 1, waiting: true, asked: 0, state: "pending" };
+  const p = phone([earlier as unknown as PhoneSendRetryKeptOp]);
+  p.ctx.loadOps();
+  const [op] = p.ops();
+  assert.equal(op.project, "garden");
+  assert.equal("owner" in op, false);
+  const saved = p.stored();
+  assert.equal(saved.length, 1);
+  assert.deepEqual([saved[0].project, "owner" in saved[0]], ["garden", false], "saved back under the new name");
+  // one already kept as project is not touched, and a second load changes nothing
+  p.ctx.loadOps();
+  assert.deepEqual(p.stored(), saved);
+});
+
 test("after a reload stops a new card's old request, the next press on the plus makes a card", async () => {
-  const p = phone([{ id: "kept-create", kind: "create", owner: "facilitator", src: "phone-plus", box: "",
+  const p = phone([{ id: "kept-create", kind: "create", project: "facilitator", src: "phone-plus", box: "",
     text: "", ts: 1_800_000_000_000 - 2 * MINUTE, tries: 1, waiting: true, asked: 0, state: "pending" }]);
-  Object.assign(p.ctx, { homeOpen: false, activeOwner: "facilitator", createSource: () => "phone-plus" });
+  Object.assign(p.ctx, { homeOpen: false, activeProject: "facilitator", createSource: () => "phone-plus" });
   const made: string[] = [];
   p.ctx.landCreate = (op: { id: string }) => made.push(op.id);
   p.ctx.loadOps();
@@ -257,7 +273,7 @@ test("after a reload stops a new card's old request, the next press on the plus 
   assert.equal(p.ops()[0].state, "unsure");
   assert.equal(p.sent.length, 0);
   p.answerWith(() => ({ ok: true, status: 200, json: async () => ({ ok: true, id: "m9" }) }));
-  const press = p.ctx.mintOp("create", { owner: "facilitator", src: "phone-plus" });
+  const press = p.ctx.mintOp("create", { project: "facilitator", src: "phone-plus" });
   press.fresh = true;
   p.ctx.runOps("create");
   await p.settle();

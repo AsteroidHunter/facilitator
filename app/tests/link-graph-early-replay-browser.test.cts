@@ -37,7 +37,7 @@ test("the slider and play do nothing, and throw nothing, until the links arrive"
       const day = 86400, t0 = 1790000000;
       const answer = {
         now: t0 + 9 * day,
-        cards: ["a", "b", "c"].map((id, i) => ({ id, title: "Card " + id, owner: "facilitator", section: "doing",
+        cards: ["a", "b", "c"].map((id, i) => ({ id, title: "Card " + id, project: "facilitator", section: "doing",
           made: t0 + i * day, changed: t0 + i * day, branch: null, status: null })),
         links: [{ from: "b", to: "a", ts: t0 + day, agent: "claude" }, { from: "c", to: "b", ts: t0 + 2 * day, agent: "claude" }],
       };

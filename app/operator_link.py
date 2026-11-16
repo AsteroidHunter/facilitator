@@ -132,6 +132,11 @@ VERSION_SHAPE = re.compile(r"[0-9A-Za-z._-]{1,32}")
 # the first version of the operator that starts the agents of its server's projects: an
 # earlier one is never sent wanted, and its server is shown as one to pair again
 AGENTS_VERSION = 17
+# the first version of the operator that names a card's project as project=, where
+# the ones before it named it by the old word, which the board refuses: an earlier one's calls
+# all fail, so it is never sent wanted either, and its server is shown as one to
+# pair again
+PROJECT_VERSION = 36
 # the first version of this Mac's operator whose poll says how the copies it downloads
 # ahead for its agents stand (setup): what an earlier one sends there is never read
 SETUP_VERSION = 30
@@ -170,7 +175,7 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
                            ("POST", "/agent-typing"), ("GET", "/state"), ("GET", "/unread"), ("POST", "/crash")})
 
 # what an agent on a server may ask with its lane's key, and how the lane it
-# names is read: from owner=, from the card box= names, or the key's own lane
+# names is read: from project=, from the card box= names, or the key's own lane
 # ("own", which the route is handed with the lane and answers for that lane
 # alone: /titles, the lane's titles).
 # /note and /progress only answer that they were removed and change nothing;
@@ -200,8 +205,8 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # and reads its own lane's cards (/remote/cards, "cards", which the door answers itself)
 # where this Mac's reads the board's whole state, which stays refused here
 AGENT_ROUTES = {
-    ("GET", "/wait"): "owner", ("POST", "/ack"): "owner", ("GET", "/fresh"): "owner",
-    ("GET", "/unread"): "owner", ("POST", "/create"): "owner",
+    ("GET", "/wait"): "project", ("POST", "/ack"): "project", ("GET", "/fresh"): "project",
+    ("GET", "/unread"): "project", ("POST", "/create"): "project",
     ("POST", "/reply"): "box", ("POST", "/note"): "box", ("POST", "/working"): "box",
     ("POST", "/ping"): "box", ("POST", "/title"): "box", ("POST", "/testing"): "box",
     ("POST", "/park"): "box", ("POST", "/doing"): "box", ("POST", "/progress"): "box", ("POST", "/context"): "box",
@@ -213,7 +218,7 @@ AGENT_ROUTES = {
     ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box", ("POST", "/release"): "box",
     ("POST", "/agent-typing"): "box", ("POST", "/crash"): "box",
     ("POST", "/sound"): "box",
-    ("GET", "/schedules/all"): "owner", ("GET", "/schedules/history"): "own",
+    ("GET", "/schedules/all"): "project", ("GET", "/schedules/history"): "own",
     ("GET", "/titles"): "own", ("GET", "/remote/cards"): "cards",
 }
 # the door's own routes, which the gate answers itself
@@ -240,10 +245,11 @@ def digest(key: str) -> str:
 
 def runs_agents(version) -> bool:
     """Whether a server's operator of this version, as its poll said it, starts
-    the agents of its server's projects (AGENTS_VERSION or later). None, for an
+    the agents of its server's projects (AGENTS_VERSION or later) and names a
+    card's project as project= (PROJECT_VERSION or later). None, for an
     operator that sent no version or a link program from before the operator,
     does not."""
-    return isinstance(version, str) and version.isdigit() and int(version) >= AGENTS_VERSION
+    return isinstance(version, str) and version.isdigit() and int(version) >= max(AGENTS_VERSION, PROJECT_VERSION)
 
 
 def tells_setup(version) -> bool:
@@ -1832,13 +1838,19 @@ class RemoteGate:
             await _reply(send, 403, {"error": "an agent on a server may not use this"})
             return
         query = parse_qs(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
+        if "owner" in query:
+            # the field was renamed project=: an old call is told so, and not that its key is for
+            # another project, which is not what is wrong with it
+            self._refuse_note(path, "renamed")
+            await _reply(send, 400, {"error": "owner= is now project=: ask again with project=" + lane})
+            return
         if rule == "cards":
             await _reply(send, 200, await self._in_thread(self.board.lane_cards, lane))
             return
         if rule == "own":
             ok = True   # the route reads the lane it is handed and nothing else
-        elif rule == "owner":
-            ok = query.get("owner") == [lane]
+        elif rule == "project":
+            ok = query.get("project") == [lane]
         else:
             boxes = query.get("box") or []
             ok = len(boxes) == 1 and await self._in_thread(self.board.box_lane, boxes[0]) == lane
@@ -1947,7 +1959,7 @@ class RemoteGate:
             return
         lane = matches[0]
         self.board.log("remotejoin", server=short(rec["id"]), status="ready", operator=True)
-        answer = {"status": "ready", "owner": lane, "server": rec["name"], "key": remote.mint(lane, rec["id"])}
+        answer = {"status": "ready", "project": lane, "server": rec["name"], "key": remote.mint(lane, rec["id"])}
         # the first word of the name in the person's profile, the one thing of
         # it an agent here is given, and none for no name
         name = await self._in_thread(self.board.first_name)

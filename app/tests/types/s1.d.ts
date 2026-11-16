@@ -43,7 +43,7 @@ interface BinServerSaved {
 interface BinServerRow {
   id: string;
   title: string;
-  owner: string;
+  project: string;
   section: string;
   ts: number;
   until: number;

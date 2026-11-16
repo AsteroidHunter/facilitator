@@ -54,7 +54,7 @@ async function stopServer() {
 }
 // drive a fresh card to the reader's turn (a completed reply, no live job)
 async function makeYours(title: string) {
-  const made = await post("/create?owner=facilitator", title);
+  const made = await post("/create?project=facilitator", title);
   assert.equal(made.status, 200, "create");
   const id = made.body.id;
   const rep = await post("/reply?box=" + id, "delivered, please try it");
@@ -67,10 +67,10 @@ async function makeYours(title: string) {
 // its pending message is consumed and it returns to the reader's turn
 async function claimAndReply(id: string, text: string) {
   for (let i = 0; i < 12; i++) {
-    const w = await fetch(origin + "/wait?owner=facilitator&timeout=3");
+    const w = await fetch(origin + "/wait?project=facilitator&timeout=3");
     const wj = await w.json();
     if (wj.idle) throw new Error("no queued card to claim for " + id);
-    assert.equal((await post("/ack?owner=facilitator&token=" + encodeURIComponent(wj.ack))).status, 200);
+    assert.equal((await post("/ack?project=facilitator&token=" + encodeURIComponent(wj.ack))).status, 200);
     const rep = await post("/reply?box=" + wj.box, wj.box === id ? text : "drained");
     assert.equal(rep.status, 200, "reply after claim");
     if (wj.box === id) return;
@@ -94,7 +94,7 @@ before(async () => {
   await copyFile(path.join(ROOT, "m-manifest.json"), path.join(fixtureDir, "m-manifest.json"));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "Test-ready fixture",
-    items: [{ id: "0", bucket: "meta", owner: "facilitator", title: "Standing meta" }],
+    items: [{ id: "0", bucket: "meta", project: "facilitator", title: "Standing meta" }],
   }));
   await startServer();
 });
@@ -108,7 +108,7 @@ test("existing cards default to not-testing in both snapshots", async () => {
 });
 
 test("marking is refused on a card that is not awaiting the reader", async () => {
-  const made = await post("/create?owner=facilitator", "Fresh card");
+  const made = await post("/create?project=facilitator", "Fresh card");
   const id = made.body.id;
   assert.equal((await boxOf(id)).state, "new");
   const r = await post("/testing?box=" + id + "&v=1");
@@ -213,9 +213,9 @@ test("active work, queued feedback, held claims and done cards cannot be marked"
   await post("/working?box=" + id + "&v=0");
   await post("/send?box=" + id, "another pass");
   assert.equal((await post("/testing?box=" + id + "&v=1")).status, 409);
-  const claim = await (await fetch(origin + "/wait?owner=facilitator&timeout=3")).json();
+  const claim = await (await fetch(origin + "/wait?project=facilitator&timeout=3")).json();
   assert.equal(claim.box, id);
-  assert.equal((await post("/ack?owner=facilitator&token=" + encodeURIComponent(claim.ack))).status, 200);
+  assert.equal((await post("/ack?project=facilitator&token=" + encodeURIComponent(claim.ack))).status, 200);
   assert.equal((await post("/testing?box=" + id + "&v=1")).status, 409);
   assert.equal((await state()).busy.facilitator, id, "refusal preserves the claim");
   await post("/reply?box=" + id, "finished again");

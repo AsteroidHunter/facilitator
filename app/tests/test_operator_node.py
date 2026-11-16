@@ -453,7 +453,13 @@ class Lookup(unittest.TestCase):
             self.assertEqual(agents.find_node(20, env, node_from=Path(folder) / "operator")[0], None)
             self.assertEqual(agents.find_node(20, env)[0], str(node))     # off a server, the named node
             with self.assertRaisesRegex(agents.AgentUnavailable, "Node 22 is not downloaded yet."):
+                agents.launch_from("claude", environ=env, folder=Path(folder) / "operator", node_from=Path(folder) / "operator",
+                                   server=True)
+            # the Mac's own copy of Node (node_from without server) is never worded as a server's
+            with self.assertRaises(agents.AgentUnavailable) as mac:
                 agents.launch_from("claude", environ=env, folder=Path(folder) / "operator", node_from=Path(folder) / "operator")
+            self.assertEqual((str(mac.exception), mac.exception.kind), (agents.NODE_NOT_PLACED, "node"))
+            self.assertNotIn("server", str(mac.exception))
 
 
 class Operator(unittest.TestCase):

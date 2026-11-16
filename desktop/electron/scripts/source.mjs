@@ -6,7 +6,9 @@
 // icon and the menu bar item are made from, and the requirements the bundled Python's
 // libraries are installed from, for the builds that carry it); and packages, the
 // lockfile's own, which says whether npm ci must run before a build. a change to the
-// requirements rebuilds a personal build too, once. the board's version label is left
+// requirements rebuilds a personal build too, once, and so does a change to the Node
+// pin (app/agent_operator/node.json) or to how Node is packed and signed (node.mjs,
+// node-entitlements.plist). the board's version label is left
 // out, and so is the version in package.json and in the lockfile: the build stamps
 // the label into the archive's package.json by itself, so a board that only changed
 // brings no rebuild. run directly, it prints {"source": ..., "packages": ...} for
@@ -29,6 +31,8 @@ export const SOURCE = [
   "desktop/electron/scripts/env.mjs",
   "desktop/electron/scripts/fetch-electron.mjs",
   "desktop/electron/scripts/kinds.mjs",
+  "desktop/electron/scripts/node-entitlements.plist",
+  "desktop/electron/scripts/node.mjs",
   "desktop/electron/scripts/program.mjs",
   "desktop/electron/scripts/pty.mjs",
   "desktop/electron/scripts/python.mjs",
@@ -39,10 +43,13 @@ export const SOURCE = [
   "desktop/shared/probes/usable.js",
   "desktop/shared/terminal",
   "desktop/shared/icon",
-  "app/assets/m-icon-phone-512.png",
+  "app/assets/m-icon-mac-1024.png",
   "app/assets/m-splash-squid.png",
   "app/requirements.txt",
   "app/build-constraints.txt",
+  // the Node the build packs and the app copies, and which release it is: a new pin rebuilds every
+  // kind of app, Facilitator Uno's included, since its board's program comes from the cloned folder
+  "app/agent_operator/node.json",
 ];
 const PACKAGE = "desktop/electron/package.json";
 const PACKAGES = "desktop/electron/package-lock.json";

@@ -137,13 +137,13 @@ function send(el: any, id: string){
 
 test("the board's reading names the card for its own lane alone", () => {
   const reading = { agentTyping: { demo: "m2" } };
-  assert.equal(agentTypingOn(reading, { id: "m2", owner: "demo" }), true);
-  assert.equal(agentTypingOn(reading, { id: "m3", owner: "demo" }), false);    // another card of the lane
-  assert.equal(agentTypingOn(reading, { id: "m2", owner: "other" }), false);   // the same id in another lane
-  assert.equal(agentTypingOn({ agentTyping: {} }, { id: "m2", owner: "demo" }), false);
+  assert.equal(agentTypingOn(reading, { id: "m2", project: "demo" }), true);
+  assert.equal(agentTypingOn(reading, { id: "m3", project: "demo" }), false);    // another card of the lane
+  assert.equal(agentTypingOn(reading, { id: "m2", project: "other" }), false);   // the same id in another lane
+  assert.equal(agentTypingOn({ agentTyping: {} }, { id: "m2", project: "demo" }), false);
   // a board from before the field sends none, and nothing shows
-  assert.equal(agentTypingOn({}, { id: "m2", owner: "demo" }), false);
-  assert.equal(agentTypingOn(null, { id: "m2", owner: "demo" }), false);
+  assert.equal(agentTypingOn({}, { id: "m2", project: "demo" }), false);
+  assert.equal(agentTypingOn(null, { id: "m2", project: "demo" }), false);
   assert.equal(agentTypingOn({ agentTyping: { facilitator: "m1" } }, { id: "m1" }), true);
 });
 

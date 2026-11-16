@@ -21,15 +21,15 @@ function between(html: string, start: string, end: string) {
 // alpha: a1 is the card the page would pick on its own (it awaits a reply), a2
 // and a3 are quiet. beta has b1 and b2. "q" is the question card, never kept.
 const boxes = [
-  { id: "a1", owner: "alpha", state: "yours" }, { id: "a2", owner: "alpha" }, { id: "a3", owner: "alpha" },
-  { id: "b1", owner: "beta" }, { id: "b2", owner: "beta" }, { id: "q", owner: "alpha" },
+  { id: "a1", project: "alpha", state: "yours" }, { id: "a2", project: "alpha" }, { id: "a3", project: "alpha" },
+  { id: "b1", project: "beta" }, { id: "b2", project: "beta" }, { id: "q", project: "alpha" },
 ].map(b => ({ replies: 0, ...b }));
 
-function fixture(kind: string, { selected, lastSel = {}, home = true, owner = "alpha" }: { selected?: string | null; lastSel?: Record<string, string>; home?: boolean; owner?: string } = {}) {
+function fixture(kind: string, { selected, lastSel = {}, home = true, project: project = "alpha" }: { selected?: string | null; lastSel?: Record<string, string>; home?: boolean; project?: string } = {}) {
   const store = new Map<string, string>(), calls: string[][] = [];
   const context = vm.createContext({
     Date, setTimeout, clearTimeout,
-    selectedId: selected, activeOwner: owner, homeOpen: home, lastSel: { ...lastSel },
+    selectedId: selected, activeProject: project, homeOpen: home, lastSel: { ...lastSel },
     lastState: { boxes, projects: [], tabs: { order: ["alpha", "beta"], closed: [] } },
     localStorage: { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) } satisfies Pick<Storage, "getItem" | "setItem">,
     browse(id: string) { context.selectedId = id; calls.push(["browse", id]); },
@@ -39,22 +39,22 @@ function fixture(kind: string, { selected, lastSel = {}, home = true, owner = "a
   vm.runInContext(logic, context);
   if (kind === "board") {
     Object.assign(context, {
-      LOCKED: null, ownerReady: true, draft: false, projLeft: "",
-      validActiveOwnerIds: new Set(["alpha", "beta"]),
+      LOCKED: null, projectReady: true, draft: false, projLeft: "",
+      validActiveProjectIds: new Set(["alpha", "beta"]),
       setHome(on: boolean) { context.homeOpen = on; },
       endDraft() {}, applySavedLayout() {}, panelPoll() {}, chatPoll() {}, fileNavPoll() {},
       boardFadeTake() { return null; }, boardFadeLand() {},
     });
-    vm.runInContext(between(board, "function setTab(owner){", "// clear the selection entirely:"), context);
+    vm.runInContext(between(board, "function setTab(project){", "// clear the selection entirely:"), context);
   } else {
     Object.assign(context, {
-      macHost: null, validOwners: new Set(["alpha", "beta"]), tracePhone() {}, endPhoneTrace() {},
+      macHost: null, validProjects: new Set(["alpha", "beta"]), tracePhone() {}, endPhoneTrace() {},
       paneFadeGiven: undefined, paneFadeTake() { return null; }, paneFadeLand() {},
     });
-    vm.runInContext(between(phone, "function setTab(owner){", "// the board's tabs, without the ones the board has"), context);
+    vm.runInContext(between(phone, "function setTab(project){", "// the board's tabs, without the ones the board has"), context);
     // the phone leaves home before choosing the project (chooseRow)
     const raw = context.setTab;
-    context.setTab = owner => { context.homeOpen = false; raw(owner); };
+    context.setTab = project => { context.homeOpen = false; raw(project); };
   }
   return { context, calls };
 }

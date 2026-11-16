@@ -27,14 +27,15 @@ const NOT_SET_UP = "Facilitator Uno isn't set up yet. Set it up from your cloned
 // build but where its design says otherwise: its own settings folder, the program
 // already in its board folder, W2 in place of the setup screen, and never the 7-day check
 // with its Trash (the old folder is the person's cloned folder), the move into Applications
-// or updates. every build runs the agents through its agent host
+// or updates. every build carries Node (the board's operator runs the agents on it), which is no step of a
+// kind: the app puts it in place at every start (node-copy.js)
 const TEST = { stepAside: false, settingsFolder: null, program: null, setupMissing: null,
-                           moveCheck: false, selfMove: false, updates: false, agentHost: true };
+                           moveCheck: false, selfMove: false, updates: false };
 const OWNER = { ...TEST };
 const RELEASE = { stepAside: true, settingsFolder: null, program: "bundle", setupMissing: "setup",
-                              moveCheck: true, selfMove: true, updates: true, agentHost: true };
+                              moveCheck: true, selfMove: true, updates: true };
 const UNO = { stepAside: false, settingsFolder: UNO_NAME, program: "present", setupMissing: "not-set-up",
-                          moveCheck: false, selfMove: false, updates: false, agentHost: true };
+                          moveCheck: false, selfMove: false, updates: false };
 
 function startSteps(layout) {
   if (layout === "app") return { ...RELEASE };

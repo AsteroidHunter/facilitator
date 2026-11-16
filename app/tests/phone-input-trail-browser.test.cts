@@ -55,7 +55,7 @@ before(async () => {
     assert.equal(source.split(PERIOD[0]).length, 2, "the trail's period moved; the shortening did not apply");
     fs.writeFileSync(file, source.replace(PERIOD[0], PERIOD[1]));
   } });
-  const made = await (await fetch(board.origin + "/create?owner=facilitator", { method: "POST", body: "Typing card" })).json();
+  const made = await (await fetch(board.origin + "/create?project=facilitator", { method: "POST", body: "Typing card" })).json();
   card = made.id;
   await fetch(board.origin + `/reply?box=${card}`, { method: "POST", body: "A reply to read." });
   const boxed = await fetch(board.origin + `/magic?box=${card}&kind=html`, { method: "POST", body: BOX_PAGE });

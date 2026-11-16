@@ -110,20 +110,9 @@ class AppUpdate {
     this.report().catch(() => {});
   }
 
-  // Restart now: whether to go ahead (an update is downloaded) and whether Quit's agents question must
-  // be asked first, from the board's own word on whether anything of any agent runs now
-  async restartPlan() {
-    const origin = this.origin();
-    let answer: UncheckedJson | null = null;
-    if (origin) {
-      try {
-        const got = await this.fetch(origin + "/update", { headers: this.headers(), signal: AbortSignal.timeout(ASK_MS) });
-        answer = got.ok ? await got.json() as UncheckedJson : null;
-      } catch (e) {
-        answer = null;
-      }
-    }
-    return restartPlan(answer, this.state);
+  // Restart now: whether to go ahead (an update is downloaded)
+  restartPlan() {
+    return restartPlan(this.state);
   }
 
   // the updater restarts the app onto the version it downloaded: the caller has quit everything

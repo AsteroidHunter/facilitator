@@ -23,9 +23,9 @@ const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixtu
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
 const PASS = "device-fixture-pass-5";
 const SEED = { title: "device board", items: [
-  { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-  { id: "7", bucket: "now", title: "Card the reader writes on", owner: "facilitator" },
-  { id: "8", bucket: "now", title: "Card for the receipts", owner: "orchard" },
+  { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+  { id: "7", bucket: "now", title: "Card the reader writes on", project: "facilitator" },
+  { id: "8", bucket: "now", title: "Card for the receipts", project: "orchard" },
 ] };
 const DEVICES = ["phone", "mac", "mac-small", "mac-narrow", "unknown"];
 const METHODS = ["typed", "dictation", "voice"];
@@ -216,8 +216,8 @@ test("a retry that adds device= still replays its first receipt: the device is n
 test("no answer carries the device, the method or the words", async () => {
   // a seeded card's first answer is recorded as unknown (the answered batches' upgrade), so it is answered once first
   await mac("/send?box=8", words());
-  const warm = (await get("/wait?owner=orchard&timeout=5&agent=claude")).text;
-  assert.equal((await agent(`/ack?owner=orchard&token=${JSON.parse(warm).ack}`)).status, 200);
+  const warm = (await get("/wait?project=orchard&timeout=5&agent=claude")).text;
+  assert.equal((await agent(`/ack?project=orchard&token=${JSON.parse(warm).ack}`)).status, 200);
   assert.equal((await agent("/reply?box=8", "an invented answer before the test")).status, 200);
   const text = words();
   await mac("/send?box=8&via=dictation", text);
@@ -237,11 +237,11 @@ test("no answer carries the device, the method or the words", async () => {
   await noneIn("/state");
   await noneIn("/m/state");
   await noneIn("/thread?box=8&n=60");
-  const handed = await noneIn("/wait?owner=orchard&timeout=5&agent=claude");
+  const handed = await noneIn("/wait?project=orchard&timeout=5&agent=claude");
   assert.ok(handed.ack, "the card was not handed over");
-  assert.equal((await agent(`/ack?owner=orchard&token=${handed.ack}`)).status, 200);
+  assert.equal((await agent(`/ack?project=orchard&token=${handed.ack}`)).status, 200);
   await mac("/send?box=8&via=mini", words());
-  await noneIn("/fresh?owner=orchard");
+  await noneIn("/fresh?project=orchard");
   assert.equal((await agent("/reply?box=8", "an invented answer")).status, 200);
   await noneIn("/state");
   await noneIn("/m/state");

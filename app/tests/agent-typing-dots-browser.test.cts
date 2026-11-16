@@ -69,7 +69,7 @@ async function call(who: "agent" | "person", method: string, route: string, body
 // a card the lane's agent holds: the person's words on it, claimed and confirmed;
 // answers the card and the claim's receipt
 async function held(title: string, words: string): Promise<{ id: string; ack: string }> {
-  const id = (await call("agent", "POST", "/create?owner=" + LANE, title)).body.id;
+  const id = (await call("agent", "POST", "/create?project=" + LANE, title)).body.id;
   assert.equal((await call("person", "POST", "/send?box=" + id, words)).status, 200);
   return { id, ack: await claim(id) };
 }
@@ -78,9 +78,9 @@ async function held(title: string, words: string): Promise<{ id: string; ack: st
 async function claim(id: string): Promise<string> {
   const deadline = Date.now() + 30000;
   while (Date.now() < deadline){
-    const got = (await call("agent", "GET", `/wait?owner=${LANE}&agent=opus&timeout=10`)).body;
+    const got = (await call("agent", "GET", `/wait?project=${LANE}&agent=opus&timeout=10`)).body;
     if (!got || !got.box) continue;
-    assert.equal((await call("agent", "POST", `/ack?owner=${LANE}&token=${got.ack}`)).status, 200);
+    assert.equal((await call("agent", "POST", `/ack?project=${LANE}&token=${got.ack}`)).status, 200);
     if (got.box === id) return got.ack;
     assert.equal((await call("agent", "POST", "/reply?box=" + got.box, "Answered.")).status, 200);
   }
@@ -256,7 +256,7 @@ test("the sign on the Mac board and the phone, from the first word to the reply"
   await clearLane();
   const { id, ack } = await held("Typing dots", "Can you look at how the cards line up?");
   // another card of the lane, with the person's words waiting, which nobody is writing on
-  const other = (await call("agent", "POST", "/create?owner=" + LANE, "Waiting card")).body.id;
+  const other = (await call("agent", "POST", "/create?project=" + LANE, "Waiting card")).body.id;
   assert.equal((await call("person", "POST", "/send?box=" + other, "This one waits its turn")).status, 200);
   const mac = await open("/", DESKTOP);
   const phone = await open(`/m?box=${id}`, PHONE, { fakeViewport: true });

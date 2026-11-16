@@ -86,10 +86,10 @@ test("View > Page view shows the page view, and View > Board brings the board ba
     await click(app, "page-view");
     await h.waitFor(() => board.url(), u => u === info.origin + "/page", 15000);
     const page = await h.waitFor(() => board.evaluate(() => ({
-      ready: typeof ownerReady !== "undefined" && ownerReady === true,
+      ready: typeof projectReady !== "undefined" && projectReady === true,
       docview: document.body.classList.contains("docview"),
       stage: !!document.getElementById("stage"),
-      refused: !!document.getElementById("owner-refused"),
+      refused: !!document.getElementById("project-refused"),
       title: document.title,
     })), p => p.ready && p.docview && p.stage, 15000, 200);
     out.page = page;
@@ -135,7 +135,7 @@ test("a pinch zooms a picture in the expanded magic box and an open picture, nev
     const pageScale = () => board.evaluate(() => visualViewport.scale);
 
     // a picture in a card's magic box, the box expanded over the dimmed board
-    const boxed = await h.api(info, "POST", "/create?owner=facilitator", "Magic box picture card");
+    const boxed = await h.api(info, "POST", "/create?project=facilitator", "Magic box picture card");
     const put = await fetch(info.origin + `/magic?box=${encodeURIComponent(boxed.id)}&kind=image&title=picture`,
                             { method: "POST", body: boardCards.picture(320, 200), headers: h.keyHeaders(info), signal: AbortSignal.timeout(30000) });
     assert.equal(put.status, 200);
@@ -170,7 +170,7 @@ test("a pinch zooms a picture in the expanded magic box and an open picture, nev
 
     // an open picture in a card's reply
     const url = (await h.api(info, "POST", "/upload?name=pinch-picture.png", boardCards.picture(160, 100))).url;
-    const made = await h.api(info, "POST", "/create?owner=facilitator", "Pinch picture card");
+    const made = await h.api(info, "POST", "/create?project=facilitator", "Pinch picture card");
     await h.api(info, "POST", "/reply?box=" + encodeURIComponent(made.id), "A picture:\n\n![pinch](" + url + ")\n");
     await h.waitFor(() => board.evaluate(id => typeof els !== "undefined" && !!els[id], made.id), ok => ok, 15000);
     await board.evaluate(id => select(id), made.id);

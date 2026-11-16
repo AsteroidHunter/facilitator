@@ -7,12 +7,11 @@
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, beforeEach, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { copyFile, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -27,17 +26,6 @@ let fixtureDir: string;
 let origin: string;
 let port: number;
 
-async function freePort() {
-  const server = createServer() as OwnBoardCopyPortProbe;
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const port = server.address().port;
-  await new Promise(resolve => server.close(resolve));
-  return port;
-}
-
 const settle = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms));
 
 async function post(route: string, body?: string) {
@@ -49,8 +37,8 @@ async function state(): Promise<WorkspacePagesBoardState> {
   return (await fetch(origin + "/state")).json();
 }
 
-async function pagesOf(owner: string) {
-  return (await state()).pages[owner];
+async function pagesOf(project: string) {
+  return (await state()).pages[project];
 }
 
 async function until(check: () => Promise<unknown>, ms = 4000) {
@@ -187,7 +175,7 @@ async function resetBoard() {
 
 before(async () => {
   fixtureDir = appFolder("facilitator-pages-ui-");
-  port = await freePort();
+  port = await freePortPair();
   origin = `http://127.0.0.1:${port}`;
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
@@ -202,10 +190,10 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "Kettle Drum",
     items: [
-      { id: "0", bucket: "meta", title: "Standing note for the tool lane", owner: "facilitator" },
-      { id: "m40", bucket: "meta", title: "Sanding the oar handle", owner: "facilitator" },
-      { id: "t0", bucket: "meta", title: "Standing note for the project lane", owner: "pastureland" },
-      { id: "n1", bucket: "now", title: "Rope ladder, second rung", owner: "pastureland" },
+      { id: "0", bucket: "meta", title: "Standing note for the tool lane", project: "facilitator" },
+      { id: "m40", bucket: "meta", title: "Sanding the oar handle", project: "facilitator" },
+      { id: "t0", bucket: "meta", title: "Standing note for the project lane", project: "pastureland" },
+      { id: "n1", bucket: "now", title: "Rope ladder, second rung", project: "pastureland" },
     ],
   }));
   await startServer();
@@ -228,9 +216,9 @@ beforeEach(async () => {
     await resetBoard();
     return;
   }
-  for (const [owner, list] of Object.entries(pages)) {
+  for (const [project, list] of Object.entries(pages)) {
     for (const page of list) {
-      if (page.id !== "pg1") await post(`/pages/del?owner=${owner}&id=${page.id}`);
+      if (page.id !== "pg1") await post(`/pages/del?project=${project}&id=${page.id}`);
     }
   }
 });
@@ -301,7 +289,7 @@ test("the plus makes a blank page in the same project and opens it at once", asy
 
     // the project itself did not move: the same lane, the same cards
     const st = await state();
-    assert.equal((await page.evaluate(() => activeOwner)), "facilitator");
+    assert.equal((await page.evaluate(() => activeProject)), "facilitator");
     assert.equal(st.pages.facilitator.length, 2);
     assert.equal(st.pages.facilitator[1].kind, "blank");
     assert.ok(st.boxes.some(b => b.title === cardBefore), "a card went with the new page");
@@ -770,7 +758,7 @@ test("a page deleted in another window before this one has read the board goes",
 
     // another window removes it while this one still holds it, and only then
     // is this one allowed to read the board at all
-    assert.equal((await post(`/pages/del?owner=facilitator&id=${made}`)).status, 200);
+    assert.equal((await post(`/pages/del?project=facilitator&id=${made}`)).status, 200);
     await wire.release();
 
     await until(async () => (await pillShape(page)).dots.length === 1);
@@ -794,7 +782,7 @@ test("a page deleted in another window before this one has read the board goes",
 
 test("the same race on a project's only page leaves an empty canvas, not a ghost", async () => {
   // the project is emptied first, so the page made below is the only one it has
-  assert.equal((await post("/pages/del?owner=facilitator&id=pg1")).status, 200);
+  assert.equal((await post("/pages/del?project=facilitator&id=pg1")).status, 200);
   const { page, problems, context } = await openBoard();
   const wire = await holdReadings(page);
   try {
@@ -806,7 +794,7 @@ test("the same race on a project's only page leaves an empty canvas, not a ghost
     await until(async () => wire.held() > 0);
     assert.equal((await pillShape(page)).dots.length, 1, "the only page was not shown");
 
-    assert.equal((await post(`/pages/del?owner=facilitator&id=${made}`)).status, 200);
+    assert.equal((await post(`/pages/del?project=facilitator&id=${made}`)).status, 200);
     await wire.release();
 
     await until(async () => (await pillShape(page)).dots.length === 0);

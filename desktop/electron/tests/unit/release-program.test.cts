@@ -1,8 +1,9 @@
 // the board's program as the release build carries it (scripts/program.mjs): which
 // tracked files count, that the real checkout's list holds the launchers executable
-// and nothing from the tests, the TypeScript sources or data/, and that staging a
-// small repository copies exactly the tracked program files with their modes and a
-// program.json that lists their SHA-256
+// and the help pages and nothing from the tests, the TypeScript sources or data/, that
+// the skill's instruction to read docs/README.md resolves in a staged copy, and that
+// staging a small repository copies exactly the tracked program files with their modes
+// and a program.json that lists their SHA-256
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const childProcess: typeof import("node:child_process") = require("node:child_process");
 const crypto: typeof import("node:crypto") = require("node:crypto");
@@ -14,15 +15,15 @@ const { test }: typeof import("node:test") = require("node:test");
 
 const MODULE = pathToFileURL(path.resolve(__dirname, "..", "..", "scripts", "program.mjs")).href;
 
-test("the filter keeps the launchers, app/ and .agents/, and leaves out tests, TypeScript sources and the rest", async () => {
+test("the filter keeps the launchers, app/, .agents/ and the help pages, and leaves out tests, TypeScript sources and the rest", async () => {
   const { isProgramFile } = await import(MODULE);
   for (const yes of ["facilitator", "facilitator-command", "install.sh", "uninstall.sh", "LICENSE.md",
                      "THIRD-PARTY-NOTICES.md", "app/server.py", "app/facilitator", "app/updates/0001-x.py",
                      "app/tests_helper.py", ".agents/skills/facilitator/SKILL.md",
-                     ".agents/skills/facilitator/scripts/onboard"])
+                     ".agents/skills/facilitator/scripts/onboard", "docs/README.md", "docs/app.md"])
     assert.equal(isProgramFile(yes), true, yes);
   for (const no of ["app/tests/shell-install.test.cts", "app/ts/pages/board/5-board.ts", "data/state.json", "data/.venv/bin/python3",
-                    "README.md", "CHANGELOG.md", "docs/app.md", "desktop/electron/package.json", ".github/workflows/tests.yml",
+                    "README.md", "CHANGELOG.md", "docs/images/person.svg", "desktop/electron/package.json", ".github/workflows/tests.yml",
                     "facilitator-internal/x.md", "facilitator-wiki/y.md", "tools/typescript/build.mts"])
     assert.equal(isProgramFile(no), false, no);
 });
@@ -37,9 +38,39 @@ test("the real checkout's program holds the launchers executable and nothing it 
                           ".agents/skills/facilitator/scripts/onboard"])
     assert.equal(executable.get(launcher), true, `${launcher} is not executable`);
   assert.equal(executable.get("app/server.py"), false);
-  for (const name of ["app/mac_tools.py", "app/requirements.txt", ".agents/skills/facilitator/SKILL.md", "LICENSE.md"])
+  for (const name of ["app/mac_tools.py", "app/requirements.txt", ".agents/skills/facilitator/SKILL.md", "LICENSE.md",
+                      "docs/README.md", "docs/install.md"])
     assert.ok(executable.has(name), `${name} is missing`);
-  assert.equal(rels.filter((rel: string) => /^(app\/tests|app\/ts|data|desktop|docs)\//.test(rel)).length, 0);
+  assert.equal(rels.filter((rel: string) => /^(app\/tests|app\/ts|data|desktop|docs\/images)\//.test(rel)).length, 0);
+});
+
+test("the skill's instruction to read docs/README.md resolves in a staged program, and every page links only to pages that are there", async () => {
+  const { stageProgram } = await import(MODULE);
+  const root = path.resolve(__dirname, "..", "..", "..", "..");
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), "program-docs-test-"));
+  try {
+    stageProgram(root, dest, "9.9.9");
+    // the skill's folder is a link into the board folder; its real path, up three folders, is the board folder
+    const skill = fs.realpathSync(path.join(dest, ".agents", "skills", "facilitator"));
+    const board = path.resolve(skill, "..", "..", "..");
+    assert.equal(fs.realpathSync(board), fs.realpathSync(dest));
+    const said = fs.readFileSync(path.join(skill, "SKILL.md"), "utf8");
+    assert.match(said, /read `docs\/README\.md` in the Facilitator folder/);
+    assert.match(said, /go up three folders/);
+    const index = fs.readFileSync(path.join(board, "docs", "README.md"), "utf8");
+    const named = [...index.matchAll(/\]\(([^)#:]+\.md)\)/g)].map(match => match[1]);
+    assert.ok(named.length >= 5, "docs/README.md names the pages");
+    for (const page of fs.readdirSync(path.join(board, "docs")).filter(name => name.endsWith(".md"))) {
+      const text = fs.readFileSync(path.join(board, "docs", page), "utf8");
+      for (const match of text.matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)) {
+        if (/^[a-z][a-z0-9+.-]*:/i.test(match[1])) continue;
+        assert.ok(fs.existsSync(path.join(board, "docs", match[1])), `docs/${page} links to ${match[1]}, which the program does not carry`);
+      }
+    }
+    for (const name of named) assert.ok(fs.existsSync(path.join(board, "docs", name)), `${name} is missing`);
+  } finally {
+    fs.rmSync(dest, { recursive: true, force: true });
+  }
 });
 
 test("staging copies the tracked program with its modes and lists each file's SHA-256", async () => {

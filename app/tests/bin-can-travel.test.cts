@@ -40,7 +40,7 @@ test("a can once the sheet is at rest", () => {
 test("a section press places the can again when its slide finishes", () => {
   const heard: [string, () => void][] = [];
   const ctx: any = {
-    tikTravelIntent: null, tikSheetAnim: null, lastState: null, activeOwner: "facilitator", binCanFollow() {},
+    tikTravelIntent: null, tikSheetAnim: null, lastState: null, activeProject: "facilitator", binCanFollow() {},
     setTicketViewOf: () => true, chooseTicketNames() {}, cancelAutoNext() {}, paintViewTabs() {}, apply() {},
     moveTicketSheet() { ctx.tikSheetAnim = { addEventListener: (type: string, fn: () => void) => heard.push([type, fn]) }; },
   };

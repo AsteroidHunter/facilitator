@@ -161,7 +161,7 @@ test("as Finder starts it: today's board, the chart's picture, Find, the magic b
 
       // the magic box: a picture, a sealed page, and a website shown in its frame
       // on the board (the server asks the site first, over the network)
-      const made = await h.api(info, "POST", "/create?owner=facilitator", "Magic box card");
+      const made = await h.api(info, "POST", "/create?project=facilitator", "Magic box card");
       const magic = async (kind?, body?, title?) => {
         const got = await fetch(info.origin + `/magic?box=${encodeURIComponent(made.id)}&kind=${kind}&title=${title}`,
                                 { method: "POST", body, headers: h.keyHeaders(info), signal: AbortSignal.timeout(30000) });
@@ -320,7 +320,7 @@ test("Edit > Find's field: typing finds, Return and Shift+Return step, Escape cl
     const board = await h.boardPage(app, info.origin, 60000);
     await h.usable(info, "launch", began, 60000);
     for (const title of ["Findable card one", "Findable card two"])
-      await h.api(info, "POST", "/create?owner=facilitator", title);
+      await h.api(info, "POST", "/create?project=facilitator", title);
     await h.waitFor(() => board.evaluate(() => document.body.innerText.includes("Findable card two")), ok => ok, 15000);
     // the menu item's own action, as Edit > Find calls it (the keys go through the
     // macOS menu, which a background run does not drive)

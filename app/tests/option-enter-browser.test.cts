@@ -10,12 +10,11 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -30,24 +29,13 @@ let child: BoardServerProcess;
 let fixtureDir: string;
 let origin: string;
 
-async function freePort() {
-  const server = createServer() as LoopbackPortServer;
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const port = server.address().port;
-  await new Promise(resolve => server.close(resolve));
-  return port;
-}
-
 async function api(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
 async function create(title: string) {
-  const result = await api("/create?owner=facilitator", title);
+  const result = await api("/create?project=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
@@ -57,7 +45,7 @@ const settle = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms));
 async function clearLane() {
   const state = await (await fetch(origin + "/state")).json();
   for (const box of state.boxes) {
-    if (box.owner === "facilitator" && !box.done && !box.parked && !STANDING.includes(box.id)) {
+    if (box.project === "facilitator" && !box.done && !box.parked && !STANDING.includes(box.id)) {
       await api(`/park?box=${box.id}&v=1`);
     }
   }
@@ -161,7 +149,7 @@ before(async () => {
   fixtureDir = appFolder("facilitator-option-enter-");
   const logs = path.join(fixtureDir, "logs");
   await mkdir(logs);
-  const port = await freePort();
+  const port = await freePortPair();
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   assert.notEqual(patched, source, "test server port was not patched");
@@ -183,7 +171,7 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "option enter test",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Drop meta thoughts here." },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Drop meta thoughts here." },
     ],
   }));
 

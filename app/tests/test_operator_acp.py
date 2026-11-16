@@ -42,6 +42,12 @@ of the board on a free port in a /tmp folder, never 8877.
             names the runs it answered, the placeholders' with it, and one a
             prompt took over says so; a worker's request and blocked step name
             the worker; a client that does not take them keeps no cycle
+  filed     a card the person put in Done, Docked or Deferred stays there while
+            the agent answers: the claim's prompt says so and how to bring the
+            card back to Doing, a reply posted on it says which section it
+            landed in, so the operator tells the agent once when no line of
+            the claim did, and a request for an OK always brings its card back
+            to Doing
   prompt    a reminder or follow-up that went off on the card is in the
             agent's prompt, marked as the board's, with its line, its words
             and its details, after the person's words when there are any;
@@ -695,6 +701,129 @@ class Client(FakeAgent):
         self.assertTrue(until(lambda: _gone(child), 5))
         client.close()      # a second close does nothing
 
+    # -- the order of a close: the agent's own program first (program_first)
+    def order(self):
+        path = self.dir / "order.log"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def ordered(self, program_first, **env):
+        """A stand-in whose child records its end (FAKE_ACP_ORDER_LOG), closed as asked: (client, the log of
+        what happened to the child and to the stand-in itself once both ended)."""
+        client = self.client(FAKE_ACP_ORDER_LOG=str(self.dir / "order.log"), **env)
+        self.assertTrue(until(lambda: any(e.get("program") == "up" for e in self.order()), 10))
+        client.mark_ready()
+        client.close(program_first=program_first)
+        self.assertTrue(until(lambda: any("adapter" in e for e in self.order()), 10), self.order())
+        return client, self.order()
+
+    @staticmethod
+    def at(log, **match):
+        return next(e["at"] for e in log if all(e.get(k) == v for k, v in match.items()))
+
+    @staticmethod
+    def adapter_first(log):
+        """The first sign the stand-in itself was ended: its input ending or its TERM, whichever came first."""
+        return min((e for e in log if "adapter" in e), key=lambda e: e["at"])
+
+    def test_with_program_first_the_child_gets_term_and_is_gone_before_the_input_ends(self):
+        client, log = self.ordered(True)
+        ended = self.adapter_first(log)
+        self.assertFalse(ended["child_alive"], "the program's own child was still running when the adapter was ended")
+        self.assertGreaterEqual(ended["at"] - self.at(log, program="term"), 0.2,
+                                "the input ended at the same moment as the child's TERM, not after it")
+        self.assertEqual(client.program_killed, [], "TERM was enough: nothing was killed")
+        self.assertEqual(acp.PROGRAM_FIRST_GRACE, 3.0)
+
+    def test_a_child_that_ignores_term_is_killed_after_the_grace_and_still_before_the_input_ends(self):
+        with mock.patch.object(acp, "PROGRAM_FIRST_GRACE", 1.0):
+            began = time.monotonic()
+            client, log = self.ordered(True, FAKE_ACP_CHILD_STUBBORN="1")
+        self.assertGreaterEqual(time.monotonic() - began, 1.0, "it waited the grace out")
+        ended = self.adapter_first(log)
+        self.assertFalse(ended["child_alive"], "the stubborn child was left running when the adapter was ended")
+        self.assertEqual(len(client.program_killed), 1)
+        self.assertGreaterEqual(ended["at"] - self.at(log, program="term"), 1.0)
+        self.assertTrue(until(lambda: _ended(client.program_killed[0]), 5))
+
+    def test_without_program_first_the_input_ends_and_everything_is_sent_term_together(self):
+        client, log = self.ordered(False)
+        ended = self.adapter_first(log)
+        self.assertLess(abs(ended["at"] - self.at(log, program="term")), 0.2,
+                        "the child was ended in a stage of its own, as program_first does")
+        self.assertEqual(client.program_killed, [])
+
+    def test_end_program_ends_the_child_and_nothing_else_for_the_adapter_the_record_names(self):
+        client = self.client(FAKE_ACP_ORDER_LOG=str(self.dir / "order.log"))
+        self.assertTrue(until(lambda: any(e.get("program") == "up" for e in self.order()), 10))
+        pid, started = client.pgid, client.started_at()
+        child = next(e["pid"] for e in self.order() if e.get("program") == "up")
+        notes = []
+        # a pid whose start time is not the record's is never touched
+        self.assertFalse(acp.end_program(pid, started - 5000, note=notes.append))
+        os.kill(child, 0)
+        self.assertTrue(acp.end_program(pid, started, note=notes.append))
+        self.assertTrue(until(lambda: _ended(child), 5), "the child was left running")
+        self.assertEqual(notes, [], "nothing was killed, so nothing is logged")
+        self.assertIsNone(client._proc.poll(), "the adapter was left alone")
+        self.assertFalse([e for e in self.order() if "adapter" in e], "its input stayed open and it got no signal")
+        # with nothing below it, there is nothing to end
+        self.assertFalse(acp.end_program(pid, started))
+
+    def test_end_program_kills_a_child_that_ignores_term_and_says_so_once(self):
+        client = self.client(FAKE_ACP_ORDER_LOG=str(self.dir / "order.log"), FAKE_ACP_CHILD_STUBBORN="1")
+        self.assertTrue(until(lambda: any(e.get("program") == "up" for e in self.order()), 10))
+        child = next(e["pid"] for e in self.order() if e.get("program") == "up")
+        notes = []
+        self.assertTrue(acp.end_program(client.pgid, client.started_at(), grace=1.0, note=notes.append))
+        self.assertTrue(until(lambda: _ended(child), 5))
+        self.assertEqual(notes, [acp.KILLED_FIRST % 1.0])
+        self.assertIsNone(client._proc.poll())
+
+    def test_end_leftover_with_program_first_ends_the_child_before_the_adapter_and_never_a_reused_pid(self):
+        client = self.client(FAKE_ACP_ORDER_LOG=str(self.dir / "order.log"))
+        self.assertTrue(until(lambda: any(e.get("program") == "up" for e in self.order()), 10))
+        pid, started = client.pgid, client.started_at()
+        self.assertFalse(acp.end_leftover(pid, started - 5000, program_first=True))
+        self.assertEqual([e for e in self.order() if "program" in e and e["program"] != "up"], [])
+        self.assertTrue(acp.end_leftover(pid, started, program_first=True))
+        log = self.order()
+        term = next(e for e in log if e.get("adapter") == "term")
+        self.assertFalse(term["child_alive"], "the adapter was sent TERM while its program still ran")
+        self.assertLess(self.at(log, program="term"), term["at"])
+        self.assertGreaterEqual(term["at"] - self.at(log, program="term"), 0.2)
+
+    def test_a_close_with_program_first_of_a_program_that_has_ended_is_safe(self):
+        client = self.client(FAKE_ACP_ORDER_LOG=str(self.dir / "order.log"))
+        client.close()
+        client.close(program_first=True)
+        self.assertEqual(client.program_killed, [])
+
+    def test_close_ends_a_process_the_program_started_in_a_session_of_its_own(self):
+        """A shell an agent starts for a background command is outside the program's group, so the group's signal
+        misses it: the processes below the program are read by parent pid before its input closes, and each is ended
+        with it. Once with the program started directly (a server's operator, a test) and once with a Node in front
+        of it (the Mac's operator, as the copy of Node the app puts in its folder is), as the program's own child."""
+        node = self.dir / "node"
+        node.write_text('#!/bin/sh\nexec %s "$@"\n' % sys.executable)
+        node.chmod(0o755)
+        for name, argv in (("directly", [sys.executable, FAKE]), ("with a Node in front", [str(node), FAKE])):
+            with self.subTest(name):
+                log = self.dir / ("spawned-%s.log" % name.split()[0])
+                client = acp.Client(argv, self.dir, {"FAKE_ACP_BACKGROUND": "1", "FAKE_ACP_LOG": str(log)})
+                self.clients.append(client)
+                client.start()
+                client.initialize()
+                client.new_session(str(self.dir))
+                client.mark_ready()
+                client.prompt("spawn a process", timeout=30)
+                sleeper = until(lambda: next((json.loads(l)["spawned"] for l in log.read_text().splitlines()
+                                              if "spawned" in l), None) if log.exists() else None, 10)
+                self.assertTrue(sleeper)
+                self.assertNotEqual(os.getpgid(sleeper), client.pgid, "it is in a session of its own")
+                os.kill(sleeper, 0)
+                client.close()
+                self.assertTrue(until(lambda: _gone(sleeper), 10), "the process in a session of its own survived")
+
     def test_a_program_that_ends_says_why(self):
         script = self.dir / "dies.py"
         script.write_text("import sys\nsys.stderr.write('boom: no login')\nsys.exit(3)\n")
@@ -738,6 +867,12 @@ def _gone(pid):
     except ProcessLookupError:
         return True
     return False
+
+
+def _ended(pid):
+    """Whether pid is gone, a zombie its parent has not reaped yet counting as gone."""
+    seen = acp.process_table()
+    return seen is not None and (pid not in seen or seen[pid][1].startswith("Z"))
 
 
 class OneCard(unittest.TestCase):
@@ -829,12 +964,60 @@ class OneCard(unittest.TestCase):
         self.assertEqual(self.board.card(card)["reply"], done["reply"])
         # the reply answered it: nothing waits for the lane, and the history says who answered
         self.assertFalse(self.board.holds_claim(self.lane))
-        self.assertEqual(self.board.call("GET", "/unread?owner=" + self.lane)[1], {"queued": 0, "claimed": 0})
+        self.assertEqual(self.board.call("GET", "/unread?project=" + self.lane)[1], {"queued": 0, "claimed": 0})
         status, history = self.board.call("GET", "/schedules/history?box=%s&id=%s" % (card, made["id"]))
         self.assertEqual(status, 200, history)
         answered = history["events"][0]
         self.assertEqual((answered["event"], answered["by"], answered["details"]["line"]),
                          ("answered", "fake", asked[0].split("\n")[3]))
+
+
+    def put_away(self, card, route="done"):
+        status, said = self.board.call("POST", "/%s?box=%s&v=1" % (route, card), "", page=True)
+        self.assertEqual(status, 200, said)
+
+    def test_a_reply_that_lands_on_a_card_put_away_during_the_turn_is_named_for_the_operator_to_tell(self):
+        card = self.board.new_card(self.lane, "Put away meanwhile")
+        self.board.say(card, "look at this")
+        client = self.agent()
+        asked = []
+
+        def ask(text):
+            asked.append(text)
+            self.put_away(card)         # the person files it while the agent works
+            return client.prompt(text)
+
+        done = cards.serve_card(self.api, self.lane, "fake", ask, wait_seconds=20)
+        self.assertEqual((done["card"], done["reply"], done["filed"]), (card, "ECHO: look at this", "done"))
+        self.assertNotIn("The person put this card in", asked[0])
+        landed = self.board.card(card)
+        self.assertEqual((landed["reply"], landed["done"]), (done["reply"], True), "it stays where it was put")
+
+    def test_a_card_put_away_before_the_claim_is_told_in_the_claim_and_not_again_after_the_reply(self):
+        card = self.board.new_card(self.lane, "Put away first")
+        self.board.say(card, "thanks, closing this")
+        self.put_away(card)
+        client = self.agent()
+        asked = []
+
+        def ask(text):
+            asked.append(text)
+            return client.prompt(text)
+
+        done = cards.serve_card(self.api, self.lane, "fake", ask, wait_seconds=20)
+        self.assertEqual((done["card"], done["filed"]), (card, None))
+        self.assertIn("The person put this card in Done after writing to it, and it stays there", asked[0])
+        self.assertIn("POST /doing?box=%s" % card, asked[0])
+        self.assertTrue(self.board.card(card)["done"])
+
+    def test_a_request_for_an_ok_brings_its_card_back_to_doing(self):
+        card = self.board.new_card(self.lane, "Asks while put away")
+        self.put_away(card)
+        self.assertTrue(self.board.card(card)["done"])
+        posted = cards.post_ask(self.api, card, "May I run the tests?", op="a" * 16)
+        self.assertEqual(posted["ok"], True)
+        landed = self.board.card(card)
+        self.assertEqual((landed["done"], landed["reply"]), (False, "May I run the tests?"))
 
 
 # a reminder and a follow-up as /wait hands them over in reminder_messages
@@ -939,29 +1122,43 @@ class Prompt(unittest.TestCase):
                  "message_agent": [None]}
         self.assertEqual(cards.prompt_text(claim), "Card m1: Plain\n\nMessage from the person:\nhello")
 
-    def test_a_card_the_person_put_away_after_writing_says_where_and_how_to_keep_it_in_doing(self):
+    def test_a_card_the_person_put_away_after_writing_says_where_it_stays_and_how_to_bring_it_back(self):
         for filed, section in (("done", "Done"), ("docked", "Docked"), ("deferred", "Deferred")):
             claim = {"box": "m12", "title": "Phone logs", "messages": ["thanks, closing this"], "message_via": [None],
                      "message_by": [None], "message_agent": [None], "filed": filed}
             person, note = cards.prompt_text(claim).split("\n\n")[1:]
             self.assertEqual(person, "Message from the person:\nthanks, closing this")
             self.assertEqual(note, (
-                "The person put this card in %s after writing to it, so the board moves it back to %s when your "
-                "answer is posted. If their message needs work now, or the filing looks like a mistake, keep the "
-                "card in Doing: call POST /doing?box=m12 as the runbook's Replies rules say, or add doing=1 to "
-                "your own /reply call. Otherwise leave it." % (section, section)))
+                "The person put this card in %s after writing to it, and it stays there while you answer, so your "
+                "answer is posted in %s. A reply there is easy for them to miss: if your answer needs them, such as "
+                "a question, a result to look at or a failure, or their message needs work now, bring the card back "
+                "to Doing with POST /doing?box=m12, as the runbook's Replies rules say. If it needs nothing from "
+                "them, such as an answer to a thanks or a goodbye, leave it." % (section, section)))
         # what comes later on the card says it the same way, and a card not put away says nothing
         later = cards.more_text("m12", {"messages": ["also fix the bubble"], "message_via": [None],
                                         "message_by": [None], "message_agent": [None], "filed": "docked"})
-        self.assertTrue(later.endswith("The person put this card in Docked after writing to it, so the board moves "
-                                       "it back to Docked when your answer is posted. If their message needs work "
-                                       "now, or the filing looks like a mistake, keep the card in Doing: call "
-                                       "POST /doing?box=m12 as the runbook's Replies rules say, or add doing=1 "
-                                       "to your own /reply call. Otherwise leave it."), later)
+        self.assertTrue(later.endswith("The person put this card in Docked after writing to it, and it stays there "
+                                       "while you answer, so your answer is posted in Docked. A reply there is easy "
+                                       "for them to miss: if your answer needs them, such as a question, a result "
+                                       "to look at or a failure, or their message needs work now, bring the card "
+                                       "back to Doing with POST /doing?box=m12, as the runbook's Replies rules say. "
+                                       "If it needs nothing from them, such as an answer to a thanks or a goodbye, "
+                                       "leave it."), later)
         for filed in (None, "", "elsewhere", 7):
             claim = {"box": "m1", "title": "Plain", "messages": ["hello"], "message_via": [None],
                      "message_by": [None], "message_agent": [None], "filed": filed}
             self.assertEqual(cards.prompt_text(claim), "Card m1: Plain\n\nMessage from the person:\nhello")
+
+    def test_the_message_for_a_reply_that_landed_on_a_card_put_away_names_the_card_and_the_section(self):
+        for filed, section in (("done", "Done"), ("docked", "Docked"), ("deferred", "Deferred")):
+            self.assertEqual(cards.filed_after_text("m12", filed), (
+                "What you wrote for card m12 was posted on it, and the card is in %s: the person put it there while "
+                "you were working on it, and it stays there. A reply there is easy for them to miss: if what you "
+                "wrote needs them, such as a question, a result to look at or a failure, bring the card back to "
+                "Doing with POST /doing?box=m12, as the runbook's Replies rules say. If it needs nothing from them, "
+                "leave it. Nothing you write in answer to this message is posted." % section))
+        for filed in (None, "", "elsewhere", 7):
+            self.assertEqual(cards.filed_after_text("m12", filed), "")
 
 
 class Workers(unittest.TestCase):
@@ -970,9 +1167,11 @@ class Workers(unittest.TestCase):
 
     def client(self, background=True):
         self.started, self.ended, self.cycles, self.asked, self.steps = [], [], [], [], []
+        self.infos = []         # (key, the whole info) of each worker told as started
         client = acp.Client(["x"], "/", background_subagents=background, on_permission=self.asked.append,
                             on_blocked=self.steps.append, on_cycle=self.cycles.append,
-                            on_worker=lambda key, info: self.started.append((key, info["name"], info["tag"])),
+                            on_worker=lambda key, info: (self.started.append((key, info["name"], info["tag"])),
+                                                         self.infos.append((key, dict(info)))),
                             on_worker_end=lambda key, info, status: self.ended.append((key, info["run"], status)))
         client.session_id = "s1"
         client._send = lambda message: None
@@ -1023,7 +1222,7 @@ class Workers(unittest.TestCase):
         # the command ends first: no subagent's entry goes
         self.end(client, "toolu_C", "c1", "r2")
         self.assertEqual(self.ended, [])
-        self.assertEqual([name for name, _ in client.subagents()], ["Build the parser", "Fix the docs"])
+        self.assertEqual([one["name"] for one in client.subagents()], ["Build the parser", "Fix the docs"])
         # the second worker ends before the first: each end names its own call, and the card it was started for
         self.end(client, "toolu_B", "b1", "r3")
         self.end(client, "toolu_A", "a1", "r1", status="failed")
@@ -1091,6 +1290,141 @@ class Workers(unittest.TestCase):
         self.assertFalse(turn.add({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x"},
                                    "_meta": {"claudeCode": {"parentToolUseId": "toolu_A"}}}))
         self.assertEqual(turn.messages, [])
+
+    # -- what the record keeps of each worker, and a run resumed later
+    def resumed(self, client, call, task, run, name, tool="toolu_S"):
+        """A worker resumed: the SendMessage call, and the new run's start, which names that call."""
+        self.update(client, sessionUpdate="tool_call", toolCallId=call, title="SendMessage", status="completed",
+                    _meta={"claudeCode": {"toolName": "SendMessage"}})
+        self.raw(client, type="system", subtype="task_started", task_id=task, tool_use_id=call, run_id=run,
+                 description=name, subagent_type="general-purpose", is_backgrounded=True, task_type="local_agent")
+
+    def step_of(self, client, ident, parent, request):
+        """A step stamped with the call that first started its worker, and its request for an OK."""
+        self.update(client, sessionUpdate="tool_call", toolCallId=ident, title="npm test", status="pending",
+                    kind="execute", _meta={"claudeCode": {"toolName": "Bash", "parentToolUseId": parent}})
+        client._dispatch({"jsonrpc": "2.0", "id": request, "method": "session/request_permission",
+                          "params": {"sessionId": "s1", "toolCall": {"toolCallId": ident, "title": ident},
+                                     "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]}})
+
+    def test_a_worker_is_told_with_its_id_and_the_agent_call_that_started_it(self):
+        client = self.client()
+        self.start(client, "toolu_A", "a1", "r1", "Build the parser")
+        [(key, info)] = self.infos
+        self.assertEqual(key, "toolu_A")
+        self.assertEqual({k: info[k] for k in ("name", "task", "run", "call", "id", "path", "kind")},
+                         {"name": "Build the parser", "task": "a1", "run": "r1", "call": "toolu_A", "id": "a1",
+                          "path": None, "kind": "task"})
+        [one] = client.subagents()
+        self.assertEqual({k: one[k] for k in ("name", "id", "path")}, {"name": "Build the parser", "id": "a1", "path": None})
+        self.assertIs(one["tag"], info["tag"])
+
+    def test_a_run_resumed_in_the_same_client_is_the_same_worker_and_its_steps_name_the_first_call(self):
+        client = self.client()
+        self.start(client, "toolu_A", "a1", "r1", "Build the parser")
+        self.end(client, "toolu_A", "a1", "r1")
+        self.resumed(client, "toolu_S", "a1", "r2", "Build the parser")
+        # told as a worker of its own key, which still names the call that first started it
+        self.assertEqual([(key, info["call"], info["id"]) for key, info in self.infos],
+                         [("toolu_A", "toolu_A", "a1"), ("toolu_S", "toolu_A", "a1")])
+        # its steps are stamped with the first call: they are the resumed run's all the same
+        self.step_of(client, "w1", "toolu_A", 1)
+        self.assertTrue(until(lambda: len(self.asked) == 1, 5))
+        self.assertEqual(self.asked[0].worker, "toolu_S")
+        self.assertEqual(client.open_calls(workers=False), 0, "its steps are a worker's, not the agent's")
+        self.end(client, "toolu_S", "a1", "r2")
+        self.assertEqual(self.ended[-1], ("toolu_S", "r2", "completed"))
+        # resumed again: still the first call
+        self.resumed(client, "toolu_T", "a1", "r3", "Build the parser")
+        self.assertEqual(self.infos[-1][1]["call"], "toolu_A")
+        self.step_of(client, "w2", "toolu_A", 2)
+        self.assertTrue(until(lambda: len(self.asked) == 2, 5))
+        self.assertEqual(self.asked[1].worker, "toolu_T")
+
+    def test_a_run_resumed_in_a_new_client_is_found_by_the_call_the_record_kept(self):
+        client = self.client()
+        client.set_resumed_calls({"a1": "toolu_A", 5: "x", "b1": ""})
+        # Claude Code reports each worker the quit cut off as stopped, which names a task this client never started
+        self.raw(client, type="system", subtype="task_notification", task_id="a1", status="stopped",
+                 summary="Background agent didn't finish before the previous session ended")
+        self.assertEqual((self.started, self.ended, client.subagents()), ([], [], []))
+        self.resumed(client, "toolu_S", "a1", "r2", "Build the parser")
+        self.assertEqual([(key, info["call"], info["id"]) for key, info in self.infos],
+                         [("toolu_S", "toolu_A", "a1")])
+        self.step_of(client, "w1", "toolu_A", 1)
+        self.assertTrue(until(lambda: len(self.asked) == 1, 5))
+        self.assertEqual(self.asked[0].worker, "toolu_S")
+        # a task the record did not name is its own worker, with its own call
+        self.resumed(client, "toolu_U", "z1", "r9", "Other", )
+        self.assertEqual(self.infos[-1][1]["call"], "toolu_U")
+
+    def test_a_codex_subagent_the_adapters_activity_starts_is_kept_told_and_ended(self):
+        client = self.client()
+        with client._lock:
+            client._turns.append(acp.Turn(tag="card one"))
+        raw = {"agentThreadId": "T1", "agentPath": "/root/counter", "activityKind": "started"}
+        self.update(client, sessionUpdate="tool_call", toolCallId="call_1", kind="other", title="Start subagent counter",
+                    status="in_progress", rawInput=raw)
+        # its start is one subagent, which is the turn's: kept by its thread, named by the last part of its path
+        [(key, info)] = self.infos
+        self.assertEqual(key, "thread T1")
+        self.assertEqual({k: info[k] for k in ("name", "tag", "id", "path", "kind", "call", "task", "run")},
+                         {"name": "counter", "tag": "card one", "id": "T1", "path": "/root/counter", "kind": "thread",
+                          "call": None, "task": None, "run": None})
+        self.assertEqual(client.subagents(), [{"name": "counter", "tag": "card one", "id": "T1",
+                                               "path": "/root/counter"}])
+        # the update that completes the call that started it is not the subagent's end
+        self.update(client, sessionUpdate="tool_call_update", toolCallId="call_1", status="completed")
+        self.assertEqual((len(self.infos), self.ended), (1, []))
+        with client._lock:
+            client._turns.clear()
+        # its end, with no turn open: told once, and the subagent is gone
+        done = {"agentThreadId": "T1", "agentPath": "/root/counter", "activityKind": "completed"}
+        self.update(client, sessionUpdate="tool_call", toolCallId="call_2", kind="other",
+                    title="Complete subagent counter", status="in_progress", rawInput=done)
+        self.assertEqual(self.ended, [])
+        self.update(client, sessionUpdate="tool_call_update", toolCallId="call_2", status="completed", rawInput=done)
+        self.assertEqual(self.ended, [("thread T1", None, "completed")])
+        self.assertEqual(client.subagents(), [])
+        # a late repeat of the start's own update does not start it again
+        self.update(client, sessionUpdate="tool_call_update", toolCallId="call_1", status="completed", rawInput=raw)
+        self.assertEqual((len(self.infos), client.subagents()), (1, []))
+
+    def test_a_codex_subagent_carried_on_after_a_pick_up_is_started_by_the_interaction(self):
+        client = self.client()
+        with client._lock:
+            client._turns.append(acp.Turn(tag="card two"))
+        self.update(client, sessionUpdate="tool_call", toolCallId="call_3", kind="other",
+                    title="Interact with subagent counter", status="in_progress",
+                    rawInput={"agentThreadId": "T1", "agentPath": "/root/counter", "activityKind": "interacted"})
+        self.assertEqual([(key, info["tag"], info["path"]) for key, info in self.infos],
+                         [("thread T1", "card two", "/root/counter")])
+        # a second interaction while it runs starts nothing new
+        self.update(client, sessionUpdate="tool_call", toolCallId="call_4", kind="other",
+                    title="Interact with subagent counter", status="in_progress",
+                    rawInput={"agentThreadId": "T1", "agentPath": "/root/counter", "activityKind": "interacted"})
+        self.assertEqual(len(self.infos), 1)
+        # its end with no turn open names the card of the turn that carried it on
+        with client._lock:
+            client._turns.clear()
+        self.assertEqual(client._late({"sessionUpdate": "tool_call_update", "toolCallId": "call_5", "status": "completed",
+                                       "rawInput": {"agentThreadId": "T1", "activityKind": "completed"}}, None),
+                         ("card two",))
+
+    def test_a_codex_subagent_in_the_older_shape_is_kept_and_told_too_and_a_replayed_one_is_not(self):
+        client = self.client()
+        self.update(client, sessionUpdate="tool_call", toolCallId="spawn1", title="spawnAgent", status="in_progress",
+                    rawInput={"receiverThreadIds": ["T9"], "prompt": "check the docs"})
+        self.assertEqual([(key, info["name"], info["id"], info["path"], info["kind"]) for key, info in self.infos],
+                         [("thread T9", "check the docs", "T9", None, "thread")])
+        # the history of a conversation being loaded is read and thrown away
+        with client._lock:
+            client._replaying = True
+        self.update(client, sessionUpdate="tool_call", toolCallId="call_7", kind="other", title="Start subagent old",
+                    status="in_progress",
+                    rawInput={"agentThreadId": "T8", "agentPath": "/root/old", "activityKind": "started"})
+        self.assertEqual(len(self.infos), 1)
+        self.assertEqual([one["id"] for one in client.subagents()], ["T9"])
 
     def test_a_client_that_does_not_take_background_subagents_keeps_no_cycle(self):
         client = self.client(background=False)

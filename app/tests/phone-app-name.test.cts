@@ -107,7 +107,7 @@ before(async () => {
   // a seed with no title, so the board carries the default one, as a board
   // that was never named does
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
-    items: [{ id: "0", bucket: "meta", title: "An invented standing card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "An invented standing card", project: "facilitator" }],
   }));
   const python = process.env.FACILITATOR_TEST_PYTHON ||
     execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
@@ -139,9 +139,9 @@ after(async () => {
 });
 
 test("the board keeps its own lowercase title and lane", async () => {
-  const state: { title: string; boxes: { id: string; owner: string }[] } = JSON.parse((await request(port, "/state")).text);
+  const state: { title: string; boxes: { id: string; project: string }[] } = JSON.parse((await request(port, "/state")).text);
   assert.equal(state.title, "facilitator", "the fixture board is not the untitled default");
-  assert.equal(state.boxes.find(box => box.id === "0")!.owner, "facilitator");
+  assert.equal(state.boxes.find(box => box.id === "0")!.project, "facilitator");
 });
 
 test("the manifest names the app Facilitator on the bridge, signed out and signed in", async () => {

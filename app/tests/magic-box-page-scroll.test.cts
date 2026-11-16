@@ -199,13 +199,14 @@ test("the keys typed in an agent's page reach the board as keys it can read, fro
 test("the Mac board follows control+S in a page whether the keys came by control+option+right or by a click in it", () => {
   // the held box's scroller is the page when it holds one, and the words as before when it does not
   const card = fn("boardMagicScrollCard");
-  assert.match(card, /const page = MB\.view\.pageScroller\(\);\s*if \(page\) return \{ id: "magic:" \+ MB\.id, owner: card\.owner, el: page \};\s*if \(!MB\.scroller\)/);
+  assert.match(card, /const page = MB\.view\.pageScroller\(\);\s*if \(page\) return \{ id: "magic:" \+ MB\.id, project: card\.project, el: page \};\s*if \(!MB\.scroller\)/);
   assert.match(card, /!card \|\| !boardMagicHeld\(\)/, "the runbook's rule: only when the keys are in the box");
   // what the page says of its keys is run through the same three the board's own listeners run
   const key = fn("magicPageKey");
   assert.match(key, /if \(ev\.type === "keyup"\) responseScrollKeyUp\(ev\);\s*else if \(responseScrollChord\(ev\)\) responseScrollKey\(ev, boardMagicScrollCard\);\s*else responseScrollOtherKey\(ev\);/);
   assert.match(key, /if \(!FOCUS \|\| !boardKeysLive\(\)\) return;/);
-  assert.match(HTML, /create: \(\) => \{ if \(FOCUS && boardKeysLive\(\)\) newCardHere\(\); \},\s*key: ev => magicPageKey\(ev\),/);
+  // (a key down is first counted as the hands being on the board, handsKeyed, update-hands.test.cts)
+  assert.match(HTML, /create: \(\) => \{ if \(FOCUS && boardKeysLive\(\)\) newCardHere\(\); \},\s*key: ev => \{ if \(ev\.type === "keydown"\) handsKeyed\(\); magicPageKey\(ev\); \},/);
   // and the card's own control+S is the same call as before, with the box in its place only while held
   // (and the response piped out beside the card in its place while that holds the keys, or while
   // it is out and the keys are still on the card)

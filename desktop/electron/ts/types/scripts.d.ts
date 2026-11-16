@@ -110,8 +110,49 @@ interface ReleaseStaged extends PythonStaged {
   board: string;
 }
 // a folder a build copies in beside the archive after packaging (kinds.mjs, carried):
-// the board's Python or the board's program
-type CarriedFolder = "python" | "board";
+// the board's Python, the board's program, or Node's licence and pin (Resources/node, beside the
+// program in Contents/Helpers; node.mjs)
+type CarriedFolder = "python" | "board" | "node";
+
+// node.json (app/agent_operator/node.json), which the board's operator pins Node by too: the
+// release, and the SHA-256 of its tarball for each machine (darwin-arm64, darwin-x64, ...)
+interface NodePins {
+  version: string;
+  sha256: Record<string, string>;
+}
+
+// one chip's pinned Node tarball (node.mjs, nodeTarball): the release, the chip, the machine's
+// name in node.json, the tarball's file name and address, the folder it unpacks to and the
+// SHA-256 pinned for it
+interface NodeTarball {
+  version: string;
+  chip: Chip;
+  key: string;
+  file: string;
+  top: string;
+  url: string;
+  sha256: string;
+}
+
+// what a build staged of Node for a chip (node.mjs, stageNode): the program and the licence
+// unpacked from the checked tarball, the program's size and what it compresses to
+interface NodeStaged {
+  chip: Chip;
+  version: string;
+  tarballSha256: string;
+  program: string;
+  licence: string;
+  bytes: number;
+  gzipBytes: number;
+}
+
+// Resources/node/pin.json (node.mjs, bundlePin): the release, the chip and the pinned
+// tarball's SHA-256, which the app stamps its copy with and the operator checks it against
+interface NodeBundlePin {
+  version: string;
+  arch: Chip;
+  tarball_sha256: string;
+}
 
 // what the bundled Python prints about itself in the release build's import check
 // (build.mjs, importsRun): its version, the chip it runs as, its prefix and the modules found outside it

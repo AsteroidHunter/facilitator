@@ -10,7 +10,6 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const net: typeof import("node:net") = require("node:net");
 const { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
@@ -27,17 +26,6 @@ let app: string;
 let port: number;
 let origin: string;
 let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
-
-async function freePort() {
-  const probe = createServer() as FixtureAuthBoundServer;
-  await new Promise<void>((resolve, reject) => {
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", resolve);
-  });
-  const chosen = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
-  return chosen;
-}
 
 function patch(source: string, from: string, to: string) {
   const out = source.replace(from, to);
@@ -110,7 +98,7 @@ before(async () => {
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(app, "server.py")));
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "operations fixture",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" }],
   }));
   await startServer();
 });
@@ -149,14 +137,14 @@ test("the same id under other words is refused and nothing is stored", async () 
   // a bad id is refused before anything is looked at
   assert.equal((await post("/send?box=0&op=short", "words")).status, 400);
   assert.equal((await post("/send?box=0&op=has%20space%20in%20it", "words")).status, 400);
-  assert.equal((await post("/create?owner=facilitator&op=x", "Bad id")).status, 400);
+  assert.equal((await post("/create?project=facilitator&op=x", "Bad id")).status, 400);
   assert.equal((await post("/dismiss?box=0")).status, 200);
 });
 
 test("a burst of one create id at once makes one card, and every answer names it", async () => {
   const before = (await state()).boxes.length;
   const answers = await Promise.all(Array.from({ length: 12 }, () =>
-    post("/create?owner=facilitator&op=create-burst-001", "Made in a burst")));
+    post("/create?project=facilitator&op=create-burst-001", "Made in a burst")));
   assert.ok(answers.every(a => a.status === 200), answers.map(a => a.status).join(","));
   const ids = new Set(answers.map(a => a.body.id));
   assert.equal(ids.size, 1, `a burst made ${ids.size} cards: ${[...ids].join(",")}`);
@@ -396,7 +384,7 @@ test("the first start with receipts keeps a copy of the old state file beside it
   await writeFile(path.join(dir, "server.py"), source);
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
   const legacy = {
-    title: "older board", boxes: [{ id: "0", bucket: "meta", title: "Old standing card", owner: "facilitator",
+    title: "older board", boxes: [{ id: "0", bucket: "meta", title: "Old standing card", project: "facilitator",
       reply: "kept", pending: [{ mid: 1, text: "still queued", ts: 1 }], done: false, replies: 1 }],
     inbox: ["0"], busy: {}, claimed: {}, busy_ts: {}, ack: {}, next_mid: 2, next_bid: 1,
   };

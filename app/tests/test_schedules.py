@@ -165,9 +165,9 @@ class Base(unittest.TestCase):
         time.tzset()
         self.dir = Path(tempfile.mkdtemp(prefix="schedules-run-")).resolve()
         (self.dir / "seed.json").write_text(json.dumps({"title": "schedules", "items": [
-            {"id": "m1", "bucket": "meta", "title": "First card", "owner": "facilitator"},
-            {"id": "m2", "bucket": "meta", "title": "Second card", "owner": "facilitator"},
-            {"id": "m3", "bucket": "meta", "title": "Demo card", "owner": "demo"},
+            {"id": "m1", "bucket": "meta", "title": "First card", "project": "facilitator"},
+            {"id": "m2", "bucket": "meta", "title": "Second card", "project": "facilitator"},
+            {"id": "m3", "bucket": "meta", "title": "Demo card", "project": "demo"},
         ]}))
         self.paths = mock.patch.multiple(
             S, STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
@@ -183,7 +183,7 @@ class Base(unittest.TestCase):
         self.hold.start()
         S._load()
         S._state["projects"] = [{"id": "demo", "name": "demo", "dir": "/home/you/demo", "server": "lab"}]
-        S._register_owner("demo")
+        S._register_lane("demo")
         for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
             S._state[field].setdefault("demo", empty)
         S._save()
@@ -253,12 +253,12 @@ class Base(unittest.TestCase):
         """Each of those as the agent reads it: the board's line, then the words."""
         return [m["line"] + "\n\n" + m["text"] for m in S._box(bid).get("reminder_pending") or []]
 
-    def answer(self, bid="m1", owner="facilitator"):
+    def answer(self, bid="m1", project="facilitator"):
         """The lane's agent takes the card and replies, which is what takes a
         reminder's post out of the card's reminder queue."""
-        status, got = self.wait(f"owner={owner}&timeout=2&agent=claude")
+        status, got = self.wait(f"project={project}&timeout=2&agent=claude")
         self.assertEqual((status, got.get("box")), (200, bid), got)
-        self.assertEqual(self.agent("POST", "/ack", f"owner={owner}&token={got['ack']}")[0], 200)
+        self.assertEqual(self.agent("POST", "/ack", f"project={project}&token={got['ack']}")[0], 200)
         status, said = self.agent("POST", "/reply", f"box={bid}", b"Done.")
         self.assertEqual(status, 200, said)
         self.assertEqual((S._box(bid)["pending"], S._box(bid).get("reminder_pending")), ([], None))
@@ -572,7 +572,7 @@ class Fires(Base):
         self.schedule({"text": "Look at the logs from the last three days", "at": "2026-11-03T10:05"})
         self.later(5 * MINUTE)
         self.tick()
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         self.assertEqual(status, 200, got)
         self.assertEqual(got["box"], "m1")
         self.assertEqual((got["messages"], got["message_by"], got["message_agent"]), ([], [], []))
@@ -586,7 +586,7 @@ class Fires(Base):
         self.assertEqual(self.tick(), 2)
         self.assertEqual((self.posted("m1"), self.posted("m3"), self.posted("m2")),
                          (["for the main lane"], ["for the demo lane"], []))
-        status, got = self.wait("owner=demo&timeout=2&agent=claude")
+        status, got = self.wait("project=demo&timeout=2&agent=claude")
         self.assertEqual((got["box"], [r["text"] for r in got["reminder_messages"]]), ("m3", ["for the demo lane"]))
 
     def test_a_repeat_posts_and_moves_on(self):
@@ -919,7 +919,7 @@ class PileUp(Base):
         text = self.said()[0]
         self.assertTrue(text.startswith(f"Reminder {sid}, due Tue Nov 3, 2:00 PM MST, skipped twice while the last "
                                         "one waited for an answer."), text)
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         self.assertEqual((got["reminder_messages"][0]["skipped"], got["reminder_messages"][0]["missed"]), (2, 0))
         # the count since the last post starts again; the whole count stays
         self.assertEqual(self.listed()[0]["skipped"], 2)
@@ -928,7 +928,7 @@ class PileUp(Base):
         self.schedule({"text": "Sweep", "every": "1 hour"})
         self.later(HOUR)
         self.tick()
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")   # taken, not replied to
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")   # taken, not replied to
         self.assertEqual(got["box"], "m1")
         self.later(HOUR)
         self.assertEqual(self.tick(), 0)
@@ -975,7 +975,7 @@ class Ends(Base):
         self.assertEqual(self.tick(), 1)
         text = self.said()[0]
         self.assertIn("Repeats every day at 9:00 AM; that was the last time.", text)
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         meta = got["reminder_messages"][0]
         self.assertEqual((meta["next"], meta["last"]), (None, True))
         self.assertEqual(self.listed(), [], "an ended repeat was kept")
@@ -1109,14 +1109,14 @@ class Upcoming(Base):
         self.schedule({"text": "later", "at": "2026-11-05T09:00"}, box="m1")
         self.schedule({"text": "sooner", "at": "2026-11-04T09:00"}, box="m2")
         self.schedule({"text": "other lane", "at": "2026-11-04T08:00"}, box="m3")
-        status, said = self.agent("GET", "/schedules/all", "owner=facilitator")
+        status, said = self.agent("GET", "/schedules/all", "project=facilitator")
         self.assertEqual(status, 200, said)
         self.assertEqual([(r["box"], r["title"], r["text"]) for r in said["schedules"]],
                          [("m2", "Second card", "sooner"), ("m1", "First card", "later")])
-        self.assertEqual([r["text"] for r in self.agent("GET", "/schedules/all", "owner=demo")[1]["schedules"]],
+        self.assertEqual([r["text"] for r in self.agent("GET", "/schedules/all", "project=demo")[1]["schedules"]],
                          ["other lane"])
-        self.assertEqual(self.agent("GET", "/schedules/all", "owner=nobody")[0], 400)
-        self.assertEqual(self.page("GET", "/schedules/all", "owner=facilitator")[0], 403)
+        self.assertEqual(self.agent("GET", "/schedules/all", "project=nobody")[0], 400)
+        self.assertEqual(self.page("GET", "/schedules/all", "project=facilitator")[0], 403)
 
 
 class CalendarRules(Base):
@@ -1261,7 +1261,7 @@ class Details(Base):
         sid = self.schedule({"text": "Look at the logs", "every": "weekdays at 9:00 AM"}, who="opus")[1]["id"]
         self.now = local(2026, 11, 6, 15, 0)       # Wed, Thu and Fri at 9:00 went by with the board off
         self.assertEqual(self.tick(), 1)
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         self.assertEqual((got["messages"], got["message_agent"]), ([], []))
         entry = dict(got["reminder_messages"][0])
         self.assertIsInstance(entry.pop("ts"), float)
@@ -1278,50 +1278,50 @@ class Details(Base):
         sid = self.schedule({"text": "Once", "at": "2026-11-03T10:30"})[1]["id"]
         self.later(30 * MINUTE)
         self.tick()
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         meta = got["reminder_messages"][0]
         self.assertEqual((meta["once"], meta["next"], meta["last"], meta["late"]), (True, None, True, 0))
         self.assertEqual((meta["line"], meta["text"]), (f"Reminder {sid}, due Tue Nov 3, 10:30 AM MST. It does not repeat.", "Once"))
 
     def test_fresh_never_hands_one_over_and_the_next_wait_does(self):
         self.assertEqual(self.page("POST", "/send", "box=m1", b"Start on this")[0], 200)
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         self.assertNotIn("reminder_messages", got, "a claim with no reminder in it changed shape")
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         self.schedule({"text": "Mid-work", "at": "2026-11-03T10:05"})
         self.later(5 * MINUTE)
         self.tick()
-        status, fresh = self.agent("GET", "/fresh", "owner=facilitator")
+        status, fresh = self.agent("GET", "/fresh", "project=facilitator")
         self.assertEqual(fresh, {"box": "m1", "messages": [], "message_via": [], "message_by": [], "message_agent": []})
-        self.assertEqual(self.agent("GET", "/unread", "owner=facilitator")[1], {"queued": 1, "claimed": 1})
+        self.assertEqual(self.agent("GET", "/unread", "project=facilitator")[1], {"queued": 1, "claimed": 1})
         # the reply answers the person's words alone; the reminder waits for the next claim
         self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Started.")[0], 200)
         self.assertEqual(self.posted(), ["Mid-work"])
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         self.assertEqual((got["box"], got["messages"], [r["text"] for r in got["reminder_messages"]]),
                          ("m1", [], ["Mid-work"]))
-        self.assertEqual(self.agent("GET", "/unread", "owner=facilitator")[1], {"queued": 0, "claimed": 1})
+        self.assertEqual(self.agent("GET", "/unread", "project=facilitator")[1], {"queued": 0, "claimed": 1})
 
     def test_fresh_with_held_gives_again_what_the_claim_handed_over_and_nothing_new(self):
         self.schedule({"text": "Handed", "at": "2026-11-03T10:05"})
         self.later(5 * MINUTE)
         self.tick()
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         self.schedule({"text": "After the claim", "at": "2026-11-03T10:10"})
         self.later(5 * MINUTE)
         self.tick()
         plain = {"box": "m1", "messages": [], "message_via": [], "message_by": [], "message_agent": []}
-        self.assertEqual(self.agent("GET", "/fresh", "owner=facilitator")[1], plain)
-        status, again = self.agent("GET", "/fresh", "owner=facilitator&held=1")
+        self.assertEqual(self.agent("GET", "/fresh", "project=facilitator")[1], plain)
+        status, again = self.agent("GET", "/fresh", "project=facilitator&held=1")
         # with the claim's receipt, which the operator names on its listen calls once it hands the card over again
         self.assertEqual((status, again), (200, {**plain, "reminder_messages": got["reminder_messages"],
                                                  "ack": got["ack"]}))
         # asking again hands nothing over: the reply answers the one handed over, and the other waits
-        self.assertEqual(self.agent("GET", "/fresh", "owner=facilitator&held=1")[1], again)
+        self.assertEqual(self.agent("GET", "/fresh", "project=facilitator&held=1")[1], again)
         self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Handled.")[0], 200)
         self.assertEqual(self.posted(), ["After the claim"])
-        self.assertEqual(self.agent("GET", "/fresh", "owner=facilitator&held=1")[1],
+        self.assertEqual(self.agent("GET", "/fresh", "project=facilitator&held=1")[1],
                          {"messages": [], "message_via": [], "message_by": [], "message_agent": []})
 
     def test_a_reminder_beside_a_person_message_comes_in_its_own_list(self):
@@ -1332,9 +1332,9 @@ class Details(Base):
         self.later(5 * MINUTE)
         self.tick()
         self.assertEqual(self.page("POST", "/send", "box=m1", b"and mine")[0], 200)
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         self.assertEqual((got["messages"], [r["text"] for r in got["reminder_messages"]]), (["and mine"], ["Due"]))
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Both done.")[0], 200)
         card = S._box("m1")
         self.assertEqual((card["pending"], "reminder_pending" in card, "reminder_held" in card), ([], False, False))
@@ -1450,7 +1450,7 @@ class DoneCards(Base):
         self.assertTrue(next(b for b in board["boxes"] if b["id"] == "m1")["done"])
         # and the agent is handed it all the same
         self.assertIn("m1", S._state["inbox"])
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         self.assertEqual([r["text"] for r in got["reminder_messages"]], [f"Come back to {got['box']}"])
 
     def section(self, bid):
@@ -1462,10 +1462,10 @@ class DoneCards(Base):
         rows = [json.loads(line) for line in S.TRANSCRIPT_PATH.read_text().splitlines()]
         return [r["kind"] for r in rows if r.get("box") == bid and r["kind"] in ("undone", "undock", "unpark")]
 
-    def reply(self, bid, owner="facilitator"):
-        status, got = self.wait(f"owner={owner}&timeout=2&agent=claude")
+    def reply(self, bid, project="facilitator"):
+        status, got = self.wait(f"project={project}&timeout=2&agent=claude")
         self.assertEqual(got["box"], bid)
-        self.agent("POST", "/ack", f"owner={owner}&token={got['ack']}")
+        self.agent("POST", "/ack", f"project={project}&token={got['ack']}")
         self.assertEqual(self.agent("POST", "/reply", f"box={bid}", b"Handled it.")[0], 200)
         return got
 
@@ -1504,12 +1504,12 @@ class DoneCards(Base):
 
     def test_a_reply_to_the_persons_words_alone_leaves_a_deferred_card_where_it_is(self):
         self.assertEqual(self.page("POST", "/send", "box=m1", b"Look into this later")[0], 200)
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
-        # the claim keeps the card green: the person's defer is held, and its
-        # agent's, the newer move, replaces it and is made once its reply is posted
-        status, held = self.page("POST", "/park", "box=m1&v=1")
-        self.assertEqual((status, held["pending"]), (200, "deferred"))
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
+        # the claim keeps the card green, and the person's defer is made at once, green
+        # as it is; the agent's own move is held and made once its reply is posted
+        status, said = self.page("POST", "/park", "box=m1&v=1")
+        self.assertEqual((status, said["ok"], "pending" in said, self.section("m1")), (200, True, False, "parked"))
         self.assertEqual(self.agent("POST", "/park", "box=m1&v=1")[0], 200)
         # a reminder going off meanwhile is not in this claim
         self.schedule({"text": "Due meanwhile", "at": "2026-11-03T10:05"})
@@ -1558,30 +1558,30 @@ class NoBubble(Base):
         self.later(5 * MINUTE)
         self.assertEqual(self.tick(), 1)
         self.assertEqual(S._waiters["facilitator"], 0)
-        self.assertEqual(self.agent("GET", "/unread", "owner=facilitator")[1], {"queued": 1, "claimed": 0})
+        self.assertEqual(self.agent("GET", "/unread", "project=facilitator")[1], {"queued": 1, "claimed": 0})
         self.later(3 * HOUR)
         self.assertEqual(self.tick(), 0)
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         self.assertEqual((got["box"], [r["text"] for r in got["reminder_messages"]]), ("m1", ["Wait for me"]))
-        self.assertEqual(self.agent("GET", "/unread", "owner=facilitator")[1], {"queued": 0, "claimed": 1})
+        self.assertEqual(self.agent("GET", "/unread", "project=facilitator")[1], {"queued": 0, "claimed": 1})
 
     def test_a_claim_nobody_confirms_leaves_it_waiting(self):
         self.schedule({"text": "Bounce", "at": "2026-11-03T10:05"})
         self.later(5 * MINUTE)
         self.tick()
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         with S._lock:
             S._state["ack"]["facilitator"]["ts"] -= S.ACK_GRACE + 1
             S._release_unacked()
         self.assertEqual((self.posted(), "reminder_held" in S._box("m1")), (["Bounce"], True))
-        status, again = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, again = self.wait("project=facilitator&timeout=2&agent=claude")
         self.assertEqual([r["text"] for r in again["reminder_messages"]], ["Bounce"])
 
     def test_a_dismissal_drops_it_and_the_repeat_goes_on(self):
         self.schedule({"text": "Hourly", "every": "1 hour"})
         self.later(HOUR)
         self.assertEqual(self.tick(), 1)
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         status, said = self.agent("POST", "/dismiss", "box=m1")
         self.assertEqual((status, said["dropped"]), (200, 1))
         self.assertEqual((self.posted(), "reminder_held" in S._box("m1")), ([], False))
@@ -1599,10 +1599,10 @@ class NoBubble(Base):
         self.schedule({"text": "Held", "at": "2026-11-03T10:05"})
         self.later(5 * MINUTE)
         self.tick()
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         self.assertEqual(([w["text"] for w in got["widget_messages"]], [r["text"] for r in got["reminder_messages"]]),
                          (["Is t4 needed?"], ["Held"]))
-        self.agent("POST", "/ack", f"owner=facilitator&token={got['ack']}")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         status, said = self.agent("POST", "/magic/answer", "box=m1&about=t4&agent=opus", b"Yes.")
         self.assertEqual((status, said["answered"], said["released"]), (200, 1, False))
         self.assertEqual(S._state["busy"]["facilitator"], "m1")
@@ -1633,7 +1633,7 @@ class NoBubble(Base):
         # the repeat still waits on it
         self.later(HOUR)
         self.assertEqual(self.tick(), 0)
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         self.assertEqual((got["messages"], [r["text"] for r in got["reminder_messages"]]),
                          (["the person's own"], ["Hourly"]))
         self.assertNotIn("message_reminder", got)
@@ -1799,9 +1799,9 @@ class DoorRoutes(Lanes):
                 self.assertEqual(self.door("POST", f"/schedule/{path}", f"id={theirs}&box=m1", body)[0], 403)
                 self.assertIn(("POST", f"/schedule/{path}"), operator_link.AGENT_ROUTES)
                 self.assertIn(f"/schedule/{path}", S.LANE_ROUTES)
-        status, said = self.door("GET", "/schedules/all", "owner=demo")
+        status, said = self.door("GET", "/schedules/all", "project=demo")
         self.assertEqual((status, [r["id"] for r in said["schedules"]]), (200, [mine]))
-        self.assertEqual(self.door("GET", "/schedules/all", "owner=facilitator")[0], 403)
+        self.assertEqual(self.door("GET", "/schedules/all", "project=facilitator")[0], 403)
         self.assertEqual(self.door("POST", "/timezone", "", b'{"timeZone": "UTC"}')[0], 403)
         self.assertEqual(self.listed("m1")[0]["text"], "theirs")
 
@@ -1832,7 +1832,7 @@ class Snooze(Zoned):
         self.assertEqual(self.said()[0],
                          f"Reminder {sid}, due Wed Nov 4, 11:10 AM MST, snoozed from Wed Nov 4, 9:00 AM MST. Repeats "
                          "on weekdays at 9:00 AM, 4 more times, next Thu Nov 5, 9:00 AM MST.\n\nStandup notes")
-        status, got = self.wait("owner=facilitator&timeout=2&agent=claude")
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
         meta = got["reminder_messages"][0]
         self.assertEqual((meta["due"], meta["next"], meta["last"], meta["snoozed"]),
                          (self.iso(local(2026, 11, 4, 11, 10)), self.iso(local(2026, 11, 5, 9, 0)), False,

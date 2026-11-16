@@ -15,8 +15,8 @@ const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixtu
 
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const SEED = { title: "box picture browser fixture", items: [
-  { id: "p1", bucket: "now", title: "Picture card", owner: "facilitator" },
-  { id: "p2", bucket: "now", title: "Plain card", owner: "facilitator" },
+  { id: "p1", bucket: "now", title: "Picture card", project: "facilitator" },
+  { id: "p2", bucket: "now", title: "Plain card", project: "facilitator" },
 ] };
 // a drawing with its own width and height, which is the shape the box takes
 const svg = (w: number, h: number, fill: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">` +

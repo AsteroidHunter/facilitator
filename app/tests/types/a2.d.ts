@@ -23,7 +23,7 @@ interface HomeHotkeysOverrides {
 // and the setTab the phone's run wraps
 interface HomeReturnCardContext {
   [name: string]: any;
-  setTab: (owner: string) => void;
+  setTab: (project: string) => void;
 }
 
 // what limits-keeps-live.test.cts's run prints: each step's reading as the page would
@@ -138,7 +138,7 @@ interface FeedbackSheetKey {
 // fake settings store's write and wipe
 interface FileNavMountsControl {
   fileNavMounts(lanes: string[] | undefined): void;
-  regionHidden(owner: string, id: string): boolean;
+  regionHidden(project: string, id: string): boolean;
   defaultHidden: Set<string>;
   slotBoxes(): string[];
   boxOf(lane: string): string | null;

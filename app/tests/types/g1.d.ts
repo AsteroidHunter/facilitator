@@ -500,7 +500,7 @@ interface CardLinksSavedLink {
 // was made, and the links it starts, where it has any
 interface CardLinksSavedCard {
   id: string;
-  owner?: string;
+  project?: string;
   ts?: number;
   links?: CardLinksSavedLink[];
 }
@@ -512,17 +512,12 @@ interface CardLinksState {
   bin: { ts: number; card: CardLinksSavedCard }[];
 }
 
-// ---- answered-scrolls-with-reply.test.cts and card-formatting.test.cts --------------------
+// ---- card-formatting.test.cts -------------------------------------------------------------
 
-// node's http server, named so the two below can extend it
+// node's http server, named so the interface below can extend it
 type CardFormattingHttpServer = import("node:http").Server;
 // the loopback server card-formatting.test.cts serves the pages from, bound to a tcp
 // port before it reads its address: its address is the port's, never a pipe's name
 interface CardFormattingServer extends CardFormattingHttpServer {
-  address(): import("node:net").AddressInfo;
-}
-// the loopback server answered-scrolls-with-reply.test.cts's freePort binds to port 0 to
-// find a free port: bound to a tcp port, its address is the port's
-interface AnsweredScrollsServer extends CardFormattingHttpServer {
   address(): import("node:net").AddressInfo;
 }

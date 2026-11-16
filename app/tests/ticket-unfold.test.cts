@@ -174,7 +174,7 @@ const PAINT = {
     const document: { getElementById(id: "tiklist" | "chips"): FakeElement } = { getElementById: id => ({ tiklist, chips })[id] };
     const own = pageHelpers();
     const render = new Function("document", "Date", "curWs", "poolOf", "viewFilter", "queueState",
-      "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeOwner",
+      "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeProject",
       "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket",
       `${functionSource(HTML.page, "renderCarousel", "ord")}; return renderCarousel;`,
@@ -191,7 +191,7 @@ const classes: (row: FakeElement) => string[] = row => row.className.split(/\s+/
 
 // a card whose change is ready to try: a completed reply awaits the reader
 const reply = { ball: "you", replies: 1, agentTs: NOW - 300, pending: 0 };
-const card: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "Ready to test", owner: "lane", bg: false, task: "", state: "yours",
+const card: (extra?: Partial<BoardBox>) => Partial<BoardBox> = extra => ({ id: "m1", title: "Ready to test", project: "lane", bg: false, task: "", state: "yours",
   ...reply, testing: true, ...extra });
 // the same card as the board reads it once the close has landed: done, and the
 // marker lowered by _mark_box_done
@@ -213,6 +213,24 @@ for (const where of SURFACES) {
     // marker still down: the fold does not come back on its own
     const back = rowOf(PAINT[where]([card({ testing: false })]), "m1");
     assert.ok(!classes(back).includes("testc"), "the card came back folded");
+  });
+}
+
+// a closed card is drawn faded, so it reads as put away; a closed card an agent
+// is still working on is green, shows its spinner, and is not faded, since the
+// row is the one place that says work is running
+for (const where of SURFACES) {
+  test(`${where}: a done row fades unless the card is green`, () => {
+    const faded = rowOf(PAINT[where]([closed()], "done"), "m1");
+    assert.ok(classes(faded).includes("donec"), "a closed card that is not green is not faded");
+    for (const working of [{ writing: true }, { bg: true }]) {
+      const green = rowOf(PAINT[where]([closed(working)], "done"), "m1");
+      assert.ok(classes(green).includes("working"), `the green done row is not drawn working (${Object.keys(working)})`);
+      assert.ok(!classes(green).includes("donec"), `the green done row is faded (${Object.keys(working)})`);
+    }
+    // the card leaves green: the fade comes back
+    const after = rowOf(PAINT[where]([closed({ writing: false, bg: false })], "done"), "m1");
+    assert.ok(classes(after).includes("donec"), "the row is not faded once the work ends");
   });
 }
 

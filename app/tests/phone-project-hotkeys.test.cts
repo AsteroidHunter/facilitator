@@ -40,9 +40,9 @@ function fixture({ menu = "tickets", selected = "a1", browsing = false, projects
   document.getElementById = id => nodes[id];
   document.querySelectorAll = () => Object.values(panes).flatMap(p => p.rows);
   const boxes = [
-    { id: "a1", owner: "alpha" }, { id: "a2", owner: "alpha" },
-    { id: "b1", owner: "beta" }, { id: "b2", owner: "beta", parked: true },
-    { id: "b3", owner: "beta", done: true }, { id: "h1", owner: "hidden" },
+    { id: "a1", project: "alpha" }, { id: "a2", project: "alpha" },
+    { id: "b1", project: "beta" }, { id: "b2", project: "beta", parked: true },
+    { id: "b3", project: "beta", done: true }, { id: "h1", project: "hidden" },
   ].map(b => ({ bucket: "meta", replies: 0, ...b }));
   const els = Object.fromEntries(boxes.map(b => [b.id, { box: element(b.id === selected ? ["sel"] : []) }]));
   const context = vm.createContext({ macHost: null, Date, setTimeout, clearTimeout, document,
@@ -54,8 +54,8 @@ function fixture({ menu = "tickets", selected = "a1", browsing = false, projects
     // a browser tab, where Command+0 is left to Safari (phone-home-key covers the installed app)
     isInstalledWindow: () => false,
     phoneDeveloperMode: false, saveDiagnostic: source => calls.push(["diagnostic", source]),
-    els, selectedId: selected, shownId: selected, browsing, activeOwner: "alpha", homeOpen: false, hist: null, phoneEnterAgain: null,
-    lastSel: { alpha: selected, beta: "b2" }, validOwners: new Set(["alpha", "beta", "hidden", "empty"]),
+    els, selectedId: selected, shownId: selected, browsing, activeProject: "alpha", homeOpen: false, hist: null, phoneEnterAgain: null,
+    lastSel: { alpha: selected, beta: "b2" }, validProjects: new Set(["alpha", "beta", "hidden", "empty"]),
     lastState: { boxes, projects: [{ id: "empty" }], tabs: { order: ["alpha", "hidden", "beta", "empty"], closed: ["hidden"] } },
     tickets: nodes.tickets, settings: nodes.settings, projBtn: nodes.projbtn, projMenu: nodes.projmenu,
     ensureCard: id => els[id], markSeen: id => read.push(id),
@@ -88,14 +88,14 @@ function fixture({ menu = "tickets", selected = "a1", browsing = false, projects
   run(between("const phoneShortcutTyping =", "// a tap anywhere on the card on screen"));
   run(between('addEventListener("keydown", e => {\n  dispatchCardShortcut(e, homeOpen', "// releases, other keys"));
   run('setTicketViewOf("beta", "deferred"); renderTickets(lastState);');
-  const snapshot = () => ({ home: context.homeOpen, owner: context.activeOwner, selected: context.selectedId, browsing: context.browsing,
+  const snapshot = () => ({ home: context.homeOpen, project: context.activeProject, selected: context.selectedId, browsing: context.browsing,
     drawer: context.drawerOpen(), projects: context.projOpen(), view: run("curView()"),
     rows: Object.fromEntries(Object.entries(panes).map(([view, p]) => [view, p.rows.map(r => r.dataset.id)])),
     highlighted: Object.values(panes).flatMap(p => p.rows.filter(r => r.classList.contains("on")).map(r => r.dataset.id)),
     read: [...read], storedProject: store.get("activeproj") ?? null, calls: [...calls] });
   return { context, run, snapshot,
-    pill(owner: string) {
-      const row = { dataset: { owner } };
+    pill(project: string) {
+      const row = { dataset: { project: project } };
       nodes.projmenu.listeners.click({ target: { closest: () => row } });
     },
     key(key: string, extra: Partial<PhoneProjectHotkeysKeyEvent> = {}) {
@@ -116,7 +116,7 @@ test("Command+number with the ticket drawer open matches the pill's project, lis
     assert.equal(event.defaultPrevented, true, "Command+2 was swallowed without switching projects");
     assert.deepEqual(key.snapshot(), pill.snapshot());
     const result = key.snapshot();
-    assert.equal(result.owner, "beta", "closed tabs must not consume a number");
+    assert.equal(result.project, "beta", "closed tabs must not consume a number");
     assert.equal(result.drawer, true);
     assert.equal(result.projects, false);
     assert.equal(result.view, "deferred");
@@ -145,7 +145,7 @@ test("Command+number switches to an empty project exactly as the pill does", () 
   pill.pill("empty"); key.key("3");
   assert.deepEqual(key.snapshot(), pill.snapshot());
   assert.equal(key.snapshot().selected, null);
-  assert.equal(key.snapshot().owner, "empty");
+  assert.equal(key.snapshot().project, "empty");
   assert.deepEqual(key.snapshot().rows, { todo: [], docked: [], deferred: [], done: [] });
 });
 
@@ -156,7 +156,7 @@ test("the closed drawer keeps its existing current-project and other-project sho
   assert.equal(f.snapshot().browsing, false, "the closed-drawer key must not unselect like the pill");
   assert.equal(f.snapshot().projects, true, "closed-drawer shortcuts must retain their previous popover behavior");
   assert.equal(f.key("2").defaultPrevented, true);
-  assert.equal(f.snapshot().owner, "beta");
+  assert.equal(f.snapshot().project, "beta");
   assert.equal(f.snapshot().selected, "b2");
   assert.equal(f.snapshot().drawer, false);
 });
@@ -176,24 +176,24 @@ test("Command+number follows the phone's list: the open project is 1, the rest b
   const f = fixture({ menu: null });
   const now = Date.now() / 1000;
   // beta's agent replied a minute ago and empty holds no message; alpha is open
-  f.context.lastState.boxes.push({ id: "b4", owner: "beta", bucket: "meta", replies: 1, agentTs: now - 60, ts: now - 60 });
-  const order = () => [...f.context.barOwners(f.context.lastState)];
+  f.context.lastState.boxes.push({ id: "b4", project: "beta", bucket: "meta", replies: 1, agentTs: now - 60, ts: now - 60 });
+  const order = () => [...f.context.barProjects(f.context.lastState)];
   assert.deepEqual(order(), ["alpha", "beta", "empty"]);
   // the reader's own message on empty, still waiting for its answer, makes it the newest
-  f.context.lastState.boxes.push({ id: "e1", owner: "empty", bucket: "meta", replies: 0, agentTs: 0, ts: now, pending: 1 });
+  f.context.lastState.boxes.push({ id: "e1", project: "empty", bucket: "meta", replies: 0, agentTs: 0, ts: now, pending: 1 });
   assert.deepEqual(order(), ["alpha", "empty", "beta"]);
   assert.equal(f.key("2").defaultPrevented, true);
-  assert.equal(f.snapshot().owner, "empty");
+  assert.equal(f.snapshot().project, "empty");
   // empty is in the capsule now: alpha, which holds no message, comes last
   assert.deepEqual(order(), ["empty", "beta", "alpha"]);
   assert.equal(f.key("3").defaultPrevented, true);
-  assert.equal(f.snapshot().owner, "alpha");
+  assert.equal(f.snapshot().project, "alpha");
   // on Home the capsule names Home, so no project is held first
   f.context.homeOpen = true;
   assert.deepEqual(order(), ["empty", "beta", "alpha"]);
   assert.equal(f.key("1").defaultPrevented, true);
   assert.equal(f.snapshot().home, false);
-  assert.equal(f.snapshot().owner, "empty");
+  assert.equal(f.snapshot().project, "empty");
   // the closed project takes no number, and the saved order sets nothing
   assert.equal(order().includes("hidden"), false);
   assert.deepEqual(f.context.lastState.tabs.order, ["alpha", "hidden", "beta", "empty"]);
@@ -216,8 +216,8 @@ test("Control+Shift+M is inert and propagates while off in Home, either drawer a
   }
 });
 
-for (const [number, owner, selected] of [["1", "alpha", "a1"], ["2", "beta", "b2"], ["3", "empty", null]] as [string, string, string | null][]) {
-  test(`Command+${number} on phone Home opens ${owner} exactly like its pill row`, () => {
+for (const [number, project, selected] of [["1", "alpha", "a1"], ["2", "beta", "b2"], ["3", "empty", null]] as [string, string, string | null][]) {
+  test(`Command+${number} on phone Home opens ${project} exactly like its pill row`, () => {
     for (const projectsOpen of [false, true]) {
       for (const embedded of [false, true]) {
         const key = fixture({ menu: null, projectsOpen }), pill = fixture({ menu: null, projectsOpen });
@@ -226,11 +226,11 @@ for (const [number, owner, selected] of [["1", "alpha", "a1"], ["2", "beta", "b2
           f.context.macHost = embedded ? {} : null;
           f.context.parent = { macPhoneProject: null };
         }
-        pill.pill(owner);
+        pill.pill(project);
         assert.equal(key.key(number).defaultPrevented, true);
         assert.deepEqual(key.snapshot(), pill.snapshot());
         assert.equal(key.snapshot().home, false);
-        assert.equal(key.snapshot().owner, owner);
+        assert.equal(key.snapshot().project, project);
         assert.equal(key.snapshot().selected, selected);
         assert.equal(key.snapshot().projects, false);
         assert.deepEqual(key.snapshot().read, []);
@@ -257,5 +257,5 @@ test("phone Home in a locked Mac frame numbers only its allowed project", () => 
   assert.equal(f.snapshot().home, true);
   assert.equal(f.key("1").defaultPrevented, true);
   assert.equal(f.snapshot().home, false);
-  assert.equal(f.snapshot().owner, "beta");
+  assert.equal(f.snapshot().project, "beta");
 });

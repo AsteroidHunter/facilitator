@@ -6,12 +6,11 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 const { saveNotes }: import("./saved-notes.cts").Api = require("./saved-notes.cts");
 
 const ROOT = path.resolve(__dirname, "..");
@@ -31,24 +30,13 @@ let origin: string;
 let port: number;
 const uploaded: string[] = [];
 
-async function freePort() {
-  const server = createServer() as PhoneServerTestsBoundServer;
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const port = server.address().port;
-  await new Promise(resolve => server.close(resolve));
-  return port;
-}
-
 async function api(route: string, body?: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   return { status: response.status, body: await response.json() };
 }
 
 async function create(title: string): Promise<string> {
-  const result = await api("/create?owner=facilitator", title);
+  const result = await api("/create?project=facilitator", title);
   assert.equal(result.status, 200);
   return result.body.id;
 }
@@ -124,7 +112,7 @@ async function savedNotes(id: string, texts: string[]) {
 before(async () => {
   await mkdir(SHOTS, { recursive: true });
   fixtureDir = appFolder("facilitator-phone-");
-  port = await freePort();
+  port = await freePortPair();
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   assert.notEqual(patched, source, "test server port was not patched");
@@ -141,8 +129,8 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "phone page test",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Drop meta thoughts here." },
-      { id: "1.1", bucket: "now", title: "A pastureland card", owner: "pastureland", context: "Its own lane." },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Drop meta thoughts here." },
+      { id: "1.1", bucket: "now", title: "A pastureland card", project: "pastureland", context: "Its own lane." },
     ],
   }));
 
@@ -184,7 +172,7 @@ test("the card fills the phone from a thin top margin down to the row of buttons
       const dock = document.getElementById("dock")!.getBoundingClientRect();
       return {
         projects: [...document.querySelectorAll("#projlist .projrow")].map(t => t.textContent),
-        activeProject: document.querySelector("#projlist .projrow.on")?.dataset.owner,
+        activeProject: document.querySelector("#projlist .projrow.on")?.dataset.project,
         capsule: document.getElementById("projname")!.textContent,
         left: pane.left, top: pane.top,
         right: innerWidth - pane.right, bottom: innerHeight - pane.bottom,
@@ -310,7 +298,7 @@ test("a warm notification target survives stale state and switches projects when
     while (!heldRequest && Date.now() < deadline) await settle(20);
     assert.ok(heldRequest, "no in-flight reading was captured");
 
-    const made = await api("/create?owner=pastureland", "Notification target made during a reading");
+    const made = await api("/create?project=pastureland", "Notification target made during a reading");
     assert.equal(made.status, 200);
     const target = made.body.id;
     const before = await page.evaluate(() => selectedId);
@@ -322,19 +310,19 @@ test("a warm notification target survives stale state and switches projects when
 
     await heldRequest.respond({ status: 200, contentType: "application/json", body: JSON.stringify(stale) });
     heldRequest = null;
-    await page.waitForFunction(id => selectedId === id && activeOwner === "pastureland" && wantBox === null,
+    await page.waitForFunction(id => selectedId === id && activeProject === "pastureland" && wantBox === null,
       { timeout: 5000 }, target);
     const result = await page.evaluate(id => {
       wantBox = "older-pending-target";
       goToBox(id);
-      return { selectedId, activeOwner, storedOwner: localStorage.getItem("activeproj"), wantBox };
+      return { selectedId, activeProject, storedProject: localStorage.getItem("activeproj"), wantBox };
     }, target);
     assert.deepEqual(result, {
-      selectedId: target, activeOwner: "pastureland", storedOwner: "pastureland", wantBox: null,
+      selectedId: target, activeProject: "pastureland", storedProject: "pastureland", wantBox: null,
     });
     await page.evaluate(() => {
-      activeOwner = "facilitator";
-      localStorage.setItem("activeproj", activeOwner);
+      activeProject = "facilitator";
+      localStorage.setItem("activeproj", activeProject);
     });
     assert.deepEqual(problems, []);
   } finally {
@@ -418,7 +406,7 @@ test("a full reading requested before create cannot erase the card being named",
       { timeout: 3000 }, result.id);
     assert.equal((await savedBox(result.id)).title, "Naming during delayed reading");
 
-    const later = await api("/create?owner=facilitator", "");
+    const later = await api("/create?project=facilitator", "");
     assert.equal(later.status, 200);
     await page.evaluate(() => { poll(); });
     await page.waitForFunction(id => !!els[id] && createRevFloor === null, { timeout: 3000 }, later.body.id);
@@ -443,13 +431,13 @@ test("phone navigation waits for send confirmation, respects manual moves, and s
   try {
     const initial = await page.evaluate(() => {
       clearTimeout(pollTimer); pollTimer = null;
-      const sample = lastState.boxes.find(box => box.owner === "facilitator");
+      const sample = lastState.boxes.find(box => box.project === "facilitator");
       const card = (id: string, title: string, ws: string, state: string, ball: string, agentTs: number, ts: number) => ({
         ...sample, id, title, ws, state, ball, agentTs, ts,
         done: false, parked: false, writing: false, bg: false, pending: 0,
         pendingTexts: [], pendingStamps: [], replies: 1, reply: title, replyFull: title,
       });
-      lastState.boxes = lastState.boxes.filter(box => box.owner !== "facilitator").concat([
+      lastState.boxes = lastState.boxes.filter(box => box.project !== "facilitator").concat([
         card("nav-a", "Selected newest", "ws-a", "yours", "you", 300, 300),
         card("nav-b", "Oldest awaiting", "ws-a", "yours", "you", 100, 100),
         card("nav-c", "Other workspace", "ws-b", "yours", "you", 200, 200),
@@ -457,7 +445,7 @@ test("phone navigation waits for send confirmation, respects manual moves, and s
         card("nav-e", "Equal tie", "ws-a", "yours", "you", 100, 90),
       ]);
       // the view is one choice per project, so this lane is put on doing by name
-      activeOwner = "facilitator"; setTicketViewOf(activeOwner, "todo");
+      activeProject = "facilitator"; setTicketViewOf(activeProject, "todo");
       apply(lastState); select("nav-a");
       return { drawer: viewPool(lastState).map(box => box.id), navigation: navigationPool(lastState).map(box => box.id) };
     });
@@ -821,7 +809,7 @@ test("the defer chip parks, the history steps back, the plus makes a card to nam
     // the view is one choice per project and the phone keeps it between pages, so
     // the tests before this one may have left it on done; this lane is put on
     // doing by name, which is where a park moves the screen on
-    await page.evaluate(() => setTicketViewOf(activeOwner, "todo"));
+    await page.evaluate(() => setTicketViewOf(activeProject, "todo"));
     await page.evaluate(() => document.querySelector<HTMLElement>("article.box.sel .histbtn.older")!.click());
     await page.waitForFunction(() => document.querySelector("article.box.sel .histpos")!.textContent === "1 of 2", { timeout: 3000 });
     const older = await page.evaluate(() => ({

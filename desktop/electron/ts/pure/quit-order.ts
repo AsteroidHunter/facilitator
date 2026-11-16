@@ -12,7 +12,11 @@
 //   replace     facilitator restart bringing in a new copy of the app: the board
 //               keeps running for the new copy, so no agents question, and the
 //               guard is told to detach instead of quit
-const STARTS = new Set(["menu", "signal", "quit-asked", "shutdown", "replace"]);
+//   update      Restart now on the "Update ready" pop-up: the updater restarts the app
+//               onto the version it downloaded. the agents are the operator's, and it
+//               keeps them and the board running across the restart, so no agents
+//               question, and the guard is told to detach as for a replace
+const STARTS = new Set(["menu", "signal", "quit-asked", "shutdown", "replace", "update"]);
 
 function quitQuestions(start: string): QuitAsks {
   const how = STARTS.has(start) ? start : "menu";
@@ -20,8 +24,8 @@ function quitQuestions(start: string): QuitAsks {
   return { terminal: asks, agents: how === "menu", leave: asks };
 }
 
-// whether this quit leaves the board running for a new copy of the app
-const keepsBoard: (start: string) => boolean = start => start === "replace";
+// whether this quit leaves the board, the operator and the agents running for a new copy of the app
+const keepsBoard: (start: string) => boolean = start => start === "replace" || start === "update";
 
 // the projects whose agents would lose the board: an agent listening on it, or a
 // card of it claimed, from the board's own /state
@@ -29,8 +33,8 @@ function lanesAtStake(state: UncheckedJson | null): number {
   if (!state || typeof state !== "object") return 0;
   const listening = state.listening && typeof state.listening === "object" ? state.listening : {};
   const busy = state.busy && typeof state.busy === "object" ? state.busy : {};
-  const lanes = new Set([...Object.keys(listening).filter(ow => listening[ow]),
-                         ...Object.keys(busy).filter(ow => busy[ow])]);
+  const lanes = new Set([...Object.keys(listening).filter(lane => listening[lane]),
+                         ...Object.keys(busy).filter(lane => busy[lane])]);
   return lanes.size;
 }
 
@@ -39,7 +43,8 @@ function agentsQuestion(n: number): { message: string; detail: string; buttons: 
   return {
     message: "Quit Facilitator?",
     detail: `Quitting also stops the agents this app started, and the board. Agents listening on ${n} project${n === 1 ? "" : "s"} ` +
-            "lose the board, and your phone can't reach it until you open Facilitator again.",
+            "lose the board, and your phone can't reach it until you open Facilitator again. " +
+            "Workers they started carry on when you open Facilitator again.",
     buttons: ["Quit", "Cancel"],
     checkboxLabel: "Don't ask again",
   };

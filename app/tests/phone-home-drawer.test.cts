@@ -58,7 +58,7 @@ function fixture() {
     performance: { now: () => now },
     document, window, innerWidth: 390, homeOpen: false, homePanel: {}, homeTimer: null, limitsTimer: null, limitsTick: null,
     HOME_KEY: "homeopen", wantBox: null, house: nodes.homeico, lastTicketTap: null, lastState: null,
-    selectedId: "card", activeOwner: "project", browsing: false, els: {}, phoneEnterAgain: null, phoneDeveloperMode: false,
+    selectedId: "card", activeProject: "project", browsing: false, els: {}, phoneEnterAgain: null, phoneDeveloperMode: false,
     localStorage: { setItem: (key, value) => stored.set(key, value), getItem: key => stored.get(key), removeItem: key => stored.delete(key) },
     addEventListener: window.addEventListener.bind(window),
     getComputedStyle: () => ({ getPropertyValue: name => name === "--sink" ? ".015" : "none" }),
@@ -122,7 +122,7 @@ test("the ticket button cannot open a project's list on Home", () => {
 test("the plus is switched off on Home with the ticket and makes no card there", () => {
   const f = fixture();
   f.run(between("function createCard(e){", "// older replies:"));
-  Object.assign(f.context, { validOwners: new Set(["project"]), pendingCreate: () => null,
+  Object.assign(f.context, { validProjects: new Set(["project"]), pendingCreate: () => null,
     mintOp: () => { f.calls.push("mint"); return { id: "op" }; }, catchTitle: () => f.calls.push("catch-title"),
     createDiagnostics: { clear() {}, set() {} }, drawCreatePending() {}, runOps() {} });
   f.home(); f.calls.length = 0;

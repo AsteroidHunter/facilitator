@@ -6,11 +6,10 @@
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { copyFile, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -19,17 +18,6 @@ let fixtureDir: string;
 let logs: string;
 let origin: string;
 let port: number;
-
-async function freePort() {
-  const server = createServer() as PortProbeHttpServer;
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const chosen = server.address().port;
-  await new Promise(resolve => server.close(resolve));
-  return chosen;
-}
 
 async function settle(ms = 25) {
   await new Promise(resolve => setTimeout(resolve, ms));
@@ -99,7 +87,7 @@ async function stopServer() {
 before(async () => {
   fixtureDir = appFolder("facilitator-tabs-seen-");
   logs = path.join(fixtureDir, "logs");
-  port = await freePort();
+  port = await freePortPair();
   origin = `http://127.0.0.1:${port}`;
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
@@ -110,9 +98,9 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "Tabs And Read State",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" },
-      { id: "1.1", bucket: "now", title: "A pastureland card", owner: "pastureland" },
-      { id: "q", bucket: "meta", title: "Quick chat", owner: "qchat" },
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" },
+      { id: "1.1", bucket: "now", title: "A pastureland card", project: "pastureland" },
+      { id: "q", bucket: "meta", title: "Quick chat", project: "qchat" },
     ],
   }));
   await startServer();
@@ -157,7 +145,7 @@ test("a tab record naming a lane this board does not have is refused whole", asy
   ]) {
     const refused = await post("/tabs", JSON.stringify(bad));
     assert.equal(refused.status, 400);
-    assert.equal(refused.body.error, "unknown owner");
+    assert.equal(refused.body.error, "unknown project");
   }
   assert.deepEqual((await state()).tabs, before, "a refused record changed the stored one");
 });
@@ -228,7 +216,7 @@ test("both records are still there after the server is restarted", async () => {
 });
 
 test("a card made after the records existed carries a read count of its own", async () => {
-  const made = await post("/create?owner=facilitator", "A card made later");
+  const made = await post("/create?project=facilitator", "A card made later");
   assert.equal(made.status, 200);
   assert.equal(await seenOf(made.body.id), 0);
   assert.equal((await post("/seen", JSON.stringify({ [made.body.id]: 1 }))).status, 200);

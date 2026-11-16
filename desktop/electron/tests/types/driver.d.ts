@@ -1,6 +1,6 @@
 // page-side names the driver tests use inside page.evaluate callbacks, types only (they live in the board's pages)
 interface Window { [key: string]: any }
-declare var activeOwner: any;
+declare var activeProject: any;
 declare var boardSearch: any;
 declare var cardPictureShown: any;
 declare var clickDownload: any;
@@ -18,7 +18,7 @@ declare var keysHeard: any;
 declare var lastState: any;
 declare var MB: any;
 declare var deskTicker: number;
-declare var ownerReady: any;
+declare var projectReady: any;
 declare var PIPE: any;
 declare var pipeHeld: any;
 declare var REGION_SEL: any;

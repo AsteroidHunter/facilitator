@@ -78,7 +78,7 @@ function phone() {
   }
   const seen: Record<string, number>[] = [];
   const noop = () => {};
-  const card = (id: string, owner: string) => ({ id, owner, bucket: "meta", title: "card " + id, ball: "you", state: "yours",
+  const card = (id: string, project: string) => ({ id, project: project, bucket: "meta", title: "card " + id, ball: "you", state: "yours",
     replies: 1, seen: 0, agentTs: 1, ts: 1, pending: 0, done: false, parked: false });
   const state = { boxes: [card("a", "lane"), card("b", "lane"), card("c", "lane"), card("o1", "other")] };
   els.o1 = { box: node("box-o1"), ta: node("ta-o1") };
@@ -88,7 +88,7 @@ function phone() {
     document: doc, performance: { now: () => clock.now },
     localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
     els, lastState: state, lastSel: {}, selectedId: null, shownId: null, browsing: false, homeOpen: false,
-    activeOwner: "lane", hist: null, macHost: false, parent: {}, validOwners: new Set(["lane", "other"]),
+    activeProject: "lane", hist: null, macHost: false, parent: {}, validProjects: new Set(["lane", "other"]),
     tracePhone: noop, endPhoneTrace: noop, ensureCard: id => els[id], cancelAutoNext: noop, histExit: noop,
     // every read mark the page sends is recorded, as the board would receive it
     fetch: (url: string, opts: { body: string }) => {
@@ -97,7 +97,7 @@ function phone() {
     },
     syncPhoneHistory: noop, wearEditor: noop, openAtHead: noop, seatScroll: noop,
     renderTabs: noop, reachLater: noop, apply: noop,
-    pickInRow: (st: typeof state, owner: string) => st.boxes.find(b => b.owner === owner),
+    pickInRow: (st: typeof state, project: string) => st.boxes.find(b => b.project === project),
     menuOut: () => null,
     // less motion asked for, so a project switch is the plain cut and the
     // crossfade's copy (which needs a real page) is never taken

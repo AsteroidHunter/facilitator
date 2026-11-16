@@ -45,7 +45,7 @@ function phone({ enabled = true, surface = "reply", longtasks = false, writeDela
   for (const [name, get] of Object.entries({ clientHeight: (): number => 400, scrollHeight: (): number => 100000, scrollTop: (): number => top }))
     Object.defineProperty(view, name, { get() { reads++; return get(); },
       ...(name === "scrollTop" ? { set(value: number) { top = value; writes.push(value); time += writeDelay; f.now(time); } } : {}) });
-  f.context.currentCard = { id: "m12", owner: "test", el: { replyview: view } };
+  f.context.currentCard = { id: "m12", project: "test", el: { replyview: view } };
   f.history.capability(6);
   const exec: (code: string) => any = code => vm.runInContext(code, f.context);
   return { ...f, exec, writes, observers, reads: () => reads, top: () => top,

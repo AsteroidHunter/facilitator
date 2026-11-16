@@ -45,7 +45,7 @@ async function api(route: string, options: RequestInit = {}){
 }
 const post = (route: string, body = "") => api(route, { method: "POST", body });
 const state: () => Promise<BoardState> = async () => (await api("/state")).body;
-const lane = (snapshot: BoardState, owner: string) => snapshot.boxes.filter(box => box.owner === owner);
+const lane = (snapshot: BoardState, project: string) => snapshot.boxes.filter(box => box.project === project);
 const TIPS = [
   "Pro-tip: **Command + T** is the niftiest way to create a new card!",
   "Pro-tip: **Control + Shift + Left and Right arrows** move to the previous or next card, even while you type.",
@@ -77,7 +77,7 @@ before(async () => {
       path.join(app, "assets", `ticket-${number}.webp`));
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "Omni fixture",
-    items: [{ id: "0", bucket: "meta", title: "Ordinary standing card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Ordinary standing card", project: "facilitator" }],
   }));
   await startServer();
 });
@@ -89,14 +89,14 @@ after(async () => {
 
 test("creation, rename, lane scope, replay and project defaults share one contract", async () => {
   const burst = await Promise.all(Array.from({ length: 8 }, () =>
-    post("/create?owner=facilitator&op=omni-burst-0001", "  OmNi  \nignored")));
+    post("/create?project=facilitator&op=omni-burst-0001", "  OmNi  \nignored")));
   assert.ok(burst.every(answer => answer.status === 200), JSON.stringify(burst));
   assert.equal(new Set(burst.map(answer => answer.body.id)).size, 1, "one operation created multiple cards");
   assert.equal(burst.filter(answer => !answer.body.replayed).length, 1);
 
-  const second = await post("/create?owner=facilitator&op=omni-create-0002", "omni");
-  const ordinary = await post("/create?owner=facilitator", "omnibus maintenance");
-  const blank = await post("/create?owner=facilitator", "");
+  const second = await post("/create?project=facilitator&op=omni-create-0002", "omni");
+  const ordinary = await post("/create?project=facilitator", "omnibus maintenance");
+  const blank = await post("/create?project=facilitator", "");
   assert.equal(second.status, 200);
   assert.equal(ordinary.status, 200);
   assert.equal(blank.status, 200);
@@ -116,7 +116,7 @@ test("creation, rename, lane scope, replay and project defaults share one contra
   assert.equal(created.state, "new");
 
   const parallel = await Promise.all([4, 5, 6].map(number =>
-    post(`/create?owner=facilitator&op=omni-parallel-000${number}`, "omni")));
+    post(`/create?project=facilitator&op=omni-parallel-000${number}`, "omni")));
   assert.ok(parallel.every(answer => answer.status === 200), JSON.stringify(parallel));
   snapshot = await state();
   assert.deepEqual(
@@ -137,20 +137,20 @@ test("creation, rename, lane scope, replay and project defaults share one contra
   assert.equal(alphaTwin.body.id, "alpha-2", "repeated project creation lost its existing slug semantics");
   snapshot = await state();
   const names: Record<string, string> = { [alpha.body.id]: "Alpha", [beta.body.id]: "Beta", [alphaTwin.body.id]: "Alpha" };
-  for (const owner of [alpha.body.id, beta.body.id, alphaTwin.body.id]){
-    const boxes = lane(snapshot, owner);
-    assert.equal(boxes.length, 1, `${owner} did not start with exactly one card`);
+  for (const project of [alpha.body.id, beta.body.id, alphaTwin.body.id]){
+    const boxes = lane(snapshot, project);
+    assert.equal(boxes.length, 1, `${project} did not start with exactly one card`);
     assert.equal(boxes[0].title, "Omni Ticket #1");
     assert.match(boxes[0].id, /^m\d+$/, "default Omni card lost the normal id contract");
     // a greeting and a tip are its starting reply, which no agent wrote
-    assert.ok(firstReplies(names[owner]).includes(boxes[0].replyFull), `${owner} starting reply: ${boxes[0].replyFull}`);
+    assert.ok(firstReplies(names[project]).includes(boxes[0].replyFull), `${project} starting reply: ${boxes[0].replyFull}`);
     assert.equal(boxes[0].replyShort, boxes[0].replyFull);
     assert.equal(boxes[0].replies, 0);
     assert.equal(boxes[0].agentTs, 0);
     assert.equal(boxes[0].state, "new");
   }
 
-  const alphaSecond = await post("/create?owner=" + alpha.body.id + "&op=alpha-omni-0002", "OMNI");
+  const alphaSecond = await post("/create?project=" + alpha.body.id + "&op=alpha-omni-0002", "OMNI");
   assert.equal(alphaSecond.status, 200);
   snapshot = await state();
   assert.deepEqual(lane(snapshot, alpha.body.id).map(box => box.title).sort(),
@@ -163,7 +163,7 @@ test("creation, rename, lane scope, replay and project defaults share one contra
 
   await stopServer();
   await startServer();
-  const replay = await post("/create?owner=" + alpha.body.id + "&op=alpha-omni-0002", "OMNI");
+  const replay = await post("/create?project=" + alpha.body.id + "&op=alpha-omni-0002", "OMNI");
   assert.equal(replay.status, 200);
   assert.equal(replay.body.replayed, true);
   assert.equal(replay.body.id, alphaSecond.body.id);

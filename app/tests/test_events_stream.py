@@ -77,9 +77,9 @@ WIDGET_PAGE = b"<!doctype html><p>a widget</p><script>facilitator.ready()</scrip
 #   frame   the lean reading's own framing, worked out from the revision the
 #           page names
 DESK = {
-    "saved": {"boxes", "rev", "pwds", "projects", "busy", "queued", "title", "tabs", "everListened",
+    "saved": {"boxes", "rev", "pwds", "projects", "folderTrouble", "busy", "queued", "title", "tabs", "everListened",
               "workspaces", "pages", "quicknotes"},
-    "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "agentTyping",
+    "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "setup", "agentTyping",
                "speech", "crashes", "checks", "code"},
     "clock": {"now", "listenerGap"},
     "run": {"pwd", "imagePanelLane", "spotifyClientId", "navigatorLanes"},
@@ -87,23 +87,26 @@ DESK = {
 }
 DESK_CARD = {
     "saved": {"id", "bucket", "title", "reply", "replyFull", "replyShort", "done", "replies", "olderReplies",
-              "ball", "docked", "parked", "dockedTs", "parkedTs", "doneTs", "ts", "context", "owner", "pending",
+              "ball", "docked", "parked", "dockedTs", "parkedTs", "doneTs", "ts", "context", "project", "pending",
               "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingStates", "notedTexts", "ws",
               "task", "worktree", "agentTs", "agent", "replyKind", "replyId", "replyTs", "answered", "seen", "turnTs",
               "engine", "writing", "state", "testing", "queuePos", "magic"},
     "swept": {"bg"},
 }
 PHONE_READING = {
-    "saved": {"rev", "title", "tabs", "pwds", "projects", "boxes", "ops"},
+    "saved": {"rev", "title", "tabs", "pwds", "projects", "folderTrouble", "boxes", "ops"},
     "marked": {"version", "page", "live", "speech"},
     "clock": {"now"},
     "run": {"incidentSchema"},
     "frame": {"changed", "epoch", "delta", "count", "gone", "after", "ids"},
 }
-PHONE_LIVE = {"marked": {"listening", "agents", "remote", "agentTyping", "crashes", "checks"}, "clock": {"listenerGap"}}
+# the downloads the agents wait on, as a reading carries them while the Mac's operator has some
+SETUP = {"by": "a1b2c3d4", "run": 1, "state": "running", "now": "claude",
+         "items": [{"agent": "claude", "state": "downloading"}], "done": 10, "total": 100}
+PHONE_LIVE = {"marked": {"listening", "agents", "remote", "agentTyping", "crashes", "checks", "setup"}, "clock": {"listenerGap"}}
 PHONE_CARD = {
     "saved": {"id", "bucket", "title", "replyFull", "done", "replies", "olderReplies", "ball", "docked",
-              "dockedTs", "parked", "ts", "owner", "parkedTs", "doneTs", "pending", "pendingTexts",
+              "dockedTs", "parked", "ts", "project", "parkedTs", "doneTs", "pending", "pendingTexts",
               "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingStates", "notedTexts", "agentTs", "agent",
               "seen", "turnTs", "replyKind", "replyId", "replyTs", "answered", "writing", "state", "magic",
               "testing", "queuePos"},
@@ -223,9 +226,9 @@ class Board(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(prefix="events-stream-run-")).resolve()
         self.addCleanup(shutil.rmtree, self.dir, True)
         (self.dir / "seed.json").write_text(json.dumps({"title": "events", "items": [
-            {"id": "m1", "bucket": "meta", "title": "First card", "owner": "facilitator"},
-            {"id": "m2", "bucket": "meta", "title": "Second card", "owner": "facilitator"},
-            {"id": "m3", "bucket": "meta", "title": "Third card", "owner": "facilitator"},
+            {"id": "m1", "bucket": "meta", "title": "First card", "project": "facilitator"},
+            {"id": "m2", "bucket": "meta", "title": "Second card", "project": "facilitator"},
+            {"id": "m3", "bucket": "meta", "title": "Third card", "project": "facilitator"},
         ]}))
         patches = mock.patch.multiple(
             S, STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
@@ -236,9 +239,9 @@ class Board(unittest.TestCase):
         patches.start()
         self.addCleanup(patches.stop)
         S._load()
-        for ow in S.OWNERS:
-            S._waiters[ow] = 0
-            S._last_wait[ow] = 0.0
+        for lane in S.LANES:
+            S._waiters[lane] = 0
+            S._last_wait[lane] = 0.0
         S._save()
         with S._lock:
             S._board_tick()   # the mark as the board clock would have it
@@ -267,7 +270,7 @@ class Board(unittest.TestCase):
         """A message on m1 and the lane's agent claiming it: the ack token."""
         status, _ = await self.page("POST", "/send", "box=m1", b"A message for the agent")
         self.assertEqual(status, 200)
-        status, got = await self.agent("GET", "/wait", "owner=facilitator&timeout=2&agent=claude")
+        status, got = await self.agent("GET", "/wait", "project=facilitator&timeout=2&agent=claude")
         self.assertEqual((status, got.get("box")), (200, "m1"))
         return got["ack"]
 
@@ -290,7 +293,7 @@ class Rings(Board):
         async def go():
             await self.page("POST", "/send", "box=m1", b"A message for the agent")
             async def claim():
-                status, got = await self.agent("GET", "/wait", "owner=facilitator&timeout=2&agent=claude")
+                status, got = await self.agent("GET", "/wait", "project=facilitator&timeout=2&agent=claude")
                 self.assertEqual(got.get("box"), "m1")
             return await self.rings(claim)
         moved, sent, disk = self.run_(go())
@@ -302,7 +305,7 @@ class Rings(Board):
         async def go():
             token = await self.claim()
             async def ack():
-                self.assertEqual((await self.agent("POST", "/ack", f"owner=facilitator&token={token}"))[0], 200)
+                self.assertEqual((await self.agent("POST", "/ack", f"project=facilitator&token={token}"))[0], 200)
             return await self.rings(ack)
         moved, sent, disk = self.run_(go())
         self.assertTrue(moved, "the ack moved no version")
@@ -434,8 +437,10 @@ class Fields(Board):
             return whole, lean, phone, phone_lean
         with mock.patch.object(S, "_profile_needed", lambda: True), \
                 mock.patch.object(S, "_update_reading", lambda: {"offer": "v9.9.9", "version": "v0.3.37"}), \
+                mock.patch.object(S, "_setup_reading", lambda: dict(SETUP)), \
                 mock.patch.object(S, "_serve_hold", "The phone is off for now."), \
                 mock.patch.object(S, "_speech_reading", lambda: {"provider": "cartesia"}), \
+                mock.patch.dict(S._folder_trouble, {"facilitator": {"kind": "gone", "was": "/Users/robin/gone"}}), \
                 mock.patch.object(S, "QUICK_NOTES_ON", True):
             readings = self.run_(go())
             with S._lock:
@@ -460,19 +465,20 @@ class Fields(Board):
     def test_the_mark_holds_exactly_the_marked_fields_as_the_readings_carry_them(self):
         whole, _, phone, _, quiet = self.readings()
         self.assertEqual(set(quiet), DESK["marked"] | {"version", "page"})
-        for field in ("listening", "agents", "remote", "settingsRev", "phoneOff", "onboarding", "update",
+        for field in ("listening", "agents", "remote", "settingsRev", "phoneOff", "onboarding", "update", "setup",
                       "agentTyping", "speech", "crashes", "checks", "code"):
             self.assertEqual(whole[field], quiet[field], field)
         self.assertEqual(phone["live"]["crashes"], quiet["crashes"])
         self.assertEqual(phone["live"]["checks"], quiet["checks"])
+        self.assertEqual(phone["live"]["setup"], quiet["setup"])
         self.assertEqual(phone["version"], quiet["version"])
         self.assertEqual(phone["page"], quiet["page"])
         self.assertEqual(phone["speech"], quiet["speech"])
         self.assertEqual(phone["live"]["listening"], quiet["listening"])
         self.assertEqual(phone["live"]["remote"], quiet["remote"])
         self.assertEqual(phone["live"]["agentTyping"], quiet["agentTyping"])
-        for ow, agent in phone["live"]["agents"].items():
-            self.assertEqual(agent, {k: quiet["agents"][ow][k] for k in agent}, ow)
+        for lane, agent in phone["live"]["agents"].items():
+            self.assertEqual(agent, {k: quiet["agents"][lane][k] for k in agent}, lane)
 
     def test_each_marked_field_moves_the_mark(self):
         movers = {
@@ -481,6 +487,7 @@ class Fields(Board):
             "remote": lambda: mock.patch.object(S, "_remote_reading", lambda: {"servers": {"s1": {"up": True}}}),
             "phoneOff": lambda: mock.patch.object(S, "_serve_hold", "The phone is off for now."),
             "update": lambda: mock.patch.object(S, "_update_reading", lambda: {"running": True}),
+            "setup": lambda: mock.patch.object(S, "_setup_reading", lambda: dict(SETUP)),
             "onboarding": lambda: mock.patch.object(S, "_profile_needed", lambda: False),
             "settingsRev": lambda: mock.patch.object(S, "_settings_rev", lambda: 99),
             "version": lambda: mock.patch.object(S, "_reading_version", lambda: "v9.9.9"),

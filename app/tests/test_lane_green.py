@@ -64,10 +64,10 @@ CURL = {"user-agent": "curl/8.7.1", "accept": "*/*"}
 
 # one request on each of an agent's lane routes, on card m1 of lane facilitator
 LANE_ASKS = [
-    ("GET", "/unread", "owner=facilitator", b""),
-    ("GET", "/fresh", "owner=facilitator", b""),
-    ("POST", "/ack", "owner=facilitator&token=none", b""),
-    ("POST", "/create", "owner=facilitator", b"A finding for later"),
+    ("GET", "/unread", "project=facilitator", b""),
+    ("GET", "/fresh", "project=facilitator", b""),
+    ("POST", "/ack", "project=facilitator&token=none", b""),
+    ("POST", "/create", "project=facilitator", b"A finding for later"),
     ("POST", "/title", "box=m1", b"Lane green"),
     ("POST", "/context", "box=m1", b"two lines of context"),
     ("POST", "/props", "box=m1&status=building&agent=claude", b""),
@@ -124,9 +124,9 @@ class Lane(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="lane-green-run-")).resolve()
         (self.dir / "seed.json").write_text(json.dumps({"title": "lane green", "items": [
-            {"id": "m1", "bucket": "meta", "title": "Working card", "owner": "facilitator"},
-            {"id": "m2", "bucket": "meta", "title": "Another card", "owner": "facilitator"},
-            {"id": "m3", "bucket": "meta", "title": "Demo card", "owner": "demo"},
+            {"id": "m1", "bucket": "meta", "title": "Working card", "project": "facilitator"},
+            {"id": "m2", "bucket": "meta", "title": "Another card", "project": "facilitator"},
+            {"id": "m3", "bucket": "meta", "title": "Demo card", "project": "demo"},
         ]}))
         self.paths = mock.patch.multiple(
             S, STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
@@ -143,12 +143,12 @@ class Lane(unittest.TestCase):
         S._lane_heard.clear()
         S._load()
         S._state["projects"] = [{"id": "demo", "name": "demo", "dir": "/home/you/demo", "server": "lab"}]
-        S._register_owner("demo")
+        S._register_lane("demo")
         for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
             S._state[field].setdefault("demo", empty)
-        for ow in S.OWNERS:
-            S._waiters[ow] = 0
-            S._last_wait[ow] = 0.0
+        for lane in S.LANES:
+            S._waiters[lane] = 0
+            S._last_wait[lane] = 0.0
         S._save()
         self.app = S.build_app()
 
@@ -241,7 +241,7 @@ class Lane(unittest.TestCase):
                          "ten minutes after the lane's last request the card did not go yellow")
         self.assertFalse(self.saved_flag(), "the flag outlived the lane going quiet")
         # the lane coming back does not bring a card back that its agent left
-        self.agent("GET", "/unread", "owner=facilitator")
+        self.agent("GET", "/unread", "project=facilitator")
         self.assertEqual(self.colour(), ("yours", False))
 
     def test_each_lane_route_on_its_own_keeps_the_lane_in_touch(self):
@@ -280,7 +280,7 @@ class Lane(unittest.TestCase):
         async def held():
             done = asyncio.Event()
             listen = asyncio.ensure_future(
-                ask(self.app, "GET", "/wait", "owner=facilitator&timeout=60&agent=claude", headers=CURL, until=done))
+                ask(self.app, "GET", "/wait", "project=facilitator&timeout=60&agent=claude", headers=CURL, until=done))
             while S._waiters["facilitator"] == 0:
                 await asyncio.sleep(0.01)
             seen = []
@@ -310,7 +310,7 @@ class Lane(unittest.TestCase):
             ("POST", "/park", "box=m1&v=0", b""),
             ("POST", "/testing", "box=m1&v=0", b""),
             ("POST", "/magic/close", "box=m1", b""),
-            ("POST", "/create", "owner=facilitator", b"A card the person made"),
+            ("POST", "/create", "project=facilitator", b"A card the person made"),
             ("POST", "/typing", "box=m1", b""),
             ("POST", "/seen", "", json.dumps({"m1": 1}).encode()),
         ]
@@ -330,7 +330,7 @@ class Lane(unittest.TestCase):
         self.working_with_reply()
         self.later(9 * MINUTE)
         # the routes an agent uses, asked with a browser's marks
-        self.page("GET", "/unread", "owner=facilitator")
+        self.page("GET", "/unread", "project=facilitator")
         self.page("POST", "/ping", "box=m1")
         self.page("POST", "/props", "box=m1&status=x")
         self.later(MINUTE)
@@ -342,14 +342,14 @@ class Lane(unittest.TestCase):
         self.working_with_reply("m3")
         for _ in range(10):
             self.later(MINUTE)
-            self.agent("GET", "/unread", "owner=facilitator")
+            self.agent("GET", "/unread", "project=facilitator")
         self.assertEqual(self.colour("m1"), ("working", True), "the busy lane lost its green")
         self.assertEqual(self.colour("m3")[0], "yours", "the quiet lane kept its green on the other's requests")
         # and the other way round
         self.agent("POST", "/working", "box=m3&v=1")
         for _ in range(10):
             self.later(MINUTE)
-            self.agent("GET", "/unread", "owner=demo")
+            self.agent("GET", "/unread", "project=demo")
         self.assertEqual(self.colour("m3"), ("working", True))
         self.assertEqual(self.colour("m1")[0], "yours")
 
@@ -374,10 +374,10 @@ class Lane(unittest.TestCase):
         self.working_with_reply("m3", call=door)
         for _ in range(9):
             self.later(MINUTE)
-            self.assertEqual(door("GET", "/unread", "owner=demo")[0], 200)
+            self.assertEqual(door("GET", "/unread", "project=demo")[0], 200)
             self.assertEqual(self.colour("m3"), ("working", True))
         self.later(9 * MINUTE)
-        self.assertEqual(door("GET", "/fresh", "owner=demo")[0], 200)
+        self.assertEqual(door("GET", "/fresh", "project=demo")[0], 200)
         self.later(9 * MINUTE)
         self.assertEqual(self.colour("m3"), ("working", True), "a request through the door did not count")
         self.later(MINUTE)

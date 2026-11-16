@@ -14,14 +14,14 @@ function logicWith(state: { boxes: object[] }) {
     AbortSignal: { timeout: () => undefined },
     CardMarkdown: { render: text => String(text || "") },
     fetch: () => Promise.resolve({ ok: true, status: 200, json: async () => ({}) }),
-    els: {}, lastState: state, selectedId: null, activeOwner: "lane", lastSel: {},
+    els: {}, lastState: state, selectedId: null, activeProject: "lane", lastSel: {},
     select() {}, deselect() {},
   };
   vm.createContext(sandbox);
   vm.runInContext(require("node:fs").readFileSync(path.join(ROOT, "card-logic.js"), "utf8"), sandbox, { filename: "card-logic.js" });
   return sandbox;
 }
-const card = (id: string, extra?: Record<string, unknown>) => ({ id, owner: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
+const card = (id: string, extra?: Record<string, unknown>) => ({ id, project: "lane", bucket: "meta", title: "card " + id, ball: "you", state: "yours",
   replies: 1, agentTs: 1, ts: 1, pending: 0, done: false, parked: false, parkedTs: 0, doneTs: 0, ...extra });
 const docked = (id: string, dockedTs: number, extra?: Record<string, unknown>) => card(id, { docked: true, dockedTs, ...extra });
 const deferred = (id: string, parkedTs: number, extra?: Record<string, unknown>) => card(id, { parked: true, state: "parked", parkedTs, ...extra });

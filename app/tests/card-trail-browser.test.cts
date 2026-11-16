@@ -171,19 +171,19 @@ for (const surface of SURFACES) {
         "the card to reach the page", 15000, here);
       // the fixture's lanes have folders nobody has said they trust, and the question about them
       // is no part of this check
-      await page.evaluate("trustedOwners.add('pastureland'); trustedOwners.add('facilitator')");
+      await page.evaluate("trustedProjects.add('pastureland'); trustedProjects.add('facilitator')");
       await page.evaluate(id => select(id), here);
       await onCard(page, here, "the card to show");
       await page.evaluate(([key, id]) => sessionStorage.setItem(key, JSON.stringify({ steps: [id], at: 0 })), [KEY, here] as const);
       await until(page, () => !!document.querySelector("article.box.sel .reply .cardlink"), "the card's link", 15000);
       await press(page, surface, "article.box.sel .reply .cardlink");
       await onCard(page, "1.1", "the link to open the other project's card");
-      assert.equal(await page.evaluate(() => activeOwner), "pastureland");
+      assert.equal(await page.evaluate(() => activeProject), "pastureland");
       assert.deepEqual(await trail(page), { steps: [here, "1.1"], at: 1 }, "the switch was more than one step");
       await go(page, "back", here);
-      assert.equal(await page.evaluate(() => activeOwner), "facilitator", "back did not switch the project");
+      assert.equal(await page.evaluate(() => activeProject), "facilitator", "back did not switch the project");
       await go(page, "forward", "1.1");
-      assert.equal(await page.evaluate(() => activeOwner), "pastureland", "forward did not switch the project");
+      assert.equal(await page.evaluate(() => activeProject), "pastureland", "forward did not switch the project");
       assert.deepEqual(await trail(page), { steps: [here, "1.1"], at: 1 });
       assert.deepEqual(problems.filter(note => !NOT_COPIED.test(note)), []);
     } finally {

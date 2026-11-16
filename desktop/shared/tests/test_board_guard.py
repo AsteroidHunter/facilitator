@@ -5,9 +5,10 @@ fixture's own promise that nothing in it opens Chrome or the app; and G30 to G38
 the app owning the board (--own-board, --may-move): adoption and a stop at Quit,
 the app's death, restart and stop through signals, the record, and moves; and G46 to
 G50 for this Mac's operator, which the guard keeps beside the board: started with it,
-stopped by Quit after the board, left running by a detach, by the app's death and by a
-board restart, and left alone without --own-board; G51 for the Electron app's agent
-host, which the operator is told of in app layouts and not for a clone with no app.
+stopped by Quit (its stop starts before the board's ends, so the agents it keeps end
+within the app's wait), left running by a detach, by the app's death and by a board
+restart, and left alone without --own-board; G51 for what the operator is told of the
+agents: nothing, in every layout, since it starts their programs itself.
 
 Each case builds its own fixture board on a free port pair (never 8877), starts the
 guard the way an app does, reads its events, and removes the fixture afterwards.
@@ -1527,33 +1528,68 @@ class BoardGuardCases(Case):
         self.expect_graceful_stop(info, run, ready["pid"])
         self.assertTrue(wait_until(lambda: not pid_alive(operator), 5))
 
-    def test_g51_the_operator_is_told_of_the_agent_host_in_app_layouts_only(self):
+    def test_g51_the_operator_is_told_of_no_agent_host_in_any_layout(self):
         info = self.fixture()
         board = Path(info["board"])
         run, pid = self.owned(info, flags=("--own-board",))
-        host = self.cli(info).agent_host_socket()
-        self.assertLessEqual(len(host.encode()), 103, "short enough for a socket's path")
         operator = self.operator_runs(info)
         mac = json.loads((board / "data" / "operator" / "mac.json").read_text())
-        self.assertEqual(mac["agent_host"], host)
+        self.assertEqual(sorted(mac), ["board", "key"])
+        self.assertFalse(hasattr(self.cli(info), "agent_host_socket"))
         seen = subprocess.run(["/bin/ps", "eww", "-o", "command=", "-p", str(operator)], capture_output=True, text=True)
-        self.assertIn("FACILITATOR_AGENT_HOST=" + host, seen.stdout, "the guard passes it to the operator it starts")
+        self.assertNotIn("FACILITATOR_AGENT_HOST", seen.stdout, "the guard passes the operator nothing of a host")
         run.send("quit")
         self.expect_graceful_stop(info, run, pid)
         self.assertTrue(wait_until(lambda: not pid_alive(operator), 5))
-        # a clone run with no app (facilitator run): the board's command alone, nothing names a host
+        # a clone run with no app (facilitator run): the board's command alone
         cli = self.cli(info)
         cli.operator_set_up(info["port"])
-        self.assertNotIn("agent_host", json.loads((board / "data" / "operator" / "mac.json").read_text()))
-        # the Tauri app runs no agent host
+        self.assertEqual(sorted(json.loads((board / "data" / "operator" / "mac.json").read_text())), ["board", "key"])
+        # the Tauri app's guard tells it nothing either
         later = self.guard(info, engine="tauri", flags=("--own-board",))
         _, ready = later.wait_event("ready", START_WAIT + 2)
         self.pids.append(ready["pid"])
         operator = self.operator_runs(info)
-        self.assertNotIn("agent_host", json.loads((board / "data" / "operator" / "mac.json").read_text()))
+        self.assertEqual(sorted(json.loads((board / "data" / "operator" / "mac.json").read_text())), ["board", "key"])
         later.send("quit")
         later.wait_event("bye", STOP_WAIT + 5)
         self.assertTrue(wait_until(lambda: not pid_alive(operator), 5))
+
+    def test_g52_quit_starts_the_operators_stop_before_the_boards_stop_ends_and_waits_for_both(self):
+        """The agents the operator keeps end only with it, which takes seconds: Quit starts its stop first, on a
+        thread of its own, beside the board's, so both end inside the app's wait (12 seconds)."""
+        guard = object.__new__(guard_module.Guard)
+        events = []
+        mark = lambda what: events.append((what, time.monotonic()))
+        guard.log = lambda *args, **kwargs: None
+        guard.emit = lambda name, **kwargs: mark("emit " + name)
+        guard.mode_now = lambda: "owned"
+        guard.child = object()
+        guard.state = "owned"
+        guard.adopted = None
+        guard.quitting = False
+        guard.write_record = lambda **kwargs: mark("record")
+
+        def stop_board():
+            mark("board stop began")
+            time.sleep(0.6)
+            mark("board stop ended")
+            return True, True, 600
+
+        def stop_operator():
+            mark("operator stop began")
+            time.sleep(1.2)
+            mark("operator stop ended")
+
+        guard.stop_board, guard.stop_operator = stop_board, stop_operator
+        guard.do_quit("test")
+        names = [name for name, _ in events]
+        at = dict(events)
+        self.assertLess(at["operator stop began"], at["board stop ended"], names)
+        self.assertLess(at["board stop ended"], at["operator stop ended"], "both ran beside each other: " + str(names))
+        self.assertLess(at["operator stop ended"], at["emit bye"], "Quit says bye once the operator has stopped too")
+        self.assertTrue(guard.quitting, "no operator is started once Quit began")
+        self.assertEqual(names[-2:], ["record", "emit bye"])
 
     def test_g50_no_operator_without_own_board(self):
         info = self.fixture()

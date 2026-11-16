@@ -154,3 +154,69 @@ test("send shells never scale their changing box and reduced motion stills recei
   assert.match(reduced, /\.answered\.markin::after\{animation:none !important\}/);
   assert.match(reduced, /\.answered\.markgone::after\{transition:none !important\}/);
 });
+
+// each page lowers the flight under its full-screen overlays from a class on the body
+// (overlayup), which markCovers keeps from the body's own children as one comes, goes or
+// changes its class, id or hidden. the body is watched for its children alone and each
+// child for those three, nothing deeper, and the class is written only when it changes.
+// it is not a :has() on the body, which in Chrome restyled the whole page for every key
+// of a card's name (title-fit.test.cts)
+test("the flight is lowered from a class the body's children keep, read as they change", () => {
+  type Kid = { nodeType: number; up: boolean; parentNode: unknown; matches(selector: string): boolean };
+  const watched: { node: unknown; options: MutationObserverInit }[] = [];
+  let heard: (records: { addedNodes: Kid[] }[]) => void = () => {};
+  class Watch {
+    constructor(fn: typeof heard) { heard = fn; }
+    observe(node: unknown, options: MutationObserverInit) { watched.push({ node, options: JSON.parse(JSON.stringify(options)) }); }
+  }
+  const asked = new Set<string>(), classes = new Set<string>();
+  let writes = 0;
+  const kids: Kid[] = [];
+  const body = { children: kids, classList: {
+    contains: (name: string) => classes.has(name),
+    toggle: (name: string, on: boolean) => { writes++; if (on) classes.add(name); else classes.delete(name); return on; },
+  } };
+  const kid = (up: boolean) => {
+    const n: Kid = { nodeType: 1, up, parentNode: null, matches: selector => { asked.add(selector); return n.up; } };
+    return n;
+  };
+  const come = (n: Kid) => { n.parentNode = body; kids.push(n); };
+  const caret = kid(false);
+  come(caret);
+  const { run } = load({ document: { body }, MutationObserver: Watch });
+  run('markCovers("#picfull.on, .qn-veil.open")');
+  // the body for its children, and each child there for its class, id and hidden
+  assert.deepEqual(watched, [
+    { node: body, options: { childList: true } },
+    { node: caret, options: { attributes: true, attributeFilter: ["class", "id", "hidden"] } },
+  ]);
+  assert.equal(classes.has("overlayup"), false);
+  assert.equal(writes, 0, "nothing written while nothing changed");
+  // the block caret's on, or a title's measuring copy coming and going: no overlay, nothing written
+  heard([{ addedNodes: [] }]);
+  heard([{ addedNodes: [kid(false)] }, { addedNodes: [] }]);
+  assert.equal(watched.length, 2, "a child already gone is not watched");
+  assert.equal(writes, 0);
+  // an overlay comes: the body is marked, and the overlay watched
+  const veil = kid(true);
+  come(veil);
+  heard([{ addedNodes: [veil] }]);
+  assert.equal(classes.has("overlayup"), true);
+  assert.equal(watched[2].node, veil);
+  heard([{ addedNodes: [] }]);
+  assert.equal(writes, 1, "marked once");
+  // it goes down (its class): the mark goes
+  veil.up = false;
+  heard([{ addedNodes: [] }]);
+  assert.equal(classes.has("overlayup"), false);
+  assert.equal(writes, 2);
+  assert.deepEqual([...asked], ["#picfull.on, .qn-veil.open"], "each child is asked the page's own list");
+
+  // each page names its overlays and lowers the flight on the mark, and on no :has()
+  const [[, mac], [, phone]] = PAGES;
+  assert.match(mac, /\nmarkCovers\("#p3zoom\.on, \.qn-veil\.open, \.fp-veil, #picfull\.on"\);/);
+  assert.match(mac, /\n {2}body:is\(\.projopen, \.searchopen, \.mbup, \.overlayup\) > \.sentmorph\{z-index:37; transition:none\}/);
+  assert.match(phone, /\nmarkCovers\("#loading, #signoutask:not\(\[hidden\]\), #restarting:is\(\.on, \.said\), \.qn-veil\.open, #picfull\.on"\);/);
+  assert.match(phone, /\n {2}body:is\(\.down, \.overlayup\) > \.sentmorph\{z-index:34\}/);
+  for (const [name, page] of PAGES) assert.doesNotMatch(page, /body:has\(/, name);
+});

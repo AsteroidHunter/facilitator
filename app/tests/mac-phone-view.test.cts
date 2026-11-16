@@ -32,7 +32,7 @@ function adapter(state: MacPhoneViewState): MacPhoneViewAdapter {
     focus(value) { this.focused = structuredClone(value); },
   };
 }
-function fixture(state: MacPhoneViewState = { owner: 'one', id: 'a', drafts: { a: { value: 'unsent', start: 2, end: 4 } } }) {
+function fixture(state: MacPhoneViewState = { project: 'one', id: 'a', drafts: { a: { value: 'unsent', start: 2, end: 4 } } }) {
   const body = node('body'), doc = node('document');
   const tasks: { token: object; fn: () => void }[] = [];
   const source: MacPhoneViewSource = { location: { origin: 'http://127.0.0.1:12345' }, focus() { this.focusCount = (this.focusCount || 0) + 1; } };
@@ -44,7 +44,7 @@ function fixture(state: MacPhoneViewState = { owner: 'one', id: 'a', drafts: { a
   doc.createElement = tag => { const el = node(tag); if (tag === 'iframe') el.contentWindow = source; return el; };
   const stage = node('main'), alreadyInert = node('aside'); alreadyInert.inert = true;
   body.append(stage, alreadyInert);
-  const desktop = adapter(state), phone = adapter({ owner: 'old', id: 'old', drafts: {} });
+  const desktop = adapter(state), phone = adapter({ project: 'old', id: 'old', drafts: {} });
   let changes = 0;
   const host = api().createHost({ window: win, adapter: desktop, changed() { changes++; } });
   return { host, desktop, phone, source, win, doc, body, stage, alreadyInert,
@@ -106,14 +106,14 @@ test('portrait loads the real phone page once and retains both documents across 
 });
 
 test('both directions retain project, selected card, all drafts, carets and Home', () => {
-  const state = { owner: 'one', id: 'a', home: false, browsing: true, view: 'deferred',
+  const state = { project: 'one', id: 'a', home: false, browsing: true, view: 'deferred',
     drafts: { a: { value: '**half written**\n- more', start: 3, end: 8, dir: 'backward' },
       b: { value: 'another project draft', start: 0, end: 0 } } };
   const f = fixture(state);
   f.host.request(true); f.connect();
   assert.deepEqual(f.phone.state, state);
   assert.deepEqual(f.phone.focused, state);
-  f.phone.state.owner = 'two'; f.phone.state.id = 'b'; f.phone.state.home = true;
+  f.phone.state.project = 'two'; f.phone.state.id = 'b'; f.phone.state.home = true;
   f.phone.state.drafts.a.value += '\nphone edits';
   const back = structuredClone(f.phone.state);
   f.host.request(false);
@@ -220,7 +220,7 @@ test('a phone page reloading itself onto new code keeps the view up and is hande
   assert.equal(f.desktop.state.drafts.a.value, 'typed before the reload', 'the words were not kept while it reloaded');
   // the page that loads connects, and takes the words once it has read the board,
   // with no word from the view while it waits
-  const again = adapter({ owner: 'old', id: 'old', drafts: {} });
+  const again = adapter({ project: 'old', id: 'old', drafts: {} });
   again.available = false;
   assert.equal(f.host.connect(f.source, again), true);
   f.advance();

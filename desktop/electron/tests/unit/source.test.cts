@@ -19,7 +19,7 @@ function checkout() {
     "desktop/electron/scripts/build.mjs": "build", "desktop/electron/README.md": "readme",
     "desktop/electron/tests/smoke.test.cjs": "test", "desktop/shared/board_guard.py": "guard",
     "desktop/shared/terminal/terminal.js": "terminal", "desktop/shared/README.md": "shared readme",
-    "app/server.py": "server", "app/index.html": "v0.2.461", "app/assets/m-icon-phone-512.png": "mark",
+    "app/server.py": "server", "app/index.html": "v0.2.461", "app/assets/m-icon-mac-1024.png": "mark",
   };
   for (const [name, text] of Object.entries(files)) {
     fs.mkdirSync(path.join(root, path.dirname(name)), { recursive: true });
@@ -43,7 +43,7 @@ test("the app's code changes source; the board, the tests and the docs do not", 
     let last = first.source;
     for (const name of ["desktop/electron/src/pure/quit-order.js", "desktop/electron/scripts/build.mjs",
                         "desktop/shared/board_guard.py", "desktop/shared/terminal/terminal.js",
-                        "app/assets/m-icon-phone-512.png"]) {
+                        "app/assets/m-icon-mac-1024.png"]) {
       fs.appendFileSync(path.join(root, name), " changed");
       const now = fingerprint(root).source;
       assert.notEqual(now, last, `${name} did not change the app's source`);

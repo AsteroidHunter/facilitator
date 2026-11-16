@@ -6,8 +6,7 @@
 type CliTestsHttpServer = import("node:http").Server;
 type CliTestsNetServer = import("node:net").Server;
 // an http server a test's freePort binds to a loopback port before it reads the port
-// back (cli-launch, cli-restart, client-error-reports): bound to a port, its address is
-// the port's, never a pipe's name
+// back (cli-restart): bound to a port, its address is the port's, never a pipe's name
 interface CliTestsBoundHttpServer extends CliTestsHttpServer {
   address(): import("node:net").AddressInfo;
 }

@@ -6,8 +6,7 @@
 type ServerCopyHttpServer = import("node:http").Server;
 type ServerCopyNetServer = import("node:net").Server;
 // an http server a test's freePort binds to a loopback port before it reads the port
-// back (logging-*, history-count-migration, done-card-close, first-run-board): bound
-// to a port, its address is the port's, never a pipe's name
+// back (logging-core): bound to a port, its address is the port's, never a pipe's name
 interface ServerCopyBoundHttpServer extends ServerCopyHttpServer {
   address(): import("node:net").AddressInfo;
 }
@@ -59,7 +58,7 @@ interface ServerCopyAnswer<T> {
 // what startServer is asked for: the run.config.json (its lanes each get the server's
 // folder), the seed.json, and a state.json an older board saved
 interface FirstRunBoardServerOptions {
-  config?: { lanes?: { owner: string }[] };
+  config?: { lanes?: { project: string }[] };
   seed?: FixtureBoardSeed;
   state?: Record<string, unknown>;
 }

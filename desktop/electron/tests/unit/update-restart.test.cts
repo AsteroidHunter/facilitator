@@ -1,11 +1,10 @@
 // Restart now on the downloaded app's "Update ready" pop-up (src/update-restart.js, with
 // src/app-update.js and src/pure/app-update.js) under plain node, with stand-ins for the app's
 // update, its quit and the board. The person's press asks the app to restart onto the version it
-// downloaded. Quit's own question (the agents one, "Quit Facilitator?") comes first when anything
-// runs now: this module only says whether that question is skipped, since nothing runs, or left
-// to the quit that follows, and the quit does what a Quit does with the answer: Quit goes on and
-// the app is restarted by the updater once the quit is done, Cancel keeps everything as it was.
-// Nothing here restarts the app by itself.
+// downloaded, through a quit of its own kind (pure/quit-order.js, update): no agents question, since
+// the agents are the operator's and run on across the restart, and the board, the operator and the
+// agents are left running. The quit goes on and the app is restarted by the updater once it is done,
+// Cancel keeps everything as it was. Nothing here restarts the app by itself.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -15,53 +14,49 @@ const { UpdateRestart }: import("../../ts/update-restart").Api = require("../../
 
 const DOWNLOADED: UpdaterState = { state: "downloaded", version: "v0.5.0", tried: "v0.5.0@100" };
 
-test("the plan: only a downloaded update can be restarted onto, and Quit's question is skipped only when the board says nothing runs", () => {
-  assert.deepEqual(restartPlan({ app: true, quiet: true }, DOWNLOADED), { go: true, ask: false });
-  assert.deepEqual(restartPlan({ app: true, quiet: false }, DOWNLOADED), { go: true, ask: true }, "something runs");
-  assert.deepEqual(restartPlan({ app: true }, DOWNLOADED), { go: true, ask: true }, "the board does not say");
-  assert.deepEqual(restartPlan(null, DOWNLOADED), { go: true, ask: true }, "the board did not answer");
-  assert.deepEqual(restartPlan({ quiet: true }, DOWNLOADED), { go: true, ask: true }, "not the app's board");
+test("the plan: only a downloaded update can be restarted onto, and nothing about the agents is asked", () => {
+  assert.deepEqual(restartPlan(DOWNLOADED), { go: true });
   for (const state of ["idle", "checking", "downloading", "failed", "current"] as const)
-    assert.deepEqual(restartPlan({ app: true, quiet: true }, { ...DOWNLOADED, state }), { go: false, ask: false }, state);
+    assert.deepEqual(restartPlan({ ...DOWNLOADED, state }), { go: false }, state);
 });
 
-// the app's update, standing in: whether it holds a download, what the board says, and the updater's install
-function fakeUpdate({ downloaded = true, quiet = true as boolean | null } = {}) {
-  const u = { downloaded, quiet, installs: 0, plans: 0, install() { u.installs++; },
-              async restartPlan() { u.plans++; return u.downloaded ? { go: true, ask: u.quiet !== true } : { go: false, ask: false }; } };
+// the app's update, standing in: whether it holds a download, and the updater's install
+function fakeUpdate({ downloaded = true } = {}) {
+  const u = { downloaded, installs: 0, plans: 0, install() { u.installs++; },
+              restartPlan() { u.plans++; return { go: u.downloaded }; } };
   return u;
 }
 function made(update: ReturnType<typeof fakeUpdate> | null, { running = true } = {}) {
-  const quits: boolean[] = [];
+  const quits: number[] = [];
   const lines: LogLine[] = [];
   const state = { running };
-  const restart = new UpdateRestart({ update: () => update, running: () => state.running, startQuit: skip => { quits.push(skip); },
+  const restart = new UpdateRestart({ update: () => update, running: () => state.running, startQuit: () => { quits.push(quits.length + 1); },
                                       log: line => lines.push(line) });
   return { restart, quits, lines, state };
 }
 
-test("Restart now with nothing running quits without Quit's agents question, and the updater restarts the app once the quit is done", async () => {
-  const update = fakeUpdate({ quiet: true });
+test("Restart now starts the update's own quit, which asks no agents question, and the updater restarts the app once the quit is done", async () => {
+  const update = fakeUpdate();
   const { restart, quits, lines } = made(update);
   const answer = restart.request();
   await Promise.resolve();
   await Promise.resolve();
-  assert.deepEqual(quits, [true], "the question was asked of a person with nothing running");
+  assert.deepEqual(quits, [1], "one quit was started, of the update's own kind: nothing about the agents is asked");
   assert.equal(update.installs, 0, "the app restarted before the quit was done");
   assert.equal(restart.finish(), true);
   assert.equal(update.installs, 1);
   assert.equal(restart.finish(), false, "restarted twice");
   assert.deepEqual(lines.map(l => l.event), ["restart-asked"]);
-  assert.ok(lines.every(l => l.kind === "update"));
+  assert.ok(lines.every(l => l.kind === "update" && !("asked" in l)));
   assert.equal(await Promise.race([answer, Promise.resolve("still waiting")]), "still waiting", "answered while the app was quitting");
 });
 
-test("Restart now with something running leaves Quit's question to the quit, and a Cancel keeps everything as it was", async () => {
-  const update = fakeUpdate({ quiet: false });
+test("a Restart now whose quit the person cancels (a terminal's job, unsaved work) keeps everything as it was", async () => {
+  const update = fakeUpdate();
   const { restart, quits } = made(update);
   const answer = restart.request();
   await new Promise(done => setImmediate(done));
-  assert.deepEqual(quits, [false], "Quit's question was skipped while an agent worked");
+  assert.deepEqual(quits, [1]);
   assert.equal(update.installs, 0);
   // the person answered Cancel: the quit was taken back
   restart.kept();
@@ -71,7 +66,7 @@ test("Restart now with something running leaves Quit's question to the quit, and
   // and the next Restart now starts again
   const again = restart.request();
   await new Promise(done => setImmediate(done));
-  assert.deepEqual(quits, [false, false]);
+  assert.deepEqual(quits, [1, 2]);
   restart.kept();
   assert.equal(await again, "kept");
 });
@@ -84,13 +79,13 @@ test("Restart now with no download held does nothing, and one while a quit is go
   const quitting = made(fakeUpdate(), { running: false });
   assert.equal(await quitting.restart.request(), "kept", "a quit already going on");
   assert.deepEqual(quitting.quits, []);
-  const update = fakeUpdate({ quiet: false });
+  const update = fakeUpdate();
   const { restart, quits } = made(update);
   const first = restart.request();
   const second = restart.request();
   await new Promise(done => setImmediate(done));
   assert.equal(await second, "kept", "a second press while the first is asking");
-  assert.deepEqual(quits, [false], "two quits were started");
+  assert.deepEqual(quits, [1], "two quits were started");
   restart.kept();
   assert.equal(await first, "kept");
 });

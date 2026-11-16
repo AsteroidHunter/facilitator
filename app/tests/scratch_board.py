@@ -128,7 +128,7 @@ class ScratchBoard:
         return made["id"]
 
     def new_card(self, lane, title):
-        status, made = self.call("POST", "/create?owner=" + lane, title, page=True)
+        status, made = self.call("POST", "/create?project=" + lane, title, page=True)
         assert status == 200, made
         return made["id"]
 

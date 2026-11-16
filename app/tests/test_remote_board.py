@@ -344,9 +344,9 @@ class ServerEndToEnd(unittest.TestCase):
             return hit and hit[0]["up"] == want
         return until(check, seconds)
 
-    def card(self, owner):
+    def card(self, project):
         _, st = self.get("/state")
-        return next(b for b in st["boxes"] if b["owner"] == owner)
+        return next(b for b in st["boxes"] if b["project"] == project)
 
     def mode(self, path):
         return stat.S_IMODE(os.lstat(path).st_mode)
@@ -485,7 +485,7 @@ class ServerEndToEnd(unittest.TestCase):
         key_file = top / "operator" / "lanes" / "demo.key"
         config = top / "operator" / "lanes" / "demo.curl"
         joined = self.helper("inspect", operator_lane="demo")
-        self.assertEqual((joined["status"], joined["owner"], joined["remote"]), ("ready", "demo", True))
+        self.assertEqual((joined["status"], joined["project"], joined["remote"]), ("ready", "demo", True))
         self.assertEqual(joined["base"], "http://board")
         self.assertEqual(joined["curl"], f"-K {config}")
         self.assertEqual((self.mode(key_file), self.mode(config)), (0o600, 0o600))
@@ -498,11 +498,11 @@ class ServerEndToEnd(unittest.TestCase):
         self.assertEqual((claim["box"], claim["messages"]), (box, ["hello from the board"]))
         self.assertEqual(self.curl(config, "POST", f"/reply?box={box}", "the answer from the server"), 200)
         self.assertEqual(self.card("demo")["reply"], "the answer from the server")
-        self.assertEqual(self.curl(config, "GET", "/wait?owner=other&timeout=1"), 403)
+        self.assertEqual(self.curl(config, "GET", "/wait?project=other&timeout=1"), 403)
         self.assertEqual(self.curl(config, "POST", f"/reply?box={self.card('other')['id']}", "no"), 403)
         self.assertEqual(self.curl(config, "GET", "/state"), 403)
         self.assertEqual(self.curl(config, "GET", "/remote/lane"), 403)
-        self.assertEqual(self.curl(config, "GET", "/fresh?owner=demo", key_file=False), 401)
+        self.assertEqual(self.curl(config, "GET", "/fresh?project=demo", key_file=False), 401)
 
         # drop: the stand-in tailnet goes away
         self.relay.drop()
