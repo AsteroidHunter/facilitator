@@ -13564,7 +13564,9 @@ def _followup_fire(box: dict, s: dict, now: float) -> bool:
 # reply to the claim that handed the post over keeps the loudest sound among the
 # posts it answered on the card as sound_due, and the turn rings it, at once
 # when no working flag is up, else when the flag drops. A reply to anything
-# else, a note, a dismissal and a claim let go unanswered ring nothing. One
+# else, a note, a dismissal and a claim let go unanswered ring nothing, and so
+# does the reply to a post a snooze put off: that one rings when it goes off
+# again and the reply to it reaches the person. One
 # ring serves a reminder's sound and a finish sound that are both due, at the
 # louder level, as rang {level, at} in place of the reply chime; a repeat rings
 # again for each of its posts that is answered. The person's own message sent
@@ -14106,8 +14108,12 @@ def _post_reply(q: Query, text: str):
         # a reminder that carries a sound rings it when this reply reaches the
         # person, in place of the reply chime: the loudest one among those
         # answered is kept on the card for the turn (_sound_ring), which comes
-        # just below with no working flag live, or when the flag drops
-        due = _sound_louder(box.get("sound_due"), *(m.get("sound") for m in settled))
+        # just below with no working flag live, or when the flag drops. A post
+        # a snooze put off rings nothing now, since this reply only says when
+        # it comes back: it rings when it goes off again and that is answered
+        put_off = {z.get("mid") for z in map(_sched_snooze, _card_schedules(box)) if z is not None}
+        due = _sound_louder(box.get("sound_due"),
+                            *(m.get("sound") for m in settled if m.get("mid") not in put_off))
         if due is not None:
             box["sound_due"] = due
         _release_claim(box, for_answer=True)

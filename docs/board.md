@@ -137,7 +137,7 @@ Every open page plays it: the Mac board, whether its window is in front or behin
 
 ## A sound when a reminder goes off
 
-You can ask an agent to give a reminder, or a repeat, one of the same three sounds: Gentle, Attention or Urgent. It plays once, in place of the reply chime, when the agent's answer to that reminder reaches you, and a repeat plays it again for each of its answers. It plays where the sound for a finished task plays (see above), follows the same mute, and is the only change: a reminder with no sound rings as before, and a follow-up carries none. If the agent's answer reaches you together with a finished-task sound, one sound plays, the louder of the two.
+You can ask an agent to give a reminder, or a repeat, one of the same three sounds: Gentle (the one you get when you name none), Attention or Urgent. It plays once, in place of the reply chime, when the agent's answer to that reminder reaches you, and a repeat plays it again for each of its answers. A reminder the agent puts off until later plays it when it comes back. It plays where the sound for a finished task plays (see above) and follows the same mute. A reminder with no sound changes nothing, and a follow-up carries no sound. If the agent's answer reaches you together with a finished-task sound, one sound plays, the louder of the two.
 
 ## Changes as they happen
 

@@ -48,6 +48,9 @@ except ImportError:
 S = ts.S
 MINUTE, HOUR, DAY = ts.MINUTE, ts.HOUR, ts.DAY
 LEVELS = ("gentle", "attention", "urgent")
+# the query key that names a lane: owner= until the board renamed it project=
+# (the board that did answers a call still saying owner= with _renamed_field_words)
+LANE_KEY = "project" if hasattr(S, "_renamed_field_words") else "owner"
 
 
 class Base(ts.Base):
@@ -124,7 +127,8 @@ class Set(Base):
     def test_the_lanes_listing_shows_it(self):
         self.once(sound="gentle", text="One")
         self.once(sound=None, text="Two")
-        status, said = self.agent("GET", "/schedules/all", "owner=facilitator")
+        # the facilitator lane is the board's default, so the call names no lane key
+        status, said = self.agent("GET", "/schedules/all", "")
         self.assertEqual(status, 200, said)
         by_text = {r["text"]: r for r in said["schedules"]}
         self.assertEqual(by_text["One"]["sound"], "gentle")
@@ -340,9 +344,15 @@ class Post(Base):
                                   json.dumps({"for": "20 minutes"}).encode())
         self.assertEqual(status, 200, said)
         self.answer()
+        self.assertIsNone(self.rang(), "the reply that says when it comes back rings nothing")
+        self.assertNotIn("sound_due", self.card())
         self.later(20 * MINUTE)
         self.assertEqual(self.tick(), 1)
         self.assertEqual([m["sound"] for m in self.card()["reminder_pending"]], ["attention"])
+        self.take()
+        self.reply()
+        self.assertEqual(self.rang()["level"], "attention", "it rings when it comes back and is answered")
+        self.assertEqual([r["event"] for r in self.rows()], ["rang"])
 
     def test_a_snoozed_once_reminder_kept_again_for_the_snooze_carries_it_from_the_post(self):
         sid = self.once(sound="urgent")["id"]
@@ -354,6 +364,7 @@ class Post(Base):
         self.assertEqual(self.kept()[0]["sound"], "urgent")
         self.assertEqual(self.listed()[0]["sound"], "urgent")
         self.answer()
+        self.assertIsNone(self.rang(), "the reply that says when it comes back rings nothing")
         self.later(30 * MINUTE)
         self.assertEqual(self.tick(), 1)
         self.assertEqual([m["sound"] for m in self.card()["reminder_pending"]], ["urgent"])
@@ -542,9 +553,9 @@ class Rings(Base):
     def test_a_reminder_on_another_lanes_card_rings_at_that_cards_reply(self):
         self.once(sound="urgent", box="m3", text="For demo")
         self.go_off()
-        status, got = self.wait("owner=demo&timeout=2&agent=claude")
+        status, got = self.wait(f"{LANE_KEY}=demo&timeout=2&agent=claude")
         self.assertEqual((status, got.get("box")), (200, "m3"), got)
-        self.assertEqual(self.agent("POST", "/ack", f"owner=demo&token={got['ack']}")[0], 200)
+        self.assertEqual(self.agent("POST", "/ack", f"{LANE_KEY}=demo&token={got['ack']}")[0], 200)
         self.assertEqual(self.agent("POST", "/reply", "box=m3", b"Done.")[0], 200)
         self.assertEqual(self.rang("m3")["level"], "urgent")
         self.assertIsNone(self.rang("m1"))
