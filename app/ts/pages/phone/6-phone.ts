@@ -1482,8 +1482,8 @@ function toastNote(text: string, report: ReportFieldsIn | null = null){
 // on the same machine is a millisecond; here that wait can be a second of
 // nothing happening under a finger
 // whether speech to text still has words for a card's reply box that are not in it
-// (Dictation.wire's pending): the faint words heard so far, or the last words of a
-// listening that has just ended
+// (Dictation.wire's pending): the faint words heard so far, a listening still open,
+// which a send ends, or the last words of a listening that has just ended
 function speechHeard(id: string){
   const el = els[id];
   return !!phoneDictation && !!el && phoneDictation.pending({ box: id, ta: el.ta });
@@ -2138,6 +2138,18 @@ projMenu.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click"
 // a refusal is said in the drop, which stays open for another folder. the
 // focus goes back to the capsule, as Escape on the list gives it. the Mac's
 // narrow phone view is this page, so it opens the same
+// what the line on a project whose folder the board cannot find asks of this page (showFolderTrouble,
+// card-logic.js): the last reading, a refusal said in the toast, the board read again, and the folder
+// picker's drop over the capsule
+// (a function, so a reading drawn before this line has run finds it)
+function folderHost(): FolderTroubleHost {
+  return {
+    state: () => lastState,
+    say: words => toastNote(words),
+    poll: () => poll(),
+    picker: () => trustPlace(),
+  };
+}
 let folderPicking = false;
 async function pickFolder(){
   if (folderPicking) return;   // one picker at a time
@@ -2552,7 +2564,7 @@ function rowMarks(b: HostBox, s: string, busy: boolean){
          (s === "yours" && read >= (b.replies || 0) ? 2 : 0) |
          (s === "yours" || (s === "new" && b.ball === "you") ? 4 : 0) |
          (s === "queued" || (s === "new" && b.ball !== "you") ? 8 : 0) |
-         (s === "done" ? 16 : 0) |
+         (s === "done" && !busy ? 16 : 0) |
          (testReady(b) ? ROW_FOLDED : 0);
 }
 function setRowMarks(row: Element, marks: number){
@@ -3952,6 +3964,8 @@ function apply(state: PhoneBoard){
   draftKeep(onBoard);
   // a project on a server whose link has been down for 30 seconds is faded
   showRemoteFade(remoteFaded(state, activeProject));
+  // a project whose folder the board cannot find says so, with the way to find it
+  showFolderTrouble(state, activeProject, folderHost());
   // only the cards built are drawn, with the card on show and one just made
   // built first if they are not (reachCards builds the cards around it). any
   // other card is drawn from this reading when it is built
@@ -4418,6 +4432,11 @@ const restart = restartCover({
   },
   reload: () => location.reload(),
 });
+// the body says when one of the page's full-screen overlays is up (body.overlayup), for
+// the sent bubble's flight lowered under it in the sheet: the startup curtain, the sign
+// out question, the board restarting or reloading until its white has faded, a veil, a
+// picture opened full screen. the server-down screen marks the body itself (body.down)
+markCovers("#loading, #signoutask:not([hidden]), #restarting:is(.on, .said), .qn-veil.open, #picfull.on");
 // a reading that was not answered: the response, when one came. A refusal (401,
 // 403) is the board answering
 function boardAway(response: Response | null){
@@ -4495,6 +4514,10 @@ async function readBoard(){
       // an agent that stopped unexpectedly: its pop-up, the moment it comes (crashNotices, card-logic.js),
       // or once the downloads the agents wait on no longer cover the page, one screen at a time
       try { if (!setupCover.isOpen()) crashNotices(data.live && data.live.crashes); } catch (e) {
+        if (typeof reportProblem === "function") reportProblem("error", e);
+      }
+      // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
+      try { magicChecks(data.live && data.live.checks); } catch (e) {
         if (typeof reportProblem === "function") reportProblem("error", e);
       }
       if (createRevFloor != null && Number.isSafeInteger(data.rev) && data.rev < createRevFloor){
@@ -5156,7 +5179,8 @@ function keyboardClosed(){
   }, CLOSE_RETRY_MS);
 }
 // ---- the row of buttons, while anything is typed -----------------------------------
-// the row fades out the moment a finger comes down on the typing row or a text
+// the row fades out the moment a finger comes down on the typing row (or lifts
+// from a tap, where a finger held there would talk into the box) or a text
 // field is focused on a touch screen, and while any loss of the viewport is
 // measured, whatever its size, and it stays
 // out through the close's settle window, so it is gone before a keyboard or a
@@ -5179,12 +5203,14 @@ let dockAway = false, dockHidden = false, dockTimer: number | null = null, dockI
 const DOCK_STILL_MS = 450;
 let dockMovedAt = -Infinity;
 function dockStill(){ return !dockAway && !dockHeld() && performance.now() - dockMovedAt >= DOCK_STILL_MS; }
-// a field that takes typing; a switch or a button focused in the settings does not
+// a field that takes typing; a switch or a button focused in the settings does not,
+// and nor does a reply box a hold has made still (holdBox), which the phone may put
+// the caret in all the same
 function typingFocus(){
   if (!document.hasFocus()) return false;   // back from another app the phone gives the page no keys until a tap, so a caret left in the box is not typing
   const a = document.activeElement as PageElement | null;
   if (!a || a === document.body) return false;
-  if (a.isContentEditable || a.matches("textarea")) return true;
+  if (a.isContentEditable || (a.matches("textarea") && !(a as HTMLTextAreaElement).readOnly)) return true;
   return a.matches("input") && !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/i.test(a.type);
 }
 // out of sight is the fade's own end, which the phone reports as the opacity's
@@ -5204,16 +5230,40 @@ dockEl.addEventListener("transitionend", e => {
 // a finger coming down on the typing row is a keyboard about to rise. the row's
 // focus is a busy one, frames go by before the fade can start, so the fade starts
 // from the touch instead, which comes well before the focus. the row's buttons
-// are not typing, and a touch that brings no focus brings the row back
+// are not typing, and a touch that brings no focus brings the row back.
+// with speech to text on, a finger on a reply box with the keyboard down and the
+// caret elsewhere (replyHoldBox) may be a hold, which talks into the box and
+// brings no keyboard (dictation.js): there the fade waits for the finger to lift,
+// and starts only for a lift that came before a hold would have
+// (Dictation.HOLD_MS), a tap. a hold never fades the row
 const DOCK_EARLY_MS = 600;
 let dockEarly = false, dockEarlyTimer: number | null = null;
-document.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
-  if (e.pointerType === "mouse" || !touchScreen.matches) return;
-  if (!e.target.closest?.(".compose") || e.target.closest("button")) return;
+let dockPress: { pointer: number; at: number } | null = null;   // a finger that may be a hold, until it lifts
+function dockFadeEarly(){
   dockEarly = true;
   clearTimeout(dockEarlyTimer);
   dockEarlyTimer = setTimeout(() => { dockEarly = false; syncDock(appliedObstruction, dockHeld(), appliedInset); }, DOCK_EARLY_MS);
   syncDock(appliedObstruction, dockHeld(), appliedInset);
+}
+document.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
+  dockPress = null;
+  if (e.pointerType === "mouse" || !touchScreen.matches) return;
+  if (!e.target.closest?.(".compose") || e.target.closest("button")) return;
+  if (!macHost && e.pointerType === "touch" && document.body.classList.contains("speechon") && replyHoldBox(e.target as Element)){
+    dockPress = { pointer: e.pointerId, at: performance.now() };
+    return;
+  }
+  dockFadeEarly();
+}, { capture: true, passive: true });
+document.addEventListener<"pointerup", Targeted<PointerEvent, MaybeElement>>("pointerup", e => {
+  const press = dockPress;
+  if (!press || e.pointerId !== press.pointer) return;
+  dockPress = null;
+  if (Dictation && performance.now() - press.at < Dictation.HOLD_MS) dockFadeEarly();
+}, { capture: true, passive: true });
+// a finger the phone takes for a scroll brings no keyboard
+document.addEventListener<"pointercancel", Targeted<PointerEvent, MaybeElement>>("pointercancel", e => {
+  if (dockPress && e.pointerId === dockPress.pointer) dockPress = null;
 }, { capture: true, passive: true });
 function dockHeld(){
   const now = performance.now();
@@ -5256,10 +5306,24 @@ const TYPING_GRACE_MS = 100;     // a focus the phone reports no lost height for
 let typingFoot: HTMLElement | null = null, graceTimer: number | null = null;
 let wideUp = false, wideStarted = false, wideEnded = false, wideLanded = false, wideOn = false, wideHidden = false;
 let wideClock: number | null = null, wideRelease: (() => void) | null = null, returningFoot: HTMLElement | null = null, returnTimer: number | null = null;
+// while a reply box listens (speech to text) its paperclip is the record button, the
+// microphone in the paperclip's place, so the row keeps its resting look, the paperclip
+// in its place, from the listening's start until its close, whether the caret is in the
+// box (the space bar of a paired keyboard held) or not; the typing look comes back once
+// it is over if the caret is still there
+let replyListens = false;
+function replyListening(on: boolean){
+  replyListens = on;
+  syncTyping(appliedObstruction);
+}
 
+// the foot whose box has the caret. a reply box a hold has made still (holdBox) takes
+// no typing, and the caret the phone puts in it all the same is not typing
 function focusedFoot(){
-  if (!document.hasFocus()) return null;
-  const a = document.activeElement, compose = a && a.closest ? a.closest(".compose") : null;
+  if (replyListens || !document.hasFocus()) return null;
+  const a = document.activeElement as PageElement | null;
+  if (!a || (a.matches?.("textarea") && (a as HTMLTextAreaElement).readOnly)) return null;
+  const compose = a.closest ? a.closest(".compose") : null;
   return compose ? compose.parentElement : null;
 }
 function wideCaret(hide: boolean){
@@ -5993,6 +6057,20 @@ function keyBytes(b64url: string){
 // the Mac's holds stay instead: the paperclip held with the mouse and the space bar, and
 // the Settings line that names them is the Mac page's own
 let stillBox: { el: HTMLElement; was: string | null } | null = null;
+// the reply box a finger on it may hold to talk into: a card's reply box, the field itself
+// and not the send square beside it, while the keyboard is down and the caret is not in
+// the box. while the card's name is being typed the box is left as it is. the row of
+// buttons reads it too, and keeps its fade for a tap there (dockPress)
+function replyHoldBox(at: Element): DictationTarget | null {
+  if (document.body.classList.contains("kb")) return null;
+  const field = at.closest(".compose > textarea:not(.twin), .compose > .cffield");
+  if (!field) return null;
+  for (const [id, el] of Object.entries(els)) {
+    if (!el.bottombar.contains(field)) continue;
+    return ComposeFormat.focused(el.ta) || el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
+  }
+  return null;
+}
 const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   platform: "phone",
   // a phone puts its own keyboard away when a keyboard is paired with it, so a space held
@@ -6013,19 +6091,7 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
       if (el.clip === clip) return el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
     return null;
   } : undefined,
-  // a finger on a card's reply box, the field itself and not the send square beside it,
-  // while the keyboard is down and the caret is not in the box. while the card's name
-  // is being typed the box is left as it is
-  pressBox: macHost ? undefined : at => {
-    if (document.body.classList.contains("kb")) return null;
-    const field = at.closest(".compose > textarea:not(.twin), .compose > .cffield");
-    if (!field) return null;
-    for (const [id, el] of Object.entries(els)) {
-      if (!el.bottombar.contains(field)) continue;
-      return ComposeFormat.focused(el.ta) || el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
-    }
-    return null;
-  },
+  pressBox: macHost ? undefined : replyHoldBox,
   // while a finger holds the box, the box is kept from taking the press as its own. the
   // phone's long press in a field shows the magnifier and puts the caret there, which
   // brings the keyboard up; a field that cannot be typed in, and from which nothing can
@@ -6066,8 +6132,9 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
     try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {}
   },
   afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (_) {} },
-  // the page reloading itself onto new files waits while a reply box listens
-  listens: pageListens,
+  // the page reloading itself onto new files waits while a reply box listens, and the
+  // typing row keeps its paperclip, the record button then, in its place
+  listens: on => { replyListening(on); pageListens(on); },
   // each piece of audio posted while the person talks counts toward the active minutes
   talked: () => activityTouch(),
   // the soft sounds of the microphone turning on and off follow the board's sound switch

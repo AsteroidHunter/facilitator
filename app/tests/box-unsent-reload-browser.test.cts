@@ -11,7 +11,7 @@
 // after them. A send that lands keeps nothing.
 //
 // Played in a background tab of a browser that is already running
-// (box-typing-fixture.cjs); the failure is a send the tab is not let make.
+// (box-typing-fixture.cts); the failure is a send the tab is not let make.
 "use strict";
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");

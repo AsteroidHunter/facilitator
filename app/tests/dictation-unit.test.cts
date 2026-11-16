@@ -984,7 +984,7 @@ test("on the phone every card's reply box arms the holds, the paperclip none, an
   };
   const first = card(), second = card();
   let focused: any = null, kb = false;
-  const toasts: string[] = [];
+  const toasts: string[] = [], told: string[] = [];
   // the second card wears the editor: its caret goes in the editor's content
   const content: any = { attrs: { contenteditable: "true" }, getAttribute: (n: string) => content.attrs[n] ?? null,
     setAttribute: (n: string, v: string) => { content.attrs[n] = v; }, removeAttribute: (n: string) => { delete content.attrs[n]; },
@@ -994,14 +994,20 @@ test("on the phone every card's reply box arms the holds, the paperclip none, an
     document: { activeElement: null, body: { classList: { contains: (name: string) => name === "kb" && kb } } },
     ComposeFormat: { focused: (ta: any) => ta === focused,
                      fieldOf: (ta: any) => ({ focusEl: () => (ta === second.ta ? content : ta) }) },
-    toastNote: (text: string) => toasts.push(text), shownId: "a2", navigator: {}, pageListens() {},
+    toastNote: (text: string) => toasts.push(text), shownId: "a2", navigator: {},
+    // the page's reload, and the typing row, each told of a listening
+    pageListens: (on: boolean) => told.push("reload " + on), replyListening: (on: boolean) => told.push("row " + on),
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
   });
   vm.runInContext(code, context);
   const page: DictationPage = context.page;
   const seen = (to: DictationTarget | null) => (to ? [to.box, to.ta] : null);
   assert.equal(page.clipBox, undefined, "the paperclip is not held: it only attaches files");
-  assert.equal(page.listens, context.pageListens, "a listening is told to the page's reload, which waits for it");
+  // a listening is told to the page's reload, which waits for it, and to the typing row, which keeps
+  // the paperclip, the record button then, in its place
+  page.listens!(true);
+  page.listens!(false);
+  assert.deepEqual(told, ["row true", "reload true", "row false", "reload false"]);
   for (const [id, el] of [["a1", first], ["a2", second]] as const) {
     focused = el.ta;
     assert.deepEqual(seen(page.focusedBox()), [id, el.ta], id + "'s reply box, for the space bar");
@@ -1051,6 +1057,7 @@ test("the phone page shown in the Mac's narrow window (mac=1) keeps the Mac's ho
     els: { a1: card }, pickPhase: "", macHost: {},
     document: { activeElement: null, body: { classList: { contains: (name: string) => name === "kb" && kb } } },
     ComposeFormat: { focused: (t: any) => t === focused }, toastNote() {}, shownId: "a1", navigator: {}, pageListens() {},
+    replyListening() {},
     // the page's reading of the board's sound switch, which a hold's start asks for
     soundRead() {}, soundMuted: false,
     Dictation: { wire: (page: any) => { context.page = page; return { setOn() {} }; } },
@@ -3693,7 +3700,7 @@ test("a send with no speech pending goes at the press, exactly as it did", async
   });
 });
 
-test("a send at a listening with nothing heard yet, or of another card, takes nothing", async () => {
+test("a send at a listening with nothing heard yet stops it and goes once its end is answered, and another card's takes nothing", async () => {
   await plainBox(async box => {
     const compose = realCompose();
     const page = fakePage({ platform: "phone", compose, ta: box, reply: (url: string) => (url.startsWith("/speech/audio") ? { status: 200, data: { events: [] } } : undefined) });
@@ -3702,16 +3709,72 @@ test("a send at a listening with nothing heard yet, or of another card, takes no
     page.clock.advance(D.HOLD_MS);
     await settle();
     const to = { box: "b1", ta: box };
-    assert.equal(page.wiring.pending(to), false, "listening, nothing heard");
-    assert.equal(page.wiring.waits(to), false);
-    assert.equal(page.wiring.wait(to, () => { throw new Error("went"); }), false);
     assert.equal(page.wiring.pending({ box: "b2", ta: {} as any }), false, "another reply box");
+    assert.equal(page.wiring.wait({ box: "b2", ta: {} as any }, () => { throw new Error("went"); }), false, "another card's send takes nothing");
+    assert.equal(page.wiring.pending(to), true, "listening, nothing heard yet: a send takes the listening");
+    assert.equal(page.wiring.waits(to), true);
     box.type("typed");
     const phone = phoneSender(box, page, compose);
     const op = phone.doSend("b1", { advance: false });
-    assert.equal(op && op.text, "typed", "the typed words go at once, as before, and the listening goes on");
+    assert.equal(op && op.hold, true, "the message waits for the listening's last words");
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), "the send closes the microphone");
+    await settle();
+    assert.deepEqual(phone.posted.map(p => p.text), ["typed"], "the typed words go once the board has answered the end, with nothing more");
+    assert.deepEqual(compose.words(), [], "nothing lands in the box");
+    assert.equal(page.wiring.pending(to), false, "nothing is left to take");
     assert.equal(page.wiring.on(), true);
+    // Space, still held, is let go of afterwards: nothing more happens
+    page.keyup(key(" "));
+    await settle();
+    assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/start")).length, 1);
+    assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length, 1);
   });
+});
+
+// The fault on the phone: the first hold after the app came back brought the
+// microphone question, the Allow listened on after the hold (latched), every word
+// spoken had landed in the box by the time send was pressed, and the microphone
+// stayed on after the message went. A send never leaves the microphone on: it ends
+// the listening as a letting go does, and the message goes once its last words are in
+test("a send stops a listening that goes on after its hold, though every word heard is already in the box", async () => {
+  for (const platform of ["phone", "mac"]) {
+    await plainBox(async box => {
+      const compose = realCompose(), end = deferred();
+      const page = askingPage({ platform, compose, ta: box, reply: (url: string) => {
+        if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "final", text: "The plan works.", n: 1 }] } };
+        if (url.startsWith("/speech/end")) return end.promise;
+        return undefined;
+      } });
+      page.wiring.setOn(true);
+      questionEndsTheHold(page, platform === "phone" ? "box" : "space");
+      await settle();
+      page.allow();
+      await settle();
+      page.frame();
+      page.clock.advance(D.PIECE_MS);
+      await settle();
+      assert.equal(page.wiring.on() && page.clip.classList.contains("rec"), true, platform + ": listening on after the hold");
+      assert.deepEqual(compose.words(), ["The plan works."], platform + ": the words heard went into the box");
+      assert.equal(compose.faint().at(-1), "", platform + ": and none stand faint");
+      const phone = platform === "phone" ? phoneSender(box, page, compose) : null;
+      const desk = platform === "mac" ? deskSender(box, page, compose) : null;
+      if (phone) phone.doSend("b1", { advance: false });
+      else await desk!.doSend("b1", { advance: false });
+      await settle();
+      assert.equal(box.value, "", platform + ": the box clears at the press");
+      assert.ok(page.audio.tracks.every((t: any) => t.stopped), platform + ": the send closes the microphone");
+      assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), platform + ": the board is told the listening is over");
+      assert.ok(!page.clip.classList.contains("rec"), platform + ": the record button is the paperclip again");
+      end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And then some.", n: 2 }], done: true } });
+      await settle();
+      const went = phone ? phone.posted.map(p => p.text) : desk!.tried.map(m => m.text);
+      assert.deepEqual(went, ["The plan works. And then some."], platform + ": one message, its last words in it");
+      assert.deepEqual(compose.words(), ["The plan works."], platform + ": nothing more lands in the box");
+      assert.equal(box.value, "", platform);
+      // the next hold is an ordinary hold again
+      assert.equal(page.wiring.pending({ box: "b1", ta: box }), false, platform + ": nothing is left to take");
+    });
+  }
 });
 
 test("when the last words have not come by the end of the wait, the message goes with the words as they stand", async () => {
@@ -3995,7 +4058,7 @@ test("the Mac's small card takes the same wait, and its click and keys call it w
 
 // ---- the wiring's wait, and compose-format's two calls -----------------------------
 
-test("what a send may take: faint words, words ahead of one on its way, and the last words of a listening that ended", async () => {
+test("what a send may take: a listening still open, faint words, words ahead of one on its way, and the last words of a listening that ended", async () => {
   const end = deferred();
   const s = oneSession({ reply: (url: string) => {
     if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
@@ -4004,8 +4067,9 @@ test("what a send may take: faint words, words ahead of one on its way, and the 
   } });
   assert.equal(s.talk.pending(s.ta), false, "no listening");
   s.start();
+  assert.equal(s.talk.pending(s.ta), false, "still opening: nothing listened for");
   await settle();
-  assert.equal(s.talk.pending(s.ta), false, "listening, nothing heard");
+  assert.equal(s.talk.pending(s.ta), true, "listening, nothing heard yet: its words still to come are a send's");
   s.push(3200);
   s.clock.advance(D.PIECE_MS);
   await settle();

@@ -1132,6 +1132,19 @@ document.getElementById("homeico")!.addEventListener("click", () => {
 // the pill's list, from wherever it is. the picker gives the focus back to
 // where it was, or to the pill when the list it was opened from has shut
 const homePick = { picking: false }, menuPick = { picking: false };
+// what the line on a project whose folder the board cannot find asks of this page (showFolderTrouble,
+// card-logic.js): the last reading, a refusal said in the project note, the board read again, the
+// folder picker's panel opened from the pill, and the card, which the line stands in under its bar
+// (a function, so a reading drawn before this line has run finds it)
+function folderHost(): FolderTroubleHost {
+  return {
+    state: () => lastState,
+    say: words => projNote(words),
+    poll: () => poll(),
+    picker: () => ({ kind: "panel", back: projPill }),
+    place: () => document.querySelector("main"),
+  };
+}
 document.getElementById("npstart")!.addEventListener("click", () => pickFolder(draft));
 async function pickFolder(slot: { picking: boolean } | null){
   if (!slot || slot.picking) return;   // one picker at a time
@@ -3346,8 +3359,8 @@ function deskMessage(el: CardParts, typed: string){
 }
 
 // whether speech to text still has words for a card's reply box that are not in it
-// (Dictation.wire's pending): the faint words heard so far, or the last words of a
-// listening that has just ended
+// (Dictation.wire's pending): the faint words heard so far, a listening still open,
+// which a send ends, or the last words of a listening that has just ended
 function speechHeard(id: string){
   const el = els[id];
   return !!dictation && !!el && dictation.pending({ box: id, ta: el.ta });
@@ -3579,6 +3592,8 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
   // a project on a server whose link has been down for 30 seconds is faded,
   // on every reading and at once on a switch to it or away
   showRemoteFade(remoteFaded(state, activeProject!));
+  // a project whose folder the board cannot find says so, with the way to find it
+  showFolderTrouble(state, activeProject!, folderHost());
   // a selection carried over from another lane (a reload into an empty lane,
   // or the selected card's lane changing) never renders on this tab
   if (FOCUS && selectedId && activeProject !== DRAFT){
@@ -3815,7 +3830,7 @@ function drawListeners(state: BoardReading, gone = 0){
 // thousand cards written on every reading and every tick with the same words
 // cost a whole pass
 function writeAge(el: CardParts, b: BoardBox){
-  const text = age(b.ts);
+  const text = shortAge(b.ts);
   if (el.tageText === text) return;
   el.tageText = text;
   el.tage!.textContent = text;
@@ -4873,9 +4888,11 @@ function magicMeasure(){
   if (!MB.el || MB.measuring) return;
   const room = magicRoom();
   if (!room) return magicPrepare();
-  const width = room.most.width - 2 * (parseFloat(getComputedStyle(MB.el).borderLeftWidth) || 0);
+  const across = room.most.width - 2 * (parseFloat(getComputedStyle(MB.el).borderLeftWidth) || 0);
   for (const [id, have] of MB.bodies){
     const key = id + ":" + have.rev;
+    // a page with a design width is laid out at it, or the box's if wider (MagicBox.designLaid), as it is shown
+    const width = have.box && have.box.width! >= MagicBox.DESIGN_MIN && have.box.width! <= MagicBox.DESIGN_MAX ? MagicBox.designLaid(have.box.width!, across) : across;
     if (!have.box || have.box.kind !== "html" || magicHeight(key, width) || have.tried === width) continue;
     have.tried = width;
     const frame = document.createElement("iframe"), word = "magic-" + Math.random().toString(36).slice(2);
@@ -4894,7 +4911,7 @@ function magicMeasure(){
       magicMeasure();
     };
     const m = MB.measuring = { frame, word, key, width, settle: 0, most: setTimeout(done, MEASURE_MOST), done };
-    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(have.box.html || "", word, true, false, !!have.box.widget));
+    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(have.box.html || "", word, true, false, !!have.box.widget, { store: have.box.store }));
     document.body.appendChild(frame);
     return;
   }
@@ -5289,6 +5306,12 @@ if (MB.el) new MutationObserver(() => document.body.classList.toggle("mbheld",
 // window too narrow for it leaves the card as if it had none
 if (MB.el) new MutationObserver(() => document.body.classList.toggle("mbon",
   MB.el.classList.contains("on") && MB.el.style.visibility !== "hidden")).observe(MB.el, { attributeFilter: ["class", "style"] });
+// and when a full-screen overlay the body holds is up that stands under the sent
+// bubble's own height (body.overlayup, for the flight lowered under it in the sheet):
+// a picture zoomed in the player's panel, a veil, the folder picker's shade, a picture
+// opened full screen. the project list's, the search's and the expanded box's shades
+// mark the body themselves
+markCovers("#p3zoom.on, .qn-veil.open, .fp-veil, #picfull.on");
 // which of the two is being worked in, the card or its box. clicking or
 // focusing into the box hands it over; clicking anywhere else, or the focus
 // going into the card to type, hands it back, as magic box 2 takes and gives
@@ -8232,7 +8255,7 @@ function renderMiniCards(state: BoardReading){
       x.dataset.tip = SECTION_CHIP_TIPS.done;
       x.addEventListener("click", async e => {
         e.stopPropagation();
-        if (chipOff(x)) return;   // a green card stays in Doing: the board holds the close (askHeld)
+        if (chipOff(x)) return;   // the cross stands faded on a card already in Done
         await fetch(closeCardUrl(b.id), { method: "POST" }).catch(() => {});
         poll();
       });
@@ -8457,7 +8480,7 @@ function renderMiniCards(state: BoardReading){
 // ---- the carousel: the workspace's other chats as a queue -----------------
 // Front: chats the agent has addressed (yellow), newest first. Back: chats
 // answered and waiting on the agent (green), the just-answered one last.
-// cardState, queueState, awaitsYou, viewFilter, viewPool and poolOf are shared
+// cardState, queueState, awaitsYou, viewPool and poolOf are shared
 // with the phone page in card-logic.js. the desktop narrows the lane's pool to
 // the chosen workspace, and hands poolOf that test here
 poolScope = state => { const w = curWs(state); return w ? (b => b.ws === w.id) : null; };
@@ -8477,15 +8500,6 @@ function carouselRow(state: BoardReading){
     .sort((a, b) => (a.ts || 0) - (b.ts || 0));
   const done = pool.filter(b => b.done);
   return [...you, ...wait, ...done];
-}
-
-function relAge(ts: number){
-  if (!ts) return "no reply yet";
-  const sec = Date.now() / 1000 - ts;
-  if (sec < 60) return "replied just now";
-  if (sec < 3600) return "replied " + Math.floor(sec / 60) + "m ago";
-  if (sec < 86400) return "replied " + Math.floor(sec / 3600) + "h ago";
-  return "replied " + Math.floor(sec / 86400) + "d ago";
 }
 
 // shortAge, ticketTs (the stamp it counts from) and the list's spinner
@@ -8545,7 +8559,7 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
                 (s === "yours" && read >= (b.replies || 0) ? " seen" : "") +
                 (isYours ? " yours" : "") +
                 (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
-                (s === "done" ? " donec" : "") +
+                (s === "done" && !busy ? " donec" : "") +
                 (isMatch ? " match" : "") +
                 (isTest ? " testc" : ""));
     const inner = h("div", "trowin");
@@ -8792,15 +8806,6 @@ function binHide(state: BoardReading){
 }
 
 function ord(n: number){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].includes(n % 100) ? 0 : n % 10] || "th"); }
-
-function age(ts: number){
-  if (!ts) return "";
-  const s = Date.now() / 1000 - ts;
-  if (s < 60) return "now";
-  if (s < 3600) return Math.floor(s / 60) + "m";
-  if (s < 86400) return Math.floor(s / 3600) + "h";
-  return Math.floor(s / 86400) + "d";
-}
 
 // ---- the reply chime ---------------------------------------------------------
 // One soft two-note bell when a card turns to the reader's turn. The board's
@@ -9493,6 +9498,10 @@ async function poll(timed = false){
     try { if (!setupCover.isOpen()) crashNotices(clock.crashes, updates.mode() === "note"); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
+    // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
+    try { magicChecks(clock.checks); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
     try { chimeWatch(clock); drawClock(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("render", e);
     }
@@ -9523,6 +9532,10 @@ async function poll(timed = false){
   // card-logic.js), on its own try for the same reason; while the downloads the
   // agents wait on cover the board it waits for them, one screen at a time
   try { if (!setupCover.isOpen()) crashNotices(state.crashes, updates.mode() === "note"); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
+  // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
+  try { magicChecks(state.checks); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   noteDoing("render");

@@ -17,6 +17,11 @@ What is proved:
   preview   title and description from a page's own and Open Graph tags, as
             plain capped text.
   picture   a web picture is kept whole or refused; a page is not a picture.
+  check     the design width a page says it is wide on purpose; what a board
+            page's verdict may carry; a page held as a candidate, taken by one
+            page for a lease and answered once; no board page open, no wait;
+            what a refusal tells an agent.
+  store     what a page keeps of itself: its shape, its size, and whose it is.
 
     python3 -m unittest tests/test_magic_box.py
 
@@ -30,6 +35,8 @@ import io
 import os
 import socket
 import tempfile
+import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -280,6 +287,114 @@ class Websites(unittest.TestCase):
         finally:
             SERVER.MAGIC_IMAGE_MAX = real
         self.assertIsNone(SERVER._magic_picture_ext(b"<html>not a picture</html>"))
+
+
+class Check(unittest.TestCase):
+    def setUp(self):
+        # the ring that tells the pages is the board's own, which these tests do not start: the routes
+        # test (magic-box-routes) runs it for real
+        self.kept = SERVER._streams_open, SERVER.CHECK_WAIT, SERVER._ring_quiet
+        SERVER._ring_quiet = lambda: None
+        SERVER._checks.clear()
+
+    def tearDown(self):
+        SERVER._streams_open, SERVER.CHECK_WAIT, SERVER._ring_quiet = self.kept
+        SERVER._checks.clear()
+
+    def test_a_page_says_it_is_wide_on_purpose_with_a_box_mark(self):
+        width = SERVER._design_width
+        for html, want in [('<meta name="box" content="width=1440">', 1440), ("<meta content='width=360' name='box'>", 360),
+                           ('<META NAME=box CONTENT="width = 2000">', 2000),
+                           ('<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head>', None),
+                           ("<p>no mark</p>", None)]:
+            self.assertEqual(width(html), (want, []), html)
+        for html in ['<meta name="box" content="width=359">', '<meta name="box" content="width=2001">',
+                     '<meta name="box" content="width=0">']:
+            got, warnings = width(html)
+            self.assertIsNone(got, html)
+            self.assertEqual([w["code"] for w in warnings], ["mark"], html)
+            self.assertIn("360 to 2000", warnings[0]["text"])
+        got, warnings = width('<meta name="box" content="wide">')
+        self.assertEqual((got, warnings[0]["code"]), (None, "mark"), "a mark that says no width is told so")
+
+    def test_a_verdict_is_a_few_short_findings_and_nothing_else(self):
+        good = SERVER._check_findings([{"code": "spill", "text": "x" * 900, "fix": "y" * 2000, "extra": 1}], True)
+        self.assertEqual(len(good[0]["text"]), 500)
+        self.assertEqual(len(good[0]["fix"]), 900)
+        self.assertNotIn("extra", good[0])
+        self.assertNotIn("fix", SERVER._check_findings([{"code": "c", "text": "t", "fix": "f"}], False)[0], "a warning has no fix")
+        for bad in ["text", {"code": "a"}, [{"code": "a"}], [{"code": 1, "text": "t"}], [{"code": "a", "text": 1}], [{"code": "a", "text": "t"}] * 13, [5]]:
+            self.assertIsNone(SERVER._check_findings(bad, True), bad)
+
+    def test_a_refusal_names_each_fault_and_its_fix_and_how_to_post_anyway(self):
+        words = SERVER._refusal_words({"refuse": [{"code": "spill", "text": "The page is too wide.", "fix": "Narrow it."},
+                                                  {"code": "empty", "text": "It is empty."}],
+                                       "warn": [{"code": "taps", "text": "Small taps."}]})
+        self.assertIn("did not post it", words)
+        self.assertIn("1. The page is too wide. Narrow it.", words)
+        self.assertIn("2. It is empty.", words)
+        self.assertIn("Small taps.", words)
+        self.assertIn("--anyway", words)
+        self.assertIn("anyway=REASON", words)
+        self.assertNotIn("\u2014", words, "no em dash")
+
+    def test_with_no_board_page_open_nobody_is_asked_and_the_page_goes_unchecked(self):
+        SERVER._streams_open = 0
+        began = time.monotonic()
+        self.assertEqual(SERVER._check_page("0", "<p>x</p>", None, None), {"ran": False, "refuse": [], "warn": []})
+        self.assertLess(time.monotonic() - began, 1.0, "no waiting for a page that is not there")
+        self.assertEqual(SERVER._checks, {})
+
+    def test_a_board_page_that_does_not_answer_is_waited_for_a_while_and_then_the_page_is_posted_unchecked(self):
+        SERVER._streams_open = 1
+        SERVER.CHECK_WAIT = 0.3
+        began = time.monotonic()
+        self.assertEqual(SERVER._check_page("0", "<p>x</p>", None, None)["ran"], False)
+        self.assertGreaterEqual(time.monotonic() - began, 0.3)
+        self.assertEqual(SERVER._checks, {}, "the candidate does not outlive the wait")
+
+    def test_a_candidate_is_taken_by_one_page_and_answered_once(self):
+        SERVER._streams_open = 1
+        SERVER.CHECK_WAIT = 5
+        out = {}
+        worker = threading.Thread(target=lambda: out.update(SERVER._check_page("0", "<p>hi</p>", 1440, "name")))
+        worker.start()
+        for _ in range(100):
+            if SERVER._checks:
+                break
+            time.sleep(0.01)
+        (cid, cand), = SERVER._checks.items()
+        self.assertEqual((cand["box"], cand["html"], cand["width"], cand["widget"]), ("0", "<p>hi</p>", 1440, "name"))
+        with SERVER._lock:
+            self.assertEqual(SERVER._check_reading(), [{"id": cid, "box": "0"}])
+            cand["taken"] = time.monotonic()
+            self.assertEqual(SERVER._check_reading(), [], "once taken, the other pages are not told of it")
+            cand["taken"] = time.monotonic() - SERVER.CHECK_LEASE - 1
+            self.assertEqual(SERVER._check_reading(), [{"id": cid, "box": "0"}], "a page that took it and went quiet loses it")
+            cand["verdict"] = {"ran": True, "refuse": [], "warn": []}
+        cand["done"].set()
+        worker.join(5)
+        self.assertEqual(out, {"ran": True, "refuse": [], "warn": []})
+        self.assertEqual(SERVER._checks, {})
+
+
+class Store(unittest.TestCase):
+    def test_a_page_s_store_is_its_own_file_beside_the_widget_s_and_never_the_same_name(self):
+        SERVER.MAGIC_DIR = Path(tempfile.mkdtemp(prefix="facil-store-"))
+        self.assertEqual(SERVER._store_file("0", "name").name, "0@name.store.json")
+        self.assertEqual(SERVER._store_file("0", SERVER.STORE_PAGE).name, "0@_page.store.json")
+        self.assertIsNone(SERVER.WIDGET_NAME.fullmatch(SERVER.STORE_PAGE), "no widget can be named the page's")
+        self.assertNotEqual(SERVER._store_file("0", "name"), SERVER._widget_file("0", "name"))
+        self.assertEqual(SERVER._store_read("0", "name"), {"local": {}, "fields": {}}, "nothing kept reads empty")
+
+    def test_what_is_read_back_is_only_what_is_a_store(self):
+        SERVER.MAGIC_DIR = Path(tempfile.mkdtemp(prefix="facil-store-"))
+        SERVER._magic_write(SERVER._store_file("0", "n"), b'{"local": {"a": "1", "b": 2, "c": null}, "fields": {"#x": true}, "extra": 1}')
+        self.assertEqual(SERVER._store_read("0", "n"), {"local": {"a": "1"}, "fields": {"#x": True}})
+        SERVER._magic_write(SERVER._store_file("0", "n"), b"not json")
+        self.assertEqual(SERVER._store_read("0", "n"), {"local": {}, "fields": {}})
+        SERVER._magic_write(SERVER._store_file("0", "n"), b"[1]")
+        self.assertEqual(SERVER._store_read("0", "n"), {"local": {}, "fields": {}})
 
 
 if __name__ == "__main__":

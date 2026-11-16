@@ -454,8 +454,7 @@ interface PhoneHomeTokenChartPart extends HTMLElement {
 // node's http server, named so an interface can extend it (the tests' port search)
 type PhoneBrowserTestHttpServer = import("node:http").Server;
 // the server a phone browser test binds to a tcp port before it reads its address
-// (freePort, or fixture's probe): bound to a port, its address is the port's, never a
-// pipe's name
+// (fixture's probe): bound to a port, its address is the port's, never a pipe's name
 interface PhoneBrowserTestBoundServer extends PhoneBrowserTestHttpServer {
   address(): import("node:net").AddressInfo;
 }

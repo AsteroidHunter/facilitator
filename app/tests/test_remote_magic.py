@@ -422,6 +422,31 @@ class MagicFromAServer(unittest.TestCase):
         self.refused("this key is for another project", self.mac_box, "answer", "t4", "not yours")
         self.refused("this key is for another project", self.mac_box, "widget")
 
+    def test_h_a_page_is_checked_from_a_server_and_what_is_a_board_pages_alone_is_refused_there(self):
+        box = self.demo_box
+        page = '<!doctype html><meta name="box" content="width=1200"><p>wide</p>'
+        # drawn without being posted: no board page is open here, so it says it did not look
+        said = self.filled(box, "check", "-", stdin=page)
+        self.assertEqual((said["ok"], said["box"], said["check"], said["width"]), (True, box, {"ran": False, "warnings": []}, 1200))
+        before = self.held(box)
+        made = self.filled(box, "html", "-", "--anyway", "wide on purpose", stdin=page)
+        self.assertEqual((made["width"], made["check"]), (1200, {"ran": False, "warnings": []}))
+        self.assertEqual(self.held(box)["width"], 1200)
+        self.assertNotEqual(self.held(box)["rev"], before["rev"])
+        self.refused("--anyway goes with an html page, which is the one thing that is checked", box, "text", "x", "--anyway", "why")
+        self.refused("check takes the card and the page, as --file PATH or - to read standard input", box, "check", "x", "--widget", "a")
+        # the lane's own card only, as for every other route
+        self.refused("this key is for another project", self.mac_box, "check", "-", stdin=page)
+        # the curl lines of the runbook: a check goes through, the board page's own routes do not
+        status, answer = self.curl("POST", f"/magic/check-page?box={box}", page)
+        self.assertEqual((status, answer["check"]), (200, {"ran": False, "warnings": []}))
+        self.assertEqual(self.curl("POST", f"/magic/check-page?box={self.mac_box}", page)[0], 403)
+        for method, route in (("GET", "/magic/check?id=x"), ("POST", "/magic/check?id=x"), ("GET", f"/magic/store?box={box}"),
+                              ("POST", f"/magic/store?box={box}&rev=1")):
+            with self.subTest(route=route):
+                self.assertEqual(self.curl(method, route, "{}" if method == "POST" else None),
+                                 (403, {"error": "an agent on a server may not use this"}))
+
 
 class Door:
     """A stand-in for the board's agent door on a raw socket, so what the

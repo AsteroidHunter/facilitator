@@ -469,6 +469,9 @@ test("the page's readings bring the cover up and down and reload it onto new fil
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, wakeOps(){},
     cardsMoving: () => false, listMoving: () => false, stampText: () => "", speechWatch(){}, sentCatchUp(){},
     remoteFaded: () => false, showRemoteFade(){}, reportProblem(_kind: string, e: Error){ throw e; },
+    // the cover over the downloads the agents wait on (setupView, setup-view-unit.test.cts), never up here,
+    // and the pop-ups and page checks a reading can carry, which these readings never do
+    setupView: () => ({ see(){}, isOpen: () => false }), crashNotices(){}, magicChecks(){},
     async fetch(url: string){
       assert.match(url, /^\/m\/state\?/);
       const next = answers.shift();
@@ -568,6 +571,11 @@ async function listeningPhone(){
     ComposeFormat: compose, HTMLTextAreaElement: TextArea, navigator: {}, pickPhase: "", shownId: "b1",
     els: { b1: { ta, clip, bottombar: { contains: (at: unknown) => at === field }, titleEl: { isContentEditable: false } } },
     toastNote: (text: string) => { notes.push(text); },
+    // the board's sound switch, read as the page starts and as each hold starts: not muted here
+    fetch: async (url: string) => { assert.equal(url, "/settings"); return { ok: true, json: async () => ({ values: {} }) }; },
+    // the window the page's count of its active minutes listens on (activityStart, card-logic.js);
+    // the page is hidden, so it never looks
+    window: { document: doc, addEventListener(){} },
   });
   vm.runInContext(coverBlock() + "\n" + PHONE_BLOCK() + "\n" +
     between(HTML, "// ---- speech to text ---", "// Editor, Speech to text:") + "\n" +

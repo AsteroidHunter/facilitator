@@ -867,13 +867,6 @@ interface SentAttachmentsTrayItem {
 
 // ---- sent-box-scroll-motion.test.cts -----------------------------------------------
 
-// node's http server, named so an interface can extend it (sent-box-scroll-motion.test.cts)
-type SentBoxScrollMotionHttpServer = import("node:http").Server;
-// the server freePort binds to a tcp port before it reads its address: bound to a
-// port, its address is the port's, never a pipe's name (sent-box-scroll-motion.test.cts)
-interface SentBoxScrollMotionProbeServer extends SentBoxScrollMotionHttpServer {
-  address(): import("node:net").AddressInfo;
-}
 // the waiting panel's lane as readLane reads it in the page on a frame of a run: whether
 // the panel is in motion and open, whether the lane overflows, its overflow and
 // scrollbar width, its gutter, and its last message's right edge, null with none

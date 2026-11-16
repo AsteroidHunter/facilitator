@@ -10,7 +10,7 @@
 // plain composition Enter. The formatter's own Enter rule already reads both.
 //
 // Both kinds are played in a background tab of a browser that is already
-// running (box-typing-fixture.cjs): a real composition through CDP, and the
+// running (box-typing-fixture.cts): a real composition through CDP, and the
 // WebKit order as a raw key with keyCode 229 and no composition open.
 "use strict";
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");

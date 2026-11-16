@@ -5,7 +5,7 @@
 // card's own box for Control + S, Control + U and the section chords. Each
 // key that used to do nothing in these boxes is pressed here through the
 // pages' real handlers, beside the keys that stay with the box on purpose.
-// No browser (see hotkey-pages.cjs).
+// No browser (see hotkey-pages.cts).
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const { macPage, phonePage }: import("./hotkey-pages.cts").Api = require("./hotkey-pages.cts");

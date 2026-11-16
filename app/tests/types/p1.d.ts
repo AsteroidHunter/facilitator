@@ -627,9 +627,6 @@ interface PhoneAttachmentsBrowserSquare {
 interface PhoneAttachmentsBrowserThread {
   messages: { kind: string; text: string }[];
 }
-// the http server phone-bridge-browser.test.cts opens to find a free port (freePort):
-// it listens on a tcp port, so its address is that port's
-type PhoneBridgeBrowserServer = { address(): import("node:net").AddressInfo } & import("node:http").Server;
 // a request phone-bridge-browser.test.cts saw the phone page make (page.seen): its
 // path, query, method and when
 interface PhoneBridgeBrowserSeen {
@@ -784,9 +781,6 @@ interface PhoneAnswerPanWorld {
 interface PhoneCardListRowsPane extends HTMLDivElement {
   readonly children: HTMLCollectionOf<HTMLElement>;
 }
-// the server freePort() in phone-card-list-rows.test.cts opens to find a free port: it
-// listens on a tcp port, so its address is that port's
-type PhoneCardListRowsServer = Omit<import("node:http").Server, "address"> & { address(): import("node:net").AddressInfo };
 
 // a drawer of phone-drawer-flick.test.cts (tickets or settings): the side it comes in from
 interface PhoneDrawerFlickMenu {
@@ -802,13 +796,6 @@ interface PhoneDrawerFlickSandbox {
   [name: string]: any;
 }
 
-// node's http server, named so an interface can extend it (phone-caret-end.test.cts)
-type PhoneCaretEndHttpServer = import("node:http").Server;
-// the loopback server freePort() in phone-caret-end.test.cts binds to a tcp port before it
-// reads its address: bound to a port, its address is the port's, never a pipe's name
-interface PhoneCaretEndBoundServer extends PhoneCaretEndHttpServer {
-  address(): import("node:net").AddressInfo;
-}
 // a style change the phone-caret-end.test.cts page callbacks watch for under a card's bar:
 // its target is an element, whose transform they read
 interface PhoneCaretEndStyleRecord extends MutationRecord {

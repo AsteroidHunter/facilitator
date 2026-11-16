@@ -172,12 +172,16 @@ async function loadWorker({ idb = fakeIndexedDB(), net = {}, clock = { now: 1_80
 }
 
 // The page's start-up check, as written in m.html, run against a fake browser.
+// It ends at its own first run: the script goes on after it with things that
+// are not the check (the list's timer, a pagehide listener), which would ask
+// the fake browser for more and show among the check's listeners.
 function pageBlock() {
   const from = PAGE_SOURCE.indexOf("let noticeCheckedAt = 0;");
   assert.ok(from > 0, "the start-up check is not in m.html");
-  const to = PAGE_SOURCE.indexOf("</script>", from);
-  assert.ok(to > from, "the start-up check does not end before the script does");
-  return PAGE_SOURCE.slice(from, to);
+  const last = 'noticeCheck("start");';
+  const to = PAGE_SOURCE.indexOf(last, from);
+  assert.ok(to > from, "the start-up check does not run at the page's start");
+  return PAGE_SOURCE.slice(from, to + last.length);
 }
 
 // Each option names what the phone has:
