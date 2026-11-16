@@ -1133,8 +1133,8 @@ document.getElementById("homeico")!.addEventListener("click", () => {
 // where it was, or to the pill when the list it was opened from has shut
 const homePick = { picking: false }, menuPick = { picking: false };
 // what the line on a project whose folder the board cannot find asks of this page (showFolderTrouble,
-// card-logic.js): the last reading, a refusal said in the project note, the board read again, and the
-// folder picker's panel opened from the pill
+// card-logic.js): the last reading, a refusal said in the project note, the board read again, the
+// folder picker's panel opened from the pill, and the card, which the line stands in under its bar
 // (a function, so a reading drawn before this line has run finds it)
 function folderHost(): FolderTroubleHost {
   return {
@@ -1142,6 +1142,7 @@ function folderHost(): FolderTroubleHost {
     say: words => projNote(words),
     poll: () => poll(),
     picker: () => ({ kind: "panel", back: projPill }),
+    place: () => document.querySelector("main"),
   };
 }
 document.getElementById("npstart")!.addEventListener("click", () => pickFolder(draft));

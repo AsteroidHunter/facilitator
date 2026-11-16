@@ -171,12 +171,14 @@ interface FolderTroubleLine {
   use: boolean;
 }
 // how a page takes part in the line's buttons (showFolderTrouble): its last reading, its way to say
-// a refusal, to read the board again, and where its folder picker stands
+// a refusal, to read the board again, where its folder picker stands, and where the line stands
 interface FolderTroubleHost {
   state(): HostState | null;
   say(words: string): void;
   poll(): Promise<unknown>;
   picker(): FolderPickerOptions;
+  // where the line stands: the Mac's card (main), under its bar; none, the body
+  place?(): HTMLElement | null;
 }
 interface RemoteReading {
   servers: Record<string, RemoteServer>;

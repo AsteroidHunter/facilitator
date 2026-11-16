@@ -1745,6 +1745,10 @@
   /* the toast stands in the same place: while it says why a folder chosen in
      Find folder was refused, the line steps aside, and comes back with it */
   #diagnostictoast:not(:empty) ~ #foldernote{visibility:hidden}
+  /* while the line is up, every card's title and what is under it move down
+     by its height (--fn-h, set on the body with the line), so it hides none of
+     the card's words; the card's bar stays above it */
+  body.foldertrouble:not(.home) #cards .box .head{margin-top:calc(var(--fn-h) + 10px)}
   #foldernote .fnbtns{display:flex; gap:10px; justify-content:center; margin-top:8px}
   #foldernote button{font:inherit; color:var(--ink); background:var(--card); min-height:36px;
     padding:0 16px; border:var(--edge) solid var(--line); border-radius:999px}

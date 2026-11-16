@@ -12380,6 +12380,7 @@ function lanePlace(state, project){
 const FOLDER_ASK = "This isn't the folder this project had. Use it anyway?";
 let folderAsk = null;   // the folder the board answered different folder to, until it is said yes or cancel to
 let folderFinding = false;                                     // the picker is open for Find folder: one at a time
+let folderSized = null;                 // measures the line again when its height changes
 // the line a project's folder in question is told in: the words, and whether Use it is offered. null for
 // a project whose folder is not in question
 function folderTroubleLine(state, lane) {
@@ -12448,14 +12449,17 @@ function showFolderTrouble(state, lane, host){
   let note = document.getElementById("foldernote");
   if (!line){
     if (note) note.hidden = true;
+    document.body.classList.remove("foldertrouble");
     return;
   }
   if (!note){
     note = document.createElement("div");
     note.id = "foldernote";
     note.setAttribute("role", "status");
-    document.body.appendChild(note);
   }
+  // where the page puts it (the Mac in its card, under the card's bar; the phone on the body, under the bar)
+  const place = (host.place && host.place()) || document.body;
+  if (note.parentNode !== place) place.appendChild(note);
   const sig = line.kind + "|" + line.text;
   if (note.dataset.sig !== sig){
     note.dataset.sig = sig;
@@ -12483,6 +12487,17 @@ function showFolderTrouble(state, lane, host){
     note.appendChild(row);
   }
   note.hidden = false;
+  // the body says the line is up and how tall it is, and each page's sheet moves the card's title and what is
+  // under it down by that much, so the line covers no button of the card's bar and none of its words. a line
+  // that changes height (its words, the phone turned) is measured again as it changes
+  const tall = note;
+  const measure = () => { document.body.style.setProperty("--fn-h", tall.offsetHeight + "px"); };
+  document.body.classList.add("foldertrouble");
+  measure();
+  if (typeof ResizeObserver === "function" && !folderSized){
+    folderSized = new ResizeObserver(measure);
+    folderSized.observe(tall);
+  }
 }
 // the fade over the project on screen, the same on the board and the phone: the
 // body's remotedown class, which each page's sheet dims the project by, and one

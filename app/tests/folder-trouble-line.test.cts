@@ -22,6 +22,10 @@ interface FakeEl {
   children: FakeEl[];
   attributes: Record<string, string>;
   clicks: Array<() => void>;
+  parentNode: FakeEl | null;
+  offsetHeight: number;
+  classList: { add(name: string): void; remove(name: string): void; contains(name: string): boolean };
+  style: { props: Record<string, string>; setProperty(name: string, value: string): void };
   appendChild(child: FakeEl): FakeEl;
   setAttribute(name: string, value: string): void;
   addEventListener(kind: string, act: () => void): void;
@@ -30,8 +34,15 @@ interface FakeEl {
 const el = (tag?: string): FakeEl => {
   const node: FakeEl = {
     tagName: String(tag || "div").toUpperCase(), id: "", className: "", textContent: "", hidden: false, type: "",
-    dataset: {}, children: [], attributes: {}, clicks: [],
-    appendChild(child) { node.children.push(child); return child; },
+    dataset: {}, children: [], attributes: {}, clicks: [], parentNode: null, offsetHeight: 64,
+    classList: (() => { const names = new Set<string>();
+      return { add: (n: string) => { names.add(n); }, remove: (n: string) => { names.delete(n); }, contains: (n: string) => names.has(n) }; })(),
+    style: { props: {}, setProperty(name, value) { node.style.props[name] = value; } },
+    // as in a page, a node put somewhere else leaves where it was
+    appendChild(child) {
+      if (child.parentNode) child.parentNode.children.splice(child.parentNode.children.indexOf(child), 1);
+      child.parentNode = node; node.children.push(child); return child;
+    },
     setAttribute(name, value) { node.attributes[name] = String(value); },
     addEventListener(kind, act) { if (kind === "click") node.clicks.push(act); },
     click() { for (const act of node.clicks) act(); },
@@ -149,6 +160,34 @@ test("the line is drawn once over the project with its buttons: Find folder, and
   showFolderTrouble(STATE, "many", host);
   assert.deepEqual(buttons(), ["Find folder"]);
   assert.equal(body.children.filter(c => c.id === "foldernote").length, 1, "one line, written again");
+});
+
+test("the line stands where the page puts it, and the card's title and what is under it move down by its height", () => {
+  // the Mac puts it in its card, under the card's top bar; the phone over the card, under the bar. Either way
+  // the body says the line is up and how tall it is, so the page moves the card's words below it and the line
+  // covers no button of the bar and no title
+  const card = body.appendChild(el("main"));
+  const placed = { ...host, place: () => card };
+  showFolderTrouble(STATE, "gone", placed);
+  assert.equal(note().parentNode, card);
+  assert.equal(body.classList.contains("foldertrouble"), true);
+  assert.equal(body.style.props["--fn-h"], "64px");
+  assert.equal(body.children.filter(c => c.id === "foldernote").length, 0, "moved, not copied");
+  // a page that names no place has it on the body
+  showFolderTrouble(STATE, "gone", host);
+  assert.equal(note().parentNode, body);
+  showFolderTrouble(STATE, "seeds", host);
+  assert.equal(body.classList.contains("foldertrouble"), false, "the words go back up with the line");
+});
+
+test("each page moves its card's title down by the line's height while it is up, and the Mac's line stands in its card", () => {
+  const root: string = require("node:path").resolve(__dirname, "..");
+  const mac: string = fs.readFileSync(require("node:path").join(root, "index.html"), "utf8");
+  const phone: string = fs.readFileSync(require("node:path").join(root, "m.html"), "utf8");
+  assert.match(mac, /body\.focus\.foldertrouble:not\(\.home\) main \.box\.sel \.head\{margin-top:calc\(var\(--fn-h\) \+ 10px\)\}/);
+  assert.match(mac, /#foldernote\{\s*position:absolute; top:calc\(var\(--cardbar-h\) \+ 1px\)/, "the Mac's line stands under the card's bar");
+  assert.match(mac, /place: \(\) => document\.querySelector\("main"\)/, "the Mac puts the line in its card");
+  assert.match(phone, /body\.foldertrouble:not\(\.home\) #cards \.box \.head\{margin-top:calc\(var\(--fn-h\) \+ 10px\)\}/);
 });
 
 test("a reading that says the same does not draw the buttons again, so one under the pointer stays", () => {
