@@ -2,7 +2,7 @@
 // Codex, a private Python through uv, the optional phone client
 // (Tailscale, then the app password), the command and skill, then the end.
 // Each run is on a throwaway home and copy of the checkout with fake commands
-// on PATH (see installer-sandbox.cjs), and the questions are answered through a
+// on PATH (see installer-sandbox.cts), and the questions are answered through a
 // pseudo terminal, so nothing real is looked up, installed or downloaded.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");

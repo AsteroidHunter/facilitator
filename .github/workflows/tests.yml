@@ -3,7 +3,7 @@ name: tests
 # Run the tests that need no browser on a macOS runner: every push to main and
 # premain, and every pull request into main.
 #
-# Which tests: every app/tests/*.test.cjs, *.test.mjs and test_*.py except the
+# Which tests: every app/tests/*.test.cts, *.test.mts and test_*.py except the
 # ones that need Chrome. A file needs Chrome when it loads puppeteer-core,
 # names port 9222 (the shared background Chrome), or loads a helper in
 # app/tests that does. no-browser-tests.cjs beside this file makes that choice
@@ -59,7 +59,7 @@ jobs:
           package-manager-cache: false
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           enable-cache: false
 

@@ -10,11 +10,10 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { homedir, tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 // what the fixture throws when nothing else is asked for: plain words, which is
@@ -23,17 +22,6 @@ const PLAIN = "the fixture asked for this";
 // and what an interpreter says when it choked on something a caller sent: the
 // value itself, in quotes, which is what a line must drop
 const QUOTED = "invalid literal for int() with base 10: 'ff'";
-
-async function freePort() {
-  const probe = createServer() as ServerCopyBoundHttpServer;
-  await new Promise<void>((resolve, reject) => {
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", resolve);
-  });
-  const chosen = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
-  return chosen;
-}
 
 // a fixture folder with a copy of the server in it, patched twice: onto a free
 // port, and with two ways to make it throw. A route that raises is the only way
@@ -126,7 +114,7 @@ async function crashesUntil(place: LoggingTestsPlace, howMany: number, ms = 5000
 
 test("a request that throws writes one crash line, and no path is in any field", async () => {
   const place = await fixture("crash");
-  const port = await freePort();
+  const port = await freePortPair();
   const run = launch(place, port);
   const origin = `http://127.0.0.1:${port}`;
   try {
@@ -178,7 +166,7 @@ test("a request that throws writes one crash line, and no path is in any field",
 
 test("a start that dies writes the crash first and the stop line after it", async () => {
   const place = await fixture("fatal");
-  const port = await freePort();
+  const port = await freePortPair();
   const run = launch(place, port, { FACILITATOR_TEST_FATAL: "1" });
   try {
     const end = await once(run.child, "exit");

@@ -9,7 +9,7 @@
 // the same two for Enter). A plain Escape still does what it did.
 //
 // Played in a background tab of a browser that is already running
-// (box-typing-fixture.cjs).
+// (box-typing-fixture.cts).
 "use strict";
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");

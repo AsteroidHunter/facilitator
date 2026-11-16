@@ -1,7 +1,7 @@
 // Plain node:test, no browser. The Usage Limits box on Home is only as tall as
 // its heading, the bars it has and its timestamp line, with a small gap under
 // the heading and no spare room above the bars. The height is worked out from
-// the sheet and the nodes the widget draws (limits-box-model.cjs).
+// the sheet and the nodes the widget draws (limits-box-model.cts).
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");

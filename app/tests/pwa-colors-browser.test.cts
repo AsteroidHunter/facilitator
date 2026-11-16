@@ -2,12 +2,11 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "../data/.venv/bin/python3");
@@ -18,10 +17,6 @@ const FONT_CACHE = process.env.PWA_COLOR_FONT_CACHE || "";
 const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
 let browser: import("puppeteer-core").Browser, child: import("node:child_process").ChildProcess, fixture: string, origin: string, page: import("puppeteer-core").Page, cdp: import("puppeteer-core").CDPSession;
 
-async function freePort(){
-  const server=createServer() as BoardCopyPortProbe; await new Promise<void>((ok,no)=>{server.once("error",no);server.listen(0,"127.0.0.1",ok)});
-  const port=server.address().port; await new Promise(ok=>server.close(ok)); return port;
-}
 async function api(route: string, body: string){ return fetch(origin+route,{method:"POST",body}); }
 async function create(title: string): Promise<string>{ return (await (await api("/create?project=facilitator",title)).json()).id; }
 async function touch(type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel",x: number,y: number){
@@ -35,7 +30,7 @@ async function drag(from: { x: number; y: number },to: { x: number; y: number },
 async function selected(){ return page.evaluate(()=>selectedId); }
 
 before(async()=>{
-  fixture=appFolder("m688-colors-"); const port=await freePort();
+  fixture=appFolder("m688-colors-"); const port=await freePortPair();
   const source=(await readFile(path.join(ROOT,"server.py"),"utf8")).replace("PORT = 8877","PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   await writeFile(path.join(fixture,"server.py"),source);
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixture,"server.py")));

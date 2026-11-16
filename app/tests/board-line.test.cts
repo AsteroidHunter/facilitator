@@ -7,7 +7,7 @@
 // replaced by fakes that note each call, an EventSource and a SharedWorker the
 // test drives by hand, and a clock of the test's own, so a second, the 15 s
 // beat and the 20 s dead line are stepped through rather than waited for. The
-// board itself is not started here (board-line-browser.test.cjs and
+// board itself is not started here (board-line-browser.test.cts and
 // tests/test_events_stream.py do that), no browser is opened, and port 8877 is
 // never touched.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -561,7 +561,7 @@ test("the narrow view hears the board's lines through the board and reads by its
 
 test("the narrow view's host hands the line only to its own phone document, and lets go when it goes", () => {
   assert.match(HOST, /listen\(source, page\) \{\n\s+if \(!options\.line \|\| source !== childWindow\) return null;/);
-  assert.match(HOST, /lost\(source\) \{\n\s+if \(source !== childWindow\) return;\n\s+if \(relay\) \{ relay\.stop\(\); relay = null; \}/);
+  assert.match(HOST, /lost\(source, reloadingItself\) \{\n\s+if \(source !== childWindow\) return;\n\s+if \(relay\) \{ relay\.stop\(\); relay = null; \}/);
   assert.ok(DESK.includes("view.createHost({ window, adapter, line: deskLine,"), "the board does not hand its line to the narrow view");
 });
 

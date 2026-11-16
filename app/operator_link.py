@@ -185,8 +185,9 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # as on the Mac; its body goes to its route unread here, so the route's own
 # limits and refusals answer it, and what the page reads (/magic/body,
 # /magic/img) stays the Mac's. A widget's agent answers in it and reads its
-# record the same way; what its page sends (/magic/send, /magic/state) is the
-# board's own page's and never an agent's. An agent sets, reads and cancels a
+# record the same way; what its page sends (/magic/send, /magic/state, /magic/store,
+# /magic/check) is the board's own page's and never an agent's. An agent has a
+# page drawn and checked without posting it (/magic/check-page). An agent sets, reads and cancels a
 # scheduled message on its lane's own cards (/schedule, /schedules and
 # /schedule/cancel, which names the card too, so the lane can be read from it
 # and the board refuses a schedule that is on another card), and marks its
@@ -210,6 +211,7 @@ AGENT_ROUTES = {
     ("POST", "/park"): "box", ("POST", "/doing"): "box", ("POST", "/progress"): "box", ("POST", "/context"): "box",
     ("POST", "/magic"): "box", ("POST", "/magic/close"): "box", ("POST", "/magic/reopen"): "box",
     ("GET", "/magic"): "box", ("POST", "/magic/answer"): "box", ("GET", "/magic/widget"): "box",
+    ("POST", "/magic/check-page"): "box",
     ("POST", "/schedule"): "box", ("GET", "/schedules"): "box", ("POST", "/schedule/cancel"): "box",
     ("POST", "/schedule/pause"): "box", ("POST", "/schedule/resume"): "box", ("POST", "/schedule/edit"): "box",
     ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box", ("POST", "/release"): "box",

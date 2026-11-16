@@ -1,5 +1,7 @@
 /* The phone page's service worker: what lets /m be added to a home screen and
-   what shows a notification when the server sends a push.
+   what shows a notification when a browser hands it the board's push (iOS 18.4
+   and later shows the board's notifications itself and never runs this; see the
+   push listener).
 
    The page navigation must reach the server, because the server may return
    either the board or the sign-in page. It is never kept and never answered
@@ -461,10 +463,15 @@ self.addEventListener("fetch", event => {
   })());
 });
 
-// Each push carries the card that caused it. Keeping that identity in the
-// event means two delayed pushes cannot both turn into whichever card happens
-// to be newest when the worker wakes. Old or malformed pushes still show a
-// generic notification so the browser sees the event was handled.
+// The board's push is a declarative message (web_push 8030): browsers that
+// know the format show it themselves and never run this listener; the rest
+// hand the same JSON here, and it is shown the same way. An older board's
+// {box, title} is read too, since the board sends it until it restarts. Each
+// push carries the card that caused it, so two delayed pushes cannot both turn
+// into whichever card is newest when the worker wakes. Old or malformed pushes
+// still show a generic notification so the browser sees the event was handled.
+// The notification is shown without navigate, so a tap still comes to
+// notificationclick below.
 self.addEventListener("push", event => {
   event.waitUntil((async () => {
     // Show the words already delivered, with no network or window check first.
@@ -476,8 +483,10 @@ self.addEventListener("push", event => {
     let box = "";
     try {
       const data = event.data?.json();
-      if (typeof data?.title === "string" && data.title.trim()) title = data.title;
-      if (typeof data?.box === "string") box = data.box;
+      const message = data?.web_push === 8030 ? data.notification : data;
+      if (typeof message?.title === "string" && message.title.trim()) title = message.title;
+      const card = data?.web_push === 8030 ? message?.data?.box : message?.box;
+      if (typeof card === "string") box = card;
     } catch (error) {}
     try {
       await self.registration.showNotification(title, {

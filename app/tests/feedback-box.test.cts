@@ -325,7 +325,7 @@ function macPage({ profile }: { profile: FeedbackBoxProfile }) {
   const context = vm.createContext({
     document: { getElementById: element, body: { classList: { add() {}, remove() {} } } },
     settingsStore: { getItem: () => null, setItem() {}, removeItem() {} },
-    settingsOverlay: (host: unknown, source: unknown, opts: FeedbackBoxSheetHooks) => { overlay = opts; return { open: () => opts.onOpen() }; },
+    settingsOverlay: (host: unknown, source: unknown, opts: FeedbackBoxSheetHooks) => { overlay = opts; return { open: () => opts.onOpen(), page: { shows: () => false, focus() {} } }; },
     feedbackOverlay: (host: unknown, row: unknown, opts: FeedbackBoxSheetHooks) => {
       sheet.row = row; sheet.hooks = opts;
       return { open: () => { sheet.opened++; opts.onOpen(); }, close: () => { sheet.closed++; opts.onClose(); },
@@ -334,8 +334,12 @@ function macPage({ profile }: { profile: FeedbackBoxProfile }) {
     ComposeFormat: { enabled: () => false, setEnabled() {}, onChange() {}, preload() {} },
     waitNewestFirst: () => false, lastState: null, renderCarousel() {},
     SETTINGS_PICTURES: {}, settingsZoneWords: () => "",
-    // what a send's bubble shows of the curse words, tested in curse-words-switch.test.cjs
+    // what a send's bubble shows of the curse words, tested in curse-words-switch.test.cts
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},
+    settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }),   // the Agents section's model pick and auto-handoff field, not under test here
+    // the agents' sign-in rows, tested in settings-sign-in-rows.test.cts; no Mac app is behind this window
+    window: {},
+    agentSignInRows: () => ({ read() {}, close() {}, lines: () => [], begin() {}, press() {}, stop() {}, isOpen: () => false }),
     // the board's block caret hands its queue over later (index.html), so the page must look it up when it is told
     queueFatCaret: () => { caret.queued++; },
     feedbackBox: (els: FeedbackBoxPageBuilt["els"], opts: FeedbackBoxTestOptions): { setReady(ready: boolean): void } => { Object.assign(built, { els, opts }); return { setReady: ready => gate.push(ready) }; },
@@ -673,7 +677,8 @@ test("focus cannot wander onto the board while the sheet is open", () => {
 
 test("a send already counting down carries on after the sheet is closed", async () => {
   // the sheet never calls into the box, so the box's own timer is all there is
-  const body = between(LOGIC, "function feedbackOverlay(host, row, opts){", "// ---- a card's magic box");
+  // (the sheet alone, up to its own closing brace: other sections follow it in the file)
+  const body = between(LOGIC, "function feedbackOverlay(host, row, opts){", "\n}\n");
   assert.doesNotMatch(body, /cancel\(|setReady|\.value\s*=/, "the sheet reaches into the box");
   const f = feedbackSheet();
   const b = box();

@@ -21,7 +21,8 @@ function page(hasFocus: boolean) {
   const box = { isContentEditable: false, matches: (s: string) => s === "textarea", closest: (s: string) => (s === ".compose" ? compose : null) };
   const context = { document: { activeElement: box, body: {}, hasFocus: () => hasFocus }, out: {} as Record<string, unknown> };
   vm.createContext(context);
-  vm.runInContext(`${fn("typingFocus")}\n${fn("focusedFoot")}\nout.typing = typingFocus(); out.foot = focusedFoot();`, context);
+  // no reply box listens (speech to text), which would keep the row's resting look
+  vm.runInContext(`let replyListens = false;\n${fn("typingFocus")}\n${fn("focusedFoot")}\nout.typing = typingFocus(); out.foot = focusedFoot();`, context);
   return context.out;
 }
 

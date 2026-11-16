@@ -17,14 +17,16 @@
  * From letting go until the last words land the record button shows a turning
  * ring where the microphone was, and while a piece of voice is stuck on the way
  * to the board the same ring turns around the microphone (loading).
- * A send pressed while words are still faint, or while the last words of a
+ * A send pressed while the box listens, or while the last words of a
  * listening that has just ended have not come, does not take the box as it
- * stands: the page draws the message at once with the words as they stand
- * (heard, read at the press), and takes the words (takeWords, wait): the
- * message goes as one once the last words are in, which take the place of what
- * its bubble shows, with every one of them in it and none left to land in the
- * box afterwards. Last words that come after the page stopped waiting for them
- * (END_MS) go into the box once, unless a send took them (late).
+ * stands: the listening ends there as a letting go ends it, so a send never
+ * leaves the microphone on, and the page draws the message at once with the
+ * words as they stand (heard, read at the press), and takes the words
+ * (takeWords, wait): the message goes as one once the last words are in,
+ * which take the place of what its bubble shows, with every one of them in it
+ * and none left to land in the box afterwards. Last words that come after the
+ * page stopped waiting for them (END_MS) go into the box once, unless a send
+ * took them (late).
  *
  * It is armed only while the board's reading says a speech to text key is
  * kept (speech, on /state and /m/state). Until then not one listener of this
@@ -942,12 +944,15 @@
 
     // Whether a reply box has words speech to text has not put in it yet: the
     // words heard so far stand faint there, or words came ahead of one still on
-    // its way, or the listening ended after it had listened and its last words
-    // have not come. A listening still open with nothing faint heard has none
-    // yet, and one a send has already taken has none left to take
+    // its way, or it listens, or the listening ended after it had listened and its
+    // last words have not come. A listening still open is pending with nothing
+    // faint, every word heard so far already in the box, since the words still on
+    // their way are its own: a send takes it, which ends it, so a send never leaves
+    // the microphone on. One still opening has listened for nothing, and one a send
+    // has already taken has none left to take
     function pending(ta: unknown) {
       const r = cur;
-      return !!r && r.target.ta === ta && !r.claim && !!(r.words || r.ahead.size || (r.state === "ending" && r.spoke));
+      return !!r && r.target.ta === ta && !r.claim && !!(r.words || r.ahead.size || r.spoke);
     }
     // A send takes the listening's words for itself: the faint words leave the
     // box at once, a listening still open ends as a letting go does, and from
