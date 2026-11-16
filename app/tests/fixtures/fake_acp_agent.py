@@ -245,15 +245,48 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            the file the message names for each (task_notification, stopped), and
                            whose "noted" lists workers it has write their note and then end
                            (completed), with a cycle of their own; the others run on
+
+With FAKE_ACP_WORKERS it also acts as an agent that tells the board which card a subagent is
+for (POST /worker-card, the runbook's call), with the board at FAKE_ACP_BOARD and its key in
+FAKE_ACP_KEY_FILE as post_own_reply uses them:
+
+  its identity             it keeps its lane and its code name from the operator's intro on the
+                           first prompt it is given (the words `board lane "X"` and `Your code
+                           name is NAME:`, which a later `Your code name is now NAME,` replaces), as
+                           a real agent keeps them. A prompt that does not carry them before
+                           any has been read leaves it with none, and then it makes no call
+  name card ID             each time a prompt's last line holds these words, in order, it makes the
+                           call POST /worker-card?project=LANE&box=ID&agent=NAME, waits for the
+                           answer, and writes {"worker_card": {"status": N, "answer": the board's
+                           JSON}} to the log, before any task it starts for the prompt. Nothing
+                           is started by it: a call alone is a call no subagent followed
+  for card ID              when a prompt's last line holds "start a background worker called NAME"
+                           and these words, it makes the same call, once, right before the start,
+                           the way the runbook says. A worker started after a call the board
+                           took (status 200) keeps the card of the last such call in this prompt
+                           as its card in TASKS (so "post": true posts there); a refused call
+                           leaves the card the prompt names
+  start, for, run, blocked in a NAME.end file: "start": "OTHER" starts a background worker OTHER inside
+                           that end's model cycle, after its thinking (a worker started with no
+                           card's turn open), making the call first when "for": "ID" is given, and
+                           keeping ID as OTHER's card when the board took the call; "run": "rN"
+                           ends a later run of that task, rN, as Claude Code does when a worker is
+                           resumed and ends again (an idle notice; use it with "cycle": false);
+                           "blocked": "TITLE" sends, before the end, one step of that worker's
+                           that auto mode blocked: a tool call stamped with the worker's call
+                           (_meta.claudeCode.parentToolUseId), in the same two updates
+                           FAKE_ACP_BLOCKED sends
 """
 
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -565,11 +598,15 @@ BLOCKED_IDS = [0]      # tool call ids are unique across turns, as the Claude ag
 SPAWN_IDS = [0]
 
 
-def blocked(n, title, shapes):
-    """One step auto mode blocked, in the Claude agent's updates for it."""
+def blocked(n, title, shapes, parent=None):
+    """One step auto mode blocked, in the Claude agent's updates for it; parent is the call of the
+    subagent whose step it was, which the tool call is stamped with (_meta.claudeCode.parentToolUseId)."""
     BLOCKED_IDS[0] += 1
     tool = "tb%d" % BLOCKED_IDS[0]
-    update({"sessionUpdate": "tool_call", "toolCallId": tool, "title": title, "kind": "execute", "status": "pending"})
+    first = {"sessionUpdate": "tool_call", "toolCallId": tool, "title": title, "kind": "execute", "status": "pending"}
+    if parent:
+        first["_meta"] = {"claudeCode": {"toolName": "Bash", "parentToolUseId": parent}}
+    update(first)
     if shapes == "both":
         update({"sessionUpdate": "tool_call_update", "toolCallId": tool, "status": "failed",
                 "content": [{"type": "content", "content": {"type": "text",
@@ -729,12 +766,65 @@ def named_after(last, words):
     return rest.split()[0].strip(".,") if rest else None
 
 
-def start_task(text, name, kind):
+IDENTITY = {}           # "lane" and "name": what the operator's intro told this agent it is
+
+
+def learn_identity(text):
+    """Keep the lane and the code name a prompt tells (the operator's intro on a conversation's first
+    card, a rename above a later one), as a real agent keeps what it is told."""
+    lane = re.search(r'board lane "([^"]+)"', text)
+    if lane and "lane" not in IDENTITY:
+        IDENTITY["lane"] = lane.group(1)
+    for found in re.findall(r"Your code name is (?!now )([^\s:]+):", text):
+        IDENTITY["name"] = found
+    for found in re.findall(r"Your code name is now ([^\s,]+),", text):
+        IDENTITY["name"] = found
+
+
+def name_card(card):
+    """The call that ties the next subagent to a card, as an agent makes it with curl: POST /worker-card
+    with its lane, the card and its code name, and its key. Waits for the answer, and writes {"worker_card":
+    {"status", "answer"}} to the log. True when the board took it (200); None when it has no lane or name yet."""
+    if "lane" not in IDENTITY or "name" not in IDENTITY:
+        return None
+    key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
+    query = urllib.parse.urlencode({"project": IDENTITY["lane"], "box": card, "agent": IDENTITY["name"]})
+    request = urllib.request.Request(os.environ["FAKE_ACP_BOARD"] + "/worker-card?" + query, data=b"",
+                                     method="POST", headers={"Authorization": "Bearer " + key})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=20) as answered:
+            status, raw = answered.status, answered.read()
+    except urllib.error.HTTPError as refused:
+        with refused:
+            status, raw = refused.code, refused.read()
+    try:
+        said = json.loads(raw)
+    except ValueError:
+        said = None
+    log({"worker_card": {"status": status, "answer": said}})
+    return status == 200
+
+
+def calls_of(last_line, starting):
+    """The cards a prompt's last line names for the board (name card ID, in order; for card ID once when it
+    starts a worker), the calls made for them, and the card the last call the board took names, or None."""
+    wanted = re.findall(r"\bname card ([A-Za-z0-9_-]+)", last_line)
+    if starting:
+        wanted += re.findall(r"\bfor card ([A-Za-z0-9_-]+)", last_line)[:1]
+    taken = None
+    for card in wanted:
+        if name_card(card):
+            taken = card
+    return taken
+
+
+def start_task(text, name, kind, card=None):
     """Start a task (FAKE_ACP_WORKERS): a background subagent ("worker"), a
-    foreground one ("foreground", ended at once) or a background command ("command")."""
+    foreground one ("foreground", ended at once) or a background command ("command"). card is the
+    card the board took a call for (calls_of), else the one the prompt names."""
     n = len(TASKS) + 1
     call, task, run = "toolu_w%d" % n, "a%d" % n, "r%d" % n
-    TASKS[name] = {"call": call, "task": task, "run": run, "card": card_of(text), "kind": kind}
+    TASKS[name] = {"call": call, "task": task, "run": run, "card": card or card_of(text), "kind": kind}
     tool = "Bash" if kind == "command" else "Agent"
     update({"sessionUpdate": "tool_call", "toolCallId": call, "title": name, "status": "in_progress",
             "kind": "execute" if kind == "command" else "think", "rawInput": {"description": name},
@@ -769,6 +859,10 @@ def cycle(name, said):
             "content": {"type": "text", "text": "The task ended."}})
     if said.get("seconds"):
         time.sleep(float(said["seconds"]))
+    if said.get("start"):
+        # a worker started with no card's turn open, tied to the card named for it first when "for" is given
+        named = name_card(said["for"]) if said.get("for") else None
+        start_task("", said["start"], "worker", card=said["for"] if named else None)
     if said.get("post") and one["card"]:
         # the reply command, which runs once the model has written it out
         update({"sessionUpdate": "tool_call", "toolCallId": "cp%d" % COUNT[0], "title": "curl reply",
@@ -804,6 +898,10 @@ def idle_workers():
             continue
         os.remove(path)
         name = entry[:-4]
+        if said.get("run"):
+            TASKS[name]["run"] = said["run"]        # a later run of a task that ended already
+        if said.get("blocked"):
+            blocked(0, said["blocked"], "both", parent=TASKS[name]["call"])
         end_task(name, said.get("status") or "completed")
         if said.get("cycle", True):
             cycle(name, said)
@@ -942,6 +1040,7 @@ def main():
             reply(ident, {})
         elif method == "session/prompt":
             text = params["prompt"][0]["text"]
+            learn_identity(text)
             if os.environ.get("FAKE_ACP_PROMPTS"):
                 with open(os.environ["FAKE_ACP_PROMPTS"], "a") as f:
                     f.write(json.dumps({"prompt": text, "model": session["model"], "mode": session["mode"],
@@ -1023,12 +1122,14 @@ def main():
                                       "content": {"type": "text", "text": "Piece %d. " % n}}, drip[0])
             last_line = text.splitlines()[-1] if text.splitlines() else ""
             if os.environ.get("FAKE_ACP_WORKERS"):
+                starting = "start a background worker called" in last_line
+                tied = calls_of(last_line, starting)
                 for words, kind in (("start a background worker called", "worker"),
                                     ("start a background command called", "command"),
                                     ("start a foreground worker called", "foreground")):
                     name = named_after(last_line, words)
                     if name:
-                        start_task(text, name, kind)
+                        start_task(text, name, kind, card=tied if kind == "worker" else None)
                 finished = named_after(last_line, "finish")
                 if finished and finished in TASKS and "meanwhile" in last_line:
                     end_task(finished)

@@ -281,8 +281,8 @@ class Codex(unittest.TestCase):
         card = self.say(lane, "Tests", "run the tests in the background")
         self.reply_is(card, "The tests run in the background.")
         told = cards.late_text(card, [("npm test", "completed")])
-        self.assertIn("Work you started while answering card %s ended after that turn closed:\n- npm test (finished)"
-                      % card, told)
+        self.assertIn("Work you started for card %s ended after the turn you started it in closed:\n- npm test "
+                      "(finished)" % card, told)
         self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen())
         self.assertEqual(self.prompts_seen().count(told), 1)        # its output while it ran woke nothing
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
@@ -300,7 +300,7 @@ class Codex(unittest.TestCase):
         self.reply_is(other, "ECHO: another card")
         told = cards.late_text(card, [("Complete subagent worker", "completed")])
         self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen())
-        self.assertFalse([p for p in self.prompts_seen() if "answering card %s" % other in p])
+        self.assertFalse([p for p in self.prompts_seen() if "started for card %s" % other in p])
         answer = "ECHO: " + told.splitlines()[-1]
         self.assertTrue(until(lambda: self.rows(card) == ["A subagent checks the docs.", answer], 20),
                         self.rows(card))

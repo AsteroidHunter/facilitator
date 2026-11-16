@@ -208,6 +208,26 @@ class Gate(unittest.TestCase):
                 self.assertEqual(call(self.gate, method, path, "", key=self.demo)[0], 403)
                 self.assertEqual(call(self.gate, method, path, "project=demo&project=notes", key=self.demo)[0], 403)
 
+    def test_a_key_names_and_takes_a_worker_card_on_its_own_lane_only(self):
+        for path, query in (("/worker-card", "project=demo&box=m1&agent=opus-abc"),
+                            ("/worker-card/take", "project=demo&agent=opus-abc")):
+            with self.subTest(route=path):
+                self.assertTrue(self.reached("POST", path, query, key=self.demo))
+                self.assertTrue(self.reached("POST", path, query.replace("demo", "notes").replace("m1", "m2"),
+                                             key=self.notes))
+                for lane in ("notes", "mine", "facilitator"):
+                    self.assertEqual(call(self.gate, "POST", path, query.replace("project=demo", "project=" + lane),
+                                          key=self.demo)[0], 403, lane)
+                # no lane named would be the facilitator lane's, and two would be read as the first
+                self.assertEqual(call(self.gate, "POST", path, query.replace("project=demo&", ""), key=self.demo)[0], 403)
+                self.assertEqual(call(self.gate, "POST", path, query + "&project=notes", key=self.demo)[0], 403)
+                self.assertEqual(call(self.gate, "POST", path, query)[0], 401)
+                self.assertEqual(call(self.gate, "GET", path, query, key=self.demo)[0], 403)
+        # a card of another project reaches the route, which refuses it in words, as a missing one does:
+        # the door's own refusal is for a key that names another project
+        self.assertTrue(self.reached("POST", "/worker-card", "project=demo&box=m2&agent=x", key=self.demo))
+        self.assertTrue(self.reached("POST", "/worker-card", "project=demo&box=nope&agent=x", key=self.demo))
+
     def test_an_old_call_that_still_says_owner_is_told_the_field_was_renamed(self):
         for method, path in (("GET", "/wait"), ("POST", "/ack"), ("GET", "/fresh"), ("GET", "/unread"),
                              ("POST", "/create"), ("GET", "/schedules/all"), ("GET", "/schedules/history")):

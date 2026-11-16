@@ -1118,6 +1118,40 @@ class Workers(unittest.TestCase):
                                    "_meta": {"claudeCode": {"parentToolUseId": "toolu_A"}}}))
         self.assertEqual(turn.messages, [])
 
+    def test_each_subagent_start_is_told_before_its_worker(self):
+        told = []
+        client = acp.Client(["x"], "/", background_subagents=True,
+                            on_subagent=lambda key, info: told.append(("subagent", key, info["name"], info["task"], info["tag"])),
+                            on_worker=lambda key, info: told.append(("worker", key, info["name"])))
+        client.session_id = "s1"
+        client._send = lambda message: None
+        with client._lock:
+            turn = acp.Turn(tag="card one")
+            client._turns.append(turn)
+        # a subagent that runs in the background: told as it starts, then as a worker
+        self.start(client, "toolu_A", "a1", "r1", "Build the parser")
+        # one that starts in the foreground is told too, and is no worker
+        self.start(client, "toolu_F", "f1", "r2", "Read the docs", background=False)
+        # a background command is no subagent, and neither is one a subagent started
+        self.start(client, "toolu_C", "c1", "r3", "npm test", kind="local_bash")
+        self.raw(client, type="system", subtype="task_started", task_id="n1", tool_use_id="toolu_N", run_id="r4",
+                 description="Inner", task_type="local_agent", subagent_type="general-purpose", is_backgrounded=True,
+                 parent_task_id="a1")
+        self.assertEqual(told, [("subagent", "toolu_A", "Build the parser", "a1", "card one"),
+                                ("worker", "toolu_A", "Build the parser"),
+                                ("subagent", "toolu_F", "Read the docs", "f1", "card one")])
+        # a foreground subagent that moves to the background is told as a worker, and not as a start again
+        self.raw(client, type="system", subtype="task_updated", task_id="f1", run_id="r2",
+                 patch={"is_backgrounded": True})
+        self.assertEqual(told[3:], [("worker", "toolu_F", "Read the docs")])
+        # a listener that throws does not stop the client
+        broken = acp.Client(["x"], "/", background_subagents=True, on_subagent=lambda key, info: 1 / 0,
+                            on_worker=lambda key, info: told.append(("worker", key, info["name"])))
+        broken.session_id = "s1"
+        broken._send = lambda message: None
+        self.start(broken, "toolu_B", "b1", "r5", "Fix the docs")
+        self.assertEqual(told[-1], ("worker", "toolu_B", "Fix the docs"))
+
     def test_a_client_that_does_not_take_background_subagents_keeps_no_cycle(self):
         client = self.client(background=False)
         self.update(client, sessionUpdate="tool_call", toolCallId="x1", title="Complete subagent worker",
