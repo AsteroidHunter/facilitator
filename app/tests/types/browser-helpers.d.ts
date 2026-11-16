@@ -388,13 +388,6 @@ interface ComposeCdpBoard {
   session: import("puppeteer-core").CDPSession | null;
   made: number;
 }
-// node's http server, named so an interface can extend it
-type ComposeCdpHttpServer = import("node:http").Server;
-// the server freePort binds to a tcp port before it reads its address: bound to a
-// port, its address is the port's, never a pipe's name
-interface ComposeCdpProbeServer extends ComposeCdpHttpServer {
-  address(): import("node:net").AddressInfo;
-}
 // the stand-in visual viewport's geometry the phone's keyboard is played on
 // (fakeViewport): the height and width the keyboard leaves, null for the window's own,
 // where it stands and its scale
