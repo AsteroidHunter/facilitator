@@ -405,6 +405,12 @@ def mac_icon(kinds_tile, canvas=MAC_CANVAS):
     return write_png(canvas, canvas, out, 4)
 
 
+def mac_squid_width(phone_scale=PHONE_ICON_SCALE):
+    """The squid's drawn width in the Mac icon's tile: the share of the width it has in
+    the phone's 512 icon, scaled to the tile."""
+    return MAC_TILE * ICON_SQUID_WIDTH[512] * phone_scale / 512
+
+
 def frame_window(side_out):
     """Square window centred on the squid's bounds, squid 0.893 of its height."""
     bx, by, bw, bh = BOUNDS
@@ -454,8 +460,7 @@ def main(argv=None):
 
     # the Mac app's icon: the squid in the 824 tile at the width it has in the phone's 512 icon
     tile = MAC_TILE
-    squid_in_tile = tile * ICON_SQUID_WIDTH[512] * phone_scale / 512
-    mac = render(w, h, kinds, tile, tile, *frame_icon(tile, squid_in_tile))
+    mac = render(w, h, kinds, tile, tile, *frame_icon(tile, mac_squid_width(phone_scale)))
     (assets / MAC_ICON).write_bytes(mac_icon(mac))
     print("wrote", MAC_ICON)
 
