@@ -13,10 +13,10 @@ const CARD_KEYS = ["cmd+t", "ctrl+shift+right", "right", "ctrl+shift+up", "escap
 
 test("Command + number chooses a project on a blank page and on the new project page", () => {
   for (const page of PAGES) {
-    for (const [digit, owner] of [["1", "one"], ["2", "two"], ["3", "three"]]) {
+    for (const [digit, project] of [["1", "one"], ["2", "two"], ["3", "three"]]) {
       const f = macPage({ page });
       const { e, calls } = f.press("board", "cmd+2", { key: digit, code: "Digit" + digit });
-      assert.deepEqual(calls, [`tab ${owner}`], `${page} command+${digit}`);
+      assert.deepEqual(calls, [`tab ${project}`], `${page} command+${digit}`);
       assert.equal(e.defaultPrevented, true);
     }
     // a number with no project behind it is left alone

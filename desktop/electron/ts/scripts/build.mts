@@ -42,6 +42,7 @@ import { boardDataIn } from "./board-data.mjs";
 import { fingerprint } from "./source.mjs";
 import { LIPO_ARCH, PYTHON_MINOR, binOf, canRun, hostChip, machOArchs, stagePython } from "./python.mjs";
 import { programFiles, stageProgram } from "./program.mjs";
+import { checkNodeProgram, placeNode, stageNode } from "./node.mjs";
 import { KINDS, bakedFor, bakedMatches, carried, installKindFrom, installedIn, stagedIn } from "./kinds.mjs";
 import { hardenedChecks, pythonListMatches, signHardened, signingFrom, timestampWanted, writePythonList } from "./release.mjs";
 
@@ -58,11 +59,11 @@ const CHECKED_COPY: Partial<Record<BuildKindName, { app: string; checked: string
   owner: { app: OWNER_APP, checked: OWNER_CHECKED },
   uno: { app: UNO_APP, checked: UNO_CHECKED },
 };
-const CARRIED: CarriedFolder[] = ["python", "board"];
+const CARRIED: CarriedFolder[] = ["python", "board", "node"];
 const SHARED = path.join(WORKTREE, "desktop", "shared");
 const ICNS = path.join(SHARED, "build", "facilitator.icns");
-// the icon's source, as make_icns.py reads it: the phone app's icon, the squid at 90%
-const MARK = path.join(WORKTREE, "app", "assets", "m-icon-phone-512.png");
+// the icon's source, as make_icns.py reads it: the Mac icon, a rounded tile on a transparent 1024 px canvas
+const MARK = path.join(WORKTREE, "app", "assets", "m-icon-mac-1024.png");
 // the menu bar item's template images, made from the board's squid (make_tray.py)
 const SQUID = path.join(WORKTREE, "app", "assets", "m-splash-squid.png");
 const TRAY = ["trayTemplate.png", "trayTemplate@2x.png"].map(name => path.join(SHARED, "build", name));
@@ -212,6 +213,13 @@ async function check(app: string, kind: BuildKind, staged: PythonStaged | Releas
   results.info = info.CFBundleName === kind.name && info.CFBundleIdentifier === kind.appId &&
                  info.CFBundleShortVersionString === VERSION && USAGE_KEYS.every(key => !!info[key]);
   say("Info.plist", { info });
+  // the Node the app carries (every kind runs agents): its program in Contents/Helpers for the build's
+  // chip, signed (the whole bundle's signature, or a release's own inside-out one, which hardenedChecks
+  // holds to node-entitlements.plist), not needing a newer macOS than the app, and, as a copy outside
+  // the bundle, running a script that works the JIT hard and WebAssembly and a stand-in adapter's round trip
+  const nodeChecked = checkNodeProgram(app, arch, info.LSMinimumSystemVersion);
+  Object.assign(results, nodeChecked.results);
+  say("node", { ...nodeChecked.said, results: nodeChecked.results });
   // the renderer helper is named after the app, and its ID is the app's with .helper, as
   // the packager names them
   const helperPlist = path.join(app, "Contents", "Frameworks", `${kind.name} Helper (Renderer).app`, "Contents", "Info.plist");
@@ -233,8 +241,9 @@ async function check(app: string, kind: BuildKind, staged: PythonStaged | Releas
                  entries.includes("/src/setup/setup-preload.js") &&
                  entries.includes("/src/terminal/terminal-preload.js") && entries.includes("/src/terminal/shade-preload.js") &&
                  entries.includes("/src/board/board-preload.js") &&
-                 // the agent host and its utility process's entry: main-process code, run from here
-                 entries.includes("/src/agent-host.js") && entries.includes("/src/agent-shim.js");
+                 // the operator runs the agents on the Node the app carries, so no agent host and no utility
+                 // process's entry are in the archive
+                 !entries.includes("/src/agent-host.js") && !entries.includes("/src/agent-shim.js");
   say("app.asar", { entries, only_package_json_and_src: results.asar });
   // electron's app.getVersion() reads the archive's package.json, not the plist: the
   // launch line and the terminal's TERM_PROGRAM_VERSION carry it, so it is the board's
@@ -410,6 +419,25 @@ function inventory(app: string) {
   return out;
 }
 
+// Node for a chip staged into the build's staging folder, checked against the pin (node.mjs); the program, the
+// licence and the pin are put into a bundle by placeNodeIn
+async function stageNodeFor(chip: Chip, staging: string): Promise<NodeStaged> {
+  const staged = await stageNode(chip, staging);
+  say("node staged", { chip, version: staged.version, tarball_sha256: staged.tarballSha256, bytes: staged.bytes,
+                       gzip_bytes: staged.gzipBytes });
+  return staged;
+}
+
+// the staged Node put into the packaged bundle, with the bundle's size before and after, the sizes the plan
+// measured (about 113 MB more in the app and 37 MB more to download), so a run's report holds them for each chip
+function placeNodeIn(packaged: string, staged: NodeStaged) {
+  const kb = (dir: string) => Number(run("/usr/bin/du", ["-sk", dir]).out.trim().split(/\s+/)[0]);
+  const before = kb(packaged);
+  placeNode(packaged, staged);
+  say("node placed", { chip: staged.chip, bundle_kb_before: before, bundle_kb_after: kb(packaged), node_bytes: staged.bytes,
+                       node_gzip_bytes: staged.gzipBytes });
+}
+
 // the icon is made again whenever the board's mark is newer than it, and the menu
 // bar item's two images whenever the squid is newer than either
 function makeImages() {
@@ -476,8 +504,10 @@ async function buildTest() {
   makeImages();
   const pty = stagePty(PTY_STAGE, "arm64");
   say("node-pty staged", pty);
+  const node = await stageNodeFor("arm64", staging);
   const packaged = await pack(TEST, "arm64", bakedFile, PTY_STAGE, path.join(OUT, "packager"));
   say("packager", { out: packaged });
+  placeNodeIn(packaged, node);
   await flipFuses(packaged, fuseConfig(TEST.inspect));
   fs.rmSync(path.join(OUT, "test"), { recursive: true, force: true });
   fs.mkdirSync(path.join(OUT, "test"), { recursive: true });
@@ -512,6 +542,7 @@ async function buildRelease(arch: Chip) {
   say("python staged", { ...python, python: path.relative(PROJECT, python.python), runner: path.relative(PROJECT, python.runner) });
   const board = path.join(staging, "board");
   say("program staged", stageProgram(WORKTREE, board, VERSION));
+  const node = await stageNodeFor(arch, staging);
   const packagerOut = path.join(OUT, `packager-release-${arch}`);
   const packaged = await pack(RELEASE, arch, bakedFile, path.join(here, "node-pty"), packagerOut);
   say("packager", { out: packaged });
@@ -520,6 +551,7 @@ async function buildRelease(arch: Chip) {
     const copied = run("/usr/bin/ditto", [from, path.join(resources, name)]);
     if (copied.status !== 0) throw new Error(`ditto could not copy ${name} into the app: ${copied.out}`);
   }
+  placeNodeIn(packaged, node);
   await flipFuses(packaged, fuseConfig(RELEASE.inspect));
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
@@ -667,16 +699,19 @@ async function buildUno(argv: string[]) {
   const python = await stagePython(arch, staging);
   say("python staged", { ...python, python: path.relative(PROJECT, python.python), runner: path.relative(PROJECT, python.runner) });
   const from: Partial<Record<CarriedFolder, string>> = { python: python.python };
+  const node = await stageNodeFor(arch, staging);
   const packagerOut = path.join(OUT, `packager-uno-${arch}`);
   const packaged = await pack(UNO, arch, bakedFile, path.join(here, "node-pty"), packagerOut);
   say("packager", { out: packaged });
   const resources = path.join(packaged, "Contents", "Resources");
-  for (const name of carried(UNO)) {
+  // Node is put in by placeNodeIn: its program in Contents/Helpers, not a folder copied whole
+  for (const name of carried(UNO).filter(name => name !== "node")) {
     const source = from[name];
     if (!source) throw new Error(`the Uno build stages no ${name}`);
     const copied = run("/usr/bin/ditto", [source, path.join(resources, name)]);
     if (copied.status !== 0) throw new Error(`ditto could not copy ${name} into the app: ${copied.out}`);
   }
+  placeNodeIn(packaged, node);
   // the Python's list, by which the app copies the Python out beside the board folder
   // (board-folder.js), as a release's; the signature over the whole bundle seals it
   const listed = writePythonList(packaged);

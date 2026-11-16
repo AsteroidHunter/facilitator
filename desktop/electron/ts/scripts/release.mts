@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import { ELECTRON_VERSION, PROJECT, WORKTREE, parseArch } from "./env.mjs";
 import { KINDS } from "./kinds.mjs";
 import { LIPO_ARCH, PYTHON_LIST, PYTHON_MINOR, UV_CACHE, binOf, fetchPython, findUv, hostChip, machOArchs, pythonList } from "./python.mjs";
+import { NODE_ENTITLEMENTS, NODE_PROGRAM } from "./node.mjs";
 
 export const RELEASE = KINDS.release;
 const OUT = path.join(PROJECT, "out");
@@ -222,10 +223,34 @@ export function insidePython(app: string, file: string): boolean {
   return rel !== "" && rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
 }
 
-// codesign's arguments for one Mach-O file, the ones osx-sign gives each file it signs
-export function codesignArgs(file: string, asked: SigningAsked, timestamp: boolean, entitlements: string): string[] {
+// codesign's arguments for one Mach-O file, the ones osx-sign gives each file it signs,
+// and --identifier when the file is given an identifier of its own (the Node, below)
+export function codesignArgs(file: string, asked: SigningAsked, timestamp: boolean, entitlements: string, identifier?: string): string[] {
   return ["--sign", asked.identity || "-", "--force", ...(asked.keychain ? ["--keychain", asked.keychain] : []),
-          timestamp ? "--timestamp" : "--timestamp=none", "--options", "runtime", "--entitlements", entitlements, file];
+          timestamp ? "--timestamp" : "--timestamp=none", "--options", "runtime", "--entitlements", entitlements,
+          ...(identifier ? ["--identifier", identifier] : []), file];
+}
+
+// whether a file is the program of the Node the app carries (Contents/Helpers/node)
+export function isNodeProgram(app: string, file: string): boolean {
+  return path.resolve(file) === path.join(path.resolve(app), NODE_PROGRAM);
+}
+
+// the Node the app carries signed before osx-sign runs, as the Python is: with the Developer ID, a
+// secure timestamp when wanted, the hardened runtime, the identifier <app ID>.node and the entitlements
+// scripts/node-entitlements.plist names (allow-jit alone). its own identifier, not the app's: the app stays
+// the responsible process for what macOS asks of an agent, so the Node needs none of the app's
+// privacy grants, and a Node carrying the app's identity that any program could run a script on
+// would inherit them (Full Disk Access included) when started outside the app. an app with no Node
+// is left as it is. entitlements is a copy of the plist for codesign to read
+export function signNode(app: string, kind: BuildKind, asked: SigningAsked, timestamp: boolean, entitlements: string,
+                         codesign: (args: string[]) => { status: number | null; out: string } = args => run("/usr/bin/codesign", args)) {
+  const program = path.join(app, NODE_PROGRAM);
+  if (!fs.existsSync(program)) return null;
+  const identifier = `${kind.appId}.node`;
+  const signed = codesign(codesignArgs(program, asked, timestamp, entitlements, identifier));
+  if (signed.status !== 0) throw new Error(`${NODE_PROGRAM} could not be signed: ${signed.out.slice(-1000)}`);
+  return { program: NODE_PROGRAM, identifier, entitlements: entitlementKeys(fs.readFileSync(entitlements, "utf8")) };
 }
 
 // the bundled Python signed first, each Mach-O file in it with the hardened runtime (its
@@ -289,18 +314,22 @@ export async function signHardened(app: string, asked: SigningAsked, timestamp: 
   const none = path.join(scratch, "none.plist");
   const bundles = path.join(scratch, "bundles.plist");
   const python = path.join(scratch, "python.plist");
+  const node = path.join(scratch, "node.plist");
   const appEntitlements = fs.readFileSync(ENTITLEMENTS, "utf8");
   fs.writeFileSync(none, NO_ENTITLEMENTS);
+  fs.writeFileSync(node, fs.readFileSync(NODE_ENTITLEMENTS, "utf8"));
   fs.writeFileSync(bundles, standIn ? withKey(appEntitlements, STAND_IN_EXCEPTION) : appEntitlements);
   fs.writeFileSync(python, standIn ? withKey(NO_ENTITLEMENTS, STAND_IN_EXCEPTION) : NO_ENTITLEMENTS);
   let pythonSigned = null;
+  let nodeSigned = null;
   try {
     pythonSigned = signPython(app, asked, timestamp, { none, python });
+    nodeSigned = signNode(app, RELEASE, asked, timestamp, node);
     await sign({
       app, platform: "darwin", type: "distribution", version: ELECTRON_VERSION,
       identity: asked.identity || "-", identityValidation: false, keychain: asked.keychain || undefined,
       preAutoEntitlements: false, preEmbedProvisioningProfile: false, strictVerify: true,
-      ignore: (file: string) => leftUnsigned(file) || insidePython(app, file),
+      ignore: (file: string) => leftUnsigned(file) || insidePython(app, file) || isNodeProgram(app, file),
       optionsForFile: (file: string) => ({
         hardenedRuntime: true,
         entitlements: file.endsWith(".app") || BUNDLE_PROGRAM.test(file) ? bundles : none,
@@ -312,7 +341,7 @@ export async function signHardened(app: string, asked: SigningAsked, timestamp: 
   }
   return { identity: asked.identity ? "<FACILITATOR_SIGN_IDENTITY>" : "ad hoc",
            keychain: asked.keychain ? "<FACILITATOR_SIGN_KEYCHAIN>" : null, timestamp, hardened_runtime: true,
-           stand_in_exception: standIn ? STAND_IN_EXCEPTION : null, python: pythonSigned };
+           stand_in_exception: standIn ? STAND_IN_EXCEPTION : null, python: pythonSigned, node: nodeSigned };
 }
 
 function flagsOf(shown: string): string[] {
@@ -327,7 +356,8 @@ function entitlementKeys(xml: string): string[] {
 // the checks of a hardened signature: the bundle's own (the hardened runtime, the
 // kind's app ID), the helpers' IDs following it, every Mach-O file verifying on its own
 // with the hardened runtime, the app and its helpers carrying exactly
-// scripts/entitlements.plist, every other file none, and get-task-allow nowhere. with
+// scripts/entitlements.plist, the Node exactly scripts/node-entitlements.plist and the
+// identifier <app ID>.node, every other file none, and get-task-allow nowhere. with
 // no Team ID (the stand-in) the app, its helpers and the Python carry
 // STAND_IN_EXCEPTION too; with a Team ID nothing may
 export function hardenedChecks(app: string, kind: BuildKind = RELEASE) {
@@ -345,7 +375,9 @@ export function hardenedChecks(app: string, kind: BuildKind = RELEASE) {
   const standIn = team === null || team === "not set";
   const extra = standIn ? [STAND_IN_EXCEPTION] : [];
   const wanted = entitlementKeys(fs.readFileSync(ENTITLEMENTS, "utf8"));
-  const expected = (rel: string) => (BUNDLE_PROGRAM.test(rel) ? [...wanted, ...extra] : rel === PYTHON_PROGRAM ? extra : []).sort();
+  const nodeWanted = entitlementKeys(fs.readFileSync(NODE_ENTITLEMENTS, "utf8"));
+  const expected = (rel: string) => (BUNDLE_PROGRAM.test(rel) ? [...wanted, ...extra] : rel === PYTHON_PROGRAM ? extra
+                                     : rel === NODE_PROGRAM ? nodeWanted : []).sort();
   const files = [...machOArchs(app).keys()].sort();
   const unverified: string[] = [];
   const notHardened: string[] = [];
@@ -359,6 +391,10 @@ export function hardenedChecks(app: string, kind: BuildKind = RELEASE) {
     if (/<key>com\.apple\.security\.get-task-allow<\/key>/.test(raw)) taskAllow = true;
     if (JSON.stringify(entitlementKeys(raw)) !== JSON.stringify(expected(rel))) wrongEntitlements.push(rel);
   }
+  // the Node carries an identifier of its own, not the app's
+  const nodeShown = run("/usr/bin/codesign", ["-dv", "--verbose=4", path.join(app, NODE_PROGRAM)]);
+  const nodeIdentifier = (/^Identifier=(.*)$/m.exec(nodeShown.out) || [])[1] || null;
+  results.nodeIdentifier = nodeIdentifier === `${kind.appId}.node`;
   results.eachMachO = files.length > 0 && unverified.length === 0;
   results.runtimeEverywhere = notHardened.length === 0;
   results.entitlements = wrongEntitlements.length === 0;
@@ -367,7 +403,8 @@ export function hardenedChecks(app: string, kind: BuildKind = RELEASE) {
   results.pythonList = pythonListMatches(app);
   const said = { flags: flagsOf(shown.out), identifier, team, stand_in_exception: standIn ? STAND_IN_EXCEPTION : null,
                  helpers: helperIds, mach_o_files: files.length, unverified, not_hardened: notHardened,
-                 entitlements: wanted, wrong_entitlements: wrongEntitlements, python_list: results.pythonList };
+                 entitlements: wanted, node_entitlements: nodeWanted, node_identifier: nodeIdentifier,
+                 wrong_entitlements: wrongEntitlements, python_list: results.pythonList };
   return { results, said };
 }
 

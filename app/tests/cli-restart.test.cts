@@ -24,7 +24,7 @@ const { constants }: typeof import("node:fs") = require("node:fs");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const { promisify }: typeof import("node:util") = require("node:util");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
@@ -1060,7 +1060,7 @@ test("--dry-run signals nothing, starts nothing and opens nothing", async () => 
 
 test("run with no app installed: the server and nothing else", async () => {
   const laneConfig = JSON.stringify({
-    port, lanes: [{ owner: "facilitator", instruction: "go and listen" }],
+    port, lanes: [{ project: "facilitator", instruction: "go and listen" }],
   });
   const { stdout } = await probe([
     harness({ listeners: [] }),
@@ -1141,7 +1141,7 @@ test("a real restart: the old server goes, the port frees, the new one answers w
     liveNest = await realpath(await mkdtemp(path.join(tmpdir(), "facilitator-restart-live-")));
     const board = path.join(liveNest, "board");
     await mkdir(board);
-    livePort = await freePort();
+    livePort = await freePortPair();
     await copyFile(path.join(ROOT, "facilitator"), path.join(board, "facilitator"));
     await copyFile(path.join(ROOT, "data_folder.py"), path.join(path.dirname(path.join(board, "facilitator")), "data_folder.py"));
     const source = await readFile(path.join(ROOT, "server.py"), "utf8");
@@ -1152,7 +1152,7 @@ test("a real restart: the old server goes, the port frees, the new one answers w
     await writeFile(path.join(dataOf(board), "run.config.json"), JSON.stringify({ port: livePort, lanes: [] }));
     await writeFile(path.join(dataOf(board), "seed.json"), JSON.stringify({
       title: "cli restart fixture",
-      items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
+      items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" }],
     }));
     await symlink(path.join(ROOT, "..", "data", ".venv"), path.join(dataOf(board), ".venv"));
 

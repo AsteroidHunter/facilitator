@@ -452,7 +452,7 @@ for (const python of ["missing", "system"] as const) {
       assert.doesNotMatch(text, /downloading uv|installing to/, "the uv installer's own progress lines were printed:\n" + text);
       assert.doesNotMatch(text, /Homebrew|brew/, text);
       const calls = await f.calls();
-      assert.ok(calls.some(line => /^curl --proto =https --tlsv1\.2 -LsSf https:\/\/astral\.sh\/uv\/0\.13\.7\/install\.sh/.test(line)), calls.join(" | "));
+      assert.ok(calls.some(line => /^curl --proto =https --tlsv1\.2 -LsSf https:\/\/astral\.sh\/uv\/0\.13\.8\/install\.sh/.test(line)), calls.join(" | "));
       assert.ok(!calls.some(line => /astral\.sh\/uv\/install\.sh/.test(line)), "the unpinned address was fetched");
       assert.ok(calls.includes("uv installer ran with UV_NO_MODIFY_PATH=1"), calls.join(" | "));
       assert.ok(!calls.some(line => line.startsWith("brew")), "Homebrew was used: " + calls.join(" | "));
@@ -523,11 +523,11 @@ test("a uv too old for Python 3.14.10 on PATH, as Homebrew's 0.11.18 is, is left
       const { code, text } = await f.piped();
       assert.equal(code, 0, `${python}: ${text}`);
       assert.ok(text.includes("uv 0.11.18 is too old to install Python 3.14.10.\n"
-        + "Installing uv 0.13.7 with the astral.sh installer into your home.\n✓ uv installed.\n"), `${python}: ${text}`);
+        + "Installing uv 0.13.8 with the astral.sh installer into your home.\n✓ uv installed.\n"), `${python}: ${text}`);
       assert.doesNotMatch(text, /upgrade it to|brew/, `${python}: ${text}`);
       const calls = await f.calls();
       assert.ok(calls.includes("uv installer ran with UV_NO_MODIFY_PATH=1"), calls.join(" | "));
-      assert.ok(calls.some(line => /^curl --proto =https --tlsv1\.2 -LsSf https:\/\/astral\.sh\/uv\/0\.13\.7\/install\.sh/.test(line)), calls.join(" | "));
+      assert.ok(calls.some(line => /^curl --proto =https --tlsv1\.2 -LsSf https:\/\/astral\.sh\/uv\/0\.13\.8\/install\.sh/.test(line)), calls.join(" | "));
       assert.ok(!calls.some(line => line.startsWith("brew")), "Homebrew was used: " + calls.join(" | "));
       // the old uv on PATH is only asked its version, and never changed
       assert.deepEqual([...new Set(calls.filter(line => line.startsWith("path-uv")))], ["path-uv --version"], calls.join(" | "));

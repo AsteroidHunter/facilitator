@@ -50,16 +50,19 @@ test("Uno bakes its layout and no checkout, and the check accepts only that shap
   for (const other of ["test", "owner", "release"]) assert.equal(bakedMatches(KINDS[other], baked), false, other);
 });
 
-test("Uno carries the board's Python and no program; the release both; test and personal builds neither", async () => {
+test("Uno carries the board's Python and no program; the release both; test and personal builds neither; every kind carries Node", async () => {
   const { KINDS, carried } = await import(KINDS_MODULE);
-  assert.deepEqual(carried(KINDS.uno), ["python"]);
-  assert.deepEqual(carried(KINDS.release), ["python", "board"]);
-  assert.deepEqual(carried(KINDS.test), []);
-  assert.deepEqual(carried(KINDS.owner), []);
-  // the Uno build copies in what carried() names, and stages no program at all
+  assert.deepEqual(carried(KINDS.uno), ["python", "node"]);
+  assert.deepEqual(carried(KINDS.release), ["python", "board", "node"]);
+  assert.deepEqual(carried(KINDS.test), ["node"]);
+  assert.deepEqual(carried(KINDS.owner), ["node"]);
+  // the Uno build copies in the folders carried() names but Node, which placeNodeIn puts in (its program in
+  // Contents/Helpers, its licence and pin in Resources/node), and stages no program at all
   const script = fs.readFileSync(BUILD, "utf8");
   const buildUno = functionText(script, "buildUno");
-  assert.match(buildUno, /for \(const name of carried\(UNO\)\)/);
+  assert.match(buildUno, /for \(const name of carried\(UNO\)\.filter\(name => name !== "node"\)\)/);
+  assert.match(buildUno, /await stageNodeFor\(arch, staging\)/);
+  assert.match(buildUno, /placeNodeIn\(packaged, node\);/);
   assert.doesNotMatch(buildUno, /stageProgram|"board"/);
   assert.match(buildUno, /bakedFor\(UNO, built\)\)/);
   assert.match(buildUno, /await stagePython\(arch, staging\)/);
@@ -79,7 +82,7 @@ test("Uno carries the Python's list beside it, written before its one signature 
   const buildUno = functionText(script, "buildUno");
   // the list after the Python is copied in, before the fuses are flipped and the bundle is
   // signed, so the signature seals it; the Python's own files are left as they are
-  const copied = buildUno.indexOf("for (const name of carried(UNO))");
+  const copied = buildUno.indexOf("for (const name of carried(UNO).filter(");
   const listed = buildUno.indexOf("const listed = writePythonList(packaged);");
   assert.ok(copied >= 0 && listed > copied, "the list is not written after the Python is copied in");
   assert.ok(listed < buildUno.indexOf("await flipFuses(packaged"), "the list is written after the fuses");

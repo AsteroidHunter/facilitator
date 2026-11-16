@@ -80,7 +80,7 @@ SEEDED_REV = 41
 
 def _card(**over):
     card = {
-        "id": CARD, "bucket": "meta", "title": "an invented card", "owner": "facilitator",
+        "id": CARD, "bucket": "meta", "title": "an invented card", "project": "facilitator",
         "done": False, "docked": False, "parked": False, "replies": 0, "seen": 0, "pending": [],
         "ball": "you", "ts": 1000.0, "state": "yours",
     }

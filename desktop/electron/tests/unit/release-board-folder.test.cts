@@ -67,7 +67,7 @@ test("an environment is made from a Python by its pyvenv.cfg home", () => {
   assert.equal(venvMadeFrom("home = /private/x\n", "/x", (a, b) => a.replace("/private", "") === b), true);
 });
 
-const pyList = (files: Record<string, string>, links: Record<string, string> = {}, version = "3.14.10+20261026") =>
+const pyList = (files: Record<string, string>, links: Record<string, string> = {}, version = "3.14.10+20261110") =>
   JSON.stringify({ version, files, links });
 
 test("the Python copy sits beside the board folder, in the app's own Library folder", () => {
@@ -78,7 +78,7 @@ test("the Python copy sits beside the board folder, in the app's own Library fol
 test("a Python list is a version, a hash for every file and a target for every link, all inside the copy", () => {
   const good = parsePythonList(pyList({ "bin/python3.14": HASH, "lib/x.py": HASH }, { "bin/python3": "python3.14", "lib/up": "../bin/python3.14" }));
   assert.ok(good);
-  assert.equal(good.version, "3.14.10+20261026");
+  assert.equal(good.version, "3.14.10+20261110");
   assert.deepEqual(good.links, { "bin/python3": "python3.14", "lib/up": "../bin/python3.14" });
   for (const bad of [null, "", "broken", "[]", "null", pyList({}), JSON.stringify({ version: "1", files: { a: HASH } }),
                      JSON.stringify({ version: "", files: { a: HASH }, links: {} }), pyList({ a: "short" }), pyList({ a: HASH.toUpperCase() }),
@@ -123,6 +123,7 @@ exit 3
 `;
 const FAKE_COMMAND = `#!/bin/sh
 echo "$@" >> "$FAKE_MARKER"
+echo "keep=$FACILITATOR_KEEP_OPERATOR" >> "$FAKE_MARKER.env"
 [ -n "$FAKE_STOP_QUIET" ] || echo "stop said this" >&2
 exit \${FAKE_STOP_STATUS:-0}
 `;
@@ -390,6 +391,23 @@ test("an environment that cannot be made is a failure with Python's last line, o
   fs.writeFileSync(python, read(python).replace('  exit ${FAKE_VENV_STATUS:-0}', '  [ -z "$FAKE_VENV_STATUS" ] || echo "Error: no ensurepip (fake)" >&2\n  exit ${FAKE_VENV_STATUS:-0}'));
   const said = await prepare(s, { env: { ...process.env, FAKE_MARKER: s.marker, FAKE_VENV_STATUS: "1" } });
   assert.deepEqual(said.result, { ok: false, step: "venv", text: "Facilitator could not set up the board's Python. Error: no ensurepip (fake)" });
+});
+
+test("the folder's own stop leaves the operator and its agents running unless the Python copy changed, which they run on", async () => {
+  const kept = (s: Stand) => (fs.existsSync(s.marker + ".env") ? read(s.marker + ".env").trim().split("\n") : []);
+  const s = stand(PROGRAM);
+  await prepare(s);
+  // a new program on the same Python: the board is stopped and the operator is told to stay (FACILITATOR_KEEP_OPERATOR=1)
+  const program = stand({ ...PROGRAM, "app/server.py": "print('server 2')\n" }, "0.4.16");
+  const one = await prepare(program, { probe: async () => true });
+  assert.equal(one.result.ok && one.result.stopped, true);
+  assert.deepEqual(kept(program), ["keep=1"], "the operator would have been stopped with the board, and its agents with it");
+  // a new Python, with a new program too: the operator runs on the Python being replaced, so it stops too, as it always did
+  const both = stand({ ...PROGRAM, "app/server.py": "print('server 3')\n" }, "0.4.17", {},
+                     { files: { ...PYTHON, "lib/python3.14/os.py": "# os, newer\n" }, version: "3.14.11+20261201" });
+  const two = await prepare(both, { probe: async () => true });
+  assert.equal(two.result.ok && two.result.stopped && two.result.pythonCopied, true);
+  assert.deepEqual(kept(both), ["keep=1", "keep="], "the flag was set for a stop that had to end the operator too");
 });
 
 test("a half-done earlier copy is cleared, and the folder is made again after a swap that stopped", async () => {

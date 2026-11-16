@@ -100,7 +100,7 @@ function field() {
     AbortSignal: { timeout: () => undefined },
     CardMarkdown: { render: (text: unknown) => String(text || "") },
     fetch: () => Promise.resolve({ ok: true, status: 200, json: async () => ({}) }),
-    els: {}, lastState: { boxes: [] }, selectedId: null, activeOwner: "lane", lastSel: {},
+    els: {}, lastState: { boxes: [] }, selectedId: null, activeProject: "lane", lastSel: {},
     select() {}, deselect() {},
   };
   vm.createContext(sandbox);

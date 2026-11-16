@@ -25,14 +25,14 @@ const BOARD = `http://127.0.0.1:${PORT}`;
 // run with no app installed: the board is up, and the line on how to see it
 const UP = ["Board up on " + BOARD, "Facilitator is live!", "To see the board on your Mac, install the Facilitator app: facilitator app install"];
 const INSTRUCTIONS = {
-  facilitator: "Attach your board listener: run the RUNBOOK listen loop with owner=facilitator and answer claims per doctrine. Server is already running.",
-  example: "Attach to the facilitator board: read the facilitator repo's RUNBOOK.md, then run the listen loop with owner=example and answer claims per doctrine. Server is already running.",
+  facilitator: "Attach your board listener: run the RUNBOOK listen loop with project=facilitator and answer claims per doctrine. Server is already running.",
+  example: "Attach to the facilitator board: read the facilitator repo's RUNBOOK.md, then run the listen loop with project=example and answer claims per doctrine. Server is already running.",
 };
 // lanes as older versions had them, with the tmux, instruction and prompt
 // that run no longer reads
 const LANES = [
-  { owner: "facilitator", tmux: "my-facilitator-session", dir: "/tmp/facilitator-lane", instruction: INSTRUCTIONS.facilitator, prompt: "You are the facilitator agent." },
-  { owner: "example", tmux: "my-project-session", dir: "/tmp/example-lane", instruction: INSTRUCTIONS.example, prompt: "You are the second agent." },
+  { project: "facilitator", tmux: "my-facilitator-session", dir: "/tmp/facilitator-lane", instruction: INSTRUCTIONS.facilitator, prompt: "You are the facilitator agent." },
+  { project: "example", tmux: "my-project-session", dir: "/tmp/example-lane", instruction: INSTRUCTIONS.example, prompt: "You are the second agent." },
 ];
 
 let fixtureDir: string;
@@ -213,7 +213,7 @@ test("run stops on lanes it cannot use before it starts anything", async () => {
   const cases: Record<string, [object, RegExp]> = {
     "has no lanes": [{ port: PORT }, /^run\.config\.json has no "lanes"/],
     "has a lane that is not an object": [{ port: PORT, lanes: ["facilitator"] }, /^run\.config\.json: lane 1 must be an object, not a string/],
-    "has a lane with no `owner`": [{ port: PORT, lanes: [{ tmux: "x" }] }, /^run\.config\.json: lane 1 has no "owner"/],
+    "has a lane with no `project`": [{ port: PORT, lanes: [{ tmux: "x" }] }, /^run\.config\.json: lane 1 has no "project"/],
   };
   for (const [what, [config, says]] of Object.entries(cases)) {
     const done = await run(["run"], { config });
@@ -234,7 +234,7 @@ test("lanes from older versions still work: their tmux, instruction and prompt a
     assert.equal(done.stderr, "", args.join(" "));
     assert.deepEqual(reached(done.calls), [], `${args.join(" ")} reached an agent's session`);
   }
-  const bare = [{ owner: "facilitator" }, { owner: "example", tmux: "my-project-session" }];
+  const bare = [{ project: "facilitator" }, { project: "example", tmux: "my-project-session" }];
   for (const args of [["run"], ["run", "--attach"], ["run", "--spawn"]]) {
     const done = await run(args, { config: { port: PORT, lanes: bare } });
     assert.equal(done.code, 0, `${args.join(" ")}: ${done.stderr}`);
@@ -244,10 +244,10 @@ test("lanes from older versions still work: their tmux, instruction and prompt a
 });
 
 test("a config that works is read exactly as before", async () => {
-  await writeConfig({ port: "8899", lanes: [{ owner: "facilitator" }] });
+  await writeConfig({ port: "8899", lanes: [{ project: "facilitator" }] });
   const code = `${loadCli()}\nprint(json.dumps(cli.load_config()))`;
   const { stdout } = await execFileAsync("python3", ["-c", code], { cwd: fixtureDir });
-  assert.deepEqual(JSON.parse(stdout), { port: "8899", lanes: [{ owner: "facilitator" }] });
+  assert.deepEqual(JSON.parse(stdout), { port: "8899", lanes: [{ project: "facilitator" }] });
   await writeConfig({ port: 8899 });
   const bare = await execFileAsync("python3", ["-c", code], { cwd: fixtureDir });
   assert.deepEqual(JSON.parse(bare.stdout), { port: 8899 });

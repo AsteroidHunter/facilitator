@@ -119,7 +119,7 @@ function board(){
     setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, setInterval: c.setInterval, clearInterval: c.clearInterval,
     Date: { now: c.now },
     noteDoing(){}, curtainTrouble(){}, curtainDrawn(){}, curtain: null, els: {}, miniEls: {}, sentAskHeld(){},
-    deskStill: () => false, drawIdle(){}, deskBehind: () => false, validateActiveOwner: () => false,
+    deskStill: () => false, drawIdle(){}, deskBehind: () => false, validateActiveProject: () => false,
     onboardingWatch(){ watched.push("onboarding"); }, speechWatch(){}, crashNotices(){}, chimeWatch(){}, drawClock(){},
     // the cover over the downloads the agents wait on (setupView), never up here
     setupCover: { isOpen: () => false }, setupWatch(){},

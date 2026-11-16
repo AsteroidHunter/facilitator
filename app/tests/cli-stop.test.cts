@@ -893,7 +893,7 @@ async function buildLive(ignoreTerm: boolean) {
   await writeFile(path.join(dataOf(board), "run.config.json"), JSON.stringify({ port: live.port, lanes: [] }));
   await writeFile(path.join(dataOf(board), "seed.json"), JSON.stringify({
     title: "cli stop fixture",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" }],
   }));
   // a tree with a .venv uses it, as the real launch would; one without falls back to this interpreter
   const venv = path.join(ROOT, "..", "data", ".venv");

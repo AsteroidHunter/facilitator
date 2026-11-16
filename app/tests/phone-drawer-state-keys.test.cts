@@ -57,7 +57,7 @@ function phone({ menu = 'tickets', section = 'todo', bucket = 'meta' }: { menu?:
     localStorage: { getItem: () => null, setItem() {} },
     window: {}, matchMedia: () => ({ matches: false }),
     tickets: 'tickets', homeOpen: false, phoneDeveloperMode: false,
-    activeOwner: 'lane', selectedId: 'c1', els: { c1: { ta: targets.ta, titleEl: targets.title, ...chips(section) } },
+    activeProject: 'lane', selectedId: 'c1', els: { c1: { ta: targets.ta, titleEl: targets.title, ...chips(section) } },
     lastState: { boxes: [{ id: 'c1', bucket }, { id: 'c2', bucket }] },
     drawerOpen: () => state.menu === 'tickets', menuOut: () => state.menu,
     curView: () => 'todo',

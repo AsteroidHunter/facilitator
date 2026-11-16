@@ -77,7 +77,7 @@ before(async () => {
   await cp(path.join(ROOT, "fonts"), path.join(app, "fonts"), { recursive: true });
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "web fonts fixture board",
-    items: [{ id: "0", bucket: "now", title: "An invented card", owner: "facilitator", context: "Invented." }],
+    items: [{ id: "0", bucket: "now", title: "An invented card", project: "facilitator", context: "Invented." }],
   }));
   const python = process.env.FACILITATOR_TEST_PYTHON ||
     execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();

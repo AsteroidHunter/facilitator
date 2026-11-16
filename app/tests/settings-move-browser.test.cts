@@ -146,8 +146,8 @@ before(async () => {
   place = box.sandbox("settings-move", { config: { port: base }, seed: {
     title: "settings move board",
     items: [
-      { id: "0", bucket: "meta", title: "Plan the move", owner: "facilitator" },
-      { id: "1", bucket: "meta", title: "Try the board at its new address", owner: "facilitator" },
+      { id: "0", bucket: "meta", title: "Plan the move", project: "facilitator" },
+      { id: "1", bucket: "meta", title: "Try the board at its new address", project: "facilitator" },
     ],
   } });
   fs.cpSync(path.join(box.ROOT, "assets"), path.join(place.app, "assets"), { recursive: true });

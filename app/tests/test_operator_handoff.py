@@ -145,8 +145,7 @@ The new conversation from the doc (HANDOFF_GOES_AHEAD on, as above):
             handoff turn
 
 A handoff that fails half way (the record at each stage; the stand-in's
-FAKE_ACP_NEW_SESSION, FAKE_ACP_RESUME_TROUBLE and FAKE_ACP_CRASH; the host tests'
-stand-in host):
+FAKE_ACP_NEW_SESSION, FAKE_ACP_RESUME_TROUBLE and FAKE_ACP_CRASH):
 
   restarts  due stays due across a restart; a record left writing by an
             operator that was killed goes back to due with the try counted, and
@@ -178,11 +177,8 @@ stand-in host):
   setting   with a doc kept, a pick of the other agent starts it from the doc;
             a raised threshold or a compaction leaves a handoff past due to its
             steps (with a scripted client)
-  host      the app's agent host going in the handoff turn counts no try and
-            posts nothing, and the handoff goes on once it answers; going in the
-            new conversation's first turn brings that conversation back for its
-            card; while it is away at fresh due the card waits, and the new
-            conversation starts once it answers
+  end       the operator's own end in the handoff turn counts no try and
+            posts nothing, and the handoff goes on once the operator is back
   two       two lanes due at once each write their own doc and start their own
             new conversation
 
@@ -194,8 +190,7 @@ A newer operator and the handoff turn:
             this one) and the operator is not quiet (Lanes.nothing_running, which
             the app's update waits for); once the turn ends it no longer does,
             whether the doc was kept or refused, the turn's time limit stopped
-            it, its program ended, the app's agent host went or the operator
-            ended
+            it, its program ended or the operator ended
 
     python3 -B -m unittest tests/test_operator_handoff.py -v
 """
@@ -436,7 +431,7 @@ class Handoff(unittest.TestCase):
         return len([n for n in list(mine.notes) if words in n])
 
     def unread(self, lane):
-        status, said = self.board.call("GET", "/unread?owner=" + lane)
+        status, said = self.board.call("GET", "/unread?project=" + lane)
         self.assertEqual(status, 200, said)
         return said["queued"]
 
@@ -640,8 +635,10 @@ class Handoff(unittest.TestCase):
     # -- running
     def test_nothing_ends_while_a_turn_is_open(self):
         mine, lane, _ = self.started("turn-open", FAKE_ACP_STALL="1")
-        self.say(lane, "Stuck", "stall here")
-        self.assertTrue(until(lambda: self.board.holds_claim(lane), 10))
+        card = self.say(lane, "Stuck", "stall here")
+        # the operator's own record of the open turn, not the board's claim, which comes a moment before the agent
+        # has the card (a claim not yet confirmed is let go when the agent goes off)
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 10))
         self.assertFalse(mine.start_fresh(lane, HANDOFF))
         self.stays(mine, lane)
         self.assertNotIn("fresh", self.entry(lane))
@@ -1689,7 +1686,8 @@ class Handoff(unittest.TestCase):
         self.assertEqual(again.running(), [lane], again.notes)
         # the new conversation, which started the worker, is the one told it ended; the old one is never resumed
         self.assertEqual(self.picked_up(), [("resume", "fake-session-2")])
-        self.assertTrue(until(lambda: self.prompts_seen()[-1] == lanes.cards.worker_ended_text(held), 10))
+        told = lanes.cards.workers_cut_off_text(held, [], "fake", held_open=True)     # its own turn on the card too
+        self.assertTrue(until(lambda: self.prompts_seen()[-1] == told, 10))
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10), again.notes)
         self.assertEqual(self.entry(lane)["past_sessions"], ["fake-session-1"])
         time.sleep(1)
@@ -1712,6 +1710,36 @@ class Handoff(unittest.TestCase):
         self.assertTrue(reply and reply.startswith("ECHO: "), reply)
         self.assertTrue(self.prompts_seen()[-1].endswith(lanes.cards.ENDED_NOTE))
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10), again.notes)
+
+    def test_a_worker_the_new_conversation_started_before_it_answered_is_kept_in_the_marks_copy_and_told_after_a_restart(self):
+        ends = self.root / ("ends-%d" % Handoff.count)
+        ends.mkdir()
+        mine, lane, folder = self.started("gap-background", {"background_subagents": True}, FAKE_ACP_WORKERS=str(ends),
+                                          FAKE_ACP_PERMISSION="both")
+        self.assertTrue(mine.start_fresh(lane, HANDOFF))
+        # the new conversation starts a background worker and then asks for an OK: its first turn is open
+        card = self.next_card(mine, lane, folder, "run something, then start a background worker called alpha")
+        kept = {"card": card, "name": "alpha", "id": "a1", "call": "toolu_w1"}
+        copy = lambda: ((self.entry(lane) or {}).get("fresh") or {}).get("entry") or {}
+        self.assertTrue(until(lambda: copy().get("workers") == [kept], 20), (copy(), mine.notes[-5:]))
+        # the record is still the previous conversation's, whose workers it does not hold; the mark's copy is the
+        # new conversation's own, which a restart brings back with them
+        self.assertEqual(self.entry(lane)["workers"], [])
+        self.assertEqual(copy()["session"], "fake-session-2")
+        # a restart brings the new conversation back, never the old one, and tells it of the worker, with its ID
+        mine.close_all()
+        again = self.generation({"background_subagents": True}, FAKE_ACP_WORKERS=str(ends), FAKE_ACP_PERMISSION="both")
+        for thread in again.reload():
+            thread.join(60)
+        self.assertEqual(again.running(), [lane], again.notes)
+        self.assertEqual(self.picked_up(), [("resume", "fake-session-2")])
+        told = lanes.cards.workers_cut_off_text(card, [kept], "fake")
+        # (not told what it is a second time: it had been, with its first card)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 30), self.prompts_seen()[-2:])
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 20), again.notes)
+        self.assertEqual(self.entry(lane)["past_sessions"], ["fake-session-1"])
+        self.assertTrue(until(lambda: self.entry(lane)["cut_off_workers"] == [], 20), self.entry(lane))
+        self.assertEqual(self.entry(lane)["workers"], [kept])
 
     # -- the new conversation does not start, or fails before it answers
     def test_a_new_conversation_that_cannot_start_counts_a_try_and_the_old_one_ends_again_with_no_limit(self):
@@ -1908,98 +1936,27 @@ class Handoff(unittest.TestCase):
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
         self.assertEqual((self.entry(lane)["agent"], self.entry(lane)["past_sessions"]), ("other", ["fake-session-1"]))
 
-    # -- the app's agent host going away
-    def hosted(self, name, **env):
-        """A running agent whose program the app's agent host runs (the host tests' stand-in host), its
-        handoff able to go ahead. The table entry's env is returned, so a test changes what the next
-        program does."""
-        from test_operator_host import StandInHost
-        self.goes_ahead()
-        self.use(1000)
-        sock = self.folder / ("host-%d.sock" % Handoff.count)
-        host = StandInHost(sock, {"fake": [sys.executable, FAKE]}, board.read_secret(self.folder / "operator.key"))
-        self.addCleanup(host.cleanup)
-        lane, folder = self.lane(name)
-        given = {**self.env, "FAKE_ACP_HANDOFF_TEXT": DOC, **env}
-        table = {"fake": {"label": "The fake agent", "program": sys.executable, "args": [FAKE], "env": given,
-                          "node": 22}}
-        notes = []
-        mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file, table=table, home=str(self.allowed),
-                           note=notes.append, host=str(sock),
-                           environ={"PATH": "", "HOME": os.environ["HOME"], "FACILITATOR_NODE": "/nowhere/node"})
-        mine.notes, mine.wait_seconds, mine.handoff_skill = notes, 2, str(self.skill)
-        self.addCleanup(mine.close_all)
-        with mock.patch.object(lanes, "now", lambda: FIXED):
-            mine.start(lane, "fake", "", "haiku", str(folder), name)
-        card = self.say(lane, "First", "words of the first card")
-        self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
-        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
-        return mine, lane, folder, self.handoffs_of(lane), host, given
-
-    def test_the_hosts_going_in_the_handoff_turn_counts_no_try_and_the_handoff_goes_on_once_it_answers(self):
-        mine, lane, folder, handoffs, host, given = self.hosted("host-writing", FAKE_ACP_HANDOFF="stall")
+    # -- the operator's own end
+    def test_the_operators_end_in_the_handoff_turn_counts_no_try_and_the_handoff_goes_on_when_it_is_back(self):
+        mine, lane, folder, handoffs = self.writes("end-writing", how="stall")
         before = self.posts()
         card = self.due_now(lane)
         self.assertTrue(until(lambda: len(self.handoff_prompts()) == 1, 20), mine.notes)
-        host.crash()
-        self.assertTrue(until(lambda: lane not in mine.running(), 20), mine.notes)
-        # the host's going is recorded (off) and the turn rolled back (due, no try) on two threads
-        self.assertTrue(until(lambda: (self.entry(lane)["state"], self.stage(lane), self.tries(lane))
-                              == ("off", "due", 0), 10), (self.entry(lane), mine.notes))
+        mine.close_all()        # Quit, an update of the operator: its agents end with it
+        self.assertEqual(mine.running(), [])
+        # the turn the end cut short is rolled back with no try counted, and the agent has not failed
+        self.assertTrue(until(lambda: (self.stage(lane), self.tries(lane)) == ("due", 0), 10),
+                        (self.entry(lane), mine.notes))
         self.assertIsNone(self.entry(lane).get("failures"))
         self.assertEqual(self.posts(), {**before, card: 1})
-        # the app is open again: the next card picks the conversation up, and the handoff goes on
-        given["FAKE_ACP_HANDOFF"] = "write"
-        host.listen()
+        # the operator is back: the next card picks the conversation up, and the handoff goes on
+        again = self.again(FAKE_ACP_HANDOFF="write")
         with mock.patch.object(lanes, "now", lambda: LATER):
-            second = self.next_card(mine, lane, folder, "words after the app came back")
-            self.assertEqual(self.reply_of(second), "ECHO: words after the app came back")
-            self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 20), mine.notes)
+            second = self.next_card(again, lane, folder, "words after the operator came back")
+            self.assertEqual(self.reply_of(second), "ECHO: words after the operator came back")
+            self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 20), again.notes)
         self.assertEqual((self.tries(lane), self.picked_up()), (1, [("resume", "fake-session-1")]))
         self.assertEqual(self.posts(), {**before, card: 1, second: 1})
-
-    def test_the_hosts_going_in_the_new_conversations_first_turn_brings_that_conversation_back(self):
-        mine, lane, folder, handoffs, host, given = self.hosted("host-first", FAKE_ACP_HANDOFF="write")
-        self.ended_for_doc(lane)
-        self.assertTrue(until(lambda: mine.running() == [], 15))
-        given["FAKE_ACP_STALL"] = "1"
-        self.use(20000)
-        card = self.next_card(mine, lane, folder, "stall here")
-        self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 20), mine.notes)
-        host.crash()
-        self.assertTrue(until(lambda: lane not in mine.running(), 20), mine.notes)
-        left = self.entry(lane)
-        self.assertEqual((left["state"], left["session"], left["working"], left.get("failures")),
-                         ("running", "fake-session-1", [card], None))
-        self.assertFalse(self.board.card(card).get("reply"))
-        # the app is open again: the new conversation, whose turn the host cut off, comes back for its card
-        del given["FAKE_ACP_STALL"]
-        host.listen()
-        mine.want([])
-        self.assertTrue(until(lambda: lane in mine.running(), 40), mine.notes)
-        self.assertEqual(self.picked_up(), [("resume", "fake-session-2")])
-        reply = self.reply_of(card)
-        self.assertTrue(reply.startswith("ECHO: "), reply)
-        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10), mine.notes)
-        self.assertEqual(self.entry(lane)["past_sessions"], ["fake-session-1"])
-        self.assertEqual(self.posts()[card], 1)
-
-    def test_while_the_host_is_away_at_fresh_due_the_card_waits_and_the_new_conversation_starts_after(self):
-        mine, lane, folder, handoffs, host, given = self.hosted("host-away", FAKE_ACP_HANDOFF="write")
-        self.ended_for_doc(lane)
-        self.assertTrue(until(lambda: mine.running() == [], 15))
-        host.stop_listening()       # the app is closed
-        self.use(20000)
-        card = self.next_card(mine, lane, folder, "words while the app is closed")
-        time.sleep(2)
-        self.assertFalse(self.board.card(card).get("reply"))
-        self.assertEqual((self.stage(lane), self.tries(lane)), ("fresh due", 1))
-        self.assertIsInstance(self.entry(lane)["fresh"], dict)
-        host.listen()
-        self.wants(mine, lane, folder)
-        self.assertEqual(self.reply_of(card), "ECHO: words while the app is closed")
-        self.assertTrue(self.prompts_seen()[-1].startswith(self.first_prompt(lane, folder, card, text=DOC)))
-        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
 
     # -- two lanes
     def test_two_lanes_due_at_once_each_write_their_doc_and_start_their_own_new_conversation(self):
@@ -2098,14 +2055,6 @@ class Handoff(unittest.TestCase):
         self.in_the_handoff_turn(mine, lane)
         self.assertTrue(until(lambda: (self.entry(lane)["state"], self.stage(lane)) == ("failed", "due"), 30),
                         (self.entry(lane), mine.notes))
-        self.assertEqual(lanes.mid_turn(self.folder), [])
-
-    def test_a_newer_operator_waits_for_a_handoff_turn_until_the_apps_agent_host_goes(self):
-        mine, lane, folder, handoffs, host, given = self.hosted("waits-host", FAKE_ACP_HANDOFF="stall")
-        self.in_the_handoff_turn(mine, lane)
-        host.crash()
-        self.assertTrue(until(lambda: (self.entry(lane)["state"], self.stage(lane), self.tries(lane))
-                              == ("off", "due", 0), 20), (self.entry(lane), mine.notes))
         self.assertEqual(lanes.mid_turn(self.folder), [])
 
     def test_a_newer_operator_waits_for_a_handoff_turn_until_the_operator_ends(self):
@@ -2305,7 +2254,7 @@ class Moment(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.mine.api = Api(answer)
                 self.assertEqual(self.mine._lane_waits(), waits)
-                self.assertEqual(self.mine.api.asked, [("GET", "/unread", {"owner": "demo"})])
+                self.assertEqual(self.mine.api.asked, [("GET", "/unread", {"project": "demo"})])
 
     def test_going_off_and_the_safe_moment_are_never_decided_together(self):
         self.report(150000)

@@ -229,6 +229,8 @@ interface HostState {
   projects?: BoardProject[];
   tabs?: BoardTabs;
   pwds?: Record<string, string>;
+  // the projects whose folder is in question, in the board's reading and the phone's (folderTroubleLine)
+  folderTrouble?: Record<string, FolderTrouble>;
   // each lane's workspaces, in the board's reading: what the board's poolScope reads off
   // the reading it is handed (curWs)
   workspaces?: Record<string, Workspace[]>;

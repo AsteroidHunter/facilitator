@@ -117,10 +117,10 @@ function makeCard(env: ReturnType<typeof makeSandbox> & { main?: OmniMotionNode 
   const record: OmniMotionCard = { box, titleEl, ta, arc, tocTitle };
   sandbox.els.m9 = record;
   sandbox.lastState = { boxes: [
-    { id: "m1", owner: "facilitator", title: "Omni Ticket #1" },
-    { id: "m2", owner: "facilitator", title: "Omni Ticket #2" },
-    { id: "m3", owner: "other", title: "Omni Ticket #5" },
-    { id: "m9", owner: "facilitator", title },
+    { id: "m1", project: "facilitator", title: "Omni Ticket #1" },
+    { id: "m2", project: "facilitator", title: "Omni Ticket #2" },
+    { id: "m3", project: "other", title: "Omni Ticket #5" },
+    { id: "m9", project: "facilitator", title },
   ] };
   sandbox.syncOmniCard(record, { title });
   return record;
@@ -190,14 +190,14 @@ test("only the canonical title is an Omni ticket, as the server reads it", () =>
 test("the next number is the lane's highest canonical number plus one", () => {
   const { sandbox } = makeSandbox();
   const boxes = [
-    { owner: "facilitator", title: "Omni Ticket #1" }, { owner: "facilitator", title: "Omni Ticket #4" },
-    { owner: "facilitator", title: "Omni Card #9" }, { owner: "other", title: "Omni Ticket #7" },
-    { owner: "facilitator", title: "ticket omni" }, { title: "Omni Ticket #6" },
+    { project: "facilitator", title: "Omni Ticket #1" }, { project: "facilitator", title: "Omni Ticket #4" },
+    { project: "facilitator", title: "Omni Card #9" }, { project: "other", title: "Omni Ticket #7" },
+    { project: "facilitator", title: "ticket omni" }, { title: "Omni Ticket #6" },
   ];
   assert.equal(sandbox.omniNextNumber(boxes, "facilitator"), 7);   // gaps are never reused
   assert.equal(sandbox.omniNextNumber(boxes, "other"), 8);
   assert.equal(sandbox.omniNextNumber(boxes, "empty"), 1);
-  assert.equal(sandbox.omniNextNumber([{ owner: "a", title: "Omni Ticket #40" }], "a"), 41);   // no cap
+  assert.equal(sandbox.omniNextNumber([{ project: "a", title: "Omni Ticket #40" }], "a"), 41);   // no cap
 });
 
 test("a committed title lights the way in and the way out, and reduced motion lights nothing", () => {

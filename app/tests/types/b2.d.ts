@@ -121,8 +121,8 @@ interface NextCardLeavingOutside {
 // node's http server, named so an interface can extend it
 type LoopbackPortHttpServer = import("node:http").Server;
 // an http server a test binds to a loopback port and then reads the port of
-// (no-scrollbars' freePort, file-navigator-regressions' fixture server): bound to a
-// port, its address is the port's, never a pipe's name
+// (file-navigator-regressions' and file-navigator-editor-regressions' fixture
+// servers): bound to a port, its address is the port's, never a pipe's name
 interface LoopbackPortServer extends LoopbackPortHttpServer {
   address(): import("node:net").AddressInfo;
 }
@@ -377,7 +377,7 @@ declare var fileNavList: any;
 declare var shownId: any;
 // the frames the fourth test's sampler keeps on the window (limits-at-once.test.cts)
 declare var __frames: any;
-// index.html's tabClosed(owner, state) (home-picker.test.cts)
+// index.html's tabClosed(project, state) (home-picker.test.cts)
 declare var tabClosed: any;
 // the name of a css animation, as CSSAnimation has it: the animations
 // home-picker.test.cts's page callbacks read off document.getAnimations() are told

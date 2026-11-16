@@ -1,8 +1,9 @@
 // the RunAsNode fuse stays off in every build, with no app built or run: the build
 // script's fuseConfig (scripts/build.mjs) is read out of the script and called for both
-// of its answers, and every flipFuses in the script takes its fuses from it. the app runs
-// the agents' adapters on its own node in utility processes, never as a node of its own
-// (agent-host.js); tests/electron-only.test.cts reads the fuses back from a built app
+// of its answers, and every flipFuses in the script takes its fuses from it. the agents' adapters
+// are run by the board's operator, as child processes of its own on the copy of Node the app
+// carries, so the app is never a node of its own; tests/electron-only.test.cts reads the fuses
+// back from a built app
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");

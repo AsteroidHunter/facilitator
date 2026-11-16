@@ -37,11 +37,11 @@ before(async () => {
   }
   session = await browser.target().createCDPSession();
   board = await startBoard({ extra: EXTRA, config: { compose_format_default: false } });
-  const made1 = await board.call("POST", "/create?owner=facilitator", "Short title");
+  const made1 = await board.call("POST", "/create?project=facilitator", "Short title");
   shortId = JSON.parse(made1.text).id;
   await board.call("POST", "/reply?box=" + shortId, ANSWER);
   await board.call("POST", "/send?box=" + shortId + "&by=agent&agent=x", "A sent message of a few words");
-  const made2 = await board.call("POST", "/create?owner=facilitator", "Another card in the list, with a title that wraps to a second line in the list");
+  const made2 = await board.call("POST", "/create?project=facilitator", "Another card in the list, with a title that wraps to a second line in the list");
   await board.call("POST", "/reply?box=" + JSON.parse(made2.text).id, "Another answer");
   await settle(1100);
 });

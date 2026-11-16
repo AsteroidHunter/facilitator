@@ -105,8 +105,8 @@ class ClaimHold(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="claim-hold-run-")).resolve()
         (self.dir / "seed.json").write_text(json.dumps({"title": "claim hold", "items": [
-            {"id": "m1", "bucket": "meta", "title": "A long job", "owner": "facilitator"},
-            {"id": "m2", "bucket": "meta", "title": "Another card", "owner": "facilitator"},
+            {"id": "m1", "bucket": "meta", "title": "A long job", "project": "facilitator"},
+            {"id": "m2", "bucket": "meta", "title": "Another card", "project": "facilitator"},
         ]}))
         self.paths = mock.patch.multiple(
             S, STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
@@ -126,12 +126,12 @@ class ClaimHold(unittest.TestCase):
         S._load()
         # a second lane, whose listen calls sweep the steal-back too
         S._state["projects"] = [{"id": "demo", "name": "demo", "dir": "/home/you/demo"}]
-        S._register_owner("demo")
+        S._register_lane("demo")
         for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
             S._state[field].setdefault("demo", empty)
-        for ow in S.OWNERS:
-            S._waiters[ow] = 0
-            S._last_wait[ow] = 0.0
+        for lane in S.LANES:
+            S._waiters[lane] = 0
+            S._last_wait[lane] = 0.0
         S._save()
         self.app = S.build_app()
 
@@ -163,7 +163,7 @@ class ClaimHold(unittest.TestCase):
         S._typed_at.clear()     # past the person's typing hold
         status, claim = self.listen()
         self.assertEqual((status, claim.get("box")), (200, "m1"), claim)
-        status, said = self.agent("POST", "/ack", "owner=facilitator&token=" + claim["ack"])
+        status, said = self.agent("POST", "/ack", "project=facilitator&token=" + claim["ack"])
         self.assertEqual((status, said.get("ok")), (200, True), said)
         self.assertEqual(S._state["busy"]["facilitator"], "m1")
         if keep:
@@ -172,7 +172,7 @@ class ClaimHold(unittest.TestCase):
 
     def listen(self, keep=None):
         """One listen call on the lane that answers at once: (status, answer)."""
-        query = "owner=facilitator&timeout=0&agent=opus" + ("&keep=" + keep if keep else "")
+        query = "project=facilitator&timeout=0&agent=opus" + ("&keep=" + keep if keep else "")
 
         async def listen():
             stays = asyncio.Event()     # the listener stays on the line until it is answered
@@ -199,7 +199,7 @@ class ClaimHold(unittest.TestCase):
         async def listening():
             done = asyncio.Event()
             listen = asyncio.ensure_future(ask(self.app, "GET", "/wait",
-                                               "owner=facilitator&timeout=60&agent=opus&keep=" + receipt,
+                                               "project=facilitator&timeout=60&agent=opus&keep=" + receipt,
                                                headers=CURL, until=done))
             while not S._keepers.get("facilitator", {}).get(receipt):
                 await asyncio.sleep(0.01)
@@ -258,7 +258,7 @@ class ClaimHold(unittest.TestCase):
         S._state["inbox"].remove("m1")
         status, claim = self.listen()
         self.assertEqual((status, claim.get("box")), (200, "m2"), claim)
-        self.assertEqual(self.agent("POST", "/ack", "owner=facilitator&token=" + claim["ack"])[0], 200)
+        self.assertEqual(self.agent("POST", "/ack", "project=facilitator&token=" + claim["ack"])[0], 200)
         self.assertNotEqual(claim["ack"], receipt)
         S._wait_enter("facilitator", "opus", claim["ack"])
         try:
@@ -305,10 +305,10 @@ class ClaimHold(unittest.TestCase):
     def test_held_1_gives_the_claims_receipt_and_a_listener_naming_it_keeps_the_claim(self):
         receipt = self.claimed(keep=True)
         self.later(2 * MINUTE)      # the operator holding it ended
-        status, fresh = self.agent("GET", "/fresh", "owner=facilitator")
+        status, fresh = self.agent("GET", "/fresh", "project=facilitator")
         self.assertEqual((status, fresh.get("box")), (200, "m1"))
         self.assertNotIn("ack", fresh)
-        status, fresh = self.agent("GET", "/fresh", "owner=facilitator&held=1")
+        status, fresh = self.agent("GET", "/fresh", "project=facilitator&held=1")
         self.assertEqual((status, fresh.get("box"), fresh.get("ack")), (200, "m1", receipt))
         # the operator that came back hands the card to its agent again and names the claim
         S._wait_enter("facilitator", "opus", receipt)
@@ -323,7 +323,7 @@ class ClaimHold(unittest.TestCase):
         self.sweep()
         self.assertFalse(self.held())
         # a lane holding nothing gives no receipt
-        status, fresh = self.agent("GET", "/fresh", "owner=facilitator&held=1")
+        status, fresh = self.agent("GET", "/fresh", "project=facilitator&held=1")
         self.assertEqual((status, fresh.get("box"), "ack" in fresh), (200, None, False))
 
     def test_a_terminal_listeners_claim_is_kept_for_15_minutes_as_before(self):
@@ -391,7 +391,7 @@ class ClaimHold(unittest.TestCase):
         S._typed_at.clear()
         status, claim = self.listen()
         self.assertEqual((status, claim.get("box"), claim.get("messages")), (200, "m1", ["and one more thing"]))
-        status, said = self.agent("POST", "/ack", "owner=facilitator&token=" + claim["ack"])
+        status, said = self.agent("POST", "/ack", "project=facilitator&token=" + claim["ack"])
         self.assertEqual(status, 200, said)
         # with nothing after the claim, the card rests as it was before anything waited, still the agent's turn
         status, said = self.agent("POST", "/release", "box=m1&claim=" + claim["ack"])

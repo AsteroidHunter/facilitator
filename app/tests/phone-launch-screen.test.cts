@@ -115,7 +115,7 @@ before(async () => {
   await cp(path.join(ROOT, "assets"), path.join(app, "assets"), { recursive: true });
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: BOARD_SECRETS[0],
-    items: [{ id: "0", bucket: "now", title: BOARD_SECRETS[1], owner: "facilitator",
+    items: [{ id: "0", bucket: "now", title: BOARD_SECRETS[1], project: "facilitator",
               context: BOARD_SECRETS[2] }],
   }));
   const python = process.env.FACILITATOR_TEST_PYTHON ||

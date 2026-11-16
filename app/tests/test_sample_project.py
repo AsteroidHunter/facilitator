@@ -127,7 +127,7 @@ class SampleProject(unittest.TestCase):
         board's."""
         S._load()
         with S._lock:
-            S._sync_owner_registries()
+            S._sync_lane_registries()
         self.app = S.build_app()
 
     # -- cases
@@ -135,10 +135,13 @@ class SampleProject(unittest.TestCase):
         made = self.sample()
         self.assertEqual(made, {"ok": True, "path": str(self.folder), "made": True, "id": "facilitator-sample"})
         projects, board = self.projects()
+        # it keeps what its folder is, as any project of this Mac does, so a rename of it is followed
+        identity = projects["facilitator-sample"].pop("folder_id", None)
+        self.assertEqual(identity, S._folder_identity(str(self.folder)))
         self.assertEqual(projects, {"facilitator-sample": {"id": "facilitator-sample", "name": "facilitator-sample",
                                                            "dir": str(self.folder), "sample": True}})
         self.assertEqual(board["pwds"]["facilitator-sample"], str(self.folder))
-        cards = [b for b in board["boxes"] if b["owner"] == "facilitator-sample"]
+        cards = [b for b in board["boxes"] if b["project"] == "facilitator-sample"]
         self.assertEqual([b["title"] for b in cards], ["Omni Ticket #1"])
         self.assertIn(cards[0]["replyFull"],
                       [g.replace("{name}", "facilitator-sample") + "\n\n" + t
@@ -149,7 +152,7 @@ class SampleProject(unittest.TestCase):
         self.restart()
         self.assertEqual(self.sample(), {**made, "made": False})
         self.assertEqual(list(self.projects()[0]), ["facilitator-sample"])
-        self.assertEqual(len([b for b in self.saved()["boxes"] if b["owner"] == "facilitator-sample"]), 1)
+        self.assertEqual(len([b for b in self.saved()["boxes"] if b["project"] == "facilitator-sample"]), 1)
         # the phone reads the mark the same way
         with S._lock:
             phone = json.loads(S._phone_state(None, []))
@@ -163,7 +166,7 @@ class SampleProject(unittest.TestCase):
         self.assertEqual(by_hand, "facilitator-sample-2")
         for _ in range(2):
             projects, _board = self.projects()
-            self.assertEqual({ow: p.get("sample", False) for ow, p in projects.items()},
+            self.assertEqual({pid: p.get("sample", False) for pid, p in projects.items()},
                              {orchard: False, "facilitator-sample": True, by_hand: False})
             self.assertNotIn("sample", self.saved()["projects"][0])
             self.restart()
@@ -184,7 +187,7 @@ class SampleProject(unittest.TestCase):
         S.STATE_PATH.write_text(json.dumps(older))
         self.restart()
         projects, _board = self.projects()
-        self.assertEqual({ow: p.get("sample", False) for ow, p in projects.items()},
+        self.assertEqual({pid: p.get("sample", False) for pid, p in projects.items()},
                          {lane: True, orchard: False, "uplands": False})
         self.assertEqual(self.saved()["sample_flag_version"], S.SAMPLE_FLAG_VERSION)
         # the onboarding run again finds that lane rather than making another

@@ -182,7 +182,7 @@ test("two board windows and a /page view share one line, and a change is drawn i
   await settle(4000);
   for (const t of [shown, hidden, view]) assert.equal(t.reads(quiet), 0, "a page read a board that did not change");
   // a new card: each page draws it, the hidden one too
-  const made = await (await fetch(board.origin + "/create?owner=facilitator", { method: "POST", body: "A card the line rings for" })).json();
+  const made = await (await fetch(board.origin + "/create?project=facilitator", { method: "POST", body: "A card the line rings for" })).json();
   const asked = Date.now();
   const drawn = await Promise.all([
     shown.until(id => !!els[id], "the card on the board on screen", 5000, made.id),
@@ -237,7 +237,7 @@ test("under the board's lock the worker's line carries the window's cookie", { s
   await second.until(() => typeof deskLine !== "undefined" && !!deskLine && deskLine.up && !!lastState, "the line on a second window");
   // an agent's request to the line without the key or the cookie is refused
   assert.equal((await fetch(locked.origin + "/events")).status, 401);
-  const made = await (await fetch(locked.origin + "/create?owner=facilitator", { method: "POST", headers: locked.keyed(),
+  const made = await (await fetch(locked.origin + "/create?project=facilitator", { method: "POST", headers: locked.keyed(),
     body: "A card on the locked board" })).json();
   await first.until(id => !!els[id], "the card on the first window", 5000, made.id);
   await second.until(id => !!els[id], "the card on the second window", 5000, made.id);

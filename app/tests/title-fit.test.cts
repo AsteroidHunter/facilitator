@@ -881,6 +881,52 @@ test("the Mac's paste cuts a long paste at the last whole word that fits", () =>
   assert.ok(!w.fitsBoth(w.title.textContent + next.match(/^ \S+/)![0]), "the next word would not fit both cards at 20px");
 });
 
+// naming a card changes the body's own children on every key: the typing limit lays the
+// title out in a copy on the body for each card (titleLinesWith) and takes it off again, and
+// the Mac's block caret, two more children of the body, turns its "on" off and on as it
+// moves. in Chrome, the engine of the Mac app and of its narrow view, a :has() on the body
+// restyles the whole page for each of those (markCovers in card-logic.js says how), which
+// made every key of a card's name lag. so no page puts one there, or on the root
+test("a key in a card's name puts copies on the body and takes them off, so no page has a :has() on the body", () => {
+  const w = world(SHEETS.mac);
+  w.title.textContent = "Lag in card";
+  w.context.editTitle("7");
+  w.caretAtEnd();
+  const body = w.body()!;
+  const was = [...body.childNodes];
+  const own = body.insertBefore.bind(body);
+  const put: unknown[] = [];
+  body.insertBefore = ((n, ref) => { put.push(n); return own(n, ref); }) as typeof body.insertBefore;
+  for (const ch of " name typing") {
+    put.length = 0;
+    assert.equal(w.input("insertText", ch).defaultPrevented, false, JSON.stringify(ch));
+    assert.equal(put.length, w.cards.length, `${JSON.stringify(ch)}: a copy on the body for each card`);
+    assert.deepEqual(body.childNodes, was, `${JSON.stringify(ch)}: and none left there`);
+  }
+  assert.equal(w.title.textContent, "Lag in card name typing");
+
+  // every sheet each page has: its own style blocks and the shared ones it loads
+  const shared = ["card-tokens.css", "home-widgets.css", "folder-picker.css", "graph.css"]
+    .map(name => readFileSync(path.join(ROOT, name), "utf8")).join("\n");
+  for (const [name, page] of [["index.html", mac], ["m.html", phone]]) {
+    const sheet = ([...page.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join("\n") + "\n" + shared)
+      .replace(/\/\*[\s\S]*?\*\//g, "");
+    // each :has() and the compound it hangs off, read back over any brackets
+    const anchors = [...sheet.matchAll(/:has\(/g)].map(m => {
+      let i = m.index, depth = 0;
+      for (; i > 0; i--) {
+        const ch = sheet[i - 1];
+        if (ch === ")") depth++;
+        else if (ch === "(") depth--;
+        else if (!depth && /[\s{},>+~]/.test(ch)) break;
+      }
+      return sheet.slice(i, m.index);
+    });
+    assert.ok(anchors.length > 0, name);
+    assert.deepEqual(anchors.filter(a => /^(html|body|:root)\b/.test(a)), [], `${name}: a :has() on the body or the root`);
+  }
+});
+
 test("both pages fit the title where its words or its card change, and the RUNBOOK asks for two lines", () => {
   // the Mac: the snap fits the title before it measures the head; a reading that
   // renames the card fits it; every card is watched as it is made

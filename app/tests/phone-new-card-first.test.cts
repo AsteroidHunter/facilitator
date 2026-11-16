@@ -5,12 +5,11 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -23,17 +22,6 @@ let child: PhonePageServerChild;
 let fixtureDir: string;
 let origin: string;
 
-async function freePort() {
-  const server = createServer() as PhonePagePortProbe;
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const port = server.address().port;
-  await new Promise(resolve => server.close(resolve));
-  return port;
-}
-
 async function api(route: string, body: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   assert.equal(response.status, 200);
@@ -44,7 +32,7 @@ const settle: (ms: number) => Promise<void> = ms => new Promise(resolve => setTi
 
 before(async () => {
   fixtureDir = appFolder("facilitator-phone-new-first-");
-  const port = await freePort();
+  const port = await freePortPair();
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   assert.notEqual(patched, source, "test server port was not patched");
@@ -60,7 +48,7 @@ before(async () => {
   }
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "phone new card first test",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Drop meta thoughts here." }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Drop meta thoughts here." }],
   }));
 
   origin = `http://127.0.0.1:${port}`;
@@ -100,7 +88,7 @@ after(async () => {
 });
 
 test("a card made with the plus, and a card that arrives from the board, are each the first box in #cards", async () => {
-  for (let n = 1; n <= 6; n++) await api("/create?owner=facilitator", `Invented card ${n}`);
+  for (let n = 1; n <= 6; n++) await api("/create?project=facilitator", `Invented card ${n}`);
   const page: BrowserFixturePage = await browser.newPage();
   const problems: string[] = [];
   page.on("pageerror", error => problems.push("pageerror: " + error.message));
@@ -126,7 +114,7 @@ test("a card made with the plus, and a card that arrives from the board, are eac
     assert.equal(afterPlus.first, `box-${made}`, "the card made with the plus is not the first box");
     assert.equal(afterPlus.board, board + 1);
 
-    const sent = (await api("/create?owner=facilitator", "Arrived from the board")).id;
+    const sent = (await api("/create?project=facilitator", "Arrived from the board")).id;
     await page.waitForFunction(id => !!document.getElementById(`box-${id}`), { timeout: 6000 }, sent);
     const afterArrival = await page.evaluate(() => {
       const cards = document.getElementById("cards");

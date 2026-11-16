@@ -84,6 +84,17 @@ An entry says:
                and the model cycles their ends start (acp.SDK_MESSAGES); what
                the agent writes when one ends is posted on the card it was
                started for (lanes.py)
+  end_program_first  True for an agent whose own program, the one its adapter
+               starts (Claude Code), is ended before the adapter is: a close
+               sends TERM to that program and what it started while the
+               adapter's input is open and the adapter has had no signal, and
+               only then ends the adapter (acp.py, Client.close, end_program).
+               The adapter's own shutdown interrupts Claude Code, which takes
+               that for a person's stop and marks its background workers
+               stopped by the person, so it later refuses to carry them on;
+               with Claude Code already gone nothing receives the interrupt
+               (lanes.py, Workers). Left out, a close ends the adapter and its
+               program together, which Codex's workers carried on after
   group_check  True when the agent reports no end of a background shell it
                started (the Claude agent), so the operator counts a process
                below the agent that one of its commands started (acp.py,
@@ -93,10 +104,7 @@ An entry says:
 
 Starting an agent (launch) goes in this order: the name is looked up, Node is
 found (to run the adapter), the installed package is found or installed, the
-sign-in is read, and the command line is given back. In the Mac app no Node is
-looked for: the app's agent host runs the adapter on the app's own Node, from
-the installed package (launch_from's host), so only the package and the sign-in
-are needed.
+sign-in is read, and the command line is given back.
 
 Which agent a project gets when none is named and the agent model setting
 picks none (lanes.py), its Default (choose): the first of CHOICE
@@ -110,12 +118,14 @@ then, or when the person is signed in to neither, both are tried (unanswered).
 When none can start, a refusal naming the reasons, or one, when they all need
 the Node that is missing.
 
-On a paired server the only Node is the one it downloaded (fetch.install_node, in
-the operator folder's node/, only when its stamp says it came from the pinned
-tarball), and none at all until it is there. On the Mac the app's agent host
-runs every agent, and no Node of the Mac's is looked for: a program is started
-as a child process there only by the tests and the live runs, on the Node they
-name in FACILITATOR_NODE.
+The only Node an agent runs on, on a paired server and on the Mac, is the one in
+the operator folder's node/ (node_from), only when its stamp says it came from
+the pinned tarball, and none at all until it is there. On a server the operator
+downloads it (fetch.install_node); on the Mac the Facilitator app puts a copy of
+the Node it carries there at each start (desktop/electron/ts/node-copy.ts), and
+the operator starts every agent's adapter as its own child process on it. No
+Node of the Mac's own is looked for: a program is started on another Node only
+by the tests and the live runs, which name it in FACILITATOR_NODE.
 
 The installed package is the operator folder's agents/<agent>/<pin>, pin being
 the first PIN_CHARS hex digits of the pinned lockfile's SHA-256, when its stamp
@@ -201,6 +211,10 @@ KNOWN = {
         "words": "cancel",      # a plain No does not end a Claude turn, so the turn is stopped first
         "group_check": True,    # it reports no end of a background shell: its group is looked at
         "background_subagents": True,   # its turns end while a background subagent goes on
+        # the adapter's own shutdown interrupts Claude Code, which takes that for a person's stop and marks every
+        # background worker stopped by the person, so a worker the quit cut off is refused when the agent
+        # later sends it a message; Claude Code is ended first, and the workers can carry on (acp.py)
+        "end_program_first": True,
     },
     "codex": {
         "label": "Codex",
@@ -278,10 +292,10 @@ class AgentUnavailable(Exception):
 # ---- Node ---------------------------------------------------------------------------
 
 def node_places(environ=None, node_from=None):
-    """The node to try, as a list of none or one. node_from is the operator
-    folder of a paired server: its own downloaded Node (fetch.node_program), and
-    none until it is there. Anywhere else, the node a test or a live run names
-    in FACILITATOR_NODE; no other is looked for."""
+    """The node to try, as a list of none or one. node_from is an operator
+    folder, a paired server's or the Mac's: its own Node (fetch.node_program),
+    and none until it is there. Anywhere else, the node a test or a live run
+    names in FACILITATOR_NODE; no other is looked for."""
     if node_from is not None:
         own = fetch.node_program(node_from)
         return [str(own)] if own is not None else []
@@ -315,14 +329,20 @@ def find_node(floor, environ=None, node_from=None):
     return None, seen
 
 
-# on a paired server, whose agents run only on the Node it downloaded (node_from): that Node not
+# on a paired server, whose agents run only on the Node it downloaded (node_from, with server): that Node not
 # there yet, its download failed (the server's operator fills in the reason, lanes.py), and the
 # Node there that does not run. NODE_SERVER in the last two is the server's name, filled in the same
-# way (server_words), so the Mac's words for a Node of the Mac's never reach a server's card
+# way (server_words). Which words a refusal gets is chosen by the server flag alone, never by node_from,
+# which the Mac's operator passes too, so no Mac card gets a server's words
 NODE_NOT_DOWNLOADED = "Node 22 is not downloaded yet."
 NODE_FAILED = "Node 22 could not be downloaded on %s: %s."
 NODE_DOES_NOT_RUN = "The Node 22 Facilitator downloaded on %s does not run there (%s), so no agent can start on %s."
 NODE_SERVER = "this server"
+# on the Mac, whose agents run on the copy of Node the app put in the operator folder (node_from): the
+# copy not there (the operator waits for it and starts nothing, lanes.py, so this is only said to a
+# caller that asks anyway), and the copy there that does not run
+NODE_NOT_PLACED = "Facilitator's copy of Node 22 is not in place yet."
+NODE_COPY_DOES_NOT_RUN = "Facilitator's copy of Node 22 does not run (%s), so no agent can start."
 
 
 def _server_node(seen):
@@ -336,10 +356,20 @@ def _server_node(seen):
     return NODE_DOES_NOT_RUN % (NODE_SERVER, why, NODE_SERVER)
 
 
+def _mac_node(seen):
+    """The refusal for no Node on the Mac's own copy (node_from): not in place,
+    or in place and not running (it gave no version, or an older one than it
+    should)."""
+    if not seen:
+        return NODE_NOT_PLACED
+    major = seen[0][1]
+    return NODE_COPY_DOES_NOT_RUN % ("it did not say its version" if major is None else "it says it is Node %d" % major)
+
+
 def _no_node(label, floor, seen, several=False):
-    """The refusal for no Node new enough off the app's agent host and off a
-    paired server, where only the node named in FACILITATOR_NODE is used (tests
-    and live runs). several: label names more than one agent."""
+    """The refusal for no Node new enough where only the node named in
+    FACILITATOR_NODE is used (tests and live runs). several: label names more
+    than one agent."""
     majors = [m for _, m in seen if m is not None]
     if majors:
         found = "the node named in FACILITATOR_NODE is Node %s" % max(majors)
@@ -848,7 +878,7 @@ def server_words(text, name, programs=None):
 
 # ---- starting -------------------------------------------------------------------------
 
-def launch(name, table=None, environ=None, base=None, folder=None, node_from=None):
+def launch(name, table=None, environ=None, base=None, folder=None, node_from=None, server=False):
     """What it takes to start the agent called name: (argv, extra environment).
     folder is the operator's own folder, which an npm package is installed into
     when it is not installed yet; base is where the table's relative paths start
@@ -856,19 +886,18 @@ def launch(name, table=None, environ=None, base=None, folder=None, node_from=Non
     words, when the name is not in the table, Node is missing or too old, the
     program is not installed and cannot be, Claude Code is not signed in with a
     Claude plan, or Codex is not signed in with ChatGPT."""
-    argv, env, _ = launch_from(name, table, environ, base, folder, node_from=node_from)
+    argv, env, _ = launch_from(name, table, environ, base, folder, node_from=node_from, server=server)
     return argv, env
 
 
-def launch_from(name, table=None, environ=None, base=None, folder=None, host=False, node_from=None):
+def launch_from(name, table=None, environ=None, base=None, folder=None, node_from=None, server=False):
     """launch's (argv, extra environment) and the folder the program is
     started from: the folder its package is installed in, or None for a
     program that is not an npm package. The operator keeps that folder while
-    the agent runs, so tidy leaves it alone. host: the Mac app's agent host runs
-    the program, on its own Node, from that folder: no Node is looked for, and
-    argv names the program alone (the host goes by the agent's name and the
-    folder, never by argv). node_from: a paired server's operator folder, whose
-    downloaded Node is the only one used."""
+    the agent runs, so tidy leaves it alone. node_from: an operator folder, a
+    paired server's or the Mac's, whose own Node is the only one used. server:
+    node_from is a paired server's, so a refusal for want of Node says so in a
+    server's words and not the Mac's."""
     known = KNOWN if table is None else table
     entry = known.get(name) if isinstance(name, str) else None
     if not isinstance(entry, dict):
@@ -876,11 +905,13 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, host=Fal
     label = entry.get("label") or name
     argv, extra = [], {}
     node = where = None
-    if entry.get("node") and not host:
+    if entry.get("node"):
         node, seen = find_node(entry["node"], environ, node_from)
-        if node is None and node_from is not None:
+        if node is None and server:
             # never the Mac's words, which name a Node a server never uses
             raise AgentUnavailable(_server_node(seen), "node")
+        if node is None and node_from is not None:
+            raise AgentUnavailable(_mac_node(seen), "node")
         if node is None:
             raise AgentUnavailable(_no_node(label, entry["node"], seen), "node")
         argv.append(node)
@@ -907,9 +938,9 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, host=Fal
             why = read_codex_sign_in(codex, environ)
             if why is not None:
                 raise AgentUnavailable(why, "sign-in", {"codex": str(codex)})
-            # codex-acp starts process.execPath with codex.js unless CODEX_PATH names the program,
-            # which under the Mac app's own Node is the app's helper; the two MANAGED variables are
-            # the ones bin/codex.js itself sets for an npm install. Never from the environment.
+            # codex-acp starts process.execPath with codex.js unless CODEX_PATH names the program;
+            # the two MANAGED variables are the ones bin/codex.js itself sets for an npm install.
+            # Never from the environment.
             extra.update({"CODEX_PATH": str(codex), "CODEX_MANAGED_BY_NPM": "1",
                           "CODEX_MANAGED_PACKAGE_ROOT": str(where / entry.get("codex_package", "node_modules/@openai/codex"))})
     else:
@@ -1038,10 +1069,10 @@ def wanted_names(known, folder):
     return [name for name in CHOICE if name in known and said[name]]
 
 
-def choose(table=None, environ=None, base=None, folder=None, host=False, node_from=None):
+def choose(table=None, environ=None, base=None, folder=None, node_from=None, server=False):
     """The agent a project gets when none is named: the first of CHOICE in the
     table that can start here (launch_from, which installs it when it is not
-    installed yet and reads its sign-in; host and node_from as there). Raises
+    installed yet and reads its sign-in; node_from and server as there). Raises
     AgentUnavailable naming each one's reason, one to a line, when none can;
     when no Node new enough for any of them is found, that one reason, naming
     them all (on a paired server, the one reason its own Node gives). Its kind
@@ -1050,7 +1081,7 @@ def choose(table=None, environ=None, base=None, folder=None, host=False, node_fr
     reasons = []
     for name in wanted_names(known, folder):
         try:
-            launch_from(name, known, environ, base, folder, host, node_from=node_from)
+            launch_from(name, known, environ, base, folder, node_from=node_from, server=server)
             return name
         except AgentUnavailable as refused:
             reasons.append((name, known[name].get("label") or name, refused))
@@ -1063,8 +1094,10 @@ def choose(table=None, environ=None, base=None, folder=None, host=False, node_fr
     if kinds == {"node"}:
         floor = max(known[name]["node"] for name, _, _ in reasons)
         _, seen = find_node(floor, environ, node_from)
-        if node_from is not None:
+        if server:
             raise AgentUnavailable(_server_node(seen), "node")
+        if node_from is not None:
+            raise AgentUnavailable(_mac_node(seen), "node")
         raise AgentUnavailable(_no_node(" and ".join([", ".join(labels[:-1]), labels[-1]]), floor, seen,
                                         several=True), "node")
     programs = {}

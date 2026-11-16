@@ -1064,7 +1064,7 @@ test("control+S and its double tap, typed in the card's box with the response ou
   Object.assign(context, {
     els: { c1: card }, PIPE: { id: "c1", el: pipe, body, part: { replyview: body, box: pipe } },
     pipeShown: () => state.shown, pipeHeld: () => state.held, boardMagicHeld: () => state.boxHeld,
-    boardMagicScrollCard: () => null, boardResponseCard: () => ({ id: "c1", owner: "p1", el: card }),
+    boardMagicScrollCard: () => null, boardResponseCard: () => ({ id: "c1", project: "p1", el: card }),
   });
   vm.runInContext(fn("pipeScrollCard") + fn("pipeScrollTyped") + "var actions = {" + cut("  responseScroll(e){", "\n  },") + "\n  }};", context);
   const press = (target = card.ta) => {

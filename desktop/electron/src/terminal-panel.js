@@ -54,9 +54,9 @@ const FIT_AFTER_MS = 80;
 const STATE_WAIT_MS = 5000;
 const FRAME_MS = 1000 / 60;
 const CLEAR = "#00000000";
-// the lane the board shows: its own activeOwner, else the one it saved
+// the lane the board shows: its own activeProject, else the one it saved
 const LANE_SCRIPT = `(() => {
-  try { if (typeof activeOwner === "string" && activeOwner) return activeOwner; } catch (e) {}
+  try { if (typeof activeProject === "string" && activeProject) return activeProject; } catch (e) {}
   try { return localStorage.getItem("activeproj"); } catch (e) { return null; }
 })()`;
 

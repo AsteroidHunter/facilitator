@@ -93,7 +93,7 @@ async function context() {
       requests.push({ url: String(url), method: init.method || "GET" });
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) });
     },
-    els: {}, lastState: null, selectedId: null, activeOwner: "facilitator", lastSel: {},
+    els: {}, lastState: null, selectedId: null, activeProject: "facilitator", lastSel: {},
     poll() {}, select() {}, deselect() {}, growPend() {}, apply() {}, editTitle() {}, pasteIntoTitle() {},
   };
   const ctx = vm.createContext(sandbox);
@@ -111,7 +111,7 @@ const CARDS: Record<string, { id: string; state: string; done: boolean; parked: 
   both: { id: "m4", state: "done", done: true, parked: true },
 };
 function card(kind: string) {
-  return { bucket: "meta", owner: "facilitator", title: "card " + kind, ball: "you", replies: 1,
+  return { bucket: "meta", project: "facilitator", title: "card " + kind, ball: "you", replies: 1,
            agentTs: 1, ts: 1, pending: 0, ...CARDS[kind] };
 }
 function board(ctx: SunChipsContext) {
@@ -526,7 +526,7 @@ for (const [name, make] of [["desktop large card", desktopLarge], ["phone card",
     // it closes a card. both read the same view the page is showing
     const inDeferredView = async () => {
       const surface = await make();
-      surface.env.ctx.setTicketViewOf(surface.env.ctx.activeOwner, "deferred");
+      surface.env.ctx.setTicketViewOf(surface.env.ctx.activeProject, "deferred");
       assert.equal(surface.env.ctx.curView(), "deferred");
       return surface;
     };

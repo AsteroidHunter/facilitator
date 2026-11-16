@@ -10,11 +10,11 @@ const SECTIONS = [["toolmeta", "Tool meta"], ["triagemeta", "Triage meta"],
 // below. the project section's lane is whichever tab is open, so no project id
 // is written here and a fresh board with only the tool lane shows just it
 const METAS = ["toolmeta", "triagemeta"];
-function metaOwnerOf(key: string){
-  return key === "toolmeta" ? "facilitator" : (activeOwner !== "facilitator" ? activeOwner : null);
+function metaProjectOf(key: string){
+  return key === "toolmeta" ? "facilitator" : (activeProject !== "facilitator" ? activeProject : null);
 }
 const NAME: Record<string, string> = { facilitator: "facilitator agent" };
-const laneName: (ow: string) => string = ow => NAME[ow] || (ow + " agent");   // project lanes name themselves
+const laneName: (lane: string) => string = lane => NAME[lane] || (lane + " agent");   // project lanes name themselves
 const els: Record<string, PageCard> = {};       // box id -> {box, reply, meta, ta, send, donebtn, toc, sec}
 const secEls: Record<string, PageSection> = {}, tocGroups: Record<string, HTMLElement> = {};
 let lastState: PageState | null = null;
@@ -29,59 +29,59 @@ const lastSel: Record<string, string> = {};   // lane -> the card you were on wh
 // project tabs: one lane shown at a time; ?project=LANE locks a pulled-out
 // window to that project alone
 const LOCKED = new URLSearchParams(location.search).get("project");
-let activeOwner: string | null = LOCKED || localStorage.getItem("activeproj") || "facilitator";
-let ownerReady = false;
-let ownerRefused = false;
-let knownOwnerIds = new Set<string>();
-let validActiveOwnerIds = new Set<string>();
+let activeProject: string | null = LOCKED || localStorage.getItem("activeproj") || "facilitator";
+let projectReady = false;
+let projectRefused = false;
+let knownProjectIds = new Set<string>();
+let validActiveProjectIds = new Set<string>();
 if (LOCKED) document.body.classList.add("locked");
 
-function showOwnerRefusal(message: string){
-  ownerReady = false;
-  ownerRefused = true;
-  let notice = document.getElementById("owner-refused");
+function showProjectRefusal(message: string){
+  projectReady = false;
+  projectRefused = true;
+  let notice = document.getElementById("project-refused");
   if (!notice){
     notice = document.createElement("div");
-    notice.id = "owner-refused";
+    notice.id = "project-refused";
     notice.style.cssText = "position:fixed;inset:0;z-index:100000;display:grid;place-items:center;" +
       "padding:40px;background:#f4f0e8;color:#28231d;font:600 18px ui-monospace,monospace;text-align:center";
     document.body.appendChild(notice);
   }
   notice.textContent = message;
 }
-function clearOwnerRefusal(){
-  ownerRefused = false;
-  document.getElementById("owner-refused")?.remove();
+function clearProjectRefusal(){
+  projectRefused = false;
+  document.getElementById("project-refused")?.remove();
 }
-function validateActiveOwner(state: PageState){
-  knownOwnerIds = new Set(Object.keys(state.pwds || {}));
-  validActiveOwnerIds = new Set([...knownOwnerIds].filter(owner => owner !== "qchat"));
+function validateActiveProject(state: PageState){
+  knownProjectIds = new Set(Object.keys(state.pwds || {}));
+  validActiveProjectIds = new Set([...knownProjectIds].filter(project => project !== "qchat"));
   if (LOCKED){
-    if (!validActiveOwnerIds.has(LOCKED)){
-      showOwnerRefusal('Project "' + LOCKED + '" is not available.');
+    if (!validActiveProjectIds.has(LOCKED)){
+      showProjectRefusal('Project "' + LOCKED + '" is not available.');
       return false;
     }
-    activeOwner = LOCKED;
-  } else if (activeOwner !== DRAFT || !draft){
-    if (!validActiveOwnerIds.has(activeOwner)){
+    activeProject = LOCKED;
+  } else if (activeProject !== DRAFT || !draft){
+    if (!validActiveProjectIds.has(activeProject)){
       try { localStorage.removeItem("activeproj"); } catch (err) {}
-      activeOwner = validActiveOwnerIds.has("facilitator")
-        ? "facilitator" : ([...validActiveOwnerIds][0] || null);
+      activeProject = validActiveProjectIds.has("facilitator")
+        ? "facilitator" : ([...validActiveProjectIds][0] || null);
     }
-    if (!activeOwner){
-      showOwnerRefusal("The server returned no project to open.");
+    if (!activeProject){
+      showProjectRefusal("The server returned no project to open.");
       return false;
     }
   }
-  const first = !ownerReady;
-  ownerReady = true;
-  clearOwnerRefusal();
+  const first = !projectReady;
+  projectReady = true;
+  clearProjectRefusal();
   if (first) applySavedLayout();
   return true;
 }
 for (const type of ["click", "pointerdown", "keydown", "submit"]){
   addEventListener(type, event => {
-    if (!ownerRefused) return;
+    if (!projectRefused) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
@@ -105,32 +105,32 @@ if (!MOCK && typeof startReporter === "function") startReporter("page");
 if (typeof noteDoing !== "function") window.noteDoing = () => {};
 if (MOCK){
   document.body.classList.add("mockview");
-  activeOwner = "example";   // the sandbox lane, so a saved project never steers it
-  ownerReady = true;
-  knownOwnerIds = new Set(["example"]);
-  validActiveOwnerIds = new Set(["example"]);
+  activeProject = "example";   // the sandbox lane, so a saved project never steers it
+  projectReady = true;
+  knownProjectIds = new Set(["example"]);
+  validActiveProjectIds = new Set(["example"]);
 }
 
-function labelOf(state: PageState, owner: string){
-  const dir = (state.pwds || {})[owner] || "";
-  return dir.split("/").filter(Boolean).pop() || owner;
+function labelOf(state: PageState, project: string){
+  const dir = (state.pwds || {})[project] || "";
+  return dir.split("/").filter(Boolean).pop() || project;
 }
 
-function pickInRow(state: PageState, owner: string){
-  const row = state.boxes.filter(b => b.owner === owner);
+function pickInRow(state: PageState, project: string){
+  const row = state.boxes.filter(b => b.project === project);
   if (!row.length) return null;
-  return (lastSel[owner] && row.find(b => b.id === lastSel[owner]))
+  return (lastSel[project] && row.find(b => b.id === lastSel[project]))
       || row.find(awaitsYou)
       || row[0];
 }
 
-function setTab(owner: string){
-  if (!ownerReady || !validActiveOwnerIds.has(owner)) return;
+function setTab(project: string){
+  if (!projectReady || !validActiveProjectIds.has(project)) return;
   if (MOCK) return;   // one lane in the sandbox, and the saved project key stays untouched
-  if (LOCKED && owner !== LOCKED) return;
+  if (LOCKED && project !== LOCKED) return;
   if (draft) endDraft();   // an unfinished new tab disappears on switching away
-  activeOwner = owner; localStorage.setItem("activeproj", owner);
-  const pick = lastState && pickInRow(lastState, owner);
+  activeProject = project; localStorage.setItem("activeproj", project);
+  const pick = lastState && pickInRow(lastState, project);
   if (pick) select(pick.id);
   else deselect();   // a lane with no cards shows plain paper, never another lane's card
   applySavedLayout();
@@ -154,24 +154,24 @@ function renderTabs(st: PageState){
   if (!FOCUS || !st) return;
   if (tabDrag?.mode === "reorder" || tabGlide) return;   // a live drag owns the bar; the repaint lands after the drop
   const bar = document.getElementById("tabbar")!;
-  const owners = LOCKED ? [LOCKED] : rowsOf(st);
-  const sig = owners.join(",") + (draft ? "|draft" : "") + (LOCKED ? "|locked" : "");
+  const projects = LOCKED ? [LOCKED] : rowsOf(st);
+  const sig = projects.join(",") + (draft ? "|draft" : "") + (LOCKED ? "|locked" : "");
   if (bar.dataset.sig !== sig){
     bar.dataset.sig = sig;
     bar.textContent = "";
-    for (const ow of owners){
+    for (const lane of projects){
       const t = h("button", "ptab");
-      t.dataset.owner = ow;
-      t.appendChild(h("span", "plabel", labelOf(st, ow)));
+      t.dataset.project = lane;
+      t.appendChild(h("span", "plabel", labelOf(st, lane)));
       if (!LOCKED && !MOCK){   // no drag in the sandbox: a reorder would save a real tab order
         t.addEventListener("mousedown", e => {
           if (tabGlide) return;   // a drop still settling holds the bar
-          tabDrag = { ow, x: e.clientX, y: e.clientY, mode: null, pulled: false, el: t };
+          tabDrag = { lane, x: e.clientX, y: e.clientY, mode: null, pulled: false, el: t };
         });
       }
       t.addEventListener("click", () => {
         if (tabDrag?.pulled || tabDrag?.mode === "reorder") return;   // a pull or a slide is not a tab switch
-        setTab(ow);
+        setTab(lane);
       });
       bar.appendChild(t);
     }
@@ -191,9 +191,9 @@ function renderTabs(st: PageState){
     }
   }
   for (const t of bar.querySelectorAll<HTMLElement>(".ptab:not(.draft)")){
-    t.classList.toggle("on", t.dataset.owner === activeOwner);
+    t.classList.toggle("on", t.dataset.project === activeProject);
     const lbl = t.querySelector(".plabel")!;
-    const want = labelOf(st, t.dataset.owner!);
+    const want = labelOf(st, t.dataset.project!);
     if (lbl.textContent !== want) lbl.textContent = want;
   }
 }
@@ -226,7 +226,7 @@ addEventListener("mouseup", e => {
   if (tabDrag?.mode === "reorder") dropReorder();
   else if (tabDrag?.pulled){
     tabDrag.el.classList.remove("tearing");
-    open(location.pathname + "?project=" + tabDrag.ow, "_blank",
+    open(location.pathname + "?project=" + tabDrag.lane, "_blank",
          "popup=yes,width=1100,height=850,left=" + Math.max(0, e.screenX - 200) + ",top=" + Math.max(0, e.screenY - 20));
   }
   setTimeout(() => { tabDrag = null; }, 0);
@@ -279,7 +279,7 @@ function dropReorder(){
   let left = r[i].left;
   if (slot > i) for (let j = i + 1; j <= slot; j++) left += r[j].width + t.gap!;
   if (slot < i) for (let j = slot; j < i; j++) left -= r[j].width + t.gap!;
-  const order = t.tabs!.map(el => el.dataset.owner);
+  const order = t.tabs!.map(el => el.dataset.project);
   order.splice(slot, 0, order.splice(i, 1)[0]);
   try { localStorage.setItem("taborder", JSON.stringify(order)); } catch (err) {}
   t.el.style.transition = "transform 220ms cubic-bezier(0.25, 1, 0.5, 1)";
@@ -317,8 +317,8 @@ function plusClick(){
     projNote("new projects need the server restart");
     return;
   }
-  draft = { screen: "home", from: activeOwner };
-  activeOwner = DRAFT;   // never saved: a reload forgets the unfinished tab
+  draft = { screen: "home", from: activeProject };
+  activeProject = DRAFT;   // never saved: a reload forgets the unfinished tab
   document.body.classList.add("choosing");
   renderHome(lastState);
   renderTabs(lastState);
@@ -330,15 +330,15 @@ function plusClick(){
 function renderHome(st: PageState){
   if (!draft || draft.screen !== "home" || !st) return;
   const box = document.getElementById("nprows")!;
-  const owners = rowsOf(st);
-  const sig = owners.map(ow => ow + labelOf(st, ow) + ((st.pwds || {})[ow] || "")).join(",") + "|" + draft.from;
+  const projects = rowsOf(st);
+  const sig = projects.map(lane => lane + labelOf(st, lane) + ((st.pwds || {})[lane] || "")).join(",") + "|" + draft.from;
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
   box.textContent = "";
-  for (const ow of owners){
-    const row = h("div", "nprow" + (ow === draft.from ? " sel" : ""));
-    row.appendChild(h("span", "npname", labelOf(st, ow)));
-    row.appendChild(h("span", "nppath", (st.pwds || {})[ow] || ""));
+  for (const lane of projects){
+    const row = h("div", "nprow" + (lane === draft.from ? " sel" : ""));
+    row.appendChild(h("span", "npname", labelOf(st, lane)));
+    row.appendChild(h("span", "nppath", (st.pwds || {})[lane] || ""));
     box.appendChild(row);
   }
 }
@@ -362,10 +362,10 @@ document.getElementById("npstart")!.addEventListener("click", async () => {
     // r.machine is this Mac or one of the person's servers, which the folder
     // is kept with: the same path on another machine is another folder
     const server = r.machine && r.machine !== "this" ? r.machine : "";
-    const serverOf: (ow: string) => string = ow => ((lastState!.projects || []).find(p => p && p.id === ow) || {} as Partial<BoardProject>).server || "";
+    const serverOf: (lane: string) => string = lane => ((lastState!.projects || []).find(p => p && p.id === lane) || {} as Partial<BoardProject>).server || "";
     // a folder already behind an open tab: name that tab instead of refusing
     const open = lastState && rowsOf(lastState)
-      .find(ow => (lastState!.pwds || {})[ow] === path && serverOf(ow) === server);
+      .find(lane => (lastState!.pwds || {})[lane] === path && serverOf(lane) === server);
     if (open){ projNote("that folder is already open as " + labelOf(lastState!, open)); return; }
     const px = await fetch("/project?name=" + encodeURIComponent(name) + (server ? "&machine=" + encodeURIComponent(server) : ""),
         { method: "POST", body: path }).catch((): null => null);
@@ -381,7 +381,7 @@ document.getElementById("npstart")!.addEventListener("click", async () => {
                   "empty name": "that folder has no usable name" }[pr?.error as string]
               || "could not create that project";
       if (pr?.error === "duplicate project"){
-        const named = lastState && rowsOf(lastState).some(ow => labelOf(lastState!, ow) === name);
+        const named = lastState && rowsOf(lastState).some(lane => labelOf(lastState!, lane) === name);
         msg = named ? "a project named " + name + " is already open"
                     : "that name is reserved right now, the folder can be added after the next server restart";
       }
@@ -389,7 +389,7 @@ document.getElementById("npstart")!.addEventListener("click", async () => {
       return;
     }
     endDraft();
-    activeOwner = pr.id; localStorage.setItem("activeproj", pr.id);
+    activeProject = pr.id; localStorage.setItem("activeproj", pr.id);
     await poll();   // the new lane arrives with its tab label and directory
   } finally {
     if (draft) draft.picking = false;
@@ -411,7 +411,7 @@ function select(id: string, opts?: { focus?: boolean }){
   selectedId = id; localStorage.setItem("selbox", id);
   markSeen(id);
   const b = lastState?.boxes.find(x => x.id === id);
-  if (b) lastSel[b.owner] = id;
+  if (b) lastSel[b.project] = id;
   for (const k of Object.keys(els)){
     els[k].box.classList.toggle("sel", k === id);
     els[k].toc.classList.toggle("t-sel", k === id);
@@ -433,30 +433,30 @@ function updatePwd(st?: PageState | null){
   st = st || lastState;
   if (!FOCUS || !st) return;
   // no selection (an empty lane): the active tab's own folder, never the global default
-  const owner = st.boxes.find(x => x.id === selectedId)?.owner
-             || (activeOwner !== DRAFT ? activeOwner : null);
-  const dir = (st.pwds || {})[owner!] || st.pwd || "";
+  const project = st.boxes.find(x => x.id === selectedId)?.project
+             || (activeProject !== DRAFT ? activeProject : null);
+  const dir = (st.pwds || {})[project!] || st.pwd || "";
   const p = document.getElementById("pwdline")!;
   if (p.textContent !== dir) p.textContent = dir;
 }
 
 // project rows in fixed order: tool meta on top, the rest as the board lists them
 function rowsOf(state: PageState){
-  const owners: string[] = [];
+  const projects: string[] = [];
   for (const b of state.boxes)
-    if (b.owner !== "qchat" && !owners.includes(b.owner)) owners.push(b.owner);   // the quick chat lane never gets a tab
+    if (b.project !== "qchat" && !projects.includes(b.project)) projects.push(b.project);   // the quick chat lane never gets a tab
   // stored project lanes keep their tab even with every card deleted
   for (const p of (state.projects || []))
-    if (!owners.includes(p.id)) owners.push(p.id);
-  owners.sort((a, b) => (a === "facilitator" ? -1 : b === "facilitator" ? 1 : 0));
+    if (!projects.includes(p.id)) projects.push(p.id);
+  projects.sort((a, b) => (a === "facilitator" ? -1 : b === "facilitator" ? 1 : 0));
   // a dragged tab order outlives reloads and server restarts: saved lanes
   // lead in their saved sequence, lanes the array does not know keep the
   // natural order after them, and stale saved ids must never throw
   let saved: string[] = [];
   try { saved = JSON.parse(localStorage.getItem("taborder") || "[]"); } catch (err) {}
   if (!Array.isArray(saved)) saved = [];
-  const lead = saved.filter(ow => owners.includes(ow));
-  return [...lead, ...owners.filter(ow => !lead.includes(ow))];
+  const lead = saved.filter(lane => projects.includes(lane));
+  return [...lead, ...projects.filter(lane => !lead.includes(lane))];
 }
 
 function nav(dx: number, dy: number, opts?: { focus?: boolean }){
@@ -465,9 +465,9 @@ function nav(dx: number, dy: number, opts?: { focus?: boolean }){
   const cur = st.boxes.find(b => b.id === selectedId) || st.boxes[0];
   if (!cur) return;
   if (dy){
-    const owners = rowsOf(st);
-    const oi = Math.min(Math.max(owners.indexOf(activeOwner) + dy, 0), owners.length - 1);
-    if (owners[oi] !== activeOwner) setTab(owners[oi]);
+    const projects = rowsOf(st);
+    const oi = Math.min(Math.max(projects.indexOf(activeProject) + dy, 0), projects.length - 1);
+    if (projects[oi] !== activeProject) setTab(projects[oi]);
   } else if (dx){
     const pool = poolOf(st);
     if (!pool.length) return;
@@ -481,7 +481,7 @@ function nav(dx: number, dy: number, opts?: { focus?: boolean }){
 // selected box is gone, unset, or belongs to another tab
 function applySelection(state: PageState){
   if (!FOCUS || !state.boxes.length || draft) return;   // a choosing tab holds no card
-  const pool = state.boxes.filter(b => b.owner === activeOwner);
+  const pool = state.boxes.filter(b => b.project === activeProject);
   if (!pool.length){ deselect(); updatePwd(state); return; }   // an empty lane shows plain paper, never another lane's card
   if (!selectedId || !pool.some(b => b.id === selectedId)){
     const pick = pool.find(awaitsYou)
@@ -495,7 +495,7 @@ function applySelection(state: PageState){
 }
 
 function statusOf(b: PageBox){
-  if (b.bucket === "meta") return b.owner === "facilitator" ? "toolmeta" : "triagemeta";
+  if (b.bucket === "meta") return b.project === "facilitator" ? "toolmeta" : "triagemeta";
   // the left-tab group comes from the one state too: done -> Done, parked ->
   // Later, everything live -> Now
   const s = cardState(b);
@@ -520,9 +520,9 @@ function build(state: PageState){
       plus.setAttribute("aria-label", "new box");
       plus.dataset.tip = "New Box";
       plus.addEventListener("click", async () => {
-        const metaOwner = metaOwnerOf(key);
-        if (!metaOwner) return;
-        const r = await fetch("/create?owner=" + metaOwner + "&src=page-outline-plus", { method: "POST" }).then(x => x.json()).catch((): null => null);
+        const metaProject = metaProjectOf(key);
+        if (!metaProject) return;
+        const r = await fetch("/create?project=" + metaProject + "&src=page-outline-plus", { method: "POST" }).then(x => x.json()).catch((): null => null);
         if (r?.id) localStorage.setItem("focusbox", r.id);
         poll();
       });
@@ -587,12 +587,10 @@ function makeBox(b: PageBox, i: number, state: PageState){
     x.dataset.tip = "Done";
     x.addEventListener("click", async e => {
       e.stopPropagation();
-      // a green card stays in Doing: the board holds the close and makes it when the green ends
-      const held = greenStays(b.id);
       // classify against the current server record, never this render's copy
       await fetch("/close?box=" + encodeURIComponent(b.id), { method: "POST" }).catch(() => {});
       // dismiss this card from the center and jump to the next ongoing chat, so no extra click is needed
-      if (!held) selectNextDoing(b.id);
+      selectNextDoing(b.id);
       poll();
     });
     head.appendChild(x);
@@ -727,9 +725,9 @@ function addRows(){
     const addRow = h("div", "addrow");
     const addBtn = h("button", "addbtn", "＋ new box");
     addBtn.addEventListener("click", async () => {
-      const owner = metaOwnerOf(key);
-      if (!owner) return;
-      const r = await fetch("/create?owner=" + owner + "&src=page-section-plus", { method: "POST" }).then(x => x.json()).catch((): null => null);
+      const project = metaProjectOf(key);
+      if (!project) return;
+      const r = await fetch("/create?project=" + project + "&src=page-section-plus", { method: "POST" }).then(x => x.json()).catch((): null => null);
       if (r?.id) localStorage.setItem("focusbox", r.id);  // survive the rebuild reload
       poll();  // unknown id triggers the rebuild
     });
@@ -884,22 +882,12 @@ function selectNextDoing(id: string){
   if (doing.length) select(doing[0].id); else deselect();
 }
 
-// a green card stays in Doing, which the board holds to (server.py
-// _green_move): while its lane holds the claim on it or its working flag is
-// live, a move to Done or Deferred is asked but not drawn, and the board makes
-// it when the green ends. A move back always goes
-function greenStays(id: string){
-  const b = lastState?.boxes.find(x => x.id === id);
-  return !!b && !!(b.writing || b.bg);
-}
-
 async function toggleFlag(id: string, kind: string){
   const cls = kind === "done" ? "done" : "parked";
   const on = els[id].box.classList.contains(cls);
-  const held = !on && greenStays(id);   // asked, not drawn: the card stays in Doing
   const current = lastState?.boxes.find(b => b.id === id);
-  const advance = kind === "park" && !on && !held && selectedId === id && curView() === "todo" &&
-    current && current.owner === activeOwner && !current.done && !current.parked;
+  const advance = kind === "park" && !on && selectedId === id && curView() === "todo" &&
+    current && current.project === activeProject && !current.done && !current.parked;
   els[id].box.classList.remove("peek");
   await fetch("/" + kind + "?box=" + encodeURIComponent(id) + "&v=" + (on ? 0 : 1), { method: "POST" }).catch(() => {});
   if (advance && selectedId === id && curView() === "todo") selectNextDoing(id);
@@ -977,9 +965,9 @@ function apply(state: PageState){
   }
   // a selection carried over from another lane (a reload into an empty lane,
   // or the selected card's lane changing) never renders on this tab
-  if (FOCUS && selectedId && activeOwner !== DRAFT){
+  if (FOCUS && selectedId && activeProject !== DRAFT){
     const sb = state.boxes.find(x => x.id === selectedId);
-    if (!sb || sb.owner !== activeOwner) deselect();
+    if (!sb || sb.project !== activeProject) deselect();
   }
 
   // scroll anchor: whatever you're typing in (else the box under the viewport
@@ -1048,7 +1036,7 @@ function apply(state: PageState){
     el.box.classList.toggle("waiting", waiting);
     if (!waiting && cs !== "done") el.box.classList.remove("peek");
     el.box.classList.toggle("yourturn", cs !== "done" && !waiting && b.ball === "you");
-    const ws = b.writing ? '<span class="w2">' + laneName(b.owner) + ' is writing</span>'
+    const ws = b.writing ? '<span class="w2">' + laneName(b.project) + ' is writing</span>'
              : (b.queuePos ? "sent ✓ " + ord(b.queuePos) + " in line" : "");
     if (el.wstat.innerHTML !== ws) el.wstat.innerHTML = ws;  // rewriting every poll restarts the dots and re-wraps the title row
     // the queue chatter (sent, nth in line, messages since) is gone on the
@@ -1061,8 +1049,8 @@ function apply(state: PageState){
       el.toc.className = "toc-entry " + (
         cs === "done" ? "t-done" : cs === "parked" ? "t-later" : cs === "working" ? "t-writing" : b.pending > 0 ? "t-queued" :
         (cs === "yours" || (cs === "new" && b.ball === "you")) ? "t-you" : "") + (FOCUS && b.id === selectedId ? " t-sel" : "");
-      el.toc.style.display = (FOCUS && b.owner !== activeOwner) ? "none" : "";
-      el.toc.querySelector(".tage")!.textContent = age(b.ts);
+      el.toc.style.display = (FOCUS && b.project !== activeProject) ? "none" : "";
+      el.toc.querySelector(".tage")!.textContent = shortAge(b.ts);
     }
   }
   if (anchorEl){
@@ -1094,12 +1082,12 @@ function apply(state: PageState){
     } else nm.textContent = state.title;
   }
   // in focus mode the counters and outline speak for the active tab only
-  const scope = FOCUS ? state.boxes.filter(x => x.owner === activeOwner) : state.boxes;
+  const scope = FOCUS ? state.boxes.filter(x => x.project === activeProject) : state.boxes;
   const doneN = scope.filter(x => x.done).length;
   const yours = scope.filter(awaitsYou).length;
   // the honest gap: the agent is alive and absent from the listening call
   // with nothing held and no live job registered; say so instead of nothing
-  const offrec = state.agents?.[activeOwner!]?.offrecord;
+  const offrec = state.agents?.[activeProject!]?.offrecord;
   document.getElementById("prog")!.innerHTML = "<b>" + doneN + "</b>/" + scope.length + " done" +
     (yours ? " · " + yours + " await you" : "") +
     (offrec ? " · <span style='color:#C9A21E'>working, card not marked</span>" : "");
@@ -1121,16 +1109,16 @@ function apply(state: PageState){
 
   // listener presence, per agent: each is either long-polling (listening),
   // composing a claimed reply (busy), or recently between the two. Otherwise: offline.
-  const offOwners = Object.keys(state.listening || NAME).filter(ow =>
-    (state.everListened || {})[ow] &&
-    !state.listening![ow] && !state.busy![ow] && state.listenerGap![ow] > 300);
-  document.body.classList.toggle("offline", offOwners.length > 0);
-  if (offOwners.length){
+  const offProjects = Object.keys(state.listening || NAME).filter(lane =>
+    (state.everListened || {})[lane] &&
+    !state.listening![lane] && !state.busy![lane] && state.listenerGap![lane] > 300);
+  document.body.classList.toggle("offline", offProjects.length > 0);
+  if (offProjects.length){
     document.getElementById("offline")!.textContent =
-      "Offline: " + offOwners.map(ow => laneName(ow) + " (last heard " +
-      Math.round(state.listenerGap![ow] / 60) + " min ago)").join(", ") +
+      "Offline: " + offProjects.map(lane => laneName(lane) + " (last heard " +
+      Math.round(state.listenerGap![lane] / 60) + " min ago)").join(", ") +
       ". Messages still queue safely; replies resume when the project's agent is back.";
-    live.textContent = offOwners.length === 2 ? "listeners offline" : laneName(offOwners[0]) + " offline";
+    live.textContent = offProjects.length === 2 ? "listeners offline" : laneName(offProjects[0]) + " offline";
   }
 }
 
@@ -1189,28 +1177,28 @@ let taskFilter: string | null = null;    // when set, the carousel shows that ta
 const TICKET_VIEWS = ["todo", "deferred", "done"];
 const TICKET_VIEW_KEY = "tikview.";   // + the lane's own id, which is never parsed back out
 const ticketViews: Record<string, string> = {};               // lane id -> the view chosen for it
-function ticketViewOf(owner: string | null){
-  if (!owner) return TICKET_VIEWS[0];
-  let view: string | null = ticketViews[owner];
+function ticketViewOf(project: string | null){
+  if (!project) return TICKET_VIEWS[0];
+  let view: string | null = ticketViews[project];
   if (!TICKET_VIEWS.includes(view)){
     // the sandbox lane holds its view in memory only, the way it holds its tasks
-    try { view = MOCK ? null : localStorage.getItem(TICKET_VIEW_KEY + owner); } catch (err) { view = null; }
+    try { view = MOCK ? null : localStorage.getItem(TICKET_VIEW_KEY + project); } catch (err) { view = null; }
     view = TICKET_VIEWS.includes(view) ? view! : TICKET_VIEWS[0];
-    ticketViews[owner] = view;
+    ticketViews[project] = view;
   }
   return view;
 }
 // one lane's choice, refused unless it is one of the three views
-function setTicketViewOf(owner: string | null, view: string){
-  if (!owner || !TICKET_VIEWS.includes(view)) return false;
-  ticketViews[owner] = view;
-  try { if (!MOCK) localStorage.setItem(TICKET_VIEW_KEY + owner, view); } catch (err) {}
+function setTicketViewOf(project: string | null, view: string){
+  if (!project || !TICKET_VIEWS.includes(view)) return false;
+  ticketViews[project] = view;
+  try { if (!MOCK) localStorage.setItem(TICKET_VIEW_KEY + project, view); } catch (err) {}
   return true;
 }
 // the view of the project being looked at. everything that draws or walks the
 // lane reads it here, so a tab switch needs nothing carried across: the answer
 // changes with the lane on its own
-function curView(){ return ticketViewOf(activeOwner); }
+function curView(){ return ticketViewOf(activeProject); }
 // the three buttons say which view is showing, painted from the same read the
 // list is drawn from and on every pass, so a button can never sit on one view
 // while the list shows another. the document view's own three buttons are
@@ -1224,7 +1212,7 @@ function paintViewTabs(){
 }
 
 function curWs(state: PageState){
-  const list: PageWorkspace[] = (state.workspaces || {})[activeOwner!] || [];
+  const list: PageWorkspace[] = (state.workspaces || {})[activeProject!] || [];
   return list.find(w => w.id === selectedWs) || list[0] || null;
 }
 
@@ -1235,9 +1223,9 @@ async function api(path: string, body?: string){
 
 function renderWorkspaces(state: PageState){
   const el = document.getElementById("wslist")!;
-  const list: PageWorkspace[] = (state.workspaces || {})[activeOwner!] || [];
+  const list: PageWorkspace[] = (state.workspaces || {})[activeProject!] || [];
   const cur = curWs(state);
-  const sig = activeOwner + "|" + list.map(w => w.id + w.name).join(",") + "|" + (cur && cur.id);
+  const sig = activeProject + "|" + list.map(w => w.id + w.name).join(",") + "|" + (cur && cur.id);
   if (el.dataset.sig === sig) return;
   el.dataset.sig = sig;
   el.textContent = "";
@@ -1444,7 +1432,7 @@ function awaitsYou(b: PageBox){
 function poolOf(state: PageState){
   const w = curWs(state);
   return state.boxes.filter(b =>
-    b.owner === activeOwner && b.id !== "q" && (!w || b.ws === w.id))
+    b.project === activeProject && b.id !== "q" && (!w || b.ws === w.id))
     .sort((a, b) => {
       // an untouched new card stays on top; the first send drops it into the
       // waiting group; anything green (in progress) sinks below all of that
@@ -1468,15 +1456,6 @@ function carouselRow(state: PageState){
   return [...you, ...wait, ...done];
 }
 
-function relAge(ts: number){
-  if (!ts) return "no reply yet";
-  const sec = Date.now() / 1000 - ts;
-  if (sec < 60) return "replied just now";
-  if (sec < 3600) return "replied " + Math.floor(sec / 60) + "m ago";
-  if (sec < 86400) return "replied " + Math.floor(sec / 3600) + "h ago";
-  return "replied " + Math.floor(sec / 86400) + "d ago";
-}
-
 // the to-do box: same list as the rail's dots, earliest at the top, the ones
 // nearer the goal at the bottom; either side can add, edit, cycle, or remove
 function renderTodos(state: PageState){
@@ -1495,19 +1474,19 @@ function renderTodos(state: PageState){
     dot.addEventListener("click", e => {
       e.stopPropagation();
       const next = { pending: "ongoing", ongoing: "done", done: "pending" }[t.status] || "ongoing";
-      api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
+      api("/ws/task?project=" + activeProject + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
     });
     const txt = h("span", "tdtext", t.text || "(unnamed)");
     txt.addEventListener("dblclick", e => {
       e.stopPropagation();
-      inlineEdit(txt, t.text, v => v && api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id, v));
+      inlineEdit(txt, t.text, v => v && api("/ws/task?project=" + activeProject + "&ws=" + w.id + "&id=" + t.id, v));
     });
     const x = h("button", "tdx", "✕");
     x.setAttribute("aria-label", "remove this to-do");
     x.dataset.tip = "Remove To-Do";
     x.addEventListener("click", e => {
       e.stopPropagation();
-      api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&del=1");
+      api("/ws/task?project=" + activeProject + "&ws=" + w.id + "&id=" + t.id + "&del=1");
     });
     row.append(dot, txt, x);
     row.addEventListener("click", () => selectTask(t.id));
@@ -1555,7 +1534,7 @@ function renderCarousel(state: PageState){
   // panel tab from the one state: done -> done, parked -> deferred, else doing
   const pool = all.filter(b => { const s = cardState(b);
     return view === "done" ? s === "done" : view === "deferred" ? s === "parked" : (s !== "done" && s !== "parked"); });
-  const lane = state.agents?.[activeOwner!];
+  const lane = state.agents?.[activeProject!];
   const sig = view + "|" + (lane ? lane.name + lane.alive : "") + "|" +
               pool.map(b => b.id + b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.done ? "d" : "") + b.pending +
                       ((seenReplies[b.id] || 0) >= (b.agentTs || 0) ? "r" : "") +
@@ -1587,7 +1566,7 @@ function renderCarousel(state: PageState){
                   (s === "yours" && seenTs >= (b.agentTs || 0) ? " seen" : "") +
                   (isYours ? " yours" : "") +
                   (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
-                  (s === "done" ? " donec" : "") +
+                  (s === "done" && !busy ? " donec" : "") +
                   (isMatch ? " match" : "") +
                   (isTest ? " testc" : ""));
       const inner = h("div", "trowin");
@@ -1597,7 +1576,7 @@ function renderCarousel(state: PageState){
       const meta = h("div", "tmeta");
       meta.appendChild(h("span", "tage", busy ? SPIN_FRAMES[spinFrame] : shortAge(b.agentTs)));
       // the agent whose reply landed on the card, else the lane's live agent
-      const ag = state.agents?.[b.owner];
+      const ag = state.agents?.[b.project];
       const engTag = h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : ""));
       engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
       meta.appendChild(engTag);
@@ -1660,15 +1639,6 @@ function renderCarousel(state: PageState){
 
 function ord(n: number){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].includes(n % 100) ? 0 : n % 10] || "th"); }
 
-function age(ts: number){
-  if (!ts) return "";
-  const s = Date.now() / 1000 - ts;
-  if (s < 60) return "now";
-  if (s < 3600) return Math.floor(s / 60) + "m";
-  if (s < 86400) return Math.floor(s / 3600) + "h";
-  return Math.floor(s / 86400) + "d";
-}
-
 // The caret installs this callback below. If a data update actually moves or
 // restyles the focused editor, hand that change to the same event-driven queue.
 function focusedCaretContext(){
@@ -1724,7 +1694,7 @@ async function poll(){
   pollFails = 0;
   noteDoing("render");
   try {
-    if (!validateActiveOwner(state)) return;
+    if (!validateActiveProject(state)) return;
     // the settings have a revision of their own; another window's changes
     // are read when it moves
     if (settingsStore.notice) settingsStore.notice(state.settingsRev);
@@ -1765,18 +1735,18 @@ addEventListener("keydown", e => {
   if (e.metaKey && (e.key === "t" || e.key === "T")){   // command+T: new card, input focused
     e.preventDefault();
     if (MOCK) return;   // the sandbox never creates a real card
-    if (!ownerReady) return;
+    if (!projectReady) return;
     if (draft) return;   // a choosing tab has no lane to put a card in yet
-    fetch("/create?owner=" + activeOwner + "&src=page-key", { method: "POST" })
+    fetch("/create?project=" + activeProject + "&src=page-key", { method: "POST" })
       .then(x => x.json())
       .then(r => { if (r?.id){ localStorage.setItem("focusbox", r.id); poll(); } })
       .catch(() => {});
     return;
   }
   if (e.metaKey && /^[1-9]$/.test(e.key) && lastState){   // command+number jumps tabs
-    const owners = LOCKED ? [LOCKED] : rowsOf(lastState);
-    const ow = owners[+e.key - 1];
-    if (ow){ e.preventDefault(); setTab(ow); }
+    const projects = LOCKED ? [LOCKED] : rowsOf(lastState);
+    const lane = projects[+e.key - 1];
+    if (lane){ e.preventDefault(); setTab(lane); }
     return;
   }
   const t = e.target as FocusedElement | null;
@@ -1803,7 +1773,7 @@ addEventListener("keydown", e => {
       const w = Math.max(4 * GRID, Math.round((r.width + dw) / GRID) * GRID);
       const h = Math.max(4 * GRID, Math.round((r.height + dh) / GRID) * GRID);
       el.style.width = w + "px"; el.style.height = h + "px";
-      settingsStore.setItem("size." + activeOwner + "." + regionId(el), JSON.stringify({ w, h }));
+      settingsStore.setItem("size." + activeProject + "." + regionId(el), JSON.stringify({ w, h }));
       return;
     }
   }
@@ -1815,7 +1785,7 @@ addEventListener("keydown", e => {
   // else: another project keeps whatever view was chosen for it, and one that
   // has never been given a view opens on doing
   const setView: (v: string) => void = v => {
-    if (!setTicketViewOf(activeOwner, v)) return;
+    if (!setTicketViewOf(activeProject, v)) return;
     paintViewTabs();
     if (lastState) apply(lastState);
   };
@@ -1910,7 +1880,7 @@ fitStage();
       const w = lastState && curWs(lastState);
       if (!w) return;
       ta.value = "";
-      api("/ws/task?owner=" + activeOwner + "&ws=" + w.id, v);
+      api("/ws/task?project=" + activeProject + "&ws=" + w.id, v);
     }
   });
 }
@@ -1923,9 +1893,9 @@ const onStar: (v: number) => number = v => Math.round((v - GRID) / GRID) * GRID 
 const REGION_SEL = "main, #clockbox, #rail, #tickets, #magic1, #magic2, #todobox, #goalbox";
 function regionId(el: Element){ return el.tagName === "MAIN" ? "main" : el.id; }
 function applySavedLayout(){
-  if (!ownerReady) return;
+  if (!projectReady) return;
   for (const el of document.querySelectorAll<HTMLElement>(REGION_SEL)){
-    const saved = dragEnabled ? settingsStore.getItem("pos." + activeOwner + "." + regionId(el)) : null;
+    const saved = dragEnabled ? settingsStore.getItem("pos." + activeProject + "." + regionId(el)) : null;
     if (saved){
       try {
         const p = JSON.parse(saved);
@@ -1938,7 +1908,7 @@ function applySavedLayout(){
       el.style.left = "";
       el.style.top = "";
     }
-    const sz = dragEnabled ? settingsStore.getItem("size." + activeOwner + "." + regionId(el)) : null;
+    const sz = dragEnabled ? settingsStore.getItem("size." + activeProject + "." + regionId(el)) : null;
     if (sz){
       try {
         const p = JSON.parse(sz);
@@ -1976,7 +1946,7 @@ addEventListener("pointermove", e => {
 });
 addEventListener("pointerup", () => {
   if (!dragging) return;
-  settingsStore.setItem("pos." + activeOwner + "." + regionId(dragging.el),
+  settingsStore.setItem("pos." + activeProject + "." + regionId(dragging.el),
     JSON.stringify({ x: dragging.x, y: dragging.y }));
   document.body.classList.remove("dragging");
   dragging = null;
@@ -2133,11 +2103,11 @@ addEventListener("pointerup", () => {
   sizing = null;
   if (!s.moved) return;
   squelchClick = true;
-  settingsStore.setItem("size." + activeOwner + "." + regionId(s.el),
+  settingsStore.setItem("size." + activeProject + "." + regionId(s.el),
     JSON.stringify({ w: s.outw, h: s.outh }));
   if (s.x != null || s.y != null){
     // a moved origin must be saved too or the resize half-reverts on reload
-    settingsStore.setItem("pos." + activeOwner + "." + regionId(s.el),
+    settingsStore.setItem("pos." + activeProject + "." + regionId(s.el),
       JSON.stringify({ x: s.x != null ? s.x : onStar(s.left), y: s.y != null ? s.y : onStar(s.top) }));
   }
 });
@@ -2175,16 +2145,16 @@ document.getElementById("goaledit")!.addEventListener("click", () => {
   const w = lastState && curWs(lastState);
   if (!w) return;
   inlineEdit(document.getElementById("goaltext")!, w.goal,
-    v => api("/ws/goal?owner=" + activeOwner + "&ws=" + w.id, v));
+    v => api("/ws/goal?project=" + activeProject + "&ws=" + w.id, v));
 });
 document.getElementById("taskedit")!.addEventListener("click", () => {
   const w = lastState && curWs(lastState);
   if (!w) return;
   const t = taskOf(w, selectedTask) || taskOf(w, w.current);
   if (t) inlineEdit(document.getElementById("tasktext")!, t.text,
-    v => api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id, v));
+    v => api("/ws/task?project=" + activeProject + "&ws=" + w.id + "&id=" + t.id, v));
   else inlineEdit(document.getElementById("tasktext")!, "",
-    v => v && api("/ws/task?owner=" + activeOwner + "&ws=" + w.id, v));
+    v => v && api("/ws/task?project=" + activeProject + "&ws=" + w.id, v));
 });
 document.getElementById("taskstatus")!.addEventListener("click", () => {
   const w = lastState && curWs(lastState);
@@ -2192,7 +2162,7 @@ document.getElementById("taskstatus")!.addEventListener("click", () => {
   const t = taskOf(w, selectedTask) || taskOf(w, w.current);
   if (!t) return;
   const next = { pending: "ongoing", ongoing: "done", done: "pending" }[t.status] || "ongoing";
-  api("/ws/task?owner=" + activeOwner + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
+  api("/ws/task?project=" + activeProject + "&ws=" + w.id + "&id=" + t.id + "&status=" + next);
 });
 {
   const car = document.getElementById("carousel")!;
@@ -2624,7 +2594,7 @@ let docSel: string | null = null;        // the section the arrows and plain typ
 // never moves one
 function docPool(state: PageState){
   const w = curWs(state);
-  return state.boxes.filter(b => b.owner === activeOwner && b.id !== "q" && (!w || b.ws === w.id));
+  return state.boxes.filter(b => b.project === activeProject && b.id !== "q" && (!w || b.ws === w.id));
 }
 // the three pages read the one card state, same as the board's tabs, and the
 // same per-project choice the board's list is drawn from
@@ -2647,7 +2617,7 @@ function docDot(b: PageBox){
 // headings with rows. chats made before any heading come first, ungrouped.
 function docStructure(state: PageState){
   const rows = docPage(state);
-  const tasks = docTasks.load(activeOwner);
+  const tasks = docTasks.load(activeProject);
   const filed = new Map<string, number>();
   tasks.forEach((t, i) => t.boxes.forEach(id => filed.set(id, i)));
   // an old stored task can carry no id, so the position stands in for one
@@ -2728,11 +2698,11 @@ function docEditTitle(id: string){
 // a heading renames where it stands, the same gesture as a chat title. the
 // store is the one the outline reads, so the new name shows in both places
 function docRenameTask(key: string, name: string){
-  const list = docTasks.load(activeOwner);
+  const list = docTasks.load(activeProject);
   const i = list.findIndex((t, n) => (t.id || "t" + n) === key);
   if (i < 0 || list[i].title === name) return;
   list[i].title = name;
-  docTasks.save(activeOwner, list);
+  docTasks.save(activeProject, list);
   if (lastState) renderDoc(lastState);
 }
 
@@ -2813,7 +2783,7 @@ function docSection(b: PageBox){
 function docUpdate(b: PageBox, parts: DocParts){
   if (!parts.title.isContentEditable && parts.title.textContent !== b.title)
     parts.title.textContent = b.title;
-  const dir = (lastState && lastState.pwds ? lastState.pwds[b.owner] : "") || "";
+  const dir = (lastState && lastState.pwds ? lastState.pwds[b.project] : "") || "";
   if (parts.path.textContent !== dir) parts.path.textContent = dir;
   // an older reply is on show: leave the prose where the walk put it
   if (!(hist && hist.id === b.id)){
@@ -2964,12 +2934,12 @@ function docTitleFrom(text: string){
   return words.length > 60 ? words.slice(0, 60).trim() : words;
 }
 async function docCompose(text: string){
-  if (!ownerReady) return;
+  if (!projectReady) return;
   const first = text.split("\n")[0].trim();
   if (/^task\s+\S/i.test(first)){
-    const list = docTasks.load(activeOwner);
+    const list = docTasks.load(activeProject);
     list.push({ id: "k" + Date.now(), title: first, boxes: [] });
-    docTasks.save(activeOwner, list);
+    docTasks.save(activeProject, list);
     if (lastState) renderDoc(lastState);
     return;
   }
@@ -2978,13 +2948,13 @@ async function docCompose(text: string){
   // message, and the title is made from its first words
   const short = !text.includes("\n") && text.length <= 60;
   const title = short ? text : docTitleFrom(text);
-  const r = await fetch("/create?owner=" + encodeURIComponent(activeOwner!) + "&src=page-chat",
+  const r = await fetch("/create?project=" + encodeURIComponent(activeProject!) + "&src=page-chat",
                         { method: "POST", body: title }).then(x => x.json()).catch((): null => null);
   if (!r || !r.id) return;
-  const list = docTasks.load(activeOwner);
+  const list = docTasks.load(activeProject);
   if (list.length){
     list[list.length - 1].boxes.push(r.id);   // a new chat files under the newest task heading
-    docTasks.save(activeOwner, list);
+    docTasks.save(activeProject, list);
   }
   if (!short) await fetch("/send?box=" + encodeURIComponent(r.id),
                           { method: "POST", body: text }).catch(() => {});
@@ -3004,7 +2974,7 @@ let docMockSeq = 0;
 
 function docMockChat(id: string, title: string, mins: number, st: CardShownState, reply: string): PageBox{
   const t = Math.floor(Date.now() / 1000) - mins * 60;
-  return { id, owner: activeOwner!, ws: "w1", title, reply,
+  return { id, project: activeProject!, ws: "w1", title, reply,
            ts: t, agentTs: t, state: st,
            done: st === "done", parked: st === "parked",
            pendingTexts: [], pending: 0, replies: 1,
@@ -3020,8 +2990,8 @@ function docMockBuild(): PageState{
   return {
     title: "example board",
     projects: [],
-    pwds: { [activeOwner!]: DOCMOCKPWD },
-    workspaces: { [activeOwner!]: [{ id: "w1", name: "example", tasks: [],
+    pwds: { [activeProject!]: DOCMOCKPWD },
+    workspaces: { [activeProject!]: [{ id: "w1", name: "example", tasks: [],
       goal: "Keep every note in one plain folder." }] },
     boxes: [
       docMockChat("m1", "Outline spacing", 5, "yours",
@@ -3077,10 +3047,10 @@ function docMockCompose(text: string){
   const title = short ? text : docTitleFrom(text);
   const id = "m" + (++docMockSeq);
   docMockState!.boxes.push(docMockChat(id, title, 0, "new", ""));
-  const list = docTasks.load(activeOwner);
+  const list = docTasks.load(activeProject);
   if (list.length){
     list[list.length - 1].boxes.push(id);   // files under the newest heading, same as the live view
-    docTasks.save(activeOwner, list);
+    docTasks.save(activeProject, list);
   }
   docSel = id;
   if (short) docMockPaint();
@@ -3117,7 +3087,7 @@ if (DOC){
   });
   for (const t of document.querySelectorAll<HTMLElement>("#doctabs button")){
     t.addEventListener("click", () => {
-      if (!setTicketViewOf(activeOwner, t.dataset.page!)) return;
+      if (!setTicketViewOf(activeProject, t.dataset.page!)) return;
       docSel = null;
       paintViewTabs();                   // the list panel's buttons follow the same choice
       if (MOCK) docMockPaint();          // the sandbox repaints itself; the board apply stays out of it
@@ -3166,7 +3136,7 @@ function pageTick(){
   if (document.hidden || !pageLine || !pageLine.up || pollFails >= 3 || !lastState) return;
   const gone = typeof lastState.now === "number" ? Math.max(0, Date.now() / 1000 - lastState.now) : 0;
   const listenerGap: Record<string, number> = {};
-  for (const [ow, gap] of Object.entries<number>(lastState.listenerGap || {})) listenerGap[ow] = gap + gone;
+  for (const [lane, gap] of Object.entries<number>(lastState.listenerGap || {})) listenerGap[lane] = gap + gone;
   try { apply({ ...lastState, listenerGap }); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("render", e);
   }

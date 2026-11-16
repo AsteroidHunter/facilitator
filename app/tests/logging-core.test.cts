@@ -14,7 +14,7 @@ const { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile }: typeof import(
 const { homedir, tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const { promisify }: typeof import("node:util") = require("node:util");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
@@ -373,7 +373,7 @@ const SAID = "quokka-vestibule-1198";
 const ANSWERED = "marzipan-hydrofoil-4471";
 
 async function startBoard(dir: string, logs: string, extra = {}) {
-  const chosen = await freePort();
+  const chosen = await freePortPair();
   const child = spawn("python3", [path.join(dir, "server.py")], {
     cwd: dir,
     env: { ...process.env, FACILITATOR_TEST_PORT: String(chosen), FACILITATOR_LOG_DIR: logs, ...extra },
@@ -412,7 +412,7 @@ test("no message text and no path ever reaches a log line; the transcript keeps 
   require('./fixture-auth.cts').copyBridgeFiles(app);
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "keep out",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" }],
   }));
 
   let board: LoggingCoreBoard | undefined;
@@ -501,7 +501,7 @@ async function boardFolder(name: string, level?: string) {
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(app, "server.py")));
   await writeFile(path.join(dataOf(app), "seed.json"), JSON.stringify({
     title: "debug fixture",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" }],
   }));
   return { app, logs, level };
 }
@@ -567,25 +567,25 @@ test("a claim, its ack and a hand-off nobody confirmed each write one line, and 
       .then(async response => ({ status: response.status, body: await response.json() }));
 
     assert.equal((await post("/send?box=0", "please answer this")).status, 200);
-    const claimed = await (await fetch(board.origin + "/wait?owner=facilitator&timeout=3")).json();
+    const claimed = await (await fetch(board.origin + "/wait?project=facilitator&timeout=3")).json();
     assert.equal(claimed.box, "0");
-    assert.equal((await post(`/ack?owner=facilitator&token=${claimed.ack}`)).status, 200);
+    assert.equal((await post(`/ack?project=facilitator&token=${claimed.ack}`)).status, 200);
 
     let written = await boardEvents(place.logs);
     const claims = written.filter(event => event.kind === "claim");
     assert.equal(claims.length, 1);
     assert.equal(claims[0].box, "0");
-    assert.equal(claims[0].owner, "facilitator");
+    assert.equal(claims[0].project, "facilitator");
     assert.equal(claims[0].token, true, "the line does not say a receipt was minted");
     const acks = written.filter(event => event.kind === "ackok");
     assert.equal(acks.length, 1);
     assert.equal(acks[0].box, "0");
-    assert.equal(acks[0].owner, "facilitator");
+    assert.equal(acks[0].project, "facilitator");
 
     // a second hand-off, left unconfirmed, comes back on its own clock
     assert.equal((await post("/reply?box=0", "answered")).status, 200);
     assert.equal((await post("/send?box=0", "and one more thing")).status, 200);
-    const dropped = await (await fetch(board.origin + "/wait?owner=facilitator&timeout=3")).json();
+    const dropped = await (await fetch(board.origin + "/wait?project=facilitator&timeout=3")).json();
     assert.equal(dropped.box, "0");
     const deadline = Date.now() + 5000;
     let bounces = [];
@@ -597,7 +597,7 @@ test("a claim, its ack and a hand-off nobody confirmed each write one line, and 
     }
     assert.equal(bounces.length, 1, "an unconfirmed hand-off came back with no line");
     assert.equal(bounces[0].box, "0");
-    assert.equal(bounces[0].owner, "facilitator");
+    assert.equal(bounces[0].project, "facilitator");
 
     // and at no level, in no line, is the receipt itself written down
     written = await boardEvents(place.logs);

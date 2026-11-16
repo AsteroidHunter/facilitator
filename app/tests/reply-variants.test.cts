@@ -2,11 +2,11 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer, request: httpRequest }: typeof import("node:http") = require("node:http");
+const { request: httpRequest }: typeof import("node:http") = require("node:http");
 const { appendFile, copyFile, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -15,17 +15,6 @@ let fixtureDir: string;
 let origin: string;
 let port: number;
 let serverOutput = "";
-
-async function freePort() {
-  const probe = createServer() as FixtureAuthBoundServer;
-  await new Promise<void>((resolve, reject) => {
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", resolve);
-  });
-  const picked = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
-  return picked;
-}
 
 // One call on node:http, its whole answer read before it is handed back.
 // Node's own fetch can throw an error no test can catch when an answer over
@@ -90,7 +79,7 @@ function box(board: BoardState, id = "m1"): BoardBox {
 
 before(async () => {
   fixtureDir = appFolder("facilitator-reply-variants-");
-  port = await freePort();
+  port = await freePortPair();
   origin = `http://127.0.0.1:${port}`;
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const ported = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
@@ -107,10 +96,10 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "reply variants",
     items: [{
-      id: "m1", bucket: "meta", title: "Variants", owner: "facilitator",
+      id: "m1", bucket: "meta", title: "Variants", project: "facilitator",
       context: "Fresh seed\n\n---\n\nStill authored text",
     }, {
-      id: "m2", bucket: "meta", title: "Legacy", owner: "facilitator",
+      id: "m2", bucket: "meta", title: "Legacy", project: "facilitator",
       context: "Second seed",
     }],
   }));
@@ -245,9 +234,9 @@ test("new explicit variants keep authored horizontal rules in full text", async 
 test("small-card cap measures the explicit compact variant", async () => {
   let result = await api("/send?box=m1&via=mini", { method: "POST", body: "Mini question" });
   assert.equal(result.status, 200);
-  const delivery = await api("/wait?owner=facilitator&timeout=1&agent=test");
+  const delivery = await api("/wait?project=facilitator&timeout=1&agent=test");
   assert.equal(delivery.body.box, "m1");
-  result = await api(`/ack?owner=facilitator&token=${delivery.body.ack}`, { method: "POST" });
+  result = await api(`/ack?project=facilitator&token=${delivery.body.ack}`, { method: "POST" });
   assert.equal(result.status, 200);
   const longFull = Array.from({ length: 120 }, (_, index) => `word${index}`).join(" ");
   result = await api("/reply?box=m1&short=Brief%20result", { method: "POST", body: longFull });

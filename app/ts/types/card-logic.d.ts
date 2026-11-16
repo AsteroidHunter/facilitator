@@ -584,7 +584,7 @@ type ScrollParts = { replyview: HTMLElement | MagicScroller["replyview"]; box?: 
 // project and its parts
 interface ScrollCard {
   id: string;
-  owner: string;
+  project: string;
   el: ScrollParts;
 }
 // a press of control+s (responseScrollKey): what it was on, the page and the focus it
@@ -879,12 +879,10 @@ interface FlagHold {
   guard?: number;
 }
 // the board's answer to a flag's tap (POST /dock, /park, /done): taken or not, why it kept
-// what it had, whether it kept a green card in Doing, and the flags as it holds them now
+// what it had, and the flags as it holds them now
 interface FlagAnswer {
   ok?: boolean;
   stale?: string;
-  green?: boolean;
-  pending?: string;
   docked?: boolean;
   parked?: boolean;
   done?: boolean;
@@ -1338,7 +1336,8 @@ type WidgetRecordAnswer = MagicWidgetRecord & { error?: string };
 
 // the list of cards under a [[ in a card's typing row while it stands (cardLinkShown): the row
 // it is for and the card that row is on, the titles it offers, the one picked, what was typed
-// after the brackets to find them and where they start, and the element drawn
+// after the brackets to find them and where they start, the element drawn, and the side of the
+// line being typed it stands on, kept while it stays open on these brackets (cardLinkPlace)
 interface CardLinkShown {
   ta: HTMLTextAreaElement;
   id: () => string | null;
@@ -1347,6 +1346,7 @@ interface CardLinkShown {
   from: number;
   query: string;
   list: HTMLElement;
+  side: "above" | "below" | null;
 }
 
 // the cards a window has shown, for back and forward (cardTrailAdd): the steps, oldest first,
@@ -1387,7 +1387,7 @@ interface ReportSheet {
 interface CrashNotice {
   id: number;
   box: string;
-  owner: string;
+  project: string;
   restartable: boolean;
   text: string;
   report: ReportFieldsIn;

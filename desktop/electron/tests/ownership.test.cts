@@ -72,7 +72,7 @@ async function settle(info?, launched?) {
 // an agent listening on a lane: its /wait held open until it is let go
 function listen(info?, lane = "facilitator") {
   const stop = new AbortController();
-  const answered = fetch(`${info.origin}/wait?owner=${lane}&timeout=120&agent=ownership`, { headers: h.keyHeaders(info), signal: stop.signal })
+  const answered = fetch(`${info.origin}/wait?project=${lane}&timeout=120&agent=ownership`, { headers: h.keyHeaders(info), signal: stop.signal })
     .then(r => r.status, e => e.name);
   return { answered, release: () => stop.abort() };
 }
@@ -152,16 +152,16 @@ test("with the window closed the board, an agent's /wait and the phone port answ
       const phone = await get(`http://127.0.0.1:${info.port + 1}/auth/check`);
       const phoneBody = await phone.json();
       // an agent's round trip: its /wait is answered by a message sent to its card
-      const card = await h.api(info, "POST", "/create?owner=facilitator", "Closed window card");
-      const agent = fetch(`${info.origin}/wait?owner=facilitator&timeout=20&agent=ownership`,
+      const card = await h.api(info, "POST", "/create?project=facilitator", "Closed window card");
+      const agent = fetch(`${info.origin}/wait?project=facilitator&timeout=20&agent=ownership`,
                           { headers: h.keyHeaders(info), signal: AbortSignal.timeout(30000) }).then(r => r.json());
       await listening(info);
       const t = Date.now();
       await h.api(info, "POST", "/send?box=" + encodeURIComponent(card.id), "Sent while the window is closed");
       const claim = await agent;
       const waitMs = Date.now() - t;
-      await h.api(info, "POST", "/ack?owner=facilitator&token=" + encodeURIComponent(claim.ack));
-      await h.api(info, "GET", "/fresh?owner=facilitator");
+      await h.api(info, "POST", "/ack?project=facilitator&token=" + encodeURIComponent(claim.ack));
+      await h.api(info, "GET", "/fresh?project=facilitator");
       await h.api(info, "POST", "/reply?box=" + encodeURIComponent(card.id), "Answered while the window is closed.");
       out.closed = { visible: closed.visible, state: state.status, phone: phone.status, phoneBody: Object.keys(phoneBody),
                      claim: claim.box === card.id, waitMs };

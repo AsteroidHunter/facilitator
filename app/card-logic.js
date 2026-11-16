@@ -2,7 +2,7 @@
 // page (m.html) do to a card in common, kept once, as plain global functions.
 // Each page loads it after card-markdown.js and before its own script. The
 // functions here read the names each page declares itself: els (box id to the
-// card's parts), lastState, selectedId, activeOwner, lastSel, and the page's own
+// card's parts), lastState, selectedId, activeProject, lastSel, and the page's own
 // poll, select, boxBand and boxHasSelection. The chosen list view is the other way round: it is
 // held here, one per project, and each page reads it through curView(). Nothing
 // here runs on load.
@@ -327,7 +327,7 @@ function cardLinkMatches(cards, query, selfId, lane){
     const at = title.toLowerCase().indexOf(wanted);
     if (at < 0) continue;
     found.push({ id: card.id, title, rank: at === 0 ? 0 : /[\s\p{P}]/u.test(title[at - 1]) ? 1 : 2,
-      lane: card.owner === lane ? 0 : 1, ts: card.ts || 0 });
+      lane: card.project === lane ? 0 : 1, ts: card.ts || 0 });
   }
   found.sort((a, b) => a.rank - b.rank || a.lane - b.lane || b.ts - a.ts || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
   const seen = new Set();
@@ -342,7 +342,7 @@ let cardLinkQuiet = null;
 function cardLinkCardsNow(){
   if (cardLinkCards) return cardLinkCards();
   const state = lastState;
-  return state && state.boxes ? state.boxes.filter(b => b.owner !== "qchat" && !sampleLane(state, b.owner)) : [];
+  return state && state.boxes ? state.boxes.filter(b => b.project !== "qchat" && !sampleLane(state, b.project)) : [];
 }
 function cardLinkList(){
   let list = document.getElementById("cardlinkpick");
@@ -384,15 +384,66 @@ function cardLinkMark(at){
   });
   shown.list.children[at]?.scrollIntoView({ block: "nearest" });
 }
-// the list stands above the row, as wide as the row up to a fixed width, or below it where there
-// is no room above
+// the line the caret is on in the row, on the screen: the editor's own reading of it where the
+// row wears the editor, and in a plain row its last line while the caret stands at the end of
+// the words with that line in sight (the row's line height over its foot padding, at the scale
+// the row is drawn at). kept inside the row's box and taken out to the row's edge where no other
+// line stands between them, so a row of one line is the whole row. a plain row with the caret
+// anywhere else is its box
+function cardLinkLine(ta){
+  const box = ta.getBoundingClientRect(), view = ComposeFormat.fieldOf(ta)?.view;
+  let at = null;
+  if (view) try { at = view.coordsAtPos(view.state.selection.main.head); } catch (_) { at = null; }
+  else if (ta.selectionEnd === ta.value.length && ta.scrollHeight - ta.scrollTop - ta.clientHeight <= 1){
+    const css = getComputedStyle(ta), scale = ta.offsetHeight ? box.height / ta.offsetHeight : 1;
+    const high = (parseFloat(css.lineHeight) || 0) * scale;
+    const foot = box.bottom - ((parseFloat(css.paddingBottom) || 0) + (parseFloat(css.borderBottomWidth) || 0)) * scale;
+    if (high > 0) at = { top: foot - high, bottom: foot };
+  }
+  if (!at) return { top: box.top, bottom: box.bottom };
+  const line = at.bottom - at.top;
+  let top = Math.min(Math.max(at.top, box.top), box.bottom), bottom = Math.max(Math.min(at.bottom, box.bottom), box.top);
+  if (top - box.top < line) top = box.top;
+  if (box.bottom - bottom < line) bottom = box.bottom;
+  return { top, bottom };
+}
+// which side of the line the list stands on, and how tall it may be there. it stands above the
+// line where it fits, else below it where it fits, else on the side with more room and as tall
+// as that room, scrolling inside. once open it keeps its side (kept) while that side has room
+// for one of its rows (least), so rows coming and going grow and shrink it away from the line
+// and never move it across. room is the part of the window that can be seen, in its 8 px margin
+function cardLinkSpot(line, tall, least,
+  room, kept){
+  const above = line.top - 6 - room.top, below = room.bottom - line.bottom - 6;
+  const side = kept && (kept === "above" ? above : below) >= least ? kept
+    : tall <= above ? "above" : tall <= below ? "below" : above >= below ? "above" : "below";
+  const high = Math.max(0, Math.min(tall, side === "above" ? above : below));
+  return { side, high, top: side === "above" ? line.top - 6 - high : line.bottom + 6 };
+}
+// the list stands next to the line being typed, as wide as the row up to a fixed width (left as
+// it was). read once the row has taken its new height for the key, the frame after it
 function cardLinkPlace(shown){
-  const list = shown.list, box = shown.ta.getBoundingClientRect(), win = window;
+  const list = shown.list, box = shown.ta.getBoundingClientRect(), win = window, seen = win.visualViewport;
   const wide = Math.min(Math.max(box.width, 220), 360, win.innerWidth - 16);
   list.style.width = wide + "px";
   list.style.left = Math.max(8, Math.min(box.left, win.innerWidth - wide - 8)) + "px";
-  const tall = list.offsetHeight, above = box.top - tall - 6;
-  list.style.top = (above >= 8 ? above : Math.max(8, Math.min(box.bottom + 6, win.innerHeight - tall - 8))) + "px";
+  const tall = list.scrollHeight + list.offsetHeight - list.clientHeight;
+  const room = seen ? { top: seen.offsetTop + 8, bottom: seen.offsetTop + seen.height - 8 } : { top: 8, bottom: win.innerHeight - 8 };
+  const spot = cardLinkSpot(cardLinkLine(shown.ta), tall, tall / Math.max(1, shown.rows.length), room, shown.side);
+  shown.side = spot.side;
+  list.style.maxHeight = spot.high + "px";
+  list.style.top = spot.top + "px";
+  if (spot.high < tall) list.children[shown.at]?.scrollIntoView({ block: "nearest" });
+}
+// the list is placed the frame after a key: the row's own listeners, heard after the list's,
+// give it its height for the key first
+let cardLinkFrame = 0;
+function cardLinkPlaceSoon(){
+  if (cardLinkFrame) return;
+  cardLinkFrame = requestAnimationFrame(() => {
+    cardLinkFrame = 0;
+    if (cardLinkShown) cardLinkPlace(cardLinkShown);
+  });
 }
 // look at the words in the row: open the list for a [[ at the caret that some card's title
 // holds, keep it open, or shut it
@@ -400,15 +451,16 @@ function cardLinkRefresh(ta, id){
   const caret = ta.selectionStart, text = ta.value;
   const where = caret != null && caret === ta.selectionEnd && ComposeFormat.focused(ta) ? cardLinkQuery(text, caret) : null;
   const self = id();
-  const rows = where ? cardLinkMatches(cardLinkCardsNow(), where.query, self, self ? stateBoxOf(self)?.owner : null) : [];
+  const rows = where ? cardLinkMatches(cardLinkCardsNow(), where.query, self, self ? stateBoxOf(self)?.project : null) : [];
   if (!where || !rows.length){ cardLinkClose(); return; }
   const quiet = cardLinkQuiet;
   if (quiet && quiet.ta === ta && quiet.from === where.from && quiet.query === where.query){ cardLinkClose(); return; }
   cardLinkQuiet = null;
   const was = cardLinkShown;
   const list = cardLinkList();
+  const same = !!was && was.ta === ta && was.from === where.from;
   const shown = cardLinkShown = { ta, id, rows, at: was && was.ta === ta && was.query === where.query ? was.at : 0,
-    from: where.from, query: where.query, list };
+    from: where.from, query: where.query, list, side: same ? was.side : null };
   list.textContent = "";
   rows.forEach((row, i) => {
     const one = h("div", "cardlinkrow", row.title);
@@ -419,7 +471,7 @@ function cardLinkRefresh(ta, id){
   ta.setAttribute("aria-expanded", "true");
   list.hidden = false;
   cardLinkMark(Math.min(shown.at, rows.length - 1));
-  cardLinkPlace(shown);
+  cardLinkPlaceSoon();
 }
 // the pick written into the row in place of what was typed, through the editor where the row
 // wears one so its undo and its listeners go on as for any typing
@@ -1609,7 +1661,7 @@ function responseScrollSource(target, el){
 // response still connected and laid out.
 function responseScrollStands(was, card){
   const view = card && card.el && card.el.replyview;
-  return !!view && card.id === was.id && card.owner === was.owner && card.el === was.el &&
+  return !!view && card.id === was.id && card.project === was.project && card.el === was.el &&
     was.doc.activeElement === was.focus && was.doc.visibilityState !== "hidden" &&
     !(card.el.box && card.el.box.isConnected === false) && view.isConnected !== false &&
     view.clientHeight > 0;
@@ -1664,7 +1716,7 @@ function responseScrollFrame(at){
 }
 
 // The chord's keydown. find is the page's word on which card may be scrolled
-// now: { id, owner, el }, or null while a menu, panel, overlay or swipe stands
+// now: { id, project, el }, or null while a menu, panel, overlay or swipe stands
 // over the card. It is asked on every press and on every frame, so motion stops
 // on a card the reader has left. True means the chord was taken from the
 // editor and the browser.
@@ -1680,7 +1732,7 @@ function responseScrollKey(event, find){
   if (event.repeat) return true;
   const at = performance.now();
   const doc = view.ownerDocument;
-  const press = { id: card.id, owner: card.owner, el: card.el, doc, focus: doc.activeElement, at };
+  const press = { id: card.id, project: card.project, el: card.el, doc, focus: doc.activeElement, at };
   const last = responseLastPress;
   const up = !!last && last.released != null && at - last.at < RESPONSE_TAP_MS &&
     responseScrollStands(last, card);
@@ -2186,10 +2238,10 @@ function omniEntry(text){
 // the server counts it: the highest canonical number already there, plus one.
 // the card shows it the moment the word is committed, and the next reading of
 // the board writes the server's own number over it should the two differ
-function omniNextNumber(boxes, owner){
+function omniNextNumber(boxes, project){
   let top = 0;
   for (const b of boxes || []){
-    if ((b.owner || "facilitator") !== owner) continue;
+    if ((b.project || "facilitator") !== project) continue;
     const info = omniTicket(b.title);
     if (info && info.number > top) top = info.number;
   }
@@ -2391,7 +2443,7 @@ function omniRetitleCard(id, shown, name){
   let title = name;
   if (omniEntry(name)){
     const b = stateBoxOf(id);
-    title = "Omni Ticket #" + omniNextNumber(lastState && lastState.boxes, (b && b.owner) || "facilitator");
+    title = "Omni Ticket #" + omniNextNumber(lastState && lastState.boxes, (b && b.project) || "facilitator");
   }
   const land = () => { omniFace(el, title); omniRowsFace(id, title); };
   if (!plan){ if (omniTicket(title)) land(); return; }
@@ -2515,7 +2567,7 @@ function ticketPageOf(view){ return view === "deferred" || view === "done" ? 1 :
 function adjacentTicketView(view, step){
   return TICKET_VIEWS[TICKET_VIEWS.indexOf(view) + step] || null;
 }
-let tikNamesOwner = null, tikNamesView = null, tikNamesPage = 0, tikNamesReturn = null;
+let tikNamesProject = null, tikNamesView = null, tikNamesPage = 0, tikNamesReturn = null;
 function cancelTicketNamesReturn(){
   clearTimeout(tikNamesReturn);
   tikNamesReturn = null;
@@ -2523,7 +2575,7 @@ function cancelTicketNamesReturn(){
 // A name selection commits a list. Paging the names never does.
 function chooseTicketNames(view){
   cancelTicketNamesReturn();
-  tikNamesOwner = activeOwner;
+  tikNamesProject = activeProject;
   tikNamesView = view;
   tikNamesPage = ticketPageOf(view);
 }
@@ -2535,10 +2587,10 @@ function slideTicketNames(page){
   tikNamesPage = page;
   paintViewTabs();
   if (tikNamesPage === 1){
-    const owner = activeOwner;
+    const project = activeProject;
     tikNamesReturn = setTimeout(() => {
       tikNamesReturn = null;
-      if (activeOwner !== owner) return;
+      if (activeProject !== project) return;
       tikNamesPage = 0;
       paintViewTabs();
     }, 30000);
@@ -2547,34 +2599,34 @@ function slideTicketNames(page){
 const TICKET_VIEW_KEY = "tikview.";   // + the lane's own id, which is never parsed back out
 const ticketViews = {};               // lane id -> the view chosen for it
 let ticketViewRevision = 0;           // an explicit list choice cancels a send's pending follow
-function ticketViewOf(owner){
-  if (!owner) return TICKET_VIEWS[0];
-  let view = ticketViews[owner];
+function ticketViewOf(project){
+  if (!project) return TICKET_VIEWS[0];
+  let view = ticketViews[project];
   if (!TICKET_VIEWS.includes(view)){
-    try { view = localStorage.getItem(TICKET_VIEW_KEY + owner); } catch (err) { view = null; }
+    try { view = localStorage.getItem(TICKET_VIEW_KEY + project); } catch (err) { view = null; }
     view = TICKET_VIEWS.includes(view) ? view : TICKET_VIEWS[0];
-    ticketViews[owner] = view;
+    ticketViews[project] = view;
   }
   return view;
 }
 // one lane's choice, refused unless it is one of the four views
-function setTicketViewOf(owner, view){
-  if (!owner || !TICKET_VIEWS.includes(view)) return false;
+function setTicketViewOf(project, view){
+  if (!project || !TICKET_VIEWS.includes(view)) return false;
   ticketViewRevision++;
-  ticketViews[owner] = view;
-  try { localStorage.setItem(TICKET_VIEW_KEY + owner, view); } catch (err) {}
+  ticketViews[project] = view;
+  try { localStorage.setItem(TICKET_VIEW_KEY + project, view); } catch (err) {}
   return true;
 }
 // the view of the project being looked at. everything that draws or walks the
 // list reads it here, so a tab switch needs nothing carried across: the answer
 // changes with the lane on its own
-function curView(){ return ticketViewOf(activeOwner); }
+function curView(){ return ticketViewOf(activeProject); }
 // Polls keep the independently paged names where they are. A different project
 // or list reveals its selected name; only a name click cancels an idle return
 // when the same list was already selected.
 function paintViewTabs(){
   const view = curView();
-  if (tikNamesOwner !== activeOwner || tikNamesView !== view) chooseTicketNames(view);
+  if (tikNamesProject !== activeProject || tikNamesView !== view) chooseTicketNames(view);
   const page = tikNamesPage;
   for (const name of TICKET_VIEWS){
     const b = document.getElementById("tv-" + name);
@@ -2729,7 +2781,6 @@ function viewFilterFor(b, view){
        : view === "docked" ? !!b.docked && s !== "done" && s !== "parked"
        : (!b.docked && s !== "done" && s !== "parked");
 }
-function viewFilter(b){ return viewFilterFor(b, curView()); }
 // the one section a card stands in, read off the very filter the four sections
 // are drawn from, so a card's chips can never name a section its tab disagrees
 // with. done outranks parked there, so a card the board holds both ways is done
@@ -2744,15 +2795,15 @@ function viewPool(state, real = false){ return viewPoolFor(state, curView(), rea
 let sentViewFollow = null;
 function captureSentView(id){
   const b = lastState?.boxes.find(x => x.id === id);
-  const owner = activeOwner, revision = ticketViewRevision;
-  const eligible = selectedId === id && b?.owner === owner &&
+  const project = activeProject, revision = ticketViewRevision;
+  const eligible = selectedId === id && b?.project === project &&
     curView() === "docked" && cardSection(b) === "docked";
   // This callback is transient, including on a phone operation: JSON storage
   // omits functions, so a receipt after a reload cannot revive a view change.
   return () => {
-    if (eligible && selectedId === id && activeOwner === owner &&
+    if (eligible && selectedId === id && activeProject === project &&
         ticketViewRevision === revision){
-      sentViewFollow = { id, owner, revision };
+      sentViewFollow = { id, project, revision };
       // A reading can beat its send's acknowledgement. Ask the page to draw
       // that already-known move now instead of waiting for another poll.
       const current = lastState?.boxes.find(x => x.id === id);
@@ -2765,8 +2816,8 @@ function syncSentView(state){
   const follow = sentViewFollow;
   if (!follow) return null;
   const b = state.boxes.find(x => x.id === follow.id);
-  if (selectedId !== follow.id || activeOwner !== follow.owner ||
-      ticketViewRevision !== follow.revision || !b || b.owner !== follow.owner){
+  if (selectedId !== follow.id || activeProject !== follow.project ||
+      ticketViewRevision !== follow.revision || !b || b.project !== follow.project){
     sentViewFollow = null;
     return null;
   }
@@ -2774,7 +2825,7 @@ function syncSentView(state){
   if (section === "docked") return null;
   sentViewFollow = null;
   if (section !== "todo") return null;
-  setTicketViewOf(follow.owner, section);
+  setTicketViewOf(follow.project, section);
   return follow.id;
 }
 
@@ -2793,14 +2844,14 @@ function restedSince(b, field){ return b[field] || Number.MAX_SAFE_INTEGER; }
 // screen (heldCards). real asks for the order below alone, which is what the jump
 // to the card that has waited longest reads
 function poolOf(state, real = false){
-  return sortedPool(state, true, real ? null : heldCards());
+  return sortedPool(state, real ? null : heldCards());
 }
-// the order the board's record gives. scoped narrows it to the page's own scope
+// the order the board's record gives, narrowed to the page's own scope
 // (poolScope), which leaves the order of the cards it keeps as it was. held: the
 // cards that sort in Doing as they stood when they were sent on, each by its
 // copy from that moment, while the rest sort as they are
-function sortedPool(state, scoped, held = null){
-  const keep = scoped && poolScope ? poolScope(state) : null;
+function sortedPool(state, held = null){
+  const keep = poolScope ? poolScope(state) : null;
   const sortAs = (x) => held?.get(x.id) || x;
   const legacy = (a, b, newest) => {
     // an untouched new card stays on top; the first send drops it into the
@@ -2825,7 +2876,7 @@ function sortedPool(state, scoped, held = null){
   const stamp = { 1: "dockedTs", 2: "parkedTs", 3: "doneTs" };
   const newest = !!waitNewestFirst();
   return state.boxes.filter(b =>
-    b.owner === activeOwner && b.id !== "q" && (!keep || keep(b)))
+    b.project === activeProject && b.id !== "q" && (!keep || keep(b)))
     .sort((a, b) => {
       const pa = part(a), pb = part(b);
       if (pa !== pb) return pa - pb;
@@ -2861,18 +2912,18 @@ let heldOrderRedraw = null;
 // the cards held where they were sent on, for the project on screen, or none
 function heldCards(){
   const held = heldOrder;
-  if (!held || held.owner !== activeOwner) return null;
+  if (!held || held.project !== activeProject) return null;
   if (held.newest !== !!waitNewestFirst()){ heldOrder = null; return null; }
   return held.cards;
 }
 // at a send: the card is held as it is now, before the board has the message
 function holdListOrder(id){
-  if (!lastState || !activeOwner) return;
+  if (!lastState || !activeProject) return;
   const b = lastState.boxes.find(x => x.id === id);
-  if (!b || b.owner !== activeOwner) return;
+  if (!b || b.project !== activeProject) return;
   if (!viewFilterFor(b, "todo")){ releaseHeldOrder(); return; }
-  if (!heldOrder || heldOrder.owner !== activeOwner)
-    heldOrder = { owner: activeOwner, newest: !!waitNewestFirst(), cards: new Map() };
+  if (!heldOrder || heldOrder.project !== activeProject)
+    heldOrder = { project: activeProject, newest: !!waitNewestFirst(), cards: new Map() };
   if (!heldOrder.cards.has(id)) heldOrder.cards.set(id, { ...b });
 }
 // the card takes its real place, drawn at once
@@ -2894,21 +2945,21 @@ function installHeldOrder(list, redraw){
 // server.py): kept on the board but never one of the projects. it has no row
 // here, so the home page's list, the bar's pill, its list and faint names and
 // the phone's list all go without it, and the pages never open it
-function sampleLane(state, owner){
-  return ((state && state.projects) || []).some(p => p && p.id === owner && p.sample);
+function sampleLane(state, project){
+  return ((state && state.projects) || []).some(p => p && p.id === project && p.sample);
 }
 // project rows in fixed order: tool meta on top, the rest as the board lists them.
 // the lists of projects stand in projectOrder's order, which starts from this one
 function allRowsOf(state){
-  let owners = [];
+  let projects = [];
   for (const b of state.boxes)
-    if (b.owner !== "qchat" && !owners.includes(b.owner)) owners.push(b.owner);   // the quick chat lane never gets a tab
+    if (b.project !== "qchat" && !projects.includes(b.project)) projects.push(b.project);   // the quick chat lane never gets a tab
   // stored project lanes keep their tab even with every card deleted
   for (const p of (state.projects || []))
-    if (!owners.includes(p.id)) owners.push(p.id);
-  owners = owners.filter(ow => !sampleLane(state, ow));
-  owners.sort((a, b) => (a === "facilitator" ? -1 : b === "facilitator" ? 1 : 0));
-  return owners;
+    if (!projects.includes(p.id)) projects.push(p.id);
+  projects = projects.filter(lane => !sampleLane(state, lane));
+  projects.sort((a, b) => (a === "facilitator" ? -1 : b === "facilitator" ? 1 : 0));
+  return projects;
 }
 // the one order of every list of projects: the Mac's pill list, its home
 // page's list and its faint names, and the phone's list, whose numbers are
@@ -2922,14 +2973,14 @@ function laneMessageTimes(state){
   const at = new Map();
   for (const b of state.boxes){
     if (b.id === "q" || !(b.replies || b.pending || b.agentTs)) continue;
-    at.set(b.owner, Math.max(at.get(b.owner) || 0, b.ts || 0, b.agentTs || 0));
+    at.set(b.project, Math.max(at.get(b.project) || 0, b.ts || 0, b.agentTs || 0));
   }
   return at;
 }
-function projectOrder(state, owners, lead){
+function projectOrder(state, projects, lead){
   const at = laneMessageTimes(state);
-  const rest = owners.filter(ow => ow !== lead).sort((a, b) => (at.get(b) || 0) - (at.get(a) || 0));
-  return lead && owners.includes(lead) ? [lead, ...rest] : rest;
+  const rest = projects.filter(lane => lane !== lead).sort((a, b) => (at.get(b) || 0) - (at.get(a) || 0));
+  return lead && projects.includes(lead) ? [lead, ...rest] : rest;
 }
 
 // ---- the tab bar's record ---------------------------------------------------------
@@ -2953,7 +3004,7 @@ function tabRecord(state){
       JSON.stringify(now) !== JSON.stringify(tabsHeld.rec)) return tabsHeld.rec;
   return now;
 }
-function tabShut(state, ow){ return tabRecord(state).closed.includes(ow); }
+function tabShut(state, lane){ return tabRecord(state).closed.includes(lane); }
 // one write, the whole record at once, so a close can never half land. what
 // the server answers is what the page keeps, never the copy it sent
 function writeTabs(rec){
@@ -2964,9 +3015,9 @@ function writeTabs(rec){
     .then(r => { if (r && r.tabs) tabsHeld = { rec: r.tabs, until: Date.now() + TAB_HOLD }; })
     .catch(() => {});
 }
-function labelOf(state, owner){
-  const dir = (state.pwds || {})[owner] || "";
-  return dir.split("/").filter(Boolean).pop() || owner;
+function labelOf(state, project){
+  const dir = (state.pwds || {})[project] || "";
+  return dir.split("/").filter(Boolean).pop() || project;
 }
 
 // ---- "Open a new folder" ------------------------------------------------------------
@@ -3017,7 +3068,7 @@ function projectRefusal(pr, st, name){
               "empty name": "that folder has no usable name" }[pr?.error]
           || "could not create that project";
   if (pr?.error === "duplicate project"){
-    const named = st && allRowsOf(st).some(ow => labelOf(st, ow) === name);
+    const named = st && allRowsOf(st).some(lane => labelOf(st, lane) === name);
     msg = named ? "a project named " + name + " is already open"
                 : "that name is reserved right now, the folder can be added after the next server restart";
   }
@@ -3102,9 +3153,9 @@ function readOnArrival(el, b, inUse){
 // the reader, nothing of the reader's is still queued behind it, and the reader has not opened the
 // card since that answer landed. cardState keeps done and deferred cards out,
 // so a lane the reader has finished with never asks again
-function laneUnread(state, owner){
+function laneUnread(state, project){
   return !!state && state.boxes.some(b =>
-    b.owner === owner && b.id !== "q" && cardState(b) === "yours" &&
+    b.project === project && b.id !== "q" && cardState(b) === "yours" &&
     (seenReplies[b.id] || 0) < (b.replies || 0));
 }
 
@@ -3121,24 +3172,24 @@ function keptLastCards(){
   try {
     const saved = JSON.parse(localStorage.getItem(LAST_CARDS_KEY) || "{}");
     if (saved && typeof saved === "object")
-      for (const [owner, id] of Object.entries(saved)) if (typeof id === "string") kept[owner] = id;
+      for (const [project, id] of Object.entries(saved)) if (typeof id === "string") kept[project] = id;
   } catch (_) {}
   return kept;
 }
-function keepLastCard(owner, id){
-  lastSel[owner] = id;
+function keepLastCard(project, id){
+  lastSel[project] = id;
   const kept = keptLastCards();
-  if (kept[owner] === id) return;
-  kept[owner] = id;
+  if (kept[project] === id) return;
+  kept[project] = id;
   try { localStorage.setItem(LAST_CARDS_KEY, JSON.stringify(kept)); } catch (_) {}
 }
 
 // the card a project opens on: the one it was left on, else the first card in
 // its row waiting on the reader, else its first card
-function pickInRow(state, owner){
-  const row = state.boxes.filter(b => b.owner === owner && b.id !== "q");
+function pickInRow(state, project){
+  const row = state.boxes.filter(b => b.project === project && b.id !== "q");
   if (!row.length) return null;
-  return (lastSel[owner] && row.find(b => b.id === lastSel[owner]))
+  return (lastSel[project] && row.find(b => b.id === lastSel[project]))
       || row.find(awaitsYou)
       || row[0];
 }
@@ -3954,9 +4005,6 @@ function answeredKey(e, el, which){
 // measured, the way the height is, so a press that catches a run turns the
 // fade round from where it stands as well. nothing in a run is a mask, so no
 // frame of it has a dissolve to draw again.
-// change, when given, is what the caller changes in the panel after the run's
-// start is read and before its far end is: a send puts its message into an open
-// sent panel as it cuts it back, so the run starts from what was on screen.
 // the two ends stay on the panel for the length of the run (answSpan), for a
 // page that has to hold one of its own measures still while the panel moves.
 //
@@ -3989,7 +4037,7 @@ function answeredKey(e, el, which){
 // motion the reader has asked not to see is a plain flip, as the old fold's was,
 // and the view is held for it too
 const FOLD_TIMER_MS = 430;   // behind the sheet's run, for a fold with nothing to transition
-function openAnswered(panel, open, change){
+function openAnswered(panel, open){
   const clip = panel.querySelector(".answclip");
   const mine = panel.answRun = (panel.answRun || 0) + 1;
   // a cut back, from its start until its landing has told the room: the band
@@ -4017,7 +4065,6 @@ function openAnswered(panel, open, change){
   const whole = view ? view.scrollHeight - heldSlack(view) : 0;
   const wide = view ? clip.getBoundingClientRect().height : 0;
   if (view) holdSlack(view, heldSlack(view) + from);   // room enough that no layout below can pull the scroll
-  if (change) change();
   // a cut always shows the head of the batch, so a lane that was scrolled while
   // the panel stood open starts there; the run below carries the words down
   // to it rather than the lane jumping
@@ -5185,6 +5232,37 @@ function sentView(seat){
     width:Math.max(0, view.right - view.left), height:Math.max(0, view.bottom - view.top) };
 }
 
+// The flight is a child of the body, and each page lowers it under its full-screen
+// overlays while one of them is up (index.html, m.html: body.overlayup > .sentmorph).
+// covers names those overlays as each stands while it is up, all of them children of
+// the body too. Whether one is up is read off the body's children here, as a child
+// comes or goes or changes its class, id or hidden, and written on the body as a
+// class. It is not asked by a :has() on the body: in Chrome, the Mac app's engine and
+// the narrow view's, the body would then be restyled for nearly any change to one of
+// its children (a child coming or going with any attribute, since another :has() on
+// the page reads an attribute, or a child's "on" changing), and the restyle takes in
+// the whole page, since every :has() on a page shares one list of what to restyle and
+// one of them (.sp-box:has(> .setpickrow) > *) puts every element on it. Naming a card
+// changes the body's children on every key (the title's measuring copies,
+// titleLinesWith, and the block caret's "on"), so each key restyled the whole board
+// several times over and the typing lagged
+function markCovers(covers){
+  const body = document.body;
+  if (!body || typeof MutationObserver !== "function") return;
+  const look = () => {
+    const up = Array.from(body.children || []).some(n => typeof n.matches === "function" && n.matches(covers));
+    if (body.classList.contains("overlayup") !== up) body.classList.toggle("overlayup", up);
+  };
+  const each = { attributes: true, attributeFilter: ["class", "id", "hidden"] };
+  const watch = new MutationObserver(found => {
+    for (const m of found) for (const n of Array.from(m.addedNodes)) if (n.nodeType === 1 && n.parentNode === body) watch.observe(n, each);
+    look();
+  });
+  watch.observe(body, { childList: true });
+  for (const n of Array.from(body.children || [])) watch.observe(n, each);
+  look();
+}
+
 // Arm before the page empties its composer; play in that same task after the
 // message has its seat. Every send flies into a bubble of its own, the way the
 // first one always has, under the bubbles already standing; they make room on
@@ -5773,7 +5851,7 @@ function sentCursesRead(){
 function cardIdForTitle(title, lane){
   if (!title.trim() || title === "…") return null;
   const same = (lastState?.boxes || []).filter(b => b.title === title);
-  const card = same.find(b => b.owner === lane) || same[0];
+  const card = same.find(b => b.project === lane) || same[0];
   return card ? card.id : title === title.trim() ? "" : null;
 }
 // the cards a page's own send names, before the board has saved it, as the board will find
@@ -5785,7 +5863,7 @@ function sentRefsFor(text, id){
   if (!text.includes("[[")) return null;
   const state = lastState;
   if (!state || !state.boxes) return null;
-  const lane = id ? stateBoxOf(id)?.owner : null, found = {};
+  const lane = id ? stateBoxOf(id)?.project : null, found = {};
   CardMarkdown.render(text, title => {
     const card = cardIdForTitle(title, lane);
     if (card !== null) found[title] = card;
@@ -6434,7 +6512,7 @@ function dropSent(el){
 // reading gives it
 function agentTypingOn(state, b){
   const named = state ? state.agentTyping : null;
-  return !!named && typeof named === "object" && named[b.owner || "facilitator"] === b.id;
+  return !!named && typeof named === "object" && named[b.project || "facilitator"] === b.id;
 }
 function sentTyping(el, on, b){
   if (!el) return;
@@ -6755,46 +6833,7 @@ function sentJoin(el, a, b){
 // under it as it falls, if the two still stand in one place and nothing else
 // has taken them
 function sentMove(el, a, b){
-  const run = el.sentMerge = { a, b, panels:[a, b], stage:"move", timers:[], shifts:[] };
-  a.markHeld = b.markHeld = true;
-  a.classList.add("coalesce");
-  const msgs = a.sentMsgs.concat(b.sentMsgs);
-  const tag = sentTagOf(msgs);
-  const faded = msgs.every(sentUndelivered);
-  for (const one of [a, b]) one.classList.toggle("undelivered", faded);
-  const later = (ms, fn) => run.timers.push(setTimeout(() => { if (el.sentMerge === run) fn(); }, ms));
-  const going = [a, b].filter(one => one.dataset.mark && (one === a || one.dataset.mark !== tag));
-  for (const one of going){
-    one.classList.remove("markin");
-    one.classList.add("markout", "markmove");
-  }
-  // a bubble taking its saved words as its word goes (sentReword) is let
-  // finish first, its word already gone
-  const fall = () => {
-    if ([a, b].some(one => one.sentReword && one.isConnected)){ later(2 * SENT_FRAME_MS, fall); return; }
-    const panels = sentPanels(el);
-    if (panels.indexOf(b) !== panels.indexOf(a) + 1 || panels.indexOf(a) < 0 ||
-        sentStands(a.sentMsgs) !== sentStands(b.sentMsgs) || sentBusy(a) || sentBusy(b)){
-      sentMoveBack(el);
-      return;
-    }
-    if (stillMotion() || !sentMotionVisible(a) || !sentMotionVisible(b)){
-      sentMergeStop(el);
-      sentJoin(el, a, b);
-      if (el.sentRoom) el.sentRoom();
-      sentCoalesce(el);
-      return;
-    }
-    if (sentColumnGrown(el, run)) return;
-    sentMerge(el, run);
-  };
-  later(MERGE_OUT_MS, () => {
-    for (const one of going){
-      one.classList.remove("markout", "markmove");
-      showMark(one, "", false);
-    }
-    fall();
-  });
+  sentColumnMove(el, [a, b]);
 }
 // a move whose bubbles no longer match, or that something else has taken: each
 // keeps its own word again, and the next merge is looked for
@@ -7169,7 +7208,7 @@ function sentColumnMove(el, panels){
       return;
     }
     if (sentColumnGrown(el, run)) return;
-    sentColumnMerge(el, run);
+    if (panels.length === 2) sentMerge(el, run); else sentColumnMerge(el, run);
   };
   later(MERGE_OUT_MS, () => {
     for (const one of going){
@@ -8188,25 +8227,6 @@ function sectionShown(id){
   return flagShown(id, "done") ? "done" : flagShown(id, "park") ? "deferred" : flagShown(id, "dock") ? "docked" : "doing";
 }
 
-// a green card stays in Doing, which the board holds to (server.py
-// _green_move): work is under way on it, so a move to Docked, Deferred or
-// Done is not drawn, and the card stays where it stands. The move is still
-// asked of the board (askHeld), which keeps it on the card and makes it when
-// the green ends, so the person's filing is never lost. A move back to Doing
-// always goes. Green is the green the ticket wears (ticketGreen), the card's
-// working flag or its lane's claim on it
-function greenStays(id){
-  const b = typeof lastState === "undefined" ? null : lastState?.boxes.find(x => x.id === id);
-  return !!b && ticketGreen(b);
-}
-
-// a move asked of a green card (greenStays): nothing is drawn and nothing is held on
-// screen, since the card stays in Doing until the board makes the move, and the board's
-// answer, whether it holds the move or has made it, is read by the poll that follows
-function askHeld(asking){
-  return asking.catch(() => null).then(() => poll());
-}
-
 // A destination is named, unlike the moon's reversible tap. Read the held value
 // so a second request during an unanswered one is judged against what the card
 // already shows, then use the same ordered flag requests as a tap.
@@ -8259,7 +8279,7 @@ function selectNextCard(id, order, section = "todo"){
       if (next) break;
     }
   }
-  if (next){ setTicketViewOf(activeOwner, view); select(next, { hop: true }); }
+  if (next){ setTicketViewOf(activeProject, view); select(next, { hop: true }); }
   else deselect();
 }
 
@@ -8371,22 +8391,12 @@ function sectionKeyMove(id, section, el, close){
 // to that pass, exactly when it matters most, since the older command it is
 // there to overtake may still be on its way to the board.
 function setFlag(id, kind, want){
-  if (want && greenStays(id)){
-    // a green card stays in Doing: the move is asked, in this page's stream like any tap,
-    // and not drawn (askHeld). A destination still replaces an earlier one
-    for (const other of Object.keys(FLAG_KINDS)){
-      if (other !== kind) dropFlag(flagKey(id, other));
-    }
-    return askHeld(fetch("/" + kind + "?box=" + encodeURIComponent(id) + "&v=1" +
-      "&sid=" + encodeURIComponent(flagStreamOf()) + "&seq=" + (++flagTaps) +
-      "&after=" + encodeURIComponent(serverNow().toFixed(3)), { method: "POST" }));
-  }
   const current = typeof lastState === "undefined" ? null : lastState?.boxes.find(b => b.id === id);
   const section = current && cardSection(current);
   const advance = (kind === "park" || kind === "dock") && want &&
     typeof selectedId !== "undefined" && selectedId === id &&
-    typeof curView === "function" && curView() === section &&
-    current && current.owner === activeOwner &&
+    curView() === section &&
+    current && current.project === activeProject &&
     (section === "todo" || (kind === "park" && section === "docked"));
   const order = advance ? cardDeparture(lastState, id).order : null;
   // A destination replaces an earlier destination, including a request still
@@ -8460,16 +8470,6 @@ function flagAnswered(key, tap, sent, status, body, lost){
   // hold stops being this page's to protect and becomes the board's to answer
   hold.owed = false;
   if (lost){ flagUnsure(key, spec); return; }         // the request may well have landed
-  if (answer && (answer.green === true || typeof answer.pending === "string")){
-    // the card turned green before the board had the tap, and a green card
-    // stays in Doing (greenStays): the board refused it (green) or holds it for
-    // the moment the green ends (pending). Either way the card goes back to where
-    // the board holds it with no note, as a tap this page would not have sent had
-    // it known, and leaves Doing by itself when the board makes the move
-    flagTell(hold.id, spec, said, "");
-    poll();
-    return;
-  }
   if (!ok){
     // a definite refusal: the board answered and did not do it. The card goes
     // back to the board's word with the reason in plain sight, and the chip is
@@ -8697,12 +8697,6 @@ function closeCardUrl(id){
 // section is most of a draw on a board used a while, and drawing it in the
 // press held the card and its ticket on screen while it ran
 async function closeCardNow(id, send){
-  if (greenStays(id)){
-    // a green card stays in Doing: the close is asked and not drawn, so the card and
-    // its ticket stay where they are until the board makes it (askHeld)
-    await askHeld(send(id));
-    return;
-  }
   const { order, section } = cardDeparture(lastState, id);   // the list as it stands, before the close
   const going = send(id);
   const tap = flagTaps, key = flagKey(id, "done"), spec = flagSpec("done");
@@ -9468,7 +9462,7 @@ async function histStep(id, dir){   // +1 steps older, -1 steps back toward live
   if (!step){ histExit(id); return; }
   hist = { id, step, list };
   const el = els[id];
-  const refs = histRefs(list, step, stateBoxOf(id)?.owner);
+  const refs = histRefs(list, step, stateBoxOf(id)?.project);
   el.reply.innerHTML = fmt(list[list.length - step], refs);
   el.reply.dataset.refs = refsKey(refs);
   scrollCardTop(el);   // the answer's own scroller back to its top
@@ -9488,7 +9482,7 @@ function histFollow(id){
   const el = els[id];
   if (!hist || hist.id !== id || !hist.list || !el) return;
   const { list, step } = hist;
-  const refs = histRefs(list, step, stateBoxOf(id)?.owner);
+  const refs = histRefs(list, step, stateBoxOf(id)?.project);
   if ((el.reply.dataset.refs || "") !== refsKey(refs)){
     el.reply.innerHTML = fmt(list[list.length - step], refs);
     el.reply.dataset.refs = refsKey(refs);
@@ -9544,12 +9538,12 @@ function spinCardId(el){
   const box = el.closest("article.box");
   return box && box.id ? box.id.slice(4) : "";
 }
-// forget every card that no longer works, then (when asked) stamp the frame of
+// forget every card that no longer works, then stamp the frame of
 // each one that does. a card the board still reports green counts as working
 // even while no row or card on the page shows it. this walks every card the
 // board holds, so it runs when the page draws (syncSpinner), which is the only
 // time a card can stop working; the timer's step stamps alone (spinStamp)
-function spinRefresh(stamp){
+function spinRefresh(){
   const rows = document.querySelectorAll("#tiklist .trow.working");
   const cards = document.querySelectorAll(".cardspin.on");
   const live = new Set();
@@ -9560,7 +9554,7 @@ function spinRefresh(stamp){
   }
   for (const id of [...spinStarts.keys()]) if (!live.has(id)) spinStarts.delete(id);
   for (const id of [...spinTs.keys()]) if (!live.has(id)) spinTs.delete(id);
-  if (stamp) spinStamp(rows, cards);
+  spinStamp(rows, cards);
 }
 // the frame of each row and card that shows a spinner, and nothing else
 function spinStamp(rows = document.querySelectorAll("#tiklist .trow.working"),
@@ -9587,7 +9581,7 @@ function syncSpinner(){
   } else if (!has && spinTimer != null){
     clearInterval(spinTimer); spinTimer = null;
   }
-  spinRefresh(true);
+  spinRefresh();
 }
 
 // ---- the card's own spinner ------------------------------------------------------------
@@ -9596,11 +9590,10 @@ function syncSpinner(){
 // (card-tokens.css, .cardspin) from the frame written in data-f. it is always
 // in the bar and only its strength changes, so it fades in, as the sun's mark
 // fades out, when the card turns green and out when the reply comes back, and
-// shows or hides without moving anything. a done or deferred card never shows
-// it, even where its ticket still pulses under a claim the agent holds.
+// shows or hides without moving anything. a green card shows it in every section,
+// Done and Deferred too, where the person put it while the work ran.
 function cardSpinning(b){
-  const s = cardState(b);
-  const on = s !== "done" && s !== "parked" && ticketGreen(b);
+  const on = ticketGreen(b);
   if (on) spinNote(b);   // the card's ts is what its frame is counted from
   return on;
 }
@@ -12496,14 +12489,14 @@ function magicView(el, hooks = {}){
 // no longer knows has no link at all and fades at once. a server whose operator
 // is too old to start its projects' agents (remote.servers[id].outdated, only
 // ever true) fades nothing, and its projects say to pair it again
-function remoteServerOf(state, owner){
-  const p = ((state && state.projects) || []).find(x => x && x.id === owner);
+function remoteServerOf(state, project){
+  const p = ((state && state.projects) || []).find(x => x && x.id === project);
   return p && p.server ? p.server : "";
 }
 // {server, name} while the project's server is faded, {server, name, outdated:
 // true} while it is connected but to be paired again, null otherwise
-function remoteFaded(state, owner) {
-  const sid = remoteServerOf(state, owner);
+function remoteFaded(state, project) {
+  const sid = remoteServerOf(state, project);
   if (!sid) return null;
   const s = ((state.remote || {}).servers || {})[sid];
   if (s && !s.faded) return s.outdated ? { server: sid, name: s.name || sid, outdated: true } : null;
@@ -12519,35 +12512,35 @@ function remotePairWord(name){
 function folderProject(state, folder){
   if (!state || !folder) return null;
   const sid = folder.machine && folder.machine !== "this" ? folder.machine : "";
-  return allRowsOf(state).find(ow => (state.pwds || {})[ow] === folder.path && remoteServerOf(state, ow) === sid) || null;
+  return allRowsOf(state).find(lane => (state.pwds || {})[lane] === folder.path && remoteServerOf(state, lane) === sid) || null;
 }
 // the folder a project's board stands on, named as the picker names a chosen one,
 // or null for a lane with no folder (the draft tab, the sandbox)
-function ownerFolder(state, ow) {
-  const path = state && (state.pwds || {})[ow];
+function projectFolder(state, lane) {
+  const path = state && (state.pwds || {})[lane];
   if (!path) return null;
-  const sid = remoteServerOf(state, ow);
-  return { machine: sid || "this", path, name: labelOf(state, ow), short: path };
+  const sid = remoteServerOf(state, lane);
+  return { machine: sid || "this", path, name: labelOf(state, lane), short: path };
 }
 // the projects whose folder the board trusts, as far as this page has been told,
 // and the ones being asked about now. a project can reach the board without the
 // picker's question (a page that opened the old picker before a restart, an agent
 // through /project), so opening its board asks it, in the picker's own box
-const trustedOwners = new Set();
+const trustedProjects = new Set();
 const trustAsking = new Set();
 // holds the opening of a project's board until its folder is trusted. answers
 // true when the opening waits: go runs once the question is said yes to, and no,
 // if given, runs when it is said no to, the cross or Escape. answers false when
 // the board may open at once
-function trustHold(state, ow, go, no, opts){
-  if (trustedOwners.has(ow)) return false;
-  const folder = ownerFolder(state, ow);
+function trustHold(state, lane, go, no, opts){
+  if (trustedProjects.has(lane)) return false;
+  const folder = projectFolder(state, lane);
   if (!folder) return false;
-  if (trustAsking.has(ow)) return true;
-  trustAsking.add(ow);
+  if (trustAsking.has(lane)) return true;
+  trustAsking.add(lane);
   folderPickerBundle().then(loaded => loaded ? FolderPicker.ask(folder, opts || {}) : true).catch(() => true).then(yes => {
-    trustAsking.delete(ow);
-    if (yes){ trustedOwners.add(ow); go(); }
+    trustAsking.delete(lane);
+    if (yes){ trustedProjects.add(lane); go(); }
     else if (no) no();
   });
   return true;
@@ -12568,12 +12561,141 @@ function folderRefusal(pr, state, folder){
 }
 // the folder a project row shows: a server's project as the server's name and
 // its path there, name:/path
-function lanePlace(state, owner){
-  const dir = (state.pwds || {})[owner] || "";
-  const sid = remoteServerOf(state, owner);
+function lanePlace(state, project){
+  const dir = (state.pwds || {})[project] || "";
+  const sid = remoteServerOf(state, project);
   if (!sid) return dir;
   const s = ((state.remote || {}).servers || {})[sid];
   return ((s && s.name) || sid) + ":" + dir;
+}
+// ---- a project whose folder the board cannot find ------------------------------------
+// the board looks at the folder of each project of this Mac (the folder watch, server.py)
+// and follows a folder renamed in Finder by itself. A folder it is not sure of changes
+// nothing, starts no agent, and shows here: the line on the project, the same on the
+// board and the phone, with Find folder (the folder picker, then POST /project-folder)
+// and, when another folder is at the project's old path, Use it. A folder that is not
+// the one the project had is asked about once more before it is taken
+const FOLDER_ASK = "This isn't the folder this project had. Use it anyway?";
+let folderAsk = null;   // the folder the board answered different folder to, until it is said yes or cancel to
+let folderFinding = false;                                     // the picker is open for Find folder: one at a time
+let folderSized = null;                 // measures the line again when its height changes
+// the line a project's folder in question is told in: the words, and whether Use it is offered. null for
+// a project whose folder is not in question
+function folderTroubleLine(state, lane) {
+  const t = state && state.folderTrouble ? state.folderTrouble[lane] : null;
+  if (!t) return null;
+  if (t.kind === "replaced") return { kind: t.kind, text: t.was + " is a different folder now.", use: true };
+  if (t.kind === "unsure")
+    return { kind: t.kind, use: false, text: t.now
+      ? "This project's folder was renamed to " + t.now + ", which can't be used for it."
+      : "This project's folder may have been renamed, but more than one folder could be it." };
+  return { kind: "gone", text: "Can't find this project's folder. It was " + t.was + ".", use: false };
+}
+// the folder a path is in, written as it was given (~/work/app is ~/work), for the picker to open on
+function folderParent(path){
+  const at = path.lastIndexOf("/");
+  return at > 0 ? path.slice(0, at) : "";
+}
+// the project is pointed at the folder at path (POST /project-folder). Taken, the page reads the board again and
+// the line is gone; a folder that is not the one the project had is asked about; the rest is said in words
+async function folderTroublePost(lane, path, confirm, host){
+  const r = await fetch("/project-folder?project=" + encodeURIComponent(lane) + (confirm ? "&confirm=1" : ""),
+    { method: "POST", body: path }).catch(() => null);
+  const said = r ? await r.json().catch(() => null) : null;
+  if (!r){ host.say("Could not reach the board."); return; }
+  if (r.ok){
+    folderAsk = null;
+    await host.poll();
+    // the project's folder may be another now, which the board trusts only if it knew the folder again: the
+    // page asks about it at once (trustHold), as an opening would, and a trusted folder is asked nothing
+    trustedProjects.delete(lane);
+    trustHold(host.state(), lane, () => {}, null, host.picker());
+    return;
+  }
+  if (r.status === 409 && said?.error === "different folder"){
+    folderAsk = { lane, path };
+    showFolderTrouble(host.state(), lane, host);
+    return;
+  }
+  if (r.status === 409 && said?.project) host.say("That folder is already the project " + labelOf(host.state(), said.project) + ".");
+  else if (r.status === 409 && said?.error === "this project's folder is not in question") await host.poll();
+  else host.say(r.status === 400 ? "That folder is outside your home folder." : "Could not use that folder.");
+}
+// Find folder: the folder picker, opened on the folder the project was in, and the folder chosen in it is
+// pointed at. The picker asks no question about trusting it: the board carries the trust of a folder it knows
+// again, and asks at the project's opening about any other (trustHold)
+async function folderTroubleFind(lane, host){
+  if (folderFinding) return;
+  folderFinding = true;
+  try {
+    if (!await folderPickerBundle()){ host.say("The folder picker needs the server restart."); return; }
+    const t = host.state()?.folderTrouble?.[lane];
+    const r = await FolderPicker.open({ ...host.picker(), start: t ? folderParent(t.was) : "", skipTrust: true });
+    if (!r?.path) return;     // closed without a choice: nothing to say
+    await folderTroublePost(lane, r.path, false, host);
+  } finally {
+    folderFinding = false;
+  }
+}
+// the line over the open project, on every reading and on a switch: made once, and written again only
+// when its words change, so a button under the pointer is not replaced by the next reading
+function showFolderTrouble(state, lane, host){
+  const t = state && state.folderTrouble ? state.folderTrouble[lane] : null;
+  if (folderAsk && (folderAsk.lane !== lane || !t)) folderAsk = null;    // the project was left or is well again: the question goes
+  const asking = folderAsk;
+  const line = asking ? { kind: "ask", text: FOLDER_ASK, use: true } : folderTroubleLine(state, lane);
+  let note = document.getElementById("foldernote");
+  if (!line){
+    if (note) note.hidden = true;
+    document.body.classList.remove("foldertrouble");
+    return;
+  }
+  if (!note){
+    note = document.createElement("div");
+    note.id = "foldernote";
+    note.setAttribute("role", "status");
+  }
+  // where the page puts it (the Mac in its card, under the card's bar; the phone on the body, under the bar)
+  const place = (host.place && host.place()) || document.body;
+  if (note.parentNode !== place) place.appendChild(note);
+  const sig = line.kind + "|" + line.text;
+  if (note.dataset.sig !== sig){
+    note.dataset.sig = sig;
+    note.textContent = "";
+    const words = document.createElement("div");
+    words.className = "fnwords";
+    words.textContent = line.text;
+    const row = document.createElement("div");
+    row.className = "fnbtns";
+    const add = (label, act) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.addEventListener("click", act);
+      row.appendChild(b);
+    };
+    if (asking){
+      add("Use it", () => { folderTroublePost(lane, asking.path, true, host); });
+      add("Cancel", () => { folderAsk = null; showFolderTrouble(host.state(), lane, host); });
+    } else {
+      if (line.use) add("Use it", () => { folderTroublePost(lane, t.was, true, host); });
+      add("Find folder", () => { folderTroubleFind(lane, host); });
+    }
+    note.appendChild(words);
+    note.appendChild(row);
+  }
+  note.hidden = false;
+  // the body says the line is up and how tall it is, and each page's sheet moves the card's title and what is
+  // under it down by that much, so the line covers no button of the card's bar and none of its words. a line
+  // that changes height (its words, the phone turned) is measured again as it changes
+  const tall = note;
+  const measure = () => { document.body.style.setProperty("--fn-h", tall.offsetHeight + "px"); };
+  document.body.classList.add("foldertrouble");
+  measure();
+  if (typeof ResizeObserver === "function" && !folderSized){
+    folderSized = new ResizeObserver(measure);
+    folderSized.observe(tall);
+  }
 }
 // the fade over the project on screen, the same on the board and the phone: the
 // body's remotedown class, which each page's sheet dims the project by, and one

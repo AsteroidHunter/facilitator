@@ -43,7 +43,7 @@ before(async () => {
   const state = boardState({ cards: 6, dir: outer });
   // one card to a lane for each case, so each agent's claim is the card sent to
   const lanes: Record<string, string> = { m1: "facilitator", m2: "pastureland", m3: "tokens" };
-  for (const b of state.boxes) b.owner = lanes[b.id] || "wiki";
+  for (const b of state.boxes) b.project = lanes[b.id] || "wiki";
   board = await startBoard(outer, {
     state,
     // these cases are about readings, not the typing hold (typing-hold.test.cjs),
@@ -64,10 +64,10 @@ async function post(route: string, body = ""){
   return answer;
 }
 // the lane's agent takes the card and confirms it has the messages: Read
-async function agentReads(owner: string, box: string){
-  const got = await (await fetch(`${board.origin}/wait?owner=${owner}&timeout=3&agent=catchup`)).json();
+async function agentReads(project: string, box: string){
+  const got = await (await fetch(`${board.origin}/wait?project=${project}&timeout=3&agent=catchup`)).json();
   assert.equal(got.box, box, `the agent took another card: ${JSON.stringify(got)}`);
-  await post(`/ack?owner=${owner}&token=${got.ack}`);
+  await post(`/ack?project=${project}&token=${got.ack}`);
 }
 
 // the page: readings, sends and receipts as m.html has them, and the pass over
@@ -92,10 +92,16 @@ function page(): PhoneSentCatchUpPage{
                 querySelector: () => ({ textContent: "", classList: flags, querySelector: () => ({ textContent: "" }) }) },
     window: {}, phoneDeveloperMode: false,
     tracePhone: () => null, endPhoneTrace(){}, phoneTraceState: () => ({}), noteDoing(){},
-    validateOwners(){}, holdFlags: state => state, renderTickets(){}, syncSelectedHistory(){},
+    validateProjects(){}, holdFlags: state => state, renderTickets(){}, syncSelectedHistory(){},
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){},
     cardsMoving: () => false, listMoving: () => false, remoteFaded: () => false, showRemoteFade(){}, speechWatch(){},
     sentTyping(){}, agentTypingOn: () => false,
+    // the cover over a board that is restarting or a page reloading onto new files (restartCover,
+    // phone-restart-cover.test.cts) and the one over the downloads the agents wait on (setupView,
+    // setup-view-unit.test.cts), never up here, and the pop-ups and page checks a reading can carry
+    restartCover: () => ({ away(){}, answered(){}, codeSeen(){}, listens(){}, waiting: () => false, listening: () => false }),
+    setupView: () => ({ see(){}, isOpen: () => false }), crashNotices(){}, magicChecks(){},
+    macHost: false,   // a phone, not the Mac's narrow view: a send names no device
     reportProblem(kind, e){ problems.push(`${kind}: ${e && e.message}`); },
     // the rest of the pass over a card
     TURN_WAIT: "wait", turnBegin: () => null, turnGo(){}, fmt: s => s, replyDraw(el: { reply: { innerHTML: string } }, _b: unknown, text: string){ el.reply.innerHTML = text; }, replyRefsFollow(){}, headOnSwap(){}, histExit(){},
@@ -115,7 +121,7 @@ function page(): PhoneSentCatchUpPage{
     },
   } satisfies PhoneSentCatchUpContext);
   vm.runInContext(
-    `let lastState = null, pollFails = 0, wantBox = null, validOwners = new Set(), activeOwner = "facilitator",` +
+    `let lastState = null, pollFails = 0, wantBox = null, validProjects = new Set(), activeProject = "facilitator",` +
     ` selectedId = null, hist = null, browsing = false;\nconst els = {}, histCache = {};\n` +
     // the page's own apply draws every built card from the reading; that is the part this needs
     `function apply(state){ for (const b of state.boxes) if (els[b.id]) drawCard(els[b.id], b, state); }\n` +

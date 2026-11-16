@@ -68,7 +68,7 @@ const writeState: (state: TabOrderStampsSavedBoard) => Promise<void> = state => 
 const readTranscript = async () =>
   (await readFile(transcriptPath(), "utf8")).trim().split("\n").map(line => JSON.parse(line));
 
-const make: (title: string) => Promise<string> = async title => (await post("/create?owner=facilitator", title)).id;
+const make: (title: string) => Promise<string> = async title => (await post("/create?project=facilitator", title)).id;
 const desk: (id: string) => Promise<BoardBox> = async id => (await get<BoardState>("/state")).body.boxes.find(b => b.id === id)!;
 const phone: (id: string) => Promise<PhoneBox> = async id => (await get<PhoneWholeReading>("/m/state?since=")).body.boxes.find(b => b.id === id)!;
 const saved: (id: string) => Promise<any> = async id => (await readState()).boxes.find(b => b.id === id);
@@ -90,7 +90,7 @@ before(async () => {
   }
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "tab stamps",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "" }],
   }));
   await startServer();
 });

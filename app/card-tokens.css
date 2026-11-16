@@ -122,13 +122,14 @@
    or hiding it moves nothing. the fade is the history arrows' own, --spin-fade
    on the --gentle curve. its line is the working ticket's | / - \ , drawn in
    the title's ink in the board's mono at the box's size, --cardspin-s.
-   a green card is always in doing, where the sun is off, so on both pages the
-   spinner takes the sun's place: it stands in the sun's own cell of the bar's
-   grid, centred, so it shares the centre of the sun's mark by construction,
-   and the two cross-fade on one curve and one clock. the sun's mark is faded
-   and not the button, so the button keeps the off fade the chips give it and
-   the sun returns to exactly that look. the glyph is not lifted, so it is
-   centred on the sun's mark */
+   in doing, where the sun is off, the spinner of a green card takes the sun's
+   place on both pages: it stands in the sun's own cell of the bar's grid,
+   centred, so it shares the centre of the sun's mark by construction, and the
+   two cross-fade on one curve and one clock. the sun's mark is faded and not
+   the button, so the button keeps the off fade the chips give it and the sun
+   returns to exactly that look. the glyph is not lifted, so it is centred on
+   the sun's mark. a green card the person put in docked, deferred or done
+   keeps its sun, below */
 :root{
   --hist-glyph-w:11px; --hist-glyph-h:7px;
   --bar-mark:10px; --cardspin-s:11px;
@@ -151,12 +152,18 @@
 .topbar > .cardspin{grid-area:sun; place-self:center}
 .sunbtn svg{transition:opacity var(--spin-fade) var(--gentle)}
 .topbar:has(> .cardspin.on) .sunbtn svg{opacity:0}
-/* A working docked card still needs its sun to return to Doing. Its spinner
-   shares the faded Docked chip's seat instead. */
+/* A working card in Docked, Deferred or Done still needs its sun to return to
+   Doing. Its spinner shares the seat of its own section's faded chip instead,
+   whose mark makes way for it as the sun's does in Doing. The bar builds the
+   moon and the cross after the spinner, so it is lifted over those two. */
 .topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin{grid-area:dock}
-.topbar:has(> .cardspin.on) .dockbtn[aria-disabled="true"] svg{opacity:0}
-.topbar:has(> .dockbtn[aria-disabled="true"]) .sunbtn svg{opacity:1}
-.dockbtn svg{transition:opacity var(--spin-fade) var(--gentle)}
+.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin{grid-area:moon; z-index:1}
+.topbar:has(> .xbtn[aria-disabled="true"]) > .cardspin{grid-area:cross; z-index:1}
+.topbar:has(> .cardspin.on) :is(.dockbtn, .arcbtn)[aria-disabled="true"] svg{opacity:0}
+.topbar:has(> .cardspin.on) .xbtn[aria-disabled="true"]::before,
+.topbar:has(> .cardspin.on) .xbtn[aria-disabled="true"]::after{opacity:0}
+.topbar:has(> :is(.dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]) .sunbtn svg{opacity:1}
+.dockbtn svg, .arcbtn svg, .xbtn::before, .xbtn::after{transition:opacity var(--spin-fade) var(--gentle)}
 
 /* The sun, the cloud and the moon are drawn --chip-scale times --bar-mark; the
    cross is drawn as it always was, its bars --bar-mark long and --cross-t thick.
@@ -172,11 +179,12 @@
    its pixels. the cloud's and the moon's seats are moved by the same amount the
    other way, so the four centres of mass stand an even step apart: the seats
    of the sun and the cross keep their places and the two between take the
-   spaces. a spinner that stands in the cloud's seat moves with it */
+   spaces. a spinner that stands in the cloud's or the moon's seat moves with it */
 .topbar{--chip-w:calc(var(--bar-mark) * var(--chip-scale))}
 .topbar > .dockbtn{position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
 .topbar > .arcbtn{position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
 .topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin{position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
+.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin{position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
 
 /* The head and the ticket border boxes share the pane's side insets. Each
    triangle points at that edge from inside the box. Exclude the head's top
@@ -1511,11 +1519,12 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .app-link-status:empty{display:none}
 
 /* the list of cards under [[ in a card's typing row (cardLinkPicker in card-logic.js), in the
-   link menu's shape: above the row, or below it where there is no room, kept in the page's
-   own px so it reads the same at any stage scale */
+   link menu's shape: next to the line being typed, above it or below it, never over it, and
+   scrolling inside where the window has less room than it needs (cardLinkPlace), kept in the
+   page's own px so it reads the same at any stage scale */
 .cardlinkpick{position:fixed; z-index:10000; box-sizing:border-box; max-width:calc(100vw - 16px);
   background:var(--card); border:var(--edge) solid var(--line); border-radius:7px;
-  box-shadow:0 4px 16px rgba(60,45,20,.16); padding:4px; overflow:hidden;
+  box-shadow:0 4px 16px rgba(60,45,20,.16); padding:4px; overflow-x:hidden; overflow-y:auto;
   font:13px/1.35 var(--sans); color:var(--ink); -webkit-user-select:none; user-select:none}
 .cardlinkpick[hidden]{display:none}
 .cardlinkrow{padding:7px 10px; border-radius:5px; cursor:pointer;

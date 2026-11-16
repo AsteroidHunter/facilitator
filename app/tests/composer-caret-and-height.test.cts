@@ -81,7 +81,7 @@ after(async () => {
 
 const boardCard = (id: string, title: string) => ({
   id, bucket: "meta", title, reply: "", done: false, replies: 0, ball: "me",
-  parked: false, ts: 1, context: "", owner: "facilitator", pending: 0,
+  parked: false, ts: 1, context: "", project: "facilitator", pending: 0,
   pendingTexts: [], pendingStamps: [], ws: null, task: null, worktree: "",
   agentTs: 0, engine: "claude", writing: false, bg: false, state: "new", queuePos: 0,
 });
@@ -176,7 +176,7 @@ async function openBoard(page: import("puppeteer-core").Page, { formatted, await
     { timeout: 15000 });
   await page.evaluate(async (data, wait) => {
     if (wait) await document.fonts.ready;
-    validateActiveOwner(data); seedTabsOnce(data); seedSeenOnce(data);
+    validateActiveProject(data); seedTabsOnce(data); seedSeenOnce(data);
     build(data); apply(data); lastState = data; select("m1");
   }, TWO, awaitFonts);
   if (formatted)

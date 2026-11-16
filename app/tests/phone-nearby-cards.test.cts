@@ -7,12 +7,11 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -28,17 +27,6 @@ let fixtureDir: string;
 let origin: string;
 let cards: string[] = [];
 
-async function freePort() {
-  const server = createServer() as PhonePagePortProbe;
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const port = server.address().port;
-  await new Promise(resolve => server.close(resolve));
-  return port;
-}
-
 async function api(route: string, body: string) {
   const response = await fetch(origin + route, { method: "POST", body });
   assert.equal(response.status, 200, `${route} returned ${response.status}`);
@@ -52,7 +40,7 @@ const paragraphs = (label: string, count: number) =>
 before(async () => {
   fixtureDir = appFolder("facilitator-phone-nearby-");
   await mkdir(path.join(fixtureDir, "logs"));
-  const port = await freePort();
+  const port = await freePortPair();
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   assert.notEqual(patched, source, "test server port was not patched");
@@ -68,7 +56,7 @@ before(async () => {
   }
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "phone nearby cards test",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Drop meta thoughts here." }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Drop meta thoughts here." }],
   }));
 
   origin = `http://127.0.0.1:${port}`;
@@ -91,7 +79,7 @@ before(async () => {
   }
   if (!ready) throw new Error(`fixture server did not start:\n${output}`);
 
-  for (let n = 1; n <= BOARD; n++) cards.push((await api("/create?owner=facilitator", `Invented card ${n}`)).id);
+  for (let n = 1; n <= BOARD; n++) cards.push((await api("/create?project=facilitator", `Invented card ${n}`)).id);
   await api(`/reply?box=${cards[0]}`, paragraphs("Long reply", 30));
 
   browser = await puppeteer.launch({

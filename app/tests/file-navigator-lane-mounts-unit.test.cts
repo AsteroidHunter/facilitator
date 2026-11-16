@@ -39,7 +39,7 @@ function fnSource(signature: string) {
 
 const MOUNT_SRC = between("const FILENAV_SLOTS = [", "return FILENAV_MOUNTS;\n}");
 const HIDDEN_SET = between('const DEFAULT_HIDDEN_REGIONS = new Set([', ']);');
-const REGION_HIDDEN = fnSource("function regionHidden(owner, id)");
+const REGION_HIDDEN = fnSource("function regionHidden(project, id)");
 
 // Build a runnable copy of the real blocks with a Map-backed settings store,
 // the board's own (board-settings.js) that the page reads these keys from. The
@@ -195,7 +195,7 @@ async function pollCalls(boxMoved: boolean) {
   const POLL = fnSource("async function fileNavPoll()");
   const calls: string[] = [];
   const run = new Function("calls", "boxMoved", `
-    let ownerReady = true, activeOwner = ${JSON.stringify(C)}, fileNavHome = null, fileNavFor = null;
+    let projectReady = true, activeProject = ${JSON.stringify(C)}, fileNavHome = null, fileNavFor = null;
     const FILENAV_MOUNTS = { ${JSON.stringify(C)}: { box: ${JSON.stringify(READER_BOX)}, stub: "magic box 4" } };
     function fileNavBoxes(){ calls.push("boxes"); return boxMoved; }
     function applySavedLayout(){ calls.push("layout"); }

@@ -23,7 +23,7 @@ const CDP_URL = process.env.CHROME_CDP_URL || "http://127.0.0.1:9222";
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 const SEED = { title: "typing box fixture", items: [
-  { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Invented." },
+  { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Invented." },
 ] };
 
 const settle = (ms = 120) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -46,7 +46,7 @@ async function start({ formatted = false }: { formatted?: boolean } = {}): Promi
   // a card in the open lane with one reply, so the board answers and the
   // card waits on the reader
   async function card(title: string, reply = "A reply to answer.") {
-    const made = await api("/create?owner=facilitator", title);
+    const made = await api("/create?project=facilitator", title);
     assert.equal(made.status, 200);
     if (reply) await api(`/reply?box=${made.body.id}`, reply);
     return made.body.id;

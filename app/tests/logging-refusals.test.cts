@@ -7,11 +7,10 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -20,17 +19,6 @@ let outer: string;
 let fixtureDir: string;
 let logs: string;
 let origin: string;
-
-async function freePort() {
-  const probe = createServer() as ServerCopyBoundHttpServer;
-  await new Promise<void>((resolve, reject) => {
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", resolve);
-  });
-  const chosen = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
-  return chosen;
-}
 
 async function events() {
   const out = [];
@@ -56,7 +44,7 @@ before(async () => {
   fixtureDir = path.join(outer, "app");
   logs = path.join(outer, "logs");
   await mkdir(fixtureDir);
-  const port = await freePort();
+  const port = await freePortPair();
   origin = `http://127.0.0.1:${port}`;
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
@@ -65,7 +53,7 @@ before(async () => {
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "refusals fixture",
-    items: [{ id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator" }],
+    items: [{ id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator" }],
   }));
 
   child = spawn("python3", [path.join(fixtureDir, "server.py")], {
@@ -101,8 +89,8 @@ after(async () => {
 test("one refusal from each family writes one line naming route, card, code and reason", async () => {
   const cases = [
     { name: "a lane this board does not have",
-      call: () => fetch(origin + "/wait?owner=nobody&timeout=1"),
-      route: "/wait", box: "", code: 400, reason: "unknown owner" },
+      call: () => fetch(origin + "/wait?project=nobody&timeout=1"),
+      route: "/wait", box: "", code: 400, reason: "unknown project" },
     { name: "a card this board does not have",
       call: () => fetch(origin + "/reply?box=nosuchbox", { method: "POST", body: "an answer" }),
       route: "/reply", box: "nosuchbox", code: 400, reason: "bad box" },
@@ -111,7 +99,7 @@ test("one refusal from each family writes one line naming route, card, code and 
         { method: "POST", body: "an answer" }),
       route: "/reply", box: "0", code: 400, reason: "context strip over 50 words" },
     { name: "a token no claim was minted for",
-      call: () => fetch(origin + "/ack?owner=facilitator&token=deadbeef", { method: "POST" }),
+      call: () => fetch(origin + "/ack?project=facilitator&token=deadbeef", { method: "POST" }),
       route: "/ack", box: "", code: 409, reason: "unknown or stale token" },
     // named as one word: a path nobody serves is whatever the caller typed
     { name: "a route nobody serves",
@@ -138,7 +126,7 @@ test("an answer the board meant to give writes no refusal line at all", async ()
     () => fetch(origin + "/state"),
     () => fetch(origin + "/reply?box=0", { method: "POST", body: "a good answer" }),
     () => fetch(origin + "/send?box=0", { method: "POST", body: "a good message" }),
-    () => fetch(origin + "/unread?owner=facilitator"),
+    () => fetch(origin + "/unread?project=facilitator"),
   ]) {
     const response = await call();
     assert.equal(response.status, 200);

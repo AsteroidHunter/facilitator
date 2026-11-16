@@ -11,12 +11,11 @@
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -38,17 +37,6 @@ let child: CardComposeChild | null = null;
 let fixtureDir = "";
 let origin = "";
 
-async function freePort() {
-  const probe = createServer() as CardComposeProbeServer;
-  await new Promise<void>((resolve, reject) => {
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", resolve);
-  });
-  const port = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
-  return port;
-}
-
 // the fixture server is stopped through the handle this file started it with,
 // and its exit is waited for, so nothing is ever looked up by name
 async function stopFixture() {
@@ -68,7 +56,7 @@ async function api(route: string, body?: string) {
 }
 
 async function card(title: string, reply: string) {
-  const made = await api("/create?owner=facilitator", title);
+  const made = await api("/create?project=facilitator", title);
   assert.equal(made.status, 200);
   if (reply) await api(`/reply?box=${made.body.id}`, reply);
   return made.body.id;
@@ -85,7 +73,7 @@ async function sentTexts(id: string) {
 async function clearLane() {
   const state = await (await fetch(origin + "/state")).json();
   for (const box of state.boxes) {
-    if (box.owner === "facilitator" && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
+    if (box.project === "facilitator" && !box.done && !box.parked) await api(`/park?box=${box.id}&v=1`);
   }
 }
 
@@ -204,7 +192,7 @@ function rowBox(page: import("puppeteer-core").Page) {
 before(async () => {
   fixtureDir = appFolder("facilitator-compose-format-");
   await mkdir(path.join(fixtureDir, "logs"));
-  const port = await freePort();
+  const port = await freePortPair();
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   assert.notEqual(patched, source, "fixture server port was not patched");
@@ -225,9 +213,9 @@ before(async () => {
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
     title: "compose formatting fixture",
     items: [
-      { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator",
+      { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator",
         context: "Invented content for the fixture board." },
-      { id: "1.1", bucket: "now", title: "A card in the other lane", owner: "pastureland",
+      { id: "1.1", bucket: "now", title: "A card in the other lane", project: "pastureland",
         context: "Its own lane." },
     ],
   }));
@@ -425,8 +413,8 @@ test("the setting follows a board that turns it on, turns off to a plain field a
     const before = await page.evaluate(() => {
       const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
       row.setSelectionRange(5, 16);
-      return { owner: activeOwner, view: curView(), card: selectedId,
-               page: curPage(lastState, activeOwner)?.id || null,
+      return { project: activeProject, view: curView(), card: selectedId,
+               page: curPage(lastState, activeProject)?.id || null,
                start: row.selectionStart, end: row.selectionEnd,
                picked: row.value.slice(row.selectionStart, row.selectionEnd) };
     });
@@ -435,8 +423,8 @@ test("the setting follows a board that turns it on, turns off to a plain field a
     await settle(200);
     const after = await page.evaluate(() => {
       const row = document.querySelector<HTMLTextAreaElement>("article.box.sel textarea")!;
-      return { owner: activeOwner, view: curView(), card: selectedId,
-               page: curPage(lastState, activeOwner)?.id || null,
+      return { project: activeProject, view: curView(), card: selectedId,
+               page: curPage(lastState, activeProject)?.id || null,
                start: row.selectionStart, end: row.selectionEnd,
                picked: row.value.slice(row.selectionStart, row.selectionEnd) };
     });
@@ -636,7 +624,7 @@ test("the small card beside the big one formats and sends the same way", async (
     await page.waitForFunction(() => miniOrder.length > 0, { timeout: 10000 });
     // the small card is put away until the reader shows it
     await page.evaluate(() => {
-      settingsStore.setItem("show." + activeOwner + ".magic2", "1");
+      settingsStore.setItem("show." + activeProject + ".magic2", "1");
       applySavedLayout();
     });
     await page.evaluate(cardId => { miniGo(cardId); renderMiniCards(lastState); }, id);
@@ -665,7 +653,7 @@ test("the small card beside the big one formats and sends the same way", async (
 
 test("the board's own file navigator and the card row keep separate words and separate undo", async () => {
   // the panel mounts on the lane that carries one, so the card is made there too
-  const made = await api("/create?owner=pastureland", "Panel and row");
+  const made = await api("/create?project=pastureland", "Panel and row");
   const id = made.body.id;
   await api(`/reply?box=${id}`, "A reply to answer.");
   const { page, problems } = await open("/?project=pastureland", DESKTOP);

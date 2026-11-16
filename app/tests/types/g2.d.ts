@@ -6,14 +6,6 @@
 // read as it comes (card-state-machine, card-swipe-browser, card-spinner and the
 // compose-*-browser tests' child)
 type CardComposeChild = import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
-// node's http server, named so an interface can extend it
-type CardComposeHttpServer = import("node:http").Server;
-// the server a test's freePort binds to a tcp port before it reads its address: bound
-// to a port, its address is the port's, never a pipe's name (card-state-machine,
-// card-swipe-browser and the compose-*-browser tests)
-interface CardComposeProbeServer extends CardComposeHttpServer {
-  address(): import("node:net").AddressInfo;
-}
 
 // ---- card-shortcuts.test.cts -------------------------------------------------------
 
@@ -180,7 +172,7 @@ interface CardPropsState {
 // them off as such a board), the rest as the board keeps it
 interface CardPropsCard {
   id: string;
-  owner: string;
+  project: string;
   ts: number;
   made?: number;
   changed?: number;
@@ -369,9 +361,9 @@ interface CardSearchPanelElement {
 // how a page is made (page): the board's state, the project its window is locked to,
 // the project on show, whether Home is up, and the projects closed
 interface CardSearchPanelPageOptions {
-  state?: { pwds: Record<string, string>; boxes: { id: string; owner: string; [field: string]: unknown }[] };
+  state?: { pwds: Record<string, string>; boxes: { id: string; project: string; [field: string]: unknown }[] };
   LOCKED?: string;
-  activeOwner?: string;
+  activeProject?: string;
   homeOpen?: boolean;
   closed?: string[];
 }
@@ -390,9 +382,9 @@ interface CardSearchPanelContext {
   addEventListener(type: string, fn: (e: any) => void): void;
   fetch(url: string, opts?: { signal?: AbortSignal }): Promise<{ status: number; json(): Promise<unknown> }>;
   miniHold(inside: boolean): void;
-  tabClosed(ow: string): boolean;
-  setTab(ow: string): void;
-  reopenTab(ow: string): void;
+  tabClosed(lane: string): boolean;
+  setTab(lane: string): void;
+  reopenTab(lane: string): void;
   setView(v: string): void;
   select(id: string): void;
   chromeShortcutBlocked(e: { key: string; metaKey?: boolean }): boolean;

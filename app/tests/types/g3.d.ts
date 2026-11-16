@@ -374,7 +374,7 @@ interface MacPhoneViewDraft {
 // whether Home is up and the card browsed, the list's view, and the drafts by card
 // (mac-phone-view.test.cts)
 interface MacPhoneViewState {
-  owner: string;
+  project: string;
   id: string;
   home?: boolean;
   browsing?: boolean;
@@ -472,8 +472,8 @@ interface MacPhoneAdaptersCard {
 interface MacPhoneAdaptersPage {
   [name: string]: unknown;
   localStorage: { setItem: (key: string, value: string) => unknown };
-  setTicketViewOf(owner: string, section: string): void;
-  setTab(owner: string): void;
+  setTicketViewOf(project: string, section: string): void;
+  setTab(project: string): void;
   setHome(on: boolean): void;
   setBrowsing(on: boolean): void;
   select(id: string): void;
@@ -516,8 +516,8 @@ interface MacBrowserShortcutsPage {
   [name: string]: unknown;
   setTimeout(fn: () => void): number;
   clearTimeout: (id: number) => unknown;
-  newCard: (owner: string) => unknown;
-  setTab: (owner: string) => unknown;
+  newCard: (project: string) => unknown;
+  setTab: (project: string) => unknown;
   nav: (...args: unknown[]) => unknown;
   histStep: (...args: unknown[]) => unknown;
 }
@@ -548,7 +548,7 @@ interface MacGlassBarSeat {
   top: number;
   bottom: number;
   opacity: number;
-  on: { left: number; right: number; top: number; bottom: number; owner: string | undefined } | null;
+  on: { left: number; right: number; top: number; bottom: number; project: string | undefined } | null;
 }
 // one frame's reading of the lens's clean copies (copyAlignment, in the page): how far
 // the worst copy stands off where the lens's zoom puts it, and how many copies there are
@@ -654,7 +654,7 @@ interface MacProjectPillTabs {
 interface MacProjectPillCard {
   [field: string]: unknown;
   id: string;
-  owner: string;
+  project: string;
   bucket?: string;
   title?: string;
   ball: string;
@@ -686,7 +686,7 @@ interface MacProjectPillOptions {
   store?: Record<string, string>;
   LOCKED?: string;
   homeOpen?: boolean;
-  activeOwner?: string;
+  activeProject?: string;
 }
 // a request the bar made (fixture's fetch): its address, method and body
 // (mac-project-pill.test.cts)

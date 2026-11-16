@@ -2,12 +2,11 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "../data/.venv/bin/python3");
@@ -18,12 +17,8 @@ const FONT_CACHE = process.env.PWA_COLOR_FONT_CACHE || "";
 const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
 let browser: import("puppeteer-core").Browser, child: import("node:child_process").ChildProcess, fixture: string, origin: string, page: import("puppeteer-core").Page, cdp: import("puppeteer-core").CDPSession;
 
-async function freePort(){
-  const server=createServer() as BoardCopyPortProbe; await new Promise<void>((ok,no)=>{server.once("error",no);server.listen(0,"127.0.0.1",ok)});
-  const port=server.address().port; await new Promise(ok=>server.close(ok)); return port;
-}
 async function api(route: string, body: string){ return fetch(origin+route,{method:"POST",body}); }
-async function create(title: string): Promise<string>{ return (await (await api("/create?owner=facilitator",title)).json()).id; }
+async function create(title: string): Promise<string>{ return (await (await api("/create?project=facilitator",title)).json()).id; }
 async function touch(type: "touchStart" | "touchMove" | "touchEnd" | "touchCancel",x: number,y: number){
   await cdp.send("Input.dispatchTouchEvent", {type, touchPoints:type === "touchEnd" || type === "touchCancel" ? [] : [{x,y}]});
 }
@@ -35,7 +30,7 @@ async function drag(from: { x: number; y: number },to: { x: number; y: number },
 async function selected(){ return page.evaluate(()=>selectedId); }
 
 before(async()=>{
-  fixture=appFolder("m688-colors-"); const port=await freePort();
+  fixture=appFolder("m688-colors-"); const port=await freePortPair();
   const source=(await readFile(path.join(ROOT,"server.py"),"utf8")).replace("PORT = 8877","PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   await writeFile(path.join(fixture,"server.py"),source);
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixture,"server.py")));
@@ -43,10 +38,10 @@ before(async()=>{
     await copyFile(path.join(ROOT,name),path.join(fixture,name));
   await mkdir(path.join(fixture,"assets"));
   for(const name of await readdir(path.join(ROOT,"assets"))) await copyFile(path.join(ROOT,"assets",name),path.join(fixture,"assets",name));
-  await writeFile(path.join(dataOf(fixture),"seed.json"),JSON.stringify({title:"swipe fixture",items:[{id:"0",bucket:"meta",title:"Base",owner:"facilitator",context:""}]}));
+  await writeFile(path.join(dataOf(fixture),"seed.json"),JSON.stringify({title:"swipe fixture",items:[{id:"0",bucket:"meta",title:"Base",project:"facilitator",context:""}]}));
   await writeFile(path.join(dataOf(fixture),"run.config.json"),JSON.stringify({lanes:[
-    {owner:"facilitator",dir:path.join(fixture,"garden")},
-    {owner:"pastureland",dir:path.join(fixture,"workshop")}
+    {project:"facilitator",dir:path.join(fixture,"garden")},
+    {project:"pastureland",dir:path.join(fixture,"workshop")}
   ]}));
   origin=`http://127.0.0.1:${port}`;
   child=spawn(PYTHON,[path.join(fixture,"server.py")],{cwd:fixture,env:{...process.env,FACILITATOR_TEST_PORT:String(port)},stdio:"ignore"});
@@ -55,9 +50,9 @@ before(async()=>{
   for (const [index,id] of made.entries()) {
     const message = "Please keep the garden notes together. The eastern path needs room for the wheelbarrow, and the seedlings should stay close to the warm wall.\n\nShow the practical details clearly so the next person can pick up the work.";
     assert.equal((await api(`/send?box=${id}`, message)).status,200);
-    const claim = await (await fetch(origin+"/wait?owner=facilitator&timeout=0&agent=swipe-fixture")).json();
+    const claim = await (await fetch(origin+"/wait?project=facilitator&timeout=0&agent=swipe-fixture")).json();
     assert.equal(claim.box,id);
-    assert.equal((await api(`/ack?owner=facilitator&token=${encodeURIComponent(claim.ack)}`,"")).status,200);
+    assert.equal((await api(`/ack?project=facilitator&token=${encodeURIComponent(claim.ack)}`,"")).status,200);
     const reply = `**The garden plan is ready.** The ${["north","east","south","west"][index]} bed has enough room for the new plants.\n\n` +
       "A narrow gravel path separates the beds. Keep its edges visible so visitors can see where each planting area begins and ends.\n\n" +
       "The tools belong on the low shelf beside the gate. Put the watering can near the tap and leave the hand fork within reach.\n\n" +

@@ -176,7 +176,7 @@ interface HotkeyPagesKey {
 // card, and its state
 interface HotkeyPagesBox {
   id: string;
-  owner: string;
+  project: string;
   bucket: string;
   testing?: boolean;
   state?: string;
@@ -199,14 +199,14 @@ interface HotkeyPagesMacContext extends NodeJS.Dict<any> {
 // card, the cards the board walks, the lanes on the bar, a lane's page on show, the
 // small card's new card and step, where a card leaves to, and the two the keys only call
 interface HotkeyPagesMacFakes {
-  newCard: (owner: string) => unknown;
-  setTab: (owner: string) => unknown;
+  newCard: (project: string) => unknown;
+  setTab: (project: string) => unknown;
   nav: (dx: number) => unknown;
   boardAdvance: (id: string) => unknown;
   browse: (id: string) => unknown;
   viewPool: (state: { boxes: HotkeyPagesBox[] }) => HotkeyPagesBox[];
   rowsOf: () => string[];
-  curPage: (st: { pages?: Record<string, { id: string; kind: string }[]> }, owner: string) => { id: string; kind: string } | null;
+  curPage: (st: { pages?: Record<string, { id: string; kind: string }[]> }, project: string) => { id: string; kind: string } | null;
   miniCreate: () => unknown;
   miniStep: (dir: number) => unknown;
   cardDeparture: () => { order: string[]; section: string };
@@ -225,9 +225,9 @@ interface HotkeyPagesPhoneFakes {
   hideMenu: () => void;
   closeDrawer: () => void;
   createCard: () => void;
-  setTab: (owner: string) => unknown;
+  setTab: (project: string) => unknown;
   chooseRow: (row: HotkeyPagesNode) => unknown;
-  barOwners: () => string[];
+  barProjects: () => string[];
   stepCard: (dir: number) => unknown;
   phoneAdvance: (id: string) => unknown;
   navigationPool: (state: { boxes: HotkeyPagesBox[] }) => HotkeyPagesBox[];
@@ -281,7 +281,7 @@ interface HotkeyPagesPhone {
 // and the texts still waiting to be sent, the rest as the server sends it
 interface BrowserFixtureBoardCard {
   id: string;
-  owner: string;
+  project: string;
   done?: boolean;
   parked?: boolean;
   pendingTexts?: string[];
@@ -387,13 +387,6 @@ interface ComposeCdpBoard {
   origin: string;
   session: import("puppeteer-core").CDPSession | null;
   made: number;
-}
-// node's http server, named so an interface can extend it
-type ComposeCdpHttpServer = import("node:http").Server;
-// the server freePort binds to a tcp port before it reads its address: bound to a
-// port, its address is the port's, never a pipe's name
-interface ComposeCdpProbeServer extends ComposeCdpHttpServer {
-  address(): import("node:net").AddressInfo;
 }
 // the stand-in visual viewport's geometry the phone's keyboard is played on
 // (fakeViewport): the height and width the keyboard leaves, null for the window's own,

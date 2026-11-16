@@ -23,7 +23,7 @@ const board = ${JSON.stringify(origin)};
 const tries = [
   () => fetch(board + "/send?box=0", { method: "POST", mode: "no-cors", body: "attack-phrase-one" }),
   () => fetch(board + "/send?box=0", { method: "POST", headers: { "Content-Type": "application/json" }, body: "attack-phrase-two" }),
-  () => fetch(board + "/create?owner=facilitator", { method: "POST", mode: "no-cors", body: "attack-card" }),
+  () => fetch(board + "/create?project=facilitator", { method: "POST", mode: "no-cors", body: "attack-card" }),
   () => new Promise(done => { const img = new Image(); img.onload = img.onerror = done; img.src = board + "/state?attack=1"; }),
   () => new Promise(done => { const s = document.createElement("script"); s.onload = s.onerror = done;
     s.src = board + "/limits?attack=1"; document.head.append(s); }),

@@ -10,9 +10,9 @@
 let lastState: HostState = { boxes: [] };
 let selectedId: string | null = null;
 const els: CardEls = {};
-// the project on show and the task picked by its dot (activeOwner and selectedTask in index.html).
+// the project on show and the task picked by its dot (activeProject and selectedTask in index.html).
 // the onboarding is a lane of its own, and no task is picked
-let activeOwner = "onboarding";
+let activeProject = "onboarding";
 let selectedTask: string | null = null;
 // the board's way to show and select a card (select in index.html); here it
 // is the onboarding's own move, set below. a click on a ticket comes here
@@ -124,7 +124,7 @@ function paintTicketPane(pane: HTMLElement, pool: HostBox[], view: string, state
     inner.appendChild(ttl);
     const meta = h("div", "tmeta");
     meta.appendChild(h("span", "tage", busy ? spinGlyph(b.id, b) : shortAge(b.agentTs!)));
-    const ag = state.agents?.[b.owner!];
+    const ag = state.agents?.[b.project!];
     const engTag = h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : ""));
     engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
     meta.appendChild(engTag);
@@ -708,7 +708,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     const card: OnboardingCard = { spec, el: makeCard(spec), pending: [], replyTimer: 0, held: null, replies: 0, pages: [], asking: null, askingAt: null };
     const el = card.el;
     lastState.boxes.push({ id: spec.id, replyKind: "agent", replyId: null, answered: null, writing: false,
-                           owner: activeOwner, title: spec.title, ball: "you", replies: 1, pending: 0,
+                           project: activeProject, title: spec.title, ball: "you", replies: 1, pending: 0,
                            agentTs: RUN_BEGAN, ts: RUN_BEGAN });
     if (spec.questions){
       // the first question is the card's first page
@@ -1200,13 +1200,13 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
   };
   // the onboarding always opens on Doing, whatever section this browser last
   // chose for a lane of this name
-  ticketViews[activeOwner] = TICKET_VIEWS[0];
+  ticketViews[activeProject] = TICKET_VIEWS[0];
   // the section names and the triangles, wired as the board wires them
   // (in index.html): a name slides its section into the list, a
   // triangle slides the names, and every name dips while it is pressed
   {
     const setView: (v: string) => void = v => {
-      if (!setTicketViewOf(activeOwner, v)) return;
+      if (!setTicketViewOf(activeProject, v)) return;
       chooseTicketNames(v);
       paintViewTabs();
       tikTravelIntent = v;

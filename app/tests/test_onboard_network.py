@@ -97,14 +97,14 @@ class LocalNetworkErrors(unittest.TestCase):
             curl = Path(folder) / "agent.curl"
             with patch.object(onboard, "AGENT_CURL", curl), patch.object(onboard, "profile_name", return_value=None):
                 said, _ = self.invoke(onboard.inspect, [self.state])
-                self.assertEqual(said, {"status": "ready", "owner": "demo", "port": 8877,
+                self.assertEqual(said, {"status": "ready", "project": "demo", "port": 8877,
                                         "runbook": str(onboard.RUNBOOK)})
                 curl.write_text('header = "Authorization: Bearer ' + "k" * 43 + '"\n')
                 said, _ = self.invoke(onboard.inspect, [self.state])
         self.assertEqual(said["curl"], f"-K {shlex.quote(str(curl))}")
         self.assertTrue(Path(shlex.split(said["curl"])[1]).is_absolute())
         self.assertEqual(said["base"], "http://127.0.0.1:8877")
-        self.assertEqual(list(said), ["status", "owner", "port", "runbook", "curl", "base"])
+        self.assertEqual(list(said), ["status", "project", "port", "runbook", "curl", "base"])
 
     def test_a_key_file_under_a_path_with_a_space_is_answered_as_one_shell_word(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -183,7 +183,7 @@ class LocalNetworkErrors(unittest.TestCase):
 class NoListen(unittest.TestCase):
     def test_the_helper_has_inspect_and_no_listen_or_reply_command(self):
         self.assertFalse(hasattr(onboard, "wait"))
-        for words in (["wait", "--owner", "demo"], ["wait", "--reply", "m1", "--owner", "demo"]):
+        for words in (["wait", "--project", "demo"], ["wait", "--reply", "m1", "--project", "demo"]):
             with self.subTest(words=words):
                 with patch.object(onboard.sys, "argv", ["onboard.py", *words]), \
                         contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped:

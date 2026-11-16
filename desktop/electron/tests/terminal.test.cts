@@ -102,7 +102,7 @@ test("as Finder starts it: the terminal on the shown project, two tabs, a switch
       launched = await hooked.launch(info);
       await h.usable(info, "launch", launched.t0, 60000);
       await hooked.evaluate(info, `setTab("alpha"), true`);
-      await h.waitFor(() => hooked.evaluate(info, "activeOwner"), v => v === "alpha", 10000);
+      await h.waitFor(() => hooked.evaluate(info, "activeProject"), v => v === "alpha", 10000);
 
       // View > Show Terminal's own action: the panel, and one shell in alpha's folder
       await terminal(info, { op: "command", name: "toggle" });
@@ -373,7 +373,7 @@ test("a project whose folder is on a server: its shell runs in this Mac's home f
       launched = await hooked.launch(info);
       await h.usable(info, "launch", launched.t0, 60000);
       await hooked.evaluate(info, `setTab("lab-work"), true`);
-      await h.waitFor(() => hooked.evaluate(info, "activeOwner"), v => v === "lab-work", 10000);
+      await h.waitFor(() => hooked.evaluate(info, "activeProject"), v => v === "lab-work", 10000);
       await terminal(info, { op: "open" });
       const st = await h.waitFor(() => state(info), s => s.visible && s.sessions.length === 1 && s.page &&
                                  s.page.shown === "lab-work" && activeTab(s, "lab-work") && activeTab(s, "lab-work").id !== null,

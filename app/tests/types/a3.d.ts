@@ -118,13 +118,13 @@ interface SampleProjectGlobals {
   [name: string]: unknown;
   document?: { getElementById(id: string): SampleProjectElement | undefined; body: SampleProjectElement; createElement(): SampleProjectElement };
   localStorage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
-  showOwnerRefusal?: (words: string) => unknown;
+  showProjectRefusal?: (words: string) => unknown;
 }
 // the vm context sample-project-hidden.test.cts runs card-logic.js and the pages' parts
 // in (logic): the page's own values, and the setTab a test puts in place of the page's
 interface SampleProjectContext {
   [name: string]: any;
-  setTab?: (ow: string) => void;
+  setTab?: (lane: string) => void;
 }
 
 // an element's classes in raised-by-default.test.cts's small document (classes)

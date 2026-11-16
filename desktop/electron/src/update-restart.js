@@ -1,17 +1,16 @@
 // Restart now on the downloaded app's "Update ready" pop-up: the board's page asks the app
 // (board/board-preload.js, main.js), and the app quits as Quit does, then lets the updater
-// restart it onto the downloaded version (app-update.js, install). what Restart now adds to a
-// Quit is only this: Quit's own agents question ("Quit Facilitator?") is asked when anything
-// runs now, by the board's own word, and skipped when nothing does, since the pop-up came up at
-// a quiet moment; every other question of the quit (a terminal with a job running, unsaved file
-// work) is asked as always. Quit goes on, and the app is restarted once the quit is done;
+// restart it onto the downloaded version (app-update.js, install). the quit it starts is of its
+// own kind (update, pure/quit-order.js): it asks every question of the quit but the agents one (a
+// terminal with a job running, unsaved file work) and, as a restart for a new copy of the app
+// does, leaves the board, the operator and the agents it keeps running, since an agent is no
+// longer lost with the app. Quit goes on, and the app is restarted once the quit is done;
 // Cancel keeps everything as it was, and the person's press is answered "kept". nothing here
 // restarts the app by itself
 class UpdateRestart {
 
   // update(): the app's update now, or null; running(): the app is running as usual, no quit
-  // under way; startQuit(skipAgents): starts the app's own Quit, with its agents question
-  // skipped or left to ask
+  // under way; startQuit(): starts the quit of the update's own kind
   constructor({ update, running, startQuit, log }) {
     Object.assign(this, { update, running, startQuit, log });
     this.waiting = null;
@@ -27,18 +26,18 @@ class UpdateRestart {
     this.going = true;
     let plan;
     try {
-      plan = await update.restartPlan();
+      plan = update.restartPlan();
     } catch (e) {
-      plan = { go: false, ask: false };
+      plan = { go: false };
     }
     if (!plan.go) {
       this.going = false;
       return "none";
     }
-    this.log({ kind: "update", event: "restart-asked", asked: plan.ask });
+    this.log({ kind: "update", event: "restart-asked" });
     return new Promise(done => {
       this.waiting = done;
-      this.startQuit(!plan.ask);
+      this.startQuit();
     });
   }
 

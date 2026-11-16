@@ -11,7 +11,7 @@ function fixture(): PhoneDrawerTapsFixture {
   let now = 0, open = true;
   const calls: unknown[][] = [];
   const context = vm.createContext({
-    selectedId: "old", activeOwner: "p1", view: "todo", homeOpen: false,
+    selectedId: "old", activeProject: "p1", view: "todo", homeOpen: false,
     performance: { now: () => now },
     curView: () => context.view,
     drawerOpen: () => open,
@@ -90,7 +90,7 @@ test("the folded corner keeps its unfold action and cancels any earlier ticket t
 });
 
 test("another project, section or selected card breaks the ticket tap pair", () => {
-  for (const [key, value] of [["activeOwner", "p2"], ["view", "done"], ["selectedId", "b"]]) {
+  for (const [key, value] of [["activeProject", "p2"], ["view", "done"], ["selectedId", "b"]]) {
     const f = fixture();
     f.tap("a"); f.tick(50); f.context[key] = value; f.tap("a");
     assert.equal(f.opened(), true, key);

@@ -174,13 +174,6 @@ interface PhoneNotifyTapWindow {
 // ---- the phone tests that start a fixture server (phone-notify-tap-route,
 // phone-notify-tap-browser, phone-page-browser and phone-server-down-* .test.cts) ----
 
-// node's http server, named so an interface can extend it (the tests' port search)
-type PhoneServerTestsHttpServer = import("node:http").Server;
-// the server a phone server test binds to a tcp port before it reads its address
-// (freePort): bound to a port, its address is the port's, never a pipe's name
-interface PhoneServerTestsBoundServer extends PhoneServerTestsHttpServer {
-  address(): import("node:net").AddressInfo;
-}
 // the fixture server.py a phone server test spawns with its output piped
 type PhoneServerTestsChild = import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
 
@@ -348,7 +341,7 @@ interface PhoneProjectPillElement {
 // the board newFolder() in phone-project-pill.test.cts hands the page: the cards, the
 // lanes' folders and the tab bar
 interface PhoneProjectPillState {
-  boxes: { id: string; owner: string }[];
+  boxes: { id: string; project: string }[];
   projects: unknown[];
   pwds: Record<string, string>;
   tabs: BoardTabs;
@@ -461,7 +454,7 @@ interface PhoneSendRetryKeptOp {
   waiting: boolean;
   asked: number;
   state: string;
-  owner?: string;
+  project?: string;
   src?: string;
 }
 // an unsent message's row as m.html's sentOf gives it in phone-send-retry-window.test.cts:
@@ -550,7 +543,7 @@ interface PhoneSentCatchUpPage {
 // whether the card list or the settings are out
 interface PhoneRowBrowserState {
   open: boolean;
-  owner: string;
+  project: string;
   home: boolean;
   name: string | null;
   drawer: boolean;

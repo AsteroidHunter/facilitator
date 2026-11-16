@@ -79,8 +79,7 @@ type ProgramStep = "bundle" | "present";
 // program, null for no board folder of the app's own (with it come the Python copy and
 // data/.venv); what a board whose setup has not run shows, the setup screen (which also
 // runs the move of a board set up earlier) or W2; the 7-day check of an old folder moved
-// in, with its Trash; the move into an Applications folder; the app's own updates; and
-// the agent host
+// in, with its Trash; the move into an Applications folder; and the app's own updates
 interface StartSteps {
   stepAside: boolean;
   settingsFolder: string | null;
@@ -89,7 +88,6 @@ interface StartSteps {
   moveCheck: boolean;
   selfMove: boolean;
   updates: boolean;
-  agentHost: boolean;
 }
 
 // the board's data/run.config.json as the app reads it, its fields not yet checked

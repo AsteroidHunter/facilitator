@@ -24,7 +24,7 @@ const SHOTS = process.env.EMPTY_CARD_SHOTS || "";
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true };
 const SEED = { title: "empty card fixture", items: [
-  { id: "0", bucket: "meta", title: "Standing meta card", owner: "facilitator", context: "Invented." },
+  { id: "0", bucket: "meta", title: "Standing meta card", project: "facilitator", context: "Invented." },
 ] };
 const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -82,7 +82,7 @@ async function stays(id: string) {
   return (await boardIds()).some(b => b.id === id);
 }
 async function agentMade(title = "") {
-  const r = await fetch(board.origin + "/create?owner=facilitator", { method: "POST", body: title });
+  const r = await fetch(board.origin + "/create?project=facilitator", { method: "POST", body: title });
   return (await r.json()).id as string;
 }
 // what the board wrote down of the cards made and deleted, in order
@@ -121,7 +121,7 @@ const mac: Side = {
     await page.setViewport(DESKTOP);
     await page.evaluateOnNewDocument(() => { localStorage.clear(); });   // each page starts as a first visit: no home page, no project, no card remembered
     await page.goto(board.origin + "/", { waitUntil: "domcontentloaded" });
-    await page.waitForFunction(() => ownerReady && lastState !== null, { timeout: 15000 });
+    await page.waitForFunction(() => projectReady && lastState !== null, { timeout: 15000 });
     await pause(400);
     return page;
   },
@@ -144,7 +144,7 @@ const mac: Side = {
   async home(page) { await page.click("#homeico"); await pause(300); },
   async tab(page) {
     await page.click("#projpill");
-    await page.click('#projmenu .projrow[data-owner="second"]');
+    await page.click('#projmenu .projrow[data-project="second"]');
     await pause(300);
   },
   async away(page) {
@@ -204,7 +204,7 @@ const phone: Side = {
     await pause(500);
     await page.tap("#projbtn");
     await page.waitForFunction(() => projOpen(), { timeout: 5000 });
-    await page.tap('#projmenu .projrow[data-owner="second"]');
+    await page.tap('#projmenu .projrow[data-project="second"]');
     await pause(300);
   },
   async away(page) {
@@ -321,7 +321,7 @@ test("the phone page: a request that did not get through and lands after the rea
     await pause(600);
     assert.equal(await page.evaluate(() => ops.filter(o => o.kind === "create" && o.state === "pending").length), 1, "the request was not kept");
     await phone.tab(page);                          // and the reader goes to another project
-    assert.equal(await page.evaluate(() => activeOwner), "second");
+    assert.equal(await page.evaluate(() => activeProject), "second");
     await page.setOfflineMode(false);
     const late = await landedAndGone(since);
     assert.ok(late, "the card landed and was not deleted");
@@ -329,7 +329,7 @@ test("the phone page: a request that did not get through and lands after the rea
     assert.equal((await boardIds()).some(b => b.id === late), false);
     assert.equal((await binIds()).includes(late!), false, "it went to the Bin");
     await page.waitForFunction((id: string) => !els[id] && !lastState!.boxes.some(b => b.id === id), { timeout: 8000 }, late!);
-    assert.equal(await page.evaluate(() => activeOwner), "second", "the phone was moved off the project the reader chose");
+    assert.equal(await page.evaluate(() => activeProject), "second", "the phone was moved off the project the reader chose");
   } finally { await page.setOfflineMode(false).catch(() => {}); await page.close(); }
 });
 
@@ -375,13 +375,13 @@ test("the Mac board: a card that lands after a project switch during a slow answ
     });
     await page.click("#tiknew");
     await mac.tab(page);                            // before the board has answered
-    assert.equal(await page.evaluate(() => activeOwner), "second");
+    assert.equal(await page.evaluate(() => activeProject), "second");
     const late = await landedAndGone(since);
     assert.ok(late, "the card landed and was not deleted");
     assert.equal(await sourceOf(late!), "mac-plus");
     assert.equal((await binIds()).includes(late!), false, "it went to the Bin");
     await page.waitForFunction((id: string) => !els[id] && !lastState!.boxes.some(b => b.id === id), { timeout: 8000 }, late!);
-    assert.equal(await page.evaluate(() => activeOwner), "second");
+    assert.equal(await page.evaluate(() => activeProject), "second");
   } finally { await page.close(); }
 });
 

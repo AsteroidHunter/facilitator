@@ -80,11 +80,11 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
     await copyFile(path.join(ROOT, "m-manifest.json"), path.join(fixtureDir, "m-manifest.json"));
     await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
       title: "Kettle Drum",
-      items: [{ id: "0", bucket: "meta", title: "Standing note for the tool lane", owner: "facilitator" }],
+      items: [{ id: "0", bucket: "meta", title: "Standing note for the tool lane", project: "facilitator" }],
     }));
     await startServer();
-    cardA = (await post("/create?owner=facilitator", "Rope ladder, second rung")).body.id;
-    cardB = (await post("/create?owner=facilitator", "Lantern shed roof")).body.id;
+    cardA = (await post("/create?project=facilitator", "Rope ladder, second rung")).body.id;
+    cardB = (await post("/create?project=facilitator", "Lantern shed roof")).body.id;
     assert.match(cardA, /^m\d+$/);
     assert.match(cardB, /^m\d+$/);
   });
@@ -194,7 +194,7 @@ describe("the quick note", { skip: "feature hidden for v0" }, () => {
   });
 
   test("a card taken off the board leaves its notes standing alone", async () => {
-    const empty = (await post("/create?owner=facilitator", "A card nobody wrote in")).body.id;
+    const empty = (await post("/create?project=facilitator", "A card nobody wrote in")).body.id;
     const note = (await post(`/quicknote/new?card=${empty}`, words("on the empty card"))).body.note;
     assert.equal(note.card, empty);
     const closed = await post(`/close?box=${empty}`);
