@@ -9,12 +9,11 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "..", "data", ".venv", "bin", "python3");
@@ -30,19 +29,11 @@ let baseDir: string, serverSource: string, browser: import("puppeteer-core").Bro
 const running: OwnBoardCopyChild[] = [];
 const sigs: Record<string, Awaited<ReturnType<typeof signature>>> = {};
 
-async function freePort() {
-  const probe = createServer() as OwnBoardCopyPortProbe;
-  await new Promise<void>((resolve, reject) => { probe.once("error", reject); probe.listen(0, "127.0.0.1", resolve); });
-  const port = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
-  return port;
-}
-
 async function startServer(config: Record<string, unknown>) {
   // a checkout of its own beside the others: code in srv-N/app, its files in srv-N/data
   const dir = path.join(baseDir, "srv-" + (++seq), "app");
   await mkdir(dir, { recursive: true });
-  const port = await freePort();
+  const port = await freePortPair();
   await writeFile(path.join(dir, "server.py"), serverSource);
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
   for (const name of COPIED) await copyFile(path.join(ROOT, name), path.join(dir, name));
