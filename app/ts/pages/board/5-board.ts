@@ -3346,8 +3346,8 @@ function deskMessage(el: CardParts, typed: string){
 }
 
 // whether speech to text still has words for a card's reply box that are not in it
-// (Dictation.wire's pending): the faint words heard so far, or the last words of a
-// listening that has just ended
+// (Dictation.wire's pending): the faint words heard so far, a listening still open,
+// which a send ends, or the last words of a listening that has just ended
 function speechHeard(id: string){
   const el = els[id];
   return !!dictation && !!el && dictation.pending({ box: id, ta: el.ta });

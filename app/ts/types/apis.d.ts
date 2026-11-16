@@ -776,7 +776,7 @@ type SessionState = "idle" | "opening" | "listening" | "ending";
 // latched: listening on after a hold the browser's question about the microphone ended,
 // until the person stops it, or waiting on that question's answer
 // pending: whether a reply box has words speech to text has not put in it yet (faint
-// words, or a listening that just ended whose last words have not come); takeWords: a send
+// words, a listening still open, or one that just ended whose last words have not come); takeWords: a send
 // takes them, and is handed them, joined, once the last words are in
 interface DictationSession {
   state(): SessionState;

@@ -1473,8 +1473,8 @@ function toastNote(text: string, report: ReportFieldsIn | null = null){
 // on the same machine is a millisecond; here that wait can be a second of
 // nothing happening under a finger
 // whether speech to text still has words for a card's reply box that are not in it
-// (Dictation.wire's pending): the faint words heard so far, or the last words of a
-// listening that has just ended
+// (Dictation.wire's pending): the faint words heard so far, a listening still open,
+// which a send ends, or the last words of a listening that has just ended
 function speechHeard(id: string){
   const el = els[id];
   return !!phoneDictation && !!el && phoneDictation.pending({ box: id, ta: el.ta });
