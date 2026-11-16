@@ -288,7 +288,6 @@ def page_rules(path=LIST_PATH) -> dict:
 # messages typed in a card's widget). Nothing is written anywhere; the
 # reports go to standard output.
 
-WORD = re.compile(rf"{LETTER}+(?:['’]{LETTER}+)*")
 # a word with letters and the marks people hide a curse word's letters with
 TOKEN = re.compile(r"[\w*@$!#]+")
 LEET = str.maketrans({"1": "i", "!": "i", "0": "o", "3": "e", "4": "a", "@": "a", "$": "s", "5": "s"})
