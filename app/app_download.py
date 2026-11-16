@@ -699,3 +699,172 @@ def job_running(folder):
         return True
     held.close()
     return False
+
+
+# ---- the job ------------------------------------------------------------------------
+# One run for one cloned folder: the release's disk image downloaded and checked, the app
+# put in Applications, the note written, the app opened, and then watched until its first
+# open has moved the board in (the marker appears in this folder's data/), has been refused
+# (the note gains "failed"), or went away. The state file says where it is at each step, for
+# the board's readings and the terminal's lines. The job never touches the old board: the
+# app's own first open stops it.
+
+BOARD_LABEL = re.compile(r'id="npversion">v?(\d+\.\d+\.\d+)<')
+
+
+def board_version(folder):
+    """This folder's board's own version label, the version of the release asked for."""
+    try:
+        found = BOARD_LABEL.search((Path(folder) / "app" / "index.html").read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        found = None
+    if not found:
+        raise AppMoveError("this board's version label could not be read", "other")
+    return found.group(1)
+
+
+def _processes():
+    """The executable of every process, from `ps -axo pid=,comm=`."""
+    try:
+        done = subprocess.run([PS, "-axo", "pid=,comm="], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    found = []
+    for line in done.stdout.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2:
+            found.append(parts[1])
+    return found
+
+
+def run_job(folder, observe=None, board_up=lambda: False, sleep=time.sleep, clock=time.monotonic,
+            processes=_processes, open_wait=OPEN_SECONDS, poll=1.0):
+    """One run, here: returns the state it ended in (data/app-move.json), or None when this folder
+    may not move. The caller holds the lock (run_or_follow). observe(state) is told each state
+    as it is written; board_up() says whether this board answers, for the note."""
+    folder = Path(folder)
+    if not may_move(folder):
+        return None
+    observe = observe or (lambda state: None)
+    data = folder / data_folder.DATA_NAME
+    last_write = [0.0]
+
+    def put(**changes):
+        state = write_state(folder, **changes)
+        observe(dict(state))
+        return state
+
+    previous = read_state(folder) or {}
+    run = int(previous.get("run") or 0) + 1
+    fresh = {"run": run, "done": 0, "total": None, "why": None, "detail": "", "bundle": None, "release": None}
+    download_folder = data / DOWNLOAD
+    version = None
+
+    def fail(why, detail):
+        # a refusal before the run wrote its first state starts the state afresh
+        reset = {} if (read_state(folder) or {}).get("run") == run else {
+            k: v for k, v in {**fresh, "release": version}.items() if k not in ("why", "detail")}
+        return put(**reset, state="failed", stage=None, why=why, detail=detail[:300])
+    try:
+        version = board_version(folder)
+        app_requirement_text, image_requirement_text, testing = requirements()
+        folders = app_folders()
+        found = existing_app(folders, app_requirement_text)
+        if found is not None and found[0] == "other":
+            raise AppMoveError("%s is another app named %s" % (found[1], APP_NAME), "other-app")
+        if found is not None:
+            # ours: used as it is, whatever its version (it updates itself), and nothing is downloaded
+            if (profile_folder() / "board" / data_folder.DATA_NAME / "state.json").is_file():
+                raise AppMoveError("the Facilitator app's board already holds cards", "holds-board")
+            bundle = found[1]
+            put(**{**fresh, "release": version, "bundle": str(bundle)}, state="running", stage="opening")
+        else:
+            kind = chip()
+            put(**{**fresh, "release": version}, state="running", stage="downloading")
+            asset = find_asset(version, kind)
+
+            def progress(done, total):
+                now = time.monotonic()
+                if done == total or now - last_write[0] >= 0.25:
+                    last_write[0] = now
+                    put(done=done, total=total)
+            image = download(asset, download_folder, progress)
+            put(stage="checking", done=asset["size"], total=asset["size"])
+            check_image(image, image_requirement_text, testing)
+            app = copy_app_out(image, download_folder)
+            check_app(app, app_requirement_text, version, kind, testing)
+            put(stage="installing")
+            bundle = place(app, folders, lambda staged: check_app(staged, app_requirement_text, version, kind, testing))
+            empty(download_folder)
+            put(stage="opening", bundle=str(bundle))
+        try:
+            write_note(profile_folder(), folder, board_up())
+        except OSError as problem:
+            raise AppMoveError("the note for the app could not be written (%s)" % (problem.strerror or "error"), "install")
+        if not open_app(bundle):
+            raise AppMoveError("macOS did not open %s" % bundle, "open")
+        put(state="opened", stage=None)
+        return _watch(folder, bundle, put, sleep, clock, processes, open_wait, poll)
+    except AppMoveError as stop:
+        return fail(stop.why, str(stop))
+    except Exception as error:   # a job that cannot say why still ends in a state a page can show
+        return fail("other", "%s: %s" % (type(error).__name__, str(error)[:200]))
+    finally:
+        shutil.rmtree(str(download_folder), ignore_errors=True)
+
+
+def _watch(folder, bundle, put, sleep, clock, processes, open_wait, poll):
+    """Until the move ends one way or another, once each poll seconds: the marker in this folder's
+    data/ is the move done; the note gaining "failed" is the app's refusal; the app's process seen
+    and gone with no marker is the app closed; never seen within open_wait seconds is not opened."""
+    marker = Path(folder) / data_folder.DATA_NAME / data_folder.APP_MARKER
+    executable = str(Path(bundle) / "Contents" / "MacOS" / EXECUTABLE)
+    names = {executable, os.path.realpath(executable)}
+    began, seen = clock(), False
+    while True:
+        if marker.exists():
+            return put(state="moved", stage=None)
+        note = read_note(profile_folder())
+        if note and isinstance(note.get("failed"), str) and note["failed"]:
+            return put(state="failed", stage=None, why="move", detail=note["failed"][:300])
+        present = bool(names.intersection(processes()))
+        if present:
+            seen = True
+        elif seen:
+            return put(state="failed", stage=None, why="closed", detail="the app closed before it moved the board in")
+        elif clock() - began >= open_wait:
+            return put(state="failed", stage=None, why="open", detail="the app did not start within %d seconds" % open_wait)
+        sleep(poll)
+
+
+def follow(folder, observe=None, poll=0.25, sleep=time.sleep):
+    """Another job's state file followed until it ends, each change told to observe. A job that
+    let go of the lock with no end state is gone: failed, closed."""
+    observe = observe or (lambda state: None)
+    told = None
+    while True:
+        state = read_state(folder)
+        if state is not None and state != told:
+            told = state
+            observe(dict(state))
+        if state is not None and state.get("state") in ("moved", "failed"):
+            return state
+        if not job_running(folder):
+            state = write_state(folder, state="failed", stage=None, why="closed", detail="the job ended with no result")
+            observe(dict(state))
+            return state
+        sleep(poll)
+
+
+def run_or_follow(folder, observe=None, board_up=lambda: False, **options):
+    """The job when this process can take the lock, else the state of the job that holds it,
+    followed. Returns the state it ended in, or None when this folder may not move."""
+    if not may_move(folder):
+        return None
+    held = take_lock(folder)
+    if held is None:
+        return follow(folder, observe)
+    try:
+        return run_job(folder, observe=observe, board_up=board_up, **options)
+    finally:
+        held.close()

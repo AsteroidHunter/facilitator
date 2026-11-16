@@ -11,11 +11,15 @@ An ad hoc signature has no certificate, so a test pins the fixture by its
 cdhash, which is what FACILITATOR_APP_TEST_REQUIREMENT is for.
 """
 
+import hashlib
+import http.server
+import json
 import os
 import plistlib
 import re
 import struct
 import subprocess
+import threading
 from pathlib import Path
 
 BUNDLE_ID = "com.theonetrueakash.facilitator"
@@ -98,3 +102,57 @@ def attached_under(root):
             if point and os.path.realpath(point).startswith(root + os.sep):
                 found.append(point)
     return found
+
+
+class StandIn:
+    """A server on 127.0.0.1 for the release answer and the file. routes maps a path to
+    (status, headers, body) or to a function that answers the request itself."""
+
+    def __init__(self):
+        self.routes = {}
+        self.asked = []
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                outer.asked.append(self.path)
+                found = outer.routes.get(self.path)
+                if found is None:
+                    self.send_error(404)
+                elif callable(found):
+                    found(self)
+                else:
+                    status, headers, body = found
+                    self.send_response(status)
+                    for key, value in headers.items():
+                        self.send_header(key, value)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+        class Server(http.server.ThreadingHTTPServer):
+            daemon_threads = True
+
+        self.server = Server(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        self.source = "http://127.0.0.1:%d" % self.port
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def release(self, version, files, digests=True, tag=None, asset_url=None):
+        """The answer for v<version> naming each file in files ({name: bytes}) and serving it."""
+        assets = []
+        for name, body in files.items():
+            asset = {"name": name, "size": len(body), "browser_download_url": asset_url or "%s/files/%s" % (self.source, name)}
+            if digests:
+                asset["digest"] = "sha256:" + hashlib.sha256(body).hexdigest()
+            assets.append(asset)
+            self.routes["/files/" + name] = (200, {"Content-Type": "application/octet-stream"}, body)
+        self.routes["/releases/tags/" + (tag or "v" + version)] = (
+            200, {"Content-Type": "application/json"}, json.dumps({"tag_name": "v" + version, "assets": assets}).encode())

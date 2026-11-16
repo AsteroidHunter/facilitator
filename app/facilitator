@@ -5680,6 +5680,141 @@ def cmd_old_board(args):
         print(found)
 
 
+# --- the move into the Mac app (app_download.py) -------------------------------------
+#
+# `facilitator _app-move` is one run of it for this cloned folder: the board starts it at
+# its start and with each daily update look, and `facilitator update` and
+# `facilitator app install` run it themselves (or follow the one the board started). The
+# words below are drafts for the person's OK; the page's are in card-logic.ts, and a test
+# keeps the two the same. A failure's line goes with the cause's word (app_download.WHYS).
+APP_MOVE_WHY = {
+    "network": "The Facilitator app could not be downloaded. Check that the Mac is connected to the internet, then try again.",
+    "server": "The Facilitator app could not be downloaded, because the download site did not answer properly. Try again in a few minutes.",
+    "checksum": "The download of the Facilitator app did not match its fingerprint, so none of it was kept. Try again.",
+    "disk": "There is not enough free space on the Mac for the Facilitator app. Free up some space, then try again.",
+    "signature": "The downloaded app is not signed by Facilitator's developer, so none of it was kept. Try again.",
+    "install": "The Facilitator app could not be put in your Applications folder. Try again.",
+    "other-app": "Your Applications folder already holds a different app named Facilitator, so nothing was installed. Move it to the Trash, then try again.",
+    "holds-board": "The Facilitator app on this Mac already has a board of its own, so this board was not moved into it.",
+    "open": "Facilitator is in your Applications folder but did not open. Try again.",
+    "closed": "Facilitator closed before it moved your board in. Try again to open it.",
+    "move": "Facilitator could not move your board in. Its window says why and has its own Try again.",
+    "other": "The Facilitator app could not be set up. Try again.",
+}
+APP_MOVE_TITLE = "The Facilitator app"
+APP_MOVE_ABOUT = "Facilitator now runs as a Mac app. This installs it and moves your board into it."
+APP_MOVE_DOWNLOADING = "Downloading the Facilitator app"
+APP_MOVE_DOWNLOADED = "Downloaded the Facilitator app ({size})."
+APP_MOVE_SIGNED = "It is signed by Facilitator's developer and approved by Apple."
+APP_MOVE_PLACED = "Put Facilitator in {folder}."
+APP_MOVE_OPENING = "Opening Facilitator. It moves your cards and settings in."
+APP_MOVE_DONE = "Your board is in the Facilitator app now. Open Facilitator from your Applications folder from now on."
+APP_MOVE_LATER = "  It is tried again the next time the board starts. To try now: facilitator app install"
+# facilitator app install in the app's own board folder
+APP_OWN_BOARD = "This is the Facilitator app's own board, so there is nothing to install."
+
+
+class AppMoveNarrator:
+    """The move's lines on the terminal, told from the state file's states as the job writes them
+    (or as another job's are followed): the section's title and one sentence, a spinner while
+    the download goes, a tick for each step that is over, and, for a failure, its warning line
+    and when it is tried again. A step the job skipped (the app was already there) says nothing."""
+
+    def __init__(self, title=APP_MOVE_TITLE):
+        self.title, self.stage, self.began, self.spinner, self.told = title, None, False, None, set()
+
+    def stop_spinner(self):
+        if self.spinner is not None:
+            self.spinner.stop()
+            self.spinner = None
+
+    def update(self, state):
+        if not self.began:
+            self.began = True
+            section(self.title)
+            print(APP_MOVE_ABOUT)
+        kind, stage = state.get("state"), state.get("stage")
+        if kind == "running" and stage != self.stage:
+            if stage == "downloading":
+                self.spinner = Spinner(APP_MOVE_DOWNLOADING)
+                self.spinner.start()
+                self.told.add("downloading")
+            elif stage == "checking":
+                self.stop_spinner()
+                ok(APP_MOVE_DOWNLOADED.format(size=human_size(state.get("total") or state.get("done") or 0)))
+            elif stage == "installing":
+                ok(APP_MOVE_SIGNED)
+            elif stage == "opening":
+                if "downloading" in self.told:
+                    ok(APP_MOVE_PLACED.format(folder=os.path.dirname(state.get("bundle") or "")))
+                print(APP_MOVE_OPENING, flush=True)
+            self.stage = stage
+        elif kind == "moved":
+            ok(APP_MOVE_DONE)
+        elif kind == "failed":
+            self.stop_spinner()
+            import app_download
+            why = state.get("why") if state.get("why") in APP_MOVE_WHY else "other"
+            print(f"\N{WARNING SIGN} {APP_MOVE_WHY[why]}", file=sys.stderr, flush=True)
+            if why in app_download.AUTOMATIC:
+                print(APP_MOVE_LATER, file=sys.stderr, flush=True)
+
+
+def app_move_board_up():
+    """Whether this folder's board answers on its port right now, for the note the app reads."""
+    try:
+        return board_running(board_port())
+    except (SystemExit, Exception):
+        return False
+
+
+def app_move_wanted():
+    """Whether the update, run in a terminal, has the move into the app to do: its state file says
+    wanted or failed, and this folder may move. Not for an update the board started (the board,
+    restarted onto the new code, starts the job itself), and not for a checkout whose copy of
+    the program has no app_download.py."""
+    if FROM_BOARD:
+        return False
+    try:
+        record = json.loads((DATA / "app-move.json").read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(record, dict) or record.get("state") not in ("wanted", "failed"):
+        return False
+    try:
+        import app_download
+    except ImportError:
+        return False
+    return app_download.may_move(CLONE)
+
+
+def run_app_move(title=APP_MOVE_TITLE):
+    """The job in this process, or the state of the one that holds the lock followed, with the
+    narrator's lines. Returns the state it ended in."""
+    import app_download
+    narrator = AppMoveNarrator(title)
+    try:
+        return app_download.run_or_follow(CLONE, observe=narrator.update, board_up=app_move_board_up)
+    finally:
+        narrator.stop_spinner()
+
+
+def cmd_app_move(args):
+    """The internal `_app-move`: one run of the move into the Mac app for this folder, on the
+    board's Python. Prints the section's lines only on a terminal; exits 0 for moved, 1 otherwise."""
+    if len(args) != 1:
+        sys.exit("usage: facilitator _app-move")
+    on_app_env()
+    import app_download
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    if sys.stdout.isatty():
+        state = run_app_move()
+    else:
+        state = app_download.run_or_follow(CLONE, board_up=app_move_board_up)
+    sys.exit(0 if state and state.get("state") == "moved" else 1)
+
+
 def cmd_move_check(args):
     """The internal `_move-check`: one JSON line, see app_move.py."""
     import app_move
@@ -6251,6 +6386,8 @@ def run_command(args):
         cmd_release_check(args)
     elif cmd == "_move-check":
         cmd_move_check(args)
+    elif cmd == "_app-move":
+        cmd_app_move(args)
     elif cmd == "_old-board":
         cmd_old_board(args)
     elif cmd == "_uno-program":
