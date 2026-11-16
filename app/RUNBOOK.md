@@ -506,7 +506,7 @@ Only after the board answers `"ok": true`, confirm in plain words: what will hap
 
 "Set: every 3 days at 9:00 AM this card gets a reminder to check the phone logs for freezes. First Thu Nov 5, then Sun Nov 8 and Wed Nov 11, until you say stop."
 
-When the answer carries `"sound"`, add it to the same line: "The Attention sound plays when my reply reaches you."
+When the answer carries `"sound"`, mention the chime naturally in the same confirmation, in your own words: which sound it is, and that it plays when the reminder's reply reaches them.
 
 "Set: when the ACP work is marked done, this card gets 'start the dots build'. If it is not done by Fri Nov 20, 5:00 PM, you hear that it is still waiting."
 
