@@ -2795,8 +2795,10 @@ function restedSince(b: HostBox, field: "dockedTs" | "parkedTs" | "doneTs"){ ret
 function poolOf(state: HostState, real = false){
   return sortedPool(state, true, real ? null : heldCards());
 }
-// the order the board's record gives. scoped narrows it to the page's own scope
-// (poolScope), which leaves the order of the cards it keeps as it was. held: the
+// the order the board's record gives: Doing runs new cards, then each card an agent
+// asked a question about while its work runs with its question cards under it, then
+// the waiting group and the rest as they stood. scoped narrows it to the page's own
+// scope (poolScope), which leaves the order of the cards it keeps as it was. held: the
 // cards that sort in Doing as they stood when they were sent on, each by its
 // copy from that moment, while the rest sort as they are
 function sortedPool(state: HostState, scoped: boolean, held: Map<string, HostBox> | null = null){
@@ -2824,7 +2826,7 @@ function sortedPool(state: HostState, scoped: boolean, held: Map<string, HostBox
   const part: (x: HostBox) => number = x => { const s = cardState(x); return s === "done" ? 3 : s === "parked" ? 2 : x.docked ? 1 : 0; };
   const stamp: Record<number, "dockedTs" | "parkedTs" | "doneTs"> = { 1: "dockedTs", 2: "parkedTs", 3: "doneTs" };
   const newest = !!waitNewestFirst();
-  return state.boxes.filter(b =>
+  const sorted = state.boxes.filter(b =>
     b.project === activeProject && b.id !== "q" && (!keep || keep(b)))
     .sort((a, b) => {
       const pa = part(a), pb = part(b);
@@ -2832,6 +2834,88 @@ function sortedPool(state: HostState, scoped: boolean, held: Map<string, HostBox
       if (pa) return restedSince(b, stamp[pa]) - restedSince(a, stamp[pa]) || legacy(a, b);
       return legacy(sortAs(a), sortAs(b), newest);
     });
+  // the question cards hang under the card they ask about, and each such card with
+  // its questions goes up under the new cards (questionKids). a card whose question
+  // is answered is no question card, but a card held where it was sent on is read by
+  // its copy, so it keeps its place until the reader moves away
+  const found = sorted.findIndex(b => part(b) !== 0);
+  const end = found < 0 ? sorted.length : found;
+  const doing = sorted.slice(0, end);
+  const kids = questionKids(doing, held);
+  if (!kids.size) return sorted;
+  const askedAt = (b: HostBox) => askedFor(sortAs(b))!.ts;
+  const under = new Map<string, HostBox[]>();
+  for (const b of doing){
+    const parent = kids.get(b.id);
+    if (parent !== undefined) under.set(parent, [...(under.get(parent) || []), b]);
+  }
+  // the questions under one card, oldest first; the cards, by their newest question
+  const parents = doing.filter(b => under.has(b.id));
+  const latest = (b: HostBox) => Math.max(...under.get(b.id)!.map(askedAt));
+  parents.sort((a, b) => newest ? latest(b) - latest(a) : latest(a) - latest(b));
+  const groups = parents.flatMap(b => [b, ...under.get(b.id)!.sort((x, y) => askedAt(x) - askedAt(y))]);
+  const grouped = new Set(groups);
+  const loose = doing.filter(b => !grouped.has(b));
+  return [...loose.filter(b => queueState(sortAs(b)) === "new"), ...groups,
+          ...loose.filter(b => queueState(sortAs(b)) !== "new"), ...sorted.slice(end)];
+}
+
+// ---- question cards ------------------------------------------------------------
+// an agent that is asked something about work still running on a card makes a card of
+// its own for the question (asks for:: [[Title]], server.py "question cards"). the
+// board's reading carries the open question as asks: {to, ts} on that card, and the
+// lists draw the question card stepped in under the card it asks about, joined to it
+// by a thin line, the two together at the top of Doing (sortedPool)
+//
+// a card's open question: the card it asks about and when it asked, or null
+function askedFor(b: HostBox | null | undefined){
+  const a = b?.asks;
+  return a && typeof a.to === "string" && typeof a.ts === "number" ? a : null;
+}
+// the question cards among some cards of Doing, each with the card it hangs under:
+// a card whose open question names another of them, one that asks nothing about a
+// card among them itself (one level only: a question card about a question card is
+// an ordinary card). a card held where it was sent on (heldCards) is read off its
+// copy, so a question answered while the card is on screen keeps its place until the
+// reader moves away. Map of the question card's id to the id of the card it hangs under
+function questionKids(doing: HostBox[], held: Map<string, HostBox> | null){
+  const as = (b: HostBox) => held?.get(b.id) || b;
+  const byId = new Map(doing.map(b => [b.id, b] as const));
+  const kids = new Map<string, string>();
+  for (const b of doing){
+    const asks = askedFor(as(b));
+    const parent = asks && asks.to !== b.id ? byId.get(asks.to) : undefined;
+    if (!parent) continue;
+    const above = askedFor(as(parent));
+    if (above && above.to !== parent.id && byId.has(above.to)) continue;
+    kids.set(b.id, parent.id);
+  }
+  return kids;
+}
+// the rows of a drawn section of Doing that hang under the card above them: the
+// card's id to whether it is the last question under that card
+function questionRows(pool: HostBox[]){
+  const kids = questionKids(pool, heldCards());
+  const rows = new Map<string, { last: boolean }>();
+  pool.forEach((b, i) => {
+    const parent = kids.get(b.id);
+    const next = pool[i + 1];
+    if (parent !== undefined) rows.set(b.id, { last: !next || kids.get(next.id) !== parent });
+  });
+  return rows;
+}
+// the node a ticket row stands in the list as: the row itself, or for a question card
+// a .qkid holding it (card-tokens.css draws the step-in and the line). node is the
+// one it stood in before, kept when it is still a .qkid. the .qkid carries the row's
+// data-id, so the Mac's glide moves it, line and all, and each page's .trow keeps
+// its clipping while the line is drawn outside it
+function questionNode(row: HTMLElement, kid: { last: boolean } | null, node: HTMLElement | null = null): HTMLElement {
+  if (!kid) return row;
+  const wrap = node && node.classList.contains("qkid") ? node : document.createElement("div");
+  wrap.className = "qkid" + (kid.last ? " qlast" : "");
+  if (row.dataset.id !== undefined) wrap.dataset.id = row.dataset.id;
+  if (row.parentNode !== wrap) wrap.appendChild(row);
+  return wrap;
 }
 
 // ---- the card sent on, held in its place while the reader is on it -------------
