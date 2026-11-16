@@ -220,8 +220,14 @@ Endpoints:
                                /timezone) and move with it, keeping their local
                                time, unless they carry an offset. Answers
                                {ok, id, next, added, zone, every and words or
-                               once, until, count and left, upcoming (the next
-                               few times), more}. When the time comes the
+                               once, until, count and left, sound, upcoming (the
+                               next few times), more}. "sound": "gentle",
+                               "attention" or "urgent" makes the reminder ring
+                               that sound, in place of the reply chime, when the
+                               reply to it reaches the person; null takes it
+                               away, and the same request again with another
+                               sound changes the one kept (see "a sound when a
+                               reminder goes off" below). When the time comes the
                                reminder goes off: the card's agent is handed its
                                words, a line saying which reminder it is and
                                when it was due, and its details, in the next
@@ -278,8 +284,9 @@ Endpoints:
                                after now
   POST /schedule/edit?id=ID&box=ID -> body JSON with any of the fields POST
                                /schedule takes (null clears at, every, until or
-                               count): its text, time, repeat or end, keeping
-                               its id; a follow-up's are text and latest.
+                               count, and sound): its text, time, repeat, end or
+                               sound, keeping its id; a follow-up's are text
+                               and latest.
                                Each of these names the card the schedule is
                                on, as cancel does
   POST /work-done?box=ID[&agent=NAME] -> the agent working the card marks its
@@ -11142,6 +11149,9 @@ def _post_send(q: Query, text: str):
         # and a deferred turn dies here, since the reader has read and
         # answered: it must not resurface when the flag goes down
         box["state"] = "working" if _flag_live(box) else "queued"
+        # the held reply's turn died with it, and so does the sound a reminder
+        # asked of it: it must not ring for a later reply
+        box.pop("sound_due", None)
         box["ts"] = time.time()
         _state["next_mid"] += 1
         # untitled user-created meta box: its first message names it
@@ -11214,7 +11224,9 @@ def _post_send(q: Query, text: str):
 # again if their time went by. A card deleted for good takes them along.
 #
 # Each record: id, kind ("once" or "every", or "after" for a follow-up, see
-# follow-ups), text, by (the agent that set it),
+# follow-ups), text, by (the agent that set it), sound (gentle, attention or
+# urgent: the sound its post asks to ring when the reply to it reaches the
+# person; a reminder only, see a sound when a reminder goes off),
 # made, next (the next time it is due, seconds since 1970), zone (the IANA time
 # zone its times were last worked out in; a record from before zones has none,
 # which is this machine's own clock), fixed (a once time given with its own
@@ -11276,7 +11288,11 @@ SCHEDULE_PER_CARD = 20
 SCHEDULE_PER_BOARD = 200
 SCHEDULE_SENDER = "reminder"    # the agent name a post carried when it was put among a card's messages
 HISTORY_BOARD = "board"         # who acted, in the reminder history, for what the board's own clock did
-SCHEDULE_FIELDS = ("text", "at", "every", "until", "count")
+SCHEDULE_FIELDS = ("text", "at", "every", "until", "count", "sound")
+SCHEDULE_SOUND_WORDS = "sound is gentle, attention or urgent, or null to take the sound away"
+FOLLOWUP_SOUND_WORDS = ("a follow-up carries no sound: for a sound when a card's work is done, "
+                        "ask that card with POST /sound")
+_SOUND_UNASKED = object()       # a set or an edit that names no sound leaves the reminder's as it is
 SCHEDULE_COUNT_MAX = 10000      # due times in all, for a repeat that ends after a number of them
 SCHEDULE_SHOWN = 5              # upcoming times an answer gives unless asked for another number
 SCHEDULE_SHOWN_MAX = 500        # upcoming times one answer gives a schedule; the next page asks from past the last
@@ -12257,6 +12273,24 @@ def _sched_snooze(s: dict) -> dict | None:
     return z if ok else None
 
 
+def _sched_sound(s: dict) -> str | None:
+    """The sound a reminder rings when its reply reaches the person (gentle,
+    attention or urgent), or None for none and for one damaged on disk."""
+    level = s.get("sound")
+    return level if isinstance(level, str) and level in SOUND_LEVELS else None
+
+
+def _sched_set_sound(s: dict, sound) -> None:
+    """Keep a sound on a reminder, or take it away for None; _SOUND_UNASKED
+    leaves the reminder as it is."""
+    if sound is _SOUND_UNASKED:
+        return
+    if sound is None:
+        s.pop("sound", None)
+    else:
+        s["sound"] = sound
+
+
 def _sched_due_at(s: dict) -> float:
     """When a schedule next needs the board's look: its next time, or its
     snooze's when that is sooner; a follow-up's as _followup_due_at says."""
@@ -12302,6 +12336,8 @@ def _schedule_out(s: dict, waiting: bool = False) -> dict:
         out["once"] = True
     if s.get("paused"):
         out["paused"] = True
+    if _sched_sound(s) is not None:
+        out["sound"] = _sched_sound(s)
     if _a_time(s.get("last")):
         out["last"] = _sched_iso(s["last"], tz)
     if _a_time(s.get("lastDue")):
@@ -12350,6 +12386,25 @@ def _schedule_words(asked: dict):
     return words, None
 
 
+def _schedule_sound(asked: dict):
+    """The sound of a set or an edit: (level, None) for a level named (gentle,
+    attention or urgent, in any case), (None, None) for null or off, which
+    take a sound away, (_SOUND_UNASKED, None) when the body names none, or
+    (None, refusal) for anything else."""
+    if "sound" not in asked:
+        return _SOUND_UNASKED, None
+    sound = asked["sound"]
+    if sound is None:
+        return None, None
+    if isinstance(sound, str):
+        level = sound.strip().lower()
+        if level == "off":
+            return None, None
+        if level in SOUND_LEVELS:
+            return level, None
+    return None, (400, {"error": SCHEDULE_SOUND_WORDS})
+
+
 def _post_schedule(q: Query, text: str):
     # only an agent sets a schedule for now: no page of the board does. The
     # schedule is worked out before the board's lock is taken, since checking
@@ -12363,6 +12418,9 @@ def _post_schedule(q: Query, text: str):
     if refused:
         return refused
     words, refused = _schedule_words(asked)
+    if refused:
+        return refused
+    sound, refused = _schedule_sound(asked)
     if refused:
         return refused
     if "after" in asked or "latest" in asked:
@@ -12382,12 +12440,15 @@ def _post_schedule(q: Query, text: str):
                            fixed="at" in asked and _sched_has_offset(asked["at"]))
     except ValueError as refused:
         return 400, {"error": str(refused)}
-    return _run_state_request(_schedule_add, q, bid, words, plan, zone, now)
+    return _run_state_request(_schedule_add, q, bid, words, plan, zone, now, sound)
 
 
-def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float):
+def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float, sound=_SOUND_UNASKED):
     """Keep a schedule worked out by _post_schedule, under the board's lock:
-    the same request again is the one already kept."""
+    the same request again is the one already kept. A sound named on it is
+    not part of what makes two requests the same: the one kept takes the
+    new sound, or loses its own for null, so asking again with another
+    sound never makes a second reminder."""
     box = _box(bid)
     if box is None:
         return 400, {"error": f"no card {bid} on the board"}
@@ -12398,6 +12459,13 @@ def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float):
                  and s.get("until") == plan["until"] and s.get("count") == plan["count"]
                  and bool(s.get("fixed")) == plan["fixed"]), None)
     if same is not None:
+        if sound is not _SOUND_UNASKED and sound != _sched_sound(same):
+            before = _history_record(box, same)
+            _sched_set_sound(same, sound)
+            _history("changed", "edited", box, same, actor=_history_actor(q, box), ts=now, fields=["sound"],
+                     before=before)
+            _save()
+            _info("schedule", bid, outcome="edited", id=same["id"], fields="sound")
         return 200, {"ok": True, "id": same["id"], "next": _sched_iso(same["next"], _sched_tz(same)),
                      "added": False, **_schedule_answer(same, now)}
     if len(held) >= SCHEDULE_PER_CARD:
@@ -12409,6 +12477,7 @@ def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float):
     agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("owner", "facilitator"))
     rec = {"id": sid, "kind": plan["kind"], "text": words, "by": agent, "made": now, "next": plan["first"],
            "said": plan["said"], "start": plan["start"], "zone": zone}
+    _sched_set_sound(rec, sound)
     if plan["rule"]:
         rec["rule"], rec["anchor"] = plan["rule"], plan["first"]
     for name in ("until", "count"):
@@ -12681,6 +12750,8 @@ def _post_schedule_snooze(q: Query, text: str):
                 s["zone"] = zone
             if fixed:
                 s["fixed"] = True
+            if _sched_sound(post) is not None:
+                s["sound"] = _sched_sound(post)
             _set_schedules(box, [*(box.get("schedules") or []), s])
         elif s.get("snoozeOnly"):
             s["next"] = at
@@ -12774,6 +12845,9 @@ def _post_schedule_edit(q: Query, text: str):
         words, refused = _schedule_words(asked)
         if refused:
             return refused
+    sound, refused = _schedule_sound(asked)
+    if refused:
+        return refused
     for _ in range(3):
         now = _sched_now()
         zone = _person_zone()
@@ -12791,6 +12865,8 @@ def _post_schedule_edit(q: Query, text: str):
             change = _schedule_change(seen, asked, now, _sched_zone(zone))
         except ValueError as refused:
             return 400, {"error": str(refused)}
+        if sound is not _SOUND_UNASKED:
+            change["sound"] = sound
         answer = _run_state_request(_schedule_apply, q, seen, change, words, zone, now, asked)
         if answer is not None:
             return answer
@@ -12846,6 +12922,8 @@ def _schedule_apply(q: Query, seen: dict, change: dict, words, zone, now: float,
     before = _history_record(box, s)
     if words is not None:
         s["text"] = words
+    if "sound" in change:
+        _sched_set_sound(s, change["sound"])
     plan = change["plan"]
     until, count = (plan["until"], plan["count"]) if plan else (change["until"], change["count"])
     if plan:
@@ -12945,6 +13023,10 @@ def _reminder_deliver(box: dict, s: dict, line: str, meta: dict, now: float,
     mid = _state["next_mid"]
     _state["next_mid"] += 1
     post = {"mid": mid, "id": s["id"], "text": s["text"], "line": line, "ts": time.time(), "reminder": meta}
+    if _sched_sound(s) is not None:
+        # the sound rings when the reply to this post reaches the person, in
+        # place of the reply chime (see a sound when a reminder goes off)
+        post["sound"] = _sched_sound(s)
     box.setdefault("reminder_pending", []).append(post)
     if bid not in _state["inbox"] and _state["busy"].get(box.get("owner", "facilitator")) != bid:
         _state["inbox"].append(bid)
@@ -13241,6 +13323,8 @@ def _post_followup(q: Query, bid: str, asked: dict, words: str):
     if asked.keys() & {"at", "every", "until", "count"}:
         return 400, {"error": "a follow-up waits on a card's work, not on a time: "
                               "give after and latest, without at, every, until or count"}
+    if "sound" in asked:
+        return 400, {"error": FOLLOWUP_SOUND_WORDS}
     after = asked.get("after")
     if not isinstance(after, str) or not after.strip():
         return 400, {"error": 'after is the id of the card whose work it waits on, like "m12"'}
@@ -13470,6 +13554,22 @@ def _followup_fire(box: dict, s: dict, now: float) -> bool:
 # New code here never reads a card's lane key: who set the request is
 # _history_actor, and whether the lane holds the card is a look through
 # _state["busy"].
+#
+# a sound when a reminder goes off
+# A reminder or a repeat set with POST /schedule can carry a sound (gentle,
+# attention or urgent), kept on its record and shown by every answer that shows
+# the reminder. When it goes off its post carries the sound (_reminder_deliver:
+# a snoozed post too). The sound rings when the agent's reply to that post
+# reaches the person, which is the same moment as above (_turn_to_you): the
+# reply to the claim that handed the post over keeps the loudest sound among the
+# posts it answered on the card as sound_due, and the turn rings it, at once
+# when no working flag is up, else when the flag drops. A reply to anything
+# else, a note, a dismissal and a claim let go unanswered ring nothing. One
+# ring serves a reminder's sound and a finish sound that are both due, at the
+# louder level, as rang {level, at} in place of the reply chime; a repeat rings
+# again for each of its posts that is answered. The person's own message sent
+# under a live flag ends the held turn and the sound with it. A follow-up
+# carries no sound: a card's finish sound is asked with POST /sound.
 SOUND_LEVELS = ("gentle", "attention", "urgent")
 SOUND_LEVEL_ERROR = "level is gentle, attention or urgent, or off to take the sound away"
 
@@ -13520,17 +13620,42 @@ def _sound_row(card: dict) -> dict:
 
 
 def _sound_ring(card: dict, at: float) -> bool:
-    """A marked sound rings: the card keeps rang in its place, with a row in the
-    transcript and a line in the log. True when one rang. Callers hold _lock and
-    save."""
+    """A sound rings as the card turns to the person: the card keeps rang in its
+    place, with a row in the transcript and a line in the log. True when one
+    rang. Two kinds of sound wait for this moment: the one the card asks for
+    once its work is marked done, and the one a reminder carries, left on the
+    card by the reply to it (sound_due, see a sound when a reminder goes off).
+    One ring serves both, at the louder level, and each that was waiting is
+    spent: the reminder's always, the card's own only when it was marked. A
+    ring for a reminder says why=reminder. Callers hold _lock and save."""
     waiting = _sound_waiting(card)
-    if waiting is None or not _a_time(waiting.get("marked")):
+    finish = waiting["level"] if waiting is not None and _a_time(waiting.get("marked")) else None
+    due = _sound_due(card)
+    card.pop("sound_due", None)
+    level = _sound_louder(finish, due)
+    if level is None:
         return False
-    card["rang"] = {"level": waiting["level"], "at": at}
-    card.pop("sound", None)
-    _log("sound", card["id"], "", event="rang", level=waiting["level"])
-    _info("sound", card["id"], outcome="rang", level=waiting["level"])
+    card["rang"] = {"level": level, "at": at}
+    if finish is not None:
+        card.pop("sound", None)
+    more = {"why": "reminder"} if due == level else {}
+    _log("sound", card["id"], "", event="rang", level=level, **more)
+    _info("sound", card["id"], outcome="rang", level=level, **more)
     return True
+
+
+def _sound_due(card: dict) -> str | None:
+    """The level a reminder's reply left on the card to ring at the person's
+    turn, or None for none and for one damaged on disk."""
+    level = card.get("sound_due")
+    return level if isinstance(level, str) and level in SOUND_LEVELS else None
+
+
+def _sound_louder(*levels) -> str | None:
+    """The loudest of the levels given (urgent over attention over gentle),
+    leaving out any that is not one; None when none is."""
+    known = [level for level in levels if isinstance(level, str) and level in SOUND_LEVELS]
+    return max(known, key=SOUND_LEVELS.index) if known else None
 
 
 def _sound_turn_now(card: dict) -> bool:
@@ -13978,6 +14103,13 @@ def _post_reply(q: Query, text: str):
         # card's reminder queue: each answered, in the reminder history
         handed = set(box.get("reminder_held") or []) if reminded else set()
         settled = [m for m in box.get("reminder_pending") or [] if m.get("mid") in handed]
+        # a reminder that carries a sound rings it when this reply reaches the
+        # person, in place of the reply chime: the loudest one among those
+        # answered is kept on the card for the turn (_sound_ring), which comes
+        # just below with no working flag live, or when the flag drops
+        due = _sound_louder(box.get("sound_due"), *(m.get("sound") for m in settled))
+        if due is not None:
+            box["sound_due"] = due
         _release_claim(box, for_answer=True)
         if reminded or keep:
             _to_doing(box)

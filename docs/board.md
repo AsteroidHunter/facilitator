@@ -135,6 +135,10 @@ You can ask an agent on a card to play a sound when its task is done, at a level
 
 Every open page plays it: the Mac board, whether its window is in front or behind and whichever project you are looking at, and the phone while the app is open on screen. The speaker at the right end of the top bar, which mutes the reply chime, mutes it on the Mac and the phone. Where no page is open nothing plays. A card holds one request: asking again changes its level, and the agent can take it away.
 
+## A sound when a reminder goes off
+
+You can ask an agent to give a reminder, or a repeat, one of the same three sounds: Gentle, Attention or Urgent. It plays once, in place of the reply chime, when the agent's answer to that reminder reaches you, and a repeat plays it again for each of its answers. It plays where the sound for a finished task plays (see above), follows the same mute, and is the only change: a reminder with no sound rings as before, and a follow-up carries none. If the agent's answer reaches you together with a finished-task sound, one sound plays, the louder of the two.
+
 ## Changes as they happen
 
 The Mac board and the phone show each change as soon as the board saves it. When the connection drops, they check every 1.2 seconds until it's back.

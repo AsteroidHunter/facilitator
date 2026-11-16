@@ -438,6 +438,7 @@ Other shapes:
 - `every` in words: `"2 hours"`, `"day at 9:00 AM"`, `"weekdays at 9:00 AM"`, `"monday, thursday at 2:30 PM"`, at least 5 minutes apart. `"3 days at 9:00 AM"` starts at the next 9:00 AM; add `at` to pick the first time.
 - Anything else as a calendar rule, the kind Google and Apple calendars use (RFC 5545 RRULE): `"FREQ=MONTHLY;BYDAY=-1FR;BYHOUR=9;BYMINUTE=0"` is the last Friday of each month at 9:00 AM.
 - An end, only if the person gave one: `"until": "2026-12-01"` (to the end of that day) or `"count": 5`.
+- A sound, only if the person asked for one when the reminder goes off ("ring the urgent sound when it comes"): `"sound": "gentle"`, `"attention"` or `"urgent"`, the levels of Ask for a sound. With no `sound` the reminder rings nothing. It rings once, in place of the usual chime, when your reply to that reminder reaches the person, on their Mac and on their phone if the Facilitator app is open there; a repeat rings for each of its posts you answer. The answer and the listings show it as `"sound"`. Asking again with another `sound` changes the reminder already kept (`"added": false`), and `null` takes it away. A follow-up carries no sound: a sound for a card's finished work is asked with `POST $B/sound`. Never set one unasked.
 
 A refusal says in words what to fix. If a call failed on the way, send it again: the board keeps the same request once and answers `"added": false`.
 
@@ -507,6 +508,8 @@ Only after the board answers `"ok": true`, confirm in plain words: what will hap
 
 "Set: every 3 days at 9:00 AM this card gets a reminder to check the phone logs for freezes. First Thu Nov 5, then Sun Nov 8 and Wed Nov 11, until you say stop."
 
+When the answer carries `"sound"`, add it to the same line: "The Attention sound plays when my reply reaches you."
+
 "Set: when the ACP work is marked done, this card gets 'start the dots build'. If it is not done by Fri Nov 20, 5:00 PM, you hear that it is still waiting."
 
 If `upcoming` does not match what they asked, fix it with an edit before you reply. If the board refused, say it is not set and why. Leave ids out.
@@ -546,7 +549,7 @@ Or `{"until": "2026-11-05T15:00"}`. A repeat keeps its own times, so a snooze to
 
 `GET $B/schedules?box=ID` lists a card's, `GET $B/schedules/all?owner=YOURLANE` your lane's. Add `&upcoming=N&from=DATE&to=DATE` for more times.
 
-`POST $B/schedule/pause`, `/schedule/resume`, `/schedule/cancel` or `/schedule/edit`, each with `?id=ID&box=ID`. An edit's body holds only what changes (`null` clears `at`, `every`, `until` or `count`); a follow-up changes only `text` and `latest`. Confirm the result as above.
+`POST $B/schedule/pause`, `/schedule/resume`, `/schedule/cancel` or `/schedule/edit`, each with `?id=ID&box=ID`. An edit's body holds only what changes (`null` clears `at`, `every`, `until`, `count` or `sound`; `sound` takes `gentle`, `attention` or `urgent`); a follow-up changes only `text` and `latest`. Confirm the result as above.
 
 ### Look back
 
