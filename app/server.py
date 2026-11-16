@@ -15205,13 +15205,6 @@ def _post_bin(q: Query, text: str):
         return 200, {"ok": True, "box": bid, "rev": _state["rev"]}
 
 
-def _section_name(card: dict) -> str:
-    """The section a card is in, by its flags: the one rule the Bin's list and
-    the search index both read it by."""
-    return ("done" if card.get("done") else "deferred" if card.get("parked")
-            else "docked" if card.get("docked") else "doing")
-
-
 def _get_bin(q: Query, _):
     """The Bin, newest first: each card's id, title, `project`, the section it
     left and when it went in, with when it is deleted for good."""
