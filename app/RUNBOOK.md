@@ -391,7 +391,7 @@ When you start work for a card on a git branch, set the card's branch, and its s
 
 ## Reminders
 
-A reminder is work for an agent to do later or on a repeat. When it is due it goes off: the operator hands it to the card's agent as the card's message, and nothing of it goes on the card. A follow-up goes off when another card's work is marked done instead. The board keeps what happened to every reminder and follow-up for good (see Look back).
+A reminder is work for an agent to do later or on a repeat. When it is due it goes off: the operator hands it to the card's agent as the card's message, and nothing of it goes on the card. A follow-up goes off when another card's work is marked done instead. A third kind, a sound, goes off on the person's own devices when a card's work is done (see Ask for a sound). The board keeps what happened to every reminder and follow-up for good (see Look back).
 
 The person never sets these by hand: they ask you in plain words and must be able to trust that it is set and will fire.
 
@@ -401,6 +401,7 @@ Only when the person asks, for example:
 - "check the phone logs every 3 days"
 - "remind me Friday at 10"
 - "when the ACP work is done, start the dots build" (a follow-up)
+- "play a sound when this task is done" (a sound)
 
 If the words leave a time open (no time of day, "every few days", "later", or a follow-up with no latest time), ask one short question first.
 
@@ -460,6 +461,45 @@ JSON
 It posts once the ACP card's work is marked done. If `latest` passes first, it posts that it is still waiting and keeps waiting. If the ACP card is deleted, it posts that instead.
 
 If the answer's `after.done` is not null, that work was already marked done once, and the follow-up waits for the next mark. Ask the person whether to start now.
+
+### Ask for a sound
+
+Only when the person asks for a sound when a task finishes ("play a sound when this is done", "ring when the build finishes", "make it an urgent sound"). A sound is not a reminder: it posts nothing to any card and nothing is handed to an agent.
+
+Pick the level the person names, and when they name none, do not ask: it is `gentle`.
+- `gentle`: a task finished. The default.
+- `attention`: it needs you.
+- `urgent`: something failed or is blocked.
+
+Set it on the card whose task it is, even when the person asks from another card. Here the card is m12:
+
+```
+curl -sS -K "$KEY" -X POST \
+  "$B/sound?box=m12&level=attention&agent=opus-irm15"
+```
+
+The answer:
+
+```
+{"ok": true, "box": "m12", "added": true,
+ "sound": {"level": "attention",
+  "by": "opus-irm15", "made": 1794700800.2,
+  "marked": null}}
+```
+
+A card holds one request. Asking again with another level changes the level (`"added": true`), asking with the same level changes nothing (`"added": false`), and `level=off` takes it away (`"sound": null, "removed": true`).
+
+It rings once, when the card's work is marked done and the reply saying so reaches the person. So mark the card's work done (see Mark a card's work done) when, and only when, that task is done, before its done note reaches the person: while you still hold the card, before your reply, or before your working flag drops when the note is posted under it. It then rings as the note lands, in place of the reply chime. If the card is already the person's turn when you mark it, it rings at once, apart from the reply. A reply with no mark rings nothing.
+
+It plays in place of the reply chime for that moment, on every Facilitator page open: the Mac board whether its window is in front or behind, and the phone while the app is open on screen and has been tapped since it was opened, where it follows the silent switch. The speaker on the Mac board's top bar mutes it on both. Nothing plays where no page is open, and it does not ring again later.
+
+`GET $B/props?box=ID` shows `sound` (waiting for the mark and the reply) and `rang` (the last ring, `level` and `at`). `transcript.jsonl` keeps a row of kind `sound` for each set, change, off and ring.
+
+Once the board answers `"ok": true`, let the person know in your own words, in a natural conversational tone, that the chime is set, which sound it is, and when it will play.
+
+If the board refused, say it is not set and why.
+
+Never set one unasked, and never mark work done to make a sound ring.
 
 ### Tell the person
 
@@ -533,7 +573,7 @@ curl -sS -K "$KEY" -X POST \
   "$B/work-done?box=m12&agent=opus-irm15"
 ```
 
-Only this fires the follow-ups waiting on that card; closing the card does not. Marking twice is harmless. Never mark work that was dropped or is half done: the follow-up's `latest` catches that.
+Only this fires the follow-ups waiting on that card and rings a sound the person asked for on it (see Ask for a sound); closing the card does not. Marking twice is harmless. Never mark work that was dropped or is half done: the follow-up's `latest` catches that.
 
 ### Never
 

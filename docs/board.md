@@ -133,6 +133,12 @@ A page an agent made keeps what you set in it: its sliders, boxes and fields, an
 
 The Mac board plays a soft two-note bell when an agent's reply makes a card your turn; a burst of replies rings once. While the board's window is in front, replies on the project you are looking at stay quiet. The speaker at the right end of the top bar mutes it. The phone gets notifications instead (see [The phone page and the bridge](phone.md)).
 
+## A sound when a card's task is done
+
+You can ask an agent on a card to play a sound when its task is done, at a level you name: Gentle (a task finished, the one you get when you name none), Attention (it needs you) or Urgent (something failed or is blocked). It plays once, when the agent's done note reaches you, and replaces the reply chime for that moment; it does not play again later. The sounds are one set, Glass: two notes swelling in together for Gentle, struck three times for Attention and five times for Urgent, each level a little higher and brighter than the one before, all through the chime's own volume.
+
+Every open page plays it: the Mac board, whether its window is in front or behind and whichever project you are looking at, and the phone while the app is open on screen. The speaker at the right end of the top bar, which mutes the reply chime, mutes it on the Mac and the phone. Where no page is open nothing plays. A card holds one request: asking again changes its level, and the agent can take it away.
+
 ## Changes as they happen
 
 The Mac board and the phone show each change as soon as the board saves it. When the connection drops, they check every 1.2 seconds until it's back.

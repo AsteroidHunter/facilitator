@@ -1445,3 +1445,56 @@ interface RestartCoverApi {
   listening(): boolean;
   root: HTMLElement;
 }
+
+// the sound a card's finished work asks for (alertRings, alertLoudest): its level, and what a
+// page remembers between readings so a ring plays once. at is the board's clock
+type AlertLevel = "gentle" | "attention" | "urgent";
+interface AlertSeen {
+  first: boolean;
+  at: Map<string, number>;
+  clock: number;
+}
+// one note of a sound: its semitone on the keyboard, its pitch, its start in seconds, its
+// loudness, its attack, its length and its partials, each [frequency ratio, level, length ratio]
+type AlertPartial = [number, number, number];
+interface AlertNote {
+  m?: number;
+  f: number;
+  t: number;
+  peak?: number;
+  attack?: number;
+  len?: number;
+  partials?: AlertPartial[];
+}
+// one level of a set: its steps above the root and when each starts, how long they ring, how
+// loud, and how the last one rings (alertNotes)
+interface AlertStep {
+  s: number;
+  t: number;
+  last?: boolean;
+}
+interface AlertLevelSet {
+  desc: string;
+  notes: AlertStep[];
+  ring: number;
+  lastLen?: number;
+  lastOnly?: boolean;
+  attack: number;
+  peak: number;
+  partials: AlertPartial[];
+}
+interface AlertSet {
+  id: string;
+  name: string;
+  root: number;
+  shifts: number[];
+  levels: Record<AlertLevel, AlertLevelSet>;
+}
+// the sliders of a set (ALERT_TUNE)
+interface AlertTune {
+  pitch: number;
+  speed: number;
+  ring: number;
+  volume: number;
+  step: number;
+}

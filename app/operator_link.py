@@ -193,7 +193,8 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # and the board refuses a schedule that is on another card), and marks its
 # lane's cards' work done (/work-done), which posts the follow-ups waiting on it
 # (the board lets a follow-up set through here wait on the lane's cards alone),
-# and reads its lane's reminder history (/schedules/history, which names a card
+# asks for a sound when one of its lane's cards' work is done (/sound, by the
+# card), and reads its lane's reminder history (/schedules/history, which names a card
 # or the lane and is handed the lane, so it answers that lane's events alone,
 # a card deleted for good included). The server's operator lets a claim go
 # with nothing posted (/release, by the card), as this Mac's does, says that
@@ -216,6 +217,7 @@ AGENT_ROUTES = {
     ("POST", "/schedule/pause"): "box", ("POST", "/schedule/resume"): "box", ("POST", "/schedule/edit"): "box",
     ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box", ("POST", "/release"): "box",
     ("POST", "/agent-typing"): "box", ("POST", "/crash"): "box",
+    ("POST", "/sound"): "box",
     ("GET", "/schedules/all"): "project", ("GET", "/schedules/history"): "own",
     ("GET", "/titles"): "own", ("GET", "/remote/cards"): "cards",
 }

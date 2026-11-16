@@ -95,6 +95,10 @@ interface BoardBox {
   answered: AnsweredMessage[] | null;
   seen: number;
   turnTs: number;
+  // the sound the card asks for when its work is done, waiting, and the last one that
+  // rang (_sound_reading): a page plays a sound when rang.at rises (alertRings)
+  sound?: { level: AlertLevel; marked: boolean };
+  rang?: { level: AlertLevel; at: number };
   engine: string;
   writing: boolean;
   bg: boolean;
@@ -368,6 +372,9 @@ interface PhoneBox {
   agent: string;
   seen: number;
   turnTs: number;
+  // as on the board's card (_sound_reading)
+  sound?: { level: AlertLevel; marked: boolean };
+  rang?: { level: AlertLevel; at: number };
   replyKind: string;
   replyId: string;
   replyTs: number;
