@@ -50,7 +50,11 @@ Endpoints:
                                downloads the agents wait on; the phone's live
                                section carries it too, null when there is none),
                                and speech: {provider} while speech to text is
-                               on, a key kept and wsproto installed (GET /speech)
+                               on, a key kept and wsproto installed (GET /speech).
+                               A card that asks the person about work on another
+                               card carries asks: {to, ts}, that card's id and
+                               when the question was asked, until the person
+                               writes on it (see POST /reply)
   GET  /state?since=R[&delta=E] -> the same reading for a page that holds one
                                (the Mac board). since blank, or a reading
                                this run cannot build on, is the whole reading
@@ -91,7 +95,8 @@ Endpoints:
                                to 32 operation ids and each is answered
                                {status: applied|unknown, result} in the same
                                reading. Every reading carries speech as /state
-                               does, while speech to text is on
+                               does, while speech to text is on, and a card's
+                               asks as /state does
   GET  /op?id=OP            -> one operation id's receipt: {status, kind, box,
                                result, rev}; status unknown for an id the board
                                holds no receipt of. A receipt is kept well past
@@ -131,6 +136,9 @@ Endpoints:
                                them. The phone's door says phone whatever the
                                page says, and a Mac page can never say phone;
                                any other value of device is ignored.
+                               The reader's own message answers the question
+                               the card asks about another card, if it asks one
+                               (see question cards); an agent's send does not.
                                by states who sent it, apart from how: by=agent
                                is an agent that put the message on the card for
                                the reader (a voice or text assistant), and agent
@@ -1680,6 +1688,13 @@ Endpoints:
                                the messages it was handed. This is the only
                                message an agent sends on a card; /note and
                                /progress were removed.
+                               A first line asks for:: [[Title]] marks the card
+                               as a question card about the card named: the
+                               open question shows in both readings as asks on
+                               it, and a title that names no other card of the
+                               card's project on the board is refused (409,
+                               nothing stored). Only an agent's reply asks
+                               (see question cards).
   POST /release?box=ID[&claim=ACK] -> the lane's claim on the card is let go
                                with nothing posted, for an agent the operator
                                runs whose turn ended with no reply to post.
@@ -5305,6 +5320,15 @@ def _section_name(card: dict) -> str:
 # twice and the two ways cannot disagree. A card in the Bin keeps its links and
 # brings them back on a restore, though no reading shows them meanwhile; a card
 # deleted for good takes every link to and from it along.
+#
+# question cards. A link may carry "asked", the time an agent's reply on the card
+# it starts from asked the person about the card it points at (asks for::, see
+# cards named in messages), and "answered", the time of the person's next message
+# on that card. The question is open while asked is set and answered is missing or
+# older. The readings carry the open question as asks: {to, ts} on the card that
+# asks (_asks_reading), and the pages draw that card stepped in under the card it
+# asks about. Nothing else reads the two times, and /links, /links/all and the
+# graph are unchanged.
 LINK_KINDS = ("continues", "split", "merge")
 
 
@@ -5355,6 +5379,34 @@ def _add_link(card: dict, dst: str, agent: str, ts: float, kind: str | None = No
     return made
 
 
+def _asked_open(link: dict) -> bool:
+    """Whether a link holds a question the person has not answered yet."""
+    asked, answered = link.get("asked"), link.get("answered")
+    return _a_time(asked) and not (_a_time(answered) and answered >= asked)
+
+
+def _ask_links(box: dict, refs: dict, asked: set, ts: float, agent: str) -> None:
+    """An agent's reply on box asked the person about each card named after
+    asks for::: stamp the link to it (made just before by _link_refs) as asked
+    now, answered or not before. Caller holds _lock and saves."""
+    for title in sorted(asked):
+        dst = refs.get(title)
+        link = next((l for l in _card_links(box) if l["to"] == dst), None) if dst else None
+        if link is None:
+            continue
+        link["asked"] = ts
+        link.pop("answered", None)
+        _log("ask", box["id"], "", log_fields={"to": dst}, to=dst, agent=agent)
+
+
+def _asks_answered(box: dict, ts: float) -> None:
+    """The person wrote on box: every question it holds open is answered.
+    Caller holds _lock and saves."""
+    for link in _card_links(box):
+        if _asked_open(link):
+            link["answered"] = ts
+
+
 # ---- cards named in messages --------------------------------------------------------
 # A message or a reply that holds [[the exact title of a card]] names that card.
 # The title is looked up once, when the words reach the board, and the card's id
@@ -5403,6 +5455,11 @@ def _add_link(card: dict, dst: str, agent: str, ts: float, kind: str | None = No
 # is not checked against the board's titles (see checked titles below). It is no
 # kind and keeps none; a title a card already has links as any other. The pages
 # draw the title alone for new::, with the word and the colons left out.
+#
+# asks for:: before a title, written the same way, is read like the three forms but
+# keeps no kind. On an agent's reply it marks the card the words are on as asking a
+# question about the card named (see question cards). The pages draw it as "(Asks
+# for Title.)".
 CARD_REFS_MAX = 20        # distinct titles looked up in one message or reply
 WAITING_MAX = 100         # titles one card remembers as waiting; the oldest go first
 _CARD_REF = re.compile(r"\[\[([^\[\]\n]+)\]\]")
@@ -5411,9 +5468,9 @@ _CARD_REF_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 _CARD_REF_LIST = re.compile(r"^[\t ]*(?:[-+*]|\d+[.)])[\t ]+")
 # the three forms and new::, the word and its colons directly before a title
 # (re.ASCII keeps the case folding to the letters a-z, as the page's reading does)
-_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into|new)::[ \t]*\[\[([^\[\]\n]+)\]\]",
+_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into|asks[ \t]+for|new)::[ \t]*\[\[([^\[\]\n]+)\]\]",
                             re.IGNORECASE | re.ASCII)
-_CARD_REF_FORM_KINDS = {"continues": "continues", "split": "split", "merged": "merge", "new": None}
+_CARD_REF_FORM_KINDS = {"continues": "continues", "split": "split", "merged": "merge", "asks": None, "new": None}
 
 
 def _card_ref_titles(text: str, limit: int = CARD_REFS_MAX) -> list:
@@ -5444,16 +5501,28 @@ def _card_ref_new(*texts: str) -> set:
     return marked
 
 
+def _card_ref_asks(*texts: str) -> set:
+    """The titles written directly after asks for:: in some words, where the
+    title is read at all (_card_ref_titles): the cards the words ask the person
+    about (see question cards)."""
+    asked: set = set()
+    for text in texts:
+        asked |= _card_ref_scan(text, CARD_REFS_MAX)[3]
+    return asked
+
+
 def _card_ref_scan(text: str, limit: int) -> tuple:
-    """(titles, kinds, marked): the distinct titles written inside [[ ]] in the
-    words (_card_ref_titles), for each one written directly after one of the
-    three forms its kind (_card_ref_kinds), and the ones written directly after
-    new:: (_card_ref_new)."""
+    """(titles, kinds, marked, asked): the distinct titles written inside [[ ]]
+    in the words (_card_ref_titles), for each one written directly after one of
+    the three forms its kind (_card_ref_kinds), the ones written directly after
+    new:: (_card_ref_new) and the ones written directly after asks for::
+    (_card_ref_asks)."""
     titles: list = []
     kinds: dict = {}
     marked: set = set()
+    asked: set = set()
     if "[[" not in str(text or ""):
-        return titles, kinds, marked
+        return titles, kinds, marked, asked
     fence = None             # the fence character and length that ends the block
     prev_blank, in_code, in_list = True, False, False
     for raw in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
@@ -5490,17 +5559,20 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                     run += 1
                 close = line.find("`" * run, i + run)
                 i = close + run if close >= 0 else i + 1
-            elif c in "cCsSmMnN" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _CARD_REF_FORM.match(line, i)):
+            elif c in "aAcCsSmMnN" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _CARD_REF_FORM.match(line, i)):
                 title = form.group(2)
-                kind = _CARD_REF_FORM_KINDS[form.group(1).split()[0].lower()]
+                word = form.group(1).split()[0].lower()
+                kind = _CARD_REF_FORM_KINDS[word]
                 if kind:
                     kinds.setdefault(title, kind)
+                elif word == "asks":
+                    asked.add(title)
                 else:
                     marked.add(title)
                 if title not in titles:
                     titles.append(title)
                     if len(titles) >= limit:
-                        return titles, kinds, marked
+                        return titles, kinds, marked, asked
                 i = form.end()
             elif c == "[" and line.startswith("[[", i):
                 found = _CARD_REF.match(line, i)
@@ -5508,13 +5580,13 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                     if found.group(1) not in titles:
                         titles.append(found.group(1))
                         if len(titles) >= limit:
-                            return titles, kinds, marked
+                            return titles, kinds, marked, asked
                     i = found.end()
                 else:
                     i += 1
             else:
                 i += 1
-    return titles, kinds, marked
+    return titles, kinds, marked, asked
 
 
 def _card_id_for_title(title: str, project: str | None = None) -> str:
@@ -5653,6 +5725,17 @@ def _card_refs_reading(b: dict) -> dict:
     if reply:
         out["replyRefs"] = reply
     return out
+
+
+def _asks_reading(b: dict) -> dict:
+    """{asks: {to, ts}} for a card with an open question about a card on the board,
+    the first it holds (see question cards): the card it asks about and when it
+    asked. Nothing for every other card, so a card reads as it always did. Caller
+    holds _lock."""
+    for link in _card_links(b):
+        if _asked_open(link) and _box(link["to"]) is not None:
+            return {"asks": {"to": link["to"], "ts": link["asked"]}}
+    return {}
 
 
 def _drop_links(card: dict) -> None:
@@ -5844,6 +5927,23 @@ def _unsure_titles(q: Query, refs: dict, *texts: str) -> str:
     if not said:
         return ""
     return " ".join(said) + (" Fix it, or " if len(said) == 1 else " Fix them, or ") + NEW_CARD_HINT
+
+
+ASKS_NAMES_NO_CARD = ("asks for:: [[{title}]] names no other card of this project on the board: a question "
+                      "card asks about work on a card that is there, so write that card's exact title (GET /titles)")
+
+
+def _asks_refused(box: dict, refs: dict, asked: set) -> str:
+    """The words a 409 refuses an agent's reply with when a title it writes
+    after asks for:: names no card that is on the board, is not box itself and is
+    in box's project (see question cards), else "". Caller holds _lock."""
+    project = box.get("project", "facilitator")
+    for title in sorted(asked):
+        dst = refs.get(title)
+        card = _box(dst) if dst else None
+        if card is None or card is box or card.get("project", "facilitator") != project:
+            return ASKS_NAMES_NO_CARD.format(title=title)
+    return ""
 
 
 def _get_titles(q: Query, _):
@@ -7267,6 +7367,7 @@ def _phone_box(b: dict) -> dict:
         "pendingStates": _pending_states(b),
         "notedTexts": _noted_texts(b),
         **_card_refs_reading(b),
+        **_asks_reading(b),
         **_reply_report_reading(b),
         "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
         # the card's last COMPLETED reply: its own name, when it was completed,
@@ -7575,6 +7676,9 @@ def _ui_state() -> dict:
                 # {title: id} as they were found when each was written, only on
                 # a card that has any (_card_refs_reading)
                 **_card_refs_reading(b),
+                # the open question the card asks about another card, {to, ts},
+                # only on a card that has one (_asks_reading)
+                **_asks_reading(b),
                 **_reply_report_reading(b),
                 "ws": b.get("ws"), "task": b.get("task"),
                 # the card's own worktree, empty for a card that has never
@@ -10302,6 +10406,7 @@ def _post_magic_send(q: Query, text: str):
             return 500, {"error": "the widget could not be written"}
         msg = {"wid": wid, "widget": name, "about": about, "text": words, "ts": ts, **({"op": op} if op else {})}
         box.setdefault("widget_pending", []).append(msg)
+        _asks_answered(box, ts)
         box["magic"]["wrev"] = int(box["magic"].get("wrev", 0)) + 1
         lane = box.get("project", "facilitator")
         if bid not in _state["inbox"] and _state["busy"].get(lane) != bid:
@@ -10784,6 +10889,10 @@ def _post_send(q: Query, text: str):
         if stay:
             msg["stay"] = True
         box["pending"].append(msg)
+        # the reader's own words answer the question the card asks about another
+        # card (see question cards); a message an agent sends answers nothing
+        if not by:
+            _asks_answered(box, msg["ts"])
         # a message takes the card back to Doing from Docked and Deferred, unless
         # the page says the reader put it there after pressing send (stay)
         if not stay:
@@ -13455,6 +13564,14 @@ def _post_reply(q: Query, text: str):
         unsure = _unsure_titles(q, refs, *versions)
         if unsure:
             return 409, {"error": unsure}
+        # asks for:: before a title says the card asks the person about work on
+        # that card (see question cards). Only an agent's reply asks, and its
+        # title must name another card of this project that is on the board,
+        # else the reply is refused before anything is kept
+        asked = _card_ref_asks(*versions) if q.agent else set()
+        refused = _asks_refused(box, refs, asked) if asked else ""
+        if refused:
+            return 409, {"error": refused}
         _last_wait[lane] = time.time()  # a reply proves that agent is alive too
         _set_reply_variants(box, text, short)
         if refs:
@@ -13550,7 +13667,10 @@ def _post_reply(q: Query, text: str):
         if keep:
             box.pop("move_after", None)
         _move_after(box)
-        _link_refs(box, refs, _agent_cut(q.one("agent")) or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
+        linker = _agent_cut(q.one("agent")) or answerer or ""
+        _link_refs(box, refs, linker, now, _card_ref_kinds(text, box["reply_short"]))
+        if asked:
+            _ask_links(box, refs, asked, now, linker)
         answer = {"ok": True, "replyId": box["reply_id"], "after": followed} if op else {"ok": True}
         if keep:
             answer["doing"] = True

@@ -90,7 +90,7 @@ DESK_CARD = {
               "ball", "docked", "parked", "dockedTs", "parkedTs", "doneTs", "ts", "context", "project", "pending",
               "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingStates", "notedTexts", "ws",
               "task", "worktree", "agentTs", "agent", "replyKind", "replyId", "replyTs", "answered", "seen", "turnTs",
-              "engine", "writing", "state", "testing", "queuePos", "magic"},
+              "engine", "writing", "state", "testing", "queuePos", "magic", "asks", "replyRefs"},
     "swept": {"bg"},
 }
 PHONE_READING = {
@@ -106,7 +106,7 @@ PHONE_CARD = {
               "dockedTs", "parked", "ts", "project", "parkedTs", "doneTs", "pending", "pendingTexts",
               "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingStates", "notedTexts", "agentTs", "agent",
               "seen", "turnTs", "replyKind", "replyId", "replyTs", "answered", "writing", "state", "magic",
-              "testing", "queuePos"},
+              "testing", "queuePos", "asks", "replyRefs"},
     "swept": {"bg"},
 }
 
@@ -423,6 +423,9 @@ class Fields(Board):
         with every field that is sometimes left out put in."""
         async def go():
             self.assertEqual((await self.agent("POST", "/magic", "box=m2&kind=text", b"plain words"))[0], 200)
+            # a card with an open question about another, which moves only with a save
+            self.assertEqual((await self.agent("POST", "/reply", "box=m3&agent=opus",
+                                               b"asks for:: [[Second card]]\nWhich one?"))[0], 200)
             _, whole = await self.page("GET", "/state")
             _, first = await self.page("GET", "/state", "since=")
             await self.page("POST", "/title", "box=m1", b"A new title")
