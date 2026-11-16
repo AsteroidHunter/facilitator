@@ -8697,7 +8697,7 @@ function drawListeners(state, gone = 0){
 // thousand cards written on every reading and every tick with the same words
 // cost a whole pass
 function writeAge(el, b){
-  const text = age(b.ts);
+  const text = shortAge(b.ts);
   if (el.tageText === text) return;
   el.tageText = text;
   el.tage.textContent = text;
@@ -13341,7 +13341,7 @@ function renderMiniCards(state){
 // ---- the carousel: the workspace's other chats as a queue -----------------
 // Front: chats the agent has addressed (yellow), newest first. Back: chats
 // answered and waiting on the agent (green), the just-answered one last.
-// cardState, queueState, awaitsYou, viewFilter, viewPool and poolOf are shared
+// cardState, queueState, awaitsYou, viewPool and poolOf are shared
 // with the phone page in card-logic.js. the desktop narrows the lane's pool to
 // the chosen workspace, and hands poolOf that test here
 poolScope = state => { const w = curWs(state); return w ? (b => b.ws === w.id) : null; };
@@ -13361,15 +13361,6 @@ function carouselRow(state){
     .sort((a, b) => (a.ts || 0) - (b.ts || 0));
   const done = pool.filter(b => b.done);
   return [...you, ...wait, ...done];
-}
-
-function relAge(ts){
-  if (!ts) return "no reply yet";
-  const sec = Date.now() / 1000 - ts;
-  if (sec < 60) return "replied just now";
-  if (sec < 3600) return "replied " + Math.floor(sec / 60) + "m ago";
-  if (sec < 86400) return "replied " + Math.floor(sec / 3600) + "h ago";
-  return "replied " + Math.floor(sec / 86400) + "d ago";
 }
 
 // shortAge, ticketTs (the stamp it counts from) and the list's spinner
@@ -13676,15 +13667,6 @@ function binHide(state){
 }
 
 function ord(n){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].includes(n % 100) ? 0 : n % 10] || "th"); }
-
-function age(ts){
-  if (!ts) return "";
-  const s = Date.now() / 1000 - ts;
-  if (s < 60) return "now";
-  if (s < 3600) return Math.floor(s / 60) + "m";
-  if (s < 86400) return Math.floor(s / 3600) + "h";
-  return Math.floor(s / 86400) + "d";
-}
 
 // ---- the reply chime ---------------------------------------------------------
 // One soft two-note bell when a card turns to the reader's turn. The board's

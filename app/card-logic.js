@@ -2729,7 +2729,6 @@ function viewFilterFor(b, view){
        : view === "docked" ? !!b.docked && s !== "done" && s !== "parked"
        : (!b.docked && s !== "done" && s !== "parked");
 }
-function viewFilter(b){ return viewFilterFor(b, curView()); }
 // the one section a card stands in, read off the very filter the four sections
 // are drawn from, so a card's chips can never name a section its tab disagrees
 // with. done outranks parked there, so a card the board holds both ways is done
@@ -2793,14 +2792,14 @@ function restedSince(b, field){ return b[field] || Number.MAX_SAFE_INTEGER; }
 // screen (heldCards). real asks for the order below alone, which is what the jump
 // to the card that has waited longest reads
 function poolOf(state, real = false){
-  return sortedPool(state, true, real ? null : heldCards());
+  return sortedPool(state, real ? null : heldCards());
 }
-// the order the board's record gives. scoped narrows it to the page's own scope
+// the order the board's record gives, narrowed to the page's own scope
 // (poolScope), which leaves the order of the cards it keeps as it was. held: the
 // cards that sort in Doing as they stood when they were sent on, each by its
 // copy from that moment, while the rest sort as they are
-function sortedPool(state, scoped, held = null){
-  const keep = scoped && poolScope ? poolScope(state) : null;
+function sortedPool(state, held = null){
+  const keep = poolScope ? poolScope(state) : null;
   const sortAs = (x) => held?.get(x.id) || x;
   const legacy = (a, b, newest) => {
     // an untouched new card stays on top; the first send drops it into the
@@ -3954,9 +3953,6 @@ function answeredKey(e, el, which){
 // measured, the way the height is, so a press that catches a run turns the
 // fade round from where it stands as well. nothing in a run is a mask, so no
 // frame of it has a dissolve to draw again.
-// change, when given, is what the caller changes in the panel after the run's
-// start is read and before its far end is: a send puts its message into an open
-// sent panel as it cuts it back, so the run starts from what was on screen.
 // the two ends stay on the panel for the length of the run (answSpan), for a
 // page that has to hold one of its own measures still while the panel moves.
 //
@@ -3989,7 +3985,7 @@ function answeredKey(e, el, which){
 // motion the reader has asked not to see is a plain flip, as the old fold's was,
 // and the view is held for it too
 const FOLD_TIMER_MS = 430;   // behind the sheet's run, for a fold with nothing to transition
-function openAnswered(panel, open, change){
+function openAnswered(panel, open){
   const clip = panel.querySelector(".answclip");
   const mine = panel.answRun = (panel.answRun || 0) + 1;
   // a cut back, from its start until its landing has told the room: the band
@@ -4017,7 +4013,6 @@ function openAnswered(panel, open, change){
   const whole = view ? view.scrollHeight - heldSlack(view) : 0;
   const wide = view ? clip.getBoundingClientRect().height : 0;
   if (view) holdSlack(view, heldSlack(view) + from);   // room enough that no layout below can pull the scroll
-  if (change) change();
   // a cut always shows the head of the batch, so a lane that was scrolled while
   // the panel stood open starts there; the run below carries the words down
   // to it rather than the lane jumping
@@ -6755,46 +6750,7 @@ function sentJoin(el, a, b){
 // under it as it falls, if the two still stand in one place and nothing else
 // has taken them
 function sentMove(el, a, b){
-  const run = el.sentMerge = { a, b, panels:[a, b], stage:"move", timers:[], shifts:[] };
-  a.markHeld = b.markHeld = true;
-  a.classList.add("coalesce");
-  const msgs = a.sentMsgs.concat(b.sentMsgs);
-  const tag = sentTagOf(msgs);
-  const faded = msgs.every(sentUndelivered);
-  for (const one of [a, b]) one.classList.toggle("undelivered", faded);
-  const later = (ms, fn) => run.timers.push(setTimeout(() => { if (el.sentMerge === run) fn(); }, ms));
-  const going = [a, b].filter(one => one.dataset.mark && (one === a || one.dataset.mark !== tag));
-  for (const one of going){
-    one.classList.remove("markin");
-    one.classList.add("markout", "markmove");
-  }
-  // a bubble taking its saved words as its word goes (sentReword) is let
-  // finish first, its word already gone
-  const fall = () => {
-    if ([a, b].some(one => one.sentReword && one.isConnected)){ later(2 * SENT_FRAME_MS, fall); return; }
-    const panels = sentPanels(el);
-    if (panels.indexOf(b) !== panels.indexOf(a) + 1 || panels.indexOf(a) < 0 ||
-        sentStands(a.sentMsgs) !== sentStands(b.sentMsgs) || sentBusy(a) || sentBusy(b)){
-      sentMoveBack(el);
-      return;
-    }
-    if (stillMotion() || !sentMotionVisible(a) || !sentMotionVisible(b)){
-      sentMergeStop(el);
-      sentJoin(el, a, b);
-      if (el.sentRoom) el.sentRoom();
-      sentCoalesce(el);
-      return;
-    }
-    if (sentColumnGrown(el, run)) return;
-    sentMerge(el, run);
-  };
-  later(MERGE_OUT_MS, () => {
-    for (const one of going){
-      one.classList.remove("markout", "markmove");
-      showMark(one, "", false);
-    }
-    fall();
-  });
+  sentColumnMove(el, [a, b]);
 }
 // a move whose bubbles no longer match, or that something else has taken: each
 // keeps its own word again, and the next merge is looked for
@@ -7169,7 +7125,7 @@ function sentColumnMove(el, panels){
       return;
     }
     if (sentColumnGrown(el, run)) return;
-    sentColumnMerge(el, run);
+    if (panels.length === 2) sentMerge(el, run); else sentColumnMerge(el, run);
   };
   later(MERGE_OUT_MS, () => {
     for (const one of going){
@@ -8356,7 +8312,7 @@ function setFlag(id, kind, want){
   const section = current && cardSection(current);
   const advance = (kind === "park" || kind === "dock") && want &&
     typeof selectedId !== "undefined" && selectedId === id &&
-    typeof curView === "function" && curView() === section &&
+    curView() === section &&
     current && current.project === activeProject &&
     (section === "todo" || (kind === "park" && section === "docked"));
   const order = advance ? cardDeparture(lastState, id).order : null;
@@ -9499,12 +9455,12 @@ function spinCardId(el){
   const box = el.closest("article.box");
   return box && box.id ? box.id.slice(4) : "";
 }
-// forget every card that no longer works, then (when asked) stamp the frame of
+// forget every card that no longer works, then stamp the frame of
 // each one that does. a card the board still reports green counts as working
 // even while no row or card on the page shows it. this walks every card the
 // board holds, so it runs when the page draws (syncSpinner), which is the only
 // time a card can stop working; the timer's step stamps alone (spinStamp)
-function spinRefresh(stamp){
+function spinRefresh(){
   const rows = document.querySelectorAll("#tiklist .trow.working");
   const cards = document.querySelectorAll(".cardspin.on");
   const live = new Set();
@@ -9515,7 +9471,7 @@ function spinRefresh(stamp){
   }
   for (const id of [...spinStarts.keys()]) if (!live.has(id)) spinStarts.delete(id);
   for (const id of [...spinTs.keys()]) if (!live.has(id)) spinTs.delete(id);
-  if (stamp) spinStamp(rows, cards);
+  spinStamp(rows, cards);
 }
 // the frame of each row and card that shows a spinner, and nothing else
 function spinStamp(rows = document.querySelectorAll("#tiklist .trow.working"),
@@ -9542,7 +9498,7 @@ function syncSpinner(){
   } else if (!has && spinTimer != null){
     clearInterval(spinTimer); spinTimer = null;
   }
-  spinRefresh(true);
+  spinRefresh();
 }
 
 // ---- the card's own spinner ------------------------------------------------------------

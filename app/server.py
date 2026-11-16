@@ -3984,9 +3984,7 @@ def _sync_lane_registries() -> None:
         for lane in [lane for lane in registry if lane not in LANES]:
             del registry[lane]
     for lane in LANES:
-        _waiters.setdefault(lane, 0)
-        _last_wait.setdefault(lane, 0.0)
-        _agent_names.setdefault(lane, None)
+        _register_lane(lane)
 
 
 def _lane_pwds() -> dict:
@@ -5398,8 +5396,7 @@ def _bin_clock() -> None:
 
 def _section_name(card: dict) -> str:
     """The section a card sits in, as the Bin and the links name it."""
-    return ("done" if card.get("done") else "deferred" if card.get("parked")
-            else "docked" if card.get("docked") else "doing")
+    return _section_of(card) or "doing"
 
 
 # ---- links between cards ------------------------------------------------------
@@ -5700,7 +5697,7 @@ def _connect_waiting(card: dict, ts: float | None = None) -> None:
     card first (two share it) is not linked to this one, and no card links to
     itself. Caller holds _lock and saves."""
     title = card.get("title")
-    if not isinstance(title, str) or not title.strip() or title == "…":
+    if not _titled(card):
         return
     ts = time.time() if ts is None else ts
     for writer in _state["boxes"] + [e["card"] for e in _bin_entries()]:
@@ -6424,9 +6421,7 @@ def _await_reader_test(b: dict) -> bool:
     work available."""
     if b.get("done"):
         return False
-    if _flag_live(b):
-        return False
-    if _state["busy"].get(b.get("project", "facilitator")) == b["id"]:
+    if _green_now(b):
         return False
     return b.get("state") == "yours"
 
@@ -7953,15 +7948,13 @@ def _desk_keep(rev: int, ids: list[str], marks: dict, field_marks: dict, keys_ma
 
 class Query(dict):
     """The query string parsed the way it always was, plus the raw string for
-    the one route that has to tell a blank value from an absent one, the
+    the routes that have to tell a blank value from an absent one, the
     request path for the routes that read a name out of it, the encodings
     the caller takes, for the one route whose answer is compressed,
     whether the request is a local page's and names its own origin, for the
     routes only a page on this Mac may use (_local_request), whether an
-    agent sent it rather than a page (_agent_request), the lane of a
-    request that came through a server's agent door (None for every other),
-    and whether the board itself posts it for a schedule (_schedule_fire),
-    which no request from outside can say."""
+    agent sent it rather than a page (_agent_request), and the lane of a
+    request that came through a server's agent door (None for every other)."""
     raw: str = ""
     path: str = ""
     accept_encoding: str = ""
@@ -13798,10 +13791,8 @@ def _post_reply(q: Query, text: str):
         # lost finds the claim gone (its first copy let it go), or a newer claim
         # in its place, and is refused before anything is stored
         claim = q.one("claim")
-        if claim:
-            rec = (_state.get("ack") or {}).get(lane) or {}
-            if _state["busy"].get(lane) != bid or rec.get("box") != bid or rec.get("token") != claim:
-                return 409, {"error": "the claim this reply was written for is no longer held", "held": False}
+        if claim and not _held_under(lane, bid, claim):
+            return 409, {"error": "the claim this reply was written for is no longer held", "held": False}
         # a reply the lane's operator posts with no claim, for work its agent
         # started that ended after the card's turn (agent_operator/cards.py,
         # post_result), names three conditions, each checked before anything is
@@ -14003,9 +13994,8 @@ def _post_release(q: Query, text: str):
         if box is None:
             return 400, {"error": "bad box"}
         lane = box.get("project", "facilitator")
-        rec = (_state.get("ack") or {}).get(lane) or {}
         claim = q.one("claim")
-        if _state["busy"].get(lane) != bid or (claim and (rec.get("box") != bid or rec.get("token") != claim)):
+        if _state["busy"].get(lane) != bid or (claim and not _held_under(lane, bid, claim)):
             return 409, {"error": "the lane holds no such claim on this card", "held": False}
         _release_claim(box)
         _state["ack"][lane] = None
@@ -14197,13 +14187,12 @@ def _post_done(q: Query, text: str):
         held = _green_move(q, box, "done" if want else None)
         if held:
             return held
-        box["done"] = want
-        if box["done"]:
-            box["docked"] = False
-            box["parked"] = False
-            box["testing"] = False   # a done card is not awaiting a test
-        _stamp_rest(box, time.time())
-        _log("done" if box["done"] else "undone", bid, "")
+        if want:
+            _mark_box_done(box)
+        else:
+            box["done"] = False
+            _stamp_rest(box, time.time())
+            _log("undone", bid, "")
         _save()
         return 200, {"ok": True}
 
@@ -16000,13 +15989,6 @@ def _post_bin(q: Query, text: str):
         _bin_box(box)
         _save()
         return 200, {"ok": True, "box": bid, "rev": _state["rev"]}
-
-
-def _section_name(card: dict) -> str:
-    """The section a card is in, by its flags: the one rule the Bin's list and
-    the search index both read it by."""
-    return ("done" if card.get("done") else "deferred" if card.get("parked")
-            else "docked" if card.get("docked") else "doing")
 
 
 def _get_bin(q: Query, _):
@@ -18356,8 +18338,7 @@ def _via_gate(scope: dict) -> bool:
 
 
 def _answer(status: int, payload, ctype: str | None = None, *,
-            route: str = "", box: str = "", close: bool = False,
-            retry_after: int | None = None) -> Response:
+            route: str = "", box: str = "", close: bool = False) -> Response:
     """The one door every answer leaves through. A dict is JSON; bytes carry
     the type they were handed with. A refusal is written down here, once, so
     one added a year from now is written down without anybody remembering to
@@ -18377,8 +18358,6 @@ def _answer(status: int, payload, ctype: str | None = None, *,
     headers = {"Cache-Control": "no-store"}
     if close:
         headers["Connection"] = "close"
-    if retry_after is not None:
-        headers["Retry-After"] = str(retry_after)
     return Response(body, status_code=status, media_type=ctype, headers=headers)
 
 

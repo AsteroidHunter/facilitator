@@ -7,12 +7,11 @@
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { homedir, tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -35,17 +34,6 @@ let fixtureDir: string;
 let laneDirs: string[] = [];
 let origin: string;
 const cards: Record<string, string> = {};                 // "<lane> <shape> <n>" -> the id the board gave it
-
-function freePort() {
-  return new Promise<number>((resolve, reject) => {
-    const server = createServer() as BoardCopyPortProbe;
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
-}
 
 const settle = (ms = 250) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -176,7 +164,7 @@ async function assertShowing(page: import("puppeteer-core").Page, project: strin
 before(async () => {
   await mkdir(SHOTS, { recursive: true });
   fixtureDir = appFolder("facilitator-listview-");
-  const port = await freePort();
+  const port = await freePortPair();
   origin = `http://127.0.0.1:${port}`;
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");

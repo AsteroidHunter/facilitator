@@ -972,7 +972,6 @@ class Request:
         self.id = ident
         self.session_id = params.get("sessionId")
         call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
-        self.tool_call = call
         self.title = one_line(call.get("title"), TITLE_SHOWN)
         self.options = [o for o in params.get("options") or []
                         if isinstance(o, dict) and isinstance(o.get("optionId"), str) and o["optionId"]]
@@ -997,7 +996,7 @@ class _Waiter:
 
 class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
-                 on_blocked=None, on_late=None, on_ended=None, limits_file=None, on_words=None,
+                 on_blocked=None, on_late=None, limits_file=None, on_words=None,
                  background_subagents=False, on_worker=None, on_worker_end=None, on_cycle=None):
         self.argv = list(argv)
         self.background_subagents = background_subagents   # declared at initialize (BACKGROUND_SUBAGENTS_META)
@@ -1013,7 +1012,6 @@ class Client:
         self.on_blocked = on_blocked        # called with each blocked step that comes while no turn is open, or
                                             # that a worker's step was (its "worker")
         self.on_late = on_late              # called with (update, tag) for a tool call ending while no turn is open
-        self.on_ended = on_ended            # called with this client once the program's output has ended
         self.on_words = on_words            # called with the turn's tag each time words of the agent's message
                                             # come for the oldest open turn, on the reader thread
         self.limits_file = limits_file      # where the plan limits the agent reports are kept (write_limit), or None
@@ -1135,11 +1133,6 @@ class Client:
             waiter.error = AcpClosed(self._ended_words())
             self._finish(waiter)
             waiter.done.set()
-        if self.on_ended is not None:
-            try:
-                self.on_ended(self)
-            except Exception:
-                pass
 
     def _finish(self, waiter):
         """The agent's answer to a prompt (or the end of its program) is in
