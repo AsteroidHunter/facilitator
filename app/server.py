@@ -13396,10 +13396,8 @@ def _post_reply(q: Query, text: str):
         # lost finds the claim gone (its first copy let it go), or a newer claim
         # in its place, and is refused before anything is stored
         claim = q.one("claim")
-        if claim:
-            rec = (_state.get("ack") or {}).get(lane) or {}
-            if _state["busy"].get(lane) != bid or rec.get("box") != bid or rec.get("token") != claim:
-                return 409, {"error": "the claim this reply was written for is no longer held", "held": False}
+        if claim and not _held_under(lane, bid, claim):
+            return 409, {"error": "the claim this reply was written for is no longer held", "held": False}
         # a reply the lane's operator posts with no claim, for work its agent
         # started that ended after the card's turn (agent_operator/cards.py,
         # post_result), names three conditions, each checked before anything is
@@ -13595,9 +13593,8 @@ def _post_release(q: Query, text: str):
         if box is None:
             return 400, {"error": "bad box"}
         lane = box.get("project", "facilitator")
-        rec = (_state.get("ack") or {}).get(lane) or {}
         claim = q.one("claim")
-        if _state["busy"].get(lane) != bid or (claim and (rec.get("box") != bid or rec.get("token") != claim)):
+        if _state["busy"].get(lane) != bid or (claim and not _held_under(lane, bid, claim)):
             return 409, {"error": "the lane holds no such claim on this card", "held": False}
         _release_claim(box)
         _state["ack"][lane] = None
