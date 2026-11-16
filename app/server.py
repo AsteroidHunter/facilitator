@@ -7822,15 +7822,13 @@ def _desk_keep(rev: int, ids: list[str], marks: dict, field_marks: dict, keys_ma
 
 class Query(dict):
     """The query string parsed the way it always was, plus the raw string for
-    the one route that has to tell a blank value from an absent one, the
+    the routes that have to tell a blank value from an absent one, the
     request path for the routes that read a name out of it, the encodings
     the caller takes, for the one route whose answer is compressed,
     whether the request is a local page's and names its own origin, for the
     routes only a page on this Mac may use (_local_request), whether an
-    agent sent it rather than a page (_agent_request), the lane of a
-    request that came through a server's agent door (None for every other),
-    and whether the board itself posts it for a schedule (_schedule_fire),
-    which no request from outside can say."""
+    agent sent it rather than a page (_agent_request), and the lane of a
+    request that came through a server's agent door (None for every other)."""
     raw: str = ""
     path: str = ""
     accept_encoding: str = ""
