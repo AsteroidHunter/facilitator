@@ -13620,8 +13620,8 @@ function appMoveNext(seen, answer, quietMs){
 // the cover, built once into host. opts.ask() answers GET /app-move ({status, body}, null when nothing
 // answered), opts.again() asks for a failed move once more (the status the board answered, 0 when
 // nothing did), opts.refresh() reads the board again. see(appMove, held) is handed each reading's
-// appMove and whether something else holds the screen (the onboarding, the Mac's phone view): held,
-// the cover is not up, but for its last message
+// appMove and whether something else holds the screen (the onboarding): held, the cover is not up,
+// but for its last message. the Mac's narrow view does not hold it: the cover stands over that view
 function appMoveView(host, opts){
   const veil = h("div", "qn-veil sp-veil up-veil su-veil am-veil");
   veil.id = "appmovecover";

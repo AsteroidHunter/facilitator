@@ -10768,8 +10768,9 @@ function setupWatch(state: BoardReading){
 // line and the restart cover included, which stay back while it shows, so the person sees the
 // move and its last message and not a board that went quiet; and it holds back the update's
 // pop-up and the downloads' cover, one screen at a time. only the Mac board's page has it: the
-// phone's page does not. its own watch asks the port (GET /app-move) once the app is opened, since
-// the board these readings come from is stopped for the app's
+// phone's page does not, so it stands over the Mac's narrow view too, which shows the phone's page.
+// its own watch asks the port (GET /app-move) once the app is opened, since the board these
+// readings come from is stopped for the app's
 const appMoves = appMoveView(document.body, {
   ask: () => fetch("/app-move", { cache: "no-store", signal: AbortSignal.timeout(2000) })
     .then(async r => ({ status: r.status, body: r.ok ? await r.json() : null })).catch<null>(() => null),
@@ -10777,8 +10778,7 @@ const appMoves = appMoveView(document.body, {
   refresh: () => poll(),
 });
 function appMoveWatch(state: BoardReading){
-  appMoves.see(state.appMove, !!state.onboarding || !!onboard.frame ||
-    document.body.classList.contains("phoneview-active"));
+  appMoves.see(state.appMove, !!state.onboarding || !!onboard.frame);
 }
 
 // ---- speech to text --------------------------------------------------------

@@ -426,7 +426,16 @@ test("something else holding the screen takes the cover away, and a board with n
 test("only the Mac board page wires it, above the board's own screens and holding back the update's and the download's", () => {
   assert.match(BOARD, /appMoveView\(document\.body/, "the board page does not build it");
   assert.match(BOARD, /appMoves\.see\(state\.appMove/, "the board page does not hand it each reading");
-  assert.match(BOARD, /#appmovecover\{z-index:99999\}/, "it stands under the board's own screens");
+  // over the Mac's narrow view too (#phoneview, the phone's document in a frame, which has no cover of
+  // its own for the move): a Chrome window made narrow or tall still cannot reach the board, and still
+  // ends on the last message; under the startup curtain
+  const z = (selector: string) => Number(new RegExp(selector + "\\{[^}]*z-index:(\\d+)").exec(BOARD)![1]);
+  assert.ok(z("#appmovecover") > z("#phoneview") && z("#appmovecover") < z("#loading"), "it stands under the narrow view");
+  const watch = BOARD.slice(BOARD.indexOf("function appMoveWatch(state){"), BOARD.indexOf("\n}\n", BOARD.indexOf("function appMoveWatch(state){")));
+  assert.match(watch, /appMoves\.see\(state\.appMove, !!state\.onboarding \|\| !!onboard\.frame\)/);
+  assert.doesNotMatch(watch, /phoneview-active/, "the narrow view takes the cover away");
+  const hidden = /body\.phoneview-active > ([^{]+)\{visibility:hidden/.exec(BOARD);
+  assert.ok(hidden && hidden[1].includes(":not(#appmovecover)"), "the narrow view hides the cover with the rest of the board");
   assert.doesNotMatch(PHONE, /appMove/, "the phone page shows it");
   assert.match(BOARD, /updates\.see\(state\.update,[^;\n]*appMoves\.isOpen\(\)/, "the update's pop-up is not held back while it shows");
   assert.match(BOARD, /setupCover\.see\(state\.setup,[^;]*appMoves\.isOpen\(\)/, "the download's cover is not held back while it shows");

@@ -3079,14 +3079,16 @@
   body.focus #respnav.toleft{left:10px}
 
   /* The phone page owns every pixel in the narrow view. Keep the Mac's layout
-     boxes measurable underneath; inert prevents hidden controls taking input. */
+     boxes measurable underneath; inert prevents hidden controls taking input.
+     The cover over a move into the Mac app (#appmovecover) stands over it: the
+     phone page has no cover for the move. */
   #phoneview{position:fixed; inset:0; width:100%; height:100%; border:0; z-index:100000}
   #phoneview[hidden], #phoneviewstatus[hidden]{display:none}
   #phoneviewstatus{position:fixed; z-index:100001; bottom:12px;
     left:50%; transform:translateX(-50%); max-width:90vw; padding:9px 14px;
     color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:7px;
     font:13px/1.4 system-ui}
-  body.phoneview-active > :not(#phoneview):not(#phoneviewstatus):not(script){visibility:hidden !important}
+  body.phoneview-active > :not(#phoneview):not(#phoneviewstatus):not(#appmovecover):not(script){visibility:hidden !important}
   /* regions absent from the ui_3 drawing stay dormant regardless of their
      own rule bodies */
   body.focus #wsl, body.focus #taskbox,
@@ -4119,9 +4121,10 @@
      and under the phone view, the startup curtain, the offline line and the
      onboarding */
   #setupcover{z-index:99999}
-  /* the move into the Mac app (appMoveView): at the same height, and over the board's own
-     "not answering" line, which has no layer of its own over it */
-  #appmovecover{z-index:99999}
+  /* the move into the Mac app (appMoveView): over the board's own "not answering" line, which
+     has no layer of its own over it, and over the narrow view (#phoneview), whose phone page
+     has no cover for the move; under the startup curtain */
+  #appmovecover{z-index:100001}
   /* the bubble flying out of a send (.sentmorph, card-tokens.css) is a child of
      the body too, and stands at its own 10000 over the board's layers, menus and
      lists, as it always has. the board's covers over that number (the leave
@@ -15638,8 +15641,9 @@ function setupWatch(state){
 // line and the restart cover included, which stay back while it shows, so the person sees the
 // move and its last message and not a board that went quiet; and it holds back the update's
 // pop-up and the downloads' cover, one screen at a time. only the Mac board's page has it: the
-// phone's page does not. its own watch asks the port (GET /app-move) once the app is opened, since
-// the board these readings come from is stopped for the app's
+// phone's page does not, so it stands over the Mac's narrow view too, which shows the phone's page.
+// its own watch asks the port (GET /app-move) once the app is opened, since the board these
+// readings come from is stopped for the app's
 const appMoves = appMoveView(document.body, {
   ask: () => fetch("/app-move", { cache: "no-store", signal: AbortSignal.timeout(2000) })
     .then(async r => ({ status: r.status, body: r.ok ? await r.json() : null })).catch(() => null),
@@ -15647,8 +15651,7 @@ const appMoves = appMoveView(document.body, {
   refresh: () => poll(),
 });
 function appMoveWatch(state){
-  appMoves.see(state.appMove, !!state.onboarding || !!onboard.frame ||
-    document.body.classList.contains("phoneview-active"));
+  appMoves.see(state.appMove, !!state.onboarding || !!onboard.frame);
 }
 
 // ---- speech to text --------------------------------------------------------
