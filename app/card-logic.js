@@ -13850,3 +13850,152 @@ function activityStart(win = window){
   look();
 }
 // ---- end of the active minutes ----------------------------------------------------
+
+// ---- the sound a card's finished work asks for ----------------------------------------
+// A card the person asked a sound for (POST /sound, server.py "a sound when a card's
+// work is done") rings once, when its done note reaches them. The board keeps the last
+// ring on the card as rang {level, at} and both pages read it in every reading: a page
+// plays the sound when a card's rang.at rises (alertRings), in place of the reply chime
+// for that moment. The sounds are the Glass set of the alert sounds mock, its code as
+// written there with types added: Gentle is one event, Attention three and Urgent five in
+// a burst, each level a little higher, quicker and brighter than the one before, in the
+// reply chime's own note (a pure sine tone with a soft rise, an exponential fall and 20
+// ms more to silence) through the board's output level. The voice is kept inside one
+// object so its plain names (note, build, one) stay out of the pages' own
+const alertVoice = (() => {
+  // the board's output level, the reply chime's own (CHIME_VOLUME in the board page)
+  const BOARD_LEVEL = 0.6;
+  const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+  // partials: [frequency ratio, level, length ratio]
+  const PURE = [[1, 1, 1]];
+  const AIRY = [[1, 1, 1], [1.0022, 0.35, 1], [2, 0.05, 0.5]];
+  const AIRY_GLINT = [[1, 1, 1], [1.0022, 0.35, 1], [2, 0.1, 0.5]];
+  const AIRY_BRIGHT = [[1, 1, 1], [1.0022, 0.35, 1], [2, 0.15, 0.5], [3, 0.03, 0.3]];
+
+  // one note; returns when it is silent
+  function note(ctx, dest, when, n){
+    const start = when + n.t;
+    const attack = n.attack != null ? n.attack : 0.045;
+    const len = n.len != null ? n.len : 0.66;
+    const peak = n.peak != null ? n.peak : 0.24;
+    let end = start;
+    for (const [ratio, level, lenRatio] of (n.partials || PURE)){
+      const plen = Math.max(attack + 0.05, len * lenRatio);
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(n.f * ratio, start);
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(peak * level, start + attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + plen);
+      g.gain.linearRampToValueAtTime(0, start + plen + 0.02);
+      osc.connect(g); g.connect(dest);
+      osc.start(start); osc.stop(start + plen + 0.03);
+      end = Math.max(end, start + plen + 0.02);
+    }
+    return end;
+  }
+
+  // Notes are semitones above the set's root (72 is C5) plus the level's shift, each
+  // with its start in seconds. seq() places a figure at each given time and marks the
+  // last one, which rings lastLen times longer so the sound ends softly. Following the
+  // medical alarm standard's pattern (IEC 60601-1-8: low priority 1 or 2 pulses, medium
+  // 3, high a burst of 3 and 2), Gentle is one event, Attention three, Urgent five in a
+  // 3 + 2 burst; urgency also rises by pitch, pace and brightness, and only a little by
+  // loudness. Every sound is about 1.2 to 1.6 s, and its notes stay between about 520 Hz
+  // and 1.3 kHz.
+  const LEVELS = [
+    { id: "gentle", name: "Gentle", meaning: "a task finished", db: 0 },
+    { id: "attention", name: "Attention", meaning: "it needs you", db: 1.3 },
+    { id: "urgent", name: "Urgent", meaning: "something failed or is blocked", db: 2.2 }
+  ];
+  // db: how much louder than Gentle each level is at a step of 100%
+  const one = (steps, gap, at) => steps.map((s, i) => ({ s, t: (at || 0) + i * gap }));
+  const seq = (times, fig) => {
+    const out = [];
+    times.forEach((at, k) => { for (const x of fig(at)) out.push(Object.assign(x, { last: k === times.length - 1 })); });
+    return out;
+  };
+  const GLASS = { id: "glass", name: "Glass", root: 72, shifts: [0, 4, 7],
+    levels: {
+      gentle: { desc: "C and G swelling in together, shimmering.",
+        notes: one([0, 7], 0.08), ring: 1.4, attack: 0.12, peak: 0.0992, partials: AIRY },
+      attention: { desc: "E and B, struck three times, a little quicker each time.",
+        notes: seq([0, 0.28, 0.48], at => one([0, 7], 0.03, at)), ring: 0.65, lastLen: 1.5, attack: 0.035, peak: 0.0942, partials: AIRY_GLINT },
+      urgent: { desc: "G and D, struck five times, speeding up.",
+        notes: seq([0, 0.2, 0.36, 0.48, 0.57], at => one([0, 7], 0.015, at)), ring: 0.36, lastLen: 2, attack: 0.015, peak: 0.0966, partials: AIRY_BRIGHT } } };
+
+  // the step scales how much higher and louder Attention and Urgent are than Gentle
+  const shiftsOf = (set, step) => set.shifts.map(x => Math.round(x * step / 100));
+  function build(set, level, s){
+    const lv = set.levels[level], li = LEVELS.findIndex(L => L.id === level);
+    const shift = shiftsOf(set, s.step)[li], k = 100 / s.speed;
+    return lv.notes.map((n, i) => {
+      const m = set.root + shift + s.pitch + n.s;
+      const longer = lv.lastOnly ? i === lv.notes.length - 1 : n.last;
+      return { m, f: hz(m), t: n.t * k, peak: lv.peak, attack: lv.attack,
+        len: lv.ring * s.ring / 100 * (longer ? (lv.lastLen || 1) : 1), partials: lv.partials };
+    });
+  }
+  function gainOf(level, s){
+    const L = LEVELS.find(x => x.id === level);
+    return s.volume / 100 * Math.pow(10, L.db * (s.step / 100 - 1) / 20);
+  }
+  function playNotes(ctx, dest, when, notes, gain){
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    g.connect(dest);
+    let end = when;
+    for (const n of notes) end = Math.max(end, note(ctx, g, when, n));
+    return end - when;
+  }
+  return { BOARD_LEVEL, GLASS, build, gainOf, playNotes };
+})();
+
+// the sliders of the Glass set in the mock: pitch in semitones, speed, ring length, volume
+// and the step between levels, in percent. They are the mock's own starting values, kept
+// as one constant so the person's exported settings can replace them
+const ALERT_TUNE = { pitch: 0, speed: 100, ring: 100, volume: 100, step: 100 };
+
+// the sound of a level, from when on ctx, through the board's output level; its length in
+// seconds
+function alertSound(ctx, when, level){
+  const out = ctx.createGain();
+  out.gain.value = alertVoice.BOARD_LEVEL;
+  out.connect(ctx.destination);
+  return alertVoice.playNotes(ctx, out, when, alertVoice.build(alertVoice.GLASS, level, ALERT_TUNE),
+    alertVoice.gainOf(level, ALERT_TUNE));
+}
+
+// every reading goes through here, with its cards, the board's clock and what the page has
+// seen, {first, at, clock}: the newest rang.at read for each card and the clock at the
+// reading before. It is the reply chime's own rule (chimeWatch). A card seen before rang
+// when its rang.at rose; a card new to the page rang when its rang.at is later than the
+// board's clock at the reading before; the first reading only sets the baseline. The newest
+// value is kept, so a reading that arrives late with older numbers changes nothing. Returns
+// each ring, {level, at}, and updates seen
+function alertRings(boxes, now,
+                    seen){
+  const rings = [], next = new Map();
+  for (const b of boxes || []){
+    const at = Number(b.rang && b.rang.at) || 0, was = seen.at.get(b.id);
+    if (!seen.first && b.rang && at > (was === undefined ? (seen.clock || Infinity) : was))
+      rings.push({ level: b.rang.level, at });
+    next.set(b.id, Math.max(at, was || 0));
+  }
+  seen.at = next;
+  seen.clock = Math.max(seen.clock, Number(now) || 0);
+  seen.first = false;
+  return rings;
+}
+// the level to play when several rang at once: urgent over attention over gentle, or null
+// when none is a level this page knows
+function alertLoudest(list){
+  const order = ["gentle", "attention", "urgent"];
+  let best = null;
+  for (const r of list || []){
+    const rank = order.indexOf(r.level);
+    if (rank >= 0 && (best === null || rank > order.indexOf(best))) best = r.level;
+  }
+  return best;
+}
+// ---- end of the sound a card's finished work asks for ---------------------------------
