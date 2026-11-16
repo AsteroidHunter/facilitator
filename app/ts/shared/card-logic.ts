@@ -6750,46 +6750,7 @@ function sentJoin(el: Partial<CardParts>, a: SentBubble, b: SentBubble){
 // under it as it falls, if the two still stand in one place and nothing else
 // has taken them
 function sentMove(el: Partial<CardParts>, a: SentBubble, b: SentBubble){
-  const run: SentMergeRun = el.sentMerge = { a, b, panels:[a, b], stage:"move", timers:[], shifts:[] };
-  a.markHeld = b.markHeld = true;
-  a.classList.add("coalesce");
-  const msgs = a.sentMsgs.concat(b.sentMsgs);
-  const tag = sentTagOf(msgs);
-  const faded = msgs.every(sentUndelivered);
-  for (const one of [a, b]) one.classList.toggle("undelivered", faded);
-  const later = (ms: number, fn: () => void) => run.timers.push(setTimeout(() => { if (el.sentMerge === run) fn(); }, ms));
-  const going = [a, b].filter(one => one.dataset.mark && (one === a || one.dataset.mark !== tag));
-  for (const one of going){
-    one.classList.remove("markin");
-    one.classList.add("markout", "markmove");
-  }
-  // a bubble taking its saved words as its word goes (sentReword) is let
-  // finish first, its word already gone
-  const fall = () => {
-    if ([a, b].some(one => one.sentReword && one.isConnected)){ later(2 * SENT_FRAME_MS, fall); return; }
-    const panels = sentPanels(el);
-    if (panels.indexOf(b) !== panels.indexOf(a) + 1 || panels.indexOf(a) < 0 ||
-        sentStands(a.sentMsgs) !== sentStands(b.sentMsgs) || sentBusy(a) || sentBusy(b)){
-      sentMoveBack(el);
-      return;
-    }
-    if (stillMotion() || !sentMotionVisible(a) || !sentMotionVisible(b)){
-      sentMergeStop(el);
-      sentJoin(el, a, b);
-      if (el.sentRoom) el.sentRoom();
-      sentCoalesce(el);
-      return;
-    }
-    if (sentColumnGrown(el, run)) return;
-    sentMerge(el, run);
-  };
-  later(MERGE_OUT_MS, () => {
-    for (const one of going){
-      one.classList.remove("markout", "markmove");
-      showMark(one, "", false);
-    }
-    fall();
-  });
+  sentColumnMove(el, [a, b]);
 }
 // a move whose bubbles no longer match, or that something else has taken: each
 // keeps its own word again, and the next merge is looked for
@@ -7164,7 +7125,7 @@ function sentColumnMove(el: Partial<CardParts>, panels: SentBubble[]){
       return;
     }
     if (sentColumnGrown(el, run)) return;
-    sentColumnMerge(el, run);
+    if (panels.length === 2) sentMerge(el, run); else sentColumnMerge(el, run);
   };
   later(MERGE_OUT_MS, () => {
     for (const one of going){
