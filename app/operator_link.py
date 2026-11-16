@@ -168,11 +168,16 @@ PAIR_TARGET = "/remote/pair"
 # the release of a claim whose turn left nothing to post, its word that the agent is
 # writing on the card it holds, the read of the board's state it makes to hand a card
 # whose turn was lost anew, the lane's count of what waits, read with the state
-# while a request waits for an answer, and its word that its agent stopped
-# unexpectedly on a card (/crash), which the pages show as a pop-up
+# while a request waits for an answer, its word that its agent stopped
+# unexpectedly on a card (/crash), which the pages show as a pop-up, and its ask,
+# as a subagent starts, which card the agent named for it (/worker-card/take): the
+# operator acts on no answer it cannot check, so an unsealed one would tie nothing.
+# The agent's own call that names the card (/worker-card) is not sealed, as no call
+# an agent makes is
 SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST", "/ack"),
                            ("GET", "/fresh"), ("POST", "/reply"), ("POST", "/release"),
-                           ("POST", "/agent-typing"), ("GET", "/state"), ("GET", "/unread"), ("POST", "/crash")})
+                           ("POST", "/agent-typing"), ("GET", "/state"), ("GET", "/unread"), ("POST", "/crash"),
+                           ("POST", "/worker-card/take")})
 
 # what an agent on a server may ask with its lane's key, and how the lane it
 # names is read: from project=, from the card box= names, or the key's own lane
@@ -200,6 +205,10 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # this Mac's does too, says its agent stopped unexpectedly on one of its lane's cards
 # (/crash, by the card), as this Mac's does, and keeps a card of its lane in Doing
 # that the person put away after writing to it (/doing, by the card),
+# and, as a subagent of its agent starts, asks which card the agent named for it
+# (/worker-card/take, by project=); the agent makes that naming call itself
+# (/worker-card, by project=, so a card of another project or a missing card
+# reaches the route and gets its plain refusal there, not this door's),
 # and reads its own lane's cards (/remote/cards, "cards", which the door answers itself)
 # where this Mac's reads the board's whole state, which stays refused here
 AGENT_ROUTES = {
@@ -214,6 +223,7 @@ AGENT_ROUTES = {
     ("POST", "/schedule/pause"): "box", ("POST", "/schedule/resume"): "box", ("POST", "/schedule/edit"): "box",
     ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box", ("POST", "/release"): "box",
     ("POST", "/agent-typing"): "box", ("POST", "/crash"): "box",
+    ("POST", "/worker-card"): "project", ("POST", "/worker-card/take"): "project",
     ("GET", "/schedules/all"): "project", ("GET", "/schedules/history"): "own",
     ("GET", "/titles"): "own", ("GET", "/remote/cards"): "cards",
 }
