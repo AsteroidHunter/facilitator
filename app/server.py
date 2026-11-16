@@ -1269,7 +1269,11 @@ Endpoints:
                                the worker did with the tap), notifyarrive (the
                                card reaching the page and what stood over it)
                                and notifyresult (whether the card was shown
-                               once drawn). A field outside the list or a
+                               once drawn). A phone that shows the board's
+                               declarative push itself (iOS 18.4 and later)
+                               runs no worker for the push or its tap, so it
+                               sends no pushreceived and no notifytap. A
+                               field outside the list or a
                                value outside its words is a 400. A notifycheck
                                from a phone adds nothing to the daily counts.
                                Confirmation follows a successful log write/flush
@@ -7022,8 +7026,9 @@ def _push_turn(bid: str) -> None:
         subs = list(_state.get("push_subs", []))
         title = (_box(bid) or {}).get("title")
     # the words the phone's worker fell back to; iOS now shows the message
-    # itself, so the fallback is made here
-    if not isinstance(title, str) or not title.strip():
+    # itself, so the fallback is made here. The worker's trim() also dropped
+    # U+FEFF, which str.strip keeps
+    if not isinstance(title, str) or not title.replace("\ufeff", "").strip():
         title = "facilitator"
     gone = []
     gone_status = {}

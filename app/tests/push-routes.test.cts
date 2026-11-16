@@ -599,6 +599,9 @@ test("a card with a blank title notifies as facilitator, as the phone showed it"
   // written into the saved board while the server is stopped.
   const nameless = await create("   ");
   const spaced = await create("Soon blank");
+  // the worker's trim() also dropped U+FEFF, which the server's strip keeps, so
+  // a title of only that character is stored, and the phone showed it as facilitator
+  const invisible = await create("\ufeff");
   await stopServer();
   const file = path.join(dataOf(fixtureDir), "state.json");
   const saved = JSON.parse(await readFile(file, "utf8")) as PushRoutesSavedState;
@@ -608,7 +611,8 @@ test("a card with a blank title notifies as facilitator, as the phone showed it"
   const stored = async (id: string) => (await stateFile()).boxes.find(card => card.id === id)!.title;
   assert.equal(await stored(nameless), "");
   assert.equal(await stored(spaced), " \t ", "the stored title is not whitespace only");
-  for (const id of [nameless, spaced]) {
+  assert.equal(await stored(invisible), "\ufeff");
+  for (const id of [nameless, spaced, invisible]) {
     const before = pushes.length;
     assert.equal((await post(`/reply?box=${id}`, "an answer")).status, 200);
     await pushesAfter(before + 1);
