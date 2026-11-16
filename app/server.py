@@ -5585,7 +5585,7 @@ def _connect_waiting(card: dict, ts: float | None = None) -> None:
     card first (two share it) is not linked to this one, and no card links to
     itself. Caller holds _lock and saves."""
     title = card.get("title")
-    if not isinstance(title, str) or not title.strip() or title == "…":
+    if not _titled(card):
         return
     ts = time.time() if ts is None else ts
     for writer in _state["boxes"] + [e["card"] for e in _bin_entries()]:
