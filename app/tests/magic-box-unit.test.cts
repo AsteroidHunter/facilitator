@@ -928,7 +928,7 @@ test("whichever of the card and the box is held stands up and the other settles,
   assert.ok(html.indexOf(rule) < html.indexOf("  body.focus.lowered main{box-shadow:none}"));
   assert.ok(html.indexOf("  body.focus.minifocus main{") < html.indexOf(rule), "after the settled rule, which it weighs the same as");
   assert.match(html, /\n  body\.focus\.lowered main\{box-shadow:none\}/, "the lowered card keeps today's rule: no shadow, and no say over the fade");
-  // each :has() and the compound it hangs off, read back over any brackets, with what it looks for
+  // each :has() and the compound it hangs off, read back over any brackets
   const sheet = code(html.slice(0, html.indexOf("</style>")));
   const anchors = [...sheet.matchAll(/:has\(/g)].map(m => {
     let i = m.index, depth = 0;
@@ -938,16 +938,10 @@ test("whichever of the card and the box is held stands up and the other settles,
       else if (ch === "(") depth--;
       else if (!depth && /[\s{},>+~]/.test(ch)) break;
     }
-    let open = 1, end = m.index + 5;
-    for (; end < sheet.length && open; end++) open += sheet[end] === "(" ? 1 : sheet[end] === ")" ? -1 : 0;
-    return { on: sheet.slice(i, m.index), looks: sheet.slice(m.index + 5, end - 1) };
+    return sheet.slice(i, m.index);
   });
   assert.ok(anchors.length > 0);
-  // one on the body that looks only at the body's own children (a child and one compound each, as the
-  // sent bubble's rule does for the veils the body holds) changes when one of them does and at no other
-  // time; any other restyles the page as a descendant changes
-  const deep = anchors.filter(a => /^body\b/.test(a.on) && a.looks.split(",").some(one => !/^\s*>\s*[^\s>+~]+\s*$/.test(one)));
-  assert.deepEqual(deep.map(a => `${a.on}:has(${a.looks})`), [], "a :has() on the body that looks below its own children");
+  assert.deepEqual(anchors.filter(a => /^body\b/.test(a)), [], "a :has() on the body");
   // both ease over the card's own timing, and the shadow is all they change
   assert.match(card, /transition:box-shadow \.2s, opacity \.2s;/);
   // the box's rules are the response's piped out beside a long reply too (#pipebox)

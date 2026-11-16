@@ -24,9 +24,19 @@ path beside this file.
   frames        the squid lands where the lockup, the icon and the button say
   tables        every icon side has a squid width, and the phone icons are
                 among the sides
+  mac tile      the rounded tile's edges are the same on both sides and at top
+                and bottom, reach the full width past the corner, and the corner
+                is cut back by the radius and its smoothing
+  mac icon      a transparent corner, an opaque background centre, the tile's
+                margin, a shadow that is lighter than half and heavier below,
+                a tile of the wrong size exits; the squid keeps the phone icon's
+                share of the width
+  mac icon file the committed m-icon-mac-1024.png is 1024 square with an alpha
+                channel, a transparent margin and an 824 tile; the icns step
+                reads that file
 
 Every image here is a few invented pixels, in a temporary folder when a file is
-needed.
+needed, except the Mac icon's own file, which is read as committed.
 
     python3 -B -m unittest tests/test_tool_scripts.py
 """
@@ -236,6 +246,128 @@ class Tables(unittest.TestCase):
     def test_every_icon_side_has_a_squid_width_and_the_phone_icons_are_icons(self):
         self.assertEqual(set(build_logo.ICON_SQUID_WIDTH), set(build_logo.ICON_SIDES.values()))
         self.assertTrue(set(build_logo.PHONE_ONLY) <= set(build_logo.ICON_SIDES))
+
+
+class MacTile(unittest.TestCase):
+    SIDE, RADIUS = 206, 46.35               # the 824 tile and its radius at a quarter size
+
+    def test_the_two_sides_and_the_top_and_bottom_are_alike(self):
+        edges = build_logo.tile_edges(self.SIDE, self.RADIUS)
+        for y in (0.0, 3.5, 20.0, 50.0, 70.0):
+            left, right = edges(y)
+            self.assertAlmostEqual(left + right, self.SIDE)
+            self.assertEqual(edges(self.SIDE - y), (left, right))
+
+    def test_the_tile_is_full_width_past_the_corner_and_cut_back_at_the_top(self):
+        edges = build_logo.tile_edges(self.SIDE, self.RADIUS)
+        reach = self.RADIUS * (1 + build_logo.MAC_SMOOTHING)
+        self.assertEqual(edges(self.SIDE / 2), (0.0, float(self.SIDE)))
+        self.assertEqual(edges(reach + 1), (0.0, float(self.SIDE)))
+        left, right = edges(0.0)
+        self.assertAlmostEqual(left, reach, places=3)        # the curve starts `reach` along the top
+        previous = left
+        for y in range(1, int(reach)):                       # and comes in smoothly to the side
+            now = edges(float(y))[0]
+            self.assertLessEqual(now, previous)
+            previous = now
+
+    def test_coverage_is_clear_at_the_corner_and_solid_inside_and_mirrored(self):
+        side = self.SIDE
+        cover = build_logo.tile_coverage(side, self.RADIUS)
+        self.assertEqual(len(cover), side * side)
+        self.assertEqual(cover[0], 0)
+        self.assertEqual(cover[side // 2 * side + side // 2], 255)
+        self.assertEqual(cover[side // 2 * side], 255)       # the middle row reaches the tile's edge
+        self.assertEqual(cover[side // 2], 255)              # and the middle column its top
+        for j, i in ((0, 60), (5, 30), (20, 10), (45, 5)):
+            self.assertLessEqual(abs(cover[j * side + i] - cover[j * side + side - 1 - i]), 1)
+            self.assertLessEqual(abs(cover[j * side + i] - cover[(side - 1 - j) * side + i]), 1)
+
+
+class MacIcon(unittest.TestCase):
+    CANVAS = 256                            # a quarter of 1024: tile 206, margin 25
+
+    def drawn(self):
+        side = round(build_logo.MAC_TILE * self.CANVAS / build_logo.MAC_CANVAS)
+        png = build_logo.mac_icon(bytearray(side * side), self.CANVAS)   # an empty tile: all background
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "icon.png"
+            path.write_bytes(png)
+            w, h, px = build_logo.read_png(path)
+        self.assertEqual((w, h), (self.CANVAS, self.CANVAS))
+        return side, (self.CANVAS - side) // 2, lambda x, y: tuple(px[(y * w + x) * 4:(y * w + x) * 4 + 4])
+
+    def test_the_png_is_rgba_at_the_canvas_size(self):
+        png = build_logo.mac_icon(bytearray(206 * 206), self.CANVAS)
+        self.assertEqual(struct.unpack(">IIBB", png[16:26]), (self.CANVAS, self.CANVAS, 8, 6))
+
+    def test_the_corners_of_the_canvas_are_transparent_and_the_centre_is_the_background(self):
+        side, margin, at = self.drawn()
+        last = self.CANVAS - 1
+        for x, y in ((0, 0), (last, 0), (0, last), (last, last), (self.CANVAS // 2, 0), (0, self.CANVAS // 2)):
+            self.assertEqual(at(x, y)[3], 0, f"({x}, {y}) is not transparent")
+        self.assertEqual(at(self.CANVAS // 2, self.CANVAS // 2), build_logo.BACKGROUND + (255,))
+        self.assertLess(at(margin + 2, margin + 2)[3], 255)       # the tile's own corner is cut
+
+    def test_the_tile_is_opaque_to_its_edge_in_the_middle_row_and_column_and_the_margin_is_not(self):
+        side, margin, at = self.drawn()
+        mid = self.CANVAS // 2
+        self.assertEqual(at(margin, mid)[3], 255)
+        self.assertEqual(at(margin + side - 1, mid)[3], 255)
+        self.assertEqual(at(mid, margin)[3], 255)
+        self.assertEqual(at(mid, margin + side - 1)[3], 255)
+        self.assertLess(at(margin - 1, mid)[3], 255)
+        self.assertLess(at(mid, margin - 1)[3], 255)
+        self.assertLess(at(mid, margin + side)[3], 255)
+
+    def test_the_shadow_is_lighter_than_half_and_heavier_below_than_above(self):
+        side, margin, at = self.drawn()
+        mid = self.CANVAS // 2
+        outside = [at(x, y)[3] for y in range(self.CANVAS) for x in range(self.CANVAS)
+                   if not (margin <= x < margin + side and margin <= y < margin + side)]
+        self.assertLessEqual(max(outside), 128)            # black at 50% at most
+        self.assertGreater(at(mid, margin + side + 3)[3], at(mid, margin - 4)[3])
+        self.assertGreater(at(mid, margin + side + 3)[3], 0)
+
+    def test_a_tile_of_the_wrong_size_exits(self):
+        with self.assertRaises(SystemExit):
+            build_logo.mac_icon(bytearray(10), self.CANVAS)
+
+    def test_the_squid_keeps_the_phone_icons_share_of_the_width(self):
+        width = build_logo.mac_squid_width()
+        phone = build_logo.ICON_SQUID_WIDTH[512] * build_logo.PHONE_ICON_SCALE
+        self.assertAlmostEqual(width / build_logo.MAC_TILE, phone / 512)
+        self.assertLess(width, build_logo.MAC_TILE)
+        self.assertAlmostEqual(build_logo.mac_squid_width(0.5), build_logo.mac_squid_width() * 0.5 / build_logo.PHONE_ICON_SCALE)
+
+
+class MacIconFile(unittest.TestCase):
+    ASSETS = TOOLS.parent / "assets"
+    ICNS_STEP = TOOLS.parent.parent / "desktop" / "shared" / "icon" / "make_icns.py"
+
+    def test_the_committed_icon_is_1024_square_rgba_with_a_transparent_margin_and_an_824_tile(self):
+        path = self.ASSETS / build_logo.MAC_ICON
+        with path.open("rb") as handle:
+            head = handle.read(26)
+        self.assertEqual(struct.unpack(">IIBB", head[16:26]), (1024, 1024, 8, 6))   # 8-bit, colour type 6: RGBA
+        w, h, px = build_logo.read_png(path)
+
+        def at(x, y):
+            return tuple(px[(y * w + x) * 4:(y * w + x) * 4 + 4])
+        for x, y in ((0, 0), (1023, 0), (0, 1023), (1023, 1023)):
+            self.assertEqual(at(x, y)[3], 0)
+        opaque_row = [x for x in range(w) if at(x, 512)[3] == 255]
+        opaque_col = [y for y in range(h) if at(512, y)[3] == 255]
+        self.assertEqual((opaque_row[0], opaque_row[-1]), (100, 923))            # 100 px margin, 824 wide
+        self.assertEqual((opaque_col[0], opaque_col[-1]), (100, 923))
+        self.assertEqual(at(300, 300), build_logo.BACKGROUND + (255,))         # inside the tile, away from the squid
+
+    def test_the_icns_step_reads_that_file(self):
+        spec = importlib.util.spec_from_file_location("make_icns", self.ICNS_STEP)
+        step = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(step)
+        self.assertEqual(step.SOURCE.name, build_logo.MAC_ICON)
+        self.assertEqual(step.SOURCE.parent, self.ASSETS)
 
 
 if __name__ == "__main__":
