@@ -263,3 +263,20 @@ test("a file under the piece size still goes in one request, as it always did", 
   const name = decodeURIComponent(whole.json.url.slice("/uploads/".length));
   assert.deepEqual(await readFile(path.join(uploads, name)), bytes);
 });
+
+test("while the board runs, a new upload lets go of a part given up on past its keep, and keeps the rest", async () => {
+  const ago = (seconds: number) => new Date(Date.now() - seconds * 1000);
+  const stale = ".up-" + "b".repeat(32) + ".part", fresh = ".up-" + "c".repeat(32) + ".part";
+  // a message taken back a day ago never asks for its part again; one still on its way will
+  await writeFile(path.join(uploads, stale), "given up on");
+  await utimes(path.join(uploads, stale), ago(KEEP_S + 60), ago(KEEP_S + 60));
+  await writeFile(path.join(uploads, fresh), "waiting for its next piece");
+  // the parts were last looked over more than UPLOAD_TIME_LIMIT ago
+  await pause(LIMIT_S * 1000 + 300);
+  const op = "d".repeat(32), bytes = video(100 * 1024);
+  assert.deepEqual((await piece("new.mp4", op, bytes, 0, 40 * 1024)).json, { received: 40 * 1024 });
+  const left = await parts();
+  assert.ok(!left.includes(stale), "a part past its keep stayed while the board ran");
+  assert.ok(left.includes(fresh), "a part inside its keep was let go");
+  assert.ok(left.includes(".up-" + op + ".part"), "the new upload's own part was let go");
+});

@@ -10854,12 +10854,19 @@ def _post_magic_store(q: Query, text: str):
         return 200, {"ok": True}
 
 
+_parts_swept = 0.0   # when the part files were last looked over (time.monotonic)
+
+
 def _sweep_upload_parts() -> None:
     """Part files an upload left behind when the server stopped under it. One
     still younger than an upload may take could belong to a server starting
     beside this one, so only older ones go. The part file of a resumable upload
     (named for its operation id) waits much longer for its next piece, since
-    the sender picks it up again when its network comes back."""
+    the sender picks it up again when its network comes back. Run at the start
+    and again while the board runs (_post_upload_piece), since a part whose
+    message was taken back is never asked for again."""
+    global _parts_swept
+    _parts_swept = time.monotonic()
     try:
         for part in UPLOADS.glob(".*.part"):
             keep = UPLOAD_PART_KEEP if part.name.startswith(".up-") else UPLOAD_TIME_LIMIT
@@ -19041,6 +19048,11 @@ async def _post_upload_piece(request: Request, q: Query, safe: str, ext: str) ->
         if not piece or offset + len(piece) > total:
             return _answer(400, {"error": UPLOAD_WORDS["size"]}, route=route, close=True)
         received = await run_in_threadpool(_append_piece, part, piece, offset)
+        if not offset and time.monotonic() - _parts_swept > UPLOAD_TIME_LIMIT:
+            # a new part is when the ones given up on are looked for, at most
+            # once in UPLOAD_TIME_LIMIT, so a board that runs for days lets
+            # each go after its keep and not only at its next start
+            await run_in_threadpool(_sweep_upload_parts)
         if received < total:
             return _answer(200, {"received": received}, route=route)
         with part.open("rb") as source:
