@@ -24,12 +24,18 @@ Each file keeps the place and size it had: the squid centred, the lockups and
 splash in a square window sized so the squid is 0.893 of the picture's height,
 the icons at their old width on the background (252, 251, 249) (the phone app's
 own icons at 0.9 of it), and the phone button cut to the squid's own bounds.
+
+The Mac app's icon (m-icon-mac-1024.png) is drawn differently: on a transparent
+1024 canvas, as a rounded tile with a drop shadow, the way macOS draws every app
+icon (see MAC_ICON below), with the squid in the tile at the phone icon's share.
 """
 
 from __future__ import annotations
 
 import argparse
 import base64
+import bisect
+import math
 import re
 import struct
 import sys
@@ -61,6 +67,29 @@ ICON_SIDES = {"m-icon-180.png": 180, "m-icon-192.png": 192, "m-icon-512.png": 51
               "m-icon-phone-192.png": 192, "m-icon-phone-512.png": 512}
 PHONE_ONLY = ("m-icon-180.png", "m-icon-phone-192.png", "m-icon-phone-512.png")
 ICON_SQUID_WIDTH = {180: 156, 192: 166, 512: 442}   # the drawn squid's width at full size
+
+# The Mac app's icon. macOS shows an icon file as it is and rounds nothing, so every
+# Mac app icon is drawn on Apple's grid: a 1024 x 1024 transparent canvas, a rounded
+# tile smaller than it, 824 x 824 and centred, which leaves 100 pixels of transparent
+# margin on each side, and the system's soft drop shadow under the tile. A full-bleed
+# square, as the phone's icons are (iOS rounds those), reads as too large beside
+# the other icons in the Dock and Finder.
+# Sources: Apple's Human Interface Guidelines, App icons ("you need to create your
+# macOS app icon in the correct shape"; "the app icon template includes the
+# system-defined drop shadow"); an Apple developer-support engineer on
+# developer.apple.com/forums/thread/756216 (the template icon "has a transparent border
+# of approximately 100 pixels"); and the figures Apple's template draws, as measured
+# in developer.apple.com/forums/thread/670578: tile 824, corner radius 185.4 in a
+# continuous (smooth, not circular) corner, shadow 28 blur, 12 down, black at 50%.
+# The squid sits in the tile at the share of the width it has in the phone's icon.
+MAC_ICON = "m-icon-mac-1024.png"
+MAC_CANVAS = 1024
+MAC_TILE = 824
+MAC_RADIUS = 185.4
+MAC_SMOOTHING = 0.6                 # the continuous corner's smoothing, the share that matches Apple's
+MAC_SHADOW_BLUR = 28                # blur in the usual design-tool sense: a Gaussian of half this deviation
+MAC_SHADOW_DOWN = 12
+MAC_SHADOW_OPACITY = 0.5
 
 
 def read_png(path):
@@ -193,6 +222,189 @@ def to_pixels(kinds_out, out_w, out_h, background):
     return write_png(out_w, out_h, out, channels)
 
 
+def squircle_corner(radius, smoothing=MAC_SMOOTHING, steps=200):
+    """The top-right corner of a rounded square with continuous corners (the
+    curvature eases in and out where the arc meets the straight sides, as Apple's
+    icons do), as (x, y) points, x right and y down from the square's own corner,
+    so x runs from -p to 0 and y from 0 to p, where p = (1 + smoothing) * radius is
+    how far the curve reaches along each side. The same construction as Figma's
+    corner smoothing: a cubic, a circular arc, a cubic."""
+    p = (1 + smoothing) * radius
+    arc_measure = 90 * (1 - smoothing)
+    arc = math.sin(math.radians(arc_measure / 2)) * radius * math.sqrt(2)
+    alpha = (90 - arc_measure) / 2
+    p3_to_p4 = radius * math.tan(math.radians(alpha / 2))
+    beta = 45 * smoothing
+    c = p3_to_p4 * math.cos(math.radians(beta))
+    d = c * math.tan(math.radians(beta))
+    b = (p - arc - c - d) / 3
+    a = 2 * b
+
+    def cubic(p0, p1, p2, p3):
+        out = []
+        for i in range(steps + 1):
+            t = i / steps
+            u = 1 - t
+            out.append((u ** 3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t ** 3 * p3[0],
+                        u ** 3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t ** 3 * p3[1]))
+        return out
+
+    start = (-p, 0.0)
+    first = cubic(start, (-p + a, 0.0), (-p + a + b, 0.0), (-p + a + b + c, d))
+    a_end = first[-1]
+    b_end = (a_end[0] + arc, a_end[1] + arc)
+    # the arc: radius `radius`, from a_end to b_end, turning clockwise on the screen
+    chord = math.hypot(arc, arc)
+    height = math.sqrt(max(radius * radius - chord * chord / 4, 0.0))
+    centre = ((a_end[0] + b_end[0]) / 2 - height / math.sqrt(2), (a_end[1] + b_end[1]) / 2 + height / math.sqrt(2))
+    a0 = math.atan2(a_end[1] - centre[1], a_end[0] - centre[0])
+    a1 = math.atan2(b_end[1] - centre[1], b_end[0] - centre[0])
+    arc_points = [(centre[0] + radius * math.cos(a0 + (a1 - a0) * i / steps),
+                   centre[1] + radius * math.sin(a0 + (a1 - a0) * i / steps)) for i in range(steps + 1)]
+    last = cubic(b_end, (b_end[0] + d, b_end[1] + c), (b_end[0] + d, b_end[1] + b + c),
+                 (b_end[0] + d, b_end[1] + a + b + c))
+    return first + arc_points[1:] + last[1:]
+
+
+def tile_edges(side, radius, smoothing=MAC_SMOOTHING):
+    """A function from a height y (0 at the tile's top, `side` at its bottom) to the
+    tile's left and right edges at that height, for a square tile of this side."""
+    points = squircle_corner(radius, smoothing)
+    ys = [y for _, y in points]
+    reach = points[-1][1]
+
+    def edges(y):
+        y = min(y, side - y)                # the shape is the same top and bottom
+        if y >= reach:
+            return 0.0, float(side)
+        i = max(bisect.bisect_right(ys, y), 1)
+        (x0, y0), (x1, y1) = points[i - 1], points[min(i, len(points) - 1)]
+        x = x0 if y1 == y0 else x0 + (x1 - x0) * (y - y0) / (y1 - y0)
+        return -x, side + x                 # x is negative inside the right edge
+    return edges
+
+
+def tile_coverage(side, radius, rows_sub=8):
+    """The tile's shape as one byte per pixel, 255 inside and 0 outside, with the
+    edge pixels at the share of the pixel the shape covers: the exact horizontal
+    reach at eight heights inside every row."""
+    edges = tile_edges(side, radius)
+    reach = radius * (1 + MAC_SMOOTHING)
+    full = bytes([255]) * side
+    out = bytearray()
+    for j in range(side):
+        if j >= reach and j + 1 <= side - reach:
+            out += full
+            continue
+        diff = [0.0] * (side + 2)
+        partial = [0.0] * (side + 1)
+        for k in range(rows_sub):
+            left, right = edges(j + (k + 0.5) / rows_sub)
+            i0, i1 = min(int(left), side - 1), min(int(right), side - 1)
+            if i0 == i1:
+                partial[i0] += right - left
+            else:
+                partial[i0] += i0 + 1 - left
+                partial[i1] += right - i1
+                diff[i0 + 1] += 1
+                diff[i1] -= 1
+        run = 0.0
+        for i in range(side):
+            run += diff[i]
+            out.append(min(255, round((run + partial[i]) * 255 / rows_sub)))
+    return out
+
+
+def blur_shadow(alpha, canvas, deviation, down, factor=4):
+    """The drop shadow's opacity (0 to 1) for each canvas pixel: the tile's coverage
+    taken `factor` times smaller, blurred by a Gaussian of this deviation (in canvas
+    pixels), moved `down` pixels, and read back at full size by linear interpolation.
+    A shadow is smooth, so the small size loses nothing. Returns a list of rows."""
+    n = canvas // factor
+    small = []
+    for r in range(n):
+        rows = [alpha[(r * factor + k) * canvas:(r * factor + k + 1) * canvas] for k in range(factor)]
+        sums = [sum(col) for col in zip(*rows)]
+        cols = [sum(sums[c * factor:(c + 1) * factor]) for c in range(n)]
+        small.append([v / (255.0 * factor * factor) for v in cols])
+    sigma = deviation / factor
+    radius = max(1, int(math.ceil(3 * sigma)))
+    weights = [math.exp(-(k * k) / (2 * sigma * sigma)) for k in range(-radius, radius + 1)]
+    total = sum(weights)
+    weights = [w / total for w in weights]
+
+    def blur_rows(rows):
+        out = []
+        for row in rows:
+            acc = [0.0] * n
+            for k, w in zip(range(-radius, radius + 1), weights):
+                lo, hi = max(0, k), min(n, n + k)
+                for i in range(lo, hi):
+                    acc[i - k] += w * row[i]
+            out.append(acc)
+        return out
+    small = blur_rows(small)
+    small = [list(col) for col in zip(*blur_rows([list(col) for col in zip(*small)]))]
+
+    def taps(pos):
+        t = (pos - factor / 2) / factor
+        i = min(max(int(math.floor(t)), 0), n - 1)
+        j = min(i + 1, n - 1)
+        f = min(max(t - i, 0.0), 1.0)
+        return i, j, f
+
+    columns = [taps(x + 0.5) for x in range(canvas)]
+    stretched = []
+    for row in small:
+        stretched.append([row[i] * (1 - f) + row[j] * f for i, j, f in columns])
+    out = []
+    for y in range(canvas):
+        i, j, f = taps(y + 0.5 - down)
+        a, b = stretched[i], stretched[j]
+        out.append([u * (1 - f) + v * f for u, v in zip(a, b)])
+    return out
+
+
+def mac_icon(kinds_tile, canvas=MAC_CANVAS):
+    """The Mac app icon as an RGBA PNG: the rounded tile in the icons' background with
+    the squid drawn in it (kinds_tile, one class per pixel of a square tile, as
+    render() returns), centred on a transparent canvas, over its drop shadow. All the
+    measures are those of the 1024 grid, scaled to the canvas."""
+    scale = canvas / MAC_CANVAS
+    side = round(MAC_TILE * scale)
+    if len(kinds_tile) != side * side or (canvas - side) % 2:
+        raise SystemExit(f"the tile for a {canvas} canvas is {side} pixels square, with an even margin")
+    margin = (canvas - side) // 2
+    coverage = tile_coverage(side, MAC_RADIUS * scale)
+    alpha = bytearray(canvas * canvas)          # the tile's coverage on the whole canvas
+    for j in range(side):
+        start = (margin + j) * canvas + margin
+        alpha[start:start + side] = coverage[j * side:(j + 1) * side]
+    shadow = blur_shadow(alpha, canvas, MAC_SHADOW_BLUR / 2 * scale, MAC_SHADOW_DOWN * scale)
+    colours = [BACKGROUND] + list(PALETTE)
+    out = bytearray(canvas * canvas * 4)
+    for y in range(canvas):
+        row = bytearray(canvas * 4)
+        row[3::4] = bytes(min(255, round(s * MAC_SHADOW_OPACITY * 255)) for s in shadow[y])
+        if margin <= y < margin + side:
+            j = y - margin
+            for i in range(side):
+                x = margin + i
+                a = coverage[j * side + i]
+                if a == 0:
+                    continue
+                colour = colours[kinds_tile[j * side + i]]
+                if a == 255:
+                    row[x * 4:x * 4 + 4] = bytes(colour + (255,))
+                    continue
+                t = a / 255
+                s = row[x * 4 + 3] / 255
+                total = t + s * (1 - t)
+                row[x * 4:x * 4 + 4] = bytes([round(c * t / total) for c in colour] + [min(255, round(total * 255))])
+        out[y * canvas * 4:(y + 1) * canvas * 4] = row
+    return write_png(canvas, canvas, out, 4)
+
+
 def frame_window(side_out):
     """Square window centred on the squid's bounds, squid 0.893 of its height."""
     bx, by, bw, bh = BOUNDS
@@ -239,6 +451,13 @@ def main(argv=None):
         out = render(w, h, kinds, side, side, *frame_icon(side, ICON_SQUID_WIDTH[side] * scale))
         (assets / name).write_bytes(to_pixels(out, side, side, BACKGROUND))
         print("wrote", name)
+
+    # the Mac app's icon: the squid in the 824 tile at the width it has in the phone's 512 icon
+    tile = MAC_TILE
+    squid_in_tile = tile * ICON_SQUID_WIDTH[512] * phone_scale / 512
+    mac = render(w, h, kinds, tile, tile, *frame_icon(tile, squid_in_tile))
+    (assets / MAC_ICON).write_bytes(mac_icon(mac))
+    print("wrote", MAC_ICON)
 
     splash = render(w, h, kinds, 640, 640, *frame_window(640))
     (assets / "m-splash-squid.png").write_bytes(to_pixels(splash, 640, 640, None))
