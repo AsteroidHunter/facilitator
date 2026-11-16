@@ -228,13 +228,13 @@ test("codex is asked in the app server's own words, and the account's windows co
   const dir = scratch();
   const codex = installCodex(path.join(dir, "bin"));
   const got = py(`import json, limits
-print(json.dumps(limits.ask_codex(${lit(path.join(dir, "bin", "codex"))}, 10.0)))`);
+print(json.dumps(limits.read_codex(${lit(path.join(dir, "bin", "codex"))}, 10.0)[0]))`);
   assert.deepEqual(got, { five_hour: { used: 32, resets: FUTURE }, weekly: { used: 61, resets: FUTURE } });
   assert.deepEqual(codex.calls(), ["initialize", "initialized", "account/rateLimits/read"]);
   assert.equal(codex.starts(), 1);
   codex.setReply(codexReply({ five: null, week: windowOf(7, 10080, FUTURE) }));
   const weekly = py(`import json, limits
-print(json.dumps(limits.ask_codex(${lit(path.join(dir, "bin", "codex"))}, 10.0)))`);
+print(json.dumps(limits.read_codex(${lit(path.join(dir, "bin", "codex"))}, 10.0)[0]))`);
   assert.deepEqual(weekly, { weekly: { used: 7, resets: FUTURE } }, "a weekly window alone is the weekly window");
 });
 
