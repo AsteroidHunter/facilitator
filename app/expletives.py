@@ -274,7 +274,7 @@ def page_rules(path=LIST_PATH) -> dict:
     the moment a message is sent (GET /expletives in server.py, curseWords in
     card-logic.js): the list's three kinds of entry, each in the order the
     pattern tries them, the endings, and the two tags. The matching itself is
-    the page's own copy of WordList's, which curse-words-page.test.cjs holds
+    the page's own copy of WordList's, which curse-words-page.test.cts holds
     to this module's by running both on the same words. A list that cannot be
     read raises OSError."""
     words = word_list(path)
