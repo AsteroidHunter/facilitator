@@ -4096,6 +4096,25 @@
      and under the phone view, the startup curtain, the offline line and the
      onboarding */
   #setupcover{z-index:99999}
+  /* the bubble flying out of a send (.sentmorph, card-tokens.css) is a child of
+     the body too, and stands at its own 10000 over the board's layers, menus and
+     lists, as it always has. the board's covers over that number (the leave
+     question, the downloads' cover, the narrow view, the board restarting, the
+     startup curtain, the onboarding) are drawn over it as they are. under it
+     stand the dimmed backdrops and the full-screen picture: the project list's
+     shade (39), the zoomed picture (40), the search's shade (41), the expanded
+     box's shade (60, up with body.mbup), every veil (90 to 120: the settings
+     page, the feedback sheet, the report sheet, the update), the folder picker's
+     shade (8000) and a picture opened full screen (9000). while one of them is
+     up the flight stands at 37, over the board's own layers and under the lowest
+     of them: the stage as the expanded box raises it (38), whose shade is a
+     part of the stage, and then every shade and veil above it, so each is drawn
+     over the flight and not under it. it goes back to its own height .3s after
+     the last one went, once the fade out of a shade that fades has run, so it
+     is not drawn over a backdrop on its way out */
+  .sentmorph{transition:z-index 0s linear .3s}
+  body:is(.projopen, .searchopen, .mbup) > .sentmorph,
+  body:has(> #p3zoom.on, > .qn-veil.open, > .fp-veil, > #picfull.on) > .sentmorph{z-index:37; transition:none}
   /* the New layout switch shows only in developer mode (MAC_DEVELOPER_KEY in
      the script) */
   body:not(.mac-developer-mode) #setlayoutrow{display:none}
