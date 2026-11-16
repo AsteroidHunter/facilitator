@@ -248,7 +248,9 @@ one direction and the one-off in the other):
               the next start picks the old conversation up, puts the handoff back as it was and switches again; one
               that dies leaves its program to the next operator's end_leftovers by the lane's pid fields
   unit        with the two helpers scripted: what is kept, put back or left as it was for each outcome, the hold in
-              want, nothing_running, start_fresh, stop and start, and the words of the message and the reply
+              want, nothing_running, start_fresh, stop and start, and the words of the message and the reply; with
+              a real helper on a scripted client, one the operator ends before its program starts never starts it,
+              and one it ends while the program starts ends that program at once, nothing sent to it either way
 
 A newer operator and the handoff turn:
 
@@ -292,6 +294,7 @@ from scratch_board import WindowBoard, until  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 CODEX = str(HERE / "fixtures" / "fake_codex_agent.py")
+HELPER = lanes._Helper      # the real one: Elsewhere scripts lanes._Helper
 FIXED = calendar.timegm((2026, 11, 6, 22, 13, 51))      # the clock at the first conversation's start
 LATER = FIXED + 3600                                    # and at the new conversation's
 MINUTE = 60.0
@@ -4491,6 +4494,72 @@ class Elsewhere(unittest.TestCase):
         self.assertTrue(self.switch())
         self.assertEqual(list(Path(self.handoffs).glob("conversation-*")), [])
         self.assertTrue(any("No space left on device" in n for n in self.notes), self.notes)
+
+    # -- the operator ends before a helper's program is there
+    def test_a_helper_the_operator_ended_before_or_while_its_program_started_sends_it_nothing_and_leaves_none(self):
+        """close_all can end a helper _helper has just held in _loading before _open made its client, which end()
+        then cannot reach, or while the client starts. The program is never started, or is ended at once, and
+        nothing is sent to it: write_doc and read_back say the operator ended."""
+        calls = []
+
+        class Program:
+            """The client the helper's _open makes: what is asked of it, in order. close_all may land in start,
+            before the program is there; anything sent to it after that is refused, as a closed program's is."""
+            pgid = session_id = None
+            capabilities = {"loadSession": True}
+
+            def __init__(self, during):
+                self.during = during
+
+            def start(self):
+                self.during()
+                calls.append("start")
+
+            def close(self, *more):
+                calls.append("close")
+
+            def close_session(self):
+                calls.append("close_session")
+
+            def started_at(self):
+                return None
+
+            def __getattr__(self, name):
+                def sent(*more, **named):
+                    calls.append(name)
+                    raise acp.AcpError("sent to a program the operator ended")
+                return sent
+
+        for when in ("before", "while"):
+            for step in ("write_doc", "read_back"):
+                with self.subTest(when=when, step=step):
+                    self.setUp()
+                    del calls[:]
+                    during = self.lanes.close_all if when == "while" else (lambda: None)
+                    with mock.patch.object(HELPER, "_launch", lambda helper, table: (["not-started"], {})), \
+                            mock.patch.object(HELPER, "_client", lambda helper, argv, env: Program(during)), \
+                            mock.patch.object(lanes, "_Helper", HELPER):
+                        helper = self.lanes._helper(self.mine, "codex")
+                        self.assertIs(self.lanes._loading.get("demo"), helper)
+                        if when == "before":
+                            self.lanes.close_all()
+                        if step == "write_doc":
+                            outcome = helper.write_doc(self.record(), str(self.handoffs) + "/conversation.txt", 17,
+                                                       1, "You've hit your limit", None)
+                            self.assertIsNone(outcome)
+                        else:
+                            path = Path(self.handoffs) / "conversation-haiku-irm06.txt"
+                            size, lines, why = helper.read_back(self.record(), str(path))
+                            self.assertEqual((size, lines), (None, None))
+                            self.assertIn("the operator ended first", why)
+                            self.assertFalse(path.exists())
+                    sent = [c for c in calls if c not in ("start", "close", "close_session")]
+                    self.assertEqual(sent, [], calls)
+                    if "start" in calls:        # started before it could be stopped: ended at once, after it
+                        self.assertIn("close", calls[calls.index("start"):], calls)
+                    self.assertEqual(when == "before", "start" not in calls, calls)
+                    entry = self.record()
+                    self.assertEqual((entry["pid"], entry["pid_start"]), (None, None))
 
 
 # -- the setting: on the board, and in the operator's poll ------------------------------

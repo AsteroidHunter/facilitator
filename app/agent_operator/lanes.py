@@ -514,7 +514,8 @@ is asked to write the doc from that file with the handoff skill
 needs, from the end back, and the doc has the 200 KB check of every doc. Each
 helper's program is recorded in the lane's pid fields while it runs (so the next
 operator's end_leftovers ends it if this one died), is held in _loading (so
-close_all ends it and tidy leaves its install alone), judges no usage, posts
+close_all ends it, and one it ends before its program is there starts none,
+and tidy leaves its install alone), judges no usage, posts
 nothing, and has any request for the person's OK refused at once (_refuse). The
 file is removed afterwards, whatever came of it. Then:
 
@@ -3835,6 +3836,7 @@ class Orchestrator:
 
 READ_BACK_HEADINGS = {"user_message_chunk": "Message to the agent", "agent_message_chunk": "The agent",
                       "agent_thought_chunk": "The agent's thinking"}
+HELPER_ENDED = "the operator ended first"      # why a helper the operator ended before its program ran started none
 
 
 def _read_back_path(handoffs, name, at):
@@ -4084,12 +4086,19 @@ class _Helper(Orchestrator):
 
     def _open(self, table):
         """Start the program and initialize it, recording its program in the lane's pid fields. Raises Refusal when it
-        cannot start (its words), acp.AcpError when it will not initialize; the caller ends it (_done)."""
+        cannot start (its words) or the operator ended this helper first, acp.AcpError when it will not initialize;
+        the caller ends it (_done). Lanes.close_all can end a helper before its client is made or while it starts,
+        when end() has no program to reach: the program is then never started, or ended at once."""
         self.owner._await_copies(self.agent)
         argv, env = self._launch(table)
         self.table = table
+        if self.stopping.is_set():
+            raise Refusal(HELPER_ENDED, "stopped")
         self.client = self._client(argv, env)
         self.client.start()
+        if self.stopping.is_set():
+            self.client.close()
+            raise Refusal(HELPER_ENDED, "stopped")
         self._record_program()
         self.client.initialize()
 
