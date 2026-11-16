@@ -576,8 +576,11 @@ turn open and no cycle open after a hand-over finishes or a cycle ends
 (_let_go_if_quiet), and once as the agent starts, so an old call is never
 taken. With no call, a call the board refused, a board that does not know the
 ask (asked no more by this agent), or one that cannot be reached, the subagent
-keeps the card of its turn or cycle, as before. A subagent that ended before
-the board answered has its result's card set once it did (_Result.later).
+keeps the card of its turn or cycle, as before, found at the same moments as
+before (as it ends, as a step of it is blocked). A subagent that ended before
+the board answered keeps the card of its turn until it did, and takes the
+named card then, unless a cycle of the agent's own answered its end first,
+which is posted where it was before any call (_Result.later).
 
 Codex never starts a turn by itself, so work it started in a turn that ends
 after the turn closed (a background command, a subagent) would wait unseen
@@ -1037,8 +1040,9 @@ class _Result:
         self.state = "pending"
         self.ref = None         # the card's last reply before the agent wrote about it (_ref_of), None if unread
         self.ref_ready = threading.Event()      # set once ref was read, or could not be
-        self.later = None       # (key, task, tag) of a worker whose card the board had not answered for when it
-                                # ended: card is None until _read_ref has it (_card_for)
+        self.later = None       # (key, task) of a worker that ended before the board said which card the agent
+                                # named for it: card is the card of its turn until _read_ref has the named one,
+                                # and stays so once a cycle answered the end first (_cycle_ended)
 
 
 class _Binding:
@@ -2479,8 +2483,9 @@ class Orchestrator:
         step = {k: v for k, v in step.items() if k != "worker"}
         with self._ask_lock:
             one = self._workers.get(worker) if worker is not None else None
-            # the worker's card is settled after the gather, once the board has said which card the agent named for it
-            owner = (worker, one.get("task"), one["tag"]) if one is not None else None
+            # the card the agent named for the worker is settled after the gather, once the board answered; else
+            # the card of its turn or cycle as it is now, as before any call was made
+            owner = (worker, one.get("task"), self._card_of(one["tag"])) if one is not None else None
             self._stray.append((owner, step))
             if self._gathering:
                 return
@@ -2495,7 +2500,10 @@ class Orchestrator:
             return
         by_card = {}
         for owner, step in stray:
-            card = self._card_for(*owner, wait=True) if owner is not None else None
+            card = None
+            if owner is not None:
+                key, task, before = owner
+                card = self._named_card(key, task, wait=True) or before
             by_card.setdefault(card or self._last_card, []).append(step)
         for card, steps in by_card.items():
             if card is None:
@@ -2703,14 +2711,12 @@ class Orchestrator:
         if client.turns_open() == 0 and not client.cycle_open():
             self._binds.put(("let go", None, None, None))
 
-    def _card_for(self, key, task, tag, wait):
-        """The card everything about a subagent goes to: the card the agent
-        named for it (the binding under key, waited for when wait is True,
-        which only a caller holding no lock may do; else not counted until the
-        board answered), or the one a call tied to a task of the same id (a
-        later run of a subagent started earlier), else the card of the turn or
-        cycle it was started in (tag), as before any call was made. Takes only
-        _bind_lock, which nothing takes before _ask_lock."""
+    def _named_card(self, key, task, wait):
+        """The card the agent named for a subagent, or None: the binding under
+        key (waited for when wait is True, which only a caller holding no lock
+        may do; else not counted until the board answered), or the one a call
+        tied to a task of the same id (a later run of a subagent started
+        earlier). Takes only _bind_lock, which nothing takes before _ask_lock."""
         with self._bind_lock:
             binding = self._bindings.get(key) if key is not None else None
         if binding is not None:
@@ -2721,8 +2727,14 @@ class Orchestrator:
             if binding.done.is_set() and binding.card is not None:
                 return binding.card
         with self._bind_lock:
-            tied = self._task_cards.get(task) if task else None
-        return tied if tied is not None else self._card_of(tag)
+            return self._task_cards.get(task) if task else None
+
+    def _card_for(self, key, task, tag, wait):
+        """The card everything about a subagent goes to: the card the agent
+        named for it (_named_card), else the card of the turn or cycle it was
+        started in (tag), as before any call was made."""
+        named = self._named_card(key, task, wait)
+        return named if named is not None else self._card_of(tag)
 
     def _worker_card(self, key):
         """The card the worker key was started for, or None: no such worker,
@@ -2778,14 +2790,11 @@ class Orchestrator:
         task = info.get("task")
         with self._bind_lock:
             binding = self._bindings.get(key)
+        result = _Result(self._card_for(key, task, info["tag"], wait=False), info["run"], key, info["name"], status)
         if binding is not None and not binding.done.is_set():
-            # it ended within moments of starting, before the board said which card the agent named for it: its
-            # card is read once that is known (_read_ref), ahead of its card's last reply
-            result = _Result(None, info["run"], key, info["name"], status)
-            result.later = (key, task, info["tag"])
-        else:
-            result = _Result(self._card_for(key, task, info["tag"], wait=False), info["run"], key, info["name"],
-                             status)
+            # it ended within moments of starting, before the board said which card the agent named for it: the
+            # card of its turn holds until that is known (_read_ref), ahead of its card's last reply
+            result.later = (key, task)
         with self._results_cv:
             self._results.append(result)
             start, self._settling_ends = not self._settling_ends, True
@@ -2798,13 +2807,18 @@ class Orchestrator:
     def _read_ref(self, result):
         """A worker's result's ref: its card's last reply, read once no
         hand-over of the card that holds a claim is open (_ref_of). A result
-        whose worker's card was not known when it ended (later) gets it first."""
+        whose worker ended before the board said which card the agent named
+        for it (later) takes that card first, while nothing took the result:
+        a cycle that answered the end meanwhile keeps it on its turn's card,
+        as before any call (_cycle_ended)."""
         try:
-            if result.later is not None:
-                key, task, tag = result.later
-                card = self._card_for(key, task, tag, wait=True)
+            later = result.later
+            if later is not None:
+                named = self._named_card(*later, wait=True)
                 with self._results_cv:
-                    result.card, result.later = card, None
+                    if result.later is not None and result.state == "pending" and named is not None:
+                        result.card = named
+                    result.later = None
                     self._results_cv.notify_all()
             if result.card is not None:
                 result.ref = self._ref_of(result.card)
@@ -2843,6 +2857,8 @@ class Orchestrator:
         self._let_go_if_quiet()
         with self._ask_lock:
             mine = [r for r in self._results if r.state == "pending" and r.run is not None and r.run in cycle.runs]
+            for result in mine:
+                result.later = None     # answered before the board said which card was named: its turn's, as before
         if cycle.taken is not None:
             tag = cycle.taken.tag
             own = isinstance(tag, _Hand) and tag.mine is not None

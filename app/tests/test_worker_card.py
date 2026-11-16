@@ -22,7 +22,9 @@ as before.
   binder     the operator asks the board when a subagent starts, on a thread of its own,
              so the reader of the agent's messages never waits; a board that does not
              know the route is asked no more, one that cannot be reached leaves the
-             subagent with the card of its turn, and the thread goes on
+             subagent with the card of its turn, and the thread goes on; with no call,
+             or one the board answered after a cycle took the end, a result and a
+             blocked step go where they went before any call
   operator   end to end, the real operator and the scripted agent
              (fixtures/fake_acp_agent.py, FAKE_ACP_WORKERS) on a scratch board with its
              lock on: a worker named for another card reports there (its result, a later
@@ -54,6 +56,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parent / "agent_operator"))
 
+import acp  # noqa: E402
 import agent_operator  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
@@ -351,8 +354,9 @@ class Binder(unittest.TestCase):
         mine._worker_started("toolu_1", info)
         mine._worker_ended("toolu_1", info, "completed")
         [result] = mine._results
-        # its card is not known yet, so its card's last reply is not read: it would be the wrong card's
-        self.assertEqual((result.card, result.later), (None, ("toolu_1", "a1", hand)))
+        # the card named for it is not known yet: the card of its turn holds meanwhile, and that card's last reply
+        # is not read, as it would be the wrong card's
+        self.assertEqual((result.card, result.later), ("m1", ("toolu_1", "a1")))
         time.sleep(0.3)
         self.assertFalse(result.ref_ready.is_set())
         gate.set()
@@ -364,6 +368,56 @@ class Binder(unittest.TestCase):
         mine._worker_started("toolu_2", self.info(task="a2", tag=hand))
         mine._worker_ended("toolu_2", self.info(task="a2", tag=hand), "completed")
         self.assertEqual([r.card for r in mine._results if r.key == "toolu_2"], ["m9"])
+
+    def test_an_end_a_cycle_answered_before_the_board_did_is_posted_where_it_was_before(self):
+        # no call, or a call the board answered only after the agent's cycle about the end closed: what the cycle
+        # wrote is posted on the card of the worker's turn, as before any call, and the agent is told nothing more
+        for named in (None, "m9"):
+            with self.subTest(named=named):
+                gate = threading.Event()
+
+                class Slow(FakeBoard):
+                    def call(self, method, route, query=None, body=None, timeout=30, named=named):
+                        if route == "/worker-card/take":
+                            gate.wait(10)
+                            return 200, {"ok": True, "box": named}
+                        return 200, {"boxes": [{"id": "m9", "replyId": "r9"}, {"id": "m1", "replyId": "r1"}]}
+
+                mine, _ = self.orchestrator(Slow())
+                posted = []
+                mine._post_result = lambda card, text, ref, results: posted.append((card, text, ref,
+                                                                                    [r.key for r in results]))
+                hand = lanes._Hand({"box": "m1"}, 1, "text")
+                info = self.info(tag=hand)
+                mine._subagent_started("toolu_1", info)
+                mine._worker_started("toolu_1", info)
+                mine._worker_ended("toolu_1", info, "completed")
+                cycle = acp.Cycle()
+                cycle.runs = ["r1"]
+                cycle.messages.append({"id": None, "text": "Beta's result."})
+                mine._cycle_ended(cycle)
+                self.assertEqual(cycle.card, "m1")
+                gate.set()
+                self.assertTrue(until(lambda: posted, 5))
+                self.assertEqual(posted, [("m1", "Beta's result.", "r1", ["toolu_1"])])
+                self.assertEqual([r.card for r in mine._results], ["m1"])
+
+    def test_a_blocked_step_of_a_worker_no_call_was_made_for_goes_where_it_went_before(self):
+        # a worker started in a cycle, whose card is found only as the cycle ends: a step of it blocked before then
+        # went on the agent's most recent card, and still does, however the cycle ended meanwhile
+        mine, _ = self.orchestrator(FakeBoard(200, {"ok": True, "box": None}))
+        cycle = acp.Cycle()
+        posted = []
+        mine._post_steps = lambda card, steps: posted.append((card, [s["title"] for s in steps]))
+        mine._last_card = "m2"
+        mine._subagent_started("toolu_1", self.info(tag=cycle))
+        mine._worker_started("toolu_1", self.info(tag=cycle))
+        self.assertIsNone(mine._card_for("toolu_1", "a1", cycle, wait=True))
+        with mock.patch.object(lanes, "GATHER_SECONDS", 0.5):
+            mine._stray_step({"worker": "toolu_1", "id": "tb1", "title": "rm -rf build", "reason": "blocked"})
+            cycle.card = "m5"       # the cycle ended meanwhile, answering an end on another card
+            self.assertTrue(until(lambda: posted, 5))
+        self.assertEqual(posted, [("m2", ["rm -rf build"])])
 
     def test_a_board_that_does_not_know_the_route_is_asked_no_more(self):
         board = FakeBoard(404, {"error": "not found"})
