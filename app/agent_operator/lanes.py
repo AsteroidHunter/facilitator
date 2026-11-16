@@ -552,7 +552,8 @@ separate agent that fails the same way): the record then names the setting it
 could not switch for (no_doc_for), the handoff is as it was, the agent ends,
 and the lane's next card starts the other agent in a new conversation at once,
 which picks the old one up no more for that setting. A new conversation's
-record has no such field. A switch never waits for a doc. The operator's own
+record has no such field, and the old conversation drops it when it is picked
+up again because the setting went back. A switch never waits for a doc. The operator's own
 end in the turn is none of these: nothing is recorded, and the switch is tried
 again from the start.
 
@@ -5592,9 +5593,13 @@ class Lanes:
                 self.note("could not pick the conversation of lane %s up to write its handoff doc for the switch (%s); "
                           "the other agent starts with no doc" % (lane, " ".join(str(refused).split())))
             entry = self.record.get(lane)
-        if entry is not None and self._unusable(entry) is None and not self._moved_on(entry) \
-                and self._pick_up(entry, real, project, top):
-            return
+        if entry is not None and self._unusable(entry) is None and not self._moved_on(entry):
+            if entry.get("no_doc_for") is not None:
+                # the conversation goes on, so the switch it could not write a doc for is over: a later switch to
+                # that setting has it write the doc again
+                self.record.update(lane, no_doc_for=None)
+            if self._pick_up(entry, real, project, top):
+                return
         self._start(lane, self.agent or "", (self.model or "").strip(), real, project)
 
     # -- a new conversation from the previous one's handoff

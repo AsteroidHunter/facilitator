@@ -198,8 +198,10 @@ the Codex stand-in as "codex", and the setting is picked as Settings saves it):
             a doc that has not answered yet are switched as before, with no doc
   failed    an old agent that cannot write the doc for a reason other than its plan (no skill, no file, an error,
             a passing rate limit) is ended with the record's no_doc_for naming the setting, and the other agent
-            starts at the next card with no doc, the old conversation not picked up again for that setting
-  restart   an operator that ends in the switch doc's turn puts the handoff back as it was, and so does the next
+            starts at the next card with no doc, the old conversation not picked up again for that setting;
+            when the setting goes back first, the old conversation picked up again drops no_doc_for, so a later
+            switch to that setting writes the doc (with a scripted agent)
+  restart  an operator that ends in the switch doc's turn puts the handoff back as it was, and so does the next
             operator when the record was left writing, which then writes the switch doc again
 
 Reading a conversation back (the old agent's own program is started again and loads its saved conversation,
@@ -3750,6 +3752,16 @@ class Switching(unittest.TestCase):
     def test_a_failure_for_another_setting_still_has_an_off_conversation_picked_up(self):
         self.off(no_doc_for="gpt-6-luna")
         self.assertEqual(self.starts, [("pick_up", "claude")])
+
+    def test_a_conversation_picked_up_after_the_setting_went_back_writes_the_doc_at_a_later_switch_to_it(self):
+        self.lanes.setting = ""             # back to the setting the conversation follows, before the lane's next card
+        self.off(no_doc_for="gpt-6-astra")
+        self.assertEqual(self.starts, [("pick_up", "claude")])
+        self.assertIsNone(self.record().get("no_doc_for"))      # the switch it had no doc for is over
+        self.lanes.setting = "gpt-6-astra"
+        self.lanes._running["demo"] = self.mine
+        self.assertTrue(self.lanes.switch_off(self.mine, "codex"))
+        self.assertEqual(self.calls[0], ("write", "codex"))
 
 
 # -- the text the old agent is sent ------------------------------------------------------
