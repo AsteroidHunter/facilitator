@@ -1621,7 +1621,8 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 /* the bar is never still while the work goes on (fillTo in setupView). with a share
    to show it is filled to it, and a light runs along what is filled for as long as
    the work lasts, so a stretch with no new bytes (the unpacking, a slow network)
-   still moves; with none to show (no size yet, no byte yet: .busy) a stripe a third
+   still moves; with none to show (no size yet, no byte yet, or under a tenth, too thin
+   a fill for the light to be seen: .busy) a stripe a third
    of the bar wide runs steadily along the whole of it, and the aria value is left
    off, as a progress bar of no known value is read. at ready the bar is full and
    still, which is the end */

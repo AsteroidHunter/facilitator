@@ -13244,7 +13244,8 @@ function updateView(host, opts){
 // bar is never still while the work goes on: a share that can be told fills it with
 // a light running along what is filled, even while no bytes come (the unpacking, a
 // slow stretch of the network), and while it cannot be told (no size yet, no byte
-// yet) a stripe runs steadily along the whole bar; with reduced motion both run
+// yet), or is still below SETUP_LIGHT_FROM, too thin a fill to carry a light that
+// shows, a stripe runs steadily along the whole bar; with reduced motion both run
 // slower, never stop. the lines are one-off words, and end with no full stop.
 // while the copies download it has no close: Escape does nothing, and no press,
 // touch or key reaches the board under it, while the app's own Command keys (quit,
@@ -13271,6 +13272,7 @@ const SETUP_CLOSED_KEY = "setupclosed";
 const SETUP_LABELS = { claude: "Claude\u00a0Code", codex: "Codex" };
 const SETUP_READY_MS = 1200;     // the full bar and the ready line, shown before the cover goes
 const SETUP_AGAIN_MS = 30000;    // trying again with no new run heard: the board's word as it stands then
+const SETUP_LIGHT_FROM = 0.1;    // the share from which the fill shows, wide enough for its light to be seen moving
 const SETUP_TITLE = "The download stopped";
 const SETUP_TRYING = "Trying again";
 // why a run failed, in the person's words, {copy} being the copy that failed
@@ -13461,7 +13463,7 @@ function setupView(host, opts){
     say(line);
     const share = setup ? setupFill(setup) : null;
     if (share !== null) best = Math.max(best, share);
-    fillTo(share === null ? null : best);
+    fillTo(share === null || best < SETUP_LIGHT_FROM ? null : best);
     if (was !== "work" || !veil.contains(document.activeElement)) hold(work);
   }
   function tell(setup){

@@ -8,7 +8,8 @@
 // the next one starts, a product's name never split, no line ending in a full stop;
 // one bar fills by the bytes of all of them and never moves back, and is never still:
 // a light runs along what is filled, and a stripe runs along the whole bar while no
-// share can be told (CSS: .busy), slower, never stopped, for reduced motion. While
+// share can be told or the share is below a tenth, too thin a fill for its light to
+// show (CSS: .busy), slower, never stopped, for reduced motion. While
 // the copies download it has no close: Escape does nothing, no key reaches the board under it, a press keeps the focus
 // on the cover, and a Command key keeps its default for the app. A failed run says
 // why in plain words, with Close beside Try again: Close and Escape put that run
@@ -173,7 +174,11 @@ test("the bar moves whatever is known: a stripe with no share, the fill with one
   // sized, the copy connecting: the size is known and no byte is in yet
   h.view.see(running({ done: 0 }), false);
   assert.ok(busy(), "the bar stood still with the size known and no byte in");
-  // the first bytes: the share, no stripe
+  // the first bytes, a share too thin for the light to be seen: the stripe runs on
+  h.view.see(running({ done: 30 }), false);
+  assert.ok(busy(), "a fill of three in a hundred, its light too thin to see, stood for the bar moving");
+  assert.equal(h.bar.attrs["aria-valuenow"], undefined);
+  // a tenth in: the share, no stripe
   h.view.see(running({ done: 100 }), false);
   assert.ok(!busy(), "the stripe stayed once there was a share");
   assert.equal(h.fill.style.transform, "scaleX(0.1)");
