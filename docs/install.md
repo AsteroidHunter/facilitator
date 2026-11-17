@@ -12,10 +12,10 @@ Facilitator is a Mac app. You download one file for your kind of Mac, open it, a
 
 Open Facilitator's releases page on GitHub, `https://github.com/AsteroidHunter/facilitator/releases`. Each version has two disk image files:
 
-- `Facilitator-VERSION.dmg` is for Macs with Apple silicon.
-- `Facilitator-VERSION-intel.dmg` is for Macs with an Intel processor.
+- `Facilitator.dmg` is for Macs with Apple silicon.
+- `Facilitator-intel.dmg` is for Macs with an Intel processor.
 
-VERSION is the version number. To see which kind of Mac you have, choose Apple menu > About This Mac. A chip named Apple M1, M2 or similar means Apple silicon. A processor named Intel means Intel.
+Each file is also listed with the version number in its name, such as `Facilitator-VERSION.dmg`; it is the same file. The README's download links always give the newest version of these two. To see which kind of Mac you have, choose Apple menu > About This Mac. A chip named Apple M1, M2 or similar means Apple silicon. A processor named Intel means Intel.
 
 You only need one of these files. The release called `updates` holds files that the app reads to update itself, so you do not need anything from it (see [Updating Facilitator](updating.md)).
 
