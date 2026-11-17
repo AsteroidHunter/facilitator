@@ -139,7 +139,13 @@ test("a board with no profile puts the onboarding up, and the profile it saves o
   assert.deepEqual(again, { ...made, made: false }, "a second run made another lane");
   const reading: BoardState = json(await board.call("GET", "/state"));
   assert.equal(reading.pwds["facilitator-sample"], made.path);
-  assert.deepEqual(reading.projects, [{ id: "facilitator-sample", name: "facilitator-sample", dir: made.path, sample: true }]);
+  // the project keeps its folder's identity beside it (d682104e): the file id and the time it was made, and no repository here
+  assert.equal(reading.projects.length, 1);
+  const { folder_id, ...sample } = reading.projects[0] as (typeof reading.projects)[number] & { folder_id: { ino: number; born: number; git: string | null } };
+  assert.deepEqual(sample, { id: "facilitator-sample", name: "facilitator-sample", dir: made.path, sample: true });
+  assert.equal(typeof folder_id.ino, "number");
+  assert.equal(typeof folder_id.born, "number");
+  assert.equal(folder_id.git, null);
   assert.deepEqual(reading.boxes.filter(b => b.project === "facilitator-sample").map(b => b.title), ["Omni Ticket #1"]);
 
   // the closing card's save, an email given being the yes
