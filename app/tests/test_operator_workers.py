@@ -533,7 +533,7 @@ class Workers(unittest.TestCase):
         mine, lane, _ = self.started("bundle", FAKE_ACP_BUNDLE="1")
         names = ("alpha", "beta", "delta", "gamma")     # the stand-in ends them in this order, its files' order
         made = self.bundle(lane, names)
-        self.end_all(names, cycle=False)
+        self.end_all(names, cycle=False, touch=True)
         told = [cards.late_text(card, [(name, "completed")]) for card, name in zip(made, names)]
         self.assertTrue(until(lambda: self.logged("bundle") == [4], 30), (self.logged("bundle"), mine.notes[-5:]))
         # the last message names all four cards, and says the last message goes only to the last one
@@ -554,7 +554,7 @@ class Workers(unittest.TestCase):
         mine, lane, _ = self.started("two-of-four", FAKE_ACP_BUNDLE="1", FAKE_ACP_BUNDLE_ANSWERS="2")
         names = ("alpha", "beta", "delta", "gamma")     # the stand-in ends them in this order, its files' order
         made = self.bundle(lane, names)
-        self.end_all(names, cycle=False)
+        self.end_all(names, cycle=False, touch=True)
         told = [cards.late_text(card, [(name, "completed")]) for card, name in zip(made, names)]
         self.assertTrue(until(lambda: self.logged("bundle") == [4], 30), (self.logged("bundle"), mine.notes[-5:]))
         # the agent answered two of the four cards itself, and the last by its last message

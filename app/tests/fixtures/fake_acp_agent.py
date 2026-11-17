@@ -341,7 +341,9 @@ FAKE_ACP_KEY_FILE as post_own_reply uses them:
                            worker that only waits on its own background work; the next NAME.end of it
                            ends that task (its task_notification) before the worker's end;
                            "cycle_blocked": "TITLE" sends, inside the cycle, one step of the agent's
-                           own that auto mode blocked, in FAKE_ACP_BLOCKED's two updates
+                           own that auto mode blocked, in FAKE_ACP_BLOCKED's two updates; "touch": true
+                           sends a usage report of the agent's own once every NAME.end found in that look
+                           is done, so ends that came together are all as old as the agent's quiet
 
 With FAKE_ACP_WORKERS (the session asked for Claude Code's own messages) each prompt's turn also
 gets its result (origin human) right before its answer, as the Claude agent passes Claude Code's
@@ -1208,6 +1210,7 @@ def idle_workers():
     folder = os.environ.get("FAKE_ACP_WORKERS")
     if not folder or not os.path.isdir(folder):
         return
+    touched = False
     for entry in sorted(os.listdir(folder)):
         if not entry.endswith(".end") or entry[:-4] not in TASKS:
             continue
@@ -1239,6 +1242,9 @@ def idle_workers():
         end_task(name, said.get("status") or "completed")
         if said.get("cycle", True) and TASKS[name]["kind"] != "thread":
             cycle(name, said)
+        touched = touched or said.get("touch")
+    if touched:
+        update(usage(1234))     # a usage report of the agent's own once these ends are in, as one comes between turns
 
 
 def wind_down(ident, text):
