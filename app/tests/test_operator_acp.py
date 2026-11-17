@@ -1657,6 +1657,19 @@ class Workers(unittest.TestCase):
         self.start(broken, "toolu_B", "b1", "r5", "Fix the docs")
         self.assertEqual(told[-1], ("worker", "toolu_B", "Fix the docs"))
 
+    def test_a_codex_subagents_start_is_told_before_its_worker(self):
+        told = []
+        client = acp.Client(["x"], "/", on_subagent=lambda key, info: told.append(("subagent", key, info["id"])),
+                            on_worker=lambda key, info: told.append(("worker", key, info["id"])))
+        client.session_id = "s1"
+        client._send = lambda message: None
+        with client._lock:
+            client._turns.append(acp.Turn(tag="card one"))
+        self.update(client, sessionUpdate="tool_call", toolCallId="call_1", kind="other", title="Start subagent counter",
+                    status="in_progress", rawInput={"agentThreadId": "T1", "agentPath": "/root/counter",
+                                                    "activityKind": "started"})
+        self.assertEqual(told, [("subagent", "thread T1", "T1"), ("worker", "thread T1", "T1")])
+
     # -- what the record keeps of each worker, and a run resumed later
     def resumed(self, client, call, task, run, name, tool="toolu_S"):
         """A worker resumed: the SendMessage call, and the new run's start, which names that call."""

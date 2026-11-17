@@ -173,7 +173,10 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            makes it, so the program started again answers the same words
   FAKE_ACP_CRASH_SUBAGENT  "1": before the crash, a subagent starts (the Claude agent's Agent
                            call, "Check the docs", and its task_started below) and is still
-                           running when the program ends
+                           running when the program ends. When the prompt's last line also holds
+                           "for card ID", the runbook's call ties it to that card first (as
+                           "for card ID" does below), and it runs in the background, a worker,
+                           for a second before the program ends
   FAKE_ACP_SLOW            seconds it waits before it answers initialize, as a first start that
                            takes long does
   FAKE_ACP_STALL           a prompt that holds the words "stall here" is read and never
@@ -1327,14 +1330,21 @@ def main():
                     open(once, "w").close()
                 if os.environ.get("FAKE_ACP_CRASH_SUBAGENT"):
                     # a subagent it started, still running when it stops: the Claude agent's Agent call, and its
-                    # task's start in Claude Code's own message, which names that call
+                    # task's start in Claude Code's own message, which names that call; tied to a card first
+                    # when the prompt names one, and then a worker that runs a moment
+                    tied = re.findall(r"\bfor card ([A-Za-z0-9_-]+)", (text.splitlines() or [""])[-1])[:1]
+                    for card in tied:
+                        name_card(card)
                     update({"sessionUpdate": "tool_call", "toolCallId": "sub1", "title": "Check the docs",
                             "status": "in_progress", "kind": "think", "rawInput": {"description": "Check the docs"},
                             "_meta": {"claudeCode": {"toolName": "Agent"}}})
                     raw({"type": "system", "subtype": "task_started", "task_id": "asub1", "tool_use_id": "sub1",
                          "run_id": "rsub1", "description": "Check the docs", "task_type": "local_agent",
-                         "subagent_type": "general-purpose", "is_backgrounded": False, "uuid": "u-asub1",
+                         "subagent_type": "general-purpose", "is_backgrounded": bool(tied), "uuid": "u-asub1",
                          "session_id": CURRENT[0]})
+                    if tied:
+                        sys.stdout.flush()
+                        time.sleep(1)
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "c1",
                         "content": {"type": "text", "text": "Partial words."}})
                 sys.stdout.flush()

@@ -19,9 +19,10 @@ Codex entry, with the scripted agent as its program.
             the review's own text; a turn the denial limit ended with no message
             gets the lines for its blocked steps alone, and the claim is let go
   late      a background command or a subagent that ends after its turn closed
-            wakes Codex with one message naming the card the turn was for and
-            the work that ended, and what Codex writes in answer is posted on
-            that card; when the person wrote on the card before that answer
+            wakes Codex with one message naming the card the turn was for (for
+            a subagent the agent tied to another card with POST /worker-card,
+            that card) and the work that ended, and what Codex writes in answer
+            is posted on that card; when the person wrote on the card before that answer
             could be posted, it is not posted, the card's next hand-over says
             so, and the reply to the person's words is the only new one
   env       no API key, CODEX_PATH, CODEX_CONFIG, MODEL_PROVIDER,
@@ -330,6 +331,25 @@ class Codex(unittest.TestCase):
         self.assertTrue(until(lambda: self.rows(card) == ["A subagent checks the docs.", answer], 20),
                         self.rows(card))
         self.assertEqual(self.rows(other), ["ECHO: another card"])
+
+    def test_a_codex_subagent_named_for_another_card_reports_there(self):
+        # right before it starts the subagent, the agent ties it to another card with the runbook's call: the
+        # record keeps that card, its end is told with that card, and what Codex writes about it is posted there
+        lane, _ = self.running("subagent-named", FAKE_CODEX_LATE_DELAY="3", FAKE_ACP_BOARD=self.board.base,
+                               FAKE_ACP_KEY_FILE=str(self.board.key_file))
+        other = self.say(lane, "Other", "another card")
+        self.reply_is(other, "ECHO: another card")
+        card = self.say(lane, "Docs", "start a subagent for card " + other)
+        self.reply_is(card, "A subagent checks the docs.")
+        self.assertEqual(self.logged("worker_card"), [{"status": 200, "answer": {"ok": True, "box": other}}])
+        self.assertTrue(until(lambda: [(one["card"], one["id"]) for one in self.entry(lane).get("workers") or []]
+                              == [(other, "child-thread-worker")], 10), self.entry(lane).get("workers"))
+        told = cards.late_text(other, [("Complete subagent worker", "completed")])
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen())
+        self.assertFalse([p for p in self.prompts_seen() if "for card %s ended" % card in p])
+        answer = "ECHO: " + told.splitlines()[-1]
+        self.assertTrue(until(lambda: self.rows(other) == ["ECHO: another card", answer], 20), self.rows(other))
+        self.assertEqual(self.rows(card), ["A subagent checks the docs."])
 
     def test_a_subagent_the_adapter_reports_is_recorded_with_thread_and_path_and_keeps_the_agent_from_going_off(self):
         lane, mine = self.running("subagent-record", FAKE_CODEX_LATE_DELAY="4")

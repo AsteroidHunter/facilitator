@@ -105,13 +105,23 @@ thread child-thread-NAME, as followup_task reports it) and its completed update,
 ends with "Carried on: NAME." and, later as above, each one's end. A prompt that holds "say
 nothing" ends its turn with no message. The subagent's thread is child-thread-NAME, NAME being
 the last part of its path.
+
+It keeps its lane and code name from the operator's intro, as the Claude stand-in does (the
+words `board lane "X"` and `Your code name is NAME:`), and a "subagent" prompt whose last line
+also holds "for card ID" first ties the subagent to that card with the runbook's call, POST
+/worker-card?project=LANE&box=ID&agent=NAME, with the key in FAKE_ACP_KEY_FILE on the board at
+FAKE_ACP_BOARD, waits for the answer and writes {"worker_card": {"status", "answer"}} to the log.
 """
 
 import json
 import os
+import re
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 SESSION = "fake-codex-1"
 CURRENT = [SESSION]         # the session in use: updates and requests name it
@@ -355,9 +365,46 @@ def activity(call, title, thread, path, kind, ended=False):
             **({"rawInput": raw} if ended else {})})
 
 
+IDENTITY = {}           # "lane" and "name": what the operator's intro told this agent it is
+
+
+def learn_identity(text):
+    """Keep the lane and the code name a prompt tells, as a real agent keeps what it is told."""
+    lane = re.search(r'board lane "([^"]+)"', text)
+    if lane and "lane" not in IDENTITY:
+        IDENTITY["lane"] = lane.group(1)
+    for found in re.findall(r"Your code name is (?!now )([^\s:]+):", text):
+        IDENTITY["name"] = found
+    for found in re.findall(r"Your code name is now ([^\s,]+),", text):
+        IDENTITY["name"] = found
+
+
+def name_card(card):
+    """The runbook's call that ties the next subagent to a card, made as an agent makes it with curl, and
+    its answer written to the log."""
+    if "lane" not in IDENTITY or "name" not in IDENTITY:
+        return
+    key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
+    query = urllib.parse.urlencode({"project": IDENTITY["lane"], "box": card, "agent": IDENTITY["name"]})
+    request = urllib.request.Request(os.environ["FAKE_ACP_BOARD"] + "/worker-card?" + query, data=b"",
+                                     method="POST", headers={"Authorization": "Bearer " + key})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=20) as answered:
+            status, raw = answered.status, answered.read()
+    except urllib.error.HTTPError as refused:
+        with refused:
+            status, raw = refused.code, refused.read()
+    try:
+        said = json.loads(raw)
+    except ValueError:
+        said = None
+    log({"worker_card": {"status": status, "answer": said}})
+
+
 def prompt(ident, text, session):
     log({"prompt": text, "model": session["model"], "mode": session["mode"], "effort": session["effort"]},
         "FAKE_ACP_PROMPTS")
+    learn_identity(text)
     last = text.splitlines()[-1] if text.splitlines() else ""
     COUNT[0] += 1
     n = COUNT[0]
@@ -456,6 +503,9 @@ def prompt(ident, text, session):
         return
     if "subagent" in last:
         thread, path = "child-thread-worker", "/root/worker"
+        tied = re.search(r"\bfor card ([A-Za-z0-9_-]+)", last)
+        if tied:
+            name_card(tied.group(1))
         activity("spawn%d" % n, "Start subagent worker", thread, path, "started")
         update({"sessionUpdate": "agent_message_chunk", "messageId": "m%d" % n,
                 "content": {"type": "text", "text": "A subagent checks the docs."}})

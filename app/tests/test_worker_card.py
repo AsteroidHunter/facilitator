@@ -31,8 +31,11 @@ as before.
              run's idle notice, its blocked steps, its request for an OK, the record a
              restart reads), also one started in a cycle with no card's turn open; the
              newest call before a start wins; a call no subagent followed is let go once
-             the agent is quiet; a refused call leaves the worker on its turn's card; no
-             real claude, codex or node is started
+             the agent is quiet; a refused call leaves the worker on its turn's card; a
+             crash on one card names only that card's subagents, and a worker tied to
+             another card is told of there; a worker carried on after a quit keeps the
+             card it was named for; no real claude, codex or node is started (Codex's
+             subagents: test_operator_codex.py)
 
     python3 -B -m unittest tests/test_worker_card.py -v
 """
@@ -699,22 +702,63 @@ class Operator(unittest.TestCase):
         self.assertTrue(until(lambda: (self.board.card(other).get("reply") or "").startswith(answered), 30),
                         self.rows(other))
 
+    def restarted(self, mine, **env):
+        """The operator ends and is started again on the same record: the next Lanes, its agents brought back."""
+        mine.close_all()        # the operator ends: the record says running, with the workers and their cards
+        again = self.generation(**env)
+        for thread in again.reload():
+            thread.join(60)
+        return again
+
     def test_a_restart_tells_the_agent_of_a_named_worker_on_its_card(self):
         mine, lane, folder = self.started("restart")
         other = self.answered(lane, "Other")
         turn = self.worker_for(lane, "beta", other)
         self.assertTrue(until(lambda: self.workers_kept(lane) == [(other, "beta")], 10), self.workers_kept(lane))
-        mine.close_all()        # the operator ends: the record says running, with the worker and its card
-        self.assertEqual(self.entry(lane)["state"], "running")
-        self.assertEqual(self.workers_kept(lane), [(other, "beta")])
-        again = self.generation()
-        for thread in again.reload():
-            thread.join(60)
-        self.addCleanup(again.close_all)
-        told = cards.worker_ended_text(other)
-        self.assertTrue(until(lambda: told in self.prompts_seen(), 20), self.prompts_seen()[-3:])
-        self.assertNotIn(cards.worker_ended_text(turn), self.prompts_seen())
-        self.assertTrue(until(lambda: self.workers_kept(lane) == [], 10))
+        beta = {"card": other, "name": "beta", "id": "a1", "call": "toolu_w1"}
+        self.restarted(mine)
+        told = cards.workers_cut_off_text(other, [beta], "fake")
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 30), self.prompts_seen()[-3:])
+        self.assertFalse([p for p in self.prompts_seen() if p.startswith(cards.CUT_OFF_OPEN % turn)])
+
+    def test_a_worker_carried_on_after_a_quit_keeps_its_named_card(self):
+        # the agent carries the worker on after the quit (SendMessage): its new run is the card's it was named for,
+        # which the record kept and the message telling of it was tied to, though the new operator has no call
+        mine, lane, folder = self.started("carried")
+        other = self.answered(lane, "Other")
+        turn = self.worker_for(lane, "beta", other)
+        self.took(other)
+        beta = {"card": other, "name": "beta", "id": "a1", "call": "toolu_w1"}
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("workers") == [beta], 10), self.entry(lane))
+        again = self.restarted(mine)
+        self.assertTrue(until(lambda: cards.workers_cut_off_text(other, [beta], "fake") in self.prompts_seen(), 30),
+                        self.prompts_seen()[-3:])
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("workers") == [beta], 30), self.entry(lane))
+        self.end("beta", text="Beta finished after the quit.")
+        self.rows_are(other, ["ECHO: a plain question", "Beta finished after the quit."], 40)
+        self.assertEqual(self.rows(turn), ["ECHO: please start a background worker called beta for card " + other])
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("workers") == [], 10), self.entry(lane))
+        self.assertFalse([n for n in again.notes if "could not ask the board" in n], again.notes)
+
+    def test_a_crash_names_only_the_subagents_of_its_own_card(self):
+        # the agent's program stops on a card while a worker it tied to another card runs: the card handed straight
+        # back does not name that worker, which is told of on its own card once the agent is back
+        once = self.root / ("crashed-%d" % Operator.count)
+        mine, lane, _ = self.started("crash", FAKE_ACP_CRASH="1", FAKE_ACP_CRASH_ONCE=str(once),
+                                     FAKE_ACP_CRASH_SUBAGENT="1")
+        other = self.answered(lane, "Other")
+        card = self.say(lane, "Breaks once", "please crash here for card " + other)
+        reply = self.reply_of(card, 60)
+        self.assertTrue(reply and reply.startswith("ECHO: "), reply)
+        self.took(other)
+        back = [p for p in self.prompts_seen() if p.startswith("Card %s: Breaks once" % card)
+                and "because the agent's program stopped" in p]
+        self.assertEqual(len(back), 1, self.prompts_seen()[-3:])
+        self.assertNotIn(cards.CUT_OFF_CRASH, back[0])
+        self.assertNotIn("Check the docs", back[0])
+        self.assertTrue(until(lambda: [p for p in self.prompts_seen() if p.startswith(cards.CUT_OFF_OPEN % other)
+                                       and "- Check the docs (agent ID asub1)" in p], 30), self.prompts_seen()[-3:])
+        self.assertFalse([p for p in self.prompts_seen() if p.startswith(cards.CUT_OFF_OPEN % card)])
 
     # -- which call a start takes
     def test_the_newest_call_before_a_start_wins(self):
