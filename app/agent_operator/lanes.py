@@ -752,8 +752,9 @@ tells that a subagent the agent started began (acp.py, on_subagent; a Codex
 subagent as its thread starts), the lane
 asks the board, on a thread of its own (_binder) so the client's reader thread
 never waits, which card the agent named (cards.take_worker_card, POST
-/worker-card/take), which the board hands over once. That subagent is tied to
-the card for all its runs, whichever turn or cycle each ran in: what the agent
+/worker-card/take), which the board hands over once. That subagent, once it
+works in the background, is tied to the card for all its runs, whichever turn
+or cycle each ran in: what the agent
 writes when it ends, the idle notice for the end of a later run no cycle
 answered (told by _settle_ends), its requests for an OK, its blocked steps,
 the record and the handoff list all go to it (_card_for). A call no subagent
@@ -4231,16 +4232,15 @@ class Orchestrator:
                 count = before["count"] + 1
             fields["failures"] = {"card": failing.card, "count": count}
             if crash and self._pending is None and self.client is not None:
-                # the subagents that stopped with it for this card: the workers of other cards, the agent's
-                # call having tied one to another card included (_card_for), are told of on their own cards
-                # when the agent is back (the record's workers, _take_up_again); one in the foreground is in
-                # no record, so it is this card's turn's
-                with self._ask_lock:
-                    workers = {one.get("id") for one in self._workers.values() if one.get("id")}
+                # the subagents that stopped with it for this card: a worker the record names for another
+                # card, the one the agent's call tied it to included, is told of there when the agent is back
+                # (the record's workers, _take_up_again), so it goes by the record, which nothing writes once
+                # the agent is being ended; one the record does not name, in the foreground say, by its turn
+                recorded = {one["id"]: one.get("card") for one in self._own().get("workers") or []
+                            if isinstance(one, dict) and isinstance(one.get("id"), str)}
                 lost = [{name: one[name] for name in ("name", "id", "path") if one.get(name)}
                         for one in self.client.subagents()
-                        if (self._card_for(None, one["id"], one["tag"], wait=False) if one.get("id") in workers
-                            else self._card_of(one["tag"])) in (None, failing.card)]
+                        if recorded.get(one["id"], self._card_of(one["tag"])) in (None, failing.card)]
                 crashed = {"card": failing.card, "reason": self.failed, "count": count,
                            "subagents": lost, "lines": self.client.stderr_tail()}
                 if count < FAILS_PER_CARD:
