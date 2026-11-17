@@ -27,11 +27,20 @@ AUTO_UNAVAILABLE into the conversation, which no Turn keeps.
 A conversation the agent already holds is picked up again after the program
 was ended and started anew (resume_session): with session/resume when the agent
 offers it, which sends no history, else with session/load, which sends the
-whole history back as session/update messages; those are read and thrown away,
-and neither the callback nor any turn sees them (way_back says which the agent
-offers). An agent that no longer knows the conversation answers with ACP's
+whole history back as session/update messages; those are read, and neither the
+callback nor any turn sees them: they are thrown away, or handed one by one to
+the history sink resume_session is given, which a read-back of the conversation
+uses (way_back says which the agent offers). An agent that no longer knows the conversation answers with ACP's
 Resource not found error (NOT_FOUND), which both the Claude agent and Codex
 give for an unknown session; not_found says whether a refusal was that one.
+
+A request the agent refused is an AcpError that keeps the error's code, its data
+(when an object) and its own message (said). plan_used_up says whether such an
+error is that agent's own usage-limit error, the one definite sign that its plan
+has run out: Claude Code's (code -32603, the message "Internal error: " and then
+one of the Claude SDK's usage-limit phrases, CLAUDE_LIMIT_PREFIXES) or Codex's
+(code -32603, usageLimitExceeded in the data). A rate limit, any other error and
+a full bar on the home page are not.
 
 A session can be opened, or picked up again, with folders beside its own
 (directories: ACP's additionalDirectories, absolute paths) when the agent
@@ -265,15 +274,63 @@ NESTING_MOST = 20                   # calls walked up from a tool call to the wo
 
 class AcpError(Exception):
     """Something went wrong talking to the agent; the message says what, in plain words.
-    code is the JSON-RPC error code of a request the agent refused, else None."""
+    For a request the agent refused: code is the JSON-RPC error's code (else None), data its
+    data when that is an object (else None), and said its own message when that is a string
+    (else None), apart from the words this client puts before it ("the agent refused: ...").
+    plan_used_up reads them."""
 
-    def __init__(self, *args, code=None):
+    def __init__(self, *args, code=None, data=None, said=None):
         super().__init__(*args)
         self.code = code
+        self.data = data
+        self.said = said
 
 
 class AcpClosed(AcpError):
     """The agent's program has ended, or its pipe is gone."""
+
+
+# What tells that an agent's own plan has run out, read from the pinned adapters' installed code. Both
+# answer a failed session/prompt with a plain JSON-RPC error, since the operator declares no AIR
+# sessionFailure capability. Claude Code's (claude-agent-acp 0.102.0): code -32603 and the message
+# "Internal error: " followed by Claude Code's own words, which for a usage limit start with one of the
+# SDK's USAGE_LIMIT_ERROR_PREFIXES (sdk.d.ts line 10419 of claude-agent-sdk 0.3.321), copied exactly below;
+# a pin change that alters that list is a one-line update here. Its errorKind "rate_limit" alone is not
+# definite, since a passing 429 gives it too. Codex's (codex-acp 2.5.0): code -32603 and, in the error's
+# data, codexErrorInfo "usageLimitExceeded"; "rateLimitExceeded" is a separate, passing category. A full
+# bar on the home page is no sign either: with usage credits an agent keeps working past it.
+INTERNAL_ERROR = -32603
+INTERNAL_ERROR_WORDS = "Internal error: "       # before the words of Claude Code's own in the Claude agent's error
+CLAUDE_LIMIT_PREFIXES = (
+    "You've hit your",
+    "You've reached your",
+    "You're out of usage credits",
+    "Your org is out of usage \u00b7 add funds to continue",
+    "Your org is out of usage \u00b7 contact your admin",
+    "Your seat type doesn't include usage credits",
+    "Your seat type doesn't include usage",
+    "Your usage allocation has been disabled by your admin",
+    "Your group's usage limit is set to $0",
+    "Fable 5 requires usage credits",
+    "You're out of extra usage",
+    "Your seat type doesn't include extra usage",
+)
+CODEX_USAGE_LIMIT = "usageLimitExceeded"
+
+
+def plan_used_up(kind, error):
+    """Whether error, a refused request of an agent of this kind ("claude" or "codex", an entry's
+    limit_error in agents.py), is that agent's own usage-limit error: its plan has run out. Only
+    that is True; a rate limit, any other error, a closed program, another kind, and None are not."""
+    if not isinstance(error, AcpError) or isinstance(error, AcpClosed) or error.code != INTERNAL_ERROR:
+        return False
+    if kind == "claude":
+        said = error.said
+        return (isinstance(said, str) and said.startswith(INTERNAL_ERROR_WORDS)
+                and said[len(INTERNAL_ERROR_WORDS):].startswith(CLAUDE_LIMIT_PREFIXES))
+    if kind == "codex":
+        return isinstance(error.data, dict) and error.data.get("codexErrorInfo") == CODEX_USAGE_LIMIT
+    return False
 
 
 def clock():
@@ -1028,6 +1085,7 @@ class Client:
         self._turns = []                    # the prompts sent whose turn has not ended, oldest first
         self._ended = None                  # why the program ended, once it has
         self._replaying = False             # a session/load is under way: its history is read and dropped
+        self._history = None                # called with each update of that history, or None to drop them
         self._stderr = ""
         self._stderr_done = threading.Event()   # set once the program's error output has ended
         self._threads = []
@@ -1162,7 +1220,9 @@ class Client:
                     error = message["error"]
                     code = error.get("code") if isinstance(error.get("code"), int) else None
                     waiter.error = AcpError("the agent refused: %s" % (error.get("message") or error.get("code")),
-                                            code=code)
+                                            code=code,
+                                            data=error["data"] if isinstance(error.get("data"), dict) else None,
+                                            said=error["message"] if isinstance(error.get("message"), str) else None)
                 else:
                     waiter.result = message.get("result") if isinstance(message.get("result"), dict) else {}
                 self._finish(waiter)
@@ -1183,9 +1243,17 @@ class Client:
         update = params.get("update")
         if isinstance(update, dict):
             with self._lock:
-                if self._replaying:
-                    return      # the history of a conversation being loaded: read, and thrown away
+                replaying, sink = self._replaying, self._history
                 turn = self._turns[0] if self._turns else None
+            if replaying:
+                # the history of a conversation being loaded: read, and thrown away, or handed to the sink, which is
+                # called outside the lock and never feeds on_update, a turn or the limits file
+                if sink is not None and params.get("sessionId") == self.session_id:
+                    try:
+                        sink(update)
+                    except Exception:
+                        pass
+                return
             step = late = worker = cycle = None
             mine = params.get("sessionId") == self.session_id
             if mine:
@@ -1846,12 +1914,15 @@ class Client:
         self._options(result.get("configOptions"), result.get("modes"))
         return result
 
-    def resume_session(self, session_id, folder, how, meta=None, directories=None):
+    def resume_session(self, session_id, folder, how, meta=None, directories=None, history=None):
         """Pick up the conversation session_id, which this agent held before its
         program was ended, in folder: how is "resume" or "load" (way_back), with
         directories beside the folder as for new_session. The history a load
-        sends back is read and thrown away. Raises AcpError when the agent will
-        not (it no longer knows the conversation, say)."""
+        sends back is read and thrown away, unless history is given (a function
+        of one update): it is called with each update of the loaded session's
+        history, in order, on the reader thread, until the load is answered; a
+        resume sends no history, so it is never called then. Raises AcpError
+        when the agent will not (it no longer knows the conversation, say)."""
         if how not in ("resume", "load"):
             raise AcpError("the agent offers neither session/resume nor session/load")
         if not isinstance(folder, str) or not os.path.isabs(folder):
@@ -1867,12 +1938,14 @@ class Client:
         self.session_id = session_id
         with self._lock:
             self._replaying = how == "load"
+            self._history = history if self._replaying and callable(history) else None
         try:
             result = self.request("session/" + how, params, timeout=PICK_UP_SECONDS)
         finally:
             # the program sends the history before it answers, and this reads in order
             with self._lock:
                 self._replaying = False
+                self._history = None
         self.mode_id = None
         self._options(result.get("configOptions"), result.get("modes"))
         return result
