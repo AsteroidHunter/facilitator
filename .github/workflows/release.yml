@@ -169,6 +169,16 @@ jobs:
           npm --prefix desktop/electron run fetch-electron
           npm --prefix desktop/electron run fetch-electron -- --arch x64
 
+      - name: Make the build's Python (data/.venv)
+        # build.mjs makes the app's icons with scripts that run on data/.venv/bin/python3,
+        # and data/ is not in a fresh checkout. Nothing but the standard library is
+        # needed (sips and iconutil are the runner's own), so it holds no packages
+        run: |
+          set -euo pipefail
+          uv python install --no-bin 3.14
+          uv venv --managed-python --python 3.14 data/.venv
+          data/.venv/bin/python3 -c "import json, shutil, subprocess; print('python ok')"
+
       - name: Build the app for both chips (no identity yet)
         run: |
           set -euo pipefail

@@ -325,6 +325,20 @@ test("the release job reads the Apple ID's three secrets from the environment in
   for (const { name, at } of drafts) assert.ok(at > signAt, `${name} comes before the signing step`);
 });
 
+test("the release job makes data/.venv, which the icon scripts run on, before the build step", () => {
+  const workflow = fs.readFileSync(path.resolve(PROJECT, "..", "..", ".github", "workflows", "release.yml"), "utf8");
+  const code = workflow.split("\n").filter(line => !/^\s*#/.test(line)).join("\n");
+  const steps = code.split(/^ {6}- name: /m);
+  const order = steps.map(step => step.split("\n")[0]);
+  const made = order.indexOf("Make the build's Python (data/.venv)");
+  const build = order.indexOf("Build the app for both chips (no identity yet)");
+  assert.ok(made > 0 && build > made, "the Python is made before the build step");
+  assert.match(steps[made], /uv venv --managed-python --python 3\.14 data\/\.venv\n/);
+  // build.mjs runs the icon scripts on exactly that path
+  const buildScript = fs.readFileSync(path.join(SCRIPTS, "build.mjs"), "utf8");
+  assert.match(buildScript, /const PYTHON = path\.join\(WORKTREE, "data", "\.venv", "bin", "python3"\);/);
+});
+
 // stand-in commands that record what they were asked and return a line
 function note(calls: string[], name: string, value: object = {}) { calls.push(name); return { stand_in: name, ...value }; }
 function standIns(calls: string[]) {
