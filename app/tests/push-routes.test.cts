@@ -663,7 +663,8 @@ test("a reply on a question card pushes at once while its working card stays gre
   assert.equal((await post(`/reply?box=${question}`, "asks for:: [[Working under a question]]\nWhich sender address?")).status, 200);
   await pushesAfter(before + 1);
   assert.equal(pushes.length, before + 1, "more than one push for one question");
-  assert.deepEqual(decryptPush(pushes[before]), { box: question, title: "The question about the work" });
+  const note = decryptPush(pushes[before]).notification;
+  assert.deepEqual({ box: note.data.box, title: note.title }, { box: question, title: "The question about the work" });
   const boxes = (await api<BoardState>("/state")).body.boxes;
   assert.equal(boxes.find(b => b.id === question)!.asks?.to, working, "the question card reads as asking about the working card");
   assert.equal(boxes.find(b => b.id === working)!.state, "working", "the working card stays green");
