@@ -1473,6 +1473,7 @@ function takeBack(op: PhoneSendOp){
   if (!el) return;
   el.ta.value = el.ta.value.trim() ? el.ta.value.trimEnd() + "\n\n" + op.text : op.text;
   el.tick();
+  draftSave(op.box);   // the words are a draft again: kept here, and given to the board for the Mac
   drawSent(el, op.box);
   // taking one back makes room: a send held for want of it may go now
   if (el.meta.textContent.indexOf("send held") === 0 && ops.length < OPS_MAX) el.meta.textContent = "";
