@@ -109,7 +109,7 @@ import board as wire  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
 import operator_link  # noqa: E402
-from scratch_board import WindowBoard, until  # noqa: E402
+from scratch_board import WindowBoard, until, untimed  # noqa: E402
 
 LOGS = Path(tempfile.mkdtemp(prefix="autostart-logs-"))
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
@@ -681,7 +681,7 @@ class Autostart(unittest.TestCase):
     def prompts_seen(self):
         if not self.prompts.exists():
             return []
-        return [json.loads(line)["prompt"] for line in self.prompts.read_text().splitlines()]
+        return [untimed(json.loads(line)["prompt"]) for line in self.prompts.read_text().splitlines()]
 
     def entry(self, lane):
         try:

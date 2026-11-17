@@ -80,7 +80,7 @@ sys.path.insert(0, str(HERE.parent / "agent_operator"))
 import agent_operator  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, free_pair, until  # noqa: E402
+from scratch_board import WindowBoard, free_pair, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 INTRO_WORDS = "You are the Facilitator orchestrator"
@@ -173,7 +173,7 @@ class Reload(unittest.TestCase):
     def prompts_seen(self):
         if not self.prompts.exists():
             return []
-        return [json.loads(line)["prompt"] for line in self.prompts.read_text().splitlines()]
+        return [untimed(json.loads(line)["prompt"]) for line in self.prompts.read_text().splitlines()]
 
     def models_seen(self, what="model"):
         """The model (or mode, or effort) the agent was set to at each message, in order."""
