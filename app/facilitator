@@ -5920,16 +5920,17 @@ def app_move_may():
 
 def app_move_wanted():
     """Whether the update, run in a terminal, has the move into the app to do: its state file says
-    wanted or failed, and this folder may move. Not for an update the board started (the board,
-    restarted onto the new code, starts the job itself), and not for a checkout whose copy of
-    the program has no app_download.py."""
+    wanted or failed, or running or opened because the board it just restarted has started the
+    job (run_app_move then follows that job's state), and this folder may move. Not for an update
+    the board started (the board, restarted onto the new code, starts the job itself), and not
+    for a checkout whose copy of the program has no app_download.py."""
     if FROM_BOARD:
         return False
     try:
         record = json.loads((DATA / "app-move.json").read_text())
     except (OSError, ValueError):
         return False
-    if not isinstance(record, dict) or record.get("state") not in ("wanted", "failed"):
+    if not isinstance(record, dict) or record.get("state") not in ("wanted", "failed", "running", "opened"):
         return False
     try:
         import app_download

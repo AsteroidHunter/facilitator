@@ -1581,8 +1581,9 @@ test("an update the board started leaves the move to the board, and one with not
   assert.deepEqual(sectionTitles(board.stdout), ["1. Checkout", "2. Update steps", "3. Board"]);
   assert.ok(board.stdout.includes(RELOAD_LINE + " (from the pulled code)"), board.stdout);
   assert.ok(!board.stdout.includes("The Facilitator app"), board.stdout);
-  // the state a finished move leaves, or no state at all
-  for (const state of [{ state: "moved" }, { state: "running" }, { state: "opened" }, null]) {
+  // the state a finished move leaves, or no state at all (a run that is going or waiting on the app is
+  // followed: the tests of the board's own job, below)
+  for (const state of [{ state: "moved" }, null]) {
     const quiet = await movingWorld();
     if (state) await writeFile(moveState(quiet), JSON.stringify({ version: 1, run: 1, ...state }));
     else await rm(moveState(quiet), { force: true });
@@ -1600,6 +1601,113 @@ test("the program's folder without app_download.py is updated as before, with no
   const done = await world.update();
   assert.equal(done.code, 0, done.stdout + done.stderr);
   assert.deepEqual(sectionTitles(done.stdout), ["1. Checkout", "2. Update steps", "3. Board"]);
+});
+
+// the job the restarted board has already started, standing in for itself: a program that takes
+// data/.app-move.lock, writes the state it is given first and then each change a line of its input
+// gives (one JSON object, with this branch's app_download.write_state), and keeps the lock until it reads
+// "end". The update is run for real, with the real app_download.py and its follow
+const HELD_JOB = `import fcntl, json, os, sys
+folder = sys.argv[1]
+sys.path.insert(0, sys.argv[3])
+import app_download
+lock = open(os.path.join(folder, "data", ".app-move.lock"), "a+")
+fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+app_download.write_state(folder, **json.loads(sys.argv[2]))
+print("held", flush=True)
+for line in sys.stdin:
+    if line.strip() == "end":
+        break
+    app_download.write_state(folder, **json.loads(line))
+`;
+
+async function worldWithRealMove() {
+  const world = await makeWorld();
+  await world.push(await newVersionAndCli(world, await moveFiles()));
+  return world;
+}
+
+// a terminal update run with its output read as it comes, and the board's job holding the lock
+async function updateWhileBoardHolds(world: CliUpdateWorld, first: Record<string, unknown>) {
+  const { spawn }: typeof import("node:child_process") = require("node:child_process");
+  const job = spawn("python3", ["-B", "-c", HELD_JOB, world.user, JSON.stringify(first), ROOT], { cwd: world.base, env: world.env });
+  const jobOut: string[] = [];
+  job.stdout.on("data", chunk => jobOut.push(String(chunk)));
+  const held = await new Promise<boolean>(resolve => {
+    job.once("close", () => resolve(false));
+    const look = setInterval(() => { if (jobOut.join("").includes("held")) { clearInterval(look); resolve(true); } }, 20);
+    job.once("close", () => clearInterval(look));
+  });
+  assert.ok(held, "the stand-in for the board's job took the lock");
+  const update = spawn("python3", [world.cli, "update"], { cwd: world.base, env: world.env });
+  let stdout = "", stderr = "", closed = false;
+  update.stdout.on("data", chunk => { stdout += chunk; });
+  update.stderr.on("data", chunk => { stderr += chunk; });
+  const finished = new Promise<CliUpdateResult>(resolve => update.once("close", code => {
+    closed = true;
+    resolve({ code: code ?? 1, stdout, stderr });
+  }));
+  const say = (change: Record<string, unknown>) => job.stdin.write(JSON.stringify(change) + "\n");
+  // until the update has printed this, or ended without it
+  const seen = async (text: string) => {
+    const until = Date.now() + 30000;
+    while (!(stdout + stderr).includes(text)) {
+      if (closed || Date.now() > until) assert.fail(`the update never printed ${JSON.stringify(text)}:\n${stdout}${stderr}`);
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  };
+  const stop = () => { job.kill(); update.kill(); };
+  return { say, seen, finished, stop, end: () => job.stdin.write("end\n") };
+}
+
+test("a terminal update that finds the board's job running follows it, prints the same lines, and ends as it does when it runs the job", async () => {
+  const world = await worldWithRealMove();
+  const board = await updateWhileBoardHolds(world, { run: 1, state: "running", stage: "downloading", done: 0, total: 1000, release: "v0.2.2" });
+  try {
+    await board.seen("Downloading the Facilitator app");
+    board.say({ stage: "checking", done: 1000, total: 1000 });
+    await board.seen("✓ Downloaded the Facilitator app (");
+    board.say({ stage: "installing" });
+    await board.seen("✓ It is signed by Facilitator's developer and approved by Apple.");
+    board.say({ stage: "opening", bundle: "/Applications/Facilitator.app" });
+    await board.seen("Opening Facilitator. It moves your cards and settings in");
+    board.say({ state: "opened", stage: null });
+    board.say({ state: "moved", stage: null });
+    board.end();
+    const done = await board.finished;
+    assert.equal(done.code, 0, done.stdout + done.stderr);
+    assert.deepEqual(sectionTitles(done.stdout), ["1. Checkout", "2. Update steps", "3. Board", "4. The Facilitator app"]);
+    const lines = done.stdout.split("\n");
+    assert.ok(lines.indexOf("Facilitator now runs as a Mac app. This installs it and moves your board into it.") > lines.indexOf("4. The Facilitator app"));
+    for (const line of ["Downloading the Facilitator app", "✓ It is signed by Facilitator's developer and approved by Apple.",
+      "✓ Put Facilitator in /Applications.", "Opening Facilitator. It moves your cards and settings in",
+      "✓ Your board is in the Facilitator app now. Open Facilitator from your Applications folder from now on."])
+      assert.ok(lines.includes(line), `${line}\n${done.stdout}`);
+    assert.ok(lines.some(line => /^✓ Downloaded the Facilitator app \(\d+(\.\d)? (bytes|KB)\)\.$/.test(line)), done.stdout);
+    assert.ok(done.stdout.indexOf("Old version:") > 0, "the update's own report is still printed");
+    assert.ok(!done.stdout.includes(RELOAD_LINE), "the reload line is left out when this section ran:\n" + done.stdout);
+    assert.equal((await readMove(world)).state, "moved");
+  } finally {
+    board.stop();
+  }
+});
+
+test("a terminal update that finds the board's job already opened follows it to a failure, says why, and still ends well", async () => {
+  const world = await worldWithRealMove();
+  const board = await updateWhileBoardHolds(world, { run: 1, state: "opened", stage: null, bundle: "/Applications/Facilitator.app", release: "v0.2.2" });
+  try {
+    await board.seen("Facilitator now runs as a Mac app. This installs it and moves your board into it.");
+    board.say({ state: "failed", stage: null, why: "closed", detail: "the app closed before it moved the board in" });
+    board.end();
+    const done = await board.finished;
+    assert.equal(done.code, 0, done.stdout + done.stderr);
+    assert.deepEqual(sectionTitles(done.stdout), ["1. Checkout", "2. Update steps", "3. Board", "4. The Facilitator app"]);
+    assert.match(done.stderr, /⚠ Facilitator closed before it moved your board in\. Try again to open it\./);
+    assert.doesNotMatch(done.stderr, /tries again the next time/);
+    assert.match(done.stdout, /Facilitator updated\./);
+  } finally {
+    board.stop();
+  }
 });
 
 // ---- the hand-over from v0.3.72, the version a Chrome-version person has --------------
