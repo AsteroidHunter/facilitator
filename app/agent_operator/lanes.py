@@ -3018,6 +3018,10 @@ class Orchestrator:
                 job, key, task, binding = self._binds.get(timeout=1)
             except queue.Empty:
                 continue
+            if self.stopping.is_set():
+                if binding is not None:
+                    binding.done.set()
+                break       # the agent is being ended (end puts a "stop" to wake this thread)
             try:
                 self._bind_one(job, task, binding)
             except Exception as problem:
@@ -4294,6 +4298,7 @@ class Orchestrator:
         self.stopping.set()
         with self._ask_ready:
             self._ask_ready.notify_all()
+        self._binds.put(("stop", None, None, None))     # the binder ends at once, not at its next look
         if self.client is not None:
             self._close()
         self.api.abort()

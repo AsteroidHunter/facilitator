@@ -299,6 +299,19 @@ class Binder(unittest.TestCase):
     def info(task="a1", tag=None):
         return {"name": "beta", "tag": tag, "task": task, "run": "r1"}
 
+    def test_an_end_leaves_the_binder_at_once(self):
+        # the agent's end waits for its threads: the binder's wait for its next job does not hold it up
+        mine, owner = self.orchestrator(FakeBoard(200, {"ok": True, "box": None}))
+        binder = [t for t in threading.enumerate() if getattr(t, "_target", None) == mine._binder]
+        self.assertEqual(len(binder), 1)
+        mine.client = None
+        mine.api = SimpleNamespace(abort=lambda: None)
+        started = time.monotonic()
+        mine.end()
+        binder[0].join(5)
+        self.assertFalse(binder[0].is_alive())
+        self.assertLess(time.monotonic() - started, 0.5, "the end waited for the binder's next look")
+
     def test_a_subagent_is_asked_for_on_a_thread_of_its_own_and_ties_to_the_card_the_board_gave(self):
         board = FakeBoard(200, {"ok": True, "box": "m9"})
         mine, owner = self.orchestrator(board)
