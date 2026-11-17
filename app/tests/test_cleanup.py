@@ -573,6 +573,29 @@ class CleanupTest(unittest.TestCase):
         self.assertFalse(os.path.lexists(f.home / ".local/share/facilitator/bin/facilitator"))
         self.assertTrue((f.python / "lib" / "os.py").exists())
 
+    def test_a_note_for_the_app_in_the_profile_changes_nothing_cleanup_or_uninstall_does(self):
+        """A Chrome-version board's update leaves move-from.json beside the app's board folder
+        until the app moves the board in or refuses; it is the app's file like its settings, and
+        every command ends as it does without it."""
+        for command, args, answers, board in (("cleanup", (), "\n", None), ("cleanup", ("--delete-data",), "y\n", None),
+                                              ("uninstall", ("--keep-data",), None, "clone"),
+                                              ("uninstall", ("--delete-data",), "y\n", "clone")):
+            with_note, without = Fixture(), Fixture()
+            self.addCleanup(with_note.clean)
+            self.addCleanup(without.clean)
+            (with_note.library / "move-from.json").write_text(json.dumps({"version": 1, "old": "/somewhere/clone", "board_up": True}))
+            a = with_note.run(self, *args, answers=answers, command=command, board=with_note.clone if board else None)
+            b = without.run(self, *args, answers=answers, command=command, board=without.clone if board else None)
+            self.assertEqual(a.returncode, b.returncode, (command, args, a.stdout + a.stderr))
+            # what is left, by name and kind (the files hold their own fixture's paths)
+            kinds = lambda root: {k: v[0] for k, v in tree(root).items() if k != "move-from.json"}
+            self.assertEqual(kinds(with_note.library), kinds(without.library), (command, args))
+            normal = lambda done, f: (done.stdout + done.stderr).replace(str(f.dir), "<dir>")
+            self.assertEqual(normal(a, with_note), normal(b, without), (command, args))
+            # a note left where the profile is taken goes with it, and stays where it is kept
+            kept = os.path.lexists(without.library)
+            self.assertEqual(os.path.lexists(with_note.library / "move-from.json"), kept, (command, args))
+
     def test_refused_anywhere_but_the_downloaded_apps_own_board_folder(self):
         f = self.f
         # a cloned folder

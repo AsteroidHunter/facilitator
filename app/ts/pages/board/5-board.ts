@@ -9365,12 +9365,15 @@ async function deskCopy(reading: DeskHeld["reading"], pause: () => Promise<unkno
 // itself again once; the board answers that open with its own page saying to
 // open the board in the Facilitator app. The mark kept for this tab stops a page
 // that is refused again from opening itself over and over, and the next good
-// reading lets it go
+// reading lets it go. While the move into the Mac app covers the page and asks
+// the port itself (appMoveView), the app's board turning this window away is the
+// move's end, which the cover says on its last message: the page does not open
+// itself again over it
 const LOCK_RELOAD_MARK = "facilitator-lock-reload";
 const LOCK_REFUSED = "the board's lock refused this window";
 function lockRefused(){
   try {
-    if (!sessionStorage.getItem(LOCK_RELOAD_MARK)){
+    if (!sessionStorage.getItem(LOCK_RELOAD_MARK) && !appMoves.asksPort()){
       sessionStorage.setItem(LOCK_RELOAD_MARK, "1");
       location.reload();
     }
@@ -9470,7 +9473,7 @@ const restart = restartCover({
     return !!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
   },
   held: () => !!window.macPhoneHost?.active() || fileNavUnsaved(),
-  back: () => updates.mode() === "work" || updates.mode() === "told" || updates.mode() === "note",
+  back: () => updates.mode() === "work" || updates.mode() === "told" || updates.mode() === "note" || appMoves.isOpen(),
   reload: () => location.reload(),
 });
 
@@ -9550,10 +9553,13 @@ async function poll(timed = false){
     try { setupWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
+    try { appMoveWatch(clock); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
     try { speechWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
-    try { if (!setupCover.isOpen()) crashNotices(clock.crashes, updates.mode() === "note"); } catch (e) {
+    try { if (!setupCover.isOpen() && !appMoves.isOpen()) crashNotices(clock.crashes, updates.mode() === "note"); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
     // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
@@ -9582,6 +9588,10 @@ async function poll(timed = false){
   try { setupWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
+  // and whether this board's move into the Mac app covers it
+  try { appMoveWatch(state); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
   // and whether speech to text is armed, on its own try for the same reason
   try { speechWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
@@ -9589,7 +9599,7 @@ async function poll(timed = false){
   // and whether an agent that stopped unexpectedly has a pop-up to show (crashNotices,
   // card-logic.js), on its own try for the same reason; while the downloads the
   // agents wait on cover the board it waits for them, one screen at a time
-  try { if (!setupCover.isOpen()) crashNotices(state.crashes, updates.mode() === "note"); } catch (e) {
+  try { if (!setupCover.isOpen() && !appMoves.isOpen()) crashNotices(state.crashes, updates.mode() === "note"); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
@@ -10794,7 +10804,7 @@ const updates = updateView(document.body, {
   ...(window.facilitatorApp ? { restart: () => window.facilitatorApp!.restartForUpdate() } : {}),
 });
 function updateWatch(state: BoardReading){
-  updates.see(state.update, !!state.onboarding || !!onboard.frame || setupCover.isOpen());
+  updates.see(state.update, !!state.onboarding || !!onboard.frame || setupCover.isOpen() || appMoves.isOpen());
   // the update's progress coming up over a cover that was up puts the cover away:
   // one screen at a time
   restart.recheck();
@@ -10811,8 +10821,28 @@ const setupCover = setupView(document.body, {
   refresh: () => poll(),
 });
 function setupWatch(state: BoardReading){
-  setupCover.see(state.setup, !!state.onboarding || !!onboard.frame || updates.mode() !== "shut" ||
+  setupCover.see(state.setup, !!state.onboarding || !!onboard.frame || updates.mode() !== "shut" || appMoves.isOpen() ||
     document.body.classList.contains("phoneview-active"));
+}
+
+// ---- the move into the Mac app -------------------------------------------------
+// the cover over the whole board while this Chrome-version board moves into the Mac app
+// (appMoveView in card-logic.js), put up by the board's readings (appMove) from the moment the
+// update asks for it. it stands over every screen of the page, the board's own "not answering"
+// line and the restart cover included, which stay back while it shows, so the person sees the
+// move and its last message and not a board that went quiet; and it holds back the update's
+// pop-up and the downloads' cover, one screen at a time. only the Mac board's page has it: the
+// phone's page does not, so it stands over the Mac's narrow view too, which shows the phone's page.
+// its own watch asks the port (GET /app-move) once the app is opened, since the board these
+// readings come from is stopped for the app's
+const appMoves = appMoveView(document.body, {
+  ask: () => fetch("/app-move", { cache: "no-store", signal: AbortSignal.timeout(2000) })
+    .then(async r => ({ status: r.status, body: r.ok ? await r.json() : null })).catch<null>(() => null),
+  again: () => fetch("/app-move/again", { method: "POST" }).then(r => r.status).catch(() => 0),
+  refresh: () => poll(),
+});
+function appMoveWatch(state: BoardReading){
+  appMoves.see(state.appMove, !!state.onboarding || !!onboard.frame);
 }
 
 // ---- speech to text --------------------------------------------------------

@@ -234,6 +234,18 @@ interface SetupReading {
   again?: boolean;
 }
 
+// where the move of this Chrome-version board into the Mac app stands, on every reading while the job has
+// a state and the folder may move (_app_move_reading): the run, the state, the step while it runs, the
+// bytes of the download and the cause of a failure
+interface AppMoveReading {
+  run: number;
+  state: "wanted" | "running" | "opened" | "moved" | "failed";
+  stage: "downloading" | "checking" | "installing" | "opening" | null;
+  done: number | null;
+  total: number | null;
+  why: string | null;
+}
+
 // a quick note without its words (_quicknote_meta)
 interface QuickNoteMeta {
   id: string;
@@ -305,6 +317,8 @@ interface BoardState {
   onboarding?: boolean;
   update?: UpdateReading;
   setup?: SetupReading;
+  // the move of this Chrome-version board into the Mac app (_app_move_reading)
+  appMove?: AppMoveReading;
   // speech to text in the reply box: the provider whose key the board keeps, on
   // every reading while one is kept, and absent otherwise
   speech?: SpeechFlag;

@@ -131,7 +131,12 @@ function installLine(text: string): string {
 const LINKS = ["https://code.claude.com/docs/en/setup", "https://learn.chatgpt.com/docs/codex/cli"];
 
 // only a release build, outside a test run, that is not already in an Applications
-// folder (electron says so through app.isInApplicationsFolder) moves itself
+// folder (electron says so through app.isInApplicationsFolder) moves itself. electron's
+// answer counts every Applications folder: its source (electron_bundle_mover.mm in
+// shell/browser/ui/cocoa, read at v44.11.3) is true for a bundle under any domain's
+// Applications folder, /Applications and the personal ~/Applications the move into the
+// app falls back to, and for a bundle with an Applications folder anywhere in its path.
+// A copy in ~/Applications never moves itself, so nothing here looks at paths
 function movesToApplications({ layout, testRun, inApplications }: MoveFacts): boolean {
   return layout === "app" && !testRun && !inApplications;
 }

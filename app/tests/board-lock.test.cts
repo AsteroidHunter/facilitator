@@ -161,6 +161,9 @@ function pageCode(source: string, start: string, end: string, tail: string, cook
     sessionStorage: { getItem: k => (marks.has(k) ? marks.get(k) : null), setItem: (k, v) => marks.set(k, String(v)),
                       removeItem: k => marks.delete(k) },
     location: { reload: () => opened.push("reload"), replace: to => opened.push(to) },
+    // the Mac page's cover over a move into the app (appMoveView), not up: it holds the page's
+    // own opening only while it asks the port itself (app-move-view-unit.test.cts)
+    appMoves: { asksPort: () => false },
     async fetch(route) {
       const r = await raw("GET", route, { headers: { ...page(), ...(cookie() ? { Cookie: cookie() } : {}) } });
       return { status: r.status, ok: r.status >= 200 && r.status < 300, json: async () => JSON.parse(r.text) };

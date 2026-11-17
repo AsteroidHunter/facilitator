@@ -4,7 +4,7 @@ const { after, test }: typeof import("node:test") = require("node:test");
 const { execFile }: typeof import("node:child_process") = require("node:child_process");
 const { createServer }: typeof import("node:net") = require("node:net");
 const { createServer: createHttpServer }: typeof import("node:http") = require("node:http");
-const { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { existsSync }: typeof import("node:fs") = require("node:fs");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
@@ -82,7 +82,9 @@ async function makeKey(world: CliUpdateWorld, name: string) {
 // clone that pushes, signing with the maintainer's throwaway key). listed:
 // the keys made and put in the seed's signers file; signers: that file's text
 // instead (null: no file); cli: the command's text instead of this one.
-async function makeWorld({ seedSteps = {}, listed = ["maintainer"], signers, cli }: { seedSteps?: Record<string, string>; listed?: string[]; signers?: string | null; cli?: string } = {}) {
+// seedTag: the seed is that tag's whole tree (git archive), the way an older version's checkout
+// was, with only the signers file the world's throwaway key signs for
+async function makeWorld({ seedSteps = {}, listed = ["maintainer"], signers, cli, seedTag }: { seedSteps?: Record<string, string>; listed?: string[]; signers?: string | null; cli?: string; seedTag?: string } = {}) {
   const base = await realpath(await mkdtemp(path.join(tmpdir(), "facilitator-cli-update-")));
   dirs.push(base);
   const world = {
@@ -136,17 +138,23 @@ async function makeWorld({ seedSteps = {}, listed = ["maintainer"], signers, cli
   // laid out as the repository is: the launcher and .gitignore at the top, the
   // command and what it reads in app/
   await mkdir(path.join(seed, "app", "updates"), { recursive: true });
-  await copyFile(path.join(ROOT, "..", "facilitator"), path.join(seed, "facilitator"));
-  if (cli === undefined) await copyFile(path.join(ROOT, "facilitator"), path.join(seed, "app", "facilitator"));
-  else await writeFile(path.join(seed, "app", "facilitator"), cli);
-  await copyFile(path.join(ROOT, "data_folder.py"), path.join(seed, "app", "data_folder.py"));
-  await copyFile(path.join(ROOT, "mac_tools.py"), path.join(seed, "app", "mac_tools.py"));
-  await copyFile(path.join(ROOT, "..", ".gitignore"), path.join(seed, ".gitignore"));
   const signersText = signers === undefined ? Object.values(world.keyed).map(key => key.line + "\n").join("") : signers;
-  if (signersText !== null) await writeFile(path.join(seed, "app", "update-signers"), signersText);
-  await copyFile(path.join(ROOT, "updates", "README.md"), path.join(seed, "app", "updates", "README.md"));
-  await writeFile(path.join(seed, "app", "index.html"), '<html><body><span id="npversion">v0.2.1</span></body></html>\n');
-  await writeFile(path.join(seed, "app", "requirements.txt"), "\n");
+  if (seedTag) {
+    await run("sh", ["-c", 'git -C "$1" archive "$2" | tar -x -C "$3"', "sh", path.join(ROOT, ".."), seedTag, seed], { cwd: base, env: world.env })
+      .then(done => assert.equal(done.code, 0, done.stderr));
+    if (signersText !== null) await writeFile(path.join(seed, "app", "update-signers"), signersText);
+  } else {
+    await copyFile(path.join(ROOT, "..", "facilitator"), path.join(seed, "facilitator"));
+    if (cli === undefined) await copyFile(path.join(ROOT, "facilitator"), path.join(seed, "app", "facilitator"));
+    else await writeFile(path.join(seed, "app", "facilitator"), cli);
+    await copyFile(path.join(ROOT, "data_folder.py"), path.join(seed, "app", "data_folder.py"));
+    await copyFile(path.join(ROOT, "mac_tools.py"), path.join(seed, "app", "mac_tools.py"));
+    await copyFile(path.join(ROOT, "..", ".gitignore"), path.join(seed, ".gitignore"));
+    if (signersText !== null) await writeFile(path.join(seed, "app", "update-signers"), signersText);
+    await copyFile(path.join(ROOT, "updates", "README.md"), path.join(seed, "app", "updates", "README.md"));
+    await writeFile(path.join(seed, "app", "index.html"), '<html><body><span id="npversion">v0.2.1</span></body></html>\n');
+    await writeFile(path.join(seed, "app", "requirements.txt"), "\n");
+  }
   for (const [name, text] of Object.entries(seedSteps)) {
     await writeFile(path.join(seed, "app", "updates", name), text);
   }
@@ -1390,4 +1398,259 @@ test("in the downloaded app's board folder with the board down, update says to o
   assert.equal(down.result.stderr.trim(),
     "⚠ Facilitator is not open, so it cannot look for an update. Open Facilitator, then run facilitator update again.");
   assert.equal(down.gitCalls, false, "git was run");
+});
+
+// ---- the move into the Mac app (app/app_download.py, updates/0002) ---------------------
+
+const MOVE_STEP = "0002-move-into-the-mac-app.py";
+const { execFileSync }: typeof import("node:child_process") = require("node:child_process");
+
+// the files the update step and the job need, as the pulled code carries them
+async function moveFiles() {
+  const read = (name: string) => readFile(path.join(ROOT, name), "utf8");
+  return {
+    [`app/updates/${MOVE_STEP}`]: await read(`updates/${MOVE_STEP}`),
+    "app/app_download.py": await read("app_download.py"),
+    "app/app_move.py": await read("app_move.py"),
+    "app/release-feed.json": await read("release-feed.json"),
+  };
+}
+
+async function worldWithMoveFiles() {
+  const world = await makeWorld();
+  await world.push(await moveFiles());
+  await world.mustGit(world.user, "pull", "--ff-only");
+  return world;
+}
+
+const moveState = (world: CliUpdateWorld) => path.join(world.user, "data", "app-move.json");
+async function readMove(world: CliUpdateWorld) {
+  return existsSync(moveState(world)) ? JSON.parse(await readFile(moveState(world), "utf8")) : null;
+}
+const runStep = (world: CliUpdateWorld) =>
+  run("python3", [path.join(world.user, "app", "updates", MOVE_STEP)], { cwd: world.user, env: world.env });
+
+test("the step that asks for the move into the Mac app writes wanted once, for a folder that may move, and prints nothing", async () => {
+  const world = await worldWithMoveFiles();
+  const first = await runStep(world);
+  assert.deepEqual([first.code, first.stdout, first.stderr], [0, "", ""]);
+  const state = await readMove(world);
+  assert.equal(state.state, "wanted");
+  assert.equal(state.run, 0);
+  assert.equal(state.version, 1);
+  assert.equal((await stat(moveState(world))).mode & 0o777, 0o600);
+  // asked once: a run that is going, done or waiting on the app is left as it is
+  for (const was of ["wanted", "running", "opened", "moved"]) {
+    await writeFile(moveState(world), JSON.stringify({ ...state, state: was, run: 3 }));
+    assert.equal((await runStep(world)).code, 0);
+    assert.deepEqual(await readMove(world), { ...state, state: was, run: 3 }, was);
+  }
+  // a failed run is asked for again, and keeps its number
+  await writeFile(moveState(world), JSON.stringify({ ...state, state: "failed", run: 3, why: "network" }));
+  assert.equal((await runStep(world)).code, 0);
+  const again = await readMove(world);
+  assert.equal(again.state, "wanted");
+  assert.equal(again.run, 3);
+});
+
+test("the step asks for nothing in a developer's folder, the app's own, a Uno board or one already moved", async () => {
+  const world = await worldWithMoveFiles();
+  const data = path.join(world.user, "data");
+  const cases: Record<string, () => Promise<void>> = {
+    "developer install": () => writeFile(path.join(data, ".facilitator-install.json"), JSON.stringify({ "tests/node_modules": "directory" })),
+    "recorded node": () => writeFile(path.join(data, "desktop-app.json"), JSON.stringify({ node: "/n", npm: "/p" })),
+    "app layout": () => writeFile(path.join(world.user, "program.json"), JSON.stringify({ layout: "app" })),
+    "Uno board": async () => {
+      await writeFile(path.join(world.user, "program.json"), JSON.stringify({ layout: "app" }));
+      await writeFile(path.join(world.user, "uno.json"), JSON.stringify({ version: 1, checkout: "/somewhere" }));
+    },
+    "moved": () => writeFile(path.join(data, ".moved-to-app.json"), "{}"),
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    for (const leftover of [".facilitator-install.json", "desktop-app.json", ".moved-to-app.json", "app-move.json"]) await rm(path.join(data, leftover), { force: true });
+    for (const leftover of ["program.json", "uno.json"]) await rm(path.join(world.user, leftover), { force: true });
+    await make();
+    const done = await runStep(world);
+    assert.equal(done.code, 0, `${name}: ${done.stderr}`);
+    assert.equal(existsSync(moveState(world)), false, name);
+  }
+});
+
+test("a step that cannot write its file stops the update, is not recorded, and runs again next time", async () => {
+  const world = await worldWithMoveFiles();
+  await chmod(path.join(world.user, "data"), 0o500);
+  try {
+    assert.equal((await runStep(world)).code, 1);
+  } finally {
+    await chmod(path.join(world.user, "data"), 0o700);
+  }
+  assert.equal(existsSync(moveState(world)), false);
+});
+
+// the job stands in for itself in the terminal path: a program that tells its observer each state
+// FAKE_MOVE_STATES names, then answers the last, so what the update prints and ends with is read
+// without a download
+const FAKE_DOWNLOAD = `import json, os
+AUTOMATIC = ("network", "server", "checksum", "disk", "signature", "install", "other")
+def may_move(folder):
+    return True
+def run_or_follow(folder, observe=None, board_up=lambda: False, **options):
+    states = json.loads(os.environ["FAKE_MOVE_STATES"])
+    for state in states:
+        observe(state)
+    return states[-1]
+`;
+const MOVED_STATES = JSON.stringify([
+  { state: "running", stage: "downloading", done: 0, total: 1000 },
+  { state: "running", stage: "checking", done: 1000, total: 1000 },
+  { state: "running", stage: "installing", done: 1000, total: 1000 },
+  { state: "running", stage: "opening", bundle: "/Applications/Facilitator.app", done: 1000, total: 1000 },
+  { state: "opened", stage: null },
+  { state: "moved", stage: null },
+]);
+const FAILED_STATES = JSON.stringify([
+  { state: "running", stage: "downloading", done: 0, total: 1000 },
+  { state: "failed", stage: null, why: "network" },
+]);
+
+async function movingWorld() {
+  const world = await makeWorld();
+  await world.push(await newVersionAndCli(world, { "app/app_download.py": FAKE_DOWNLOAD }));
+  await mkdir(path.join(world.user, "data"), { recursive: true });
+  await writeFile(moveState(world), JSON.stringify({ version: 1, run: 0, state: "wanted" }));
+  return world;
+}
+
+test("a terminal update with the move wanted runs it after the board, prints its section and closes on its last line", async () => {
+  const world = await movingWorld();
+  const done = await world.update({ FAKE_MOVE_STATES: MOVED_STATES });
+  assert.equal(done.code, 0, done.stdout + done.stderr);
+  assert.deepEqual(sectionTitles(done.stdout), ["1. Checkout", "2. Update steps", "3. Board", "4. The Facilitator app"]);
+  const lines = done.stdout.split("\n");
+  assert.ok(lines.indexOf("Facilitator now runs as a Mac app. This installs it and moves your board into it.") > lines.indexOf("4. The Facilitator app"));
+  assert.ok(lines.some(line => /^✓ Downloaded the Facilitator app \(\d+(\.\d)? (bytes|KB)\)\.$/.test(line)), done.stdout);
+  for (const line of ["✓ It is signed by Facilitator's developer and approved by Apple.", "✓ Put Facilitator in /Applications.",
+    "Downloading the Facilitator app", "Opening Facilitator. It moves your cards and settings in",
+    "✓ Your board is in the Facilitator app now. Open Facilitator from your Applications folder from now on."])
+    assert.ok(lines.includes(line), `${line}\n${done.stdout}`);
+  assert.ok(done.stdout.indexOf("Old version:") > 0, "the update's own report is still printed");
+  assert.ok(!done.stdout.includes(RELOAD_LINE), "the reload line is left out when this section ran:\n" + done.stdout);
+});
+
+test("a move that fails in a terminal update says why and when it is tried again, and the update still ends well", async () => {
+  const world = await movingWorld();
+  const done = await world.update({ FAKE_MOVE_STATES: FAILED_STATES });
+  assert.equal(done.code, 0, done.stdout + done.stderr);
+  assert.match(done.stderr, /⚠ The Facilitator app could not be downloaded\. Check that the Mac is connected to the internet, then try again\./);
+  assert.match(done.stderr, /^  Facilitator tries again the next time the board starts\. To try again now, run: facilitator app install$/m);
+  assert.match(done.stdout, /Facilitator updated\./);
+  assert.match(done.stdout, /New version: v0\.2\.2/);
+  // another cause that is not tried again by itself says only its own line
+  const other = await movingWorld();
+  const holds = JSON.stringify([{ state: "failed", stage: null, why: "holds-board" }]);
+  const held = await other.update({ FAKE_MOVE_STATES: holds });
+  assert.equal(held.code, 0, held.stdout + held.stderr);
+  assert.match(held.stderr, /⚠ The Facilitator app on this Mac already has a board of its own, so this board was not moved into it\./);
+  assert.doesNotMatch(held.stderr, /tries again the next time/);
+});
+
+test("an update the board started leaves the move to the board, and one with nothing asked has no such section", async () => {
+  const world = await movingWorld();
+  const board = await world.update({ FAKE_MOVE_STATES: MOVED_STATES, FACILITATOR_UPDATE_FROM_BOARD: "1" });
+  assert.equal(board.code, 0, board.stdout + board.stderr);
+  assert.deepEqual(sectionTitles(board.stdout), ["1. Checkout", "2. Update steps", "3. Board"]);
+  assert.ok(board.stdout.includes(RELOAD_LINE + " (from the pulled code)"), board.stdout);
+  assert.ok(!board.stdout.includes("The Facilitator app"), board.stdout);
+  // the state a finished move leaves, or no state at all
+  for (const state of [{ state: "moved" }, { state: "running" }, { state: "opened" }, null]) {
+    const quiet = await movingWorld();
+    if (state) await writeFile(moveState(quiet), JSON.stringify({ version: 1, run: 1, ...state }));
+    else await rm(moveState(quiet), { force: true });
+    const done = await quiet.update({ FAKE_MOVE_STATES: MOVED_STATES });
+    assert.equal(done.code, 0, done.stdout + done.stderr);
+    assert.deepEqual(sectionTitles(done.stdout), ["1. Checkout", "2. Update steps", "3. Board"], JSON.stringify(state));
+  }
+});
+
+test("the program's folder without app_download.py is updated as before, with no section for the move", async () => {
+  const world = await makeWorld();
+  await world.push(await newVersionAndCli(world));
+  await mkdir(path.join(world.user, "data"), { recursive: true });
+  await writeFile(moveState(world), JSON.stringify({ version: 1, run: 0, state: "wanted" }));
+  const done = await world.update();
+  assert.equal(done.code, 0, done.stdout + done.stderr);
+  assert.deepEqual(sectionTitles(done.stdout), ["1. Checkout", "2. Update steps", "3. Board"]);
+});
+
+// ---- the hand-over from v0.3.72, the version a Chrome-version person has --------------
+
+// this branch's program as a signed commit on the world's main: its tracked files under app/, the
+// launcher and .gitignore, the world's own signers file in place of the real one, so v0.3.72's
+// own update pulls it as it would pull a release
+async function pushBranchTree(world: CliUpdateWorld) {
+  const repo = path.resolve(ROOT, "..");
+  // what git holds or would (a file not yet committed counts, one the ignore file names does not)
+  const tracked = execFileSync("git", ["-C", repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "app", "facilitator", ".gitignore"], { maxBuffer: 1 << 26 })
+    .toString().split("\0").filter(Boolean).filter(name => !name.startsWith("app/tests/") && existsSync(path.join(repo, name)));
+  await world.mustGit(world.dev, "pull", "--ff-only");
+  for (const gone of ["app", "facilitator", ".gitignore"]) await rm(path.join(world.dev, gone), { recursive: true, force: true });
+  for (const name of tracked) {
+    await mkdir(path.dirname(path.join(world.dev, name)), { recursive: true });
+    await copyFile(path.join(repo, name), path.join(world.dev, name));
+  }
+  await writeFile(path.join(world.dev, "app", "update-signers"), Object.values(world.keyed).map(key => key.line + "\n").join(""));
+  await world.mustGit(world.dev, "add", "-A");
+  await world.mustGit(world.dev, "commit", "-q", "-m", "This branch");
+  await world.mustGit(world.dev, "push", "origin", "main");
+  return world.mustGit(world.dev, "rev-parse", "HEAD");
+}
+
+test("a v0.3.72 board's own update hands over to this branch: the step runs, the move is wanted, and only the stages it reads are written", async () => {
+  const world = await makeWorld({ seedTag: "v0.3.72" });
+  const before = await world.head();
+  const pushed = await pushBranchTree(world);
+  assert.notEqual(before, pushed);
+  // the update v0.3.72's board starts when the person says Yes
+  const done = await world.update({ FACILITATOR_UPDATE_FROM_BOARD: "1" });
+  assert.equal(done.code, 0, done.stdout + done.stderr);
+  assert.equal(await world.head(), pushed);
+  assert.ok(done.stdout.includes(`${MOVE_STEP} done.`), done.stdout);
+  assert.ok(Object.keys((await world.record()).ran).includes(MOVE_STEP));
+  const state = await readMove(world);
+  assert.equal(state.state, "wanted");
+  assert.equal(state.run, 0);
+  // v0.3.72's page knows only these words; any other falls back to its first
+  const stages = done.stdout.split("\n").filter(line => line.startsWith("@stage ")).map(line => line.slice(7).trim());
+  assert.ok(stages.length >= 2, done.stdout);
+  for (const stage of stages) assert.ok(["downloading", "setting-up", "restarting"].includes(stage), stage + "\n" + done.stdout);
+  assert.deepEqual(stages.slice(0, 2), ["downloading", "setting-up"]);
+  // nothing of the move is done by the update the board started: the board, restarted onto the new code, does it
+  assert.ok(!done.stdout.includes("The Facilitator app"), done.stdout);
+});
+
+test("on the pulled code of that hand-over the board is restarted after the step has run, and says restarting", async () => {
+  const world = await makeWorld({ seedTag: "v0.3.72" });
+  const before = await world.head();
+  await pushBranchTree(world);
+  await world.mustGit(world.user, "pull", "--ff-only");
+  const r: { calls: string[]; out: string; ran: string[] } = await drive(world, `
+calls = []
+cli.ensure_uv = lambda quiet=False: "/fake/uv"
+cli.ensure_env = lambda uv, quiet=False: False
+cli.board_running = lambda port: True
+cli.load_config = lambda: {"port": 9, "lanes": []}
+cli.server_process = lambda port: ((4242, "server"), None)
+cli.board_elsewhere = lambda port: None
+cli.stop_server = lambda owner, port: calls.append("restart")
+cli.port_free = lambda port: True
+cli.start_and_confirm = lambda port: (None, None)
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    cli.cmd_update_steps(["_update-steps", "--from-version", "v0.3.72", "--pulled", "--from-commit", ${JSON.stringify(before)}])
+print(json.dumps({"calls": calls, "out": out.getvalue(), "ran": sorted(cli.read_update_record())}))`, { FACILITATOR_UPDATE_FROM_BOARD: "1" });
+  assert.deepEqual(r.calls, ["restart"], "the restart was asked for");
+  assert.ok(r.ran.includes(MOVE_STEP), "the step ran before it");
+  assert.deepEqual(r.out.split("\n").filter(line => line.startsWith("@stage ")), ["@stage restarting"]);
+  assert.ok(existsSync(moveState(world)));
+  assert.equal(JSON.parse(await readFile(moveState(world), "utf8")).state, "wanted");
 });

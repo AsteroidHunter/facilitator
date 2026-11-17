@@ -976,6 +976,14 @@ Endpoints:
                                agents wait on). {ok}; 409 while no download
                                failed. From the Mac's own page or the
                                signed-in phone, never an agent
+  GET  /app-move            -> where this Chrome-version board's move into the
+                               Mac app stands, as every reading carries it
+                               (appMove), with the board's epoch (see the move
+                               into the Mac app). Local only
+  POST /app-move/again      -> Try again, on the cover a failed move leaves up:
+                               starts the job once more. {ok}; 409 while one
+                               runs or when none failed. From the Mac's own
+                               page, never an agent
   POST /feedback            -> body = {"message": "<words>"}: the feedback box in
                                Settings, Improvements, on the Mac board and the
                                phone. Sends one "feedback sent" message to
@@ -1959,6 +1967,12 @@ try:
     import uno
 except ImportError:
     uno = None
+# the move of a Chrome-version board into the Mac app (app_download.py, the move into
+# the Mac app, below). A copy of the board without the file has no move to show or start
+try:
+    import app_download
+except ImportError:
+    app_download = None
 
 HERE = Path(__file__).resolve().parent
 # the checkout, the folder that was cloned: app/, which holds this file and the
@@ -8248,6 +8262,7 @@ def _quiet_fields() -> dict:
         "phoneOff": _serve_hold,
         "update": _update_reading(),
         "setup": _setup_reading(),
+        "appMove": _app_move_reading(),
         "onboarding": _profile_needed(),
         "settingsRev": _settings_rev(),
         "version": _reading_version(),
@@ -8323,6 +8338,11 @@ def _get_state(q: Query, _):
         setup = _setup_reading()
         if setup:
             reading["setup"] = setup
+        # and the move of this Chrome-version board into the Mac app, while the job has a
+        # state and the folder may move, so every open board window covers the board
+        move = _app_move_reading()
+        if move:
+            reading["appMove"] = move
         # a page that names since reads lean (_desk_reading), and a blank since
         # is its first reading, so the blank is looked for in the raw query
         named = parse_qs(q.raw, keep_blank_values=True)
@@ -18259,6 +18279,9 @@ def _update_clock() -> None:
             wanted = _update_wanted()
             if wanted and time.time() >= _update_due:
                 _update_look()
+                # a move into the app that failed for a cause that may pass is tried again with
+                # each daily look
+                _app_move_after_look()
             elif wanted and _update_waiting():
                 _update_fit = _update_checkout()
         except Exception as e:
@@ -18576,6 +18599,141 @@ def _post_setup_again(q: Query, _):
     if _remote is None or not _remote.setup_again():
         return 409, {"error": "no download failed"}
     _info("setup", outcome="again")
+    return 200, {"ok": True}
+
+
+# ---- the move into the Mac app -----------------------------------------------------------
+# A cloned folder on a Mac that is not a developer's moves its board into the Mac app with
+# the update: a numbered update step (updates/0002) writes {"state": "wanted"} into
+# data/app-move.json, and this board, on its new code, starts the job (`facilitator
+# _app-move`, app_download.py) at its start and with each daily look while the state is
+# wanted, or failed for a cause that may pass by itself (network, server, checksum, disk,
+# signature, install, other). A refusal only the person can settle (another app of that
+# name, the app's own board already holding cards, the app not opening, closing before it
+# moved the board in, or refusing the move) is tried again only by Try again on the cover
+# (POST /app-move/again), from the board's own page and never an agent. The job runs in a
+# session of its own with its output in data/app-move-output.txt, so stopping this board
+# for the move never ends it; it keeps data/.app-move.lock while it runs.
+#
+# Every reading carries appMove, {run, state, stage, done, total, why}, for the Mac page's
+# cover (appMoveView in card-logic.js), only while the folder may move (app_download.
+# may_move) and the job has a state. GET /app-move answers the same with the run of this
+# board (epoch), for the cover's watch while the board is replaced by the app's.
+# A state of running or opened with no job holding the lock and no marker is a job that
+# died: at this board's start it becomes failed, closed. No change to the board's lock: the
+# window that pressed Update is let in by the cookie it already holds.
+_app_move_lock = threading.Lock()
+_app_move_proc = None   # the job this board started
+
+
+def _app_move_reading() -> dict | None:
+    """What every reading says of the move into the app, or None: the state's run, state,
+    stage, bytes and why, never its log line."""
+    if app_download is None:
+        return None
+    try:
+        state = app_download.read_state(CLONE)
+        if state is None or not app_download.may_move(CLONE):
+            return None
+    except Exception:
+        return None
+    return {"run": state.get("run"), "state": state.get("state"), "stage": state.get("stage"),
+            "done": state.get("done"), "total": state.get("total"), "why": state.get("why")}
+
+
+def _app_move_running() -> bool:
+    """Whether a job runs: the one this board started, or one another process holds the lock for."""
+    if _app_move_proc is not None and _app_move_proc.poll() is None:
+        return True
+    return app_download is not None and app_download.job_running(CLONE)
+
+
+def _app_move_start(why: str) -> bool:
+    """Start the job, in a session of its own, unless one runs. False when one does or it could
+    not be started."""
+    global _app_move_proc
+    if app_download is None:
+        return False
+    with _app_move_lock:
+        if _app_move_running():
+            return False
+        try:
+            with open(DATA / app_download.OUTPUT, "wb", opener=_private_opener) as out:
+                proc = subprocess.Popen([sys.executable, str(CLONE / "facilitator"), "_app-move"], cwd=str(CLONE),
+                                        stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                        start_new_session=True, env={**os.environ, "PYTHONUNBUFFERED": "1"})
+        except OSError as e:
+            _error("appmove", outcome="notstarted", reason=e.strerror or type(e).__name__)
+            return False
+        _app_move_proc = proc
+    threading.Thread(target=_app_move_ended, args=(proc,), name="app-move-wait", daemon=True).start()
+    _info("appmove", outcome="started", why=why)
+    return True
+
+
+def _app_move_ended(proc) -> None:
+    code = proc.wait()
+    _info("appmove", outcome="ended", code=code)
+
+
+def _app_move_maybe(why: str) -> bool:
+    """Start the job when the state is wanted, or failed for a cause that may pass by itself."""
+    if app_download is None:
+        return False
+    try:
+        state = app_download.read_state(CLONE)
+        if state is None or not app_download.may_move(CLONE):
+            return False
+    except Exception:
+        return False
+    if state.get("state") == "wanted" or (state.get("state") == "failed" and state.get("why") in app_download.AUTOMATIC):
+        return _app_move_start(why)
+    return False
+
+
+def _app_move_at_start() -> None:
+    """At this board's start: a job that died with the board's folder not yet moved is failed,
+    closed, and a move that is wanted, or failed for a cause that may pass, is started. Never
+    raises."""
+    try:
+        if app_download is None:
+            return
+        state = app_download.read_state(CLONE)
+        if (state is not None and state.get("state") in ("running", "opened") and app_download.may_move(CLONE)
+                and not app_download.job_running(CLONE)):
+            app_download.write_state(CLONE, state="failed", stage=None, why="closed",
+                                     detail="the job ended before it finished")
+        _app_move_maybe("start")
+    except Exception as e:
+        _error("appmove", outcome="crash", error=type(e).__name__)
+
+
+def _app_move_after_look() -> None:
+    """With each daily update look: the move tried again while it is still so."""
+    try:
+        _app_move_maybe("look")
+    except Exception as e:
+        _error("appmove", outcome="crash", error=type(e).__name__)
+
+
+def _get_app_move(q: Query, _):
+    if not q.local:
+        return 404, {"error": "not found"}
+    return 200, {**(_app_move_reading() or {}), "epoch": PHONE_EPOCH}
+
+
+def _post_app_move_again(q: Query, _):
+    """Try again, on the cover a failed move leaves up: the job once more. {ok}; 409 while a job
+    runs or when nothing failed. From the Mac's own page, never an agent."""
+    if q.agent:
+        return 403, {"error": "the board's pages ask for this, not an agent"}
+    if not (q.local and q.same_origin):
+        return 403, {"error": "origin refused"}
+    reading = _app_move_reading()
+    if reading is None or reading["state"] != "failed":
+        return 409, {"error": "no move failed"}
+    if not _app_move_start("again"):
+        return 409, {"error": "a move is already running"}
     return 200, {"ok": True}
 
 
@@ -19763,6 +19921,9 @@ ROUTES = [
     Route("/update/look", _endpoint(_post_update_look, "text"), methods=["POST"]),
     Route("/update/app", _endpoint(_post_update_app, "text"), methods=["POST"]),
     Route("/setup/again", _endpoint(_post_setup_again, "text"), methods=["POST"]),
+    # the move of a Chrome-version board into the Mac app: where it stands, and Try again
+    Route("/app-move", _endpoint(_get_app_move), methods=["GET"]),
+    Route("/app-move/again", _endpoint(_post_app_move_again, "text"), methods=["POST"]),
     # the profile, in profile.json, and the onboarding that fills it
     Route("/profile", _endpoint(_get_profile), methods=["GET"]),
     Route("/profile", _endpoint(_post_profile, "text", PROFILE_BODY_MAX), methods=["POST"]),
@@ -20554,6 +20715,7 @@ def main() -> None:
             _warning("speechoff", reason="wsproto is not installed")
         _start_usage_counts()
         threading.Thread(target=_update_clock, name="update-check", daemon=True).start()
+        threading.Thread(target=_app_move_at_start, name="app-move", daemon=True).start()
         _start_card_search()
         threading.Thread(target=_bin_clock, name="bin-clock", daemon=True).start()
         threading.Thread(target=_board_clock, name="board-clock", daemon=True).start()

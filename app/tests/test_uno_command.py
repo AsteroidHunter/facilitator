@@ -560,7 +560,7 @@ class UnoCommand(unittest.TestCase):
             self.assertEqual((other.APP_TITLE, other.APP_BUNDLE), ("Facilitator", "Facilitator.app"))
             self.assertEqual(other.APP_PROFILE, f.home / "Library" / "Application Support" / "Facilitator")
             self.assertTrue(other.APP_HELP.startswith("usage: facilitator app install"))
-            self.assertIn("put it in ~/Applications as Facilitator", other.APP_HELP)
+            self.assertIn("puts it in ~/Applications as before", other.APP_HELP)
         self.assertEqual(load_command(release, f.home).app_library(), release.parent)
         # a board whose uno.json names no folder is no Uno board
         (f.board / uno.RECORD).write_text('{"version": 1}\n')
