@@ -551,7 +551,7 @@ class Sample(Case):
     # tests/test_sample_project.py, and here it is the lane the route was handed
     def make(self):
         with mock.patch.object(Path, "home", classmethod(lambda cls: self.home)), \
-                mock.patch.object(S, "_sample_lane", lambda path: (200, {"ok": True, "id": "facilitator-sample"})):
+                mock.patch.object(S, "_sample_lane", lambda path, made=False: (200, {"ok": True, "id": "facilitator-sample"})):
             return self.call("POST", "/onboarding/sample", b"")
 
     def test_it_is_made_once_with_its_internal_folder_and_its_wiki(self):

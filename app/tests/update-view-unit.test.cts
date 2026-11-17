@@ -502,7 +502,11 @@ test("the phone reloads onto a new version, once, and not while a box holds the 
   const reloads = [];
   const document: { activeElement: { tagName: string }; addEventListener(type: string, fn: () => void): void } = { activeElement: { tagName: "BODY" }, addEventListener: (type, fn) => { listeners[type] = fn; } };
   const context = vm.createContext({ document, location: { reload: () => reloads.push(1) },
-    setTimeout: fn => fn() } satisfies UpdateViewPhoneSandbox);
+    setTimeout: fn => fn(),
+    // the cover over a board that is restarting or a page reloading onto new files (restartCover,
+    // phone-restart-cover.test.cts), with no reading to bring it up and nothing to hold a reload back here,
+    // and the body's mark for a full-screen overlay (markCovers, card-logic.js)
+    restartCover: () => ({ waiting: () => false, listening: () => false }), markCovers() {} } satisfies UpdateViewPhoneSandbox);
   vm.runInContext(block, context);
   const seen = vm.runInContext("versionSeen", context);
   seen("v0.2.513");

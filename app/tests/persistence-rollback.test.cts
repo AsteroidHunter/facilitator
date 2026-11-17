@@ -132,9 +132,11 @@ before(async () => {
   source = patch(source, "TYPING_HOLD = 3.5", "TYPING_HOLD = 0.0");
   source = patch(source, 'TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"',
     'TAILSCALE_APP = "/facilitator-test/no-tailscale-app"');
+  // the title route logs the title, ties the cards that waited for it (_connect_waiting) and then saves
   source = patch(source,
-    '        _log("title", bid, box["title"])\n        _save()',
+    '        _log("title", bid, box["title"])\n        _connect_waiting(box)\n        _save()',
     '        _log("title", bid, box["title"])\n' +
+    '        _connect_waiting(box)\n' +
     '        if text == "fixture-raise-after-title-log":\n' +
     '            raise RuntimeError("synthetic mutation fault")\n' +
     '        _save()');

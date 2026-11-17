@@ -38,6 +38,8 @@ function phone(store = new Map()): ReturnType<typeof fixture> & PhoneDeveloperMo
   const f = fixture("phone", { setup(context: PhoneDeveloperModeContext) {
     const body = element(); context.document.body = body; context.document.activeElement = body;
     context.document.getElementById = id => nodes[id];
+    // the settings page reads the focus from its root's document when a section is shown (settingsPage)
+    nodes.setpage.ownerDocument = context.document;
     context.localStorage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
     context.h = element; context.settingsMark = () => element();
     context.phoneTraceState = () => ({ box: "m12" });
@@ -49,6 +51,8 @@ function phone(store = new Map()): ReturnType<typeof fixture> & PhoneDeveloperMo
       ? "// Developer mode belongs" : "// the phone is where a failure is hardest", "function traceFrameOpportunity"), context);
     vm.runInContext(between(logic, "function settingsPage(root, source, opts){", "\nfunction "), context);
     vm.runInContext('const settingsView = settingsPage(document.getElementById("setpage"), source, { narrow: { matches: true } });', context);
+    // a note that says a failure carries the Report to developer button after its words (reportNote)
+    vm.runInContext(between(logic, "function reportNote(note, text, fields){", "\n}\n") + "\n}\n", context);
     vm.runInContext(between(html, "let noteToastTimer =", "// ---- sending and making"), context);
     vm.runInContext(between(html, "function traceFrameOpportunity", "function phoneTraceState"), context);
     vm.runInContext(between(html, "// Keep only the start, first intended move, and end of a gesture.", "// ---- the startup curtain"), context);

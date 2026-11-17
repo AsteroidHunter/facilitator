@@ -101,6 +101,7 @@ function page(): PhoneSentCatchUpPage{
     // setup-view-unit.test.cts), never up here, and the pop-ups and page checks a reading can carry
     restartCover: () => ({ away(){}, answered(){}, codeSeen(){}, listens(){}, waiting: () => false, listening: () => false }),
     setupView: () => ({ see(){}, isOpen: () => false }), crashNotices(){}, magicChecks(){},
+    markCovers(){}, alertWatch(){},   // the body's mark for a full-screen overlay (markCovers) and a card's finished-work sound (alertWatch), both card-logic.js or m.html's own and neither read here
     macHost: false,   // a phone, not the Mac's narrow view: a send names no device
     reportProblem(kind, e){ problems.push(`${kind}: ${e && e.message}`); },
     // the rest of the pass over a card

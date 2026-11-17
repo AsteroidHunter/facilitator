@@ -21,6 +21,9 @@ const actions = rules.flatMap(rule => [...rule.body.matchAll(/(?:^|;)\s*touch-ac
 // stylesheet depth zero), then reject conflicting declarations except the
 // page surface under an open list. Its card flick must not start native panning;
 // nested ticket scrollers retain their own policy. This is not browser layout.
+// The Text size row of circles answers a drag along it, so it takes only the
+// vertical pan and leaves a finger going up or down to the page (.textsize,
+// card-tokens.css, 3e66aba2): it is the one other declaration, and zooms nothing.
 function universalAction() {
   const css = inlineCSS.replace(/\/\*[\s\S]*?\*\//g, "");
   const match = /(?:^|\})\s*\*\s*\{\s*touch-action\s*:\s*([^;}]+)\s*;?\s*\}/.exec(css);
@@ -29,7 +32,7 @@ function universalAction() {
   assert.equal([...before].reduce((n, c) => n + (c === "{" ? 1 : c === "}" ? -1 : 0), 0), 0,
     "the universal policy must apply outside media queries");
   for (const action of actions)
-    assert.equal(action.value, action.selector === "body.listout #page" ? "none" : "manipulation", action.selector);
+    assert.equal(action.value, action.selector === "body.listout #page" ? "none" : action.selector === ".textsize" ? "pan-y" : "manipulation", action.selector);
   return match[1].trim();
 }
 
@@ -47,9 +50,9 @@ for (const surface of surfaces) {
   });
 }
 
-test("only the page under an open list blocks native panning and the covered reply cannot receive touches", () => {
+test("only the page under an open list and the Text size row hold native panning back, and the covered reply cannot receive touches", () => {
   assert.deepEqual(actions.filter(action => action.value !== "manipulation"),
-    [{ selector: "body.listout #page", value: "none" }]);
+    [{ selector: "body.listout #page", value: "none" }, { selector: ".textsize", value: "pan-y" }]);
   const blocked = rules.find(rule => rule.selector === "body.listout #pane, body.listout #pane *");
   assert.match(blocked!.body, /pointer-events:none !important/);
   assert.ok(rules.some(rule => rule.selector === ".tikpane" && /overflow-y:auto/.test(rule.body)),

@@ -367,8 +367,9 @@ test("both pages start the tracker, dictation's audio counts as talking, and the
   const board = readFileSync(path.join(APP, "index.html"), "utf8");
   const phone = readFileSync(path.join(APP, "m.html"), "utf8");
   for (const [name, html] of [["the board", board], ["the phone", phone]] as const) {
-    // after speechWatch, so the tests that cut the dictation block out of the page stop before it
-    assert.match(html, /function speechWatch\([^)]*\)\{\n[^\n]*\n\}\n(?:\/\/[^\n]*\n)+activityStart\(\);\n/, `${name} page does not start the tracker`);
+    // after speechWatch, so the tests that cut the dictation block out of the page stop before it. speechWatch
+    // has a body of several lines, and the phone's sound switch (soundRead) stands between it and the start
+    assert.match(html, /function speechWatch\([^)]*\)\{\n(?:[^\n]*\n)+?\}\n[\s\S]*?(?:\/\/[^\n]*\n)+activityStart\(\);\n/, `${name} page does not start the tracker`);
     assert.match(html, /talked: \(\) => activityTouch\(\),/, `${name} page does not count dictation's audio`);
     assert.equal((html.match(/activityStart\(\);/g) || []).length, 1);
   }
