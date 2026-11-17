@@ -79,6 +79,7 @@ function fakeDocument() {
       },
       closest(selector) { return selector === tag ? el : el.parent ? el.parent.closest(selector) : null; },
       setAttribute(k, v) { el.attrs[k] = String(v); },
+      removeAttribute(k) { delete el.attrs[k]; },
       append(...c) { for (const k of c) k.parent = el; kids.push(...c); },
       appendChild(c) { c.parent = el; kids.push(c); return c; },
       addEventListener(type, fn) { on[type] = fn; },
