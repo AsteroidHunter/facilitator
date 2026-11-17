@@ -40,10 +40,11 @@ name: release
 # FACILITATOR_NOTARY_ISSUER; or an Apple ID FACILITATOR_NOTARY_APPLE_ID, its
 # app-specific password FACILITATOR_NOTARY_PASSWORD and the Team ID
 # FACILITATOR_NOTARY_TEAM_ID. The job uses the key when its three secrets are set, and
-# the Apple ID when they are not. Nothing prints them; the certificate file and the key
-# file (only when its secret is set) are written under RUNNER_TEMP and removed, with
-# the keychain, in a final step that always runs; the Apple ID's three are written
-# nowhere, and reach only the signing step's environment. The workflow's
+# the Apple ID when they are not; a real release with neither whole stops in the
+# signing step, before anything is drafted. Nothing prints them; the certificate file
+# and the key file (only when its secret is set) are written under RUNNER_TEMP and
+# removed, with the keychain, in a final step that always runs; the Apple ID's three
+# are written nowhere, and reach only the signing step's environment. The workflow's
 # token is passed only to the steps that write a release (GH_TOKEN of that step),
 # never to a build tool, and every checkout leaves no credentials in the clone.
 # Setup by hand, and the first run's unknowns: desktop/electron/README.md, "Releasing
@@ -221,8 +222,12 @@ jobs:
           FACILITATOR_NOTARY_TEAM_ID: ${{ secrets.FACILITATOR_NOTARY_TEAM_ID }}
         run: |
           set -euo pipefail
+          # a real release that would not be notarized (neither login whole) stops here,
+          # before any draft is made; a practice run goes on without notarizing
+          must=""
+          if [ "$PRACTICE" = "false" ]; then must="--must-notarize"; fi
           for arch in arm64 x64; do
-            npm --prefix desktop/electron run release -- --arch "$arch" --app "$PWD/desktop/electron/out/release-$arch/Facilitator.app"
+            npm --prefix desktop/electron run release -- --arch "$arch" --app "$PWD/desktop/electron/out/release-$arch/Facilitator.app" ${must:+"$must"}
           done
 
       - name: Remove the keychain and the key files

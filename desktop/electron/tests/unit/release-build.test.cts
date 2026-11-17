@@ -188,6 +188,33 @@ test("when neither set is whole, notarizing stops with a message naming what is 
                                               "FACILITATOR_NOTARY_PASSWORD"]);
 });
 
+test("a release that must be notarized stops, before the app is even looked for, when neither login is whole", async () => {
+  const { releasePlan, mustNotarize } = await import(RELEASE_MODULE);
+  const developer = { identity: "Developer ID Application: A Person (ABCDE12345)", keychain: "" };
+  assert.throws(() => mustNotarize(releasePlan(developer, NONE)), { message: "this release must be notarized and would not be: " + NOT_SET });
+  assert.throws(() => mustNotarize(releasePlan(developer, { ...APPLE, teamId: "" })), /would not be: .*the Apple ID login needs FACILITATOR_NOTARY_TEAM_ID\)$/);
+  assert.throws(() => mustNotarize(releasePlan({ identity: "", keychain: "" }, ALL)), /would not be: no signing identity/);
+  mustNotarize(releasePlan(developer, ALL));
+  mustNotarize(releasePlan(developer, APPLE));
+  // the script itself: with --must-notarize it stops on the missing login before it looks for the app; without, it
+  // gets as far as the app (which is not there)
+  const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
+  const env: NodeJS.ProcessEnv = { ...process.env, FACILITATOR_SIGN_IDENTITY: developer.identity };
+  for (const name of Object.keys(env)) if (name.startsWith("FACILITATOR_NOTARY_")) delete env[name];
+  const absent = path.join(os.tmpdir(), "no-such-release", "Facilitator.app");
+  const script = path.join(SCRIPTS, "release.mjs");
+  const said = (extra: string[]) => {
+    const done = spawnSync(process.execPath, [script, "--arch", "arm64", "--app", absent, ...extra], { encoding: "utf8", env });
+    return { status: done.status, lines: done.stdout.trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) };
+  };
+  const stopped = said(["--must-notarize"]);
+  assert.equal(stopped.status, 1);
+  assert.deepEqual(stopped.lines, [{ step: "error", error: "this release must be notarized and would not be: " + NOT_SET }]);
+  const ran = said([]);
+  assert.equal(ran.status, 1);
+  assert.match(String(ran.lines[0] && ran.lines[0].error), /^no app at /);
+});
+
 test("notarytool is asked to submit and to log with the login given, and the password is never in what is printed or thrown", async () => {
   const { submitForNotarization, withoutPassword } = await import(RELEASE_MODULE);
   const dmg = "/x/Facilitator-0.4.60.dmg";
@@ -268,6 +295,14 @@ test("the release job reads the Apple ID's three secrets from the environment in
   // the key file is written only when its secret is set
   const keyStep = steps.find(step => step.startsWith("Write the notary key")) || "";
   assert.match(keyStep, /if \[ -z "\$NOTARY_KEY" \]; then[\s\S]*exit 0[\s\S]*fi[\s\S]*notary-key\.p8/);
+  // a real release (not a practice run) must be notarized, and the signing step, which comes before any draft, says so
+  assert.match(sign, /if \[ "\$PRACTICE" = "false" \]; then must="--must-notarize"; fi/);
+  assert.match(sign, /run release -- --arch "\$arch" --app "[^"\n]+" \$\{must:\+"\$must"\}\n/);
+  const order = steps.map(step => step.split("\n")[0]);
+  const signAt = order.indexOf("Sign, notarize and package both chips");
+  const drafts = order.map((name, at) => ({ name, at })).filter(({ name }) => /draft/i.test(name) && !/^Delete/.test(name));
+  assert.ok(signAt > 0 && drafts.length === 3, "the signing step and the three steps that make drafts");
+  for (const { name, at } of drafts) assert.ok(at > signAt, `${name} comes before the signing step`);
 });
 
 // stand-in commands that record what they were asked and return a line

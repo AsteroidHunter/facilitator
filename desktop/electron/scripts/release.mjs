@@ -1,5 +1,5 @@
-// the release files for one chip: release.mjs --arch arm64|x64 [--app <Facilitator.app>].
-// it starts from the release build (out/release-<arch>/Facilitator.app, from
+// the release files for one chip: release.mjs --arch arm64|x64 [--app <Facilitator.app>]
+// [--must-notarize]. it starts from the release build (out/release-<arch>/Facilitator.app, from
 // build.mjs release), or from the app --app names, such as one built unsigned on
 // another machine, copies it into out/dist-<arch>/ and makes every file there, in
 // Apple's order: the app signed inside out with the hardened runtime; the disk image
@@ -20,8 +20,10 @@
 //                              an Apple ID, its app-specific password and the Team ID;
 //                              all three, with an identity, notarize when the key's
 //                              three are not all set (the key is used when they are)
-// a missing credential skips the steps that need it, with one line saying so. the
-// file names and the addresses they are published at come from app/release-feed.json,
+// a missing credential skips the steps that need it, with one line saying so; with
+// --must-notarize (the release job's real releases) a build that would not be notarized
+// stops instead, with that line as its error, before the app is copied or anything is
+// made. the file names and the addresses they are published at come from app/release-feed.json,
 // which the board reads too. build.mjs signs the release build with signHardened and
 // checks it with hardenedChecks, and the unit tests read the plan and the names, so
 // only a run of this file itself makes a release
@@ -184,6 +186,14 @@ export function releasePlan(asked, notary) {
     step("gatekeeper", notarize, "not notarized: Gatekeeper accepts only a notarized Developer ID build"),
     step("update file", true, ""),
   ];
+}
+
+// for a release that must be notarized (--must-notarize): throws, with the reason the
+// plan skips notarizing, when it does
+export function mustNotarize(plan) {
+  const notarize = plan.find(step => step.step === "notarize");
+  if (!notarize || !notarize.run)
+    throw new Error("this release must be notarized and would not be: " + ((notarize && notarize.skipped) || "no notarize step"));
 }
 
 // whether a signature is the stand-in: anything but a Developer ID Application
@@ -775,6 +785,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
     const arch = parseArch(argv);
     const asked = signingFrom();
     const notary = notaryFrom();
+    if (argv.includes("--must-notarize")) mustNotarize(releasePlan(asked, notary));
     const job = releaseJob(arch, option(argv, "--app"));
     say("release", { arch, version: job.version, app: job.app, signing: asked.identity ? "identity" : "ad hoc",
                      notary_login: notaryLogin(notary), notary_missing: notaryMissing(notary),
