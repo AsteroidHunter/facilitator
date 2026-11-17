@@ -10,7 +10,8 @@ each with no seal, with a made-up seal, and with a seal made with another key.
             is made, no answer is sent back, and the card is not handed over
   nothing   the fake board is never sent the shared key, the agent key or a
             proof made with the shared key, so it learns nothing it could use
-            to pass as the board or as the operator
+            to pass as the board or as the operator; a board that cannot show
+            it holds the agent key is not even asked for a card
   logged    the operator's log says why, in plain words, and its state says it
             is not connected
   earlier   a challenge from another board process (an earlier one, before a
@@ -58,8 +59,9 @@ class FakeBoard:
     took the port), "made-up" (a seal of the right shape) or "other-key" (a
     real seal, with a key of its own). Every request it gets is kept."""
 
-    def __init__(self, mode, asks, wanted=()):
+    def __init__(self, mode, asks, wanted=(), proves=None):
         self.mode, self.asks, self.wanted = mode, asks, list(wanted)
+        self.proves = proves        # the agent key it answers a board nonce's question with a proof of, or None
         self.other = secrets.token_hex(32)
         self.seen = []
         fake = self
@@ -74,6 +76,9 @@ class FakeBoard:
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 nonce = self.headers.get(wire.NONCE_HEADER) or ""
+                asked = self.headers.get(wire.BOARD_NONCE_HEADER)
+                if asked and fake.proves:
+                    self.send_header(wire.BOARD_PROOF_HEADER, wire.board_proof(fake.proves, fake.port, asked))
                 if fake.mode == "made-up":
                     self.send_header(wire.SEAL_HEADER, secrets.token_hex(32))
                 elif fake.mode == "other-key":
@@ -217,13 +222,23 @@ class SquatterIgnored(unittest.TestCase):
         self.check_nothing_done(fake, mine)
 
     def test_a_card_from_a_fake_board_is_not_handed_to_an_agent(self):
+        # a program that cannot show it holds the agent key is sent nothing, not even the call for a card
         for mode in ("none", "made-up", "other-key"):
             with self.subTest(mode=mode), FakeBoard(mode, []) as fake:
+                api = cards.Board(fake.base, self.root / "agent.key", self.folder / "operator.key")
+                with self.assertRaisesRegex(cards.BoardError, "could not show it is yours"):
+                    cards.take_card(api, "squat", "helper", 1)
+                self.assertEqual([r["path"].split("?")[0] for r in fake.seen], ["/state"])
+                self.assertNotIn("authorization", {k.lower() for k in fake.seen[0]["headers"]})
+        # one that does show it, and whose answers carry no seal of the key the operator shares with the
+        # board, is sent the call, and the card it made up is not taken
+        for mode in ("none", "made-up", "other-key"):
+            with self.subTest(mode=mode, proves="the agent key"), FakeBoard(mode, [], proves=self.agent_key) as fake:
                 api = cards.Board(fake.base, self.root / "agent.key", self.folder / "operator.key")
                 with self.assertRaisesRegex(cards.BoardError, "could not be checked as your board's"):
                     cards.take_card(api, "squat", "helper", 1)
                 # the confirmation was never sent: the claim was not taken up
-                self.assertEqual([r["path"].split("?")[0] for r in fake.seen], ["/wait"])
+                self.assertEqual([r["path"].split("?")[0] for r in fake.seen], ["/state", "/wait"])
         # with no shared key to check with, no call is made at all
         api = cards.Board("http://127.0.0.1:9", self.root / "agent.key", self.root / "missing.key")
         with self.assertRaisesRegex(cards.BoardError, "key file cannot be read"):

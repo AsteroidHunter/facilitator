@@ -334,6 +334,32 @@
    overflow, which a ready-to-test row now leaves visible */
 .trow.testc > .omni-sweep{border-radius:inherit; overflow:hidden}
 
+/* ---- a question card under the card it asks about --------------------------- */
+/* a question card (questionRows in card-logic.js) stands in a .qkid in the list: stepped in,
+   with an L-shaped line from just inside the asked-about card's lower left corner, down and
+   then right into the question card's middle; the line goes on down past a question card
+   with another under it (.qlast is the last). the lengths are shares of the ticket's
+   height (--q-row, which each page sets on its section as its .trow's height), the
+   shares being the question-card mock as tuned, which drew a 54px ticket: the step-in 19, the line
+   11 in from the asked-about card's left edge and the corner 8, so the line's run into the
+   card is as long as the corner is round, one quarter circle. --tik-gap is the page's own
+   gap between tickets. the line is half a pixel wide in full ink at every scale: one device
+   pixel at 2x, and below 2x Chrome draws a border that thin at its share of the pixel it
+   covers, half ink at 1x, so it keeps the weight of half a pixel with no rule of its own.
+   the elbow's left edge runs straight down to its foot less the corner, where it turns off
+   into the card; the trunk takes over there, so the line down to the next question has no
+   break beside the card it turned into, and stops at the foot of its wrapper, where the next
+   elbow starts, so no stretch is drawn twice, which would show as a darker patch */
+.qkid{position:relative; flex:none; margin-left:var(--q-ind);
+  --q-ind:calc(var(--q-row) * 19 / 54); --q-lx:calc(var(--q-row) * 11 / 54);
+  --q-round:calc(var(--q-row) * 8 / 54); --q-line:.5px; --q-ink:#9A907E}
+.qkid::before, .qkid:not(.qlast)::after{content:""; position:absolute; box-sizing:border-box; pointer-events:none;
+  left:calc(var(--q-lx) - var(--q-ind)); border-left:var(--q-line) solid var(--q-ink)}
+.qkid::before{top:calc(-1 * var(--tik-gap)); width:calc(var(--q-ind) - var(--q-lx));
+  height:calc(var(--tik-gap) + 50% + var(--q-line) / 2);
+  border-bottom:var(--q-line) solid var(--q-ink); border-bottom-left-radius:var(--q-round)}
+.qkid:not(.qlast)::after{top:calc(50% + var(--q-line) / 2 - var(--q-round)); bottom:0}
+
 /* ---- no scrollbars, only scrolling --------------------------------------- */
 /* Every scroller hides its bar and keeps its scroll: wheel, trackpad and touch
    still move the content, and no lane or gutter is drawn for a bar. Written once
@@ -1632,9 +1658,44 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .su-veil .su-work .up-bar{width:100%}
 .su-words{display:block; max-width:100%; text-align:center; text-wrap:balance; overflow-wrap:break-word}
 .su-veil.full .up-fill{transition:none}
+/* the bar is never still while the work goes on (fillTo in setupView). with a share
+   to show it is filled to it, and a light runs along what is filled for as long as
+   the work lasts, so a stretch with no new bytes (the unpacking, a slow network)
+   still moves; with none to show (no size yet, no byte yet, or under a tenth, too thin
+   a fill for the light to be seen: .busy) a stripe a third
+   of the bar wide runs steadily along the whole of it, and the aria value is left
+   off, as a progress bar of no known value is read. at ready the bar is full and
+   still, which is the end */
+.su-veil .up-fill{position:relative; overflow:hidden}
+.su-veil .up-fill::after{content:""; position:absolute; top:0; bottom:0; left:0; width:45%;
+  background:linear-gradient(90deg, transparent, rgba(255,255,255,.5), transparent);
+  animation:su-light 1.8s linear infinite}
+@keyframes su-light{from{transform:translateX(-100%)} to{transform:translateX(222%)}}
+.su-veil .up-bar.busy .up-fill{width:36%; transform:none; transition:none; animation:su-stripe 1.5s linear infinite}
+.su-veil .up-bar.busy .up-fill::after, .su-veil.full .up-fill::after{display:none}
+@keyframes su-stripe{from{transform:translateX(-100%)} to{transform:translateX(278%)}}
+/* with reduced motion the movement is calmer, never gone: a bar holding still says the
+   download died, as the startup globe's turn is kept for the same reason (both pages
+   switch every animation off in this case, so these say !important) */
 @media (prefers-reduced-motion: reduce){
   .sp-veil.up-veil.su-veil.open, .sp-veil.up-veil.su-veil.open.frost{transition-duration:0s}
+  .su-veil .up-fill::after{animation:su-light 4.5s linear infinite !important}
+  .su-veil .up-bar.busy .up-fill{animation:su-stripe 3.6s linear infinite !important}
 }
+
+/* ---- the move into the Mac app (appMoveView in card-logic.js) ---------------------
+   the download cover's surface with one block above its line: the title, a lead and three
+   points, left aligned in one column as wide as the line's, so the bar under them reads as
+   the block's own. the glass box of a failure and of the last message is the update's own */
+.am-veil .su-work{width:min(520px, calc(100vw - 80px)); gap:20px}
+.am-block{display:block; width:100%; text-align:left}
+.am-title{margin:0 0 12px; font:625 22px/1.25 var(--inter); color:var(--ink); text-align:center; text-wrap:balance}
+.am-lead{margin:0 0 8px; font:15px/1.45 var(--sans); color:var(--sub)}
+.am-list{margin:0; padding:0 0 0 20px; font:15px/1.45 var(--sans); color:var(--ink)}
+.am-list li{margin:0 0 8px; padding-left:2px}
+.am-list li:last-child{margin-bottom:0}
+/* the last message has no buttons: its row goes, which the row's own display:flex would keep */
+.am-veil .up-row[hidden]{display:none}
 
 /* ---- the board restarting, and the page's own new code (restartCover in card-logic.js)
    a white screen over the whole page, or the whole window on the Mac, buttons

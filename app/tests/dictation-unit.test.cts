@@ -278,18 +278,32 @@ function fakePage(over: any = {}) {
   const doc: any = Object.assign(target(), { hidden: false,
     body: { classList: { toggle: (name: string, on: boolean) => { if (on) classes.add(name); else classes.delete(name); } } } });
   class Context {
-    state = "suspended"; sampleRate = 48000; destination = {}; currentTime = 4; resumes = 0;
+    state = "suspended"; sampleRate = 48000; destination = {}; resumes = 0; suspends = 0;
+    // the context's clock: 4 s as it is made, moving with the page's clock while it draws.
+    // A stalled one (stalled) says it runs and draws nothing, its clock standing still, as
+    // an iPhone can leave it when the route changes under it, until it is stopped (suspend)
+    clockAt = 4; since = 0; stalled = false;
+    get currentTime() { return this.draws() ? this.clockAt + (clock.now() - this.since) / 1000 : this.clockAt; }
+    draws() { return this.state === "running" && !this.stalled; }
+    stall() { this.clockAt = this.currentTime; this.stalled = true; }
     audioWorklet = { addModule: async () => {} };
     // the board's own context for its reply chime is not one the page makes (own: false)
     constructor(own = true) { if (own) audio.contexts.push(this); }
     // the phone's audio session type each start came under (audio.startedAs), where the page has one
     resume() {
       this.resumes++;
+      if (this.state !== "running") this.since = clock.now();
       this.state = "running";
       if (win.navigator.audioSession) audio.startedAs.push(win.navigator.audioSession.type);
       return Promise.resolve();
     }
-    suspend() { this.state = "suspended"; return Promise.resolve(); }
+    suspend() {
+      this.suspends++;
+      this.clockAt = this.currentTime;
+      this.state = "suspended";
+      this.stalled = false;
+      return Promise.resolve();
+    }
     createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
     createGain() { return heard.gain(this); }
     createOscillator() { return heard.tone(this); }
@@ -302,7 +316,8 @@ function fakePage(over: any = {}) {
   const mute = { on: !!over.muted };
   class Node {
     port: any = { onmessage: null, postMessage() {} };
-    constructor() { audio.nodes.push(this); }
+    context: any;
+    constructor(context: any) { this.context = context; audio.nodes.push(this); }
     connect() {}
     disconnect() {}
   }
@@ -373,8 +388,12 @@ function fakePage(over: any = {}) {
   };
   // over.hooks: steps of the page's own laid over the made-up ones (the phone page's microphone steps)
   const wiring = D.wire(over.page || Object.assign(page, over.hooks), { doc, win });
-  // the frames the worklet would hand the page: 100 ms of the microphone's own rate
-  const frame = () => { for (const node of audio.nodes) if (node.port.onmessage) node.port.onmessage({ data: new Float32Array(4800) }); };
+  // the frames the worklet would hand the page: 100 ms of the microphone's own rate, from a
+  // context that draws
+  const frame = () => {
+    for (const node of audio.nodes)
+      if (node.port.onmessage && node.context.draws()) node.port.onmessage({ data: new Float32Array(4800) });
+  };
   return { clock, board, compose, notes, audio, doc, win, ta, clip, field, elsewhere, state, holds, listens, wiring, frame, classes, mute,
     keydown: (event: any) => doc.fire("keydown", event), keyup: (event: any) => doc.fire("keyup", event),
     listeners: () => doc.kept.length + win.kept.length };
@@ -4694,6 +4713,79 @@ test("a listening that never opened leaves the phone's own context at rest too",
   await settle();
   assert.deepEqual(page.audio.heard.tones, []);
   assert.equal(page.audio.contexts[1].state, "suspended");
+});
+
+// On an iPhone with Bluetooth earphones in, the microphone turning on moves the earphones
+// from their music profile to their headset one, under the context the press started, and
+// a hold can send not one piece of audio however long it is held, while the next is heard
+test("a microphone whose context stops drawing though it says it runs is stopped and started again, and the hold is heard", async () => {
+  const page = fakePage({ platform: "phone" });
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  const mic = page.audio.contexts[0];
+  assert.equal(mic.state, "running", "started for the hold");
+  const audioPosts = () => page.board.urls().filter((u: string) => u.startsWith("/speech/audio")).length;
+  mic.stall();
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(audioPosts(), 0, "a context that draws nothing hands nothing on");
+  page.clock.advance(D.WAKE_MS);
+  await settle();
+  assert.equal(mic.suspends, 1, "it is stopped");
+  assert.equal(mic.state, "running", "and started again");
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(audioPosts(), 1, "and the hold's audio reaches the board");
+  page.clock.advance(D.WAKE_MS * 10);
+  await settle();
+  assert.equal(mic.suspends, 1, "a context that draws is left as it is");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  assert.equal(mic.state, "suspended", "at rest once the hold ends");
+  const resumes = mic.resumes;
+  page.clock.advance(D.WAKE_MS * 4);
+  await settle();
+  assert.equal(mic.resumes, resumes, "and nothing starts it once the microphone is closed");
+});
+
+// A phone lets a context start with no tap once the page records, and counts the page as
+// recording only once the microphone gives audio (WebKit's AudioContext.cpp and
+// MediaStreamTrack.cpp), which with earphones changing profile can come after the one ask
+// made as the microphone opened
+test("a microphone whose context the phone has not let run yet is asked again while the microphone is open", async () => {
+  const page = fakePage();
+  const Made = page.win.AudioContext;
+  let refused = 0;
+  page.win.AudioContext = class extends Made {
+    resume() {
+      if (refused < 2) { refused++; this.resumes++; return new Promise<void>(() => {}); }
+      return super.resume();
+    }
+  };
+  page.wiring.setOn(true);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  const mic = page.audio.contexts[0];
+  assert.equal(mic.state, "suspended", "the ask as the microphone opened was not let through");
+  const audioPosts = () => page.board.urls().filter((u: string) => u.startsWith("/speech/audio")).length;
+  page.clock.advance(D.WAKE_MS);
+  await settle();
+  assert.equal(mic.state, "suspended", "nor the next");
+  page.clock.advance(D.WAKE_MS);
+  await settle();
+  assert.equal(mic.state, "running", "asked until it runs");
+  assert.equal(mic.suspends, 0, "one that never ran is only asked, never stopped");
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(audioPosts(), 1, "and the hold's audio reaches the board");
+  page.keyup(key(" "));
+  await settle();
 });
 
 // ---- the phone's audio and other apps' music -----------------------------------

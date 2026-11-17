@@ -2137,10 +2137,13 @@ test("both pages seat the sent panel at the foot and hand the turn a pass that d
   }
   // the sends: both pages draw the message faded as an arrival when it is sent,
   // and the desktop saves it as sent once the board has answered
-  assert.match(DESKTOP, /const sentItem = sentLaunch\(el, text, "\/send\?box=" \+ encodeURIComponent\(id\) \+ \(dictated \? "&via=dictation" : ""\), dictated\);/);
+  // (a send that waited for its last words has its bubble from the press and fills it, so the launch is
+  // the bubble's own or a new one, and the route names a card that stays where it was put)
+  assert.match(DESKTOP, /const route = "\/send\?box=" \+ encodeURIComponent\(id\) \+ \(dictated \? "&via=dictation" : ""\) \+ \(stays \? "&stay=1" : ""\);/);
+  assert.match(DESKTOP, /const sentItem = stood && late\.item \? late\.item : sentLaunch\(el, text, route, dictated\);/);
   assert.match(DESKTOP, /sentLanded\(el, sentItem\);/);
   assert.match(DESKTOP, /sentFailed\(el, sentItem, result === "refused"\);/);
-  assert.match(DESKTOP, /const sentItem = sentLaunch\(own, text, /);
+  assert.match(DESKTOP, /const sentItem = stood && late\.item \? late\.item : sentLaunch\(own, text, route, dictated\);/);
   assert.match(DESKTOP, /sentLanded\(own, sentItem\);/);
   assert.match(LOGIC, /el\.sentItems = \[\.\.\.el\.sentItems, item\];[\s\S]{0,200}syncSent\(el, el\.sentItems, true\);/);
   assert.match(PHONE, /drawSent\(el, id, true\);/);

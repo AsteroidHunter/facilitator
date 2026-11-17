@@ -13,6 +13,10 @@ temporary folder is read or changed, and no network or browser is used.
              not a version, a list with no key, a commit off the first-parent
              line
   kept       a key a signed commit added signs the release after it
+  team       with --tag, the release feed in the commit must hold the publisher's Team ID,
+             ten capital letters or digits; without it (or malformed) a release is
+             refused, since the app's downloads check every app against it; the
+             practice path, with no --tag, never reads it
   first      with no earlier release tag the commit's first parent is the base
 
     python3 -m unittest tests/test_release_signers.py
@@ -43,6 +47,7 @@ class Repo:
                     "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.com",
                     "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.com"}
         self.keys = {}
+        self.team = "ABCDE12345"      # what the release feed in each commit holds, or None for no file
         self.git("init", "-q", "-b", "main")
 
     def clean(self):
@@ -65,6 +70,12 @@ class Repo:
         """A commit with the page's label and, when given, these key names as
         the signers list (None keeps the list); signer None leaves it unsigned."""
         (self.top / "app" / "index.html").write_text(PAGE.format(label))
+        feed = self.top / "app" / "release-feed.json"
+        if self.team is None:
+            feed.unlink(missing_ok=True)
+        else:
+            feed.write_text(json.dumps({"repository": "AsteroidHunter/facilitator", "team_id": self.team}) + "\n")
+        self.git("add", "-A", "app/release-feed.json")
         if signers is not None:
             lines = ["# release keys"] + [self.keys[name][1] for name in signers]
             (self.top / "app" / "update-signers").write_text("\n".join(lines) + "\n")
@@ -170,6 +181,32 @@ class ReleaseCheck(unittest.TestCase):
         self.repo.git("tag", "-d", "v0.1.0")
         code, said = self.repo.check(self.first, "v0.1.0")
         self.assertEqual((code, said["ok"]), (1, False))
+
+    def test_a_release_is_refused_while_the_team_id_is_not_set_or_not_well_formed(self):
+        for bad in (None, "", "abcde12345", "ABCDE1234", "ABCDE123456", "ABCDE-2345", "ABCDE 2345", 1234567890):
+            self.repo.team = "ABCDE12345"
+            self.repo.commit("v0.1.1", "maintainer")
+            self.repo.team = bad
+            second = self.repo.commit("v0.1.1", "maintainer", message="the feed changes")
+            code, said = self.repo.check(second, "v0.1.1")
+            self.assertEqual((code, said["ok"]), (1, False), bad)
+            self.assertIn("Team ID", said["reason"], bad)
+        # the file in the commit counts, not the file in the folder: a missing feed refuses too
+        self.repo.team = None
+        code, said = self.repo.check(self.repo.commit("v0.1.1", "maintainer"), "v0.1.1")
+        self.assertEqual((code, said["ok"]), (1, False))
+        self.assertIn("Team ID", said["reason"])
+
+    def test_a_well_formed_team_id_passes_and_the_practice_path_never_reads_it(self):
+        for good in ("ABCDE12345", "A1B2C3D4E5", "0123456789", "ZZZZZZZZZZ"):
+            self.repo.team = good
+            code, said = self.repo.check(self.repo.commit("v0.1.1", "maintainer"), "v0.1.1")
+            self.assertEqual((code, said["ok"]), (0, True), (good, said))
+        # no --tag: the check as it was, with the team unset or malformed
+        for bad in (None, "nope"):
+            self.repo.team = bad
+            code, said = self.repo.check(self.repo.commit("v0.1.1", "maintainer"))
+            self.assertEqual((code, said["ok"]), (0, True), bad)
 
     def test_a_name_that_is_not_a_commit(self):
         code, said = self.repo.check("nonesuch")

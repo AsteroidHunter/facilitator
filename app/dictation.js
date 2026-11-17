@@ -33,7 +33,9 @@
  * file is on the page, and the space bar, the paperclip and the reply box
  * behave exactly as they did before it existed (wire, setOn).
  *
- * The microphone opens at each hold and closes at its end. Its audio is turned
+ * The microphone opens at each hold and closes at its end. While it is open, an
+ * audio context that has stopped drawing, or has not been let start, is started
+ * again (WAKE_MS). Its audio is turned
  * into 16 kHz 16-bit mono here (resampler, toPcm16) and posted to the board
  * about every PIECE_MS (/speech/audio); the board streams it on to the
  * provider with the key it keeps, which never reaches a page. Each answer
@@ -90,6 +92,10 @@
   // the person's answer to the browser's question, or on a board that does not
   // answer
   const OPEN_MS = 3000;
+  // while the microphone is open, its audio context's clock is looked at this often:
+  // a clock that has not moved since the last look is a context that draws nothing,
+  // so no audio reaches the worklet, and it is started again (openMic)
+  const WAKE_MS = 500;
   // how often the audio gathered is posted to the board, the most one post
   // carries (the board's own limit), and how many posts may be on their way
   const PIECE_MS = 200;
@@ -987,8 +993,11 @@
           if (c.state !== "running") c.resume().catch(() => {});
         } catch (error) {}
       },
+      // put to rest whatever its state reads: a start asked for while the microphone
+      // was open (openMic) may still be on its way, and the browser takes the two in
+      // the order asked
       rest() {
-        if (context && context.state === "running") context.suspend().catch(() => {});
+        if (context && context.state !== "closed") context.suspend().catch(() => {});
       },
       context: made,
       worklet(c) {
@@ -1001,7 +1010,25 @@
   // The microphone, one channel with the browser's echo, noise and level
   // handling, fed through the worklet into 16 kHz 16-bit pieces. Every track
   // is stopped on close, and on any failure while opening.
-  async function openMic(win, audio) {
+  //
+  // The context is kept drawing while the microphone is open. On an iPhone with
+  // Bluetooth earphones in, the microphone turning on moves the earphones from
+  // their music profile to their headset one: WebKit records in the play and
+  // record category with Bluetooth hands-free allowed (AudioSessionIOS.mm), and
+  // iOS routes a device that has both profiles to hands-free (AVAudioSession,
+  // allowBluetoothA2DP). A context that draws hands the worklet its input,
+  // silent or not (AudioWorkletNode.cpp), so a hold that sends no audio at all
+  // is one whose context did not draw: the board's log has such holds of up to
+  // 22 seconds, nearly all the first after the app came back on screen, each
+  // followed by a hold that was heard. The context the press started can stop
+  // drawing as the route changes under it, whatever its state reads, and one
+  // asked to run once as the microphone opened may not have been let start. So
+  // every WAKE_MS the context's clock is looked at: one that has not moved is
+  // stopped and started again when it reads running, as the next hold's press
+  // and microphone start it anew, and asked to run when it does not. Neither
+  // needs a tap while the page records (AudioContext.cpp,
+  // shouldDocumentAllowWebAudioToAutoPlay).
+  async function openMic(win, audio, clock) {
     const media = win.navigator.mediaDevices;
     if (!media || typeof media.getUserMedia !== "function") {
       const none = new Error("no microphone");
@@ -1034,9 +1061,29 @@
       // the node is drawn by the graph only while it reaches the output; it
       // writes nothing, so what reaches it is silence
       node.connect(context.destination);
+      let open = true, was = context.currentTime, watch = 0, restarting = false;
+      const wake = () => {
+        if (context.state !== "running") { context.resume().catch(() => {}); return; }
+        if (restarting) return;
+        restarting = true;
+        context.suspend().then(() => (open ? context.resume() : undefined))
+          .catch(() => {}).then(() => { restarting = false; });
+      };
+      const look = () => {
+        watch = 0;
+        if (!open) return;
+        const now = context.currentTime;
+        if (now === was) wake();
+        was = now;
+        watch = clock.wait(WAKE_MS, look);
+      };
+      watch = clock.wait(WAKE_MS, look);
       return {
         frames(fn) { take = fn; },
         close() {
+          open = false;
+          if (watch) clock.cancel(watch);
+          watch = 0;
           take = null;
           node.port.onmessage = null;
           try { node.port.postMessage("stop"); } catch (error) {}
@@ -1219,7 +1266,7 @@
       fetch: (url, init) => win.fetch(url, init),
       clock,
       platform: page.platform,
-      mic: () => openMic(win, audio),
+      mic: () => openMic(win, audio, clock),
       // the newest piece's loudness, for the record button's red (record)
       sound: loud => { heardRms = loud; heardAt = clock.now(); },
       compose: {
@@ -1683,7 +1730,7 @@
 
   return {
     HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, RETRY_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, PIECE_MS, PIECE_MAX,
-    IN_FLIGHT, RATE, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
+    WAKE_MS, IN_FLIGHT, RATE, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
     line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, session, wire, settings,
   };
 });

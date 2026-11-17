@@ -48,7 +48,7 @@ sys.path.insert(0, str(HERE.parent / "agent_operator"))
 import acp  # noqa: E402
 import agent_operator  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, until  # noqa: E402
+from scratch_board import WindowBoard, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 INTRO_WORDS = "You are the Facilitator orchestrator"
@@ -135,7 +135,7 @@ class Quiet(unittest.TestCase):
     def prompts_seen(self):
         if not self.prompts.exists():
             return []
-        return [json.loads(line)["prompt"] for line in self.prompts.read_text().splitlines()]
+        return [untimed(json.loads(line)["prompt"]) for line in self.prompts.read_text().splitlines()]
 
     def started(self, name, entry=None, **env):
         """A running agent that has answered one card and is idle."""

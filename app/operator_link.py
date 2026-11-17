@@ -155,6 +155,12 @@ MAC_KEY_SHAPE = re.compile(r"[0-9a-f]{64}")
 NONCE_HEADER = "x-facilitator-nonce"        # the operator's, new for each request
 PROOF_HEADER = "x-facilitator-operator"     # on a poll: "CHALLENGE PROOF"
 SEAL_HEADER = "x-facilitator-seal"          # on the board's answer to the operator
+# a caller that holds the board's agent key (the facilitator command, this Mac's operator, the Mac
+# app's guard) asks the board to prove it holds the key before it sends it: a call with a nonce of
+# its own and no key is answered, on the board's own port, with the proof (board_proof). Never the
+# operator's NONCE_HEADER, which marks the operator's own calls
+BOARD_NONCE_HEADER = "x-facilitator-board-nonce"
+BOARD_PROOF_HEADER = "x-facilitator-board-proof"
 SERVER_HEADER = "x-facilitator-server"      # on a paired server's operator's calls: the server's id
 PAIRING_HEADER = "x-facilitator-pairing"    # on a pairing's call: "CHALLENGE PROOF" over the code
 NONCE_SHAPE = re.compile(r"[0-9a-f]{32}")
@@ -168,11 +174,16 @@ PAIR_TARGET = "/remote/pair"
 # the release of a claim whose turn left nothing to post, its word that the agent is
 # writing on the card it holds, the read of the board's state it makes to hand a card
 # whose turn was lost anew, the lane's count of what waits, read with the state
-# while a request waits for an answer, and its word that its agent stopped
-# unexpectedly on a card (/crash), which the pages show as a pop-up
+# while a request waits for an answer, its word that its agent stopped
+# unexpectedly on a card (/crash), which the pages show as a pop-up, and its ask,
+# as a subagent starts, which card the agent named for it (/worker-card/take): the
+# operator acts on no answer it cannot check, so an unsealed one would tie nothing.
+# The agent's own call that names the card (/worker-card) is not sealed, as no call
+# an agent makes is
 SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST", "/ack"),
                            ("GET", "/fresh"), ("POST", "/reply"), ("POST", "/release"),
-                           ("POST", "/agent-typing"), ("GET", "/state"), ("GET", "/unread"), ("POST", "/crash")})
+                           ("POST", "/agent-typing"), ("GET", "/state"), ("GET", "/unread"), ("POST", "/crash"),
+                           ("POST", "/worker-card/take")})
 
 # what an agent on a server may ask with its lane's key, and how the lane it
 # names is read: from project=, from the card box= names, or the key's own lane
@@ -202,6 +213,10 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # this Mac's does too, says its agent stopped unexpectedly on one of its lane's cards
 # (/crash, by the card), as this Mac's does, and keeps a card of its lane in Doing
 # that the person put away after writing to it (/doing, by the card),
+# and, as a subagent of its agent starts, asks which card the agent named for it
+# (/worker-card/take, by project=); the agent makes that naming call itself
+# (/worker-card, by project=, so a card of another project or a missing card
+# reaches the route and gets its plain refusal there, not this door's),
 # and reads its own lane's cards (/remote/cards, "cards", which the door answers itself)
 # where this Mac's reads the board's whole state, which stays refused here
 AGENT_ROUTES = {
@@ -217,6 +232,7 @@ AGENT_ROUTES = {
     ("POST", "/schedule/pause"): "box", ("POST", "/schedule/resume"): "box", ("POST", "/schedule/edit"): "box",
     ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box", ("POST", "/release"): "box",
     ("POST", "/agent-typing"): "box", ("POST", "/crash"): "box",
+    ("POST", "/worker-card"): "project", ("POST", "/worker-card/take"): "project",
     ("POST", "/sound"): "box",
     ("GET", "/schedules/all"): "project", ("GET", "/schedules/history"): "own",
     ("GET", "/titles"): "own", ("GET", "/remote/cards"): "cards",
@@ -580,6 +596,15 @@ def poll_proof(key: str, challenge: str, nonce: str, body: bytes) -> str:
 def answer_seal(key: str, nonce: str, method: str, target: str, status: int, body: bytes) -> str:
     """The board's seal on one answer: target is the path and query as sent."""
     return _mac_of(key, "facilitator-board-answer", nonce, method, target, str(int(status)), _body_digest(body))
+
+
+def board_proof(key: str, port: int, nonce: str) -> str:
+    """The board's proof that it holds the agent key, for a caller that has not sent
+    it: the key's HMAC over the board's own port and the caller's nonce. A program
+    that took the port while the board was down cannot make it, and one that
+    passes the question on to the board from another port gets a proof for the
+    board's port, which does not match the port the caller asked."""
+    return _mac_of(key, "facilitator-board-proof", str(int(port)), nonce)
 
 
 def header_of(scope, name: str) -> str:

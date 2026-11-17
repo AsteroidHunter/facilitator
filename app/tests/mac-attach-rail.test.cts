@@ -10,7 +10,7 @@ const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const vm: typeof import("node:vm") = require("node:vm");
 // what a send takes from the row is the composer's own rule, used as it is
-const { outgoing, withWords }: ComposeFormatApi = require("../compose-format.js");
+const { outgoing, withWords, dictated }: ComposeFormatApi = require("../compose-format.js");
 
 const ROOT = process.env.RAIL_SOURCE_ROOT || path.resolve(__dirname, "..");
 const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
@@ -89,7 +89,7 @@ function page() {
       addEventListener() {} },
     window: { addEventListener() {} },
     getComputedStyle: () => ({ paddingTop: "8px", paddingBottom: "12px" }),
-    ComposeFormat: { focused: () => false, outgoing, withWords, dictated: () => false },
+    ComposeFormat: { focused: () => false, outgoing, withWords, dictated },
     els: {},
   } satisfies MacAttachRailWindow);
   vm.runInContext(read("card-markdown.js"), ctx);
@@ -198,9 +198,12 @@ function desk() {
     hist: null, lastState: {}, boardAdvance() {},
     arrowAgainFor: () => false, askEnterAdvance: () => false, armEnterAgain: () => ({ id: "c1" }),
     controlShiftEnter: () => false, bareControlEnter: () => false,
-    // no speech to text on these cards, and a card that stands in Doing
-    dictation: null, speechHeard: () => false, sectionShown: () => "doing", holdListOrder() {}, queueFatCaret() {},
-    composeTurn() {}, draftClear() {},
+    // speech to text, off here: none waiting on a box and no words held for a card (dictation, speechHeard)
+    dictation: null, speechHeard: () => false,
+    // no project open, so a send holds no list order (holdListOrder)
+    activeProject: null,
+    // a card that stands in Doing, and the box page's own caret redraw (sectionShown, queueFatCaret)
+    sectionShown: () => "doing", queueFatCaret() {},
   });
   el.send = { disabled: false };
   const source = read("index.html");

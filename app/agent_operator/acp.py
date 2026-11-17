@@ -27,11 +27,20 @@ AUTO_UNAVAILABLE into the conversation, which no Turn keeps.
 A conversation the agent already holds is picked up again after the program
 was ended and started anew (resume_session): with session/resume when the agent
 offers it, which sends no history, else with session/load, which sends the
-whole history back as session/update messages; those are read and thrown away,
-and neither the callback nor any turn sees them (way_back says which the agent
-offers). An agent that no longer knows the conversation answers with ACP's
+whole history back as session/update messages; those are read, and neither the
+callback nor any turn sees them: they are thrown away, or handed one by one to
+the history sink resume_session is given, which a read-back of the conversation
+uses (way_back says which the agent offers). An agent that no longer knows the conversation answers with ACP's
 Resource not found error (NOT_FOUND), which both the Claude agent and Codex
 give for an unknown session; not_found says whether a refusal was that one.
+
+A request the agent refused is an AcpError that keeps the error's code, its data
+(when an object) and its own message (said). plan_used_up says whether such an
+error is that agent's own usage-limit error, the one definite sign that its plan
+has run out: Claude Code's (code -32603, the message "Internal error: " and then
+one of the Claude SDK's usage-limit phrases, CLAUDE_LIMIT_PREFIXES) or Codex's
+(code -32603, usageLimitExceeded in the data). A rate limit, any other error and
+a full bar on the home page are not.
 
 A session can be opened, or picked up again, with folders beside its own
 (directories: ACP's additionalDirectories, absolute paths) when the agent
@@ -73,7 +82,7 @@ review's own tool call (an id starting "guardian_assessment:") ending failed:
 its title is the review's "Action:" line, its reason the "Rationale:" line.
 Either goes to the oldest open turn's blocked list, or to on_blocked when no
 turn is open (the Claude agent can start work of its own after a background
-task ends).
+task ends; a step of such a cycle names it, "cycle").
 
 A step the agent started in a turn can end after that turn closed: a
 background command, or a subagent. The agent then reports a tool call ending
@@ -104,9 +113,12 @@ A client made with background_subagents declares, at initialize, that it takes
 background subagents (BACKGROUND_SUBAGENTS_META): the Claude agent then answers
 a prompt as soon as the model is done writing, while a subagent it started in
 the background goes on, where it would otherwise hold its answer until every
-such subagent ended. A subagent that runs in the background is a worker: tied
-to the tag of the turn its Agent call was started in (or to the cycle open
-then, below), told to on_worker once it runs in the background, and to
+such subagent ended. Each subagent the agent itself started is told to
+on_subagent as it begins, in the foreground or the background, before
+on_worker (the operator asks the board then which card the agent named for it,
+lanes.py). A subagent that runs in the background is a worker: tied to the
+tag of the turn its Agent call was started in (or to the cycle open then,
+below), told to on_worker once it runs in the background, and to
 on_worker_end with its status and run when it ends. Every update a subagent
 makes is stamped with the call that started it (_meta.claudeCode.
 parentToolUseId), which the client keeps for each tool call (a later update of
@@ -118,15 +130,36 @@ with no prompt open: for such a client, what the agent writes and does then is
 a Cycle, from its first update until the result that ends it (a client that
 does not take background subagents keeps no cycles, since no result would end
 one), which names the run of the task
-whose end started it (the result's origin, kind task-notification, runId).
+whose end started it (the result's origin, kind task-notification, runId), or,
+for the cycle that hands a finished subagent's report back to the agent (origin
+kind peer, handback, senderTaskId), that subagent's task, whose last run's end
+it answers (handed_back).
 Several ends answered by one model call come with one result each, all but the
 last a placeholder (num_turns 0) that comes before the cycle: the cycle's runs
 are each of theirs too. The cycle goes to on_cycle. A prompt sent while a cycle
-is open takes it over (Cycle.taken), and what comes after goes to that turn; a
+is open waits in Claude Code's queue, so what comes meanwhile is still the
+cycle's: its words, a subagent it starts, a request it makes (_taken_in). The
+cycle's result says what happened: one that took the prompt in (took_prompt:
+it names the prompt, user_message_uuids) means Claude Code folded the prompt
+into the cycle, whose words are then the turn's, and the cycle goes to on_cycle
+as taken by that turn (Cycle.taken), with no words; any other ends the cycle
+on its own, and the prompt's turn comes next. A
 result that ends background tasks' cycle while a turn is open names runs that
 turn took in, and goes to on_cycle as a cycle taken by that turn, with no words.
 A result whose origin names no run, a placeholder's included, attributes
 nothing to any run.
+
+A worker that Claude Code reports completed while a task it started itself
+(parent_task_id) runs on in the background only waits on that work: its end is
+told to on_worker_end as PAUSED, and the end of its later run is its real end.
+
+Claude Code can also take several waiting prompts into one model turn, or a
+prompt into a turn that runs; the Claude agent then answers each earlier
+prompt end_turn as the next one is taken in, with no result of its own, and
+the answer comes in the turns that go on. For such a client every turn knows
+whether a result of Claude Code's came for it (Turn.resulted), and one answered
+end_turn without one while later prompts were open keeps those prompts' turns
+(Turn.folded_into), so the operator knows nothing in it answered its card.
 
 The client also keeps what the operator needs to tell whether the agent is
 quiet (Lanes: an agent goes off after QUIET_SECONDS with nothing running): the
@@ -260,20 +293,74 @@ SDK_MESSAGES = [{"type": "system", "subtype": "task_started"}, {"type": "system"
                 {"type": "system", "subtype": "task_notification"}, {"type": "result"}]
 TASK_ENDS = ("completed", "failed", "killed", "stopped")     # a task's status once it has ended
 TASK_ORIGIN = "task-notification"   # a result's origin kind when background tasks' ends started its cycle
+HANDBACK_ORIGIN = "peer"            # and when Claude Code hands a finished subagent's report back (handback, senderTaskId)
+# the origin kinds of a result of a model cycle Claude Code ran by itself, no prompt's (the Claude agent's
+# result-end.js, AUTONOMOUS_RESULT_ORIGINS); such a result answers a prompt only when it names one it took in
+# (user_message_uuid, user_message_uuids)
+AUTONOMOUS_ORIGINS = ("task-notification", "peer", "coordinator", "observer", "observer-activity")
+PAUSED = "paused"                   # how a worker's end is told when it only waits on background work of its own
 NESTING_MOST = 20                   # calls walked up from a tool call to the worker it belongs to
 
 
 class AcpError(Exception):
     """Something went wrong talking to the agent; the message says what, in plain words.
-    code is the JSON-RPC error code of a request the agent refused, else None."""
+    For a request the agent refused: code is the JSON-RPC error's code (else None), data its
+    data when that is an object (else None), and said its own message when that is a string
+    (else None), apart from the words this client puts before it ("the agent refused: ...").
+    plan_used_up reads them."""
 
-    def __init__(self, *args, code=None):
+    def __init__(self, *args, code=None, data=None, said=None):
         super().__init__(*args)
         self.code = code
+        self.data = data
+        self.said = said
 
 
 class AcpClosed(AcpError):
     """The agent's program has ended, or its pipe is gone."""
+
+
+# What tells that an agent's own plan has run out, read from the pinned adapters' installed code. Both
+# answer a failed session/prompt with a plain JSON-RPC error, since the operator declares no AIR
+# sessionFailure capability. Claude Code's (claude-agent-acp 0.102.0): code -32603 and the message
+# "Internal error: " followed by Claude Code's own words, which for a usage limit start with one of the
+# SDK's USAGE_LIMIT_ERROR_PREFIXES (sdk.d.ts line 10419 of claude-agent-sdk 0.3.321), copied exactly below;
+# a pin change that alters that list is a one-line update here. Its errorKind "rate_limit" alone is not
+# definite, since a passing 429 gives it too. Codex's (codex-acp 2.5.0): code -32603 and, in the error's
+# data, codexErrorInfo "usageLimitExceeded"; "rateLimitExceeded" is a separate, passing category. A full
+# bar on the home page is no sign either: with usage credits an agent keeps working past it.
+INTERNAL_ERROR = -32603
+INTERNAL_ERROR_WORDS = "Internal error: "       # before the words of Claude Code's own in the Claude agent's error
+CLAUDE_LIMIT_PREFIXES = (
+    "You've hit your",
+    "You've reached your",
+    "You're out of usage credits",
+    "Your org is out of usage \u00b7 add funds to continue",
+    "Your org is out of usage \u00b7 contact your admin",
+    "Your seat type doesn't include usage credits",
+    "Your seat type doesn't include usage",
+    "Your usage allocation has been disabled by your admin",
+    "Your group's usage limit is set to $0",
+    "Fable 5 requires usage credits",
+    "You're out of extra usage",
+    "Your seat type doesn't include extra usage",
+)
+CODEX_USAGE_LIMIT = "usageLimitExceeded"
+
+
+def plan_used_up(kind, error):
+    """Whether error, a refused request of an agent of this kind ("claude" or "codex", an entry's
+    limit_error in agents.py), is that agent's own usage-limit error: its plan has run out. Only
+    that is True; a rate limit, any other error, a closed program, another kind, and None are not."""
+    if not isinstance(error, AcpError) or isinstance(error, AcpClosed) or error.code != INTERNAL_ERROR:
+        return False
+    if kind == "claude":
+        said = error.said
+        return (isinstance(said, str) and said.startswith(INTERNAL_ERROR_WORDS)
+                and said[len(INTERNAL_ERROR_WORDS):].startswith(CLAUDE_LIMIT_PREFIXES))
+    if kind == "codex":
+        return isinstance(error.data, dict) and error.data.get("codexErrorInfo") == CODEX_USAGE_LIMIT
+    return False
 
 
 def clock():
@@ -709,6 +796,30 @@ def task_runs(message):
     return True, run if isinstance(run, str) and run else None
 
 
+def handed_back(message):
+    """The task id of the subagent whose final report a result's model cycle
+    handed back (origin kind peer, handback true, its senderTaskId), else None:
+    Claude Code hands a finished background subagent's report back so, and the
+    origin names its task, not its run."""
+    origin = message.get("origin") if isinstance(message.get("origin"), dict) else {}
+    task = origin.get("senderTaskId")
+    if origin.get("kind") != HANDBACK_ORIGIN or origin.get("handback") is not True:
+        return None
+    return task if isinstance(task, str) and task else None
+
+
+def took_prompt(message):
+    """Whether a result is a prompt's: one of an origin that is no model cycle
+    Claude Code ran by itself (AUTONOMOUS_ORIGINS; none named counts as a
+    prompt's), or one of such a cycle that names a prompt it took in
+    (user_message_uuid, user_message_uuids)."""
+    origin = message.get("origin") if isinstance(message.get("origin"), dict) else {}
+    if origin.get("kind") not in AUTONOMOUS_ORIGINS:
+        return True
+    uuids = message.get("user_message_uuids")
+    return bool(message.get("user_message_uuid")) or (isinstance(uuids, list) and bool(uuids))
+
+
 def review_blocked(update):
     """Whether a session update reports a step Codex's Auto review blocked: its
     review's tool call ending failed (denied, aborted or timed out)."""
@@ -889,6 +1000,9 @@ class Turn:
         self.tag = tag
         self.done = threading.Event()
         self.error = None
+        self.resulted = False   # a result of Claude Code's came for it while it was the oldest open (took_prompt)
+        self.folded_into = []   # the turns open when it ended end_turn with no result of its own: Claude Code took
+                                # the next prompt into its model turn, so what answers it comes in those (Client)
         self._last_chunk = False
 
     def wait(self, timeout=None):
@@ -997,9 +1111,12 @@ class _Waiter:
 class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
                  on_blocked=None, on_late=None, limits_file=None, on_words=None,
-                 background_subagents=False, on_worker=None, on_worker_end=None, on_cycle=None):
+                 background_subagents=False, on_worker=None, on_worker_end=None, on_cycle=None, on_subagent=None):
         self.argv = list(argv)
         self.background_subagents = background_subagents   # declared at initialize (BACKGROUND_SUBAGENTS_META)
+        self.on_subagent = on_subagent      # called with (its key, its WORKER_INFO) as a subagent the agent itself
+                                            # started begins, in the foreground or the background (a Codex one as
+                                            # its thread starts), on the reader thread, before on_worker
         self.on_worker = on_worker          # called with (its key, {name, tag, task, run}) as a subagent comes to
                                             # run in the background, on the reader thread
         self.on_worker_end = on_worker_end  # called with (its key, {name, tag, task, run}, status) as a worker
@@ -1028,6 +1145,7 @@ class Client:
         self._turns = []                    # the prompts sent whose turn has not ended, oldest first
         self._ended = None                  # why the program ended, once it has
         self._replaying = False             # a session/load is under way: its history is read and dropped
+        self._history = None                # called with each update of that history, or None to drop them
         self._stderr = ""
         self._stderr_done = threading.Event()   # set once the program's error output has ended
         self._threads = []
@@ -1054,6 +1172,9 @@ class Client:
         self._parents = {}                  # tool call id -> the call of the subagent that made it, CALLS_KEPT
         self._cycle = None                  # the Cycle open now, or None
         self._joined = []                   # runs placeholder results answered, for the cycle that answers them
+        self._owned = {}                    # task id -> {parent, background} of a task a subagent started itself, until
+                                            # it ends: a worker that ends while one of its own runs in the background
+                                            # only waits on it (PAUSED)
 
     # -- the program
     def start(self):
@@ -1143,8 +1264,16 @@ class Client:
         with self._lock:
             if turn in self._turns:
                 self._turns.remove(turn)
-            if self._cycle is not None and self._cycle.taken is turn:
-                self._cycle = None      # the turn that took it over ended, and no result named its runs
+            if self._cycle is not None and waiter.error is None:
+                # it was sent while the cycle ran and its answer came first, with no result for the cycle: Claude
+                # Code took it into the cycle, so what the cycle wrote is the turn's; nothing of the cycle is told
+                turn.messages[:0] = self._cycle.messages
+                self._cycle = None
+            if self.background_subagents and waiter.error is None and not turn.resulted and self._turns \
+                    and isinstance(waiter.result, dict) and waiter.result.get("stopReason") == "end_turn":
+                # answered with no result of its own while later prompts were open: the Claude agent ends a turn so
+                # when Claude Code takes the next prompt into its model turn, which goes on in those
+                turn.folded_into = list(self._turns)
         if waiter.error is not None:
             turn.error = waiter.error
         else:
@@ -1162,7 +1291,9 @@ class Client:
                     error = message["error"]
                     code = error.get("code") if isinstance(error.get("code"), int) else None
                     waiter.error = AcpError("the agent refused: %s" % (error.get("message") or error.get("code")),
-                                            code=code)
+                                            code=code,
+                                            data=error["data"] if isinstance(error.get("data"), dict) else None,
+                                            said=error["message"] if isinstance(error.get("message"), str) else None)
                 else:
                     waiter.result = message.get("result") if isinstance(message.get("result"), dict) else {}
                 self._finish(waiter)
@@ -1183,9 +1314,17 @@ class Client:
         update = params.get("update")
         if isinstance(update, dict):
             with self._lock:
-                if self._replaying:
-                    return      # the history of a conversation being loaded: read, and thrown away
-                turn = self._turns[0] if self._turns else None
+                replaying, sink = self._replaying, self._history
+                turn = self._taken_in()
+            if replaying:
+                # the history of a conversation being loaded: read, and thrown away, or handed to the sink, which is
+                # called outside the lock and never feeds on_update, a turn or the limits file
+                if sink is not None and params.get("sessionId") == self.session_id:
+                    try:
+                        sink(update)
+                    except Exception:
+                        pass
+                return
             step = late = worker = cycle = None
             mine = params.get("sessionId") == self.session_id
             if mine:
@@ -1222,7 +1361,8 @@ class Client:
                     turn.blocked.append(step)
             elif step is not None and self.on_blocked is not None:
                 try:
-                    self.on_blocked(step)
+                    # a step of a cycle of the agent's own names the cycle, whose card is known once it ended
+                    self.on_blocked(dict(step, cycle=cycle) if cycle is not None else step)
                 except Exception:
                     pass
             elif late is not None and self.on_late is not None:
@@ -1341,10 +1481,15 @@ class Client:
                 "path": path, "kind": "thread"}
 
     def _tell_workers(self, started, ended):
-        """The operator told of Codex's subagents that started (on_worker) and
-        ended (on_worker_end, with how: the activity that ended it), outside
-        _lock, on the reader thread."""
+        """The operator told of Codex's subagents that started (on_subagent,
+        then on_worker) and ended (on_worker_end, with how: the activity that
+        ended it), outside _lock, on the reader thread."""
         for key, one in started:
+            if self.on_subagent is not None:
+                try:
+                    self.on_subagent(key, {k: one[k] for k in WORKER_INFO})
+                except Exception:
+                    pass
             if self.on_worker is not None:
                 try:
                     self.on_worker(key, {k: one[k] for k in WORKER_INFO})
@@ -1455,25 +1600,40 @@ class Client:
         end (a notification, or a change to an ending status). A run that ends
         with no start of its own, a resumed subagent's, is one of the subagent
         its task names, in the background, tied to the turn the call that
-        resumed it was started in when known. Workers are told (on_worker,
-        on_worker_end)."""
+        resumed it was started in when known. Each subagent's start is told
+        (on_subagent), in the foreground or the background; workers are told
+        (on_worker, on_worker_end)."""
         kind, task = message.get("subtype"), message.get("task_id")
         if not isinstance(task, str) or not task:
             return
         run = message.get("run_id") if isinstance(message.get("run_id"), str) and message.get("run_id") else None
         call = message.get("tool_use_id") if isinstance(message.get("tool_use_id"), str) else None
-        started = ended = status = None
+        began = started = ended = status = None
         with self._lock:
             key = self._tasks.get(task)
             one = self._subagents.get(key) if key is not None else None
+            parent = message.get("parent_task_id")
+            if kind == "task_started" and isinstance(parent, str) and parent:
+                # a task a subagent started itself: kept until it ends, so its starter's end while it runs in the
+                # background is known for a pause
+                self._owned[task] = {"parent": parent, "background": message.get("is_backgrounded") is True}
+                _trim(self._owned)
+            elif task in self._owned:
+                patch = message.get("patch") if isinstance(message.get("patch"), dict) else {}
+                if kind == "task_notification" or patch.get("status") in TASK_ENDS:
+                    self._owned.pop(task, None)
+                elif patch.get("is_backgrounded") is not None:
+                    self._owned[task]["background"] = patch["is_backgrounded"] is True
+                return
             if kind == "task_started":
-                if not message.get("subagent_type") or message.get("parent_task_id"):
+                if not message.get("subagent_type") or parent:
                     return      # not a subagent, or one a subagent started
                 key = call or "task " + task
+                now = self._taken_in()
                 if key in self._tags:
                     tag = self._tags[key]
-                elif self._turns:
-                    tag = self._turns[0].tag
+                elif now is not None:
+                    tag = now.tag
                 else:
                     tag = self._cycle
                 # the Agent call that first started the task: a run resumed later (a SendMessage call's) is
@@ -1489,6 +1649,7 @@ class Client:
                 _trim(self._subagents)
                 self._tasks[task] = key
                 _trim(self._tasks)
+                began = (key, one)
                 if one["background"]:
                     started = (key, one)
             elif kind == "task_updated":
@@ -1505,8 +1666,10 @@ class Client:
             else:
                 if one is None:
                     done = self._done_tasks.get(task)
-                    if done is None or run is None or run == done["run"]:
-                        return      # a task not kept, or the end of a run already told
+                    if done is None or (run is not None and run == done["run"]) \
+                            or (run is None and not done.get("paused")):
+                        return      # a task not kept, or the end of a run already told (a pause, too: its run
+                                    # told no end, and only a later run's end is the worker's)
                     key = done["key"]
                     tag = self._tags.get(call, done["tag"]) if call else done["tag"]
                     one = {"name": done["name"], "tag": tag, "task": task, "run": run, "background": True,
@@ -1516,10 +1679,21 @@ class Client:
                 key, one = ended
                 if run is not None:
                     one["run"] = run
+                # completed while a task it started itself runs on in the background: it only waits on that work,
+                # and its real end comes later, in a run of its own
+                paused = status == "completed" and any(o["parent"] == task and o["background"]
+                                                       for o in self._owned.values())
+                if paused:
+                    status = PAUSED
                 self._subagents.pop(key, None)
                 self._done_tasks[task] = {"key": key, "name": one["name"], "tag": one["tag"], "run": one["run"],
-                                          "call": one["call"]}
+                                          "call": one["call"], "paused": paused}
                 _trim(self._done_tasks)
+        if began is not None and self.on_subagent is not None:
+            try:
+                self.on_subagent(began[0], {k: began[1][k] for k in WORKER_INFO})
+            except Exception:
+                pass
         if started is not None and self.on_worker is not None:
             try:
                 self.on_worker(started[0], {k: started[1][k] for k in WORKER_INFO})
@@ -1542,8 +1716,13 @@ class Client:
         no runs, so nothing is taken as answered. A result of another origin
         with no turn open ends the cycle open now with no runs."""
         ends, run = task_runs(message)
+        back = handed_back(message)
         failed = message.get("is_error") is True
+        took = took_prompt(message)
         with self._lock:
+            if back is not None:
+                # a hand-back of a subagent's report answers the end of that subagent's last run
+                ends, run = True, (self._done_tasks.get(back) or {}).get("run")
             if ends and message.get("num_turns") == 0 and not failed:
                 if run is not None:
                     self._joined.append(run)
@@ -1551,10 +1730,21 @@ class Client:
             runs = [r for r in self._joined + [run] if r is not None] if ends and not failed else []
             self._joined = [] if ends else self._joined
             cycle = self._cycle
-            if self._turns:
+            if self._turns and cycle is not None:
+                # a prompt was sent while this cycle ran, and waited (_taken_in): a result that took it in says
+                # Claude Code folded it into the cycle, whose words are then the turn's; any other ends the cycle
+                # on its own, and the prompt comes next
+                self._cycle = None
+                if took:
+                    turn = self._turns[0]
+                    turn.messages[:0], cycle.messages = cycle.messages, []
+                    turn.resulted = True
+                    cycle.taken = turn
+            elif self._turns:
+                if took:
+                    self._turns[0].resulted = True
                 if not runs:
                     return
-                self._cycle = None
                 cycle = Cycle()
                 cycle.taken = self._turns[0]
             else:
@@ -1573,6 +1763,21 @@ class Client:
         """How many prompts were sent and not ended."""
         with self._lock:
             return len(self._turns)
+
+    def open_tags(self):
+        """The tags of the turns open now, oldest first."""
+        with self._lock:
+            return [turn.tag for turn in self._turns]
+
+    def _taken_in(self):
+        """The oldest open turn whose prompt Claude Code has taken in, as far as
+        the client can tell, or None (callers hold _lock). A prompt sent while a
+        cycle of the agent's own runs waits in Claude Code's queue, so until the
+        cycle's result what comes is the cycle's (_result): a worker it starts,
+        a request it makes, its words."""
+        if self._cycle is not None:
+            return None
+        return self._turns[0] if self._turns else None
 
     def open_calls(self, workers=True):
         """How many tool calls were seen starting and not ending; workers=False
@@ -1697,7 +1902,7 @@ class Client:
         # a client the agent tells the call's subagent in the request itself is told so; another holds it
         worker = self._worker_of(parent_stamp(call)) if parent_stamp(call) else self._worker_of(called)
         with self._lock:
-            request = Request(message["id"], params, self._turns[0] if self._turns else None, worker)
+            request = Request(message["id"], params, self._taken_in(), worker)
             if request.options:
                 self._asking[request.id] = request
         if not request.options:
@@ -1846,12 +2051,15 @@ class Client:
         self._options(result.get("configOptions"), result.get("modes"))
         return result
 
-    def resume_session(self, session_id, folder, how, meta=None, directories=None):
+    def resume_session(self, session_id, folder, how, meta=None, directories=None, history=None):
         """Pick up the conversation session_id, which this agent held before its
         program was ended, in folder: how is "resume" or "load" (way_back), with
         directories beside the folder as for new_session. The history a load
-        sends back is read and thrown away. Raises AcpError when the agent will
-        not (it no longer knows the conversation, say)."""
+        sends back is read and thrown away, unless history is given (a function
+        of one update): it is called with each update of the loaded session's
+        history, in order, on the reader thread, until the load is answered; a
+        resume sends no history, so it is never called then. Raises AcpError
+        when the agent will not (it no longer knows the conversation, say)."""
         if how not in ("resume", "load"):
             raise AcpError("the agent offers neither session/resume nor session/load")
         if not isinstance(folder, str) or not os.path.isabs(folder):
@@ -1867,12 +2075,14 @@ class Client:
         self.session_id = session_id
         with self._lock:
             self._replaying = how == "load"
+            self._history = history if self._replaying and callable(history) else None
         try:
             result = self.request("session/" + how, params, timeout=PICK_UP_SECONDS)
         finally:
             # the program sends the history before it answers, and this reads in order
             with self._lock:
                 self._replaying = False
+                self._history = None
         self.mode_id = None
         self._options(result.get("configOptions"), result.get("modes"))
         return result
@@ -1950,8 +2160,6 @@ class Client:
             ident = self._next_id
             self._pending[ident] = waiter
             self._turns.append(turn)
-            if self._cycle is not None and self._cycle.taken is None:
-                self._cycle.taken = turn        # the prompt takes the cycle open now over
         try:
             self._send({"jsonrpc": "2.0", "id": ident, "method": "session/prompt",
                         "params": {"sessionId": self.session_id,
@@ -1961,8 +2169,6 @@ class Client:
                 self._pending.pop(ident, None)
                 if turn in self._turns:
                     self._turns.remove(turn)
-                if self._cycle is not None and self._cycle.taken is turn:
-                    self._cycle.taken = None
             raise
         return turn
 

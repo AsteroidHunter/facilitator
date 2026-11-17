@@ -339,6 +339,32 @@ function watchShown(el: PhoneCardParts){
   el.shownObserver.observe(el.bottombar);
 }
 
+// a tap past the last word of a wrapped line of the title lands on the place the
+// next line starts, which is also the end of the line tapped. Chrome draws the
+// caret at the end of the line tapped; an iPhone draws it at the start of the next
+// line, and on a title cut at its second line that is the hidden third, below the
+// two on show. so a caret a tap leaves just past the spaces a line wraps at goes
+// back before them, to the end of the line tapped, which no browser draws on any
+// other line. a tap on the lower line, at its start, keeps the caret where it landed
+function titleTapCaret(t: HTMLElement, y: number){
+  const sel = getSelection();
+  if (!t.isContentEditable || !sel || !sel.rangeCount || !sel.isCollapsed) return;
+  const node = sel.focusNode as Text | null, at = sel.focusOffset;
+  if (!node || node.nodeType !== 3 || !t.contains(node) || at >= node.data.length) return;
+  let back = at;
+  while (back > 0 && /\s/.test(node.data[back - 1])) back--;
+  if (back === at || !back) return;
+  const letter = (i: number) => {
+    const r = document.createRange();
+    r.setStart(node, i);
+    r.setEnd(node, i + 1);
+    return r.getBoundingClientRect();
+  };
+  const end = letter(back - 1), next = letter(at);
+  if (next.top < end.top + end.height / 2 || y >= next.top) return;
+  sel.collapse(node, back);
+}
+
 // ---- the card ----------------------------------------------------------------
 function makeBox(b: PhoneBox){
   noteDoing("card");
@@ -379,6 +405,8 @@ function makeBox(b: PhoneBox){
   const titleEl = h("span", "title", omniCardTitle(b.title));   // Omni Card #N on the card itself
   // opened before the press picks what to focus, so the same tap focuses the name with the caret under the finger
   titleEl.addEventListener("mousedown", () => { if (!titleEl.isContentEditable) editTitle(b.id, { fromClick: true }); });
+  // and once the tap has put the caret down, one at the end of a wrapped line is kept on it
+  titleEl.addEventListener("click", e => titleTapCaret(titleEl, e.clientY));
   head.appendChild(titleEl);
   box.appendChild(head);
 
@@ -1949,6 +1977,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean } | null){
   if (!shown){ endPhoneTrace(trace, { box: id }); return; }
   const chosen = !opts?.browse && !opts?.hop;
   const left = id !== shownId;   // the card on screen changes
+  if (left) draftSync(true);   // the card left is given to the board, the card opened takes its draft (card-logic.js)
   cancelAutoNext();
   cardTabAfresh(shown);
   if (hist && hist.id !== id) histExit(hist.id);
@@ -2530,6 +2559,17 @@ function brandStart(){
   brandPaint(b);
   if (!b || !(Date.now() - b.at < BRAND_EVERY)) (window.requestIdleCallback || (fn => setTimeout(fn, 300)))(brandAsk);
 }
+// a new version of the board (versionSeen) is written over the version in the kept copy and in
+// the heading, where they stand: the mark, and the time they were read, stay as they were. a
+// phone that keeps no copy has the word alone in its heading until brandAsk brings the rest
+function brandVersion(version: string){
+  let b: HomeBrand | null = null;
+  try { b = JSON.parse(localStorage.getItem(BRAND_KEY)!); } catch (err){}
+  if (!b || !b.version || !b.mark || b.version === version) return;
+  b = { ...b, version };
+  try { localStorage.setItem(BRAND_KEY, JSON.stringify(b)); } catch (err){}
+  brandPaint(b);
+}
 function setHome(on: boolean){
   homeOpen = !!on;
   try {
@@ -2588,11 +2628,15 @@ document.addEventListener("DOMContentLoaded", () => {
 // selects the card and leaves the list out, so selection never travels the
 // sheet; only a tab tap does.
 // one section of the list's sheet. touch() is called before the first change
-// the pass makes; the answer says whether a row started or stopped working
+// the pass makes; the answer says whether a row started or stopped working. in
+// Doing a question card's row stands in a .qkid (questionNode) that holds it stepped
+// in under the card it asks about, with the line (card-tokens.css): the part's node is
+// what the section holds, the row or its wrapper
 function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: PhoneBoard, touch: () => void){
   let kept = phonePanes.get(pane);
   if (!kept){ kept = { rows: new Map(), none: null }; phonePanes.set(pane, kept); }
   const rows = kept.rows;
+  const shape = view === "todo" ? questionRows(pool) : null;
   let keep: number | null = null, spin = false;
   // rows come and go and change places, and the scroll position stays where it was
   const shift = () => { touch(); if (keep == null) keep = pane.scrollTop; };
@@ -2601,7 +2645,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
   for (const [id, part] of rows){
     if (here.has(id)) continue;
     shift();
-    part.row.remove();
+    part.node.remove();
     rows.delete(id);
     spin = true;
   }
@@ -2614,10 +2658,12 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
     const age = busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b));
     const ag = state.agents?.[b.project];
     const eng = b.agent || (ag ? (ag.alive ? ag.name : "offline") : "");
+    const kid = shape?.get(b.id) || null;
     let part = rows.get(b.id);
     if (!part){
       touch();
       part = phoneRow(b, marks, age, eng);
+      part.node = questionNode(part.row, kid);
       rows.set(b.id, part);
       if (marks & 1) spin = true;
     } else {
@@ -2632,8 +2678,22 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
       if (part.ttl.textContent !== b.title){ touch(); omniRowFace(r, b.title); }
       if (part.age.textContent !== age){ touch(); part.age.textContent = age; }
       if (part.eng.textContent !== eng){ touch(); part.eng.textContent = eng; part.eng.title = eng; }
+      // the step-in: a row moves into a wrapper or out of one, or the last question changes.
+      // the node it stood in leaves the section (it is gone from it, or holds the row no
+      // more) and the walk below puts the new one where it belongs
+      const stood = part.node, now = stood.classList.contains("qkid");
+      if (now !== !!kid || (kid && stood.classList.contains("qlast") !== kid.last)){
+        touch();
+        shift();
+        const after = stood.nextElementSibling;
+        part.node = questionNode(part.row, kid, stood);
+        if (part.node !== stood){
+          if (at === stood) at = after;
+          if (now) stood.remove();
+        }
+      }
     }
-    const r = part.row;
+    const r = part.node;
     if (r === at) at = at.nextElementSibling;
     else if (at && r === at.nextElementSibling) at = r.nextElementSibling;   // the row ahead of it is moving on
     else { shift(); pane.insertBefore(r, at); }
@@ -2687,7 +2747,7 @@ function phoneRow(b: HostBox, marks: number, age: string, eng: string): PhoneRow
   inner.appendChild(meta);
   r.appendChild(inner);
   r.dataset.id = b.id;
-  const part = { row: r, ttl, age: ageEl, eng: engEl, marks };
+  const part: PhoneRowParts = { row: r, node: r, ttl, age: ageEl, eng: engEl, marks };
   // a tap on the folded corner unfolds the ticket; anywhere else on the row
   // selects the card below immediately. a second tap on the same ticket also
   // shuts the list, including touch clicks that never produce a dblclick
@@ -4478,31 +4538,21 @@ function mergeReading(held: ServedCards | null, data: PhoneState): ServedCards |
   return { rev: data.rev, epoch, cards, order, boxes: order.map(id => ({ ...cards.get(id)! })) };
 }
 // A NEW VERSION OF THE BOARD. Every reading names the version the board shows
-// (#npversion in index.html), and a phone open across an update (server.py, the
-// update) reloads itself onto the new one once the board answers again: at
-// once, or, while a box here holds the caret or a reply box listens
-// (pageListens, below), as soon as none does, so nothing being typed or said is
-// cut off. the first version heard is the one this page loaded
-// with. the heading's kept copy of the version (brandStart) goes too, so the
-// new page shows the new one
-let boardVersion: string | null = null, versionReload = false;
+// (#npversion in index.html). A new one does not reload the page: the page's own
+// files are what it reloads for, and they have a mark of their own (restart.codeSeen,
+// below), so a version alone has no new code to load. The version in the heading and
+// the phone's kept copy of it (brandVersion) take the new one in place. the first
+// version heard is the one this page loaded with, and is written there too when the
+// kept copy is of an older one, as a page reloaded for new files comes up
+let boardVersion: string | null = null;
 function typingHere(){
   const at = document.activeElement as PageElement | null;
   return !!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
 }
-function versionReloadNow(){
-  // a reload for the page's own new code (restart.codeSeen, below) is the same
-  // reload, said first, so this one leaves it to that
-  if (!typingHere() && !restart.listening() && !restart.waiting()) location.reload();
-}
 function versionSeen(version: string){
-  if (typeof version !== "string" || !version) return;
-  if (boardVersion === null){ boardVersion = version; return; }
-  if (version === boardVersion || versionReload) return;
-  versionReload = true;
-  try { localStorage.removeItem(BRAND_KEY); } catch (_) {}
-  document.addEventListener("focusout", () => setTimeout(versionReloadNow, 0));
-  versionReloadNow();
+  if (typeof version !== "string" || !version || version === boardVersion) return;
+  boardVersion = version;
+  brandVersion(version);
 }
 // THE BOARD RESTARTING, AND THE PAGE'S OWN CODE CHANGING, as card-logic.js says
 // (restartCover): the page's cover, over the whole page, and in the Mac's narrow
@@ -4534,12 +4584,11 @@ function boardAway(response: Response | null){
   if (response && (response.status === 401 || response.status === 403)) restart.answered(null);
   else restart.away();
 }
-// a reply box listening (dictation.js) holds both reloads back, from its start until
+// a reply box listening (dictation.js) holds the reload back, from its start until
 // the words it heard have landed in the box and the faint ones have gone; then a
-// reload that waited goes ahead
+// reload that waited goes ahead (restart.listens)
 function pageListens(on: boolean){
   restart.listens(on);
-  if (!on && versionReload) setTimeout(versionReloadNow, 0);
 }
 // the fetch and the render each get their own try, as on the board: a failed
 // reading is for a server that did not answer, and a card that will not draw is
@@ -5425,12 +5474,16 @@ function replyListening(on: boolean){
   syncTyping(appliedObstruction);
 }
 
-// the foot whose box has the caret. a reply box a hold has made still (holdBox) takes
-// no typing, and the caret the phone puts in it all the same is not typing
+// the foot whose box has the caret: the box itself, the field or the editor's line, and
+// nothing else in the row. the phone gives the send square the focus when it is pressed
+// and leaves it there, and a focus on it once kept the typing look on with the keyboard
+// down, the paperclip gone and the words in its place, until the focus moved on. a reply
+// box a hold has made still (holdBox) takes no typing, and the caret the phone puts in it
+// all the same is not typing
 function focusedFoot(){
   if (replyListens || !document.hasFocus()) return null;
   const a = document.activeElement as PageElement | null;
-  if (!a || (a.matches?.("textarea") && (a as HTMLTextAreaElement).readOnly)) return null;
+  if (!a || !(a.isContentEditable || (a.matches?.("textarea") && !(a as HTMLTextAreaElement).readOnly))) return null;
   const compose = a.closest ? a.closest(".compose") : null;
   return compose ? compose.parentElement : null;
 }

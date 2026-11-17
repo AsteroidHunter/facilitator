@@ -2035,10 +2035,11 @@ function composeTurn(id, el){
 // so a reload, a restart or a force close gives the card its row back as it
 // was left. one entry a card: { text, files }, the text as the row holds it,
 // markdown and all, and each file as the board's own address for it with what
-// its square shows. a file still on its way is not kept. nothing here goes to
-// the board. a send the board has taken or an emptied row takes the entry away,
-// and a card that is gone from the board loses it. the Mac board and its phone
-// view share one browser and so one store; the phone keeps its own
+// its square shows. a file still on its way is not kept. a send the board has
+// taken or an emptied row takes the entry away, and a card that is gone from the
+// board loses it. the Mac board and its phone view share one browser and so one
+// store; the phone keeps its own. the words, and not the files, are also kept on
+// the board, so the other device shows them too (the draft on the board, below)
 const DRAFT_STORE = "composedrafts";
 let draftMemory = {};   // the same map, for a browser that will not keep it
 // an absent entry is an empty store and not a reason to read the memory: the
@@ -2080,15 +2081,26 @@ function draftPut(id, text, files){
   } else all[key] = { text: String(text || ""), files: kept };
   draftsWrite(all);
 }
-function draftClear(id){ draftPut(id, "", []); }
-// the cards on the board are the only ones that keep a draft
+function draftClear(id){ draftPut(id, "", []); draftTouch(id); }
+// the cards on the board are the only ones that keep a draft. the page says which
+// they are at every reading of the board, and the first of them starts the draft's
+// trips to the board (draftArm)
 function draftKeep(ids){
-  const all = draftsRead(), live = new Set([...ids].map(String));
-  const gone = Object.keys(all).filter(key => !live.has(key));
-  if (!gone.length) return;
-  const kept = {};
-  for (const key of Object.keys(all)) if (live.has(key)) kept[key] = all[key];
-  draftsWrite(kept);
+  const live = new Set([...ids].map(String));
+  draftLive = live;
+  const all = draftsRead();
+  if (Object.keys(all).some(key => !live.has(key))){
+    const kept = {};
+    for (const key of Object.keys(all)) if (live.has(key)) kept[key] = all[key];
+    draftsWrite(kept);
+  }
+  const marks = draftMarksRead();
+  if (Object.keys(marks).some(key => !live.has(key))){
+    const kept = {};
+    for (const key of Object.keys(marks)) if (live.has(key)) kept[key] = marks[key];
+    draftMarksWrite(kept);
+  }
+  draftArm();
 }
 // what a tray square needs to stand again, and nothing of the file itself
 function draftFile(it){
@@ -2110,8 +2122,12 @@ function draftSave(id){
   const own = (el.trayItems || []).filter(it => it.state === "done" && it.url);
   const held = el.trayHeld || new Set();
   const other = (draftOf(id)?.files || []).filter(f => !held.has(f.url) && !own.some(it => it.url === f.url));
-  const words = [...draftUnsent(el), el.ta.value].filter(text => String(text).trim()).join("\n\n");
-  draftPut(id, words, [...other, ...own.map(draftFile)]);
+  draftPut(id, draftWords(el), [...other, ...own.map(draftFile)]);
+  draftTouch(id);
+}
+// the words a card's draft holds: its unsent sends ahead of what its row holds now
+function draftWords(el){
+  return [...draftUnsent(el), el.ta.value].filter(text => String(text).trim()).join("\n\n");
 }
 // the words of the Mac board's sends the board has not confirmed: on their way,
 // or held under the fail mark. they live in the page alone (sentLaunch), so the
@@ -2132,6 +2148,220 @@ function draftRestore(el, id){
     try { el.ta.setSelectionRange(kept.text.length, kept.text.length); } catch (e) {}
   }
   trayRestore(el, kept.files);
+  el.tick();
+}
+// ---- the draft on the board ------------------------------------------------------
+// the words of a card's draft are also kept on the board, one copy a card, so the
+// phone and the Mac board show each other's. the words only: a file stays on the
+// device that uploaded it. nothing here is live. a device sends its words after
+// they have been left alone for DRAFT_PUSH_MS (at once when a page is put away
+// or the card is left, and soon after a row is emptied, which is how a send
+// clears the draft on the other device), and takes the board's when a card is
+// opened, a page comes back to the front or a page loads
+//
+// every version of a draft carries a stamp, the time the device that wrote it
+// changed it last. the board keeps the newer stamp and never an older one, and a
+// device takes the board's version only when its stamp is newer than its own and
+// the row is not being typed in: not changed here within DRAFT_PUSH_MS, not
+// holding words the draft has not saved (a hand over from the Mac's phone view),
+// not holding sends the board has not confirmed, not listening. a row typed in
+// is never replaced, and its words, being the newest, replace the board's. a
+// device stamps a change no earlier than the stamp of the version it last saw,
+// so a clock that runs behind the other device's never puts a change before it.
+// a draft saved before this had no stamp: it is the oldest there is, so it goes
+// up to a board that holds none and is joined with one that does (draftTake)
+//
+// kept apart from the drafts themselves, in this browser's localStorage, one
+// entry a card: { text, at, sent }, the words a stamp belongs to, the stamp of
+// this device's last change to them, and the stamp of the version the board is
+// known to hold (what was sent or taken last). at above sent is a change the
+// board has not been given
+const DRAFT_MARKS = "composedraftsync";
+const DRAFT_PUSH_MS = 10000;    // a draft's quiet before it goes to the board
+const DRAFT_CLEAR_MS = 1000;    // an emptied row's, so the other device is not offered the words that were sent
+const DRAFT_RETRY_MS = 30000;   // the board did not answer: the call is made again after this
+let draftMarkMemory = {};   // the same map, for a browser that will not keep it
+let draftLive = null;   // the cards on the board, as the page last said (draftKeep)
+let draftTimer = null;
+let draftArmed = false;
+let draftRunning = false;
+let draftAgain = null;   // a pass asked for while one ran: whether it pulls
+const draftTyped = new Map();   // card -> when this page last changed its draft
+function draftMarksRead(){
+  let raw;
+  try { raw = localStorage.getItem(DRAFT_MARKS); } catch (e) { return draftMarkMemory; }
+  try {
+    const kept = JSON.parse(raw || "null");
+    if (kept && typeof kept === "object" && !Array.isArray(kept)) return kept;
+  } catch (e) {}
+  return {};
+}
+function draftMarksWrite(all){
+  draftMarkMemory = all;
+  try {
+    if (Object.keys(all).length) localStorage.setItem(DRAFT_MARKS, JSON.stringify(all));
+    else localStorage.removeItem(DRAFT_MARKS);
+  } catch (e) {}
+}
+// a card's mark, or null when it has none or one that does not add up
+function draftMarkOf(id){
+  const mark = draftMarksRead()[id];
+  if (!mark || typeof mark.text !== "string" || typeof mark.at !== "number" || typeof mark.sent !== "number") return null;
+  return mark;
+}
+// the card's draft as a version. words that differ from the mark's are a change, stamped now. a
+// change the page made (here) is the newest there is; one found under it, left by a page of
+// an older version or a draft saved before there were marks, is stamped as old as can be
+function draftMark(id, here){
+  const key = String(id == null ? "" : id);
+  const mark = draftMarkOf(key);
+  const words = draftOf(key)?.text || "";
+  if (mark ? mark.text === words : !words) return mark;
+  const stamp = here || mark ? Math.max(Date.now(), mark ? Math.max(mark.at, mark.sent) + 1 : 0) : 1;
+  const next = { text: words, at: stamp, sent: mark ? mark.sent : 0 };
+  draftMarksWrite({ ...draftMarksRead(), [key]: next });
+  if (here) draftTyped.set(key, Date.now());
+  return next;
+}
+// the page changed the card's draft (draftSave, draftClear): when a change is the board's to be
+// given, the trip waits for the row to be left alone
+function draftTouch(id){
+  if (globalThis.macPhoneInactive) return;
+  const mark = draftMark(id, true);
+  if (mark && mark.at > mark.sent) draftAsk(mark.text ? DRAFT_PUSH_MS : DRAFT_CLEAR_MS);
+}
+function draftAsk(ms){
+  if (!draftLive) return;
+  if (draftTimer !== null) clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => { draftTimer = null; draftSync(false); }, ms);
+}
+// the cards whose draft the board has not been given the latest of
+function draftDirty(){
+  const keys = new Set([...Object.keys(draftsRead()), ...Object.keys(draftMarksRead())]);
+  return [...keys].filter(key => {
+    if (!draftLive?.has(key)) return false;
+    const mark = draftMark(key);
+    return !!mark && mark.at > mark.sent;
+  });
+}
+// the listeners that start the trips, once, at the first reading of the board
+function draftArm(){
+  if (draftArmed || typeof fetch !== "function" || typeof document?.addEventListener !== "function") return;
+  draftArmed = true;
+  document.addEventListener("visibilitychange", () => { if (document.hidden) draftFlush(); else draftSync(true); });
+  if (typeof addEventListener === "function"){
+    addEventListener("pagehide", draftFlush);
+    addEventListener("focus", () => draftSync(true));
+  }
+  draftSync(true);
+}
+// everything this device has changed goes up now, with no wait for the answers: the page is going
+// out of sight, where a trip that waited would not finish
+function draftFlush(){
+  if (!draftLive || globalThis.macPhoneInactive) return;
+  for (const id of draftDirty()) draftPush(id, true);
+}
+// one pass with the board: what this device changed goes up, and, when pull says so, the board's
+// drafts come down. a pass asked for during another follows it. the other view of the Mac
+// board is not on show, and says nothing
+async function draftSync(pull){
+  if (!draftLive || typeof fetch !== "function" || globalThis.macPhoneInactive) return;
+  if (draftRunning){ draftAgain = !!(draftAgain || pull); return; }
+  draftRunning = true;
+  let reached = true;
+  try {
+    for (const id of draftDirty()) if (!await draftPush(id)) reached = false;
+    if (pull && reached) reached = await draftPull();
+  } finally {
+    draftRunning = false;
+  }
+  if (!reached) draftAsk(DRAFT_RETRY_MS);
+  const again = draftAgain;
+  draftAgain = null;
+  if (again !== null) draftSync(again);
+}
+// the card's draft, given to the board. false when the board could not be asked, which is asked again
+// later; a board that refuses it has said it does not want it, and that is the end of it
+async function draftPush(id, keepalive){
+  const sent = draftMark(id);
+  if (!sent || sent.at <= sent.sent) return true;
+  const body = JSON.stringify({ text: sent.text, at: sent.at });
+  let board;
+  try {
+    const res = await fetch("/draft?box=" + encodeURIComponent(id), { method: "POST", body, keepalive: !!keepalive && body.length < 60000 });
+    if (res.status >= 500) return false;
+    board = res.ok ? (await res.json()).draft : undefined;
+  } catch (e) { return false; }
+  if (!board || typeof board.text !== "string" || !(board.at > 0)) return true;
+  if (board.text === sent.text && board.at <= sent.at){
+    // kept as sent (a stamp far ahead of the board's clock comes back cut), unless the row has
+    // changed again since, which is then the next change to give
+    const now = draftMarkOf(id);
+    if (now) draftMarksWrite({ ...draftMarksRead(), [id]: now.at === sent.at ? { ...now, at: board.at, sent: board.at } : { ...now, sent: Math.max(now.sent, board.at) } });
+  } else draftTake(id, board);
+  return true;
+}
+// every draft the board holds, offered to this device. false when the board could not be asked
+async function draftPull(){
+  let held;
+  try {
+    const res = await fetch("/drafts");
+    if (res.status >= 500) return false;
+    held = res.ok ? (await res.json()).drafts : undefined;
+  } catch (e) { return false; }
+  if (!held || typeof held !== "object") return true;
+  for (const id of Object.keys(held)){
+    const board = held[id];
+    if (draftLive?.has(id) && board && typeof board.text === "string" && board.at > 0) draftTake(id, board);
+  }
+  return true;
+}
+// why a card's row is not to be written over now: "typing" when this page changed it within the
+// quiet the board waits for, and "held" when it holds words the draft has not saved, sends the
+// board has not confirmed or the words speech to text is still putting in
+function draftHeld(el, id){
+  const typed = draftTyped.get(id);
+  if (typed !== undefined && Date.now() - typed < DRAFT_PUSH_MS) return "typing";
+  if (!el || !el.ta) return "";
+  if (draftUnsent(el).length || draftWords(el) !== (draftOf(id)?.text || "")) return "held";
+  if (typeof speechHeard === "function" && speechHeard(id)) return "held";
+  return "";
+}
+// a version the board holds for a card, offered to this device. it is taken when its stamp is newer
+// than this device's own, and not while the row is being typed in; the words go into the store
+// first and the row after, so what the row then tells nobody is no change
+function draftTake(id, board){
+  const mark = draftMark(id);
+  if (mark && (board.at < mark.at || (board.at === mark.at && board.text === mark.text))){
+    if (board.at === mark.at && mark.sent < board.at) draftMarksWrite({ ...draftMarksRead(), [id]: { ...mark, sent: board.at } });
+    return;
+  }
+  const el = typeof els === "object" && els ? els[id] : null;
+  const held = draftHeld(el, id);
+  if (held){
+    // words typed here are the newest there are, so they stand and go up in place of the board's
+    if (held === "typing" && mark){
+      draftMarksWrite({ ...draftMarksRead(), [id]: { ...mark, at: Math.max(mark.at, board.at + 1) } });
+      draftAsk(DRAFT_PUSH_MS);
+    }
+    return;
+  }
+  const local = draftOf(id)?.text || "";
+  // a draft saved before there were stamps (stamp 1, never sent) meeting a different draft on
+  // the board is joined with it, the board's words, a blank line, then these, and the joined
+  // draft goes up; when one holds the other, the longer stands. nothing typed before the
+  // update is lost to the other device's draft
+  const old = !!mark && mark.at === 1 && mark.sent === 0 && !!local && !!board.text && local !== board.text;
+  const text = !old ? board.text : local.includes(board.text) ? local : board.text.includes(local) ? board.text : board.text + "\n\n" + local;
+  const same = text === local;
+  if (!same) draftPut(id, text, draftOf(id)?.files || []);
+  if (old && text !== board.text){
+    draftMarksWrite({ ...draftMarksRead(), [id]: { text, at: Math.max(Date.now(), board.at + 1), sent: board.at } });
+    draftAsk(DRAFT_CLEAR_MS);
+  } else draftMarksWrite({ ...draftMarksRead(), [id]: { text: board.text, at: board.at, sent: board.at } });
+  if (same || !el || !el.ta) return;
+  el.ta.value = text;
+  try { el.ta.setSelectionRange(text.length, text.length); } catch (e) {}
   el.tick();
 }
 // ---- pictures the board could not hand over -----------------------------------
@@ -2846,8 +3076,10 @@ function restedSince(b, field){ return b[field] || Number.MAX_SAFE_INTEGER; }
 function poolOf(state, real = false){
   return sortedPool(state, real ? null : heldCards());
 }
-// the order the board's record gives, narrowed to the page's own scope
-// (poolScope), which leaves the order of the cards it keeps as it was. held: the
+// the order the board's record gives, narrowed to the page's own scope (poolScope),
+// which leaves the order of the cards it keeps as it was: Doing runs new cards, then
+// each card an agent asked a question about while its work runs with its question
+// cards under it, then the waiting group and the rest as they stood. held: the
 // cards that sort in Doing as they stood when they were sent on, each by its
 // copy from that moment, while the rest sort as they are
 function sortedPool(state, held = null){
@@ -2875,7 +3107,7 @@ function sortedPool(state, held = null){
   const part = x => { const s = cardState(x); return s === "done" ? 3 : s === "parked" ? 2 : x.docked ? 1 : 0; };
   const stamp = { 1: "dockedTs", 2: "parkedTs", 3: "doneTs" };
   const newest = !!waitNewestFirst();
-  return state.boxes.filter(b =>
+  const sorted = state.boxes.filter(b =>
     b.project === activeProject && b.id !== "q" && (!keep || keep(b)))
     .sort((a, b) => {
       const pa = part(a), pb = part(b);
@@ -2883,6 +3115,88 @@ function sortedPool(state, held = null){
       if (pa) return restedSince(b, stamp[pa]) - restedSince(a, stamp[pa]) || legacy(a, b);
       return legacy(sortAs(a), sortAs(b), newest);
     });
+  // the question cards hang under the card they ask about, and each such card with
+  // its questions goes up under the new cards (questionKids). a card whose question
+  // is answered is no question card, but a card held where it was sent on is read by
+  // its copy, so it keeps its place until the reader moves away
+  const found = sorted.findIndex(b => part(b) !== 0);
+  const end = found < 0 ? sorted.length : found;
+  const doing = sorted.slice(0, end);
+  const kids = questionKids(doing, held);
+  if (!kids.size) return sorted;
+  const askedAt = (b) => askedFor(sortAs(b)).ts;
+  const under = new Map();
+  for (const b of doing){
+    const parent = kids.get(b.id);
+    if (parent !== undefined) under.set(parent, [...(under.get(parent) || []), b]);
+  }
+  // the questions under one card, oldest first; the cards, by their newest question
+  const parents = doing.filter(b => under.has(b.id));
+  const latest = (b) => Math.max(...under.get(b.id).map(askedAt));
+  parents.sort((a, b) => newest ? latest(b) - latest(a) : latest(a) - latest(b));
+  const groups = parents.flatMap(b => [b, ...under.get(b.id).sort((x, y) => askedAt(x) - askedAt(y))]);
+  const grouped = new Set(groups);
+  const loose = doing.filter(b => !grouped.has(b));
+  return [...loose.filter(b => queueState(sortAs(b)) === "new"), ...groups,
+          ...loose.filter(b => queueState(sortAs(b)) !== "new"), ...sorted.slice(end)];
+}
+
+// ---- question cards ------------------------------------------------------------
+// an agent that is asked something about work still running on a card makes a card of
+// its own for the question (asks for:: [[Title]], server.py "question cards"). the
+// board's reading carries the open question as asks: {to, ts} on that card, and the
+// lists draw the question card stepped in under the card it asks about, joined to it
+// by a thin line, the two together at the top of Doing (sortedPool)
+//
+// a card's open question: the card it asks about and when it asked, or null
+function askedFor(b){
+  const a = b?.asks;
+  return a && typeof a.to === "string" && typeof a.ts === "number" ? a : null;
+}
+// the question cards among some cards of Doing, each with the card it hangs under:
+// a card whose open question names another of them, one that asks nothing about a
+// card among them itself (one level only: a question card about a question card is
+// an ordinary card). a card held where it was sent on (heldCards) is read off its
+// copy, so a question answered while the card is on screen keeps its place until the
+// reader moves away. Map of the question card's id to the id of the card it hangs under
+function questionKids(doing, held){
+  const as = (b) => held?.get(b.id) || b;
+  const byId = new Map(doing.map(b => [b.id, b]));
+  const kids = new Map();
+  for (const b of doing){
+    const asks = askedFor(as(b));
+    const parent = asks && asks.to !== b.id ? byId.get(asks.to) : undefined;
+    if (!parent) continue;
+    const above = askedFor(as(parent));
+    if (above && above.to !== parent.id && byId.has(above.to)) continue;
+    kids.set(b.id, parent.id);
+  }
+  return kids;
+}
+// the rows of a drawn section of Doing that hang under the card above them: the
+// card's id to whether it is the last question under that card
+function questionRows(pool){
+  const kids = questionKids(pool, heldCards());
+  const rows = new Map();
+  pool.forEach((b, i) => {
+    const parent = kids.get(b.id);
+    const next = pool[i + 1];
+    if (parent !== undefined) rows.set(b.id, { last: !next || kids.get(next.id) !== parent });
+  });
+  return rows;
+}
+// the node a ticket row stands in the list as: the row itself, or for a question card
+// a .qkid holding it (card-tokens.css draws the step-in and the line). node is the
+// one it stood in before, kept when it is still a .qkid. the .qkid carries the row's
+// data-id, so the Mac's glide moves it, line and all, and each page's .trow keeps
+// its clipping while the line is drawn outside it
+function questionNode(row, kid, node = null) {
+  if (!kid) return row;
+  const wrap = node && node.classList.contains("qkid") ? node : document.createElement("div");
+  wrap.className = "qkid" + (kid.last ? " qlast" : "");
+  if (row.dataset.id !== undefined) wrap.dataset.id = row.dataset.id;
+  if (row.parentNode !== wrap) wrap.appendChild(row);
+  return wrap;
 }
 
 // ---- the card sent on, held in its place while the reader is on it -------------
@@ -11763,7 +12077,7 @@ const REPORT_WAIT_S = 3;
 const REPORT_BUTTON = "Report to developer";
 const REPORT_WORDS = {
   title: "This report goes to the developer",
-  counting: (n) => `Sending in ${n} second${n === 1 ? "" : "s"}.`,
+  counting: (n) => `Sending in ${n} second${n === 1 ? "" : "s"}`,
   cancel: "Cancel",
   sending: "Sending…",
   ok: "OK",
@@ -13534,7 +13848,7 @@ const UPDATE_LOST_APP = "The board did not come back after the update. Quit and 
 // the downloaded app's ready box and its error box, in their approved words
 const UPDATE_READY = { title: "Update ready", button: "Restart now",
                        line: (v) => v + " is downloaded. Restart Facilitator to start using it." };
-const UPDATE_FAILED = { title: "The update stopped", button: "Close",
+const UPDATE_FAILED = { title: "The update failed", button: "Close",
                         line: (v) => v + " could not be downloaded. Facilitator will try again tomorrow." };
 
 // what the progress view does with one answer to GET /update. epoch is the run
@@ -13656,7 +13970,7 @@ function updateView(host, opts){
     clearTimeout(timer);
     clearInterval(spinner);
     if (offer) putAway.add(offer);
-    title.textContent = "The update stopped";
+    title.textContent = "The update failed";
     line.textContent = message;
     code.textContent = command || "";
     code.hidden = !command;
@@ -13823,11 +14137,16 @@ function updateView(host, opts){
 // board draws: one calm surface of the board's paper over a deep blur, and in its
 // middle one line naming the copy downloading now, which changes as the next one
 // starts, with one bar under it as wide as the line, for all of them, filled by the
-// bytes brought of all there are to bring (by the copies done while their size
-// cannot be told), and never moving back within a run. while the copies download it
-// has no close: Escape does nothing, and no press, touch or key reaches the board
-// under it, while the app's own Command keys (quit, hide, the menu) still reach the
-// app. each reading is settled by what the board says now, whatever this page saw
+// bytes brought of all there are to bring, and never moving back within a run. the
+// bar is never still while the work goes on: a share that can be told fills it with
+// a light running along what is filled, even while no bytes come (the unpacking, a
+// slow stretch of the network), and while it cannot be told (no size yet, no byte
+// yet), or is still below SETUP_LIGHT_FROM, too thin a fill to carry a light that
+// shows, a stripe runs steadily along the whole bar; with reduced motion both run
+// slower, never stop. the lines are one-off words, and end with no full stop.
+// while the copies download it has no close: Escape does nothing, and no press,
+// touch or key reaches the board under it, while the app's own Command keys (quit,
+// hide, the menu) still reach the app. each reading is settled by what the board says now, whatever this page saw
 // before: a run the board reports ready takes the cover down on any page, after the
 // full bar and the ready line, a page that never saw that run start included; a
 // running run shows; a failed one puts the update's glass box over the same surface,
@@ -13850,8 +14169,9 @@ const SETUP_CLOSED_KEY = "setupclosed";
 const SETUP_LABELS = { claude: "Claude\u00a0Code", codex: "Codex" };
 const SETUP_READY_MS = 1200;     // the full bar and the ready line, shown before the cover goes
 const SETUP_AGAIN_MS = 30000;    // trying again with no new run heard: the board's word as it stands then
-const SETUP_TITLE = "The download stopped";
-const SETUP_TRYING = "Trying again.";
+const SETUP_LIGHT_FROM = 0.1;    // the share from which the fill shows, wide enough for its light to be seen moving
+const SETUP_TITLE = "The download failed";
+const SETUP_TRYING = "Trying again";
 // why a run failed, in the person's words, {copy} being the copy that failed
 const SETUP_WHY = {
   network: "{copy} could not be downloaded. Check that the Mac is connected to the internet, then try again.",
@@ -13879,20 +14199,21 @@ function setupLive(setup){
 function setupLine(setup){
   if (setup.state === "ready"){
     const names = setup.items.map(i => SETUP_LABELS[i.agent] || i.agent);
-    return names.length > 1 ? "Facilitator's copies of " + names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " are ready."
-      : setupCopy(setup.items[0].agent) + " is ready.";
+    return names.length > 1 ? "Facilitator's copies of " + names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " are ready"
+      : setupCopy(setup.items[0].agent) + " is ready";
   }
   const now = setup.now || (setup.items.find(i => i.state === "waiting" || i.state === "downloading") || setup.items[0]).agent;
-  return "Downloading " + setupCopy(now) + ".";
+  return "Downloading " + setupCopy(now);
 }
 
 // how far along the bar stands, 0 to 1: the bytes brought of all there are to
-// bring, or, while that cannot be told, the copies that are there of all of them
+// bring; null while that cannot be told, no size being known or no byte having
+// come yet, when the bar only shows that the work goes on
 function setupFill(setup){
   if (setup.state === "ready") return 1;
-  if (typeof setup.total === "number" && setup.total > 0 && typeof setup.done === "number")
+  if (typeof setup.total === "number" && setup.total > 0 && typeof setup.done === "number" && setup.done > 0)
     return Math.max(0, Math.min(1, setup.done / setup.total));
-  return setup.items.filter(i => i.state === "ready").length / setup.items.length;
+  return null;
 }
 
 // why a failed run stopped, in plain words
@@ -14013,7 +14334,15 @@ function setupView(host, opts){
     back = null;
     if (to && to.isConnected && typeof (to).focus === "function") (to).focus({ preventScroll: true });
   }
+  // the bar at this share, or, for null (a share that cannot be told), a stripe running
+  // along it with no value, as a progress bar of no known value is read (CSS .busy)
   function fillTo(part){
+    if (part === null){
+      bar.classList.add("busy");
+      bar.removeAttribute("aria-valuenow");
+      return;
+    }
+    bar.classList.remove("busy");
     fill.style.transform = "scaleX(" + part + ")";
     bar.setAttribute("aria-valuenow", String(Math.round(part * 100)));
   }
@@ -14029,8 +14358,9 @@ function setupView(host, opts){
     veil.classList.add("frost");
     veil.classList.remove("full");
     say(line);
-    if (setup) best = Math.max(best, setupFill(setup));
-    fillTo(best);
+    const share = setup ? setupFill(setup) : null;
+    if (share !== null) best = Math.max(best, share);
+    fillTo(share === null || best < SETUP_LIGHT_FROM ? null : best);
     if (was !== "work" || !veil.contains(document.activeElement)) hold(work);
   }
   function tell(setup){
@@ -14178,6 +14508,432 @@ function setupView(host, opts){
     },
     mode: () => mode,
     isOpen: () => mode !== "shut",
+    root: veil,
+  };
+}
+
+// ---- the move into the Mac app ------------------------------------------------------
+// while a Chrome-version board moves into the Mac app (server.py, the move into the Mac app;
+// app_download.py is the job), its readings carry appMove, and the Mac board page covers the
+// board with this, over everything the board draws and, as the setup cover, one calm surface of
+// the board's paper: in its middle the block that says this is a big update (the person's own
+// words), under it one line naming the step, which changes as the next one starts, and one bar
+// under that, for the whole move, that never goes back within a run. it has no close while the
+// move runs: Escape does nothing, and no press, touch or key reaches the board under it, while
+// the app's own Command keys still reach the app. once the app is opened the line says the cards
+// and settings are moving in, and the page asks the port itself (opts.ask, GET /app-move) every
+// APP_MOVE_ASK_MS, since the board it reads is about to be stopped for the app's: nothing
+// answering for APP_MOVE_QUIET_MS says it is taking a while; the app's board, which turns this
+// window away (401), ends the cover on its last message, with no buttons and nothing that takes
+// it down, which a reload leaves for the board's own page (appMoveNext is the rule). a failure
+// says why in plain words in the update's glass box, with Try again (opts.again, POST
+// /app-move/again) and Close, or Close alone when the app has a board of its own (nothing a
+// second try can change): Close and Escape put that run away, the board usable under it, on
+// every page of the board in that browser (APP_MOVE_CLOSED_KEY), and a new run covers the board
+// again. the words are the approved ones, used exactly. the step lines are said
+// while the work goes on, so they end with no full stop
+const APP_MOVE_TITLE = "Facilitator is now a Mac app!";
+const APP_MOVE_LEAD = "This is the biggest update yet and it brings:";
+const APP_MOVE_POINTS = [
+  "Natively run agents: you no longer need to manually run Claude or codex on the terminal!",
+  "Reminders and follow-ups: ask an agent to remind you at a set time, or to start something once another card's work is done, and the board makes it happen.",
+  "Automatic handoffs: when an agent's conversation fills up, it writes a handoff doc and a fresh agent carries on right where it left off.",
+];
+// the line over the bar, by the stage the job is at
+const APP_MOVE_LINES = {
+  downloading: "Downloading the Facilitator app",
+  checking: "Checking the app's signature",
+  installing: "Putting Facilitator in your Applications folder",
+  opening: "Opening Facilitator",
+};
+const APP_MOVE_MOVING = "Moving your cards and settings into the app";
+const APP_MOVE_SLOW = "This is taking a while. If Facilitator did not open, open it from your Applications folder.";
+const APP_MOVE_FINAL_TITLE = "Your board is in the Facilitator app";
+const APP_MOVE_FINAL_LINE = "Open Facilitator from your Applications folder from now on. This window no longer shows the board, so you can close it.";
+const APP_MOVE_FAILED = "Moving into the app failed";
+// why a move stopped, in the person's words (facilitator's APP_MOVE_WHY says the same in Terminal)
+const APP_MOVE_WHY = {
+  network: "The Facilitator app could not be downloaded. Check that the Mac is connected to the internet, then try again.",
+  server: "The Facilitator app could not be downloaded, because the download site did not answer properly. Try again in a few minutes.",
+  checksum: "The download of the Facilitator app did not match its fingerprint, so none of it was kept. Try again.",
+  disk: "There is not enough free space on the Mac for the Facilitator app. Free up some space, then try again.",
+  signature: "The downloaded app is not signed by Facilitator's developer, so none of it was kept. Try again.",
+  install: "The Facilitator app could not be put in your Applications folder. Try again.",
+  "other-app": "Your Applications folder already holds a different app named Facilitator, so nothing was installed. Move it to the Trash, then try again.",
+  "holds-board": "The Facilitator app on this Mac already has a board of its own, so this board was not moved into it.",
+  open: "Facilitator is in your Applications folder but did not open. Try again.",
+  closed: "Facilitator closed before it moved your board in. Try again to open it.",
+  move: "Facilitator could not move your board in. Its window says why and has its own Try again.",
+  other: "The Facilitator app could not be set up. Try again.",
+};
+const APP_MOVE_ASK_MS = 1000;      // the port asked this often once the app is opened
+const APP_MOVE_QUIET_MS = 90000;   // nothing answering for this long after the app opened: it is taking a while
+const APP_MOVE_AGAIN_MS = 30000;   // trying again with no new run heard: the board's word as it stands then
+// the failed run the person closed last, kept in this browser's localStorage for every page of the board
+const APP_MOVE_CLOSED_KEY = "appmoveclosed";
+// how far along the bar each stage stands; the download fills the first 80%, so a finished download
+// does not read as a finished move
+const APP_MOVE_FILL = { checking: .84, installing: .9, opening: .95 };
+
+// the block's words as one text: its lead, then each point after a dash
+function appMoveBlock(){ return [APP_MOVE_LEAD, ...APP_MOVE_POINTS.map(point => "- " + point)].join("\n"); }
+
+// whether a reading's appMove names a move the cover is for, of the shape server.py sends
+function appMoveLive(move){
+  return !!move && typeof move === "object" && typeof move.run === "number" && typeof move.state === "string";
+}
+
+// the one line over the bar: the app moving the cards in once it is opened, else the stage
+function appMoveLine(move){
+  if (move.state === "opened" || move.state === "moved") return APP_MOVE_MOVING;
+  return (move.stage && APP_MOVE_LINES[move.stage]) || APP_MOVE_LINES.downloading;
+}
+
+// how far along the bar stands, 0 to 1
+function appMoveFill(move){
+  if (move.state === "moved") return 1;
+  if (move.state === "opened") return .97;
+  if (move.stage === "downloading" || !move.stage)
+    return typeof move.total === "number" && move.total > 0 && typeof move.done === "number"
+      ? Math.max(0, Math.min(1, move.done / move.total)) * .8 : 0;
+  return APP_MOVE_FILL[move.stage] || 0;
+}
+
+// what the cover does with one answer of the board's port to GET /app-move. seen is the move as the
+// page last knew it, answer is null when nothing answered, quietMs how long nothing has. the answer
+// is one of: {do: "line", line, reading?} (the line to show, and the fresh reading when the board gave
+// one), {do: "fail", reading}, {do: "final"} (the app's board turned this window away, or the board
+// answers and names no move, once the app was opened), {do: "shut"} or {do: "hold"} (the board is
+// down for a moment, as it restarts onto the new code: what shows stays)
+function appMoveNext(seen, answer, quietMs){
+  const opened = !!seen && (seen.state === "opened" || seen.state === "moved");
+  if (answer && answer.status === 401) return opened ? { do: "final" } : { do: "shut" };
+  if (answer && answer.status === 200 && answer.body && typeof answer.body === "object"){
+    const body = answer.body;
+    if (typeof body.state !== "string") return opened ? { do: "final" } : { do: "shut" };
+    const reading = { run: body.run, state: body.state, stage: body.stage ?? null, done: body.done ?? null,
+                      total: body.total ?? null, why: body.why ?? null };
+    return reading.state === "failed" ? { do: "fail", reading } : { do: "line", line: appMoveLine(reading), reading };
+  }
+  if (opened) return { do: "line", line: quietMs >= APP_MOVE_QUIET_MS ? APP_MOVE_SLOW : APP_MOVE_MOVING };
+  return { do: "hold" };
+}
+
+// the cover, built once into host. opts.ask() answers GET /app-move ({status, body}, null when nothing
+// answered), opts.again() asks for a failed move once more (the status the board answered, 0 when
+// nothing did), opts.refresh() reads the board again. see(appMove, held) is handed each reading's
+// appMove and whether something else holds the screen (the onboarding): held, the cover is not up,
+// but for its last message. the Mac's narrow view does not hold it: the cover stands over that view
+function appMoveView(host, opts){
+  const veil = h("div", "qn-veil sp-veil up-veil su-veil am-veil");
+  veil.id = "appmovecover";
+  veil.setAttribute("aria-hidden", "true");
+  const work = h("div", "up-work su-work am-work");
+  work.setAttribute("role", "dialog");
+  work.setAttribute("aria-modal", "true");
+  work.setAttribute("aria-labelledby", "amtitle");
+  work.tabIndex = -1;   // the focus while the move runs, so no key reaches the board
+  const block = h("div", "am-block");
+  const title = h("div", "am-title", APP_MOVE_TITLE);
+  title.id = "amtitle";
+  const lead = h("p", "am-lead", APP_MOVE_LEAD);
+  const list = h("ul", "am-list");
+  for (const point of APP_MOVE_POINTS) list.append(h("li", null, point));
+  block.append(title, lead, list);
+  const words = h("div", "up-head su-words");
+  words.id = "amline";
+  words.setAttribute("role", "status");
+  words.setAttribute("aria-live", "polite");
+  const bar = h("div", "up-bar");
+  bar.setAttribute("role", "progressbar");
+  bar.setAttribute("aria-labelledby", "amline");
+  bar.setAttribute("aria-valuemin", "0");
+  bar.setAttribute("aria-valuemax", "100");
+  const fill = h("div", "up-fill");
+  bar.appendChild(fill);
+  work.append(block, words, bar);
+  const box = h("div", "qn-glass up-box su-box");
+  box.setAttribute("role", "alertdialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-labelledby", "amboxtitle");
+  box.setAttribute("aria-describedby", "amwhy");
+  box.tabIndex = -1;
+  const boxTitle = h("div", "up-title", APP_MOVE_FAILED);
+  boxTitle.id = "amboxtitle";
+  const why = h("p", "up-line");
+  why.id = "amwhy";
+  const row = h("div", "up-row");
+  const close = h("button", "up-later", "Close");
+  close.type = "button";
+  const again = h("button", "qn-glass up-yes", "Try again");
+  again.type = "button";
+  row.append(close, again);
+  box.append(boxTitle, why, row);
+  veil.append(work, box);
+  host.appendChild(veil);
+
+  // shut, work (the move running, or trying again), told (a failure, its box) or final (the last
+  // message). run and trying are the run's number as text, "" for none; seen is the move as last known
+  let mode = "shut", run = "", best = 0, trying = "", timer = 0, waited = 0, turn = 0, looking = false;
+  let seen = null, heard = 0;
+  let back = null, guarding = false;
+  const putAway = new Set();   // the failed runs the person closed
+  // whether the person closed this failed run, here or on another page of the board
+  function closed(r){
+    if (putAway.has(r)) return true;
+    try { return localStorage.getItem(APP_MOVE_CLOSED_KEY) === r; } catch (_) { return false; }
+  }
+  // everything beside the cover in host is inert while it shows, and given back exactly as it was
+  // after, as the setup cover does it: what was inert already is left alone, what came in while it
+  // showed is made inert too, and the Mac's phone view's own inert is told it was not
+  const benched = new Set();
+  const bench1 = (el) => {
+    const one = el;
+    if (one === veil || one.tagName === "SCRIPT" || one.inert) return;
+    one.inert = true;
+    benched.add(one);
+  };
+  const arrivals = typeof MutationObserver === "function"
+    ? new MutationObserver(found => { for (const m of found) for (const n of Array.from(m.addedNodes)) if (n.parentNode === host && n.nodeType === 1) bench1(n); })
+    : null;
+  function bench(on){
+    if (on){
+      for (const el of Array.from(host.children)) bench1(el);
+      if (arrivals) arrivals.observe(host, { childList: true });
+      return;
+    }
+    if (arrivals) arrivals.disconnect();
+    for (const el of benched){
+      if (el.hasAttribute("data-phone-inert")) el.dataset.phoneInert = "0";
+      else el.inert = false;
+    }
+    benched.clear();
+  }
+  function show(){
+    if (veil.classList.contains("open")) return;
+    back = document.activeElement;
+    veil.classList.add("open");
+    veil.setAttribute("aria-hidden", "false");
+    bench(true);
+  }
+  // where the focus belongs: Try again, or Close, on a failure, the box on the last message, else the work
+  function home(){
+    if (mode === "told") return again.hidden ? close : again;
+    return mode === "final" ? box : work;
+  }
+  function hold(on){
+    guarding = true;
+    try { on.focus({ preventScroll: true }); } finally { guarding = false; }
+  }
+  function stopWatching(){
+    looking = false;
+    turn++;
+    clearTimeout(timer);
+  }
+  function shut(){
+    mode = "shut";
+    stopWatching();
+    clearTimeout(waited);
+    trying = "";
+    veil.classList.remove("open", "frost", "full");
+    veil.setAttribute("aria-hidden", "true");
+    bench(false);
+    const to = back;
+    back = null;
+    if (to && to.isConnected && typeof (to).focus === "function") (to).focus({ preventScroll: true });
+  }
+  function fillTo(part){
+    fill.style.transform = "scaleX(" + part + ")";
+    bar.setAttribute("aria-valuenow", String(Math.round(part * 100)));
+  }
+  function say(line){
+    if (words.textContent !== line) words.textContent = line;
+  }
+  // the work, the line and the bar from the reading
+  function working(move, line){
+    const was = mode;
+    mode = "work";
+    show();
+    veil.classList.add("frost");
+    say(line);
+    if (move) best = Math.max(best, appMoveFill(move));
+    fillTo(best);
+    if (was !== "work" || !veil.contains(document.activeElement)) hold(work);
+  }
+  function tell(move){
+    const was = mode;
+    mode = "told";
+    stopWatching();
+    clearTimeout(waited);
+    trying = "";
+    boxTitle.textContent = APP_MOVE_FAILED;
+    why.textContent = APP_MOVE_WHY[move.why || "other"] || APP_MOVE_WHY.other;
+    row.hidden = false;
+    close.hidden = false;
+    again.hidden = move.why === "holds-board";
+    show();
+    veil.classList.remove("frost");
+    if (was !== "told" || !veil.contains(document.activeElement)) hold(home());
+  }
+  // the last message: the board is in the app. nothing takes it down
+  function finish(){
+    mode = "final";
+    stopWatching();
+    clearTimeout(waited);
+    trying = "";
+    boxTitle.textContent = APP_MOVE_FINAL_TITLE;
+    why.textContent = APP_MOVE_FINAL_LINE;
+    row.hidden = true;
+    show();
+    veil.classList.remove("frost");
+    hold(box);
+  }
+  // once the app is opened the page asks the port itself every APP_MOVE_ASK_MS
+  function watch(){
+    looking = true;
+    heard = Date.now();
+    const mine = ++turn;
+    clearTimeout(timer);
+    timer = setTimeout(() => tick(mine), APP_MOVE_ASK_MS);
+  }
+  async function tick(mine){
+    if (mode !== "work" || mine !== turn || !looking) return;
+    const answer = await opts.ask();
+    if (mode !== "work" || mine !== turn) return;
+    if (answer && (answer.status === 200 || answer.status === 401)) heard = Date.now();
+    const step = appMoveNext(seen, answer, Date.now() - heard);
+    if (step.do === "shut"){ shut(); return; }
+    if (step.do === "final"){ finish(); return; }
+    if (step.do === "fail"){ settle(step.reading); return; }
+    if (step.do === "line"){
+      if (step.reading) settle(step.reading);
+      else say(step.line);
+    }
+    if (mode === "work" && mine === turn) timer = setTimeout(() => tick(mine), APP_MOVE_ASK_MS);
+  }
+  // one reading, settled by what it says now
+  function settle(move){
+    if (mode === "final") return;
+    seen = move;
+    const key = String(move.run);
+    if (key !== run){ run = key; best = 0; trying = ""; }
+    if (move.state === "failed"){
+      if (closed(key)){
+        if (mode !== "shut") shut();
+        return;
+      }
+      // the person's ask to try again is still on its way to the job
+      if (trying === key){
+        working(null, APP_MOVE_LINES.downloading);
+        return;
+      }
+      tell(move);
+      return;
+    }
+    trying = "";
+    clearTimeout(waited);
+    working(move, appMoveLine(move));
+    if ((move.state === "opened" || move.state === "moved") && !looking) watch();
+  }
+  again.addEventListener("click", async () => {
+    if (mode !== "told" || !seen) return;
+    const from = run, last = seen;
+    trying = from;
+    best = 0;
+    working(null, APP_MOVE_LINES.downloading);
+    clearTimeout(waited);
+    // no new run heard by then: the board's word as it stands then
+    waited = setTimeout(() => {
+      if (trying !== from) return;
+      trying = "";
+      if (mode !== "shut" && mode !== "final") settle(last);
+    }, APP_MOVE_AGAIN_MS);
+    const status = await opts.again();
+    if (trying !== from || mode !== "work") return;     // a reading settled it meanwhile
+    if (status === 200) return;                         // the job's next run comes in a reading
+    // a move is running or done already: the board is read again and followed
+    if (status === 409){ opts.refresh(); return; }
+    trying = "";
+    clearTimeout(waited);
+    settle(last);
+  });
+  function closeIt(){
+    if (mode !== "told") return;
+    putAway.add(run);
+    try { localStorage.setItem(APP_MOVE_CLOSED_KEY, run); } catch (_) {}
+    shut();
+  }
+  close.addEventListener("click", closeIt);
+  // the same run closed on another page of the board: this one's failure goes too
+  addEventListener("storage", e => {
+    if (e.key !== APP_MOVE_CLOSED_KEY || mode !== "told" || e.newValue !== run) return;
+    putAway.add(run);
+    shut();
+  });
+  // nothing reaches the board under it: a press, a touch or a wheel goes no further than the veil, and a
+  // press off the cover's buttons leaves the focus where it belongs. a key is the cover's own: Tab stays
+  // on its buttons, and Escape closes a failure and does nothing else
+  const onButton = (e) => !!(e.target)?.closest?.("button");
+  veil.addEventListener("mousedown", e => {
+    e.stopPropagation();
+    if (!onButton(e)){ e.preventDefault(); hold(home()); }
+  });
+  veil.addEventListener("click", e => {
+    e.stopPropagation();
+    if (!onButton(e) && !veil.contains(document.activeElement)) hold(home());
+  });
+  for (const type of ["pointerdown", "touchstart", "touchend", "wheel"])
+    veil.addEventListener(type, e => e.stopPropagation(), { passive: true });
+  veil.addEventListener("touchmove", e => { e.stopPropagation(); e.preventDefault(); }, { passive: false });
+  veil.addEventListener("keydown", e => {
+    e.stopPropagation();
+    if (e.key === "Tab"){
+      e.preventDefault();
+      const stops = mode === "told" ? [close, again].filter(b => !b.hidden) : [];
+      if (stops.length) hold(stops[(stops.indexOf(document.activeElement) + (e.shiftKey ? stops.length - 1 : 1)) % stops.length]);
+      else hold(home());
+      return;
+    }
+    if (e.key === "Escape" && !imeKey(e)){
+      e.preventDefault();
+      closeIt();
+    }
+  });
+  // and a key pressed with the focus somewhere else never reaches the board: the focus is brought back,
+  // and the key goes no further, but a Command key keeps its default, so the app's own quit, hide and
+  // menu still work
+  addEventListener("keydown", e => {
+    if (mode === "shut" || veil.contains(e.target)) return;
+    e.stopPropagation();
+    if (!e.metaKey) e.preventDefault();
+    hold(home());
+  }, true);
+  // and focus cannot wander onto the board behind it
+  document.addEventListener("focusin", e => {
+    if (mode === "shut" || guarding || veil.contains(e.target)) return;
+    hold(home());
+  });
+  return {
+    see(move, held){
+      // the last message stays: nothing takes it down
+      if (mode === "final") return;
+      if (held){
+        if (mode !== "shut") shut();
+        return;
+      }
+      if (!appMoveLive(move)){
+        // the app is moving the cards in and a reading names no move: the page's own watch decides
+        if (mode === "work" && seen && (seen.state === "opened" || seen.state === "moved")) return;
+        if (mode !== "shut") shut();
+        return;
+      }
+      settle(move);
+    },
+    mode: () => mode,
+    isOpen: () => mode !== "shut",
+    // whether the cover asks the port itself (the app opened) or shows its last message: the app's board
+    // turning this window away is then the move's end, which the cover says, not the page's to answer
+    asksPort: () => mode === "final" || (mode === "work" && looking),
     root: veil,
   };
 }

@@ -39,9 +39,30 @@ of the board on a free port in a /tmp folder, never 8877.
             the exact id of the call that started it, from Claude Code's own
             task messages: a background command's end ends no subagent, and
             each worker's end names its own call; a cycle of the agent's own
-            names the runs it answered, the placeholders' with it, and one a
-            prompt took over says so; a worker's request and blocked step name
-            the worker; a client that does not take them keeps no cycle
+            names the runs it answered, the placeholders' with it, a hand-back
+            of a worker's report the run of that worker's end, and one a prompt
+            took over says so; a prompt sent while a cycle runs takes nothing of
+            it (words, a worker it starts, a request) until the cycle's result
+            says Claude Code took the prompt in; a turn the agent answered with
+            no result of its own while later prompts were open was folded into
+            them; a worker's end while background work of its own runs is a
+            pause, told once, and only a later run's end ends the worker; a
+            worker's request and blocked step name the worker; a
+            client that does not take them keeps no cycle
+  limit     a refused request keeps the error's data and its own message
+            (AcpError.data, .said); only the plan's own usage-limit error is a
+            used-up plan (plan_used_up): Claude Code's, code -32603 whose message
+            starts "Internal error: " and one of the SDK's twelve usage-limit
+            phrases, and Codex's, code -32603 with usageLimitExceeded in the
+            error's data; a rate limit, a near-miss sentence, another code, a
+            closed program and an unknown agent are not, through the stand-ins'
+            real answers too
+  history   a session/load hands each update of the history it sends back, in order, to the
+            sink resume_session is given (and to nothing else, on_update and the limits file
+            included), only while the load is under way and only for the loaded session; a
+            sink that fails does not stop the load; a session/resume sends none; each stand-in
+            replays the prompts it recorded, a tool call and its output, and Codex's offers
+            session/close and gives each session its own id
   filed     a card the person put in Done, Docked or Deferred stays there while
             the agent answers: the claim's prompt says so and how to bring the
             card back to Doing, a reply posted on it says which section it
@@ -52,7 +73,11 @@ of the board on a free port in a /tmp folder, never 8877.
             agent's prompt, marked as the board's, with its line, its words
             and its details, after the person's words when there are any;
             words typed in the card's widget come before it, each marked
-            with the widget's name and the item it is about
+            with the widget's name and the item it is about; a message sent
+            while turns on other cards are open names every card of the turn
+            and says the last message goes only to the last card; a card or a
+            message sent again after its turn was folded says so under its
+            first lines
 
     python3 -B -m unittest tests/test_operator_acp.py -v
 """
@@ -78,6 +103,7 @@ import cards  # noqa: E402
 from scratch_board import ScratchBoard, until  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
+FAKE_CODEX = str(HERE / "fixtures" / "fake_codex_agent.py")
 
 
 def fake_table(**env):
@@ -869,6 +895,323 @@ def _gone(pid):
     return False
 
 
+# the twelve phrases the Claude SDK's usage-limit errors start with (USAGE_LIMIT_ERROR_PREFIXES, sdk.d.ts line
+# 10419 of claude-agent-sdk 0.3.321), as the pinned adapter passes them after "Internal error: "
+CLAUDE_PREFIXES = ("You've hit your", "You've reached your", "You're out of usage credits",
+                   "Your org is out of usage \u00b7 add funds to continue",
+                   "Your org is out of usage \u00b7 contact your admin",
+                   "Your seat type doesn't include usage credits", "Your seat type doesn't include usage",
+                   "Your usage allocation has been disabled by your admin", "Your group's usage limit is set to $0",
+                   "Fable 5 requires usage credits", "You're out of extra usage",
+                   "Your seat type doesn't include extra usage")
+INTERNAL = "Internal error: "
+
+
+def refused(said, code=-32603, data=None):
+    """The AcpError a refused request gives, built as the client builds it."""
+    return acp.AcpError("the agent refused: %s" % said, code=code, data=data, said=said)
+
+
+class PlanLimit(FakeAgent):
+    """The signal that an agent's own plan has run out: its usage-limit error, and nothing else."""
+
+    def codex_client(self, **env):
+        argv, extra = agents.launch("fake", {"fake": {"label": "The fake Codex", "program": sys.executable,
+                                                     "args": [FAKE_CODEX], "env": env}})
+        client = acp.Client(argv, self.dir, extra)
+        self.clients.append(client)
+        client.start()
+        client.initialize()
+        client.new_session(str(self.dir))
+        return client
+
+    def handoff_error(self, client):
+        """The error the handoff turn (a prompt asking for the skill and a doc's path) was refused with."""
+        with self.assertRaises(acp.AcpError) as raised:
+            client.prompt("Run your handoff skill and write the doc to exactly this file:\n\n%s" % (self.dir / "doc.md"))
+        return raised.exception
+
+    def dispatched(self, error):
+        """The AcpError the client makes of this JSON-RPC error object, with no program running."""
+        client = acp.Client(["not-started"], self.dir)
+        waiter = acp._Waiter()
+        client._pending[7] = waiter
+        client._dispatch({"jsonrpc": "2.0", "id": 7, "error": error})
+        self.assertTrue(waiter.done.is_set())
+        return waiter.error
+
+    def test_a_refused_request_keeps_the_errors_data_and_its_own_message(self):
+        error = self.handoff_error(self.client(FAKE_ACP_HANDOFF="out"))
+        self.assertEqual(error.code, -32603)
+        self.assertEqual(error.said, "Internal error: You've hit your limit \u00b7 resets 3pm")
+        self.assertEqual(error.data, {"errorKind": "rate_limit"})
+        self.assertEqual(str(error), "the agent refused: Internal error: You've hit your limit \u00b7 resets 3pm")
+
+    def test_an_error_with_no_data_or_a_message_that_is_no_string_has_neither_and_reads_as_it_did(self):
+        error = self.dispatched({"code": -32603, "message": "Internal error"})
+        self.assertEqual((error.code, error.data, error.said), (-32603, None, "Internal error"))
+        error = self.dispatched({"code": -32603, "message": 7, "data": "a string"})
+        self.assertEqual((error.code, error.data, error.said, str(error)), (-32603, None, None, "the agent refused: 7"))
+        error = self.dispatched({"code": -32603, "data": {"a": 1}})
+        self.assertEqual((error.data, error.said, str(error)), ({"a": 1}, None, "the agent refused: -32603"))
+        error = self.dispatched({"code": "x", "message": "words"})
+        self.assertEqual((error.code, error.said, str(error)), (None, "words", "the agent refused: words"))
+
+    def test_a_plain_error_and_a_closed_program_carry_no_data_and_no_said(self):
+        for error in (acp.AcpError("a words"), acp.AcpClosed("the program ended")):
+            self.assertEqual((error.code, error.data, error.said), (None, None, None))
+
+    def test_the_twelve_phrases_are_the_sdks_exactly(self):
+        self.assertEqual(tuple(acp.CLAUDE_LIMIT_PREFIXES), CLAUDE_PREFIXES)
+        self.assertEqual(len(set(CLAUDE_PREFIXES)), 12)
+
+    def test_each_of_the_twelve_phrases_after_internal_error_is_a_used_up_claude_plan(self):
+        for phrase in CLAUDE_PREFIXES:
+            for rest in ("", " limit \u00b7 resets 3pm", ". Try again later."):
+                with self.subTest(phrase=phrase, rest=rest):
+                    self.assertIs(acp.plan_used_up("claude", refused(INTERNAL + phrase + rest, data={"errorKind": "rate_limit"})), True)
+                    self.assertIs(acp.plan_used_up("claude", refused(INTERNAL + phrase + rest)), True)
+
+    def test_a_claude_error_that_is_not_the_sdks_usage_limit_is_not_a_used_up_plan(self):
+        for said, code, data in (
+                (INTERNAL + "the plan's usage limit was reached", -32603, None),                 # the near miss
+                (INTERNAL + "API Error: 429", -32603, {"errorKind": "rate_limit"}),               # a passing 429
+                (INTERNAL + "", -32603, {"errorKind": "rate_limit"}),
+                (INTERNAL + "Overloaded", -32603, None),
+                ("Internal error", -32603, None),
+                ("You've hit your limit \u00b7 resets 3pm", -32603, None),                        # no "Internal error: "
+                ("internal error: You've hit your limit", -32603, None),                         # another case
+                (" " + INTERNAL + "You've hit your limit", -32603, None),
+                (INTERNAL + "Oh no. You've hit your limit", -32603, None),                       # not at its start
+                (INTERNAL + "you've hit your limit", -32603, None),
+                (INTERNAL + "You've hit your limit", -32602, None),                              # another code
+                (INTERNAL + "You've hit your limit", -32000, None),
+                (INTERNAL + "You've hit your limit", None, None),
+                (None, -32603, {"errorKind": "rate_limit"}),
+                (None, -32603, {"codexErrorInfo": "usageLimitExceeded"}),                        # Codex's shape is not Claude's
+        ):
+            with self.subTest(said=said, code=code):
+                self.assertIs(acp.plan_used_up("claude", refused(said, code=code, data=data) if said is not None
+                                               else acp.AcpError("the agent refused: x", code=code, data=data)), False)
+
+    def test_a_closed_program_is_never_a_used_up_plan_whatever_it_says(self):
+        for kind in ("claude", "codex"):
+            closed = acp.AcpClosed("the agent ended", code=-32603, data={"codexErrorInfo": "usageLimitExceeded"},
+                                   said=INTERNAL + "You've hit your limit")
+            self.assertIs(acp.plan_used_up(kind, closed), False)
+
+    def test_a_codex_usage_limit_is_a_used_up_plan_and_a_rate_limit_or_no_data_is_not(self):
+        data = {"message": "You've hit your usage limit.", "codexErrorInfo": "usageLimitExceeded"}
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error", data=data)), True)
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error", data={"codexErrorInfo": "usageLimitExceeded"})), True)
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error", data={**data, "codexErrorInfo": "rateLimitExceeded"})), False)
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error", data={"message": "You've hit your usage limit."})), False)
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error")), False)
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error", data={})), False)
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error", code=-32602, data=data)), False)
+        self.assertIs(acp.plan_used_up("codex", refused("Internal error", code=None, data=data)), False)
+        # Claude's words in Codex's error are not Codex's signal
+        self.assertIs(acp.plan_used_up("codex", refused(INTERNAL + "You've hit your limit")), False)
+
+    def test_no_kind_and_no_error_are_never_a_used_up_plan(self):
+        good = refused(INTERNAL + "You've hit your limit", data={"codexErrorInfo": "usageLimitExceeded"})
+        for kind in (None, "", "fake", "Claude", "CODEX", 7):
+            with self.subTest(kind=kind):
+                self.assertIs(acp.plan_used_up(kind, good), False)
+        for error in (None, "You've hit your limit", RuntimeError(INTERNAL + "You've hit your limit"), {"code": -32603}):
+            with self.subTest(error=error):
+                self.assertIs(acp.plan_used_up("claude", error), False)
+                self.assertIs(acp.plan_used_up("codex", error), False)
+
+    def test_the_claude_stand_ins_usage_limit_answer_is_a_used_up_plan_and_its_near_miss_is_not(self):
+        error = self.handoff_error(self.client(FAKE_ACP_HANDOFF="out"))
+        self.assertIs(acp.plan_used_up("claude", error), True)
+        self.assertIs(acp.plan_used_up("codex", error), False)
+        near = self.handoff_error(self.client(FAKE_ACP_HANDOFF="limit"))
+        self.assertEqual(near.said, "Internal error: the plan's usage limit was reached")
+        self.assertIs(acp.plan_used_up("claude", near), False)
+
+    def test_a_partial_doc_comes_with_the_same_error(self):
+        doc = self.dir / "doc.md"
+        client = self.client(FAKE_ACP_HANDOFF="out-partial")
+        error = self.handoff_error(client)
+        self.assertIs(acp.plan_used_up("claude", error), True)
+        self.assertEqual(doc.read_text(), "PARTIAL")
+        # the program goes on after the error, as it does at a plan's limit
+        self.assertEqual(client.prompt("still here").last_message(), "ECHO: still here")
+
+    def test_the_codex_stand_ins_usage_limit_answer_is_a_used_up_plan_and_its_rate_limit_is_not(self):
+        client = self.codex_client(FAKE_CODEX_HANDOFF="out")
+        error = self.handoff_error(client)
+        self.assertEqual((error.code, error.said), (-32603, "Internal error"))
+        self.assertEqual(error.data, {"message": "You've hit your usage limit.", "codexErrorInfo": "usageLimitExceeded"})
+        self.assertIs(acp.plan_used_up("codex", error), True)
+        self.assertIs(acp.plan_used_up("claude", error), False)
+        self.assertEqual(client.prompt("still here").last_message(), "ECHO: still here")
+        passing = self.handoff_error(self.codex_client(FAKE_CODEX_HANDOFF="ratelimit"))
+        self.assertEqual(passing.data["codexErrorInfo"], "rateLimitExceeded")
+        self.assertIs(acp.plan_used_up("codex", passing), False)
+
+    def test_the_codex_stand_ins_usage_limit_modes_answer_only_the_turn_asking_for_the_handoff_skill(self):
+        client = self.codex_client(FAKE_CODEX_HANDOFF="out")
+        self.assertEqual(client.prompt("an ordinary card").last_message(), "ECHO: an ordinary card")
+
+
+class History(FakeAgent):
+    """What session/load sends back goes to the sink resume_session is given, and nowhere else."""
+
+    def program(self, kind="claude", on_update=None, limits_file=None, **env):
+        """A started, initialized client on a stand-in, with no session yet."""
+        if kind == "claude":
+            argv, extra = agents.launch("fake", fake_table(**env))
+        else:
+            argv, extra = agents.launch("fake", {"fake": {"label": "The fake Codex", "program": sys.executable,
+                                                         "args": [FAKE_CODEX], "env": env}})
+        client = acp.Client(argv, self.dir, extra, on_update=on_update, limits_file=limits_file)
+        self.clients.append(client)
+        client.start()
+        client.initialize()
+        return client
+
+    def recorded(self, *prompts):
+        """A file of prompts, as the stand-ins record them (FAKE_ACP_PROMPTS), which each replays on a load."""
+        path = self.dir / "prompts"
+        path.write_text("".join(json.dumps({"prompt": p}) + "\n" for p in prompts))
+        return str(path)
+
+    def replayed(self, kind, how="load", **env):
+        """(the updates the sink got, the updates on_update got) for a conversation loaded or resumed."""
+        seen, heard = [], []
+        first = "fake-session-1" if kind == "claude" else "fake-codex-1"
+        client = self.program(kind, on_update=heard.append, FAKE_ACP_WAY="resume",
+                              FAKE_ACP_PROMPTS=self.recorded("first words\nthe first last line", "second words"),
+                              **env)
+        client.resume_session(first, str(self.dir), how, history=seen.append)
+        return seen, heard, client
+
+    def test_a_load_hands_every_replayed_update_in_order_to_the_sink_and_none_to_on_update(self):
+        for kind in ("claude", "codex"):
+            with self.subTest(kind):
+                seen, heard, client = self.replayed(kind)
+                self.assertEqual([u["sessionUpdate"] for u in seen],
+                                 ["user_message_chunk", "agent_message_chunk", "usage_update",
+                                  "user_message_chunk", "agent_message_chunk",
+                                  "user_message_chunk", "agent_message_chunk", "tool_call", "tool_call_update"])
+                self.assertEqual(seen[0]["content"]["text"], "HISTORY user words")
+                self.assertEqual(seen[3]["content"]["text"], "first words\nthe first last line")
+                self.assertEqual(seen[4]["content"]["text"], "ECHO: the first last line")
+                self.assertEqual(seen[6]["content"]["text"], "ECHO: second words")
+                self.assertEqual((seen[7]["title"], seen[7]["rawInput"]), ("Read a file", {"path": "x"}))
+                self.assertEqual(seen[8]["content"][0]["content"]["text"], "FILE TEXT")
+                self.assertEqual(heard, [])
+                # the sink is let go once the load is over: what comes later is the session's own
+                before = len(seen)
+                client.prompt("a card after the load")
+                self.assertEqual(len(seen), before)
+                self.assertIsNone(client._history)
+                self.assertFalse(client._replaying)
+
+    def test_a_resume_sends_no_history_and_the_sink_is_never_called(self):
+        seen, heard, client = self.replayed("claude", "resume")
+        self.assertEqual((seen, heard), ([], []))
+        self.assertIsNone(client._history)
+
+    def test_a_load_with_no_sink_throws_the_history_away_as_before(self):
+        heard = []
+        client = self.program("claude", on_update=heard.append, FAKE_ACP_WAY="load")
+        client.resume_session("fake-session-1", str(self.dir), "load")
+        self.assertEqual(heard, [])
+
+    def test_only_an_update_of_the_loaded_session_goes_to_the_sink_while_the_load_is_under_way(self):
+        client = acp.Client(["not-started"], self.dir)
+        seen = []
+        client.session_id, client._history, client._replaying = "mine", seen.append, True
+        update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x"}}
+        client._on_update({"sessionId": "another", "update": update})
+        client._on_update({"sessionId": "mine", "update": update})
+        client._on_update({"sessionId": "mine", "update": "not an update"})
+        self.assertEqual(seen, [update])
+        client._replaying = False
+        client._on_update({"sessionId": "mine", "update": update})
+        self.assertEqual(seen, [update])        # nothing outside a load
+
+    def test_a_sink_that_fails_does_not_stop_the_load(self):
+        calls = []
+
+        def broken(update):
+            calls.append(update["sessionUpdate"])
+            raise RuntimeError("the sink broke")
+
+        client = self.program("claude", FAKE_ACP_WAY="load")
+        client.resume_session("fake-session-1", str(self.dir), "load", history=broken)
+        self.assertEqual(calls[:3], ["user_message_chunk", "agent_message_chunk", "usage_update"])
+        self.assertEqual(client.prompt("still here").last_message(), "ECHO: still here")
+
+    def test_a_load_the_agent_refuses_lets_the_sink_go_too(self):
+        client = self.program("claude", FAKE_ACP_WAY="load")
+        with self.assertRaises(acp.AcpError) as raised:
+            client.resume_session("fake-session-9", str(self.dir), "load", history=lambda update: None)
+        self.assertTrue(acp.not_found(raised.exception))
+        self.assertIsNone(client._history)
+        self.assertFalse(client._replaying)
+
+    def test_the_limits_file_is_never_fed_a_replayed_report_though_the_sink_gets_it(self):
+        limits = self.dir / "claude-limits.json"
+        seen = []
+        client = self.program("claude", limits_file=str(limits), FAKE_ACP_WAY="load")
+        client.session_id = "mine"
+        client._history, client._replaying = seen.append, True
+        five = {"utilization": 0.99, "resetsAt": 4000000000}
+        update = {"sessionUpdate": "usage_update", "used": 1, "size": 2,
+                  "_meta": {"_claude/rateLimit": {"rateLimitType": "five_hour", "status": "allowed",
+                                                  "unifiedWindows": {"five_hour": five}}}}
+        client._on_update({"sessionId": "mine", "update": update})
+        self.assertEqual(seen, [update])
+        self.assertFalse(limits.exists())
+        client._history = client._replaying = None      # the same report outside a load is written
+        client._on_update({"sessionId": "mine", "update": update})
+        self.assertTrue(limits.exists())
+
+    def test_codex_stand_in_offers_what_the_real_adapter_does_and_gives_each_session_its_own_id(self):
+        log, sessions = self.dir / "log", self.dir / "codex-sessions"
+        client = self.program("codex", FAKE_ACP_LOG=str(log), FAKE_CODEX_SESSIONS=str(sessions))
+        self.assertEqual(client.capabilities["sessionCapabilities"], {"resume": {}, "close": {}, "additionalDirectories": {}})
+        self.assertTrue(client.capabilities["loadSession"])
+        added = str(self.dir / "handoffs")
+        client.new_session(str(self.dir), directories=[added])
+        self.assertEqual(client.session_id, "fake-codex-1")
+        client.new_session(str(self.dir))
+        self.assertEqual(client.session_id, "fake-codex-2")
+        self.assertEqual(json.loads(sessions.read_text()), ["fake-codex-1", "fake-codex-2"])
+        # a conversation a program before it opened is known to the next program
+        again = self.program("codex", FAKE_ACP_LOG=str(log), FAKE_CODEX_SESSIONS=str(sessions))
+        again.resume_session("fake-codex-1", str(self.dir), "resume")
+        again.resume_session("fake-codex-2", str(self.dir), "load", directories=[added])
+        self.assertTrue(again.close_session())
+        with self.assertRaises(acp.AcpError) as raised:
+            again.resume_session("fake-codex-3", str(self.dir), "load")
+        self.assertTrue(acp.not_found(raised.exception))
+        seen = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual([e["directories"] for e in seen if "directories" in e],
+                         [{"how": "new", "folders": [added]}, {"how": "load", "folders": [added]}])
+        self.assertEqual([(e["picked_up"]["how"], e["picked_up"]["sessionId"]) for e in seen if "picked_up" in e],
+                         [("resume", "fake-codex-1"), ("load", "fake-codex-2")])
+        self.assertEqual([e["closed"] for e in seen if "closed" in e], ["fake-codex-2"])
+
+    def test_codex_stand_in_keeps_its_one_session_id_when_no_file_is_given(self):
+        client = self.program("codex")
+        client.new_session(str(self.dir))
+        first = client.session_id
+        client.new_session(str(self.dir))
+        self.assertEqual((first, client.session_id), ("fake-codex-1", "fake-codex-1"))
+
+    def test_the_claude_stand_in_can_offer_resume_and_no_load(self):
+        client = self.program("claude", FAKE_ACP_WAY="resume-only")
+        self.assertFalse(client.capabilities["loadSession"])
+        self.assertEqual(acp.way_back(client.capabilities), "resume")
+        client.resume_session("fake-session-1", str(self.dir), "resume")
+
+
 def _ended(pid):
     """Whether pid is gone, a zombie its parent has not reaped yet counting as gone."""
     seen = acp.process_table()
@@ -1161,6 +1504,29 @@ class Prompt(unittest.TestCase):
             self.assertEqual(cards.filed_after_text("m12", filed), "")
 
 
+    def test_a_message_sent_while_turns_on_other_cards_are_open_names_every_card_and_where_the_last_goes(self):
+        self.assertEqual(cards.bundle_text(["m1"], "m2"), (
+            "This message came while your turn on card m1 was still open, so they can reach you in one turn. The "
+            "cards in this turn, in order: m1, m2. Your last message in the turn is posted only on card m2, the last "
+            "one. Answer each other card with its own reply call (the runbook's \"Agents the operator starts\"), "
+            "unless you answered it already. A card you leave unanswered comes back to you after this turn, in a turn "
+            "of its own."))
+        self.assertTrue(cards.bundle_text(["m1", "m2", "m3"], "m4").startswith(
+            "This message came while your turns on cards m1, m2 and m3 were still open, so they can reach you in one "
+            "turn. The cards in this turn, in order: m1, m2, m3, m4. Your last message in the turn is posted only on "
+            "card m4, the last one."))
+
+    def test_a_card_or_a_message_sent_again_after_its_turn_was_folded_says_so_under_its_first_lines(self):
+        note = ("This comes to you again: your turn on it ended when the next message was taken into the same turn, "
+                "and card m3 got no answer from you there, since only a turn's last message is posted, on its last "
+                "card. Answer it now; your last message in this turn is posted on card m3.")
+        self.assertEqual(cards.folded_text("Card m3: Title\n\nMessage from the person:\nhi", "m3"),
+                         "Card m3: Title\n\n" + note + "\n\nMessage from the person:\nhi")
+        late = cards.late_text("m3", [("alpha", "completed")])
+        first, _, rest = late.partition("\n\n")
+        self.assertEqual(cards.folded_text(late, "m3"), first + "\n\n" + note + "\n\n" + rest)
+
+
 class Workers(unittest.TestCase):
     """The client's own bookkeeping of subagents and cycles, fed the messages
     the Claude agent sends, with no program."""
@@ -1232,6 +1598,20 @@ class Workers(unittest.TestCase):
         self.raw(client, type="system", subtype="task_updated", task_id="b1", run_id="r3", patch={"status": "completed"})
         self.assertEqual(len(self.ended), 2)
 
+    def handback(self, client, task, turns=1):
+        """The result of the turn Claude Code runs to hand a finished subagent's report back: its origin
+        names the subagent's task, and no run."""
+        self.raw(client, type="result", subtype="success", is_error=False, num_turns=turns, result="",
+                 origin={"kind": "peer", "from": task, "senderTaskId": task, "name": "general-purpose",
+                         "body": "[Subagent hand-back] The final report.", "handback": True})
+
+    def answered(self, client, ident, prompt_result=True):
+        """The answer to the prompt ident (end_turn), after its turn's own result when prompt_result."""
+        if prompt_result:
+            self.raw(client, type="result", subtype="success", is_error=False, num_turns=1, result="",
+                     origin={"kind": "human"})
+        client._dispatch({"jsonrpc": "2.0", "id": ident, "result": {"stopReason": "end_turn"}})
+
     def test_a_cycle_names_the_runs_it_answered_and_one_a_prompt_took_over_says_so(self):
         client = self.client()
         for call, task, run in (("toolu_A", "a1", "r1"), ("toolu_B", "b1", "r2"), ("toolu_D", "d1", "r4")):
@@ -1251,15 +1631,157 @@ class Workers(unittest.TestCase):
                     content={"type": "text", "text": "Something ended."})
         self.result(client)
         self.assertEqual(self.cycles[-1].runs, [])
-        # a prompt sent while a cycle runs takes it over: what comes after is the turn's, and the result says so
+        # a prompt sent while a cycle runs waits in Claude Code's queue: what the cycle writes after it is still
+        # the cycle's, and a result that does not say it took the prompt in ends the cycle on its own
         self.update(client, sessionUpdate="agent_thought_chunk", messageId="c3", content={"type": "text", "text": "."})
         turn = client.start_prompt("Card m1: words", tag="m1")
+        ident = client._next_id
         self.update(client, sessionUpdate="agent_message_chunk", messageId="c4",
-                    content={"type": "text", "text": "The answer."})
+                    content={"type": "text", "text": "D is done."})
         self.result(client, run="r4")
         cycle = self.cycles[-1]
-        self.assertEqual((cycle.runs, cycle.taken, cycle.last_message()), (["r4"], turn, ""))
-        self.assertEqual(turn.last_message(), "The answer.")
+        self.assertEqual((cycle.runs, cycle.taken, cycle.last_message()), (["r4"], None, "D is done."))
+        self.assertEqual(turn.messages, [])
+        # then Claude Code takes the prompt in: what comes now is the turn's
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="m1",
+                    content={"type": "text", "text": "The answer."})
+        self.answered(client, ident)
+        self.assertEqual((turn.last_message(), turn.resulted, turn.folded_into), ("The answer.", True, []))
+        # a prompt Claude Code folds into a cycle: the cycle's result names it taken in (user_message_uuids), so
+        # the cycle's words are the turn's, and the cycle says the turn took it over
+        self.start(client, "toolu_E", "e1", "r5", "toolu_E")
+        self.end(client, "toolu_E", "e1", "r5")
+        self.update(client, sessionUpdate="agent_thought_chunk", messageId="c5", content={"type": "text", "text": "."})
+        second = client.start_prompt("Card m2: words", tag="m2")
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="c6",
+                    content={"type": "text", "text": "E is done, and here is your answer."})
+        self.raw(client, type="result", subtype="success", is_error=False, num_turns=2, result="",
+                 origin={"kind": "task-notification", "runId": "r5"}, user_message_uuid="u-m2",
+                 user_message_uuids=["u-m2"])
+        cycle = self.cycles[-1]
+        self.assertEqual((cycle.runs, cycle.taken, cycle.last_message()), (["r5"], second, ""))
+        self.assertEqual((second.last_message(), second.resulted), ("E is done, and here is your answer.", True))
+
+    def test_a_hand_back_turn_names_the_run_of_the_worker_whose_report_it_answers(self):
+        client = self.client()
+        for call, task, run in (("toolu_A", "a1", "r1"), ("toolu_B", "b1", "r2"), ("toolu_C", "c1", "r3")):
+            self.start(client, call, task, run, call)
+            self.end(client, call, task, run)
+        # Claude Code hands a finished worker's report back in a turn of its own, whose result names the
+        # worker's task and no run: the turn answered that task's end
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="h1",
+                    content={"type": "text", "text": "A is done."})
+        self.handback(client, "a1")
+        self.assertEqual((self.cycles[-1].runs, self.cycles[-1].last_message()), (["r1"], "A is done."))
+        # two reports one model call answers: the first's result is a placeholder that comes before the turn
+        self.handback(client, "b1", turns=0)
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="h2",
+                    content={"type": "text", "text": "B and C are done."})
+        self.handback(client, "c1")
+        self.assertEqual(self.cycles[-1].runs, ["r2", "r3"])
+        # a report of a task the client never kept names no run
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="h3",
+                    content={"type": "text", "text": "Something else."})
+        self.handback(client, "zz9")
+        self.assertEqual(self.cycles[-1].runs, [])
+        # a report Claude Code took into a turn that is open: a cycle that turn took over, naming the run
+        turn = client.start_prompt("Card m1: words", tag="m1")
+        self.start(client, "toolu_D", "d1", "r4", "toolu_D")
+        self.end(client, "toolu_D", "d1", "r4")
+        self.handback(client, "d1")
+        self.assertEqual((self.cycles[-1].runs, self.cycles[-1].taken), (["r4"], turn))
+
+    def test_a_worker_a_cycle_starts_while_a_prompt_waits_is_the_cycles(self):
+        client = self.client()
+        self.start(client, "toolu_A", "a1", "r1", "Build the parser")
+        self.end(client, "toolu_A", "a1", "r1")
+        # the cycle that answers the end runs; a card's prompt is sent meanwhile, and waits in Claude Code's queue
+        self.update(client, sessionUpdate="agent_thought_chunk", messageId="c1", content={"type": "text", "text": "."})
+        turn = client.start_prompt("Card m1: words", tag="m1")
+        # a tenth of a second later the cycle starts a worker, and asks for an OK: both are the cycle's, not the
+        # waiting prompt's
+        self.start(client, "toolu_G", "g1", "r2", "Gamma")
+        client._dispatch({"jsonrpc": "2.0", "id": 7, "method": "session/request_permission",
+                          "params": {"sessionId": "s1", "toolCall": {"toolCallId": "x1", "title": "Run it"},
+                                     "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]}})
+        self.assertTrue(until(lambda: self.asked, 5))
+        self.result(client, run="r1")
+        cycle = self.cycles[-1]
+        self.assertEqual(self.started[-1], ("toolu_G", "Gamma", cycle))
+        self.assertIsNone(self.asked[-1].turn)
+        self.assertIsNone(cycle.taken)
+        # once the cycle ended, a worker started belongs to the turn
+        self.start(client, "toolu_H", "h1", "r3", "Eta")
+        self.assertEqual(self.started[-1], ("toolu_H", "Eta", "m1"))
+        self.assertIs(turn.tag, "m1")
+
+    def test_a_turn_handed_off_with_no_result_of_its_own_was_folded_into_the_turns_open_after_it(self):
+        client = self.client()
+        first = client.start_prompt("Card m1: one", tag="m1")
+        one = client._next_id
+        second = client.start_prompt("Card m2: two", tag="m2")
+        two = client._next_id
+        third = client.start_prompt("Card m3: three", tag="m3")
+        three = client._next_id
+        # Claude Code takes the second prompt into the first's model turn: the Claude agent answers the first
+        # end_turn as it does, with no result for it
+        self.answered(client, one, prompt_result=False)
+        self.assertEqual(first.folded_into, [second, third])
+        # a turn with a result of its own was answered, whatever is open after it
+        self.answered(client, two)
+        self.assertEqual((second.resulted, second.folded_into), (True, []))
+        # and the last one, with nothing open after it, never was
+        self.answered(client, three, prompt_result=False)
+        self.assertEqual(third.folded_into, [])
+        # a client that takes no background subagents asks for no results, and says nothing of the kind
+        plain = self.client(background=False)
+        first = plain.start_prompt("Card m1: one", tag="m1")
+        one = plain._next_id
+        plain.start_prompt("Card m2: two", tag="m2")
+        plain._dispatch({"jsonrpc": "2.0", "id": one, "result": {"stopReason": "end_turn"}})
+        self.assertEqual(first.folded_into, [])
+        # the tags of the turns open, oldest first
+        self.assertEqual(plain.open_tags(), ["m2"])
+
+    def test_a_workers_end_while_background_work_of_its_own_runs_is_a_pause(self):
+        client = self.client()
+        self.start(client, "toolu_A", "a1", "r1", "Land the move")
+        # the worker starts a build in the background, a task of its own
+        self.raw(client, type="system", subtype="task_started", task_id="bb1", tool_use_id="toolu_X", run_id="rb1",
+                 description="npm run build", task_type="local_bash", is_backgrounded=True, owned_by_subagent=True,
+                 parent_task_id="a1")
+        # Claude Code reports the worker completed while it only waits on that build: a pause, not an end
+        self.end(client, "toolu_A", "a1", "r1")
+        self.assertEqual(self.ended, [("toolu_A", "r1", acp.PAUSED)])
+        # the build ends; the worker goes on in a later run and ends for good, which is its end
+        self.raw(client, type="system", subtype="task_notification", task_id="bb1", tool_use_id="toolu_X",
+                 run_id="rb1", status="completed", output_file="", summary="build")
+        self.end(client, "toolu_A", "a1", "r2")
+        self.assertEqual(self.ended[-1], ("toolu_A", "r2", "completed"))
+        # a worker whose own step in the foreground had ended, or never ran in the background, simply ends
+        self.start(client, "toolu_B", "b1", "r3", "Fix the docs")
+        self.raw(client, type="system", subtype="task_started", task_id="bf1", tool_use_id="toolu_Y", run_id="rf1",
+                 description="ls", task_type="local_bash", is_backgrounded=False, owned_by_subagent=True,
+                 parent_task_id="b1")
+        self.raw(client, type="system", subtype="task_updated", task_id="b1", run_id="r3",
+                 patch={"status": "completed"})
+        self.assertEqual(self.ended[-1], ("toolu_B", "r3", "completed"))
+
+    def test_a_pause_told_twice_is_one_pause_and_only_a_later_run_ends_the_worker(self):
+        client = self.client()
+        self.start(client, "toolu_A", "a1", "r1", "Land the move")
+        self.raw(client, type="system", subtype="task_started", task_id="bb1", tool_use_id="toolu_X", run_id="rb1",
+                 description="npm run build", task_type="local_bash", is_backgrounded=True, parent_task_id="a1")
+        # Claude Code tells an end twice, its task_updated and then its notification; the build may end between
+        self.raw(client, type="system", subtype="task_updated", task_id="a1", run_id="r1",
+                 patch={"status": "completed"})
+        self.raw(client, type="system", subtype="task_notification", task_id="bb1", tool_use_id="toolu_X",
+                 run_id="rb1", status="completed", output_file="", summary="build")
+        self.end(client, "toolu_A", "a1", "r1")
+        self.assertEqual(self.ended, [("toolu_A", "r1", acp.PAUSED)])
+        # the run that goes on after the build is the worker's end
+        self.end(client, "toolu_A", "a1", "r2")
+        self.assertEqual(self.ended, [("toolu_A", "r1", acp.PAUSED), ("toolu_A", "r2", "completed")])
 
     def test_a_workers_request_and_blocked_step_name_the_worker(self):
         client = self.client()
@@ -1290,6 +1812,53 @@ class Workers(unittest.TestCase):
         self.assertFalse(turn.add({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x"},
                                    "_meta": {"claudeCode": {"parentToolUseId": "toolu_A"}}}))
         self.assertEqual(turn.messages, [])
+
+    def test_each_subagent_start_is_told_before_its_worker(self):
+        told = []
+        client = acp.Client(["x"], "/", background_subagents=True,
+                            on_subagent=lambda key, info: told.append(("subagent", key, info["name"], info["task"], info["tag"])),
+                            on_worker=lambda key, info: told.append(("worker", key, info["name"])))
+        client.session_id = "s1"
+        client._send = lambda message: None
+        with client._lock:
+            turn = acp.Turn(tag="card one")
+            client._turns.append(turn)
+        # a subagent that runs in the background: told as it starts, then as a worker
+        self.start(client, "toolu_A", "a1", "r1", "Build the parser")
+        # one that starts in the foreground is told too, and is no worker
+        self.start(client, "toolu_F", "f1", "r2", "Read the docs", background=False)
+        # a background command is no subagent, and neither is one a subagent started
+        self.start(client, "toolu_C", "c1", "r3", "npm test", kind="local_bash")
+        self.raw(client, type="system", subtype="task_started", task_id="n1", tool_use_id="toolu_N", run_id="r4",
+                 description="Inner", task_type="local_agent", subagent_type="general-purpose", is_backgrounded=True,
+                 parent_task_id="a1")
+        self.assertEqual(told, [("subagent", "toolu_A", "Build the parser", "a1", "card one"),
+                                ("worker", "toolu_A", "Build the parser"),
+                                ("subagent", "toolu_F", "Read the docs", "f1", "card one")])
+        # a foreground subagent that moves to the background is told as a worker, and not as a start again
+        self.raw(client, type="system", subtype="task_updated", task_id="f1", run_id="r2",
+                 patch={"is_backgrounded": True})
+        self.assertEqual(told[3:], [("worker", "toolu_F", "Read the docs")])
+        # a listener that throws does not stop the client
+        broken = acp.Client(["x"], "/", background_subagents=True, on_subagent=lambda key, info: 1 / 0,
+                            on_worker=lambda key, info: told.append(("worker", key, info["name"])))
+        broken.session_id = "s1"
+        broken._send = lambda message: None
+        self.start(broken, "toolu_B", "b1", "r5", "Fix the docs")
+        self.assertEqual(told[-1], ("worker", "toolu_B", "Fix the docs"))
+
+    def test_a_codex_subagents_start_is_told_before_its_worker(self):
+        told = []
+        client = acp.Client(["x"], "/", on_subagent=lambda key, info: told.append(("subagent", key, info["id"])),
+                            on_worker=lambda key, info: told.append(("worker", key, info["id"])))
+        client.session_id = "s1"
+        client._send = lambda message: None
+        with client._lock:
+            client._turns.append(acp.Turn(tag="card one"))
+        self.update(client, sessionUpdate="tool_call", toolCallId="call_1", kind="other", title="Start subagent counter",
+                    status="in_progress", rawInput={"agentThreadId": "T1", "agentPath": "/root/counter",
+                                                    "activityKind": "started"})
+        self.assertEqual(told, [("subagent", "thread T1", "T1"), ("worker", "thread T1", "T1")])
 
     # -- what the record keeps of each worker, and a run resumed later
     def resumed(self, client, call, task, run, name, tool="toolu_S"):

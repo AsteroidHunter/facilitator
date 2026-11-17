@@ -2114,6 +2114,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean; focus?: bo
   if (!els[id]) return;
   const chosen = !opts?.browse && !opts?.hop;
   const left = id !== shownId;   // the card on screen changes
+  if (left) draftSync(true);   // the card left is given to the board, the card opened takes its draft (card-logic.js)
   cancelAutoNext();
   cardTabAfresh(els[id]);
   if (hist && hist.id !== id) histExit(hist.id);   // every card opens on its live reply
@@ -2507,7 +2508,9 @@ function fitTicketList(){
   const cs = getComputedStyle(pane), rows = pane.children, first = rows[0];
   let need = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
   if (first){
-    // the rows share one height, so one read stands for all of them
+    // the rows share one height, so one read stands for all of them. a question
+    // card's row stands in a wrapper (.qkid) exactly as tall as the row and is never
+    // the first, so the pane's children are one height each all the same
     need += rows.length * parseFloat(getComputedStyle(first).height) + (rows.length - 1) * (parseFloat(cs.rowGap) || 0);
   }
   const fit = Math.ceil(need) + "px";
@@ -8606,8 +8609,12 @@ function carouselRow(state: BoardReading){
 // (syncSpinner, SPIN_FRAMES, spinGlyph) are shared with the phone page in card-logic.js
 // one section of the sheet: its own rows, its own scroll kept across a rebuild,
 // and the row-glide of survivors. drawn only when its own group's signature
-// changes, so a change in one section never rebuilds the others.
+// changes, so a change in one section never rebuilds the others. in Doing a
+// question card's row stands in a .qkid (questionNode) that holds it stepped in
+// under the card it asks about, with the line (card-tokens.css); the wrapper is
+// the pane's child, with the card's data-id, so the glide below moves it whole
 function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state: BoardReading, laneSig: string){
+  const shape = view === "todo" ? questionRows(pool) : null;
   const sig = view + "|" + laneSig + "|" +
               pool.map(b => b.id + b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.done ? "d" : "") + b.pending +
                       // the state the row's colour is drawn from: the board can
@@ -8622,7 +8629,9 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
                       // the age the row shows ("5m", "3h"), not the minute: with
                       // hundreds of rows some minute turns on nearly every poll,
                       // which rebuilt the whole section while nothing shown changed
-                      shortAge(ticketTs(b)) + (b.agent || "")).join(",") +
+                      shortAge(ticketTs(b)) + (b.agent || "") +
+                      // a question card's step-in, and whether it is the last under its card
+                      (shape?.get(b.id) ? (shape.get(b.id)!.last ? "K" : "k") : "")).join(",") +
               "|" + selectedTask;
   if (pane.dataset.sig === sig) return;
   pane.dataset.sig = sig;
@@ -8637,7 +8646,9 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
   // redraw has run, and the ticket dropped back down before it rose again
   const kept = [...pane.children];
   const inPlace = kept.some(r => r.style?.transition) && kept.length === pool.length &&
-                  pool.every((b, i) => kept[i].dataset?.id === b.id);
+                  pool.every((b, i) => kept[i].dataset?.id === b.id &&
+                    kept[i].classList.contains("qkid") === !!shape?.get(b.id) &&
+                    (!shape?.get(b.id) || kept[i].classList.contains("qlast") === shape.get(b.id)!.last));
   const oldPos: Record<string, number> = {};
   if (!inPlace){
     for (const prev of kept) if (prev.dataset && prev.dataset.id) oldPos[prev.dataset.id] = prev.getBoundingClientRect().top;
@@ -8684,12 +8695,15 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
     // where it is; anywhere else on the row opens the card. the fold is read
     // off the row, since a row kept below may have taken a new face
     r.addEventListener("click", e => { if (r.classList.contains("testc") && onFold(r, e)) unfoldTicket(b.id); else select(b.id); });
-    if (!inPlace){ pane.appendChild(r); continue; }
+    const node = questionNode(r, shape?.get(b.id) || null);
+    if (!inPlace){ pane.appendChild(node); continue; }
     const old = kept[i];
-    if (!old.style.transition){ pane.replaceChild(r, old); continue; }
-    old.className = r.className;
-    old.textContent = "";
-    for (const part of [...r.children]) old.appendChild(part);
+    if (!old.style.transition){ pane.replaceChild(node, old); continue; }
+    // a gliding row keeps its node and takes the new face in place: inside its wrapper, if it has one
+    const face = old.classList.contains("qkid") ? old.firstElementChild! : old;
+    face.className = r.className;
+    face.textContent = "";
+    for (const part of [...r.children]) face.appendChild(part);
   }
   pane.ages = ages;
   if (!pool.length) pane.appendChild(h("div", "tempty", view === "done" ? "no done chats yet" : view === "docked" ? "no docked chats yet" : view === "deferred" ? "no deferred chats yet" : "no open chats here"));
@@ -9452,12 +9466,15 @@ async function deskCopy(reading: DeskHeld["reading"], pause: () => Promise<unkno
 // itself again once; the board answers that open with its own page saying to
 // open the board in the Facilitator app. The mark kept for this tab stops a page
 // that is refused again from opening itself over and over, and the next good
-// reading lets it go
+// reading lets it go. While the move into the Mac app covers the page and asks
+// the port itself (appMoveView), the app's board turning this window away is the
+// move's end, which the cover says on its last message: the page does not open
+// itself again over it
 const LOCK_RELOAD_MARK = "facilitator-lock-reload";
 const LOCK_REFUSED = "the board's lock refused this window";
 function lockRefused(){
   try {
-    if (!sessionStorage.getItem(LOCK_RELOAD_MARK)){
+    if (!sessionStorage.getItem(LOCK_RELOAD_MARK) && !appMoves.asksPort()){
       sessionStorage.setItem(LOCK_RELOAD_MARK, "1");
       location.reload();
     }
@@ -9557,7 +9574,7 @@ const restart = restartCover({
     return !!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
   },
   held: () => !!window.macPhoneHost?.active() || fileNavUnsaved(),
-  back: () => updates.mode() === "work" || updates.mode() === "told" || updates.mode() === "note",
+  back: () => updates.mode() === "work" || updates.mode() === "told" || updates.mode() === "note" || appMoves.isOpen(),
   reload: () => location.reload(),
 });
 
@@ -9637,10 +9654,13 @@ async function poll(timed = false){
     try { setupWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
+    try { appMoveWatch(clock); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
     try { speechWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
-    try { if (!setupCover.isOpen()) crashNotices(clock.crashes, updates.mode() === "note"); } catch (e) {
+    try { if (!setupCover.isOpen() && !appMoves.isOpen()) crashNotices(clock.crashes, updates.mode() === "note"); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
     // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
@@ -9669,6 +9689,10 @@ async function poll(timed = false){
   try { setupWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
+  // and whether this board's move into the Mac app covers it
+  try { appMoveWatch(state); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
   // and whether speech to text is armed, on its own try for the same reason
   try { speechWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
@@ -9676,7 +9700,7 @@ async function poll(timed = false){
   // and whether an agent that stopped unexpectedly has a pop-up to show (crashNotices,
   // card-logic.js), on its own try for the same reason; while the downloads the
   // agents wait on cover the board it waits for them, one screen at a time
-  try { if (!setupCover.isOpen()) crashNotices(state.crashes, updates.mode() === "note"); } catch (e) {
+  try { if (!setupCover.isOpen() && !appMoves.isOpen()) crashNotices(state.crashes, updates.mode() === "note"); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
@@ -10881,7 +10905,7 @@ const updates = updateView(document.body, {
   ...(window.facilitatorApp ? { restart: () => window.facilitatorApp!.restartForUpdate() } : {}),
 });
 function updateWatch(state: BoardReading){
-  updates.see(state.update, !!state.onboarding || !!onboard.frame || setupCover.isOpen());
+  updates.see(state.update, !!state.onboarding || !!onboard.frame || setupCover.isOpen() || appMoves.isOpen());
   // the update's progress coming up over a cover that was up puts the cover away:
   // one screen at a time
   restart.recheck();
@@ -10898,8 +10922,28 @@ const setupCover = setupView(document.body, {
   refresh: () => poll(),
 });
 function setupWatch(state: BoardReading){
-  setupCover.see(state.setup, !!state.onboarding || !!onboard.frame || updates.mode() !== "shut" ||
+  setupCover.see(state.setup, !!state.onboarding || !!onboard.frame || updates.mode() !== "shut" || appMoves.isOpen() ||
     document.body.classList.contains("phoneview-active"));
+}
+
+// ---- the move into the Mac app -------------------------------------------------
+// the cover over the whole board while this Chrome-version board moves into the Mac app
+// (appMoveView in card-logic.js), put up by the board's readings (appMove) from the moment the
+// update asks for it. it stands over every screen of the page, the board's own "not answering"
+// line and the restart cover included, which stay back while it shows, so the person sees the
+// move and its last message and not a board that went quiet; and it holds back the update's
+// pop-up and the downloads' cover, one screen at a time. only the Mac board's page has it: the
+// phone's page does not, so it stands over the Mac's narrow view too, which shows the phone's page.
+// its own watch asks the port (GET /app-move) once the app is opened, since the board these
+// readings come from is stopped for the app's
+const appMoves = appMoveView(document.body, {
+  ask: () => fetch("/app-move", { cache: "no-store", signal: AbortSignal.timeout(2000) })
+    .then(async r => ({ status: r.status, body: r.ok ? await r.json() : null })).catch<null>(() => null),
+  again: () => fetch("/app-move/again", { method: "POST" }).then(r => r.status).catch(() => 0),
+  refresh: () => poll(),
+});
+function appMoveWatch(state: BoardReading){
+  appMoves.see(state.appMove, !!state.onboarding || !!onboard.frame);
 }
 
 // ---- speech to text --------------------------------------------------------

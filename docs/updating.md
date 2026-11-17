@@ -25,7 +25,7 @@ Until then the box waits. Once it is up, it stays until you answer it.
 
 Nothing restarts by itself, so an update never cuts an agent's work short. If you ignore the box, the new version is used the next time you quit and open Facilitator.
 
-If the download fails, a box titled "The update stopped" says that the version could not be downloaded and that Facilitator will try again tomorrow, with a Close button. Close puts the box away until the next day's look.
+If the download fails, a box titled "The update failed" says that the version could not be downloaded and that Facilitator will try again tomorrow, with a Close button. Close puts the box away until the next day's look.
 
 ## Looking right now
 
@@ -46,7 +46,7 @@ Turn off "Check for updates" in Settings, Improvements, to stop the daily look. 
 
 An update replaces the app and the board's program. It does not replace your data folder, so your cards, history, attachments and settings stay as they are. The app puts the new board program in place the next time it starts.
 
-When a copy of an agent you use is missing, because an update brought a newer one or a download was cut short, the board downloads it before that agent starts again. While that happens, the Mac board and the phone are covered by one line that names the copy being downloaded, with one bar for all of the copies. If a download stops, a box titled "The download stopped" says why, with Try again and Close. Try again downloads the copy again. Close, or Escape, puts the box away so you can use the board. An agent that needs the copy does not start until the copy is there. The next download covers the board again.
+When a copy of an agent you use is missing, because an update brought a newer one or a download was cut short, the board downloads it before that agent starts again. While that happens, the Mac board and the phone are covered by one line that names the copy being downloaded, with one bar for all of the copies. If a download fails, a box titled "The download failed" says why, with Try again and Close. Try again downloads the copy again. Close, or Escape, puts the box away so you can use the board. An agent that needs the copy does not start until the copy is there. The next download covers the board again.
 
 ## What an update sends
 

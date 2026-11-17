@@ -208,6 +208,26 @@ class Gate(unittest.TestCase):
                 self.assertEqual(call(self.gate, method, path, "", key=self.demo)[0], 403)
                 self.assertEqual(call(self.gate, method, path, "project=demo&project=notes", key=self.demo)[0], 403)
 
+    def test_a_key_names_and_takes_a_worker_card_on_its_own_lane_only(self):
+        for path, query in (("/worker-card", "project=demo&box=m1&agent=opus-abc"),
+                            ("/worker-card/take", "project=demo&agent=opus-abc")):
+            with self.subTest(route=path):
+                self.assertTrue(self.reached("POST", path, query, key=self.demo))
+                self.assertTrue(self.reached("POST", path, query.replace("demo", "notes").replace("m1", "m2"),
+                                             key=self.notes))
+                for lane in ("notes", "mine", "facilitator"):
+                    self.assertEqual(call(self.gate, "POST", path, query.replace("project=demo", "project=" + lane),
+                                          key=self.demo)[0], 403, lane)
+                # no lane named would be the facilitator lane's, and two would be read as the first
+                self.assertEqual(call(self.gate, "POST", path, query.replace("project=demo&", ""), key=self.demo)[0], 403)
+                self.assertEqual(call(self.gate, "POST", path, query + "&project=notes", key=self.demo)[0], 403)
+                self.assertEqual(call(self.gate, "POST", path, query)[0], 401)
+                self.assertEqual(call(self.gate, "GET", path, query, key=self.demo)[0], 403)
+        # a card of another project reaches the route, which refuses it in words, as a missing one does:
+        # the door's own refusal is for a key that names another project
+        self.assertTrue(self.reached("POST", "/worker-card", "project=demo&box=m2&agent=x", key=self.demo))
+        self.assertTrue(self.reached("POST", "/worker-card", "project=demo&box=nope&agent=x", key=self.demo))
+
     def test_an_old_call_that_still_says_owner_is_told_the_field_was_renamed(self):
         for method, path in (("GET", "/wait"), ("POST", "/ack"), ("GET", "/fresh"), ("GET", "/unread"),
                              ("POST", "/create"), ("GET", "/schedules/all"), ("GET", "/schedules/history")):
@@ -534,6 +554,59 @@ class Gate(unittest.TestCase):
             self.assertNotIn(secret.encode(), self.heard)
         self.assertEqual(self.pairing(code)[0], 401)
         self.nothing_behind()
+
+    def test_pairing_a_server_again_ends_every_key_it_held_at_the_door(self):
+        from agent_operator import board as wire
+        poll = json.dumps({"answers": [], "version": str(operator_link.PROJECT_VERSION)}).encode()
+        # lab is paired, then paired again with its operator's key, which joins for a lane
+        status, first = self.pairing(server._remote.new_code("lab"))
+        self.assertEqual((status, first["server"]), (200, "lab"))
+        status, said, *_ = self.proving("/remote/join", {"board": "demo", "operator": True}, sid="lab",
+                                        secret=first["operator_key"])
+        self.assertEqual((status, said["status"]), (200, "ready"))
+        old_lane = said["key"]
+        self.assertTrue(self.reached("GET", "/wait", "project=demo&timeout=1", key=old_lane))
+        # the keys it held before the first pairing are over already; the second ends the first's
+        for key in (self.server_key, self.demo):
+            self.assertEqual(call(self.gate, "GET", "/wait", "project=demo", key=key)[0], 401)
+        status, second = self.pairing(server._remote.new_code("lab"))
+        self.assertEqual((status, second["server"]), (200, "lab"))
+        self.assertNotEqual(second["key"], first["key"])
+        self.assertNotEqual(second["operator_key"], first["operator_key"])
+        before = len(self.routes.scopes)
+        # the old server key is no bearer: not for the link's poll, not for a join
+        for key in (first["key"], self.server_key):
+            self.assertEqual(call(self.gate, "POST", "/remote/link", "hold=0", key=key, body=poll)[0], 401)
+            self.assertEqual(call(self.gate, "POST", "/remote/join", key=key,
+                                  body=json.dumps({"board": "demo"}).encode())[0], 401)
+        self.assertIsNone(server._remote.server_of_key(first["key"]))
+        # the old operator key proves neither a join nor a poll, and what answers is not sealed with it
+        for path, asked in (("/remote/join", {"board": "demo", "operator": True}),
+                            ("/remote/link", {"answers": [], "version": str(operator_link.PROJECT_VERSION)})):
+            with self.subTest(path=path):
+                status, said, nonce, data, head, *_ = self.proving(path, asked, sid="lab",
+                                                                   secret=first["operator_key"])
+                self.assertEqual(status, 401)
+                self.assertNotIn("key", said)
+                query = "?hold=0" if path == "/remote/link" else ""
+                self.assertFalse(self.sealed(nonce, "POST", path + query, status, data, head,
+                                             secret=first["operator_key"]))
+                self.assertTrue(self.sealed(nonce, "POST", path + query, status, data, head,
+                                            secret=second["operator_key"]))
+        # the lane key it joined for is refused everywhere
+        self.assertEqual(call(self.gate, "GET", "/wait", "project=demo&timeout=1", key=old_lane)[0], 401)
+        self.assertEqual(call(self.gate, "POST", "/reply", "box=m1", key=old_lane)[0], 401)
+        self.assertIsNone(server._remote.lane_of(old_lane))
+        self.assertEqual(len(self.routes.scopes), before)
+        # the new ones work
+        self.assertEqual(server._remote.server_of_key(second["key"])["id"], "lab")
+        status, said, *_ = self.proving("/remote/link", {"answers": []}, sid="lab", secret=second["operator_key"])
+        self.assertEqual(status, 200, said)
+        status, said, *_ = self.proving("/remote/join", {"board": "demo", "operator": True}, sid="lab",
+                                        secret=second["operator_key"])
+        self.assertEqual((status, said["status"]), (200, "ready"))
+        self.assertTrue(self.reached("GET", "/wait", "project=demo&timeout=1", key=said["key"]))
+        self.assertNotEqual(said["key"], old_lane)
 
     def test_a_pairing_asks_for_its_challenge_first(self):
         # a call with no proof, or one over a challenge the board did not make, is answered with a

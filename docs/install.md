@@ -12,10 +12,10 @@ Facilitator is a Mac app. You download one file for your kind of Mac, open it, a
 
 Open Facilitator's releases page on GitHub, `https://github.com/AsteroidHunter/facilitator/releases`. Each version has two disk image files:
 
-- `Facilitator-VERSION.dmg` is for Macs with Apple silicon.
-- `Facilitator-VERSION-intel.dmg` is for Macs with an Intel processor.
+- `Facilitator.dmg` is for Macs with Apple silicon.
+- `Facilitator-intel.dmg` is for Macs with an Intel processor.
 
-VERSION is the version number. To see which kind of Mac you have, choose Apple menu > About This Mac. A chip named Apple M1, M2 or similar means Apple silicon. A processor named Intel means Intel.
+Each file is also listed with the version number in its name, such as `Facilitator-VERSION.dmg`; it is the same file. The README's download links always give the newest version of these two. To see which kind of Mac you have, choose Apple menu > About This Mac. A chip named Apple M1, M2 or similar means Apple silicon. A processor named Intel means Intel.
 
 You only need one of these files. The release called `updates` holds files that the app reads to update itself, so you do not need anything from it (see [Updating Facilitator](updating.md)).
 
@@ -36,7 +36,7 @@ The first time Facilitator opens, it shows a setup screen: the Facilitator logo 
 3. **Mobile app.** Setup asks whether you want the phone client. If you say yes, it asks about Tailscale and for an app password, as described in [The phone page and the bridge](phone.md). If you say no, it moves on, and you can set the phone up later (see [The phone page and the bridge](phone.md)). Then it adds the `facilitator` command and links the agent skill (see [What setup puts on your Mac](#what-setup-puts-on-your-mac)).
 4. **Signing in.** This step shows only when an agent you use is not signed in. A second box slides in beside the setup box and runs that agent's sign-in with Facilitator's own copy, Claude Code first and then Codex. Your browser opens the agent's own sign-in page: sign in there with your Claude account or your ChatGPT account, then come back to the box. When the last sign-in is done, the box slides away. If a sign-in does not work, the box says why and offers Try again. When you use another agent too, it first asks "Would you like to continue without" the agent that failed: Yes goes on without it, and No gives you Try again.
 
-When every step is done, the box says "Facilitator is ready!" and "Starting the board.", and the board opens with its first-time questions (see [The onboarding and the profile](settings.md#the-onboarding-and-the-profile)).
+When every step is done, the box says "Facilitator is ready!" and "Starting the board", and the board opens with its first-time questions (see [The onboarding and the profile](settings.md#the-onboarding-and-the-profile)).
 
 If a step stops, the box says what stopped and shows a Try again button, which runs the whole setup again, questions included. Next to it, "Report to developer" shows you the report first and sends it only after three seconds that you can use to cancel (see [Privacy and what the board keeps](privacy.md#what-leaves-the-mac-exactly)).
 

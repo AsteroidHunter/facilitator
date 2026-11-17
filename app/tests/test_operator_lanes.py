@@ -99,7 +99,7 @@ sys.path.insert(0, str(HERE.parent / "agent_operator"))
 import agent_operator  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, until  # noqa: E402
+from scratch_board import WindowBoard, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 FIXED = calendar.timegm((2026, 11, 6, 22, 13, 51))        # the clock at a start, in the tests that fix it
@@ -202,7 +202,7 @@ class Lanes(unittest.TestCase):
         """Each prompt the agent was sent, without what it is on top of the first."""
         if not self.prompts.exists():
             return []
-        return [bare(json.loads(line)["prompt"]) for line in self.prompts.read_text().splitlines()]
+        return [untimed(bare(json.loads(line)["prompt"])) for line in self.prompts.read_text().splitlines()]
 
     def record(self):
         return json.loads((self.folder / "agents.json").read_text())["agents"]
@@ -213,9 +213,10 @@ class Lanes(unittest.TestCase):
     # -- told
     def test_the_first_card_starts_the_agent_and_tells_it_what_it_is(self):
         lane = self.lane("first-card")
+        # the clock holds until the first turn is answered: the day the agent is told is the one of its first turn
         with mock.patch.object(lanes, "now", lambda: FIXED + 0.7):
             card = self.running(lane, "First", "words of the first card")
-        self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
+            self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
         name = "haiku-irm06"
         entry = self.entry(lane)
         self.assertEqual((entry["name"], entry["agent"], entry["state"], entry["model"], entry["effort"],
@@ -238,8 +239,8 @@ class Lanes(unittest.TestCase):
         self.assertIn('first line of its brief ("Your code name is ...")', told[0])
         self.assertIn("haiku-irm06_sonnet-irm06.1", told[0])
         self.assertNotIn("ready", told[0])
-        self.assertTrue(told[0].endswith("\n\nCard %s: First\n\nMessage from the person:\nwords of the first card"
-                                         % card), told[0])
+        self.assertTrue(told[0].endswith("\n\nCard %s: First\n\nMessage from the person, sent under a minute ago:\n"
+                                         "words of the first card" % card), told[0])
         self.assertEqual(self.lanes.stop(lane), {"state": "stopped"})
         self.assertEqual(self.entry(lane)["state"], "stopped")
 
@@ -1091,6 +1092,12 @@ class Lines(unittest.TestCase):
         class Client:
             def start_prompt(self, text, tag=None):
                 return Ended()
+
+            def turns_open(self):
+                return 0
+
+            def cycle_open(self):
+                return False
 
         owner = Owner()
         owner.record.put({"name": "lane-haiku-20261106_221351Z", "agent": "fake", "lane": "lane", "cards": [],

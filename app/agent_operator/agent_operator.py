@@ -60,9 +60,11 @@ answers are sealed the same way. A start finds an operator of an earlier
 version running and replaces it, so a restart of the board brings this one in,
 but not while one of that operator's agents is at work: in the middle of a
 turn, on a card or writing its handoff note, running a background command, or
-waiting for the person's OK (its own word that nothing runs, quiet.json, when
-that is fresh). The replacement waits, in a process of its own (the word
-succeed), until none is, and stop ends that wait too. An operator from before
+waiting for the person's OK, or while a separate agent writes the switch doc
+for a conversation whose plan has run out (lanes.py; its own word that nothing
+runs, quiet.json, when that is fresh, says it is not quiet then). The
+replacement waits, in a process of its own (the word succeed), until none is,
+and stop ends that wait too. An operator from before
 FIRST_OWN_NODE is replaced at once: its agents ran in the app's agent host,
 which ended them when the app closed, so it holds none and can start none.
 
@@ -161,7 +163,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "40"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "45"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
                                 # the app puts in its folder; one before it kept them in the app's agent host
@@ -981,14 +983,14 @@ def unsigned(answers, folder):
 def download_copy(name, entry, folder):
     """Facilitator's own copy of one agent, downloaded into the operator folder, in the words
     setup and Settings show: "X is ready." alone when the copy is there already, else
-    "Downloading X." and then "X is ready.". Returns 0, or 1 after printing the reason of a
+    "Downloading X" and then "X is ready.". Returns 0, or 1 after printing the reason of a
     download that failed, its first line after a warning sign and the rest indented."""
     import agents
     label = agents.copy_of(entry["label"])
     if agents.installed(name, entry, folder=folder) is not None:
         print("%s is ready." % label)
         return 0
-    print("Downloading %s." % label)
+    print("Downloading %s" % label)
     sys.stdout.flush()
     try:
         agents.install(name, entry, folder)
@@ -1112,7 +1114,7 @@ def sign_in_command(words):
       state, and nothing for an agent that is used already.
 
     --download NAME: downloads Facilitator's copy of that agent, used or not, as setup does,
-      printing "Downloading Facilitator's copy of X." and "Facilitator's copy of X is ready.";
+      printing "Downloading Facilitator's copy of X" and "Facilitator's copy of X is ready.";
       a failure prints its reason after a warning sign and exits 1."""
     import acp
     import agents

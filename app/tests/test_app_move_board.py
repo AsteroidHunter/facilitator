@@ -1,0 +1,308 @@
+"""The board's side of moving a Chrome-version board into the Mac app (server.py,
+"the move into the Mac app"; app/app_download.py is the job it starts).
+
+  hand-over  a board started on this branch's code over a data folder holding a
+             window-keys.json written the way v0.3.72 writes it lets that Chrome
+             window's cookie in, and nothing without it: the Chrome window that
+             pressed Update reloads onto this board and is let in by the cookie
+             it already has, which the whole design rests on
+  readings   every reading carries appMove, {run, state, stage, done, total, why},
+             only where the folder may move and the job has a state file;
+             GET /app-move answers the same, with the board's run
+  start      the board starts the job (facilitator _app-move, in a session of its
+             own, its output to a file) at its start when the state is wanted or
+             failed for a cause the board tries again by itself, and with each daily
+             look; never for a refusal only the person can settle (another app of that
+             name, a board of its own in the app, the app not opening, closing or
+             refusing the move); a state of running or opened with no job holding the
+             lock and no marker becomes failed, closed
+  again      POST /app-move/again from the board's own page starts it once more for
+             a failed state; 409 while one runs or nothing failed; 403 for an agent
+             or another origin
+
+Everything here is a scratch board on a free pair of ports, with its own data
+folder and its own home. Nothing real is read, started, stopped or moved.
+
+    python3 -m unittest tests/test_app_move_board.py
+"""
+
+import atexit
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+from scratch_board import WindowBoard  # noqa: E402
+
+try:
+    import app_download  # noqa: E402
+except ImportError:      # seen failing first
+    app_download = None
+
+
+class HandOver(unittest.TestCase):
+    """The window cookie v0.3.72's board made is the one this board reads."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp(prefix="app-move-board-")).resolve()
+        cls.board = WindowBoard(cls.root)
+        assert cls.board.port != 8877
+        with mock.patch.dict(os.environ, {"FACILITATOR_TEST_LOCK": "1"}):
+            cls.board.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.board.stop()
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def test_the_cookie_written_the_way_v0372_writes_it_is_let_in_and_nothing_else_is(self):
+        board = self.board
+        # v0.3.72's _new_window_key: {"keys": [{"hash": sha256(value), "made": time}]}
+        written = json.loads((board.data / "window-keys.json").read_text())
+        self.assertEqual(sorted(written), ["keys"])
+        self.assertEqual(sorted(written["keys"][0]), ["hash", "made"])
+        for route in ("/update", "/state"):
+            status, said = board.call("GET", route, page=True)
+            self.assertEqual(status, 200, (route, said))
+            status, said = board.call("GET", route, headers={})
+            self.assertEqual(status, 401, (route, said))
+
+
+def _load_server():
+    logs = tempfile.mkdtemp(prefix="app-move-board-logs-")
+    atexit.register(shutil.rmtree, logs, True)
+    os.environ["FACILITATOR_LOG_DIR"] = logs
+    spec = importlib.util.spec_from_file_location("facilitator_server_app_move_test", HERE.parent / "server.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module._save = lambda: None
+    module._notify = lambda *a, **k: None
+    return module
+
+
+S = _load_server()
+
+
+class Fake:
+    """The job the board starts, standing in: every Popen is written down and answers as a
+    process that runs until told it has ended."""
+
+    def __init__(self):
+        self.started = []
+        self.running = True
+
+    def popen(self, argv, **kwargs):
+        self.started.append({"argv": argv, "kwargs": kwargs})
+        outer = self
+
+        class Proc:
+            def poll(self):
+                return None if outer.running else 0
+
+            def wait(self, timeout=None):
+                return 0
+        return Proc()
+
+
+class Board(unittest.TestCase):
+    """The board's side, in this process with the clone folder a temporary one."""
+
+    def setUp(self):
+        self.assertIsNotNone(app_download, "app/app_download.py does not exist yet")
+        self.dir = Path(os.path.realpath(tempfile.mkdtemp(prefix="app move board ")))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.clone = self.dir / "Clone"
+        (self.clone / "data").mkdir(parents=True)
+        self.fake = Fake()
+        self.lines = []
+        patches = [mock.patch.object(S, "CLONE", self.clone), mock.patch.object(S, "DATA", self.clone / "data"),
+                   mock.patch.object(S.subprocess, "Popen", self.fake.popen),
+                   mock.patch.object(S, "_info", lambda kind, box="", **f: self.lines.append((kind, f))),
+                   mock.patch.object(S, "_app_move_proc", None),
+                   mock.patch.object(app_download.sys, "platform", "darwin")]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def state(self, **fields):
+        return app_download.write_state(self.clone, **fields)
+
+    def query(self, local=True, same_origin=True, agent=False, gated=False):
+        q = S.Query()
+        q.local, q.same_origin, q.agent, q.gated = local, same_origin, agent, gated
+        return q
+
+
+class Readings(Board):
+    def test_a_reading_carries_the_state_only_where_the_folder_may_move_and_has_one(self):
+        self.assertIsNone(S._app_move_reading())                    # no state file
+        self.state(run=2, state="running", stage="downloading", done=5, total=10)
+        self.assertEqual(S._app_move_reading(), {"run": 2, "state": "running", "stage": "downloading", "done": 5,
+                                                 "total": 10, "why": None})
+        self.state(state="failed", stage=None, why="network", detail="a line for the log")
+        self.assertEqual(S._app_move_reading()["why"], "network")
+        self.assertNotIn("detail", S._app_move_reading())
+        (self.clone / "data" / ".moved-to-app.json").write_text("{}")   # moved: nothing to cover
+        self.assertIsNone(S._app_move_reading())
+        (self.clone / "data" / ".moved-to-app.json").unlink()
+        (self.clone / "program.json").write_text(json.dumps({"layout": "app"}))    # the app's own board
+        self.assertIsNone(S._app_move_reading())
+        (self.clone / "program.json").unlink()
+        (self.clone / "data" / ".facilitator-install.json").write_text(json.dumps({"tests/node_modules": "x"}))
+        self.assertIsNone(S._app_move_reading())
+
+    def test_the_readings_and_what_moves_without_a_save_carry_it(self):
+        # the other fields of the mark are not what is looked at here
+        others = ("_listening", "_agents_reading", "_remote_reading", "_agent_typing_reading", "_crash_reading",
+                  "_check_reading", "_update_reading", "_setup_reading", "_profile_needed", "_settings_rev",
+                  "_reading_version", "_phone_code_mark", "_board_code_mark", "_speech_reading")
+        with mock.patch.multiple(S, **{name: (lambda: None) for name in others}):
+            self.state(run=1, state="running", stage="checking")
+            self.assertEqual(S._quiet_fields()["appMove"]["stage"], "checking")
+            mark = S._quiet_mark()
+            self.state(stage="installing")
+            self.assertNotEqual(S._quiet_mark(), mark, "the pages are not told it moved")
+
+    def test_get_app_move_answers_the_same_and_the_run_of_the_board_to_a_local_page_only(self):
+        self.state(run=1, state="opened", stage=None)
+        status, said = S._get_app_move(self.query(), None)
+        self.assertEqual(status, 200)
+        self.assertEqual(said, {**S._app_move_reading(), "epoch": S.PHONE_EPOCH})
+        self.assertEqual(S._get_app_move(self.query(local=False), None)[0], 404)
+        (self.clone / "data" / "app-move.json").unlink()
+        self.assertEqual(S._get_app_move(self.query(), None), (200, {"epoch": S.PHONE_EPOCH}))
+
+    def test_the_routes_are_in_the_table(self):
+        routes = {(route.path, tuple(sorted(route.methods - {"HEAD"}))) for route in S.ROUTES}
+        self.assertIn(("/app-move", ("GET",)), routes)
+        self.assertIn(("/app-move/again", ("POST",)), routes)
+
+
+class Starting(Board):
+    def test_the_board_starts_the_job_at_its_start_for_wanted_and_for_a_failure_it_tries_again_by_itself(self):
+        for state, why in (("wanted", None), *(("failed", w) for w in app_download.AUTOMATIC)):
+            self.fake.started.clear()
+            self.state(run=1, state=state, why=why, stage=None)
+            S._app_move_at_start()
+            self.assertEqual(len(self.fake.started), 1, (state, why))
+            S._app_move_proc = None
+        call = self.fake.started[0]
+        self.assertEqual(call["argv"], [sys.executable, str(self.clone / "facilitator"), "_app-move"])
+        kwargs = call["kwargs"]
+        self.assertTrue(kwargs["start_new_session"])
+        self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertEqual(kwargs["cwd"], str(self.clone))
+        self.assertTrue((self.clone / "data" / "app-move-output.txt").exists())
+
+    def test_never_for_a_refusal_only_the_person_can_settle_nor_a_finished_or_absent_move(self):
+        for state, why in (("failed", "other-app"), ("failed", "holds-board"), ("failed", "open"), ("failed", "closed"),
+                           ("failed", "move"), ("moved", None), ("opened", None)):
+            self.state(run=1, state=state, why=why, stage=None)
+            with mock.patch.object(app_download, "job_running", return_value=True):     # a live job: none of the above is touched
+                S._app_move_at_start()
+            self.assertEqual(self.fake.started, [], (state, why))
+        (self.clone / "data" / "app-move.json").unlink()
+        S._app_move_at_start()
+        self.assertEqual(self.fake.started, [])
+
+    def test_a_state_of_running_or_opened_with_no_job_and_no_marker_becomes_failed_closed(self):
+        for state in ("running", "opened"):
+            self.state(run=4, state=state, stage="downloading", why=None)
+            S._app_move_at_start()
+            after = app_download.read_state(self.clone)
+            self.assertEqual((after["state"], after["why"], after["run"]), ("failed", "closed", 4), state)
+            self.assertEqual(self.fake.started, [], "closed is not tried again by itself")
+        # a job that holds the lock is left alone
+        self.state(run=4, state="running", stage="checking", why=None)
+        held = app_download.take_lock(self.clone)
+        try:
+            S._app_move_at_start()
+        finally:
+            held.close()
+        self.assertEqual(app_download.read_state(self.clone)["state"], "running")
+        # and so is a folder whose move is done: the marker is the end
+        (self.clone / "data" / ".moved-to-app.json").write_text("{}")
+        S._app_move_at_start()
+        self.assertEqual(app_download.read_state(self.clone)["state"], "running")
+
+    def test_one_job_at_a_time_ours_or_another_process(self):
+        self.state(run=1, state="wanted")
+        self.assertTrue(S._app_move_start("test"))
+        self.assertFalse(S._app_move_start("test"), "a second job while ours runs")
+        self.assertEqual(len(self.fake.started), 1)
+        self.fake.running = False
+        with mock.patch.object(app_download, "job_running", return_value=True):
+            self.assertFalse(S._app_move_start("test"), "a job another process runs")
+        self.assertTrue(S._app_move_start("test"))
+
+    def test_the_daily_look_starts_it_once_while_it_is_still_so(self):
+        self.state(run=1, state="failed", why="network", stage=None)
+        S._app_move_after_look()
+        self.assertEqual(len(self.fake.started), 1)
+        S._app_move_after_look()
+        self.assertEqual(len(self.fake.started), 1, "a job runs: not started again")
+        self.fake.running = False
+        self.state(state="failed", why="other-app")
+        S._app_move_after_look()
+        self.assertEqual(len(self.fake.started), 1)
+
+    def test_the_update_clock_makes_the_look_and_then_the_move(self):
+        self.state(run=1, state="wanted")
+        calls = []
+        with mock.patch.object(S, "_update_wanted", lambda: True), mock.patch.object(S, "_update_look", lambda: calls.append("look")), \
+                mock.patch.object(S, "_app_move_after_look", lambda: calls.append("move")), \
+                mock.patch.object(S, "_update_due", 0.0), mock.patch.object(S, "UPDATE_TICK", 0.01):
+            S._STOPPING.clear()
+            thread = threading.Thread(target=S._update_clock, daemon=True)
+            thread.start()
+            ends = time.monotonic() + 5
+            while "move" not in calls and time.monotonic() < ends:
+                time.sleep(0.02)
+            S._STOPPING.set()
+            thread.join(5)
+            S._STOPPING.clear()
+        self.assertEqual(calls[:2], ["look", "move"])
+
+
+class Again(Board):
+    def test_a_failed_state_is_started_again_from_the_boards_own_page(self):
+        for why in ("network", "other-app", "holds-board", "open", "closed", "move", "signature"):
+            self.fake.started.clear()
+            S._app_move_proc = None
+            self.state(run=1, state="failed", why=why, stage=None)
+            status, said = S._post_app_move_again(self.query(), b"")
+            self.assertEqual((status, said), (200, {"ok": True}), why)
+            self.assertEqual(len(self.fake.started), 1, why)
+
+    def test_nothing_failed_or_a_job_running_is_a_409(self):
+        self.state(run=1, state="wanted")
+        self.assertEqual(S._post_app_move_again(self.query(), b"")[0], 409)
+        self.state(state="failed", why="network")
+        self.assertEqual(S._post_app_move_again(self.query(), b"")[0], 200)
+        self.assertEqual(S._post_app_move_again(self.query(), b"")[0], 409, "a job runs now")
+        (self.clone / "data" / "app-move.json").unlink()
+        S._app_move_proc = None
+        self.assertEqual(S._post_app_move_again(self.query(), b"")[0], 409)
+
+    def test_an_agent_another_origin_or_a_remote_page_is_refused(self):
+        self.state(run=1, state="failed", why="network")
+        self.assertEqual(S._post_app_move_again(self.query(agent=True), b"")[0], 403)
+        self.assertEqual(S._post_app_move_again(self.query(same_origin=False), b"")[0], 403)
+        self.assertEqual(S._post_app_move_again(self.query(local=False, gated=True), b"")[0], 403)
+        self.assertEqual(self.fake.started, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

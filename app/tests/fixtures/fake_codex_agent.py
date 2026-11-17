@@ -4,8 +4,12 @@ codex-acp 2.5.0, read from its dist/index.js) for the operator's tests: no model
 no network, standard library only. It speaks ACP over standard input and
 output, one JSON message per line.
 
-  initialize               protocol version 1, loadSession and session/resume offered
-  session/new              config options as the adapter gives them: mode (category mode:
+  initialize               protocol version 1, loadSession, session/resume, session/close and added
+                           folders (sessionCapabilities.additionalDirectories) offered, as the adapter does
+                           (dist/index.js 49715)
+  session/new              a session id (fake-codex-1, or a new one for each session when
+                           FAKE_CODEX_SESSIONS is set), its added folders logged when it is given
+                           any, and config options as the adapter gives them: mode (category mode:
                            read-only, workspace-write, agent, agent-full-access; the session
                            starts in INITIAL_AGENT_MODE, else agent), collaboration_mode, model
                            (gpt-6.1-sol, gpt-6-astra, gpt-6-luna, named as the adapter names
@@ -14,6 +18,13 @@ output, one JSON message per line.
                            session starts on gpt-6.1-sol at xhigh
   session/resume           the session again, its mode back to INITIAL_AGENT_MODE, as the
                            adapter does
+  session/load             the same, and the conversation sent back first as updates: a short
+                           history (a user message, an agent message and a usage report of
+                           99999), then each prompt recorded in FAKE_ACP_PROMPTS, when that file is
+                           set, as a user message holding the prompt and an agent message "ECHO: "
+                           and its last line, then a tool call ("Read a file", its input
+                           {"path": "x"}) and its update holding the text "FILE TEXT"
+  session/close            answered {}, and {"closed": sessionId} logged
   session/set_mode         changes the mode and answers {} with no update at all (the
                            adapter's way: the client cannot read the mode back from it)
   session/set_config_option  mode, model and effort, answered with the options; a model
@@ -26,9 +37,21 @@ output, one JSON message per line.
 What it does besides is asked for with environment variables:
 
   FAKE_ACP_ENV_FILE        write the environment it was started with to this file, as JSON
+  FAKE_CODEX_SESSIONS      a file holding the ids of the sessions it opened (a JSON list), kept
+                           across its programs, as fake_acp_agent.py's FAKE_ACP_SESSIONS is: each
+                           session/new answers a new id, fake-codex-N with N one more than the ids
+                           there, and adds it; session/resume and session/load answer any id there.
+                           Without it there is the one id, fake-codex-1, for every session/new
   FAKE_ACP_LOG             append what it learned of the client, one JSON object per line:
                            {"permission": <outcome>}, {"cancel": true} for a session/cancel,
-                           {"picked_up": {"how": "resume", "sessionId": ...}}
+                           {"picked_up": {"how": "resume" or "load", "sessionId": ..., "cwd": ...}},
+                           {"directories": {"how": "new", "resume" or "load", "folders": the
+                           session's additionalDirectories}} when it was given any,
+                           {"closed": sessionId} for a session/close, and, for a handoff turn that
+                           names a conversation file (a line that is an absolute path ending .txt),
+                           {"transcript": {"path": ..., "bytes": ..., "lines": ...}} as that file is
+                           when the prompt comes ("exists": false when it is not there)
+  FAKE_ACP_CWD_LOG         append {"cwd": folder} to this file for each session/new
   FAKE_ACP_PROMPTS         append each prompt's text to this file, as {"prompt": text, "model",
                            "mode", "effort"}
   FAKE_ACP_SETTINGS        append each change asked for, in order, as {"set": [what, value],
@@ -49,6 +72,23 @@ What it does besides is asked for with environment variables:
                            Rationale); with FAKE_CODEX_LIMIT "1" and three or more of them, the
                            turn then ends "cancelled" with no message, as Auto review's denial
                            limit ends it
+  FAKE_CODEX_HANDOFF       how it answers the operator's handoff turn (a prompt holding the words
+                           "Run your handoff skill"), the program going on: "out" is the error the
+                           adapter gives when the plan's usage limit stopped the turn, as it comes to
+                           the client (dist/index.js 37908, 38042): code -32603, the message "Internal
+                           error" and the data {"message": "You've hit your usage limit.",
+                           "codexErrorInfo": "usageLimitExceeded"}; "ratelimit" is the same with
+                           "rateLimitExceeded", a passing rate limit, which is no sign that the plan
+                           has run out; "write" writes FAKE_CODEX_HANDOFF_TEXT (or a short doc) to the file
+                           the prompt names (a line that is an absolute path ending .md), mode 644, and
+                           ends its turn with the path as its last message; "none" ends its turn the
+                           same way and writes nothing; "stall" never answers; "ask" asks permission
+                           ("Write the handoff doc": Codex's option that allows once, and its option that
+                           rejects it, kind reject_once) and writes the doc only when allowed, else ends
+                           its turn "cancelled" with no doc, the outcome logged as {"permission": outcome}.
+                           Each writes {"handoff": path} to FAKE_ACP_LOG. Any other value, and any other
+                           prompt, is answered as usual
+  FAKE_CODEX_HANDOFF_SECONDS seconds a handoff turn waits before it answers as FAKE_CODEX_HANDOFF says
   FAKE_CODEX_WAKE_SECONDS  seconds a prompt telling it that work ended after its turn (one that
                            starts "Work you started") waits before its message, as a turn that
                            checks the result takes a while
@@ -65,15 +105,26 @@ thread child-thread-NAME, as followup_task reports it) and its completed update,
 ends with "Carried on: NAME." and, later as above, each one's end. A prompt that holds "say
 nothing" ends its turn with no message. The subagent's thread is child-thread-NAME, NAME being
 the last part of its path.
+
+It keeps its lane and code name from the operator's intro, as the Claude stand-in does (the
+words `board lane "X"` and `Your code name is NAME:`), and a "subagent" prompt whose last line
+also holds "for card ID" first ties the subagent to that card with the runbook's call, POST
+/worker-card?project=LANE&box=ID&agent=NAME, with the key in FAKE_ACP_KEY_FILE on the board at
+FAKE_ACP_BOARD, waits for the answer and writes {"worker_card": {"status", "answer"}} to the log.
 """
 
 import json
 import os
+import re
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 SESSION = "fake-codex-1"
+CURRENT = [SESSION]         # the session in use: updates and requests name it
 BACKLOG = []
 OUT = threading.Lock()
 MODES = [("read-only", "Read-only"), ("workspace-write", "Workspace access"), ("agent", "Auto review"),
@@ -94,6 +145,37 @@ PERMISSIONS = {
               {"optionId": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once"}],
 }
 COUNT = [0]
+HANDOFF_ASKED = "Run your handoff skill"
+# FAKE_CODEX_HANDOFF's modes that end the handoff turn in an error, and the codexErrorInfo each gives
+HANDOFF_ERRORS = {"out": "usageLimitExceeded", "ratelimit": "rateLimitExceeded"}
+HANDOFF_ASK = [{"optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once"},
+               {"optionId": "cancel", "name": "No, and tell Codex what to do differently", "kind": "reject_once"}]
+HANDOFF_DOC = "---\nstatus: complete\n---\n\n# Handoff\n\nWhere the work stands, from the fake Codex agent.\n"
+
+
+def handoff_path(text):
+    """The file a handoff turn names (a line that is an absolute path ending .md), or None."""
+    return next((line.strip() for line in text.splitlines()
+                 if line.strip().startswith("/") and line.strip().endswith(".md")), None)
+
+
+def transcript_path(text):
+    """The conversation file a handoff turn names (a line that is an absolute path ending .txt), or None."""
+    return next((line.strip() for line in text.splitlines()
+                 if line.strip().startswith("/") and line.strip().endswith(".txt")), None)
+
+
+def note_transcript(text):
+    """The conversation file the turn names, as it is now, logged."""
+    found = transcript_path(text)
+    if found is None:
+        return
+    try:
+        with open(found, "rb") as f:
+            data = f.read()
+        log({"transcript": {"path": found, "bytes": len(data), "lines": data.count(b"\n")}})
+    except OSError:
+        log({"transcript": {"path": found, "exists": False}})
 
 
 def send(message):
@@ -113,12 +195,69 @@ def reply(ident, result):
     send({"jsonrpc": "2.0", "id": ident, "result": result})
 
 
-def error(ident, code, message):
-    send({"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": message}})
+def error(ident, code, message, data=None):
+    send({"jsonrpc": "2.0", "id": ident,
+          "error": {"code": code, "message": message, **({"data": data} if data is not None else {})}})
 
 
 def update(body):
-    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": SESSION, "update": body}})
+    send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": CURRENT[0], "update": body}})
+
+
+def known_sessions():
+    """The ids it opened (FAKE_CODEX_SESSIONS), else the one it always opens."""
+    path = os.environ.get("FAKE_CODEX_SESSIONS")
+    if not path:
+        return [SESSION]
+    try:
+        said = json.loads(open(path).read())
+    except (OSError, ValueError):
+        return []
+    return [i for i in said if isinstance(i, str)] if isinstance(said, list) else []
+
+
+def open_session():
+    """The id a session/new answers: a new one for each (FAKE_CODEX_SESSIONS), else SESSION."""
+    path = os.environ.get("FAKE_CODEX_SESSIONS")
+    if not path:
+        return SESSION
+    ids = known_sessions()
+    made = "fake-codex-%d" % (len(ids) + 1)
+    with open(path, "w") as f:
+        f.write(json.dumps(ids + [made]))
+    return made
+
+
+def opened(params, how):
+    """The folders a session was given beside its own, when it was given any, logged."""
+    if "additionalDirectories" in params:
+        log({"directories": {"how": how, "folders": params["additionalDirectories"]}})
+
+
+def replay_recorded():
+    """What a session/load sends back: a short history, then each prompt recorded in FAKE_ACP_PROMPTS (when
+    that file is set) as a user message and the agent's "ECHO: " reply to it, then one tool call and its update."""
+    update({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "HISTORY user words"}})
+    update({"sessionUpdate": "agent_message_chunk", "messageId": "old1",
+            "content": {"type": "text", "text": "HISTORY agent words"}})
+    update({"sessionUpdate": "usage_update", "used": 99999, "size": 400000})
+    path = os.environ.get("FAKE_ACP_PROMPTS")
+    recorded = []
+    if path:
+        try:
+            with open(path) as f:
+                recorded = [json.loads(line)["prompt"] for line in f if line.strip()]
+        except (OSError, ValueError, KeyError):
+            recorded = []
+    for n, text in enumerate(recorded, 1):
+        last = text.splitlines()[-1] if text.splitlines() else ""
+        update({"sessionUpdate": "user_message_chunk", "messageId": "ru%d" % n, "content": {"type": "text", "text": text}})
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "ra%d" % n,
+                "content": {"type": "text", "text": "ECHO: " + last}})
+    update({"sessionUpdate": "tool_call", "toolCallId": "rt1", "title": "Read a file", "kind": "read",
+            "status": "completed", "rawInput": {"path": "x"}})
+    update({"sessionUpdate": "tool_call_update", "toolCallId": "rt1", "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "FILE TEXT"}}]})
 
 
 def models():
@@ -226,12 +365,89 @@ def activity(call, title, thread, path, kind, ended=False):
             **({"rawInput": raw} if ended else {})})
 
 
+IDENTITY = {}           # "lane" and "name": what the operator's intro told this agent it is
+
+
+def learn_identity(text):
+    """Keep the lane and the code name a prompt tells, as a real agent keeps what it is told."""
+    lane = re.search(r'board lane "([^"]+)"', text)
+    if lane and "lane" not in IDENTITY:
+        IDENTITY["lane"] = lane.group(1)
+    for found in re.findall(r"Your code name is (?!now )([^\s:]+):", text):
+        IDENTITY["name"] = found
+    for found in re.findall(r"Your code name is now ([^\s,]+),", text):
+        IDENTITY["name"] = found
+
+
+def name_card(card):
+    """The runbook's call that ties the next subagent to a card, made as an agent makes it with curl, and
+    its answer written to the log."""
+    if "lane" not in IDENTITY or "name" not in IDENTITY:
+        return
+    key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
+    query = urllib.parse.urlencode({"project": IDENTITY["lane"], "box": card, "agent": IDENTITY["name"]})
+    request = urllib.request.Request(os.environ["FAKE_ACP_BOARD"] + "/worker-card?" + query, data=b"",
+                                     method="POST", headers={"Authorization": "Bearer " + key})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=20) as answered:
+            status, raw = answered.status, answered.read()
+    except urllib.error.HTTPError as refused:
+        with refused:
+            status, raw = refused.code, refused.read()
+    try:
+        said = json.loads(raw)
+    except ValueError:
+        said = None
+    log({"worker_card": {"status": status, "answer": said}})
+
+
 def prompt(ident, text, session):
     log({"prompt": text, "model": session["model"], "mode": session["mode"], "effort": session["effort"]},
         "FAKE_ACP_PROMPTS")
+    learn_identity(text)
     last = text.splitlines()[-1] if text.splitlines() else ""
     COUNT[0] += 1
     n = COUNT[0]
+    if HANDOFF_ASKED in text and os.environ.get("FAKE_CODEX_HANDOFF"):
+        note_transcript(text)
+        if os.environ.get("FAKE_CODEX_HANDOFF_SECONDS"):
+            time.sleep(float(os.environ["FAKE_CODEX_HANDOFF_SECONDS"]))
+    if HANDOFF_ASKED in text and os.environ.get("FAKE_CODEX_HANDOFF") == "stall":
+        log({"handoff": handoff_path(text)})
+        return
+    if HANDOFF_ASKED in text and os.environ.get("FAKE_CODEX_HANDOFF") == "ask" and handoff_path(text):
+        log({"handoff": handoff_path(text)})
+        answer = ask(9100 + n, {"sessionId": CURRENT[0], "options": HANDOFF_ASK,
+                                "toolCall": {"toolCallId": "call_hask%d" % n, "title": "Write the handoff doc",
+                                             "kind": "edit", "status": "pending"}})
+        outcome = (answer or {}).get("result", {}).get("outcome") if answer else {"outcome": "cancelled"}
+        log({"permission": outcome})
+        if not (outcome.get("outcome") == "selected" and outcome.get("optionId") == "allow_once"):
+            reply(ident, {"stopReason": "cancelled"})
+            return
+        with open(handoff_path(text), "w") as f:
+            f.write(os.environ.get("FAKE_CODEX_HANDOFF_TEXT") or HANDOFF_DOC)
+        os.chmod(handoff_path(text), 0o644)
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "hm%d" % n,
+                "content": {"type": "text", "text": "Wrote the handoff doc.\n\n" + handoff_path(text)}})
+        reply(ident, {"stopReason": "end_turn"})
+        return
+    if HANDOFF_ASKED in text and os.environ.get("FAKE_CODEX_HANDOFF") in HANDOFF_ERRORS:
+        error(ident, -32603, "Internal error", {"message": "You've hit your usage limit.",
+                                                "codexErrorInfo": HANDOFF_ERRORS[os.environ["FAKE_CODEX_HANDOFF"]]})
+        return
+    if HANDOFF_ASKED in text and os.environ.get("FAKE_CODEX_HANDOFF") in ("write", "none") and handoff_path(text):
+        path = handoff_path(text)
+        log({"handoff": path})
+        if os.environ["FAKE_CODEX_HANDOFF"] == "write":
+            with open(path, "w") as f:
+                f.write(os.environ.get("FAKE_CODEX_HANDOFF_TEXT") or HANDOFF_DOC)
+            os.chmod(path, 0o644)
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "hm%d" % n,
+                "content": {"type": "text", "text": "Wrote the handoff doc.\n\n" + path}})
+        update({"sessionUpdate": "usage_update", "used": 2345, "size": 400000})
+        reply(ident, {"stopReason": "end_turn"})
+        return
     if "say nothing" in last:
         reply(ident, {"stopReason": "end_turn"})
         return
@@ -247,7 +463,7 @@ def prompt(ident, text, session):
     if os.environ.get("FAKE_CODEX_PERMISSION") and "run something" in text:
         update({"sessionUpdate": "tool_call", "toolCallId": "call_ask%d" % n, "kind": "execute",
                 "title": "npm install", "status": "pending"})
-        answer = ask(9000 + n, {"sessionId": SESSION, "options": PERMISSIONS[os.environ["FAKE_CODEX_PERMISSION"]],
+        answer = ask(9000 + n, {"sessionId": CURRENT[0], "options": PERMISSIONS[os.environ["FAKE_CODEX_PERMISSION"]],
                                 "toolCall": {"toolCallId": "call_ask%d" % n, "title": "npm install",
                                              "kind": "execute", "status": "pending"}})
         outcome = (answer or {}).get("result", {}).get("outcome") if answer else {"outcome": "cancelled"}
@@ -287,6 +503,9 @@ def prompt(ident, text, session):
         return
     if "subagent" in last:
         thread, path = "child-thread-worker", "/root/worker"
+        tied = re.search(r"\bfor card ([A-Za-z0-9_-]+)", last)
+        if tied:
+            name_card(tied.group(1))
         activity("spawn%d" % n, "Start subagent worker", thread, path, "started")
         update({"sessionUpdate": "agent_message_chunk", "messageId": "m%d" % n,
                 "content": {"type": "text", "text": "A subagent checks the docs."}})
@@ -316,17 +535,31 @@ def main():
         if method == "initialize":
             reply(ident, {"protocolVersion": 1, "agentInfo": {"name": "@agentclientprotocol/codex-acp",
                                                                "title": "Codex", "version": "2.5.0"},
-                          "agentCapabilities": {"loadSession": True, "sessionCapabilities": {"resume": {}}},
+                          "agentCapabilities": {"loadSession": True,
+                                                 "sessionCapabilities": {"resume": {}, "close": {},
+                                                                         "additionalDirectories": {}}},
                           "authMethods": [{"id": "api-key", "name": "API Key"}]})
         elif method == "session/new":
-            reply(ident, session_answer(session, sessionId=SESSION))
-        elif method == "session/resume":
-            if params.get("sessionId") != SESSION:
+            opened(params, "new")
+            log({"cwd": params.get("cwd")}, "FAKE_ACP_CWD_LOG")
+            CURRENT[0] = open_session()
+            session.update(mode=initial_mode(), model="gpt-6.1-sol", effort="xhigh")
+            reply(ident, session_answer(session, sessionId=CURRENT[0]))
+        elif method in ("session/resume", "session/load"):
+            if params.get("sessionId") not in known_sessions():
                 error(ident, -32002, "Session not found")
                 continue
-            log({"picked_up": {"how": "resume", "sessionId": params.get("sessionId"), "cwd": params.get("cwd")}})
+            how = method.split("/")[1]
+            CURRENT[0] = params["sessionId"]
+            log({"picked_up": {"how": how, "sessionId": params.get("sessionId"), "cwd": params.get("cwd")}})
+            opened(params, how)
             session.update(mode=initial_mode(), model="gpt-6.1-sol", effort="xhigh")
+            if how == "load":
+                replay_recorded()
             reply(ident, session_answer(session))
+        elif method == "session/close":
+            log({"closed": params.get("sessionId")})
+            reply(ident, {})
         elif method == "session/set_mode":
             settled("mode", params.get("modeId"), "set_mode")
             if not set_mode(session, params.get("modeId")):

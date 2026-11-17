@@ -19,6 +19,7 @@ nobody else. The test starts it with FACILITATOR_TEST_LOCK=1 in the environment.
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -32,6 +33,20 @@ from pathlib import Path
 APP = Path(__file__).resolve().parent.parent
 NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 REAL_PORTS = (8877, 8878)
+
+# what a card's message says about time on the card (agent_operator/cards.py: catch_up_line under the card's
+# first line, and when each message was sent), which test_catch_up_facts.py reads word for word
+TIMED_LINE = re.compile(r"^(Card [^\n]*)\n(?:Before these messages, |The last reply on this card |"
+                        r"The person last opened the card |\d+ repl(?:y on it is|ies on it are) still unread)"
+                        r"[^\n]*$", re.M)
+SENT_AGO = re.compile(r"^(Message from [^\n]*?), sent (?:under a minute|\d+ (?:minute|hour|day)s?"
+                      r"(?: and \d+ (?:minute|hour)s?)?) ago:$", re.M)
+
+
+def untimed(prompt):
+    """prompt without what the board says about time on the card, for the tests
+    about something else, whose cards are sent and handed over a moment apart."""
+    return SENT_AGO.sub(r"\1:", TIMED_LINE.sub(r"\1", prompt))
 
 
 def free_pair():

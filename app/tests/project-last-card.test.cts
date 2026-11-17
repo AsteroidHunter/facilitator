@@ -26,6 +26,7 @@ function fixture() {
     Date, setTimeout, clearTimeout, els,
     FOCUS: true, homeOpen: false, pageWarn: null, pageMenu: null, setOpen: false,
     LOCKED: null, projectReady: true, draft: false, tabDrag: null, hist: null,
+    projPill: null,   // where the folder question would stand (setTab's trustHold): no project here has a folder to ask about
     activeProject: "alpha", selectedId: null, shownId: null, browsing: false,
     lastSel: {}, validActiveProjectIds: new Set(["alpha", "beta", "gamma"]),
     lastState: { boxes: [
@@ -74,7 +75,9 @@ function fixture() {
 }
 
 const visits: Record<string, "visitBySelect" | "visitUnrecorded"> = { "select()": "visitBySelect", "a card put on screen without select()": "visitUnrecorded" };
-const returns = { "its number": (f: ReturnType<typeof fixture>, project: string) => f.key(1), "a click": (f: ReturnType<typeof fixture>, project: string) => f.click(project) };
+// the number keys follow the pill's list, which names the open project first and the rest by their
+// newest message (projectOrder, 3c511467): with beta open, alpha stands second, the number it is back by
+const returns = { "its number": (f: ReturnType<typeof fixture>, project: string) => f.key(2), "a click": (f: ReturnType<typeof fixture>, project: string) => f.click(project) };
 for (const [how, visit] of Object.entries(visits)) {
   for (const [back, go] of Object.entries(returns)) {
     test(`project A on card a3 (by ${how}), away to B, back by ${back}, lands on a3`, () => {
@@ -94,7 +97,7 @@ test("each project keeps its own last card through several switches by number an
   f.visitUnrecorded("alpha", "a2");
   f.key(2); f.context.select("b2", { browse: true });
   f.click("gamma");
-  f.key(1);
+  f.key(2);   // gamma is open and stands first in the pill's list, so alpha is second
   assert.equal(f.context.selectedId, "a2");
   f.click("beta");
   assert.equal(f.context.selectedId, "b2");

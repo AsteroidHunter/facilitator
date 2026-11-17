@@ -63,6 +63,10 @@ type ComposeStandIn = Pick<ComposeFormatApi, "focused" | "fieldOf"> & Partial<Co
 // stand-in takes the card's parts, the message's operation and the act, and does nothing
 declare function sentMarkAct(el: Partial<CardParts>, op?: string, act?: string): void;
 
+// whether a card's typing box has words speech to text still holds (draftHeld): the onboarding
+// has no speech to text, and card-logic.js asks only where the page defines this
+declare function speechHeard(id: string): boolean;
+
 // the answers, held in the page until they are saved (profile, window.onboardingProfile):
 // the three the questions fill, and the time zone read off the machine
 interface OnboardingProfile {

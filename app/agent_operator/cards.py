@@ -38,6 +38,12 @@ it is writing for (typing, POST /agent-typing), and the board shows three dots
 under the person's last message there until the words stop or the reply lands.
 The board's no, or no answer, changes nothing else.
 
+As a subagent the agent started begins, the lane asks the board which card the
+agent named for it in its call right before (take_worker_card, POST
+/worker-card/take): handed over once, and the subagent's results, requests and
+notices go on that card. A board that does not know the route, or cannot be
+reached, leaves the subagent with the card of the turn it started in.
+
 A claim is never left held. Nothing is posted for a turn that wrote nothing,
 nor for a reply the board kept refusing: the lane's claim on the card is let go
 with nothing posted (release, POST /release, naming the claim's receipt), so
@@ -111,6 +117,15 @@ wait on the card and the lane does not hold it, since the result never saw
 them. A result not posted for words that came is told with the card's next
 hand-over (result_held_text), and the agent answers them with it.
 
+Claude Code can take several waiting messages into one model turn, or a message
+into a turn that runs, and only that turn's last message is posted, on the last
+card. So a message for a card (a hand-over, or work that ended) sent while the
+agent's turns on other cards are open opens with lines naming every card the turn
+may hold, in order, and saying the last message is posted only on the last one
+(bundle_text): the agent answers each other card with its own reply call. A
+card it left unanswered is sent to it again, in a turn of its own, with a line
+saying so (folded_text; lanes.py).
+
 A conversation due for a handoff is asked, in one message with no card
 attached (handoff_text), to write its handoff doc with the person's handoff
 skill into the one file the operator names in the project's handoffs folder,
@@ -136,7 +151,11 @@ the turn gave back, once it has ended: an object with `stop_reason`,
 one). The board's address
 and the file holding its key are parameters, either of them a function when it
 can change. The board is called on its own port with its key as a bearer
-header, never through a proxy, which would be handed the key. Given the file
+header, never through a proxy, which would be handed the key, and only once
+the board has proved it holds the key without being sent it (board_proof): a
+call with a nonce of its own and no key is answered with the key's HMAC over the
+board's port and the nonce, so a program that took the port while the board was
+down is sent nothing. Given the file
 of the key the operator shares with the board (seal_file), each call carries a
 new nonce and its answer must carry the board's seal (board.py): one that does
 not is a BoardError, so no card a program on the board's port made up while
@@ -146,21 +165,43 @@ the server's Tailscale is down could answer.
 
 Runs on python3 3.7 and newer, standard library only."""
 
+import hmac
 import http.client
 import json
+import os
 import re
 import socket
 import threading
+import time
 import urllib.parse
+from pathlib import Path
 
-from board import NONCE_HEADER, SEAL_HEADER, new_nonce, read_secret, sealed
+from board import (BOARD_NONCE_HEADER, BOARD_PROOF_HEADER, NONCE_HEADER, SEAL_HEADER, board_proof, new_nonce,
+                   read_secret, sealed)
 
 MORE_ROUNDS = 5         # most times new words or a refused reply go back to the agent, per card
 TYPING_TIMEOUT = 5      # seconds the board's answer to the word that the agent is writing may take
+WORKER_CARD_TIMEOUT = 10    # seconds the board's answer to the ask which card a subagent is for may take
 
 VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken",
              "dictation": "dictated with speech to text",
              "mini-dictation": "typed in the small card, dictated with speech to text"}
+# the line under a card's first line that says what the board knows about time on the card
+# (prompt_text, catch_up_line): when the person last wrote before the messages handed over, the
+# replies posted after that, when they last opened the card with replies new to them, and how many
+# are unread still. Facts
+# only: the runbook's Replies section says why they matter, and the agent judges what to do
+SAID_LINE = "Before these messages, the person last wrote on this card %s."
+SINCE_NONE = "Nothing was posted on it since then."
+SINCE_ONE = "1 reply was posted on it since then%s."
+SINCE_MANY = "%d replies were posted on it since then%s."
+LAST_REPLY_LINE = "The last reply on this card was posted %s."
+OPENED_LINE = "The person last opened the card with unread replies %s, %s of them"
+OPENED_BEFORE = "; before that, %s"
+UNREAD_ONE = "1 reply on it is still unread."
+UNREAD_MANY = "%d replies on it are still unread."
+# beside each message, when it was sent
+SENT_WORDS = "sent %s"
 # a reminder's fields that are not among its details: the mark, its words and its
 # line, which have places of their own, and when it went off, which due and late say
 REMINDER_SHOWN = ("from", "text", "line", "ts")
@@ -262,11 +303,22 @@ CRASH_NOTE = ("Your last turn on this card ended because the agent's program sto
 MANUAL_LINE = "Auto mode is not available to this agent, so it asks before any step that needs an OK."
 
 # what an agent is told when work it started ends after its turn and nothing it wrote about it could be posted
-LATE_NOTE = ("Work you started while answering card %s ended after that turn closed:\n%s\n\nCheck the result. What "
-             "you write in answer to this message is posted on card %s, unless you post on that card yourself.")
+LATE_NOTE = ("Work you started for card %s ended after the turn you started it in closed:\n%s\n\nCheck the result. "
+             "What you write in answer to this message is posted on card %s, unless you post on that card yourself.")
 LATE_WORK = "- %s (%s)"
 LATE_STATUS = {"completed": "finished", "failed": "failed"}
 LATE_UNNAMED = "a step it did not name"
+# above a message for a card sent while the agent's turns on other cards are still open (lanes.py, several messages in
+# one turn): Claude Code can take them into one model turn, and only that turn's last message is posted, on its card
+BUNDLE_NOTE = ("This message came while %s still open, so they can reach you in one turn. The cards in this turn, in "
+               "order: %s. Your last message in the turn is posted only on card %s, the last one. Answer each other "
+               "card with its own reply call (the runbook's \"Agents the operator starts\"), unless you answered it "
+               "already. A card you leave unanswered comes back to you after this turn, in a turn of its own.")
+# under the first lines of a card, or of a message about work that ended, sent again in a turn of its own because the
+# agent's turn on it ended as the next message was taken into it, and the card got no answer (lanes.py)
+FOLDED_NOTE = ("This comes to you again: your turn on it ended when the next message was taken into the same turn, "
+               "and card %s got no answer from you there, since only a turn's last message is posted, on its last "
+               "card. Answer it now; your last message in this turn is posted on card %s.")
 # under the first line of a card handed over after a result for it was not posted, because the person's words came
 RESULT_HELD = ("What you wrote about work you started for this card, which ended after that card's turn, was not "
                "posted, because the person wrote on the card before it could be. Answer the words below, and "
@@ -312,18 +364,26 @@ HANDOFF_NAME = ("Your code name is %s. Name yourself by it as the author in the 
                 "conversations and workers by their code names (a worker's begins with its conversation's, as in "
                 "opus-irm15/sonnet-irm15.2).")
 
-# what a conversation due for a handoff is asked in the operator's own turn (lanes.py, the handoff
+# what a conversation is asked in the operator's own turn to write its handoff doc (lanes.py, the handoff
 # turn): the person's handoff skill writes the doc, into the one file the operator names in the project's
-# handoffs folder, with the person's frontmatter linking the folder's list of docs ([[handover]])
-HANDOFF_NOTE = ("This message is from Facilitator's operator, not from a card. This conversation has used %d%% of "
-                "its context window, at or above the auto-handoff threshold of %d%%, so the project's work moves "
-                "to a new conversation, which starts from the handoff doc you write now. The new conversation "
-                "receives the doc in its first message, beside the project's cards, and knows nothing else of "
-                "this conversation.\n\n"
-                "%sRun your handoff skill (the skill named handoff; its instructions are in %s) and write the doc "
-                "to exactly this file, in this project's own handoffs folder, which Facilitator keeps for the "
-                "project's handoff docs and which you can write in:\n\n%s\n\n"
-                "- Write that one file. It does not exist yet; do not choose another name or folder, even where "
+# handoffs folder, with the person's frontmatter linking the folder's list of docs ([[handover]]). The turn
+# has an opening, which says why (HANDOFF_OPENING for a conversation due for a handoff, SWITCH_OPENING for one
+# the person's pick of the other agent moves), then, for a conversation with a code name, HANDOFF_NAME, then
+# the body, the same for both (HANDOFF_BODY)
+HANDOFF_OPENING = ("This message is from Facilitator's operator, not from a card. This conversation has used %d%% of "
+                   "its context window, at or above the auto-handoff threshold of %d%%, so the project's work moves "
+                   "to a new conversation, which starts from the handoff doc you write now. The new conversation "
+                   "receives the doc in its first message, beside the project's cards, and knows nothing else of "
+                   "this conversation.\n\n")
+SWITCH_OPENING = ("This message is from Facilitator's operator, not from a card. The person switched this project's "
+                  "agent to %s in Facilitator's Settings, so the project's work moves to a new conversation on %s, "
+                  "which starts from the handoff doc you write now. The new conversation receives the doc in its "
+                  "first message, beside the project's cards, and knows nothing else of this conversation.\n\n")
+HANDOFF_RUN = ("Run your handoff skill (the skill named handoff; its instructions are in %s) and write the doc "
+               "to exactly this file, in this project's own handoffs folder, which Facilitator keeps for the "
+               "project's handoff docs and which you can write in:\n\n%s\n\n")
+# the rules for the one file and its frontmatter, which the separate agent's message (separate_text) keeps as they are
+HANDOFF_FILE = ("- Write that one file. It does not exist yet; do not choose another name or folder, even where "
                 "the handoff skill names another place.\n"
                 "- Start the doc with this YAML frontmatter, whatever the handoff skill says about frontmatter. "
                 "Keep \"[[handover]]\" in its links: handover.md, in the same folder, lists the project's handoff "
@@ -331,13 +391,60 @@ HANDOFF_NOTE = ("This message is from Facilitator's operator, not from a card. T
                 "doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very "
                 "low, and description to one or two plain sentences saying what the doc covers.\n\n"
                 "---\ntags:\nlinks:\n  - \"[[handover]]\"\ncreated: %s\nupdated: %s\nstatus: complete\n"
-                "importance:\ndescription:\n---\n\n"
-                "- In this turn, post nothing on any card, start no worker or background command, and ask the "
+                "importance:\ndescription:\n---\n\n")
+HANDOFF_TAIL = ("- In this turn, post nothing on any card, start no worker or background command, and ask the "
                 "person nothing: nothing you write here is posted. A step that needs the person's OK is asked on the "
                 "project's newest free Omni ticket or a new one, and the turn waits for the answer.\n"
                 "- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter's "
                 "importance, for one), make the choice yourself and write it into the doc; never ask.\n"
                 "- Once the doc is written and checked, end your turn with its path as your last message.")
+HANDOFF_BODY = HANDOFF_RUN + HANDOFF_FILE + HANDOFF_TAIL
+# a conversation due for a handoff is asked: its opening, the line that gives it its code name (%s, empty when
+# it has none), then the body
+HANDOFF_NOTE = HANDOFF_OPENING + "%s" + HANDOFF_BODY
+
+# what a separate agent is asked in the operator's own message (lanes.py, _Helper.write_doc): the old conversation
+# could not write its own doc because its plan's usage limit is reached, so an agent of the other kind, started only for
+# this, writes it from the old conversation as the old agent's program read it back into a file. The one file and its
+# frontmatter are the handoff turn's (HANDOFF_FILE); the rest is its own. The doc's path and the conversation file's
+# each sit alone on a line; the doc the old agent left half written (SEPARATE_PARTIAL) is named inside a sentence
+SEPARATE_OPENING = ("This message is from Facilitator's operator, not from a card. The person switched this project's "
+                    "agent from %(old_label)s to %(new_label)s in Facilitator's Settings. The %(old_label)s "
+                    "conversation that worked on this project, %(old_name)s, could not write its own handoff doc, "
+                    "because its %(old_plan)s plan's usage limit is reached (%(old_label)s said: \"%(words)s\"). "
+                    "You are a separate %(new_label)s agent, started only to write that doc in its place, and you "
+                    "were not in that conversation. A new %(new_label)s conversation takes the project's work over: "
+                    "it receives the doc you write in its first message, beside the project's cards, and knows "
+                    "nothing else of %(old_name)s.\n\n"
+                    "%(old_label)s read the conversation back from its saved file into this file, oldest first, with "
+                    "the newest part at the end (%(size)d bytes in %(lines)d lines):\n\n%(transcript)s\n\n")
+SEPARATE_SOURCES = ("Its last message is the operator's request that %(old_name)s write this doc, which the plan's "
+                    "limit stopped. %(partial)sEarlier handoff docs of this project are in the same folder, listed in "
+                    "handover.md; if the conversation began from one, its first message holds it. That file, the "
+                    "earlier docs and the project's own files are your only sources: read as much of the "
+                    "conversation as you need, from the end back, to know where the work stands.\n\n")
+SEPARATE_PARTIAL = ("It had started writing its doc in %s before its plan ran out; that file may be unfinished, and "
+                    "you may use what it holds. ")
+SEPARATE_RUN = ("Run your handoff skill (the skill named handoff; its instructions are in %(skill)s) on what you "
+                "read, and write the doc to exactly this file, in this project's own handoffs folder, which you can "
+                "write in:\n\n%(path)s\n\n")
+SEPARATE_RULES = ("- The doc is %(old_name)s's handoff: name %(old_name)s as the conversation it hands on, and name "
+                  "earlier conversations and workers by the code names it uses. In the description, say that a "
+                  "separate %(new_label)s agent wrote it from the saved conversation because the %(old_plan)s "
+                  "plan's usage limit was reached.\n"
+                  "- Write only what the conversation or the project's files show. Never write that the person "
+                  "approved, decided or asked for something the conversation does not show them saying; where "
+                  "something is unclear, say so in the doc.\n"
+                  "- In this turn, change no file but the doc, post nothing on any card, start no worker or "
+                  "background command, and ask the person nothing: no one can answer you here, and a request for an "
+                  "OK is refused. Where the handoff skill, or a skill it calls, says to ask the person, make the "
+                  "choice yourself and write it into the doc.\n"
+                  "- Once the doc is written and checked, end your turn with its path as your last message.")
+
+# the one reply a card gets when both plans are used up during a switch (Lanes._elsewhere_doc): the old agent's plan and
+# the other agent's, then the other agent's name. The words are the person's, approved as written
+BOTH_PLANS_OUT = ("Your %s and %s plans have both reached their usage limits, so this project can't switch to %s "
+                  "yet. Send a new message on the card once either limit resets, and Facilitator will try again.")
 
 # a request for the person's OK, as the card shows it
 ASK_HEADER = "%s asks before going on: %s"
@@ -368,6 +475,9 @@ START_SHORT = 240       # characters of the reason the shorter reply keeps, for 
 WAIT_ROUTE = "/wait"     # the listen call, which Board.cut can end early
 OMNI = re.compile(r"Omni Ticket #([1-9][0-9]*)")
 OMNI_ASKED = "Omni ticket"      # the title /create turns into the lane's next Omni ticket
+# a board's proof that it holds its key (board_proof): a SHA-256 HMAC in lowercase hex. Anything
+# else proves nothing and is never handed to compare_digest, which raises on a character past ASCII
+BOARD_PROOF_SHAPE = re.compile(r"[0-9a-f]{64}")
 MARKDOWN = re.compile(r"([\\`*_\[\]~|])")      # what the card's markdown would read as marks
 
 
@@ -408,6 +518,7 @@ class Board:
         self._headers = dict(headers or {})
         self._calls = {}                # connection -> the route it calls
         self._cut = set()               # the connections cut on purpose (cut)
+        self._proven = set()            # (address, key) the board proved it holds
         self._lock = threading.Lock()
         self.aborted = False
 
@@ -423,13 +534,134 @@ class Board:
         return key
 
     def call(self, method, route, query=None, body=None, timeout=30):
-        """(status, answer) for one call: answer is the JSON the board sent, or None."""
+        """(status, answer) for one call: answer is the JSON the board sent, or None.
+        The board makes a new key at every start, so a key read an instant
+        before one is turned away with a 401 (unsealed, when the call is
+        sealed): the file is read again and, when it holds another key, the
+        call is made once more with it."""
+        if self.aborted:
+            raise BoardError("the board is no longer called")
+        key = self._proof_of(self._key())
+        try:
+            status, answer = self._send(method, route, query, body, timeout, key)
+        except Unsealed as turned_away:
+            newer = self._newer(key) if turned_away.status == 401 else None
+            if newer is None:
+                raise
+            return self._send(method, route, query, body, timeout, self._proof_of(newer))
+        if status == 401:
+            newer = self._newer(key)
+            if newer is not None:
+                return self._send(method, route, query, body, timeout, self._proof_of(newer))
+        return status, answer
+
+    def _proof_of(self, key):
+        """The key to send: this one, or the one the file holds now when the board
+        proved that (_proved). A BoardError when the board has not proved it holds
+        the key, so nothing is sent to it."""
+        if not self._proves:
+            return key
+        if self._seal_file is not None and not read_secret(self._seal_file):
+            raise BoardError("the operator's key file cannot be read")     # no call at all, not even this one
+        base = self._base() if callable(self._base) else self._base
+        proved = self._proved(base, key)
+        if proved is None:
+            raise BoardError("the board on this port could not show it is yours")
+        return proved
+
+    # whether a call turned away is made again with a key read anew, and whether the
+    # key goes only to a board that proved it holds it; a board through a server's
+    # door joins for a new key itself and sends its lane's key, which the door's
+    # seal checks (door.DoorBoard)
+    _renews = True
+    _proves = True
+
+    def _proved(self, base, key):
+        """The key to send the board at this address, which is this one, or the
+        one the file holds now when that is the key the board proved, and None
+        when the board has not proved it holds either. Asked once for each
+        address and key (a new key, which every start makes, is proved anew): a
+        call with a new nonce and no key is answered with the key's HMAC over
+        the port and the nonce. An answer with no proof is a board from before
+        it, and then only this folder's own server is sent the key: the lock
+        beside the key file names the port and a live pid of this account's.
+        What is not a proof's shape proves nothing."""
+        if (base, key) in self._proven:
+            return key
+        where = urllib.parse.urlsplit(base)
+        port = where.port or (443 if where.scheme == "https" else 80)
+        nonce = new_nonce()
+        if where.scheme == "https":
+            conn = http.client.HTTPSConnection(where.hostname, port, timeout=5)
+        else:
+            conn = http.client.HTTPConnection(where.hostname, port, timeout=5)
+        with self._lock:
+            self._calls[conn] = "/state"
+        try:
+            conn.request("GET", "/state", headers={BOARD_NONCE_HEADER: nonce})
+            response = conn.getresponse()
+            response.read()
+            given = response.getheader(BOARD_PROOF_HEADER)
+        except (OSError, http.client.HTTPException, ValueError):
+            return None
+        finally:
+            with self._lock:
+                self._calls.pop(conn, None)
+            conn.close()
+        proved = None
+        if given is None:
+            proved = key if self._own_server(port) else None
+        elif BOARD_PROOF_SHAPE.fullmatch(given.strip()):
+            # the file read again, since a board that has just made a new key is the one that answered
+            for candidate in dict.fromkeys((key, self._read_key())):
+                if candidate and hmac.compare_digest(given.strip(), board_proof(candidate, port, nonce)):
+                    proved = candidate
+                    break
+        if proved is not None:
+            self._proven.add((base, proved))
+        return proved
+
+    def _read_key(self):
+        try:
+            return self._key()
+        except BoardError:
+            return None
+
+    def _own_server(self, port):
+        """Whether the lock beside the key file says this folder's board listens on
+        this port with a process that is still there and is this account's. The
+        board runs as this account, so a pid this account may not signal is
+        another account's process now, its number used again after the board
+        ended: not the board."""
+        path = self._key_file() if callable(self._key_file) else self._key_file
+        try:
+            record = json.loads((Path(str(path)).parent / "server.lock").read_text())
+            pid, bound = record["pid"], record["port"]
+            if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0 or bound != port:
+                return False
+            os.kill(pid, 0)
+        except (OSError, ValueError, KeyError, TypeError):
+            return False        # PermissionError among them: another account's process
+        return True
+
+    def _newer(self, sent):
+        """The key the file holds now when it is not the one just sent, else None."""
+        if not self._renews:
+            return None
+        try:
+            key = self._key()
+        except BoardError:
+            return None
+        return key if key != sent else None
+
+    def _send(self, method, route, query, body, timeout, key):
+        """One call carrying this key: (status, answer)."""
         if self.aborted:
             raise BoardError("the board is no longer called")
         base = self._base() if callable(self._base) else self._base
         where = urllib.parse.urlsplit(base)
         path = route + ("?" + urllib.parse.urlencode(query) if query else "")
-        headers = {**self._headers, "Authorization": "Bearer " + self._key()}
+        headers = {**self._headers, "Authorization": "Bearer " + key}
         secret = nonce = None
         if self._seal_file is not None:
             secret = read_secret(self._seal_file)
@@ -452,6 +684,7 @@ class Board:
         except (OSError, http.client.HTTPException, ValueError):
             with self._lock:
                 cut = conn in self._cut
+            self._proven.clear()    # nothing answered: what answers next is proved again
             if cut:
                 raise Cut("the call to %s was cut" % route)
             raise BoardError("the board did not answer %s" % route)
@@ -501,15 +734,71 @@ def _who(by, agent):
     return "the person"
 
 
-def _messages(texts, vias, bys, agents):
+def _count(n, word):
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
+
+
+def ago(seconds):
+    """How long ago, in plain words: under a minute, then minutes, then hours
+    and minutes under a day, then days and hours."""
+    minutes = max(0, int(seconds)) // 60
+    if minutes < 1:
+        return "under a minute ago"
+    if minutes < 60:
+        return _count(minutes, "minute") + " ago"
+    hours, minutes = divmod(minutes, 60)
+    if hours < 24:
+        return _count(hours, "hour") + (" and " + _count(minutes, "minute") if minutes else "") + " ago"
+    days, hours = divmod(hours, 24)
+    return _count(days, "day") + (" and " + _count(hours, "hour") if hours else "") + " ago"
+
+
+def _stamp(value):
+    """value when it is a time the board gave, else None."""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+
+def _messages(texts, vias, bys, agents, stamps=(), now=None):
     lines = []
     for i, text in enumerate(texts):
         via = vias[i] if i < len(vias) else None
         by = bys[i] if i < len(bys) else None
         agent = agents[i] if i < len(agents) else None
-        how = VIA_WORDS.get(via)
-        lines.append("Message from %s%s:\n%s" % (_who(by, agent), ", " + how if how else "", text))
+        sent = _stamp(stamps[i]) if i < len(stamps) else None
+        marks = [m for m in (VIA_WORDS.get(via), SENT_WORDS % ago(now - sent) if sent else None) if m]
+        lines.append("Message from %s%s:\n%s" % (_who(by, agent), "".join(", " + m for m in marks), text))
     return "\n\n".join(lines)
+
+
+def catch_up_line(claim, now):
+    """The line under a card's first line with what the board knows about time
+    on the card (SAID_LINE and the rest): when the person last wrote before
+    these messages and the replies since, else when the last reply was, when
+    they last opened the card with unread replies, and how many are unread
+    still. '' when the board gave none of it."""
+    parts = []
+    said, last = _stamp(claim.get("said_ts")), _stamp(claim.get("last_reply_ts"))
+    since = claim.get("replies_since")
+    if said and isinstance(since, int) and not isinstance(since, bool):
+        parts.append(SAID_LINE % ago(now - said))
+        when = ago(now - last) if last else None
+        if since <= 0:
+            parts.append(SINCE_NONE)
+        elif since == 1:
+            parts.append(SINCE_ONE % (", " + when if when else ""))
+        else:
+            parts.append(SINCE_MANY % (since, ", the last one " + when if when else ""))
+    elif last:
+        parts.append(LAST_REPLY_LINE % ago(now - last))
+    opened, new = _stamp(claim.get("opened_ts")), claim.get("opened_new")
+    if opened and isinstance(new, int) and not isinstance(new, bool) and new > 0:
+        before = _stamp(claim.get("opened_before_ts"))
+        parts.append(OPENED_LINE % (ago(now - opened), new) + (OPENED_BEFORE % ago(now - before) if before else "")
+                     + ".")
+    unread = claim.get("unread")
+    if isinstance(unread, int) and not isinstance(unread, bool) and unread > 0:
+        parts.append(UNREAD_ONE if unread == 1 else UNREAD_MANY % unread)
+    return " ".join(parts)
 
 
 def _widget_messages(entries):
@@ -586,18 +875,22 @@ def filed_after_text(card, filed):
     return FILED_AFTER % (card, section, card)
 
 
-def prompt_text(claim):
+def prompt_text(claim, now=None):
     """The prompt for a claim the board handed over: the card's id and title,
-    then each message with how it was typed and who sent it, the last message
-    last, then each message typed in the card's widget, then each reminder or
-    follow-up that went off on the card."""
+    with the line of what the board knows about time on the card under it
+    (catch_up_line, as of now), then each message with how it was typed, when
+    it was sent and who sent it, the last message last, then each message typed
+    in the card's widget, then each reminder or follow-up that went off on the
+    card."""
+    now = time.time() if now is None else now
     parts = [_messages(claim.get("messages") or [], claim.get("message_via") or [], claim.get("message_by") or [],
-                       claim.get("message_agent") or []),
+                       claim.get("message_agent") or [], claim.get("message_ts") or [], now),
              _widget_messages(claim.get("widget_messages") or []),
              _reminders(claim.get("reminder_messages") or []),
              _filed(claim.get("box"), claim.get("filed"))]
-    return "Card %s: %s\n\n%s" % (claim.get("box"), claim.get("title") or "(no title)",
-                                  "\n\n".join(p for p in parts if p))
+    facts = catch_up_line(claim, now)
+    return "Card %s: %s%s\n\n%s" % (claim.get("box"), claim.get("title") or "(no title)",
+                                    "\n" + facts if facts else "", "\n\n".join(p for p in parts if p))
 
 
 HELD_BACK = ("The user sent additional messages after you read and replied, so your last reply was not posted. "
@@ -876,10 +1169,32 @@ def new_omni(board, lane, op):
 
 def late_text(card, works):
     """The message, with no card attached, telling an agent that work it started
-    while answering card ended after that turn closed. works: (title, status)
-    for each, status completed or failed."""
+    for card ended after the turn it started it in closed: the card the agent
+    tied it to (the runbook's /worker-card call), else the card of that turn.
+    works: (title, status) for each, status completed or failed."""
     lines = [LATE_WORK % (title or LATE_UNNAMED, LATE_STATUS.get(status, status)) for title, status in works]
     return LATE_NOTE % (card, "\n".join(lines), card)
+
+
+def bundle_text(others, card):
+    """The lines above a message for card sent while the agent's turns on the
+    cards others (in the order they were sent) are still open (BUNDLE_NOTE):
+    every card the turn may hold, in order, and that its last message is posted
+    only on card, the last one."""
+    if len(others) == 1:
+        open_now = "your turn on card %s was" % others[0]
+    else:
+        open_now = "your turns on cards %s and %s were" % (", ".join(others[:-1]), others[-1])
+    return BUNDLE_NOTE % (open_now, ", ".join(list(others) + [card]), card)
+
+
+def folded_text(text, card):
+    """text, a card's prompt or a message about work that ended for card, with
+    FOLDED_NOTE under its first lines (its first paragraph): it is sent again
+    because its turn ended as the next message was taken into it, and the card
+    got no answer."""
+    first, _, rest = text.partition("\n\n")
+    return first + "\n\n" + FOLDED_NOTE % (card, card) + ("\n\n" + rest if rest else "")
 
 
 def result_held_text(text):
@@ -903,9 +1218,50 @@ def handoff_text(filled, threshold, skill, path, day, notes=(), name=None):
     writes is posted."""
     text = HANDOFF_NOTE % (filled, threshold, HANDOFF_NAME % name + "\n\n" if name else "", skill, path, day, day)
     if notes:
-        text += HANDOFF_NOTES % "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place)
-                                          for name, card, place in notes)
+        text += _notes_text(notes)
     return text
+
+
+def switch_text(new_label, skill, path, day, notes=(), name=None):
+    """The message, with no card attached, asking a conversation whose project
+    the person's pick of the other agent moves (to new_label, the other
+    agent's name for the person) to write its handoff doc: the same turn as
+    handoff_text's, with the opening that says the person switched the
+    project's agent, so the other agent starts from the doc. skill, path, day,
+    notes and name are as there."""
+    text = SWITCH_OPENING % (new_label, new_label) + (HANDOFF_NAME % name + "\n\n" if name else "") \
+        + HANDOFF_BODY % (skill, path, day, day)
+    if notes:
+        text += _notes_text(notes)
+    return text
+
+
+def separate_text(old_label, new_label, old_plan, words, old_name, transcript, size, lines, partial, skill, path,
+                  day):
+    """The message, with no card attached, asking a separate agent (a new session of the other agent's kind, started
+    only for this, new_label) to write the handoff doc of a conversation (old_name, on old_label) that could not write
+    it, since its plan (old_plan) has reached its usage limit, which old_label said in words. transcript is the file
+    the conversation was read back into (size bytes, lines lines, oldest first), partial the file the old agent had
+    begun its own doc in, when it holds something (else None), skill the file of the handoff skill, path the one file
+    the doc goes in and day (yyyymmdd) the date of its frontmatter. Nothing the turn writes is posted."""
+    fields = {"old_label": old_label, "new_label": new_label, "old_plan": old_plan, "words": words,
+              "old_name": old_name, "transcript": transcript, "size": size, "lines": lines, "skill": skill,
+              "path": path, "partial": SEPARATE_PARTIAL % partial if partial else ""}
+    return (SEPARATE_OPENING % fields + SEPARATE_SOURCES % fields + SEPARATE_RUN % fields
+            + HANDOFF_FILE % (day, day) + SEPARATE_RULES % fields)
+
+
+def both_plans_out(old_plan, new_plan, new_label):
+    """The reply for a card when the plan of the agent that was to write a switch's handoff doc (old_plan) and the
+    plan of the agent the project moves to (new_plan) have both reached their usage limits: the project cannot
+    switch to new_label yet."""
+    return BOTH_PLANS_OUT % (old_plan, new_plan, new_label)
+
+
+def _notes_text(notes):
+    """What the message adds when workers stopped for the handoff left notes (HANDOFF_NOTES)."""
+    return HANDOFF_NOTES % "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place)
+                                     for name, card, place in notes)
 
 
 def wind_down_text(filled, threshold, workers, minutes, late, day):
@@ -1127,6 +1483,29 @@ def typing(board, card, claim, timeout=TYPING_TIMEOUT):
     return status == 200 and _ok(said)
 
 
+def take_worker_card(board, lane, agent, timeout=WORKER_CARD_TIMEOUT):
+    """Ask the board which card the agent named for the subagent that is
+    starting (POST /worker-card/take, which the agent's own call before the
+    start made): handed over once, and the board forgets it, with every other
+    call of the lane. (card, known): card is the card's id when the board
+    answered 200, ok, with a box that is a non-empty string, else None (no call
+    waited, or its card is gone or another project's now); known is False for
+    a 404 or a 403, sealed or not (an Unsealed with that status too): a board
+    older than this operator, or a door that does not let the route through,
+    which is asked no more. Raises BoardError when the board cannot be reached,
+    or another answer cannot be checked as the board's."""
+    try:
+        status, said = board.call("POST", "/worker-card/take", {"project": lane, "agent": agent}, timeout=timeout)
+    except Unsealed as unsealed:
+        if unsealed.status in (404, 403):
+            return None, False
+        raise
+    if status in (404, 403):
+        return None, False
+    box = said.get("box") if status == 200 and _ok(said) else None
+    return (box if isinstance(box, str) and box else None), True
+
+
 def _line(board, card, text, op=None, doing=False):
     status, posted = _post(board, card, text, op=op, doing=doing)
     _refused_unless_ok(status, posted)
@@ -1158,7 +1537,11 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
     why, a plain sentence, when the agent's whole reply was not posted, again
     (the card was handed over again), and unposted, the blocked steps no post
     carried, and held, how many replies the agent wrote that were not posted because new
-    words came, and filed, the section the reply's post landed in (done, docked or
+    words came, folded, how many times the card was sent again because a turn on it
+    ended as the next message was taken into it (a turn's folded_into, acp.Turn) with
+    no answer for the card (folded_text; `ask` then sends it in a turn of its own, and
+    after MORE_ROUNDS what such a turn wrote is posted as any), and filed, the
+    section the reply's post landed in (done, docked or
     deferred), a turn cut short's too, when the person put the card there and no line
     of this claim told the agent so (the claim's own, or the words that came after it),
     else None: the caller then tells the agent, in a message of its own, which it
@@ -1167,7 +1550,7 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
     call or a post, and whatever `first` and `ask` raise."""
     card = claim["box"]
     done = {"card": card, "title": claim.get("title"), "turns": [], "reply": None, "released": False, "why": None,
-            "again": False, "unposted": [], "held": 0, "filed": None}
+            "again": False, "unposted": [], "held": 0, "filed": None, "folded": 0}
     taken = []
     shown = _named(claim.get("filed"))    # the section the agent was last told the card stands in
 
@@ -1252,6 +1635,12 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
             shown = _named(fresh.get("filed")) or shown
             if turn.last_message().strip():
                 done["held"] += 1       # a reply was written and is not posted: the new words went instead
+        elif getattr(turn, "folded_into", None) and rounds < MORE_ROUNDS:
+            # the turn ended as the next message was taken into it (acp.Turn.folded_into), and the agent did not
+            # answer the card itself in the turns that went on: what it wrote before is no answer, so the card
+            # goes to it again
+            done["folded"] += 1
+            text = folded_text(prompt_text(claim), card)
         else:
             reply = turn.last_message()
             if not reply.strip():

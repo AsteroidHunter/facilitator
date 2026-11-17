@@ -210,7 +210,8 @@ printed. The files, for version V:
 
 | File | For |
 | --- | --- |
-| `Facilitator-V.dmg` (Apple silicon), `Facilitator-V-intel.dmg` (Intel) | people downloading the app, from the version's own release (tag `vV`) |
+| `Facilitator.dmg` (Apple silicon), `Facilitator-intel.dmg` (Intel) | people downloading the app, from the version's own release (tag `vV`); the README links to `releases/latest/download/<name>`, which GitHub serves only for a fixed name |
+| `Facilitator-V.dmg`, `Facilitator-V-intel.dmg` | the same two files under versioned names, in the same release; the board's own app download (`app/app_download.py`) finds the image by them |
 | `Facilitator-darwin-arm64.zip`, `Facilitator-darwin-x64.zip` | the app's updater, from the release tagged `updates` |
 | `Facilitator-darwin-arm64.json`, `Facilitator-darwin-x64.json` | the update file the updater reads, from the release tagged `updates` |
 
@@ -240,8 +241,8 @@ approvals in the `release` environment.
    the certificate in a temporary keychain, runs `release` for both chips (sign, disk
    image, notarize, staple, zip, Gatekeeper's checks, update file), and removes the
    keychain. It uploads the four update files to a staging draft release
-   (`staging-<run id>`) and makes a draft release for the tag with the two disk images and
-   empty notes. The hashes of the four update files leave the job as a job output.
+   (`staging-<run id>`) and makes a draft release for the tag with the two disk images (each under a fixed name and a
+   versioned name) and empty notes. The hashes of the four update files leave the job as a job output.
 3. `intel-check` downloads the signed Intel zip from the staging draft, checks it against
    those hashes, unpacks it on an Intel runner and runs `codesign`, `spctl`,
    `stapler validate` and the bundled Python's import check.
@@ -262,7 +263,7 @@ approvals in the `release` environment.
    the draft release is a separate, manual step.
 
 A practice run: "Run workflow" on a branch. The same `check`, `sign` (the first approval)
-and `intel-check`, but the two disk images go to a draft release named
+and `intel-check`, but the disk images go to a draft release named
 `practice-<version>-run<number>` (seen only by people with write access; its tag is made
 only if a draft is published, which a practice draft should never be), and the run's
 summary says so. `feed` does not run, and the script refuses any event but a tag push, so
@@ -275,7 +276,7 @@ which only people with write access see. The token that can change releases is p
 only to the steps that write a release; no checkout keeps credentials.
 
 GitHub adds its own two "Source code" links (zip and tar of the tagged commit) to every
-release page; they cannot be removed, so a release page shows those two beside the two
+release page; they cannot be removed, so a release page shows those two beside the
 disk images.
 
 Set up by hand, once, on GitHub (never on the board; set the secrets from a terminal with

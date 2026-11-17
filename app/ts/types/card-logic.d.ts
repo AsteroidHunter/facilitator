@@ -736,6 +736,18 @@ interface CardDraft {
   text: string;
   files: DraftFile[];
 }
+// where a card's draft stands with the board (draftMarksRead): the words a stamp belongs to, the stamp
+// of this device's last change to them, and the stamp of the version the board is known to hold
+interface DraftMark {
+  text: string;
+  at: number;
+  sent: number;
+}
+// a card's draft as the board keeps it (GET /drafts, POST /draft): the words and the stamp
+interface BoardDraft {
+  text: string;
+  at: number;
+}
 // the ticket list's slide in flight (moveTicketSheet, tikJoinTravel), in sections on
 // the document timeline's clock: the sheet stands at `from` plus each step's `by`,
 // eased by the board's curve over `ms` from `at` (null until first drawn) and held
@@ -1327,6 +1339,32 @@ interface SetupViewApi {
   see(setup: SetupReading | null | undefined, held: boolean): void;
   mode(): string;
   isOpen(): boolean;
+  root: HTMLElement;
+}
+
+// one answer of the board's port to GET /app-move, as the cover over a move into the Mac app asks it: the
+// status, and the JSON when there was one (the reading the readings carry, and the board's epoch)
+interface AppMoveAnswer {
+  status: number;
+  body: (Partial<AppMoveReading> & { epoch?: string }) | null;
+}
+// what the cover does with one answer (appMoveNext): show a line (with the fresh reading when the board
+// gave one), show a failure, end on the last message, shut, or hold what shows
+type AppMoveStep = { do: "line"; line: string; reading?: AppMoveReading } | { do: "fail"; reading: AppMoveReading } | { do: "final" } | { do: "shut" } | { do: "hold" };
+// what the cover over a move into the Mac app is made with (appMoveView's opts): the ask to the port,
+// the ask to try a failed move again (the status the board answered, 0 when none did), a fresh reading
+interface AppMoveViewOptions {
+  ask: () => Promise<AppMoveAnswer | null>;
+  again: () => Promise<number>;
+  refresh: () => unknown;
+}
+// the cover for its page (appMoveView): each reading's appMove shown, where it stands, whether it is
+// up, and its veil
+interface AppMoveViewApi {
+  see(move: AppMoveReading | null | undefined, held: boolean): void;
+  mode(): string;
+  isOpen(): boolean;
+  asksPort(): boolean;
   root: HTMLElement;
 }
 

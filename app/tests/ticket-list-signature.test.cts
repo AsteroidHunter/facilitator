@@ -105,10 +105,10 @@ function painter({ seen = {}, selected = "none", task = null }: { seen?: Record<
   // the painter reads the same clock, should it ever read the time itself
   return new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
     "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
-    "select", "onFold", "unfoldTicket",
+    "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
     `${functionSource(HTML, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
   )(ClockDate, queueState, cardState, h, seen, shortAge, ticketTs, () => SPIN[0], () => "done", selected, task, testReady,
-    appendOmniRowArt, noop, noop, noop);
+    appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode);
 }
 
 // a section that counts its rebuilds: each rebuild writes a new data-sig

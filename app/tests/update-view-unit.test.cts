@@ -1,10 +1,10 @@
 // The update's pop-up and progress view (updateView and updateNext in
-// card-logic.js), and the phone's reload onto a new version (m.html). The page
-// reloads only once the update is done on a board that kept running, or once a
-// board of another run (another epoch) answers: an answer from the board that
-// started the update, which can come once more while it stops, never reloads
-// it. Run in a vm with a few fake elements and a hand-turned clock; nothing
-// here asks a real board.
+// card-logic.js), and the phone's heading taking a new version of the board in
+// place (m.html), which never reloads the page. The update's page reloads only
+// once the update is done on a board that kept running, or once a board of another
+// run (another epoch) answers: an answer from the board that started the update,
+// which can come once more while it stops, never reloads it. Run in a vm with a
+// few fake elements and a hand-turned clock; nothing here asks a real board.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -214,7 +214,7 @@ test("a refusal shows the update's own line in the same box with Close, and noth
   await h.answerStart({ ok: true, epoch: "E0" });
   assert.equal(h.view.mode(), "told");
   assert.equal(h.veil.classList.contains("frost"), false);
-  assert.equal(h.title.textContent, "The update stopped");
+  assert.equal(h.title.textContent, "The update failed");
   assert.equal(h.line.textContent, "This checkout has uncommitted changes.");
   assert.equal(h.yes.textContent, "Close");
   assert.equal(h.later.hidden, true);
@@ -238,7 +238,7 @@ test("a refusal that names the command to try again shows it under the line, on 
   h.answers.push({ epoch: "E0", state: "failed", stage: "updating-app", message: said, command: "facilitator app restart" });
   await h.answerStart({ ok: true, epoch: "E0" });
   assert.equal(h.view.mode(), "told");
-  assert.equal(h.title.textContent, "The update stopped");
+  assert.equal(h.title.textContent, "The update failed");
   assert.equal(h.line.textContent, said, "the command is in the line, not under it");
   assert.equal(h.code.textContent, "facilitator app restart");
   assert.equal(h.code.hidden, false);
@@ -471,7 +471,7 @@ test("the downloaded app's error line, with the refusal's title and Close", () =
   const h = harness();
   h.view.see({ app: true, failed: "v0.5.0", version: "v0.4.102" }, false);
   assert.equal(h.view.mode(), "note");
-  assert.equal(h.title.textContent, "The update stopped");
+  assert.equal(h.title.textContent, "The update failed");
   assert.equal(h.line.textContent, "v0.5.0 could not be downloaded. Facilitator will try again tomorrow.");
   assert.equal(h.yes.textContent, "Close");
   assert.equal(h.later.hidden, true);
@@ -496,25 +496,42 @@ test("the update that did not come back says to quit and reopen where the app sh
     "the line a terminal-only route shows changed");
 });
 
-test("the phone reloads onto a new version, once, and not while a box holds the caret", () => {
-  const block = between(PHONE, "// A NEW VERSION OF THE BOARD", "// the fetch and the render each get");
+test("the phone shows a new version of the board in its heading in place, and never reloads for it", () => {
+  // the heading's kept copy, then the page's reading of the version (the restart cover's own block is left out)
+  const block = between(PHONE, "// the heading's mark and version are the board page's own", "function setHome(on") + "\n" +
+    between(PHONE, "// A NEW VERSION OF THE BOARD", "// THE BOARD RESTARTING, AND THE PAGE'S OWN CODE CHANGING");
   const listeners: Record<string, () => void> = {};
-  const reloads = [];
-  const document: { activeElement: { tagName: string }; addEventListener(type: string, fn: () => void): void } = { activeElement: { tagName: "BODY" }, addEventListener: (type, fn) => { listeners[type] = fn; } };
+  const reloads: number[] = [];
+  const heading = { textContent: "" }, mark = { style: { backgroundImage: "" }, classList: { add(){} } };
+  const keep = new Map<string, string>();
+  const document: { activeElement: { tagName: string }; addEventListener(type: string, fn: () => void): void;
+    getElementById(id: string): unknown } = {
+    activeElement: { tagName: "BODY" }, addEventListener: (type, fn) => { listeners[type] = fn; },
+    getElementById: id => (id === "homeversion" ? heading : id === "homemark" ? mark : null),
+  };
   const context = vm.createContext({ document, location: { reload: () => reloads.push(1) },
+    localStorage: { getItem: (k: string) => keep.get(k) ?? null, setItem: (k: string, v: string) => { keep.set(k, v); },
+                    removeItem: (k: string) => { keep.delete(k); } },
     setTimeout: fn => fn() } satisfies UpdateViewPhoneSandbox);
   vm.runInContext(block, context);
+  const key = vm.runInContext("BRAND_KEY", context);
+  const at = Date.now();
+  keep.set(key, JSON.stringify({ version: "v0.2.513", mark: "data:image/png;base64,AAAA", at }));
+  vm.runInContext("brandStart()", context);
+  assert.equal(heading.textContent, "v0.2.513");
   const seen = vm.runInContext("versionSeen", context);
   seen("v0.2.513");
   seen("v0.2.513");
   seen(undefined);
   assert.equal(reloads.length, 0, "the version the page loaded with reloaded it");
+  assert.equal(heading.textContent, "v0.2.513");
   document.activeElement = { tagName: "TEXTAREA" };
   seen("v0.2.516");
-  assert.equal(reloads.length, 0, "the page reloaded under the caret");
+  assert.equal(heading.textContent, "v0.2.516", "the heading did not take the new version under the caret");
   document.activeElement = { tagName: "BODY" };
-  listeners.focusout();
-  assert.equal(reloads.length, 1);
   seen("v0.2.517");
-  assert.equal(reloads.length, 1, "asked to reload twice");
+  assert.equal(heading.textContent, "v0.2.517");
+  assert.deepEqual(JSON.parse(keep.get(key)!), { version: "v0.2.517", mark: "data:image/png;base64,AAAA", at });
+  assert.equal(reloads.length, 0, "a new version reloaded the page");
+  assert.deepEqual(Object.keys(listeners), [], "a new version waits on the page's focus to reload it");
 });

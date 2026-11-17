@@ -143,7 +143,8 @@ test("both pages clear the draft at the send, as the row is emptied", () => {
     const body = send.slice(0, send.indexOf("\n}\n"));
     const emptied = body.indexOf('el.ta.value = "";'), cleared = body.indexOf("draftClear(id);");
     assert.ok(emptied > 0 && cleared > emptied, page + " clears the draft after emptying the row");
-    assert.match(source, /addEventListener\("input", \(\) => \{[^}]*draftSave\(b\.id\);/, page + " saves as it is typed");
+    // the board runs the save as a step the page note records (pageStep, a6b235f3)
+    assert.match(source, /addEventListener\("input", \(\) => \{[^}]*(?:draftSave\(b\.id\)|pageStep\("draftSave", \(\) => draftSave\(b\.id\)\));/, page + " saves as it is typed");
     assert.match(source, /draftRestore\(\w+, b\.id\);/, page + " restores when a card is built");
     assert.match(source, /draftKeep\(onBoard\);/, page + " drops the drafts of gone cards");
   }

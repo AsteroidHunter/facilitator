@@ -170,10 +170,16 @@ comes before the first
 card handed over with no turn open. When the setting changes, the listen call
 of each agent with no turn open is cut (cards.Board.cut) and opened again, so
 the switch comes before the next card, and so does a turn's end that leaves no
-turn open. A pick of the other agent ends this one, as going off does (below),
-once nothing of it runs, and the lane's next card or reminder starts the agent
-asked for in a new conversation; the old conversation's id goes to
-past_sessions. A pick the agent lists only in a session opened naming it (the
+turn open. A pick of the other agent has this conversation write the handoff
+doc the other agent starts from, once nothing of it runs (the switch doc,
+below), then ends it, as going off does (below), and the lane's next card or
+reminder starts the agent asked for in a new conversation from that doc; the
+old conversation's id goes to past_sessions. A conversation that is off when
+the setting asks for the other agent is picked up on its own agent first, at
+the lane's next card or reminder, to write that doc before any card is handed
+to it. One whose own plan has run out has a separate agent write the doc (A
+separate agent, below). Without a doc to write (below) the pick ends this one,
+as going off does, and the other agent starts with no doc. A pick the agent lists only in a session opened naming it (the
 session was not, and its list lacks the model) ends the agent the same way, and
 the lane's next card or reminder picks the conversation up opened naming it. A
 conversation picked up again after the setting changed (an agent that went
@@ -209,8 +215,10 @@ card its program stopped on, why and the subagents that stopped with it, each wi
 its name and ID, until that card is handed back (crash, or None), whether
 its next start opens a new conversation from a handoff (fresh, below, or None),
 where a handoff of its conversation stands (handoff, below, or None), the
-folder it was last told of while its project's folder has been renamed since
-(moved_from, or None), and its state (running, stopped, failed with the reason). It holds no key and no
+agent model setting a switch to the other agent could not get a handoff doc for
+(no_doc_for, below, only while it is so), the folder it was last told of while
+its project's folder has been renamed since (moved_from, or None), and its
+state (running, stopped, failed with the reason). It holds no key and no
 message text. A record written by an earlier operator, with the person's name
 for an agent and no effort or mode, is brought back with that name, and set to
 the default effort; one with no introduced was told in a turn of its own.
@@ -454,11 +462,121 @@ moment, and the lane's next start tries the new conversation again. The
 operator's own end at any stage posts nothing and counts no failure, as for any
 agent: the stage stays, and goes on when the agent is brought back. A switch of
 the agent model setting to the
-other agent ends the conversation before the safe moment (above); with a doc
-kept, the new conversation on the other agent starts from it, and with none
-yet, the other agent starts a new conversation with no doc, as before. Each
-lane's handoff is its own: lanes due at once each write their doc and end at
-their own safe moment.
+other agent ends the conversation before the safe moment (above), once it has
+written its switch doc (below); with a doc kept, the new conversation on the other agent starts from
+it. Each lane's handoff is its own: lanes due at once each write their doc and
+end at their own safe moment.
+
+The switch doc. When the agent model setting asks for the other agent, the
+conversation writes the handoff doc the other agent starts from, in the same
+kind of turn of the operator's own as the handoff turn above
+(Orchestrator.write_switch_doc, from Lanes.switch_off), at the first moment
+nothing of the agent runs (workers running included: a switch has no wind-down
+turn), on the listen thread with the lane taking no card, and the conversation
+ends for the doc as for any handoff doc (the record saying fresh due). The turn
+says that the person switched the project's agent to the other one and that the
+doc is what the new conversation starts from (cards.switch_text, which shares
+the rest of its words with the handoff turn's); the notes workers stopped for an
+earlier handoff left are named in it. It is asked at the lane's quiet moment
+whatever the conversation's fill, and the plan's marks do not hold it back (a
+Claude plan limit at 98 or 99 percent): its time limit alone ends it. Its mark in
+the record is writing, with switch (the agent asked for) and before (the
+handoff as it was before, or none), which mid_turn reads like a handoff turn's;
+once the doc is kept the stage is written, with switch. A turn that ends any
+other way, an operator or app that ended in it, or a record left writing,
+puts the handoff back as it was (before; Orchestrator._switch_back): the
+conversation is picked up again and writes the switch doc again. A kept doc
+whose agent the setting no longer asks for, before the conversation ended for
+it (also when it went back while the doc was written), is not used: the handoff is cleared (or due again when the conversation is
+at or above the threshold), and the doc stays in the handoffs folder. A
+conversation that is off is picked up for it (above); one picked up that
+cannot be, or whose agent no longer knows it, has the other agent start with no
+doc, with a line in the log and nothing posted for it.
+
+Reading a conversation back. A helper (_Helper) is an orchestrator that never
+listens and is never one of the lane's running agents: a second program of the
+operator's for a lane, started as any agent is and recorded in the lane's pid
+fields while it runs (so an operator that dies leaves nothing the next one's
+end_leftovers cannot end), and cleared once it ends. It judges no usage, hears no
+worker, writes none of the lane's own record fields and posts nothing; a request
+for the person's OK that comes to it is refused at once, with its reject option
+or by cancelling (_refuse). _Helper.read_back starts the old agent's program
+again and has it load the lane's conversation (session/load, which uses no
+model, so it works with the agent's plan used up; each program reads its own
+saved files), and writes every message, thought, tool call and plan of the
+replay as plain text into one private file, a .txt in the lane's handoffs folder
+(_ReadBack, written as the updates come, none of it held in memory but the
+newest tool call titles), which the caller removes. An agent that offers no
+session/load, does not know the conversation or does not answer in time fails it
+with a why, leaving no file; the program is always ended.
+
+A separate agent. The one definite sign that an agent's plan has run out is its own
+usage-limit error answering a prompt (acp.plan_used_up: for Claude Code, the
+Claude SDK's own usage-limit phrases after "Internal error: "; for Codex, the
+adapter's usageLimitExceeded). Nothing else counts: not a rate limit, not any
+other error, not a full bar of the plan's limits on the home page, which says
+nothing of whether the agent has stopped. When the old agent's switch doc turn
+ends in that error, a separate agent of the other kind writes the doc in its
+place (Lanes._elsewhere_doc, on the old agent's listen thread, the switch's
+settling lock held), and the project's work is held while it does: the lane is
+in _elsewhere, so want starts nothing on it, nothing_running says the operator
+is not quiet (the app's and the operator's own update wait for that, and so
+does quiet.json), start_fresh and stop turn it away, and the old agent is ended
+first (its program must be gone before it is started again, since Codex keeps a
+lock on its saved conversation). The record keeps the lane's handoff writing,
+with by (the agent writing the doc) and read_back (the file below), and says
+off. A helper of the old agent's kind (_Helper) reads the conversation back
+into one private file in the lane's handoffs folder, and one of the other kind
+(started the way any agent is, in a session of its own in the project's folder
+given the handoffs folder, the setting's model, Auto mode, its id a past
+conversation of the lane at once, so the board counts its tokens as board use)
+is asked to write the doc from that file with the handoff skill
+(cards.separate_text, _Helper.write_doc): it may read as much of the file as it
+needs, from the end back, and the doc has the 200 KB check of every doc. Each
+helper's program is recorded in the lane's pid fields while it runs (so the next
+operator's end_leftovers ends it if this one died), is held in _loading (so
+close_all ends it, and one it ends before its program is there starts none,
+and tidy leaves its install alone), judges no usage, posts
+nothing, and has any request for the person's OK refused at once (_refuse). The
+file is removed afterwards, whatever came of it. Then:
+
+  - the doc is kept: the record says fresh due, with the doc and the mark, and the
+    lane's next card or reminder starts the other agent from it as for any
+    handoff doc; nothing was posted on any card. This is written even when the
+    operator is ending, so the doc is never lost;
+  - the other agent's plan has run out too: the handoff goes back as it was, the
+    old conversation is kept as it is, and the lane's waiting card, when one
+    comes within REFUSAL_WAIT, gets the one reply that says so (cards.both_plans_out,
+    through the start failure's path, so it carries the "Report to developer"
+    link, with no line saying the next message tries again, since its words say
+    when); the lane is not started again until a message newer than that, which
+    then tries the whole switch again from the start: the old agent writes the
+    doc itself if its plan has reset, else a separate agent does;
+  - anything else (the conversation could not be read back, the separate
+    agent's program would not start or its turn failed, was stopped at the
+    handoff turn's time limit or wrote no usable doc): the handoff goes back as
+    it was and the record names the setting (no_doc_for), so the other agent
+    starts with no doc at the lane's next card, with a line in the log;
+  - the operator ends: nothing is written or posted, the programs end, and the
+    record keeps writing, with by, off. The next time the old conversation is
+    picked up it puts the handoff back as it was and removes the file
+    (_writing_lost, _switch_back), and the switch runs again.
+
+Without a doc. The switch is as it was, with no doc, for a conversation that
+never got its first card (nothing to hand on), when no handoff goes ahead
+(HANDOFF_GOES_AHEAD), for a conversation started from a doc that has not
+answered its first card (its mark already carries that doc to the other agent),
+and when the doc cannot be written for a reason other than the old agent's own
+plan (no handoff skill or folder, a turn that errors, ends in no doc or an
+unusable one, a passing rate limit, an agent program that ends in it, or a
+separate agent that fails the same way): the record then names the setting it
+could not switch for (no_doc_for), the handoff is as it was, the agent ends,
+and the lane's next card starts the other agent in a new conversation at once,
+which picks the old one up no more for that setting. A new conversation's
+record has no such field, and the old conversation drops it when it is picked
+up again because the setting went back. A switch never waits for a doc. The operator's own
+end in the turn is none of these: nothing is recorded, and the switch is tried
+again from the start.
 
 Stopping one (Lanes.stop, which a test calls) ends its program's whole process
 group, cuts its listen call and records it stopped; its next card or reminder
@@ -575,7 +693,9 @@ card got no post from it (the agent answered the card itself) go out on their
 own on the same card when the turn ends, or with the card's next reply when
 the card was handed over again. Steps that come with no turn open, and a
 worker's steps whatever turn is open, are gathered for GATHER_SECONDS and
-posted on the worker's card, else on the agent's most recent card.
+posted on the worker's card, or the card of the cycle of the agent's own they
+came in (below), each found once the gather is over, as the worker's result
+finds it, else on the agent's most recent card.
 
 Workers. The Claude agent's entry takes background subagents (agents.py,
 background_subagents): its turns end when the model is done writing, while a
@@ -583,7 +703,11 @@ subagent it started in the background goes on, so the turn's reply is posted
 at once and the lane takes its next card and words. Such a subagent is a
 worker, kept by the exact id of the Agent call that started it from Claude
 Code's own task messages (acp.py), never by matching text, and tied to the
-card of the turn that call was started in (or of the cycle, below); the record
+card the agent named for it right before it started it (below), else to the
+card of the turn that call was started in (or of the cycle, below). A message
+still waiting in Claude Code's queue never takes one: a prompt sent while a
+cycle of the agent's own runs counts only once the cycle's result says Claude
+Code took it in, so what the cycle starts meanwhile is the cycle's; the record
 keeps each running worker's card, name and ID (workers: for the Claude agent its
 task, which is the agent ID SendMessage takes, and the Agent call that first
 started it, which the steps of a run resumed later still name; for Codex the
@@ -600,13 +724,20 @@ there. Claude Code reports each worker a quit cut off as stopped when the
 conversation is picked up, which names a worker this client never started and
 changes nothing. When a worker ends,
 Claude Code runs a model cycle of the agent's own with no prompt open, whose
-result names the run of each end it answers: what the agent wrote last in it
-is posted on each such worker's card (_cycle_ended). An end a turn took in
-(a prompt sent while the cycle ran) is carried by that turn's reply when the
-turn was on the worker's card; any other end no cycle answered is told to the
-agent, once its own conversation has been quiet WORKER_SETTLE seconds, in one
-message per card naming the card and the work (cards.late_text), whose answer
-is posted on the card. Nothing is posted for a worker that was stopped. A
+result names the run of each end it answers, or, for the cycle that hands the
+worker's report back to the agent, the worker's task, whose last run it is
+(acp.py): what the agent wrote last in it is posted on each such worker's card
+(_cycle_ended), and the workers it starts with no call are that card's. An
+end a turn took in (a prompt Claude Code took into the cycle, or a cycle a
+turn took in) is carried by that turn's reply when the turn was on the
+worker's card; any other end no cycle answered is told to the agent, once its
+own conversation has been quiet WORKER_SETTLE seconds, in one message per card
+naming the card and the work (cards.late_text), whose answer is posted on the
+card, measured against the card's last reply as it was when the worker ended,
+so a reply the agent posted there since keeps it off. Nothing is posted for a
+worker that was stopped, and nothing for an end Claude Code reports while the
+worker only waits on background work of its own (acp.PAUSED): it runs on, in
+the record too, and its next end is its real one. A
 result is posted with no claim (cards.post_result) under one operation id for
 every try, so a post sent again after the board's answer to it was lost shows
 once; only while the card's last reply is the one read when the worker ended,
@@ -620,6 +751,56 @@ and the lane does not hold it, since the result never saw them, as the turn's
 check for new words does for a reply. A result not posted for such words is
 said, with the words, in the card's next hand-over (cards.result_held_text),
 whose answer carries it.
+
+The card a subagent is for. An agent starts a subagent for a card it is not
+answering, or in a model cycle, which has no card: so it names the card first,
+with one call inside its turn (POST /worker-card with its project, the card and
+its code name, which the runbook gives), and starts the subagent once the board
+answered. The call is a command in the turn, not a turn of its own, and posts
+nothing. The board checks that the card is on the board and in the agent's own
+project, keeps it, one for each agent of a project (the newest replacing an
+older one), and refuses a card it cannot tie in plain words. As the client
+tells that a subagent the agent started began (acp.py, on_subagent; a Codex
+subagent as its thread starts), the lane
+asks the board, on a thread of its own (_binder) so the client's reader thread
+never waits, which card the agent named (cards.take_worker_card, POST
+/worker-card/take), which the board hands over once. That subagent, once it
+works in the background, is tied to the card for all its runs, whichever turn
+or cycle each ran in: what the agent
+writes when it ends, the idle notice for the end of a later run no cycle
+answered (told by _settle_ends), its requests for an OK, its blocked steps,
+the record and the handoff list all go to it (_card_for). A call no subagent
+followed is let go (the same ask, its answer ignored) when the agent has no
+turn open and no cycle open after a hand-over finishes or a cycle ends
+(_let_go_if_quiet), and once as the agent starts, so an old call is never
+taken. With no call, a call the board refused, a board that does not know the
+ask (asked no more by this agent), or one that cannot be reached, the subagent
+keeps the card of its turn or cycle, as before, found as it ends, and for a
+blocked step of it once the gather is over. A subagent that ended before
+the board answered keeps the card of its turn until it did, and takes the
+named card then, unless a cycle of the agent's own answered its end first,
+which is posted where it was before any call (_Result.later). A Codex
+subagent's end comes as late work (_late), whose message names the card the
+agent tied it to, else the card of its turn, as before.
+
+Several messages in one turn. Claude Code can take several waiting messages
+into one model turn, or a message into a turn that runs, and the Claude agent
+then ends each earlier turn as the next message is taken in, with no result of
+its own (acp.Turn.folded_into): only the last turn's message is posted, on its
+card. So a message for a card (a hand-over, or work that ended) sent while
+turns on other such cards are open opens with lines naming every card of the
+turn, in the order sent, and saying the last message goes only to the last
+card (cards.bundle_text, _bundled; for the Claude agent, which takes background
+subagents, alone). The agent answers each other card with its own reply call.
+A folded turn is judged once the turns it went on in ended: a card hand-over
+by finish_card's check (the lane no longer holds the card: the agent answered
+it; new words: More came), a message about work that ended by the card's last
+reply against the one read when the work ended (_unfold). What the folded turn
+wrote is never posted. A card it left unanswered is sent to the agent again,
+with a line saying so (cards.folded_text), in a turn of its own: once no turn
+and no cycle of the agent's is open, one at a time, in the order the
+messages were first sent (_alone), at most cards.MORE_ROUNDS times, and after
+that what the turn wrote is posted as any.
 
 A card the person put in Done, Docked or Deferred stays there while the agent
 works on it, and a reply there is easy to miss, so the agent decides whether
@@ -709,6 +890,7 @@ Runs on python3 3.7 and newer, standard library only."""
 import importlib.util
 import json
 import os
+import queue
 import re
 import secrets
 import stat
@@ -739,7 +921,8 @@ WANTED_MAX = 64                 # lanes one answer of the board may want started
 REFUSAL_WAIT = 5                # seconds the listen call that takes a card to answer a failed start waits
 AGAIN_KINDS = ("install", "stopped")    # failed starts whose reply says the next message tries again
 # where a start failed, by its refusal's kind, as the reply's report says it ("Report to developer").
-START_STEPS = {"install": "download", "node": "node", "sign-in": "sign-in", "stopped": "program", "folder": "folder"}
+START_STEPS = {"install": "download", "node": "node", "sign-in": "sign-in", "stopped": "program", "folder": "folder",
+               "limit": "plan limit"}
 # why an agent whose program stopped could not be started again, by the refusal's kind, as the
 # board words it for its pop-up (server.py, CRASH_WHY)
 CRASH_WHY = {"sign-in": "sign-in", "install": "download", "node": "program", "stopped": "program"}
@@ -763,6 +946,7 @@ STOPPED = ("stopped", "killed")     # how a worker someone stopped ends (acp.TAS
 HANDOFF_FINISH = 10 * 60        # seconds the workers a due conversation expects to end soon are given, before
                                 # each one still running is asked to stop (_wind_down)
 OWN_POSTS_KEPT = 500            # the operator's own posts with no claim kept for a result's check (_own_ref)
+BINDINGS_KEPT = 500             # subagents whose card the agent named are remembered, the newest (_bindings)
 PICK_UP_TRIES = 3               # programs started to pick a conversation up before the try is given up
 FAILS_PER_CARD = 2              # times an agent may fail on one card before the operator answers it and lets it go
 GIVE_UP_TRIES = 6               # tries at answering such a card while the board cannot be reached
@@ -784,6 +968,7 @@ HANDOFF_LISTEN = 5              # seconds a listen call waits while a handoff is
 HANDOFF_TURN_SECONDS = 30 * 60  # how long a handoff turn may take before it is stopped
 HANDOFF_STOP_SECONDS = 60       # how long a handoff turn may take to end once stopped, before its agent fails
 HANDOFF_DOC_MOST = 200 * 1024   # bytes of the largest handoff doc that is kept
+REGISTER_WAIT = 10              # seconds a switch waits for a pick-up to register its agent as the lane's (switch_off)
 HANDOFF_LIMIT_MARK = 98         # percent of the Claude plan's five-hour or weekly window, or of its weekly Fable window
                                 # for a conversation on Fable, at or above which no handoff starts for Claude Code
                                 # (Mac only: only its operator writes the limits file). The mark is the person's own
@@ -795,15 +980,19 @@ HANDOFFS = "handoffs"           # in the operator's folder: a folder per lane fo
 HANDOFF_MOC = "handover.md"     # in each lane's handoffs folder: the list of its handoff docs (handoff_folder,
                                 # list_doc), the map of content each doc's frontmatter links as [[handover]]
 HANDOFF_MOC_MOST = 1024 * 1024  # bytes of the largest handover.md a line is added to
+READ_BACK = "conversation-"     # the start of the name of a conversation read back for a separate agent (_ReadBack),
+                                # a .txt file in the lane's handoffs folder, which no doc, handover.md or note is
+READ_BACK_TITLES = 2000         # tool call titles a read-back keeps, the newest, to head the updates of those calls
+READ_BACK_TITLE = 300           # characters of a tool call's title a read-back writes
 LIMIT_NAMES = {"five_hour": "five-hour", "seven_day": "weekly",
                acp.FABLE_WINDOW: "weekly Fable"}  # the limits file's windows, as the log names them
 
 INTRO = """You are the Facilitator orchestrator for the project "{project}" (board lane "{lane}"). Facilitator's operator started you and listens to the board for you, so the cards of this project reach you as messages.
 
-- A message that starts with "Card" and then a card's id and title is one card, with the person's words under it. A message that starts with "More came on card" holds further words on the card you are answering; when one comes, your last reply was not posted, so answer the whole card again in full.
+- A message that starts with "Card" and then a card's id and title is one card, with the person's words under it and, above them when the board knows it, a line on how time has passed on the card. A message that starts with "More came on card" holds further words on the card you are answering; when one comes, your last reply was not posted, so answer the whole card again in full.
 - You never listen to the board. Do not open a listen call (/wait); the board takes one only from the operator.
-- Your last message in a turn is your reply to the card. The operator posts it for you after it checks for new words, so write it as the reply should show on the card: complete, and understood without the question.
-- Post a reply yourself only for a card that is not this turn's. A card you answered yourself is not answered again. When a worker you started ends, what you write about it is posted on the card it was started for.
+- Your last message in a turn is your reply to the card. The operator posts it for you after it checks for new words, so write it as the reply should show on the card: complete, and understood without the question. A message that opens by naming the cards in your turn can share the turn with them: your last message is posted only on the last card, so answer each other card with its own reply call.
+- Post a reply yourself only for a card that is not this turn's. A card you answered yourself is not answered again. When a worker you started ends, what you write about it is posted on the card it was started for. Right before you start a subagent, name the card it is for with one call, the runbook's POST /worker-card, so its results go there whichever card you are answering.
 - A message marked "typed in the small card" gets a reply of at most 100 words.
 - The rules for a reply, and the two calls that post one yourself, are in the section "Agents the operator starts" of the Facilitator runbook, app/RUNBOOK.md in the Facilitator folder. The facilitator skill's scripts/onboard.py inspect names the board and its key file.
 {naming}
@@ -1040,6 +1229,7 @@ class _Hand:
         self.resend = False
         self.asked = False      # a request was posted on its card, which let its claim go, and no answer took its place
         self.recorded = True    # its turn is open in the record; not for a message that only tells (_tell_filed)
+        self.sent = 0           # the number of the last message sent for it, in the order the operator sent them
         self.finished = False
         self.bound = threading.Event()
         self.bound.set()
@@ -1094,6 +1284,20 @@ class _Result:
         self.state = "pending"
         self.ref = None         # the card's last reply before the agent wrote about it (_ref_of), None if unread
         self.ref_ready = threading.Event()      # set once ref was read, or could not be
+        self.later = None       # (key, task) of a worker that ended before the board said which card the agent
+                                # named for it: card is the card of its turn until _read_ref has the named one,
+                                # and stays so once a cycle answered the end first (_cycle_ended)
+
+
+class _Binding:
+    """The card the agent named for one subagent, as the board answered the ask
+    made as the subagent started (Orchestrator._binder): card is None until
+    then, and stays None when no card was named or the board could not be
+    asked; done is set once the board answered, or failed to."""
+
+    def __init__(self):
+        self.card = None
+        self.done = threading.Event()
 
 
 class _HandoffTurn:
@@ -1124,6 +1328,17 @@ class Orchestrator:
         self._program = {}              # its program's record fields: pid, pid_start, node_folder (_record_program)
         self.api = board_of(owner, lane)
         self.stopping = threading.Event()
+        self._bindings = {}             # subagent key -> its _Binding: the card the agent named for it, the newest
+                                        # BINDINGS_KEPT
+        self._task_cards = {}           # a subagent's ID (Claude Code's task, Codex's thread) -> the card a call
+                                        # tied it to, so a later run of the same subagent keeps it
+        self._bind_lock = threading.Lock()      # guards the two tables above and nothing else (taken after _ask_lock)
+        self._record_workers_lock = threading.Lock()    # one write of the record's workers at a time
+        self._binds = queue.Queue()     # jobs for the binder, in order: ("take" or "let go", key, task, _Binding)
+        self._solo = threading.Lock()   # held while a card or a message is sent again in a turn of its own (_alone)
+        self._sending = threading.Lock()    # one message sent at a time, numbered in that order (_prompt, _Hand.sent)
+        self._sent = 0
+        self._worker_card_known = True  # False once the board did not know the ask (404, or a door's 403)
         self._fail_lock = threading.Lock()
         self.failed = None
         self.reloaded_by = None         # "resume" or "load" once this agent was brought back
@@ -1156,7 +1371,7 @@ class Orchestrator:
         self._workers = {}              # key of a worker running now -> {name, tag, id, call, path, kind}: the id is a
                                         # Claude worker's task or a Codex one's thread, the call the Agent call that
                                         # first started a Claude one, the path a Codex one's, kind "task" or "thread"
-                                        # (acp.WORKER_INFO); the record's workers hold each one's card too
+                                        # (acp.WORKER_INFO); its card is _card_for's, which the record's workers hold
         self._results = []              # the _Results not settled yet: pending, posting, or the agent being told
         self._settling_ends = False     # a thread waits to tell the agent of workers' ends no cycle answered
         self._held_cards = set()        # cards whose next hand-over says a result for them was not posted
@@ -1294,6 +1509,8 @@ class Orchestrator:
             # it started meanwhile, which a restart is to tell it of
             fields = {name: entry.get(name) for name in OWN_FIELDS + ("folder",)}
             fields["workers"] = list(entry.get("workers") or [])      # the ones it started meanwhile, in memory
+            if before.get("no_doc_for") is not None:
+                fields["no_doc_for"] = None        # a new conversation has not failed to write a doc
             self.owner.record.update(self.lane, past_sessions=past[-PAST_KEPT:], fresh=None, **fields)
             self._pending = None
         self.owner.fresh_done(self.lane)
@@ -1327,7 +1544,8 @@ class Orchestrator:
                           limits_file=self.owner.limits_file if self.agent == "claude" else None,
                           on_words=self._wrote,
                           background_subagents=bool((self.table.get(self.agent) or {}).get("background_subagents")),
-                          on_worker=self._worker_started, on_worker_end=self._worker_ended, on_cycle=self._cycle_ended)
+                          on_worker=self._worker_started, on_worker_end=self._worker_ended, on_cycle=self._cycle_ended,
+                          on_subagent=self._subagent_started)
 
     def _record_program(self):
         """The program just started is written in the record: its process id and
@@ -1345,7 +1563,9 @@ class Orchestrator:
         watch for the agent to go quiet."""
         self.client.mark_ready()
         self._listening = True
-        for target in (self._listen, self._asker, self._quiet_watch, self._typing):
+        # a card an agent named before this start (an earlier operator's, a reload) is never taken: it is let go first
+        self._binds.put(("let go", None, None, None))
+        for target in (self._listen, self._asker, self._quiet_watch, self._typing, self._binder):
             thread = threading.Thread(target=target, daemon=True)
             thread.start()
             self._threads.append(thread)
@@ -1808,6 +2028,7 @@ class Orchestrator:
             turn = turn.wait()
             while turn.stop_reason == "cancelled" and hand.take_resend():
                 turn = self._prompt(hand, hand.text).wait()
+            turn = self._unfold(hand, turn)
             if not self.stopping.is_set():
                 if hand.result is not None:
                     self._post_result(hand.card, turn.last_message(), hand.result.ref,
@@ -1829,6 +2050,34 @@ class Orchestrator:
                 self._let_go(hand)
                 if hand.recorded:
                     self.owner.record.end_turn(self.lane, hand.card)
+
+    def _unfold(self, hand, turn):
+        """A message about work that ended for a card (hand.result) whose turn
+        ended as the next message was taken into it (acp.Turn.folded_into):
+        once the turns that went on ended, nothing more when the agent answered
+        the card itself in them (_answered_since), else the message again, in a
+        turn of its own (_alone), at most cards.MORE_ROUNDS times. The last
+        turn, whose answer is posted by _post_result's rules."""
+        base, rounds = hand.text, 0
+        while hand.result is not None and getattr(turn, "folded_into", None) and rounds < cards.MORE_ROUNDS:
+            if not self._wait_turns(turn.folded_into) or self._answered_since(hand.card, hand.result.ref):
+                break
+            rounds += 1
+            self.owner.note("an agent's turn on a message about work for a card ended as the next message was taken "
+                            "into it, and the card got no answer, so the message was sent again on its own (lane %s)"
+                            % self.lane)
+            turn = self._alone(hand, cards.folded_text(base, hand.card))
+        return turn
+
+    def _answered_since(self, card, ref):
+        """Whether the card has had a reply since ref, its last reply as read
+        for a result, other than the operator's own posts (_own_ref), or is
+        gone. False when the board cannot be reached."""
+        try:
+            last = cards.last_reply(self.api, card)
+        except cards.BoardError:
+            return False
+        return last is None or (ref is not None and last != self._own_ref(card, ref))
 
     def _listen(self):
         """Listen for the lane's cards until the agent is stopped, each listen
@@ -1897,10 +2146,12 @@ class Orchestrator:
         request for the person's OK waits (else at a later call). A setting
         for this agent switches the session's model in place (_switch), unless
         the agent lists the model only in a session opened naming it
-        (_unlisted); that one, and one for the other agent, end this agent once
-        nothing of it runs, so the lane's next card picks its conversation up
-        naming the model, or starts the other agent (Lanes.moved_off). False
-        when the agent ended (it failed, or was ended for the setting)."""
+        (_unlisted); that one ends this agent once nothing of it runs, so the
+        lane's next card picks its conversation up naming the model
+        (Lanes.moved_off). One for the other agent has this conversation write
+        the handoff doc the other agent starts from, once nothing of it runs
+        (Lanes.switch_off). False when the agent ended (it failed, or was ended
+        for the setting)."""
         if not self._due():
             return True
         client = self.client
@@ -1916,9 +2167,12 @@ class Orchestrator:
             return self._switch(setting, pick)
         if not self._nothing_running():
             return True
-        if self.owner.moved_off(self, pick[2] if mine else agent):
-            return False
-        return True
+        if mine:
+            ended = self.owner.moved_off(self, pick[2])
+        else:
+            # the other agent: this conversation writes the handoff doc it starts from first (Lanes.switch_off)
+            ended = self.owner.switch_off(self, agent)
+        return not ended
 
     def _switch(self, setting, pick):
         """Switch the session to the model the setting asks for (pick, or the
@@ -2014,10 +2268,77 @@ class Orchestrator:
             self._hand_over(claim)
 
     def _prompt(self, hand, text):
-        """Send text to the agent for a hand-over, its turn tied to it, and return the turn."""
-        turn = self.client.start_prompt(text, tag=hand)
-        hand.turns.append(turn)
+        """Send text to the agent for a hand-over, its turn tied to it, and return the turn.
+        A message for a card sent while turns on other cards are open opens with the lines
+        naming the cards the agent's turn may hold (_bundled). Each message is numbered in the
+        order sent (hand.sent)."""
+        with self._sending:
+            lead = self._bundled(hand)
+            self._sent += 1
+            hand.sent = self._sent
+            turn = self.client.start_prompt(lead + "\n\n" + text if lead else text, tag=hand)
+            hand.turns.append(turn)
         return turn
+
+    @staticmethod
+    def _answers(hand):
+        """Whether what the agent writes last for hand is posted on its card: a
+        card's hand-over, or a message about work that ended (hand.result)."""
+        return isinstance(hand, _Hand) and (hand.mine is not None or hand.result is not None)
+
+    def _bundled(self, hand):
+        """The lines above a message for hand's card sent while turns of the
+        agent's on other such cards are still open (cards.bundle_text), for an
+        agent Claude Code runs (it takes background subagents), which can take
+        them all into one model turn: every card, in the order sent, and that
+        only the last is posted; else None."""
+        client = self.client
+        if client is None or not getattr(client, "background_subagents", False) or not self._answers(hand):
+            return None
+        others = []
+        for tag in client.open_tags():
+            if tag is not hand and self._answers(tag) and tag.card != hand.card and tag.card not in others:
+                others.append(tag.card)
+        return cards.bundle_text(others, hand.card) if others else None
+
+    def _alone(self, hand, text):
+        """Send text for hand in a turn of its own, the card's or the message's
+        again: once no turn of the agent's is open and no cycle of its own
+        runs, one such message at a time, and after each message sent before
+        hand's that is to come back too (_folded_before), so the cards come back
+        in the order they were first sent. The turn, once it ended."""
+        while not self.stopping.is_set() and self._folded_before(hand):
+            self.stopping.wait(0.2)
+        with self._solo:
+            while not self.stopping.is_set():
+                client = self.client
+                if client is not None and not client.turns_open() and not client.cycle_open():
+                    break
+                self.stopping.wait(0.2)
+            if self.stopping.is_set():
+                raise acp.AcpError("the operator is ending")
+            return self._prompt(hand, text).wait()
+
+    def _folded_before(self, hand):
+        """Whether a message sent before hand's last one, a card's or one about
+        work that ended, is still open with its last turn folded (acp.Turn.
+        folded_into): it is not yet answered, nor sent again, so it goes first.
+        One that waits for the claim of an answer read off the board's state
+        (bound) does not count: that claim may wait on the lane's claim this
+        hand holds. Holds no lock that _alone takes."""
+        with self._handed_lock:
+            earlier = [h for h in self._open_hands if h is not hand and self._answers(h) and h.sent < hand.sent
+                       and h.bound.is_set()]
+        return any(h.turns and h.turns[-1].done.is_set() and getattr(h.turns[-1], "folded_into", None)
+                   for h in earlier)
+
+    def _wait_turns(self, turns):
+        """Wait for each of turns to end. False when the agent was stopped first."""
+        for turn in turns:
+            while not turn.done.wait(1):
+                if self.stopping.is_set():
+                    return False
+        return True
 
     def _hand_over(self, claim, text=None):
         """Send the card to the agent now, whatever the agent is still doing, and
@@ -2116,6 +2437,7 @@ class Orchestrator:
             self._open_hands.discard(hand)
             if self._kept is not None and hand.mine is not None and self._kept[0] == hand.mine:
                 self._kept = None
+        self._let_go_if_quiet()
 
     def _finish(self, hand, first):
         card, mine = hand.card, hand.mine
@@ -2129,6 +2451,10 @@ class Orchestrator:
             turns.append(turn)
             if turn.stop_reason == "cancelled" and hand.take_resend():
                 return settle(self._prompt(hand, hand.text).wait())
+            # it ended as the next message was taken into its model turn: the agent may answer the card itself in
+            # the turns that went on, so they end before the card is checked (cards.finish_card)
+            if not self._wait_turns(getattr(turn, "folded_into", None) or ()):
+                raise acp.AcpError("the operator is ending")
             while not hand.bound.wait(1):
                 if self.stopping.is_set():
                     raise acp.AcpError("the operator is ending")
@@ -2136,6 +2462,8 @@ class Orchestrator:
 
         def ask(text):
             hand.text = text
+            if turns and getattr(turns[-1], "folded_into", None):
+                return settle(self._alone(hand, text))      # what follows a folded turn goes in a turn of its own
             return settle(self._prompt(hand, text).wait())
 
         def newest():
@@ -2171,6 +2499,9 @@ class Orchestrator:
                 for _ in range(done["held"]):
                     self.owner.note("an agent's reply on %s was held back: new words came on the card, so they were "
                                     "sent to the agent instead" % card)
+                for _ in range(done.get("folded", 0)):
+                    self.owner.note("an agent's turn on %s ended as the next message was taken into it, and the card "
+                                    "got no answer, so it was sent to the agent again on its own" % card)
                 if done["why"] and done["reply"] is not None:
                     self.owner.note("an agent's turn gave no full reply (%s); what it gave was posted" % done["why"])
                 elif done["released"]:
@@ -2640,12 +2971,20 @@ class Orchestrator:
     def _stray_step(self, step):
         """A blocked step with no turn open, or a worker's (its "worker"), on
         the client's reader thread: gathered for GATHER_SECONDS, then posted on
-        the card the worker was started for, else on the agent's most recent
-        card."""
-        card = self._worker_card(step.get("worker"))
-        step = {k: v for k, v in step.items() if k != "worker"}
+        the card the worker was started for, or the card of the cycle of the
+        agent's own the step was in (its "cycle"), else on the agent's most
+        recent card."""
+        worker, cycle = step.get("worker"), step.get("cycle")
+        step = {k: v for k, v in step.items() if k not in ("worker", "cycle")}
         with self._ask_lock:
-            self._stray.append((card, step))
+            one = self._workers.get(worker) if worker is not None else None
+            # the card is found after the gather (_post_stray): the one the agent named for the worker, once the
+            # board answered, else the card of its turn or cycle, which a cycle has once its result came
+            if one is not None:
+                owner = (worker, one.get("id"), one["tag"])
+            else:
+                owner = (None, None, cycle) if cycle is not None else None
+            self._stray.append((owner, step))
             if self._gathering:
                 return
             self._gathering = True
@@ -2658,7 +2997,8 @@ class Orchestrator:
         if self.stopping.is_set() or not stray:
             return
         by_card = {}
-        for card, step in stray:
+        for owner, step in stray:
+            card = self._card_for(*owner, wait=True) if owner is not None else None
             by_card.setdefault(card or self._last_card, []).append(step)
         for card, steps in by_card.items():
             if card is None:
@@ -2700,11 +3040,17 @@ class Orchestrator:
         """A tool call ended with no turn open (on the client's reader thread):
         for an agent that never starts a turn by itself (Codex), it is gathered
         for LATE_SECONDS, then the agent is told (_wake). tag is the hand-over
-        of the turn the call was started in, when known. The Claude agent's
+        of the turn the call was started in, when known: the work's card, but
+        for a Codex subagent's (its thread, agentThreadId) that the agent tied
+        to a card (_named_card, never waited for here). The Claude agent's
         workers are followed by their own ends (_worker_ended)."""
         if (self.table.get(self.agent) or {}).get("late_work") != agents.LATE_WAKE:
             return
         card = tag.card if isinstance(tag, _Hand) else None
+        raw = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
+        thread = raw.get("agentThreadId")
+        if isinstance(thread, str) and thread:
+            card = self._named_card("thread " + thread, thread, wait=False) or card
         title = acp.one_line(update.get("title") or self.client.title(update.get("toolCallId")), acp.TITLE_SHOWN)
         with self._ask_lock:
             self._late_work.append((card, title, update.get("status")))
@@ -2733,15 +3079,17 @@ class Orchestrator:
             if not self._tell_late(card, works):
                 return
 
-    def _tell_late(self, card, works):
+    def _tell_late(self, card, works, ref=None):
         """Tell the agent, in one message with no card attached (cards.late_text),
         that work it started for the card ended after the card's turn (works:
-        (title, status) of each). The card's last reply is read first (_ref_of),
-        so what the agent writes in answer is posted on the card by
+        (title, status) of each). ref is the card's last reply as read when
+        the work ended (a worker's _Result.ref); without one it is read now
+        (_ref_of). What the agent writes in answer is posted on the card by
         _post_result's rules when its turn ends (_finish_told): never after a
-        reply posted there since, the agent's own included, nor while words
+        reply posted there since ref, the agent's own included, nor while words
         wait on the card. False when the agent failed, or was stopped, first."""
-        ref = self._ref_of(card)
+        if ref is None:
+            ref = self._ref_of(card)
         if self.stopping.is_set():
             return False
         if ref is None:
@@ -2779,41 +3127,168 @@ class Orchestrator:
             return tag.card
         return None
 
+    def _subagent_started(self, key, info):
+        """A subagent the agent itself started begins, in the foreground or the
+        background (on the client's reader thread, which never waits here): the
+        board is asked, in order on the binder's thread, which card the agent
+        named for it in its call right before (_binder, cards.take_worker_card).
+        Its _Binding is kept under key at once, so everything about the
+        subagent waits for the answer where it may (_card_for). A board that
+        does not know the ask is not asked again: the subagent keeps the card
+        of its turn or cycle."""
+        binding = _Binding()
+        with self._bind_lock:
+            self._bindings[key] = binding
+            while len(self._bindings) > BINDINGS_KEPT:
+                self._bindings.pop(next(iter(self._bindings)))
+        if not self._worker_card_known:
+            binding.done.set()
+            return
+        self._binds.put(("take", key, info.get("id") or info.get("task"), binding))
+
+    def _binder(self):
+        """Ask the board, one job at a time in the order they came, which card
+        the agent named for a subagent that started (a "take"), or only to let
+        a call no subagent followed go (a "let go": the answer is ignored). A
+        take ties the subagent to the card the board gave, if any, and the
+        record then holds it (_record_workers). A board that cannot be reached
+        leaves the subagent with the card of its turn, with a line in the log,
+        and one that does not know the ask ends the asking for this agent
+        (_worker_card_known). Every job's binding is done in the end, whatever
+        happened, and nothing makes the thread end but the agent's."""
+        while not self.stopping.is_set():
+            try:
+                job, key, task, binding = self._binds.get(timeout=1)
+            except queue.Empty:
+                continue
+            if self.stopping.is_set():
+                if binding is not None:
+                    binding.done.set()
+                break       # the agent is being ended (end puts a "stop" to wake this thread)
+            try:
+                self._bind_one(job, task, binding)
+            except Exception as problem:
+                if job == "take":
+                    self.owner.note("could not ask the board which card a subagent is for (unexpected %s); it keeps "
+                                    "the card of the turn it started in (lane %s)" % (type(problem).__name__, self.lane))
+            finally:
+                if binding is not None:
+                    binding.done.set()
+
+    def _bind_one(self, job, task, binding):
+        if not self._worker_card_known:
+            return
+        try:
+            card, known = cards.take_worker_card(self.api, self.lane, self.name)
+        except cards.BoardError as problem:
+            if job == "take":
+                self.owner.note("could not ask the board which card a subagent is for (%s); it keeps the card of the "
+                                "turn it started in (lane %s)" % (problem, self.lane))
+            return
+        if not known:
+            self._worker_card_known = False
+            self.owner.note("the board does not know the ask which card a subagent is for, so subagents keep the "
+                            "card of the turn they start in (lane %s)" % self.lane)
+            return
+        if job != "take":
+            if card is not None:
+                self.owner.note("let go of a card the agent named for a subagent it did not start (lane %s)" % self.lane)
+            return
+        with self._bind_lock:
+            binding.card = card
+            if card is not None and task:
+                self._task_cards[task] = card
+                while len(self._task_cards) > BINDINGS_KEPT:
+                    self._task_cards.pop(next(iter(self._task_cards)))
+        if card is not None:
+            self.owner.note("tied a subagent to the card the agent named for it (lane %s)" % self.lane)
+            self._record_workers()
+
+    def _let_go_if_quiet(self):
+        """When nothing of the agent's runs (no turn open, no cycle of its own),
+        ask the board to let go of a card the agent named that no subagent
+        followed: the call was made inside a turn or a cycle, and the subagent
+        would have started in that same one, so it is stale now. Called as each
+        hand-over finishes and each cycle ends, both after the client read
+        any start of a subagent of that turn or cycle, so the take of that
+        subagent is queued first."""
+        client = self.client
+        if not self._worker_card_known or client is None:
+            return
+        if client.turns_open() == 0 and not client.cycle_open():
+            self._binds.put(("let go", None, None, None))
+
+    def _named_card(self, key, task, wait):
+        """The card the agent named for a subagent, or None: the binding under
+        key (waited for when wait is True, which only a caller holding no lock
+        may do; else not counted until the board answered), or the one a call
+        tied to a task of the same id (a later run of a subagent started
+        earlier). Takes only _bind_lock, which nothing takes before _ask_lock."""
+        with self._bind_lock:
+            binding = self._bindings.get(key) if key is not None else None
+        if binding is not None:
+            if wait:
+                while not binding.done.wait(1):
+                    if self.stopping.is_set():
+                        break
+            if binding.done.is_set() and binding.card is not None:
+                return binding.card
+        with self._bind_lock:
+            return self._task_cards.get(task) if task else None
+
+    def _card_for(self, key, task, tag, wait):
+        """The card everything about a subagent goes to: the card the agent
+        named for it (_named_card), else the card of the turn or cycle it was
+        started in (tag), as before any call was made."""
+        named = self._named_card(key, task, wait)
+        return named if named is not None else self._card_of(tag)
+
     def _worker_card(self, key):
         """The card the worker key was started for, or None: no such worker,
-        or its card is not known yet."""
+        or its card is not known yet. Waits for the board's answer to the ask
+        made as it started, so it is called with no lock held."""
         if key is None:
             return None
         with self._ask_lock:
             one = self._workers.get(key)
-        return self._card_of(one["tag"]) if one is not None else None
+        if one is None:
+            return None
+        return self._card_for(key, one.get("id"), one["tag"], wait=True)
 
     def _worker_started(self, key, info):
         """A subagent runs in the background (on the client's reader thread):
-        a worker for the card of the turn it was started in, which the record
-        keeps (workers) with its ID, so a restart tells the agent of it. A
-        Codex subagent (kind thread) is one too: it counts as work, and the
-        record names its thread and path."""
+        a worker for the card the agent named for it, else the card of the
+        turn it was started in, which the record keeps (workers) with its ID,
+        so a restart tells the agent of it. A Codex subagent (kind thread) is
+        one too: it counts as work, and the record names its thread and path."""
         with self._ask_lock:
+            # a run of a worker that paused (acp.PAUSED) told by a call of its own replaces the paused one
+            for other in [k for k, one in self._workers.items() if k != key and one.get("paused")
+                          and info.get("id") and one.get("id") == info.get("id")]:
+                del self._workers[other]
             self._workers[key] = {name: info.get(name) for name in ("name", "tag", "id", "call", "path")}
             self._workers[key]["kind"] = info.get("kind") or "task"
         self._record_workers()
 
     def _record_workers(self):
-        """The record's workers: each worker running now, with its card, name,
-        ID and, for a Claude worker the Agent call that first started it, for a
-        Codex one its path (see the top of this file). Written whenever one
-        starts or ends, and not at all once the agent is being ended
-        (stopping): the ends Claude Code and its adapter report as they shut
-        down are not written, so the record holds exactly the workers that were
-        running when the end began, which are the ones it cut off."""
-        if self.stopping.is_set():
-            return
-        with self._ask_lock:
-            kept = [{"card": self._card_of(one["tag"]), "name": one["name"], **{
-                name: one[name] for name in ("id", "call", "path") if one.get(name)}}
-                for one in self._workers.values()]
-        self._record_own(workers=[one for one in kept if one["card"] is not None])
+        """The record's workers: each worker running now, with its card (the
+        one the agent named for it, else its turn's: _card_for), name, ID and,
+        for a Claude worker the Agent call that first started it, for a Codex
+        one its path (see the top of this file). Written whenever one starts or
+        ends, and once the board said which card the agent named for one
+        (_binder), one write at a time, so the later write is the newer list;
+        and not at all once the agent is being ended (stopping): the ends
+        Claude Code and its adapter report as they shut down are not written,
+        so the record holds exactly the workers that were running when the end
+        began, which are the ones it cut off."""
+        with self._record_workers_lock:
+            if self.stopping.is_set():
+                return
+            with self._ask_lock:
+                kept = [{"card": self._card_for(key, one.get("id"), one["tag"], wait=False), "name": one["name"], **{
+                    name: one[name] for name in ("id", "call", "path") if one.get(name)}}
+                    for key, one in self._workers.items()]
+            self._record_own(workers=[one for one in kept if one["card"] is not None])
 
     def _worker_ended(self, key, info, status):
         """A worker ended (on the client's reader thread), matched by the
@@ -2824,7 +3299,17 @@ class Orchestrator:
         end (_cycle_ended), else a message telling the agent of it once it is
         quiet (_settle_ends). The card's last reply is read at once, on a
         thread of its own (_read_ref), before the agent can write about the
-        end, so a reply the agent then posts there itself is told apart."""
+        end, so a reply the agent then posts there itself is told apart. An
+        end that is only a pause (acp.PAUSED: the worker waits on background
+        work of its own) is none: the worker runs on, and nothing is posted
+        or told for it; its next end is its real one."""
+        if status == acp.PAUSED:
+            with self._ask_lock:
+                if key in self._workers:
+                    self._workers[key]["paused"] = True
+            self.owner.note("a worker paused to wait on background work of its own, so nothing is posted until it "
+                            "ends (lane %s)" % self.lane)
+            return
         with self._ask_lock:
             gone = self._workers.pop(key, None)
         self._looked = False        # something ran outside the listen loop: a due handoff looks for its moment again
@@ -2839,7 +3324,14 @@ class Orchestrator:
             self.owner.note("a worker stopped for the handoff left its note, so nothing is posted for it (lane %s)"
                             % self.lane)
             return
-        result = _Result(self._card_of(info["tag"]), info["run"], key, info["name"], status)
+        task = info.get("id") or info.get("task")
+        with self._bind_lock:
+            binding = self._bindings.get(key)
+        result = _Result(self._card_for(key, task, info["tag"], wait=False), info["run"], key, info["name"], status)
+        if binding is not None and not binding.done.is_set():
+            # it ended within moments of starting, before the board said which card the agent named for it: the
+            # card of its turn holds until that is known (_read_ref), ahead of its card's last reply
+            result.later = (key, task)
         with self._results_cv:
             self._results.append(result)
             start, self._settling_ends = not self._settling_ends, True
@@ -2851,8 +3343,20 @@ class Orchestrator:
 
     def _read_ref(self, result):
         """A worker's result's ref: its card's last reply, read once no
-        hand-over of the card that holds a claim is open (_ref_of)."""
+        hand-over of the card that holds a claim is open (_ref_of). A result
+        whose worker ended before the board said which card the agent named
+        for it (later) takes that card first, while nothing took the result:
+        a cycle that answered the end meanwhile keeps it on its turn's card,
+        as before any call (_cycle_ended)."""
         try:
+            later = result.later
+            if later is not None:
+                named = self._named_card(*later, wait=True)
+                with self._results_cv:
+                    if result.later is not None and result.state == "pending" and named is not None:
+                        result.card = named
+                    result.later = None
+                    self._results_cv.notify_all()
             if result.card is not None:
                 result.ref = self._ref_of(result.card)
         finally:
@@ -2887,8 +3391,19 @@ class Orchestrator:
         a turn took over (taken) holds no words of its own: an end it took in
         on its own card's turn is carried by that turn's reply, and any other
         is told to the agent once it is quiet (_settle_ends)."""
+        self._let_go_if_quiet()
         with self._ask_lock:
             mine = [r for r in self._results if r.state == "pending" and r.run is not None and r.run in cycle.runs]
+            for result in mine:
+                result.later = None     # answered before the board said which card was named: its turn's, as before
+        if mine:
+            # the workers it started are for the card of the first end it answered: what a cycle ran before a
+            # prompt was taken into it is the cycle's (acp.py), so a cycle a turn took over is no exception
+            cycle.card = mine[0].card
+            with self._ask_lock:
+                launched = any(one["tag"] is cycle for one in self._workers.values())
+            if launched:
+                self._record_workers()
         if cycle.taken is not None:
             tag = cycle.taken.tag
             own = isinstance(tag, _Hand) and tag.mine is not None
@@ -2903,11 +3418,6 @@ class Orchestrator:
                 self.owner.note("an agent wrote with no turn open about no worker's end the operator knows of; "
                                 "nothing was posted (lane %s)" % self.lane)
             return
-        cycle.card = mine[0].card
-        with self._ask_lock:
-            launched = any(one["tag"] is cycle for one in self._workers.values())
-        if launched:
-            self._record_workers()
         text = cycle.last_message()
         if not text.strip():
             self._settle(mine, "dropped")
@@ -3102,7 +3612,14 @@ class Orchestrator:
                     if card is None:
                         self.owner.note("a worker an agent started ended, with no card to name (lane %s)" % self.lane)
                         continue
-                    if not self._tell_late(card, [(r.name, r.status) for r in results]):
+                    # measured against the card's last reply as it was when the newest of these workers ended
+                    # (_read_ref), so a reply posted there since, the agent's own included, means it is not posted
+                    for result in results:
+                        while not result.ref_ready.wait(1):
+                            if self.stopping.is_set():
+                                return
+                    ref = results[-1].ref if results[-1].card == card else None
+                    if not self._tell_late(card, [(r.name, r.status) for r in results], ref):
                         return
         finally:
             # an end that came as this thread was ending starts it again
@@ -3222,9 +3739,30 @@ class Orchestrator:
         self._left_is_due()
         marks = self._own().get("handoff")
         stage = marks.get("stage") if isinstance(marks, dict) else None
+        if stage == "written" and _switch_unwanted(self.owner, marks):
+            # the setting went back before the conversation ended for its switch doc: the doc is not used
+            self._unswitch(marks)
+            marks = self._own().get("handoff")
+            stage = marks.get("stage") if isinstance(marks, dict) else None
         if stage in ("written", "fresh due"):
             return stage
         return "due" if stage in ("due", "winding") and self._handoff_due() else None
+
+    def _unswitch(self, marks):
+        """The kept doc of a switch (marks, stage written) is not used: the
+        agent model setting no longer asks for the agent it was written for,
+        so the handoff is cleared, or is due again when the conversation is at
+        or above the threshold (the doc stays in the handoffs folder), with a
+        line in the log."""
+        with self._handoff_lock:
+            if self._own().get("handoff") != marks:
+                return
+            handoff = _unswitched(marks, self._own().get("usage"), self.owner)
+            self._record_own(handoff=handoff)
+            if handoff is not None:
+                self._looked = self._moment_said = False
+                self._handoff_skips = set()
+        self.owner.note(_unswitched_words(self.lane, marks))
 
     def handoff_marks(self):
         """The record's handoff of this conversation (a copy), or None."""
@@ -3407,10 +3945,94 @@ class Orchestrator:
         self.owner.list_doc(self.lane, path)
         return path, text
 
+    def write_switch_doc(self, agent):
+        """The agent model setting moved the project to agent, the other one,
+        and nothing of this conversation runs (Lanes.switch_off, on the listen
+        thread, the lane taking no card): the conversation writes the handoff
+        doc the other agent starts from, with the person's handoff skill, in a
+        turn of the operator's own, as write_handoff's. The plan's marks do not
+        apply to it: a limit left is enough (_handoff_wait). Returns
+        ("kept", path, text) with the record saying written (with switch: agent)
+        and the doc made 0600 and listed; ("out", words) when the agent
+        answered with its own usage-limit error (acp.plan_used_up), the record
+        still saying writing, for the caller to put back (_switch_back);
+        ("failed", why) with the handoff put back as it was, for a turn that
+        could not go (no folder, no skill, a turn that could not be sent) or
+        did not end in a doc, or one whose program ended; None when the
+        operator ended meanwhile, which puts the handoff back too. The record
+        says writing for the whole turn (the stage mid_turn names), and holds
+        what the handoff was before (before) to put back."""
+        handoffs, skill, why = self._handoff_places()
+        path = _doc_path(handoffs, self.lane, self.name, now()) if why is None else None
+        if why is None and path is None:
+            why = "no free name for its doc in the project's handoffs folder"
+        if why is not None:
+            self.owner.note("the switch doc of lane %s was not written (%s)" % (self.lane, why))
+            return "failed", why
+        with self._handoff_lock:
+            before = self._own().get("handoff")
+            before = dict(before) if isinstance(before, dict) else None
+            notes = _notes(before)
+            since = int(now())
+            self._record_own(handoff={"stage": "writing", "since": since, "doc": path, "tries": 1, "switch": agent,
+                                      "before": before})
+        label = (self.table.get(agent) or {}).get("label") or agent
+        self.owner.note("asked the agent of lane %s to write its handoff doc with the handoff skill, since the agent "
+                        "model setting moves the project to %s" % (self.lane, label))
+        left = [(one["name"], one["card"], one["path"]) for one in notes if os.path.isfile(one["path"])]
+        tag = _HandoffTurn()
+        try:
+            turn = self.client.start_prompt(cards.switch_text(label, skill, path, _day(now()), left, name=self.name),
+                                            tag=tag)
+        except acp.AcpError as problem:
+            self._handoff_cut(since, 1, "the turn could not be sent (%s)" % _short(problem))
+            self._fail(str(problem))
+            return ("failed", self.failed) if self.failed is not None else None
+        self._handoff_wait(turn, tag, plan_marks=False)
+        refused = turn.error is not None and not isinstance(turn.error, acp.AcpClosed)
+        if (turn.error is not None and not refused) or self.stopping.is_set():
+            self._handoff_cut(since, 1, "its turn did not end (%s)" % _short(turn.error or self.failed
+                                                                              or "the agent ended"))
+            if turn.error is not None and not self.stopping.is_set():
+                self._fail(str(turn.error))
+            # a program that ended is a turn that failed; the operator's own end is none of the agent's doing
+            return ("failed", self.failed) if self.failed is not None else None
+        if refused and acp.plan_used_up((self.table.get(self.agent) or {}).get("limit_error"), turn.error):
+            return "out", _limit_words(self.table[self.agent]["limit_error"], turn.error)
+        if turn.blocked:
+            self.owner.note("auto mode blocked %d step(s) in the switch doc turn of lane %s; nothing was posted for "
+                            "them" % (len(turn.blocked), self.lane))
+        text = None
+        if refused:
+            why = "its agent refused the turn (%s)" % _short(turn.error)
+        elif tag.words:
+            why = "the person answered its request for an OK with words, which stop the turn"
+        elif tag.stopped:
+            why = tag.stopped
+        elif turn.stop_reason != "end_turn":
+            why = "its turn ended with %s, not end_turn" % _short(turn.stop_reason or "no stop reason")
+        else:
+            text, why = _handoff_doc(path)
+        if why is not None:
+            self._switch_back(why)
+            return "failed", why
+        with self._handoff_lock:
+            self._record_own(handoff={"stage": "written", "since": int(now()), "doc": path, "tries": 1,
+                                      "switch": agent})
+        self.owner.note("the agent of lane %s wrote its handoff doc for the switch to %s (%s, %d bytes) in the "
+                        "project's handoffs folder" % (self.lane, label, os.path.basename(path),
+                                                       len(text.encode("utf-8"))))
+        _owner_only(path)
+        for one in notes:
+            _owner_only(one["path"])        # the notes it names are this account's alone too
+        self.owner.list_doc(self.lane, path)
+        return "kept", path, text
+
     def _running_workers(self):
         """[(key, name, card)] of each worker running now, oldest first."""
         with self._ask_lock:
-            return [(key, one["name"], self._card_of(one["tag"])) for key, one in self._workers.items()]
+            return [(key, one["name"], self._card_for(key, one.get("id"), one["tag"], wait=False))
+                    for key, one in self._workers.items()]
 
     def _note_of(self, key):
         """The note file named for the worker key at the handoff (the record's
@@ -3540,20 +4162,22 @@ class Orchestrator:
                 return name, int(used)
         return None
 
-    def _handoff_wait(self, turn, tag):
+    def _handoff_wait(self, turn, tag, plan_marks=True):
         """Wait for the handoff turn's end. One that does not end within
         HANDOFF_TURN_SECONDS is stopped (tag.stopped says so), and so is one
         under way when the Claude plan's five-hour or weekly window, or its
         weekly Fable window for a conversation on Fable, reaches
         HANDOFF_LIMIT_STOP (_limit_near), which counts no try (tag.uncounted);
         one that does not end HANDOFF_STOP_SECONDS after its stop fails the
-        agent. Returns once the turn ended, or the agent ended."""
+        agent. plan_marks False (a switch doc, write_switch_doc): the plan's
+        marks do not stop the turn, and only the time limit does. Returns once
+        the turn ended, or the agent ended."""
         ends = time.monotonic() + HANDOFF_TURN_SECONDS
         while not turn.done.wait(1):
             if self.stopping.is_set():
                 return
             if tag.stopped is None:
-                near = self._limit_near(HANDOFF_LIMIT_STOP)
+                near = self._limit_near(HANDOFF_LIMIT_STOP) if plan_marks else None
                 if near is not None:
                     tag.stopped = ("the Claude plan's %s limit reached %d%%, at or above %d%%, so its turn was stopped"
                                    % (LIMIT_NAMES.get(near[0], near[0]), near[1], HANDOFF_LIMIT_STOP))
@@ -3579,13 +4203,37 @@ class Orchestrator:
         """The handoff rolled back: the record says due again (since: when it
         became due), with its tries, so it is tried again at the next safe
         moment, with no limit to the tries. The conversation goes on; a file the
-        turn left is not removed."""
+        turn left is not removed. A switch doc's turn (the marks carry switch)
+        puts the handoff back as it was instead (_switch_back)."""
+        with self._handoff_lock:
+            marks = self._own().get("handoff")
+            switching = isinstance(marks, dict) and isinstance(marks.get("switch"), str)
+        if switching:
+            self._switch_back(why)
+            return
         with self._handoff_lock:
             notes = _notes(self._own().get("handoff"))     # the notes stopped workers left stay named
             self._record_own(handoff={"stage": "due", "since": since, "doc": None, "tries": tries,
                                       **({"notes": notes} if notes else {})})
         self.owner.note("the handoff of lane %s did not go ahead (%s); the conversation goes on, and the handoff "
                         "is tried again at its next safe moment (try %d done)" % (self.lane, why, tries))
+
+    def _switch_back(self, why):
+        """The switch doc was not written (why): the handoff goes back as it
+        was before the turn (the marks' before, or none), and the file the
+        marks name as the conversation read back (read_back), when it sits in
+        the lane's handoffs folder, is removed. Nothing when the marks are not
+        a switch doc's."""
+        with self._handoff_lock:
+            marks = self._own().get("handoff")
+            if not (isinstance(marks, dict) and isinstance(marks.get("switch"), str)):
+                return
+            before = marks.get("before")
+            self._record_own(handoff=dict(before) if isinstance(before, dict) else None)
+            read_back = marks.get("read_back")
+        _remove_read_back(self.owner, self.lane, read_back)
+        self.owner.note("the switch doc of lane %s was not written (%s); the handoff is back as it was"
+                        % (self.lane, why))
 
     def _handoff_cut(self, since, tries, why):
         """The handoff turn was cut short by the agent's end: its program ended,
@@ -3755,10 +4403,15 @@ class Orchestrator:
                 count = before["count"] + 1
             fields["failures"] = {"card": failing.card, "count": count}
             if crash and self._pending is None and self.client is not None:
-                # the subagents that stopped with it for this card: the workers of other cards are told of
-                # on their own cards when the agent is back (the record's workers, _take_up_again)
+                # the subagents that stopped with it for this card: a worker the record names for another
+                # card, the one the agent's call tied it to included, is told of there when the agent is back
+                # (the record's workers, _take_up_again), so it goes by the record, which nothing writes once
+                # the agent is being ended; one the record does not name, in the foreground say, by its turn
+                recorded = {one["id"]: one.get("card") for one in self._own().get("workers") or []
+                            if isinstance(one, dict) and isinstance(one.get("id"), str)}
                 lost = [{name: one[name] for name in ("name", "id", "path") if one.get(name)}
-                        for one in self.client.subagents() if self._card_of(one["tag"]) in (None, failing.card)]
+                        for one in self.client.subagents()
+                        if recorded.get(one["id"], self._card_of(one["tag"])) in (None, failing.card)]
                 crashed = {"card": failing.card, "reason": self.failed, "count": count,
                            "subagents": lost, "lines": self.client.stderr_tail()}
                 if count < FAILS_PER_CARD:
@@ -3812,6 +4465,7 @@ class Orchestrator:
         self.stopping.set()
         with self._ask_ready:
             self._ask_ready.notify_all()
+        self._binds.put(("stop", None, None, None))     # the binder ends at once, not at its next look
         if self.client is not None:
             self._close()
         self.api.abort()
@@ -3821,6 +4475,415 @@ class Orchestrator:
         for thread in list(self._threads):
             if thread is not threading.current_thread():
                 thread.join(max(0.1, ends - time.monotonic()))
+
+
+# -- a conversation read back, and the second program the operator starts for a lane
+
+READ_BACK_HEADINGS = {"user_message_chunk": "Message to the agent", "agent_message_chunk": "The agent",
+                      "agent_thought_chunk": "The agent's thinking"}
+HELPER_ENDED = "the operator ended first"      # why a helper the operator ended before its program ran started none
+
+
+def _read_back_path(handoffs, name, at):
+    """The file a conversation of the code name name is read back into, in the lane's handoffs folder, at the epoch
+    seconds at, local time: conversation-<name>-<yyyymmdd-hhmmss>.txt (a slash in the name is written as an
+    underscore). It is .txt so that nothing takes it for a doc: docs, handover.md and notes are .md."""
+    return os.path.join(handoffs, "%s%s-%s.txt" % (READ_BACK, (name or "agent").replace("/", "_"),
+                                                   time.strftime("%Y%m%d-%H%M%S", time.localtime(at))))
+
+
+def _read_back_head(name, label, session, project, at):
+    """The first line of a conversation read back (_ReadBack): which conversation it is and when it was read."""
+    stamp = time.localtime(at)
+    return ("The conversation %s (%s, session %s) on the project %s, as %s read it back from its saved file on %s at "
+            "%s. Oldest first; the newest part is at the end."
+            % (name, label, session, project, label, time.strftime("%Y-%m-%d", stamp), time.strftime("%H:%M", stamp)))
+
+
+def _compact(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _block_text(block):
+    """The words of one content block of a message, or None: text as it is, a link as "Linked: <uri>", a resource
+    as its text else its uri, an image or audio as [image] or [audio]."""
+    if not isinstance(block, dict):
+        return None
+    kind = block.get("type")
+    if kind == "text":
+        return block["text"] if isinstance(block.get("text"), str) else None
+    if kind == "resource_link":
+        return "Linked: %s" % block["uri"] if isinstance(block.get("uri"), str) else None
+    if kind == "resource":
+        one = block.get("resource") if isinstance(block.get("resource"), dict) else {}
+        if isinstance(one.get("text"), str):
+            return one["text"]
+        return one["uri"] if isinstance(one.get("uri"), str) else None
+    if kind in ("image", "audio"):
+        return "[%s]" % kind
+    return None
+
+
+def _tool_text(item):
+    """The words of one item of a tool call's content, or None: a block of content as that block, a diff as
+    "Changed file: <path>", a terminal as "[terminal <id>]"."""
+    if not isinstance(item, dict):
+        return None
+    kind = item.get("type")
+    if kind == "content":
+        return _block_text(item.get("content"))
+    if kind == "diff":
+        return "Changed file: %s" % item["path"] if isinstance(item.get("path"), str) else None
+    if kind == "terminal":
+        return "[terminal %s]" % item["terminalId"] if isinstance(item.get("terminalId"), str) else None
+    return None
+
+
+class _ReadBack:
+    """The conversation an agent sends back at session/load, written as plain text into one private file (0600) as
+    the updates come, on the client's reader thread, so none of it is held in memory but the titles of the newest
+    READ_BACK_TITLES tool calls (add is the client's history sink, acp.Client.resume_session).
+
+    The file starts with a line naming the conversation (head) and goes on in sections, oldest first, each a line
+    "=== <heading> ===" (plain markers, since the content may hold Markdown) and its words, then a blank line:
+    a message to the agent, the agent's own message, its thinking (chunks of one kind with the same message id, or
+    none, that follow one another are one section; a machine update between them splits nothing), a tool call (its
+    title, kind and status, its input as compact JSON, its content), an update of one (the title its id gave, its
+    status, its content, else its output) and a plan. Usage reports and every other kind of update, which are the
+    agent's machine talk, are left out.
+
+    The file is made new with O_EXCL, after the earlier conversation files in its folder (a run that was cut off left
+    them) were removed. problem is why a write failed, once one did, and after it nothing more is written. close
+    returns (bytes, lines) as written."""
+
+    def __init__(self, path, head):
+        self.path = path
+        self.problem = None
+        self.bytes = self.lines = 0
+        self._lock = threading.Lock()
+        self._closed = False
+        self._chunk = None              # (the kind, the message id) of the section chunks are being joined into
+        self._open = False              # a section is open: its words may go on, and it ends with a blank line
+        self._tail = "\n"               # the last character written
+        self._titles = {}               # tool call id -> its title, the newest READ_BACK_TITLES
+        folder = os.path.dirname(path)
+        try:
+            for name in os.listdir(folder):
+                other = os.path.join(folder, name)
+                if name.startswith(READ_BACK) and name.endswith(".txt") \
+                        and (os.path.islink(other) or not os.path.isdir(other)):
+                    try:
+                        os.unlink(other)        # a link is removed, never followed
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        self._file = os.fdopen(fd, "wb")
+        self._write(head + "\n\n")
+
+    def _write(self, text):
+        if not text:
+            return
+        data = text.encode("utf-8", "replace")
+        self._file.write(data)
+        self.bytes += len(data)
+        self.lines += data.count(b"\n")
+        self._tail = text[-1]
+
+    def _end(self):
+        """The section open, if any, ends with a blank line."""
+        if self._open:
+            if self._tail != "\n":
+                self._write("\n")
+            self._write("\n")
+            self._open = False
+        self._chunk = None
+
+    def _section(self, heading, lines):
+        self._end()
+        self._write("=== %s ===\n" % heading)
+        for line in lines:
+            self._write(line if line.endswith("\n") else line + "\n")
+        self._write("\n")
+
+    def add(self, update):
+        """One update of the history, written. Never raises: a write that fails is kept as the problem."""
+        with self._lock:
+            if self._closed or self.problem is not None or not isinstance(update, dict):
+                return
+            try:
+                self._add(update)
+            except (OSError, ValueError) as problem:
+                self.problem = "the conversation file could not be written (%s)" % (
+                    getattr(problem, "strerror", None) or type(problem).__name__)
+
+    def _add(self, update):
+        kind = update.get("sessionUpdate")
+        if kind in READ_BACK_HEADINGS:
+            words = _block_text(update.get("content"))
+            if not words:
+                return
+            key = (kind, update["messageId"] if isinstance(update.get("messageId"), str) else None)
+            if self._chunk != key:
+                self._end()
+                self._write("=== %s ===\n" % READ_BACK_HEADINGS[kind])
+                self._open, self._chunk = True, key
+            self._write(words)
+        elif kind == "tool_call":
+            ident = update.get("toolCallId")
+            title = " ".join(str(update.get("title") or "untitled").split())[:READ_BACK_TITLE]
+            if isinstance(ident, str):
+                self._titles.pop(ident, None)
+                self._titles[ident] = title
+                while len(self._titles) > READ_BACK_TITLES:
+                    del self._titles[next(iter(self._titles))]
+            lines = []
+            if update.get("rawInput") is not None:
+                lines.append("Input: " + _compact(update["rawInput"]))
+            lines += self._content(update)
+            self._section("Tool call: %s (%s, %s)" % (title, update.get("kind") or "other",
+                                                      update.get("status") or "pending"), lines)
+        elif kind == "tool_call_update":
+            lines = self._content(update)
+            if not lines and update.get("rawOutput") is not None:
+                raw = update["rawOutput"]
+                lines = ["Output: " + (raw if isinstance(raw, str) else _compact(raw))]
+            if not lines:
+                return          # a change of status alone says nothing
+            ident = update.get("toolCallId")
+            title = self._titles.get(ident) or (ident if isinstance(ident, str) else "a tool call")
+            status = update.get("status")
+            self._section("Tool call update: %s%s" % (title, " (%s)" % status if isinstance(status, str) else ""),
+                          lines)
+        elif kind == "plan":
+            entries = update.get("entries") if isinstance(update.get("entries"), list) else []
+            self._section("Plan", ["- [%s] %s" % (one.get("status") or "pending", one.get("content") or "")
+                                   for one in entries if isinstance(one, dict)])
+
+    @staticmethod
+    def _content(update):
+        items = update.get("content") if isinstance(update.get("content"), list) else []
+        return [words for words in (_tool_text(item) for item in items) if words]
+
+    def close(self):
+        """The file ends: (bytes, lines) as written. An update that comes after it is ignored."""
+        with self._lock:
+            if not self._closed:
+                self._closed = True
+                try:
+                    self._end()
+                    self._file.close()
+                except (OSError, ValueError) as problem:
+                    if self.problem is None:
+                        self.problem = "the conversation file could not be written (%s)" % (
+                            getattr(problem, "strerror", None) or type(problem).__name__)
+            return self.bytes, self.lines
+
+
+class _Helper(Orchestrator):
+    """An orchestrator that never listens and is never in Lanes._running: the operator's second program for a lane,
+    started to read its conversation back (read_back) and to write its handoff doc in a session of its own. It is
+    started the way any agent is (Orchestrator._launch: the pinned program, the sign-in check, MARK_ENV), and its
+    program is recorded in the lane's pid fields (_record_program) while it runs, so an operator that dies leaves
+    nothing the next one cannot end (Lanes.end_leftovers), and cleared once it ends (_done). It judges no usage,
+    hears no worker, posts nothing and writes none of the lane's own record fields."""
+
+    def _client(self, argv, env):
+        return acp.Client(argv, self.folder, env, on_permission=self._refuse,
+                          limits_file=self.owner.limits_file if self.agent == "claude" else None)
+
+    def _fail(self, reason, hand=None, crash=False):
+        """The program ended or broke: it counts as failed and ends. The lane's record is never written."""
+        with self._fail_lock:
+            if self.stopping.is_set():
+                return
+            self.failed = _short(reason)
+            self.stopping.set()
+        self.owner.note("the helper agent of lane %s failed: %s" % (self.lane, self.failed))
+        if self.client is not None:
+            self.client.close()
+
+    def _limit_near(self, mark=HANDOFF_LIMIT_MARK):
+        return None     # no plan mark applies to a helper
+
+    def _record_own(self, **fields):
+        pass            # the fields are the lane's conversation's, which a helper is not
+
+    def _refuse(self, request):
+        """A request for the person's OK comes to a helper, which has no card and no one to ask: it is answered at
+        once with its reject_once option, or the session is cancelled when it has none. The log names the step;
+        nothing is posted."""
+        option = next((one for one in request.options if one.get("kind") == "reject_once"), None)
+        try:
+            if option is not None:
+                self.client.answer_permission(request.id, option["optionId"])
+            else:
+                self.client.cancel()
+        except acp.AcpError:
+            pass
+        self.owner.note("refused a request for an OK from the helper agent of lane %s (%s): no one can answer it there"
+                        % (self.lane, request.title or "a step"))
+
+    def _open(self, table):
+        """Start the program and initialize it, recording its program in the lane's pid fields. Raises Refusal when it
+        cannot start (its words) or the operator ended this helper first, acp.AcpError when it will not initialize;
+        the caller ends it (_done). Lanes.close_all can end a helper before its client is made or while it starts,
+        when end() has no program to reach: the program is then never started, or ended at once."""
+        self.owner._await_copies(self.agent)
+        argv, env = self._launch(table)
+        self.table = table
+        if self.stopping.is_set():
+            raise Refusal(HELPER_ENDED, "stopped")
+        self.client = self._client(argv, env)
+        self.client.start()
+        if self.stopping.is_set():
+            self.client.close()
+            raise Refusal(HELPER_ENDED, "stopped")
+        self._record_program()
+        self.client.initialize()
+
+    def _done(self):
+        """Close the session, end the program, and clear the lane's pid fields."""
+        self.close_session()
+        self.end()
+        self.owner.record.update(self.lane, pid=None, pid_start=None)
+
+    def read_back(self, entry, path):
+        """Start the agent's program again and have it load the conversation the record entry names (session/load,
+        which uses no model, so it works with the agent's plan used up), written as plain text into the file path
+        (_ReadBack, in the lane's handoffs folder) as it comes. (bytes, lines, None) of the file once the
+        conversation was read; (None, None, why) with no file left when it could not be: the program would not
+        start, the agent offers no session/load or no longer knows the conversation, its load did not answer in
+        time (acp.PICK_UP_SECONDS) or the file could not be written. The program is always ended."""
+        writer, why, table = None, None, self.owner.table
+        try:
+            self._open(table)
+            if self.client.capabilities.get("loadSession") is not True:
+                why = "its agent offers no session/load"
+            else:
+                head = _read_back_head(entry.get("name"), self._label(table), entry.get("session"), self.project,
+                                       now())
+                writer = _ReadBack(path, head)
+                self.client.resume_session(entry.get("session"), self.folder, "load", history=writer.add)
+        except Refusal as refused:
+            why = _short(refused)
+        except acp.AcpError as problem:
+            why = _short(problem)
+        except OSError as problem:
+            why = "the conversation file could not be written (%s)" % (problem.strerror or type(problem).__name__)
+        finally:
+            done = writer.close() if writer is not None else None
+            if why is None and writer is not None and writer.problem is not None:
+                why = writer.problem
+            self._done()
+        if why is not None:
+            if writer is not None:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+            return None, None, why
+        return done[0], done[1], None
+
+    def _operator_ended(self):
+        """Whether the operator ended this helper (Lanes.close_all): it is stopping and did not fail."""
+        return self.stopping.is_set() and self.failed is None
+
+    def _count_session(self):
+        """The session just opened is added to the lane's past conversations at once (the newest PAST_KEPT), which
+        the board counts as board use (server._operator_session_ids), so its tokens are counted though it is
+        never the lane's own conversation."""
+        entry = self.owner.record.get(self.lane) or {}
+        past = [x for x in entry.get("past_sessions") or [] if isinstance(x, str)]
+        if self.client.session_id not in past:
+            self.owner.record.update(self.lane, past_sessions=(past + [self.client.session_id])[-PAST_KEPT:])
+
+    def write_doc(self, old, transcript, size, lines, words, partial):
+        """Start this helper's agent (the agent the project moves to, as the setting asks) in a session of its own,
+        set up as a new conversation on it would be (the setting's model, else the entry's default, its effort and
+        Auto mode), in the project's folder and given the lane's handoffs folder, and ask it to write the handoff
+        doc of the old conversation, old (its record entry), which its own agent could not write, because its plan's
+        usage limit is reached (words is what that agent said), from the file transcript the conversation was read
+        back into (size bytes, lines lines; Lanes._elsewhere_doc, _Helper.read_back). partial is the file the old
+        agent began its own doc in, when it holds something, else None. It runs the person's handoff skill and
+        writes the one file the message names (cards.separate_text), which is read as any handoff turn's doc is
+        (_handoff_doc). The turn has the time limit of any handoff turn and no plan mark; a request for the person's
+        OK is refused at once (_refuse). The session's id is a past conversation of the lane at once
+        (_count_session). Returns ("kept", path, text); ("out", words) when this agent's own usage-limit error
+        (acp.plan_used_up) refused the turn too, so both plans are used up; ("failed", why) for anything else (no
+        skill or folder, a program that would not start, a turn that was refused, stopped, did not end well or
+        wrote no usable doc); None when the operator ended. The program is always ended."""
+        outcome = None
+        try:
+            outcome = self._write_doc(old, transcript, size, lines, words, partial)
+        except Refusal as refused:
+            outcome = None if self._operator_ended() else ("failed", _short(refused))
+        except acp.AcpError as problem:
+            outcome = None if self._operator_ended() else ("failed", _short(problem))
+        finally:
+            self._done()
+        return outcome
+
+    def _write_doc(self, old, transcript, size, lines, words, partial):
+        table = self.owner.table
+        self._open(table)
+        entry = table[self.agent]
+        self._follows = self.owner.setting or ""
+        pick = self.owner.pick_for(self.agent, self._follows)
+        self.client.new_session(self.folder, meta=self._meta(entry, pick), directories=self._directories())
+        self._count_session()
+        self._set_up(entry, "", entry.get("effort"), None, pick)
+        handoffs, skill, why = self._handoff_places()
+        if why is not None:
+            return "failed", why
+        path = _doc_path(handoffs, self.lane, old.get("name"), now())
+        if path is None:
+            return "failed", "no free name for its doc in the project's handoffs folder"
+        old_entry = table.get(old.get("agent")) or {}
+        old_label = old_entry.get("label") or old.get("agent")
+        text = cards.separate_text(old_label, entry.get("label") or self.agent, old_entry.get("plan") or old_label,
+                                   words, old.get("name"), transcript, size, lines, partial, skill, path, _day(now()))
+        self.owner.note("asked a separate %s agent to write the handoff doc of lane %s from its saved conversation, "
+                        "with the handoff skill" % (self._label(table), self.lane))
+        tag = _HandoffTurn()
+        try:
+            turn = self.client.start_prompt(text, tag=tag)
+        except acp.AcpError as problem:
+            if self._operator_ended():
+                return None
+            self._fail(str(problem))
+            return "failed", "the turn could not be sent (%s)" % _short(problem)
+        self._handoff_wait(turn, tag, plan_marks=False)
+        if self._operator_ended():
+            return None
+        if self.failed is not None:
+            return "failed", self.failed        # it did not end once it was stopped
+        refused = turn.error is not None and not isinstance(turn.error, acp.AcpClosed)
+        if turn.error is not None and not refused:
+            self._fail(str(turn.error))
+            return "failed", "its program ended (%s)" % _short(turn.error)
+        if refused and acp.plan_used_up(entry.get("limit_error"), turn.error):
+            return "out", _limit_words(entry["limit_error"], turn.error)
+        if turn.blocked:
+            self.owner.note("auto mode blocked %d step(s) in the separate agent's turn of lane %s; nothing was posted "
+                            "for them" % (len(turn.blocked), self.lane))
+        text = None
+        if refused:
+            why = "its agent refused the turn (%s)" % _short(turn.error)
+        elif tag.stopped:
+            why = tag.stopped
+        elif turn.stop_reason != "end_turn":
+            why = "its turn ended with %s, not end_turn" % _short(turn.stop_reason or "no stop reason")
+        else:
+            text, why = _handoff_doc(path)
+        if why is not None:
+            return "failed", why
+        return "kept", path, text
 
 
 def _crash_reason(reason):
@@ -3835,6 +4898,63 @@ def _crash_reason(reason):
 
 def _short(words):
     return " ".join(str(words).split())[:200]
+
+
+def _limit_words(kind, error):
+    """What an agent's own usage-limit error (acp.plan_used_up says so, for an agent of
+    this kind) says, in its own words: Claude Code's message after "Internal error: ",
+    Codex's data message."""
+    if kind == "claude":
+        return _short(error.said[len(acp.INTERNAL_ERROR_WORDS):])
+    return _short((error.data or {}).get("message") or "")
+
+
+def _switch_unwanted(owner, marks):
+    """Whether marks, a kept doc's, say it was written to move the project to an agent (switch) that the
+    agent model setting the owner heard last no longer asks for. False for a doc with no switch, and while
+    no setting has been heard."""
+    agent = marks.get("switch") if isinstance(marks, dict) else None
+    if not isinstance(agent, str) or getattr(owner, "setting", None) is None:
+        return False
+    wanted = owner.wanted()[0]
+    return wanted is not None and wanted != agent
+
+
+def _unswitched(marks, usage, owner):
+    """The handoff once a kept switch doc (marks) is not used: due again, with its tries, when the
+    conversation's last usage report (usage) is at or above the threshold, else none."""
+    if not _over(usage, _threshold(owner)):
+        return None
+    return {"stage": "due", "since": int(now()), "doc": None,
+            "tries": marks["tries"] if _whole(marks.get("tries")) and marks["tries"] >= 0 else 0}
+
+
+def _unswitched_words(lane, marks):
+    return ("the switch doc of lane %s is not used: the agent model setting no longer asks for %s, so the "
+            "conversation goes on and its doc stays in the handoffs folder" % (lane, marks.get("switch")))
+
+
+def _remove_read_back(owner, lane, path):
+    """The file of a conversation read back for a switch doc (a switch's marks, read_back), removed when it
+    is a .txt file in the lane's own handoffs folder in the operator's folder: no other file is ever removed."""
+    if not isinstance(path, str) or not os.path.isabs(path) or not path.endswith(".txt"):
+        return
+    own = os.path.realpath(os.path.join(str(owner.folder), HANDOFFS, lane))
+    if os.path.dirname(path) != own:
+        return
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def _filled(path):
+    """Whether path is a file with something in it: a doc an agent began is named to the separate agent that
+    takes its place, an empty or missing one is not."""
+    try:
+        return isinstance(path, str) and os.path.isfile(path) and os.path.getsize(path) > 0
+    except OSError:
+        return False
 
 
 def _span(seconds):
@@ -4173,7 +5293,7 @@ def _after(claim, count):
     """The claim without its first count messages (answers to requests read off
     the board's state), its widget messages and reminders kept."""
     rest = dict(claim)
-    for name in ("messages", "message_via", "message_by", "message_agent"):
+    for name in ("messages", "message_via", "message_by", "message_agent", "message_ts"):
         rest[name] = list(claim.get(name) or [])[count:]
     return rest
 
@@ -4248,6 +5368,7 @@ class Lanes:
         self._running = {}              # lane -> Orchestrator
         self._loading = {}              # lane -> Orchestrator being started or brought back, ended with the others
         self._starting = set()
+        self._elsewhere = set()         # lanes whose switch doc a separate agent writes now (_elsewhere_doc): held
         self._held_off = {}             # lane -> since of the waiting cards a start failed for
         self._untrusted = {}            # lane -> since of the waiting cards not started for an untrusted folder
         self._held = {}                 # lane -> {entry, why} of an agent the record says ran that waits for the board to
@@ -4847,18 +5968,21 @@ class Lanes:
         self.list_doc(lane, path)       # a doc kept before a restart cut its listing off
         return text, None
 
-    def list_doc(self, lane, path):
+    def list_doc(self, lane, path, project=None):
         """The kept handoff doc at path listed in handover.md in the lane's
         handoffs folder (list_doc), once. A doc outside that folder, as one an
         earlier operator wrote into a project's internal folder, is listed
         nowhere and nothing is written beside it. A line in the log when the
-        list cannot be written; the doc is kept all the same."""
+        list cannot be written; the doc is kept all the same. project names
+        the project for a handover.md that has to be made again, for a lane
+        that runs no agent of ours (a separate agent's doc); else the running
+        agent's."""
         own = os.path.realpath(os.path.join(str(self.folder), HANDOFFS, lane))
         if not isinstance(path, str) or os.path.dirname(path) != own:
             return
         with self._lock:
             one = self._running.get(lane)
-        why = list_doc(path, (one.project if one is not None else None) or lane, now())
+        why = list_doc(path, (one.project if one is not None else None) or project or lane, now())
         if why is not None:
             self.note("the handoff doc %s of lane %s is kept, but it was not added to %s: %s"
                       % (os.path.basename(path), lane, HANDOFF_MOC, why))
@@ -4925,6 +6049,237 @@ class Lanes:
                   % (mine.agent, mine.lane, agent))
         return True
 
+    def switch_off(self, mine, agent):
+        """mine runs another agent than the setting asks for (agent), and nothing
+        of it runs (Orchestrator._follow, on mine's listen thread, no listen
+        call open): the project moves to the other agent, which starts from a
+        handoff doc this conversation writes first, so it takes up where the
+        work stands. True once mine ended, as moved_off's; False, with mine
+        taking cards again, when it did not (the quiet watch or a safe moment
+        holds it, it is no longer this operator's agent on its lane, or the
+        doc turn could not go on), so its next listen call tries again.
+
+        With no doc to write it is moved_off's switch, as before: while no
+        handoff goes ahead (HANDOFF_GOES_AHEAD), for a conversation that never
+        got its first card (nothing to hand on), for one started from a doc
+        that has not answered its first card (its mark already carries that
+        doc to the other agent, _start_from), and for one that could not write
+        the doc for this setting already (the record's no_doc_for). A doc
+        already kept ends the conversation for it, as hand_off ends one
+        (_doc_ended). Otherwise the conversation writes the switch doc
+        (Orchestrator.write_switch_doc) and ends for it, the record saying fresh
+        due, so the lane's next card starts the other agent from it. When it
+        cannot write it, for any reason but its own plan's usage-limit error,
+        the record names the setting (no_doc_for) and the switch is moved_off's:
+        the other agent starts at the lane's next card with no doc, so a switch
+        never waits on a doc. A conversation whose own plan has run out ends as
+        a separate agent's doc is written for it (_elsewhere_doc)."""
+        if not mine._settling.acquire(blocking=False):
+            mine.stay_on()
+            return False
+        ended = False
+        try:
+            if not self._registered(mine):
+                mine.stay_on()
+                return False
+            setting = self.setting
+            own = mine._own()
+            if not HANDOFF_GOES_AHEAD or own.get("introduced") is False or mine._pending is not None \
+                    or (self.record.get(mine.lane) or {}).get("no_doc_for") == setting:
+                ended = self.moved_off(mine, agent)
+                return ended
+            marks = mine.handoff_marks() or {}
+            stage = marks.get("stage")
+            if stage in ("written", "fresh due"):
+                path = marks.get("doc")
+                text, why = self._doc_text(mine.lane, path, stage == "fresh due")
+                if text is not None:
+                    ended = self._doc_ended(mine, path, text)
+                    return ended
+                self._doc_lost(mine.lane, why)      # the handoff is due again: a new doc is written below
+            outcome = mine.write_switch_doc(agent)
+            if outcome is None:
+                return False        # the operator ended meanwhile, or the agent's program did
+            if outcome[0] == "kept":
+                kept = mine.handoff_marks()
+                if _switch_unwanted(self, kept):
+                    mine._unswitch(kept)    # the setting went back while the doc was written: it is not used
+                    return False
+                ended = self._doc_ended(mine, outcome[1], outcome[2])
+                return ended
+            if outcome[0] == "out":
+                # its own plan's usage limit, the one definite sign that the plan has run out: a separate agent
+                # on the other agent writes the doc from this conversation, read back, in its place
+                ended = self._elsewhere_doc(mine, agent, outcome[1])
+                return ended
+            why = outcome[1]
+            self.record.update(mine.lane, no_doc_for=setting)
+            self.note("the agent of lane %s could not write its handoff doc for the switch (%s), so the other agent "
+                      "starts with no doc at the lane's next card" % (mine.lane, why))
+            ended = self.moved_off(mine, agent)
+            return ended
+        finally:
+            if not ended:
+                mine.stay_on()
+            mine._settling.release()
+
+    def _elsewhere_doc(self, mine, agent, words):
+        """mine's switch doc turn ended in its own plan's usage-limit error (acp.plan_used_up; words is what the
+        agent said, Orchestrator.write_switch_doc's "out"), so it cannot write the doc: a separate agent of the
+        other kind (agent, the one the setting asks for) writes it in its place from mine's conversation, which
+        mine's own program reads back. On mine's listen thread, from switch_off, with mine's settling lock held.
+        The lane is held first (_elsewhere: want starts nothing there, nothing_running says the operator is not
+        quiet, start_fresh and stop refuse it), mine ended as moved_off ends one (its program must be gone before
+        it is started again, since Codex keeps a lock on its saved conversation), and the record's marks name the
+        file the conversation is read back into (read_back) and who writes the doc (by); the stage stays writing.
+        A helper of mine's kind reads the conversation back and one of the other kind writes the doc (_Helper),
+        each held in _loading while it runs, so close_all, end_leftovers, tidy and nothing_running see it. What
+        follows, with the file removed in each case:
+
+          - kept: the record says fresh due with the doc and the mark for the next start, which starts the
+            other agent from the doc at the lane's next card (_start_from); this is written even when the
+            operator is ending, so the doc is never lost;
+          - both plans used up (the other agent's own usage-limit error too): the handoff goes back as it was, the
+            conversation stays as it is, the lane is held off until a message newer than now (as a start that
+            failed is), and the card that waits is answered once with BOTH_PLANS_OUT (_answer_refusal);
+          - anything else (the conversation could not be read back, the separate agent failed, for a reason of
+            its own): the handoff goes back as it was and the record names the setting (no_doc_for), so the other
+            agent starts at the next card with no doc, as for any doc that cannot be written;
+          - the operator ending: nothing is written or posted; the record keeps writing, with by, and the
+            conversation is picked up again later (_writing_lost, _switch_back), which switches again.
+
+        True once mine ended; False, with mine going on taking cards, when it is no longer this operator's
+        running agent."""
+        lane = mine.lane
+        with self._lock:
+            if self._running.get(lane) is not mine or mine.stopping.is_set() or self._closing.is_set():
+                mine.stay_on()
+                return False
+            self._elsewhere.add(lane)
+        try:
+            self._elsewhere_step(mine, agent, words)
+        finally:
+            with self._lock:
+                self._elsewhere.discard(lane)
+                self._loading.pop(lane, None)
+        return True
+
+    def _elsewhere_step(self, mine, agent, words):
+        """_elsewhere_doc's work, the lane being held: end mine, mark the record, run the two helpers and act on
+        the outcome."""
+        lane, setting = mine.lane, self.setting
+        marks = mine.handoff_marks() or {}
+        before = marks["before"] if isinstance(marks.get("before"), dict) else None
+        partial = marks.get("doc") if _filled(marks.get("doc")) else None
+        entry = self.record.get(lane) or {}
+        handoffs, _, why = mine._handoff_places()
+        transcript = _read_back_path(handoffs, entry.get("name"), now()) if why is None else None
+        if transcript is not None:
+            self.record.update(lane, handoff={**marks, "by": agent, "read_back": transcript})
+        mine.close_session()
+        mine.end("off")
+        with self._lock:
+            if self._running.get(lane) is mine:
+                del self._running[lane]
+        old, new = self.table.get(mine.agent) or {}, self.table.get(agent) or {}
+        old_label, new_label = old.get("label") or mine.agent, new.get("label") or agent
+        old_plan, new_plan = old.get("plan") or old_label, new.get("plan") or new_label
+        self.note("the agent of lane %s could not write its handoff doc for the switch to %s: its %s plan's usage limit "
+                  "is reached (%s); a separate %s agent writes it from the conversation, read back"
+                  % (lane, new_label, old_plan, words, new_label))
+        outcome = ("failed", why) if why is not None else self._elsewhere_run(mine, entry, agent, words, partial,
+                                                                              transcript)
+        kept = outcome is not None and outcome[0] == "kept"
+        both = outcome is not None and outcome[0] == "out"
+        with self._lock:
+            ending = self._closing.is_set()
+            if kept:
+                self._mark_fresh(self.record.get(lane) or entry, outcome[2], outcome[1],
+                                 {"stage": "fresh due", "since": int(now()), "doc": outcome[1], "tries": 1})
+                self._held_off.pop(lane, None)
+            elif outcome is not None and not ending:
+                if both:
+                    self.record.update(lane, handoff=before)
+                    self._held_off[lane] = now()
+                else:
+                    self.record.update(lane, handoff=before, no_doc_for=setting)
+            self._elsewhere.discard(lane)
+            self._loading.pop(lane, None)
+        if kept:
+            _owner_only(outcome[1])
+            self.list_doc(lane, outcome[1], mine.project)
+            self.note("a separate %s agent wrote the handoff doc of lane %s (%s, %d bytes) from the saved "
+                      "conversation, since the %s plan's usage limit is reached; the next card starts %s from it"
+                      % (new_label, lane, os.path.basename(outcome[1]), len(outcome[2].encode("utf-8")), old_plan,
+                         new_label))
+        elif outcome is None or ending:
+            self.note("the operator ended while a separate agent wrote the switch doc of lane %s; the switch is "
+                      "tried again when the conversation is next picked up" % lane)
+        elif both:
+            self.note("the %s and %s plans have both reached their usage limits (lane %s): the switch to %s waits for "
+                      "a newer message, and the conversation is kept as it is" % (old_plan, new_plan, lane, new_label))
+            self._answer_refusal(lane, Refusal(cards.both_plans_out(old_plan, new_plan, new_label), "limit"))
+        else:
+            self.note("the doc for the switch of lane %s was not written by a separate agent (%s), so the other agent "
+                      "starts with no doc at the lane's next card" % (lane, outcome[1]))
+
+    def _elsewhere_run(self, mine, entry, agent, words, partial, transcript):
+        """The two helpers of a separate agent's doc (_elsewhere_doc), one after the other: mine's kind reads the
+        conversation back into transcript, then agent's writes the doc from it. Returns the writer's outcome,
+        ("failed", why) when the conversation could not be read back or a helper broke, or None when the operator
+        ended before the doc was asked for. transcript is removed at the end, whatever happened."""
+        lane = mine.lane
+        try:
+            reader = self._helper(mine, mine.agent)
+            if reader is None:
+                return None
+            try:
+                size, lines, why = reader.read_back(entry, transcript)
+            except Exception as problem:
+                size = lines = None
+                why = "reading it broke (unexpected %s)" % type(problem).__name__
+            if why is not None:
+                return "failed", "the conversation could not be read back (%s)" % why
+            writer = self._helper(mine, agent)
+            if writer is None:
+                return None
+            try:
+                return writer.write_doc(entry, transcript, size, lines, words, partial)
+            except Exception as problem:
+                return "failed", "the separate agent broke (unexpected %s)" % type(problem).__name__
+        finally:
+            _remove_read_back(self, lane, transcript)
+
+    def _helper(self, mine, agent):
+        """A _Helper of mine's lane for agent, held in _loading from the start (close_all, end_leftovers, tidy and
+        nothing_running read that), or None when the operator is ending: its program is never started then."""
+        if self._closing.is_set():
+            return None
+        helper = _Helper(self, mine.lane, agent, None, "", mine.folder, mine.project)
+        with self._lock:
+            if self._closing.is_set():
+                return None         # close_all took its list of what to end before this was in it
+            self._loading[mine.lane] = helper
+        return helper
+
+    def _registered(self, mine):
+        """Whether mine is this operator's running agent on its lane and is not
+        ending. A pick-up that has not registered its agent yet (_pick_up
+        does a moment after the agent's listen thread has begun) is waited
+        for, REGISTER_WAIT seconds at most."""
+        ends = time.monotonic() + REGISTER_WAIT
+        while True:
+            with self._lock:
+                running = self._running.get(mine.lane) is mine
+                coming = self._loading.get(mine.lane) is mine
+            if mine.stopping.is_set():
+                return False
+            if running:
+                return True
+            if not coming or time.monotonic() >= ends:
+                return False
+            mine.stopping.wait(0.02)
+
     # -- the agents the board wants started
     def want(self, wanted):
         """The board's wanted lanes, [{lane, folder, project, since, trusted}],
@@ -4961,7 +6316,8 @@ class Lanes:
                     self._untrusted[lane] = since
                 mine = self._running.get(lane)
                 held = self._held_off.get(lane)
-                start = trusted and not (lane in self._starting or (mine is not None and mine.failed is None)) \
+                start = trusted and not (lane in self._starting or lane in self._elsewhere
+                                         or (mine is not None and mine.failed is None)) \
                     and (held is None or (since is not None and since > held))
                 if start:
                     self._starting.add(lane)
@@ -5006,6 +6362,12 @@ class Lanes:
         project = "".join(c for c in project if c.isprintable())[:PROJECT_MAX] or lane
         entry = self.record.get(lane)
         if entry is not None and self._unusable(entry) is None and _marks(entry) is None \
+                and _stage(entry) == "written" and _switch_unwanted(self, entry["handoff"]):
+            # a doc written for a switch the setting has gone back on since: not used
+            self.record.update(lane, handoff=_unswitched(entry["handoff"], entry.get("usage"), self))
+            self.note(_unswitched_words(lane, entry["handoff"]))
+            entry = self.record.get(lane)
+        if entry is not None and self._unusable(entry) is None and _marks(entry) is None \
                 and _stage(entry) == "written":
             self._end_written(entry)
             entry = self.record.get(lane)
@@ -5013,9 +6375,28 @@ class Lanes:
             if self._start_from(entry, real, project, top):
                 return
             entry = self.record.get(lane)
-        if entry is not None and self._unusable(entry) is None and not self._moved_on(entry) \
-                and self._pick_up(entry, real, project, top):
-            return
+        if entry is not None and self._unusable(entry) is None and _marks(entry) is None and self._moved_on(entry) \
+                and HANDOFF_GOES_AHEAD and entry.get("introduced") is not False \
+                and entry.get("no_doc_for") != self.setting:
+            # the setting asks for the other agent and this conversation is off: it is picked up on its own agent
+            # first, to write the doc the other agent starts from, which its listen loop does before any card
+            # (Orchestrator._follow, switch_off). When it cannot be, the other agent starts with no doc.
+            try:
+                if self._pick_up(entry, real, project, top):
+                    return
+            except Refusal as refused:
+                if self._closing.is_set():
+                    raise
+                self.note("could not pick the conversation of lane %s up to write its handoff doc for the switch (%s); "
+                          "the other agent starts with no doc" % (lane, " ".join(str(refused).split())))
+            entry = self.record.get(lane)
+        if entry is not None and self._unusable(entry) is None and not self._moved_on(entry):
+            if entry.get("no_doc_for") is not None:
+                # the conversation goes on, so the switch it could not write a doc for is over: a later switch to
+                # that setting has it write the doc again
+                self.record.update(lane, no_doc_for=None)
+            if self._pick_up(entry, real, project, top):
+                return
         self._start(lane, self.agent or "", (self.model or "").strip(), real, project)
 
     # -- a new conversation from the previous one's handoff
@@ -5041,7 +6422,7 @@ class Lanes:
         if entry is None or self._unusable(entry) is not None:
             return False
         with self._lock:
-            if lane in self._starting or lane in self._loading:
+            if lane in self._starting or lane in self._loading or lane in self._elsewhere:
                 return False
             mine = self._running.get(lane)
             if mine is None or mine.failed is not None or mine.stopping.is_set():
@@ -5225,15 +6606,21 @@ class Lanes:
         try:
             mine.reload(self.table, entry, top)
         except Refusal as refused:
+            with self._lock:
+                self._loading.pop(lane, None)
             if refused.gone and not mine.stopping.is_set():
                 self.note("the agent of lane %s no longer knows its conversation (%s); a new one is started"
                           % (lane, refused))
                 return False
             raise
-        finally:
+        except BaseException:
             with self._lock:
                 self._loading.pop(lane, None)
+            raise
         with self._lock:
+            # registered in the same step the loading mark goes, so a switch that its listen thread decides
+            # before this returns (switch_off) finds the agent in one place or the other
+            self._loading.pop(lane, None)
             self._running[lane] = mine
         self.note("picked an agent's conversation up again (%s, lane %s, session %s) with session/%s"
                   % (entry["agent"], lane, entry["session"], mine.reloaded_by))
@@ -5528,7 +6915,7 @@ class Lanes:
             raise Refusal("no agent is started in that project's folder: %s" % why, "folder")
         with self._lock:
             old = self._running.get(lane)
-            if lane in self._starting or (old is not None and old.failed is None):
+            if lane in self._starting or lane in self._elsewhere or (old is not None and old.failed is None):
                 raise Refusal("this project already has an agent. Stop it first.")
             self._starting.add(lane)
         try:
@@ -5583,7 +6970,7 @@ class Lanes:
 
     def stop(self, lane):
         with self._lock:
-            if lane in self._starting:
+            if lane in self._starting or lane in self._elsewhere:
                 raise Refusal("this project's agent is still starting. Try again in a moment.")
             mine = self._running.pop(lane, None)
         if mine is None:
@@ -5650,12 +7037,13 @@ class Lanes:
         """Whether nothing of any of this operator's agents runs, by the test going off and a handoff's safe moment
         use (Orchestrator._nothing_running, only looking: no agent is held off from cards): no turn open, no
         subagent, command or request for the person's OK, nothing handed over or owed. An agent being started or
-        brought back is about to work, so it counts as running; one that is ending runs nothing. The operator
+        brought back is about to work, so it counts as running, and so does a lane a separate agent writes the
+        switch doc for (_elsewhere_doc); one that is ending runs nothing. The operator
         writes this every few seconds (agent_operator.write_quiet) for the board, which uses it to pick the moment
         a downloaded update's pop-up may come up."""
         with self._lock:
             mine = list(self._running.values())
-            starting = bool(self._loading or self._starting)
+            starting = bool(self._loading or self._starting or self._elsewhere)
         if starting:
             return False
         return all(o.stopping.is_set() or o._nothing_running(hold=False) for o in mine)

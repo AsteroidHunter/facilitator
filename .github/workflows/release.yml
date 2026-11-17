@@ -7,8 +7,12 @@ name: release
 #                    signed (app/update-signers). Two approvals in the `release`
 #                    environment: the first before anything is built or signed
 #                    (job `sign`), then a DRAFT release for the tag holding exactly
-#                    two files, Facilitator-<version>.dmg (Apple silicon) and
-#                    Facilitator-<version>-intel.dmg (Intel); the signed Intel app is
+#                    two disk images, each under two names: Facilitator.dmg (Apple
+#                    silicon) and Facilitator-intel.dmg (Intel), whose fixed names the
+#                    README's .../releases/latest/download/<name> links need, and the
+#                    same two files as Facilitator-<version>.dmg and
+#                    Facilitator-<version>-intel.dmg, which the board's own app
+#                    download (app/app_download.py) looks for by version; the signed Intel app is
 #                    checked on an Intel runner; and the second approval, before the
 #                    four files the installed apps read to update themselves are
 #                    replaced on the pre-release tagged `updates` (job `feed`), which
@@ -34,11 +38,17 @@ name: release
 # Secrets are read only from the `release` environment's secrets, by the steps that
 # need them, as environment variables of that step: the certificate (base64 of the
 # .p12) FACILITATOR_CERT_P12_BASE64 and its password FACILITATOR_CERT_PASSWORD, a
-# password for the temporary keychain FACILITATOR_KEYCHAIN_PASSWORD, the App Store
-# Connect API key file's text FACILITATOR_NOTARY_KEY, its key id
-# FACILITATOR_NOTARY_KEY_ID and the issuer id FACILITATOR_NOTARY_ISSUER. Nothing
-# prints them; the certificate file and the key file are written under RUNNER_TEMP
-# and removed, with the keychain, in a final step that always runs. The workflow's
+# password for the temporary keychain FACILITATOR_KEYCHAIN_PASSWORD, and the login to
+# Apple's notary service, in either of two forms: the App Store Connect API key file's
+# text FACILITATOR_NOTARY_KEY, its key id FACILITATOR_NOTARY_KEY_ID and the issuer id
+# FACILITATOR_NOTARY_ISSUER; or an Apple ID FACILITATOR_NOTARY_APPLE_ID, its
+# app-specific password FACILITATOR_NOTARY_PASSWORD and the Team ID
+# FACILITATOR_NOTARY_TEAM_ID. The job uses the key when its three secrets are set, and
+# the Apple ID when they are not; a real release with neither whole stops in the
+# signing step, before anything is drafted. Nothing prints them; the certificate file
+# and the key file (only when its secret is set) are written under RUNNER_TEMP and
+# removed, with the keychain, in a final step that always runs; the Apple ID's three
+# are written nowhere, and reach only the signing step's environment. The workflow's
 # token is passed only to the steps that write a release (GH_TOKEN of that step),
 # never to a build tool, and every checkout leaves no credentials in the clone.
 # Setup by hand, and the first run's unknowns: desktop/electron/README.md, "Releasing
@@ -191,22 +201,37 @@ jobs:
           echo "FACILITATOR_SIGN_IDENTITY=$names" >> "$GITHUB_ENV"
           echo "FACILITATOR_SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
 
-      - name: Write the notary key to a temporary file
+      - name: Write the notary key to a temporary file (only when its secret is set)
+        # a secret cannot be tested in an `if:`, so the step tests its own variable. With
+        # no key secret nothing is written, and the Apple ID's login is the one used
         env:
           NOTARY_KEY: ${{ secrets.FACILITATOR_NOTARY_KEY }}
         run: |
           set -euo pipefail
+          if [ -z "$NOTARY_KEY" ]; then
+            echo "No notary key secret is set, so no key file is written."
+            exit 0
+          fi
           ( umask 077; printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary-key.p8" )
           echo "FACILITATOR_NOTARY_KEY=$RUNNER_TEMP/notary-key.p8" >> "$GITHUB_ENV"
 
       - name: Sign, notarize and package both chips
+        # release.mjs logs in with the key file when its three values are set, and with
+        # the Apple ID when they are not (an empty secret reads as an empty variable)
         env:
           FACILITATOR_NOTARY_KEY_ID: ${{ secrets.FACILITATOR_NOTARY_KEY_ID }}
           FACILITATOR_NOTARY_ISSUER: ${{ secrets.FACILITATOR_NOTARY_ISSUER }}
+          FACILITATOR_NOTARY_APPLE_ID: ${{ secrets.FACILITATOR_NOTARY_APPLE_ID }}
+          FACILITATOR_NOTARY_PASSWORD: ${{ secrets.FACILITATOR_NOTARY_PASSWORD }}
+          FACILITATOR_NOTARY_TEAM_ID: ${{ secrets.FACILITATOR_NOTARY_TEAM_ID }}
         run: |
           set -euo pipefail
+          # a real release that would not be notarized (neither login whole) stops here,
+          # before any draft is made; a practice run goes on without notarizing
+          must=""
+          if [ "$PRACTICE" = "false" ]; then must="--must-notarize"; fi
           for arch in arm64 x64; do
-            npm --prefix desktop/electron run release -- --arch "$arch" --app "$PWD/desktop/electron/out/release-$arch/Facilitator.app"
+            npm --prefix desktop/electron run release -- --arch "$arch" --app "$PWD/desktop/electron/out/release-$arch/Facilitator.app" ${must:+"$must"}
           done
 
       - name: Remove the keychain and the key files
@@ -223,6 +248,11 @@ jobs:
           set -euo pipefail
           mkdir -p files/disk-images files/updates
           cp "desktop/electron/out/dist-arm64/Facilitator-$VERSION.dmg" "desktop/electron/out/dist-x64/Facilitator-$VERSION-intel.dmg" files/disk-images/
+          # GitHub serves releases/latest/download/<name> only for a fixed name, so each
+          # image is also uploaded without the version in it (the README links to these);
+          # the versioned names stay because app/app_download.py finds the image by them
+          cp "files/disk-images/Facilitator-$VERSION.dmg" files/disk-images/Facilitator.dmg
+          cp "files/disk-images/Facilitator-$VERSION-intel.dmg" files/disk-images/Facilitator-intel.dmg
           for arch in arm64 x64; do
             cp "desktop/electron/out/dist-$arch/Facilitator-darwin-$arch.zip" "desktop/electron/out/dist-$arch/Facilitator-darwin-$arch.json" files/updates/
           done
@@ -246,7 +276,7 @@ jobs:
             files/updates/Facilitator-darwin-arm64.zip files/updates/Facilitator-darwin-arm64.json \
             files/updates/Facilitator-darwin-x64.zip files/updates/Facilitator-darwin-x64.json
 
-      - name: Draft release for the tag, with the two disk images
+      - name: Draft release for the tag, with the disk images
         if: ${{ env.PRACTICE == 'false' }}
         # A draft only people with write access see, until it is published; empty
         # notes (the notes are written by hand)
@@ -255,6 +285,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "" \
+            "files/disk-images/Facilitator.dmg" "files/disk-images/Facilitator-intel.dmg" \
             "files/disk-images/Facilitator-$VERSION.dmg" "files/disk-images/Facilitator-$VERSION-intel.dmg"
           {
             echo "### Release $GITHUB_REF_NAME"
@@ -273,6 +304,7 @@ jobs:
           name="practice-$VERSION-run$GITHUB_RUN_NUMBER"
           gh release create "$name" --draft --target "$GITHUB_SHA" --title "Practice build $VERSION (run $GITHUB_RUN_NUMBER)" \
             --notes "A practice build, signed and notarized as a release is. Not for release: delete this draft when done." \
+            "files/disk-images/Facilitator.dmg" "files/disk-images/Facilitator-intel.dmg" \
             "files/disk-images/Facilitator-$VERSION.dmg" "files/disk-images/Facilitator-$VERSION-intel.dmg"
           {
             echo "### Practice build $VERSION"
