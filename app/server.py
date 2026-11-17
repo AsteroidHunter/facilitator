@@ -7436,17 +7436,19 @@ _phone_kept: dict = {}
 # with a merge, and the worker keeps its own copy of the editor and the board's
 # font sheet until a new cache name in m-sw.js, which is in the list. The
 # manifest (m-manifest.json) is left out too: it is data the browser reads for
-# the installed app's name and icons, not code the page runs.
+# the installed app's name and icons, not code the page runs. The board line's
+# shared worker (board-line-worker.js) is left out as well: board-line.js names
+# it, but the phone asks for a line of its own (own) and never starts it, so a
+# change to it is no change to the phone, and a mark over it would reload the
+# phone for code it does not run (BOARD_CODE lists it for the Mac's windows).
 # tests/test_phone_code_list.py reads the page's text and fails when it loads a
-# file that is neither in this list nor one of those three, so a new script
-# cannot be forgotten here. board-line-worker.js is in the list because
-# board-line.js, which the phone loads, can start it, though the phone asks for
-# its own line (own) and never does
+# file that is neither in this list nor one of those four, so a new script
+# cannot be forgotten here
 PHONE_CODE = (
     "m.html", "m-sw.js", "card-tokens.css", "home-widgets.css",
     "card-markdown.js", "card-logic.js", "magic-box.js", "card-report.js", "compose-format.js",
     "dictation.js", "dictation-worklet.js", "home-widgets.js", "m-splash.js", "board-line.js",
-    "board-line-worker.js", "folder-picker.js", "folder-picker.css",
+    "folder-picker.js", "folder-picker.css",
 )
 _phone_code_seen: tuple = (None, None)   # (each file's stamp, the mark worked out from them)
 # The files the Mac board's page loads, by the same rule: the page, its sheets
@@ -7643,10 +7645,11 @@ def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
     named by a phone that can take the changed cards alone."""
     rev = _state.get("rev", 0)
     # the version the board shows, on every reading, changed or not: a phone
-    # open across an update reloads itself onto the new one (m.html) once the
-    # update is through (_reading_version). the run and the mark of the page's
-    # own code go on every reading too: a phone shows the board restarting when
-    # the run changes, and reloads onto new code when the mark does (m.html)
+    # open across an update shows the new one in its heading, in place and with
+    # no reload (m.html), once the update is through (_reading_version). the run
+    # and the mark of the page's own code go on every reading too: a phone shows
+    # the board restarting when the run changes, and reloads onto new code when
+    # the mark does (m.html)
     out = {"rev": rev, "changed": since is None or since != rev, "now": time.time(), "incidentSchema": INCIDENT_SCHEMA,
            "version": _reading_version(), "epoch": PHONE_EPOCH, "page": _phone_code_mark(), "live": _live_section()}
     # speech to text, on every reading while it is on, as on the Mac's
@@ -18353,9 +18356,11 @@ def _reading_version() -> str | None:
     """The version the phone's readings name. While an update this server
     started runs, the one it started from: the pull puts the new pages on disk
     well before the update ends, and a phone that reloaded then would load them
-    from the board that is about to stop. So the phone reloads once the update
-    has ended under this board (a page-only update) or once the board started
-    again on the new code answers."""
+    from the board that is about to stop. So the phone shows the new version,
+    and reloads onto the new pages when their mark moves (_phone_code_mark,
+    which stands still for the same reason), once the update has ended under
+    this board (a page-only update) or once the board started again on the new
+    code answers."""
     if _update_running():
         return _update_from
     return _board_version()

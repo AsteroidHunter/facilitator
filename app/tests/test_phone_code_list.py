@@ -19,7 +19,7 @@ when the page loads a file by path that the list does not name.
              from where the name is set in the same file. A call whose path
              cannot be read fails the test, to be named; a worker made from the
              page's own text (URL.createObjectURL) is no file
-  leaves out only the three files EXCLUDED names, each with its reason. A picture
+  leaves out only the files EXCLUDED names, each with its reason. A picture
              (the icons, the squid) is not code, and an address with a scheme,
              another site's or a place in the page (#land) is no file of this
              folder: none of those is a file the mark could miss
@@ -49,6 +49,10 @@ EXCLUDED = {
     "m-manifest.json": (
         "the manifest: data the browser reads for the installed app's name, icons and scope, not "
         "code the page runs"),
+    "board-line-worker.js": (
+        "the board line's shared worker: board-line.js names it, but the phone asks for a line of its "
+        "own (own: true) and never starts it, so a mark over it would reload the phone for code it does "
+        "not run (test_the_phone_never_starts_the_line_worker holds the phone to that)"),
 }
 # a picture is not code, whatever loads it
 PICTURES = (".png", ".webp", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".avif")
@@ -220,8 +224,22 @@ class PhoneCodeList(unittest.TestCase):
         source = (APP / "server.py").read_text()
         start = source.index("# The files the phone page loads, beside this one")
         comment = " ".join(re.sub(r"^#\s*", "", line) for line in source[start:source.index("PHONE_CODE = (", start)].splitlines())
-        for word in ("vendored editor", "font files", "manifest"):
+        for word in ("vendored editor", "font files", "manifest", "board-line-worker.js"):
             self.assertIn(word, comment, f"server.py's comment on PHONE_CODE does not say why the {word} is left out")
+
+    def test_the_phone_never_starts_the_line_worker(self):
+        # board-line.js starts the shared worker unless the page asks for a line of its own (own), so
+        # the worker stays off the list only while every line the phone page opens is its own
+        page = (APP / "m.html").read_text(encoding="utf-8")
+        calls = re.findall(r"BoardLine\.connect\(([^;]*)\)\s*;", page)
+        self.assertTrue(calls, "m.html opens no board line: see whether board-line-worker.js still belongs on EXCLUDED")
+        for call in calls:
+            self.assertRegex(call, r"\bown:\s*true\b",
+                             f"m.html opens a board line that is not its own ({call}): the phone would start "
+                             "board-line-worker.js, so take it off EXCLUDED and put it in PHONE_CODE")
+        self.assertRegex((APP / "board-line.js").read_text(encoding="utf-8"),
+                         r"browserFeed\(hear,\s*page\.own\s*===\s*true\)",
+                         "board-line.js no longer reads own as a line of the page's own")
 
 
 class ScannerSees(unittest.TestCase):
