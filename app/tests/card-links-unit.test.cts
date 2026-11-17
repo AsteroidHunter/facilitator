@@ -109,18 +109,18 @@ test("a title after continues::, split from:: or merged into:: is drawn in a sho
     "a title no card has yet is the same sentence with the faint title");
 });
 
-test("a title after asks for:: is drawn as \"(Asks for Title.)\", over a card, a waiting title, in a quote and as typed in code or after a letter", () => {
+test("a title after asks for:: is drawn in italics as \"Asks for Title.\" with no parentheses, over a card, a waiting title, in a quote and as typed in code or after a letter", () => {
   const refs = { "Garden plan": "m12", "Later card": "" };
   const garden = link("m12", "Garden plan");
-  assert.equal(markdown.render("asks for:: [[Garden plan]]", refs), `<p>(Asks for ${garden}.)</p>`);
-  assert.equal(markdown.render("Asks For::[[Garden plan]]", refs), `<p>(Asks for ${garden}.)</p>`, "any case, and no space needed");
-  assert.equal(markdown.render("ASKS   FOR::\t[[Garden plan]]", refs), `<p>(Asks for ${garden}.)</p>`, "the spaces between the words and after the colons");
-  assert.doesNotMatch(markdown.render("asks for:: [[Garden plan]]", refs), /asks|::|class="(?!cardlink")/,
-    "the typed words and colons are gone, and the title is the same link as anywhere else");
-  assert.equal(markdown.render("asks for:: [[Later card]]", refs), `<p>(Asks for ${wait("Later card")}.)</p>`, "a waiting title is drawn fainter");
-  assert.equal(markdown.render("> asks for:: [[Garden plan]]", refs), `<blockquote><p>(Asks for ${garden}.)</p></blockquote>`);
-  assert.equal(markdown.render("asks for:: [[Garden plan]]\nWhich one?", refs), `<p>(Asks for ${garden}.)<br>Which one?</p>`);
-  assert.equal(markdown.render("This card asks for:: [[Garden plan]] today", refs), `<p>This card (Asks for ${garden}.) today</p>`);
+  assert.equal(markdown.render("asks for:: [[Garden plan]]", refs), `<p><em>Asks for ${garden}.</em></p>`);
+  assert.equal(markdown.render("Asks For::[[Garden plan]]", refs), `<p><em>Asks for ${garden}.</em></p>`, "any case, and no space needed");
+  assert.equal(markdown.render("ASKS   FOR::\t[[Garden plan]]", refs), `<p><em>Asks for ${garden}.</em></p>`, "the spaces between the words and after the colons");
+  assert.doesNotMatch(markdown.render("asks for:: [[Garden plan]]", refs), /asks|::|\(|\)|class="(?!cardlink")/,
+    "the typed words and colons are gone, no parentheses are drawn, and the title is the same link as anywhere else");
+  assert.equal(markdown.render("asks for:: [[Later card]]", refs), `<p><em>Asks for ${wait("Later card")}.</em></p>`, "a waiting title is drawn fainter");
+  assert.equal(markdown.render("> asks for:: [[Garden plan]]", refs), `<blockquote><p><em>Asks for ${garden}.</em></p></blockquote>`);
+  assert.equal(markdown.render("asks for:: [[Garden plan]]\nWhich one?", refs), `<p><em>Asks for ${garden}.</em><br>Which one?</p>`);
+  assert.equal(markdown.render("This card asks for:: [[Garden plan]] today", refs), `<p>This card <em>Asks for ${garden}.</em> today</p>`);
   assert.equal(markdown.render("`asks for:: [[Garden plan]]`", refs), '<p><code class="inlinecode">asks for:: [[Garden plan]]</code></p>', "as typed in code");
   assert.equal(markdown.render("masks for:: [[Garden plan]]", refs), `<p>masks for:: ${garden}</p>`, "after a letter it is as typed, the title still a link");
   assert.equal(markdown.render("asks for:: [[Nothing]]", refs), "<p>asks for:: [[Nothing]]</p>", "a title with no entry stays as typed");

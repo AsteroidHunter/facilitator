@@ -5458,8 +5458,8 @@ def _asks_answered(box: dict, ts: float) -> None:
 #
 # asks for:: before a title, written the same way, is read like the three forms but
 # keeps no kind. On an agent's reply it marks the card the words are on as asking a
-# question about the card named (see question cards). The pages draw it as "(Asks
-# for Title.)".
+# question about the card named (see question cards). The pages draw it in italics
+# with no parentheses, "Asks for Title.".
 CARD_REFS_MAX = 20        # distinct titles looked up in one message or reply
 WAITING_MAX = 100         # titles one card remembers as waiting; the oldest go first
 _CARD_REF = re.compile(r"\[\[([^\[\]\n]+)\]\]")
