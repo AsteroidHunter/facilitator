@@ -423,10 +423,15 @@ class Handoff(unittest.TestCase):
     def picked_up(self):
         return [(p["how"], p["sessionId"]) for p in self.logged("picked_up")]
 
-    def prompts_seen(self):
+    def prompts_sent(self):
+        """Each prompt word for word as the agent was handed it, what the board says about time on the card
+        included, as a conversation read back holds it."""
         if not self.prompts.exists():
             return []
-        return [untimed(json.loads(line)["prompt"]) for line in self.prompts.read_text().splitlines()]
+        return [json.loads(line)["prompt"] for line in self.prompts.read_text().splitlines()]
+
+    def prompts_seen(self):
+        return [untimed(prompt) for prompt in self.prompts_sent()]
 
     def started(self, name, entry=None, wait=None, **env):
         """A running agent that has answered one card and is idle. wait, when
@@ -2543,7 +2548,7 @@ class Handoff(unittest.TestCase):
             real()
             runs.append(self.entry(lane))
         helper._record_program = recorded
-        prompts, posts = self.prompts_seen(), self.posts()
+        prompts, posts = self.prompts_sent(), self.posts()
         with mock.patch.object(lanes, "now", lambda: LATER):
             size, count, why = helper.read_back(entry, path)
         self.assertIsNone(why)
@@ -2579,7 +2584,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual({k: v for k, v in after.items() if k not in ("pid", "pid_start")},
                          {k: v for k, v in entry.items() if k not in ("pid", "pid_start")})
         # nothing was asked of the agent or posted, and the earlier file is gone
-        self.assertEqual((self.prompts_seen(), self.posts()), (prompts, posts))
+        self.assertEqual((self.prompts_sent(), self.posts()), (prompts, posts))
         self.assertEqual(sorted(p.name for p in handoffs.glob("conversation-*")),
                          sorted(["conversation-notes.md", Path(path).name]))
         self.assertFalse(stale.exists())
