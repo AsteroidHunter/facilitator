@@ -120,12 +120,14 @@ function paneRendererFrom(html: string, clock: { now: number }) {
   const paintTicketPane = new Function(
     "Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
     "spinGlyph", "curView", "selectedId", "selectedTask",
-    "testReady", "appendOmniRowArt",
+    "testReady", "appendOmniRowArt", "questionRows", "questionNode",
     `${source}; return paintTicketPane;`,
   )(
     DateStub, () => "queued", () => "queued", h, {}, shortAge, (b: Partial<BoardBox>) => b.agentTs || 0,
     () => "|", () => "todo", "m1", null,
     () => false, () => null,
+    // no question card among them: the row stands as it is
+    () => new Map(), (row: unknown) => row,
   );
   return { paintTicketPane, pane };
 }

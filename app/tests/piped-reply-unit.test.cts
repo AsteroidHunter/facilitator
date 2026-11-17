@@ -493,22 +493,24 @@ test("a card that changes size while piped takes a new second step, and its own 
 });
 
 test("the send square keeps its seat at the second step on a board drawn smaller than its stage", () => {
-  // a row 420 tall in its own pixels, on a stage drawn at S: what the page sets
-  // the square's margin to, whatever S is, and on the phone (no scale given)
-  const seat = (S: number, given: boolean) => {
+  // a row in its own pixels, drawn at S on the screen: the square's margin is
+  // the row's bottom padding and half its line, less half the square, whatever
+  // the row's height and whatever S is. it once read the row's height on the
+  // screen, and read unscaled a tall row pushed the square off the card
+  const seat = (lines: number, S: number) => {
     const context = vm.createContext({ addEventListener() {}, setTimeout() {}, clearTimeout() {},
       getComputedStyle: () => ({ lineHeight: "25.5px", paddingTop: "7.5px", paddingBottom: "7.5px" }) });
     vm.runInContext(read("card-logic.js"), context, { filename: "card-logic.js" });
-    const ta = { scrollHeight: 420, clientHeight: 420, getBoundingClientRect: () => ({ height: 420 * S }) };
+    const tall = 15 + lines * 25.5;
+    const ta = { scrollHeight: tall, clientHeight: tall, getBoundingClientRect: () => ({ height: tall * S }) };
     const square: { offsetHeight: number; style: Record<string, string> } = { offsetHeight: 24, style: {} };
-    if (given) context.seatSquare(ta, square, S); else context.seatSquare(ta, square);
+    context.seatSquare(ta, square);
     return parseFloat(square.style.marginBottom);
   };
-  const full = seat(1, false);
-  for (const S of [0.62, 0.8, 0.87]) assert.ok(Math.abs(seat(S, true) - full) < 1e-6, `at ${S}`);
-  assert.ok(seat(0.87, false) < full - 40, "read unscaled, a tall row pushed the square off the card");
-  // the board gives it the stage's scale, and the phone leaves it as it was
-  assert.match(HTML, /pipeStep\(b\.id\);[^\n]*\n(?:[^\n]*\n){0,8}?\s*seatSquare\(ta, send, stageScale \|\| 1\);/);
+  for (const lines of [1, 2, 16]) for (const S of [1, 0.62, 0.8, 0.87])
+    assert.equal(seat(lines, S), 7.5 + 25.5 / 2 - 24 / 2, `${lines} lines at ${S}`);
+  // the board and the phone seat it alike, with nothing of the stage's scale
+  assert.match(HTML, /pageStep\("seatSquare", \(\) => seatSquare\(ta, send\)\);/);
   assert.match(read("m.html"), /seatSquare\(ta, send\);/);
 });
 

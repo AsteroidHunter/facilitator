@@ -27,11 +27,20 @@ AUTO_UNAVAILABLE into the conversation, which no Turn keeps.
 A conversation the agent already holds is picked up again after the program
 was ended and started anew (resume_session): with session/resume when the agent
 offers it, which sends no history, else with session/load, which sends the
-whole history back as session/update messages; those are read and thrown away,
-and neither the callback nor any turn sees them (way_back says which the agent
-offers). An agent that no longer knows the conversation answers with ACP's
+whole history back as session/update messages; those are read, and neither the
+callback nor any turn sees them: they are thrown away, or handed one by one to
+the history sink resume_session is given, which a read-back of the conversation
+uses (way_back says which the agent offers). An agent that no longer knows the conversation answers with ACP's
 Resource not found error (NOT_FOUND), which both the Claude agent and Codex
 give for an unknown session; not_found says whether a refusal was that one.
+
+A request the agent refused is an AcpError that keeps the error's code, its data
+(when an object) and its own message (said). plan_used_up says whether such an
+error is that agent's own usage-limit error, the one definite sign that its plan
+has run out: Claude Code's (code -32603, the message "Internal error: " and then
+one of the Claude SDK's usage-limit phrases, CLAUDE_LIMIT_PREFIXES) or Codex's
+(code -32603, usageLimitExceeded in the data). A rate limit, any other error and
+a full bar on the home page are not.
 
 A session can be opened, or picked up again, with folders beside its own
 (directories: ACP's additionalDirectories, absolute paths) when the agent
@@ -158,7 +167,18 @@ in a process group of its own and talked to over the pipes the client opened, wh
 other process can reach. Ending it (close) takes everything it started: the
 processes below the program are read by parent process id before its input
 closes, since a shell an agent started in a session of its own is outside the
-program's group, and each is ended with it."""
+program's group, and each is ended with it.
+
+For the Claude agent a close first ends Claude Code, the adapter's own child
+with what it started, by TERM sent to those pids alone (close(program_first),
+end_program, _end_program), while the adapter's input is open and the adapter
+has had no signal; only then does the close go on as above. The adapter, as it
+shuts down, interrupts Claude Code, which takes that for a person's stop and
+marks every background worker stopped by the person, so Claude Code refuses
+later to carry one on; with Claude Code already gone nothing receives the
+interrupt, and Claude Code's own handling of TERM marks no worker. So a quit
+leaves its background workers able to carry on when the conversation is picked
+up again (lanes.py, Workers)."""
 
 import json
 import os
@@ -223,11 +243,22 @@ EXIT_SECONDS = 5            # how long the program's exit status is waited for o
 STDERR_SECONDS = 1          # and how long its last error words are waited for after it has exited
 TREE_LOOK = 0.25            # seconds between a close's looks for new processes below the program
 CLOSE_GRACE = 4.0           # seconds a close gives the program and what it started after SIGTERM, before SIGKILL
+PROGRAM_FIRST_GRACE = 3.0   # seconds an agent whose own program is ended before its adapter (end_program_first in
+                            # agents.py) gives that program after SIGTERM, before SIGKILL
+PROGRAM_KILL_WAIT = 1.0     # seconds that close then waits for what SIGKILL was sent to
+# the log line for an agent's own program that needed SIGKILL before its adapter was ended
+KILLED_FIRST = "an agent's own program did not end on TERM within %d seconds, so it was killed before its adapter was ended"
 SAME_START = 3.0            # seconds either way two reads of a process's start time may differ and still be one process
 
 
 # the activities of a Codex subagent's thread that end it
 SUBAGENT_ENDS = ("completed", "failed", "errored", "interrupted", "cancelled", "shutdown")
+# and those that start it, or start it again (followup_task on a subagent that ended or that this client never saw)
+SUBAGENT_STARTS = ("started", "interacted")
+# what the client tells of a worker (on_worker, on_worker_end): its name, the tag of the turn it belongs to, its
+# task and run (a Claude worker's), the Agent call that first started it (call), its ID (a Claude worker's task, a
+# Codex one's thread), its path (Codex) and its kind: "task" (Claude Code's) or "thread" (Codex's)
+WORKER_INFO = ("name", "tag", "task", "run", "call", "id", "path", "kind")
 # what a client that takes background subagents declares at initialize, in clientCapabilities' _meta: the
 # Claude agent then answers a prompt when the model is done writing, while a background subagent it started
 # goes on (its air-extension.js, clientSupportsAirCapability, which reads version and capabilities here;
@@ -246,15 +277,63 @@ NESTING_MOST = 20                   # calls walked up from a tool call to the wo
 
 class AcpError(Exception):
     """Something went wrong talking to the agent; the message says what, in plain words.
-    code is the JSON-RPC error code of a request the agent refused, else None."""
+    For a request the agent refused: code is the JSON-RPC error's code (else None), data its
+    data when that is an object (else None), and said its own message when that is a string
+    (else None), apart from the words this client puts before it ("the agent refused: ...").
+    plan_used_up reads them."""
 
-    def __init__(self, *args, code=None):
+    def __init__(self, *args, code=None, data=None, said=None):
         super().__init__(*args)
         self.code = code
+        self.data = data
+        self.said = said
 
 
 class AcpClosed(AcpError):
     """The agent's program has ended, or its pipe is gone."""
+
+
+# What tells that an agent's own plan has run out, read from the pinned adapters' installed code. Both
+# answer a failed session/prompt with a plain JSON-RPC error, since the operator declares no AIR
+# sessionFailure capability. Claude Code's (claude-agent-acp 0.102.0): code -32603 and the message
+# "Internal error: " followed by Claude Code's own words, which for a usage limit start with one of the
+# SDK's USAGE_LIMIT_ERROR_PREFIXES (sdk.d.ts line 10419 of claude-agent-sdk 0.3.321), copied exactly below;
+# a pin change that alters that list is a one-line update here. Its errorKind "rate_limit" alone is not
+# definite, since a passing 429 gives it too. Codex's (codex-acp 2.5.0): code -32603 and, in the error's
+# data, codexErrorInfo "usageLimitExceeded"; "rateLimitExceeded" is a separate, passing category. A full
+# bar on the home page is no sign either: with usage credits an agent keeps working past it.
+INTERNAL_ERROR = -32603
+INTERNAL_ERROR_WORDS = "Internal error: "       # before the words of Claude Code's own in the Claude agent's error
+CLAUDE_LIMIT_PREFIXES = (
+    "You've hit your",
+    "You've reached your",
+    "You're out of usage credits",
+    "Your org is out of usage \u00b7 add funds to continue",
+    "Your org is out of usage \u00b7 contact your admin",
+    "Your seat type doesn't include usage credits",
+    "Your seat type doesn't include usage",
+    "Your usage allocation has been disabled by your admin",
+    "Your group's usage limit is set to $0",
+    "Fable 5 requires usage credits",
+    "You're out of extra usage",
+    "Your seat type doesn't include extra usage",
+)
+CODEX_USAGE_LIMIT = "usageLimitExceeded"
+
+
+def plan_used_up(kind, error):
+    """Whether error, a refused request of an agent of this kind ("claude" or "codex", an entry's
+    limit_error in agents.py), is that agent's own usage-limit error: its plan has run out. Only
+    that is True; a rate limit, any other error, a closed program, another kind, and None are not."""
+    if not isinstance(error, AcpError) or isinstance(error, AcpClosed) or error.code != INTERNAL_ERROR:
+        return False
+    if kind == "claude":
+        said = error.said
+        return (isinstance(said, str) and said.startswith(INTERNAL_ERROR_WORDS)
+                and said[len(INTERNAL_ERROR_WORDS):].startswith(CLAUDE_LIMIT_PREFIXES))
+    if kind == "codex":
+        return isinstance(error.data, dict) and error.data.get("codexErrorInfo") == CODEX_USAGE_LIMIT
+    return False
 
 
 def clock():
@@ -368,17 +447,103 @@ def still_running(tree):
     return [pid for pid, started in tree.items() if same_process(started, table.get(pid))]
 
 
-def end_leftover(pid, started, grace=CLOSE_GRACE):
+def _below(table, roots):
+    """The pids in table ({pid: (parent pid, ...)}) that are below any of
+    roots, found by parent pid, the roots themselves left out."""
+    children = {}
+    for pid, seen in table.items():
+        children.setdefault(seen[0], []).append(pid)
+    found, waiting, known = [], list(roots), set(roots)
+    while waiting:
+        for pid in children.get(waiting.pop(), []):
+            if pid not in known:
+                known.add(pid)
+                found.append(pid)
+                waiting.append(pid)
+    return found
+
+
+def _end_program(adapter, grace=None):
+    """The agent's own program (Claude Code, whose adapter is the process
+    adapter) ended before the adapter is touched: everything below the
+    adapter, read from one look at the process table, is sent TERM by its pid
+    (never the group, which holds the adapter; the adapter's input stays open
+    and it gets no signal); new processes that come below any of them
+    meanwhile are sent TERM too; whatever is left after grace seconds is sent
+    KILL and waited for, PROGRAM_KILL_WAIT seconds at most. Why: the adapter,
+    as it shuts down, sends Claude Code an interrupt, which Claude Code takes
+    for a person's stop and so marks each background worker stopped by the
+    person, and refuses to carry one on later (lanes.py, Workers); with
+    Claude Code already gone when the adapter's input ends, nothing receives
+    that interrupt, and Claude Code's own handling of TERM marks no worker.
+    Returns (whether anything was below the adapter, the pids that needed
+    KILL). grace is PROGRAM_FIRST_GRACE when not given."""
+    grace = PROGRAM_FIRST_GRACE if grace is None else grace
+    table = process_table()
+    if table is None:
+        return False, []
+    tree = {pid: table[pid][2] for pid in _below(table, [adapter]) if not table[pid][1].startswith("Z")}
+    if not tree:
+        return False, []
+    signal_pids(list(tree), signal.SIGTERM)
+    stop = time.monotonic() + grace
+    while time.monotonic() < stop:
+        time.sleep(TREE_LOOK)
+        table = process_table()
+        alive = [] if table is None else [pid for pid, started in tree.items() if same_process(started, table.get(pid))]
+        if not alive:
+            break
+        fresh = [pid for pid in _below(table, alive) if pid not in tree]
+        for pid in fresh:
+            tree[pid] = table[pid][2]
+        signal_pids(fresh, signal.SIGTERM)
+    left = still_running(tree)
+    if left:
+        signal_pids(left, signal.SIGKILL)
+        stop = time.monotonic() + PROGRAM_KILL_WAIT
+        while still_running({pid: tree[pid] for pid in left}) and time.monotonic() < stop:
+            time.sleep(0.05)
+    return True, left
+
+
+def end_program(pid, started, grace=None, note=None):
+    """The own program of the agent whose adapter is the process pid ended,
+    and nothing else touched: the first part of a close that ends the program
+    first (_end_program), for a stop that has to kill the operator while the
+    adapters' input is still held open. pid is the adapter's process id as the
+    record holds it, and started when it started (epoch seconds, as
+    Client.started_at gave it), so a pid the system gave another process since
+    is never touched. note, when given, is called with one line when KILL was
+    needed. True when a program was found below the adapter, False when there
+    was nothing there to end."""
+    table = process_table()
+    if table is None or not same_process(started, table.get(pid)):
+        return False
+    found, killed = _end_program(pid, grace)
+    if killed and note is not None:
+        note(KILLED_FIRST % (PROGRAM_FIRST_GRACE if grace is None else grace))
+    return found
+
+
+def end_leftover(pid, started, grace=CLOSE_GRACE, program_first=False):
     """End the program a dead operator left running, and everything below it:
     pid is the program's process id, which was started in a process group of its
     own, and started when it started (epoch seconds, as Client.started_at gave
     it), so a pid the system gave another process since is never touched. The
     group and each process below the program are sent TERM, and what is left
-    after the grace, KILL. True when it was found running and is gone, False
-    when there was nothing of it to end (not running, or another process now)."""
+    after the grace, KILL. program_first, for an agent whose entry says
+    end_program_first (Claude Code), ends the agent's own program before any of
+    that (_end_program), as a close does. True when it was found running and
+    is gone, False when there was nothing of it to end (not running, or
+    another process now)."""
     table = process_table()
     if table is None or not same_process(started, table.get(pid)):
         return False
+    if program_first:
+        _end_program(pid)
+        table = process_table()
+        if table is None or not same_process(started, table.get(pid)):
+            return True
     tree = {pid: table[pid][2]}
     for below, seen in (processes_below_any([pid]) or {}).items():
         tree[below] = seen[2]
@@ -867,7 +1032,6 @@ class Request:
         self.id = ident
         self.session_id = params.get("sessionId")
         call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
-        self.tool_call = call
         self.title = one_line(call.get("title"), TITLE_SHOWN)
         self.options = [o for o in params.get("options") or []
                         if isinstance(o, dict) and isinstance(o.get("optionId"), str) and o["optionId"]]
@@ -892,13 +1056,13 @@ class _Waiter:
 
 class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
-                 on_blocked=None, on_late=None, on_ended=None, limits_file=None, on_words=None,
+                 on_blocked=None, on_late=None, limits_file=None, on_words=None,
                  background_subagents=False, on_worker=None, on_worker_end=None, on_cycle=None, on_subagent=None):
         self.argv = list(argv)
         self.background_subagents = background_subagents   # declared at initialize (BACKGROUND_SUBAGENTS_META)
-        self.on_subagent = on_subagent      # called with (its key, {name, tag, task, run}) as a subagent the agent
-                                            # itself started begins, in the foreground or the background, on the
-                                            # reader thread, before on_worker
+        self.on_subagent = on_subagent      # called with (its key, its WORKER_INFO) as a subagent the agent itself
+                                            # started begins, in the foreground or the background (a Codex one as
+                                            # its thread starts), on the reader thread, before on_worker
         self.on_worker = on_worker          # called with (its key, {name, tag, task, run}) as a subagent comes to
                                             # run in the background, on the reader thread
         self.on_worker_end = on_worker_end  # called with (its key, {name, tag, task, run}, status) as a worker
@@ -911,7 +1075,6 @@ class Client:
         self.on_blocked = on_blocked        # called with each blocked step that comes while no turn is open, or
                                             # that a worker's step was (its "worker")
         self.on_late = on_late              # called with (update, tag) for a tool call ending while no turn is open
-        self.on_ended = on_ended            # called with this client once the program's output has ended
         self.on_words = on_words            # called with the turn's tag each time words of the agent's message
                                             # come for the oldest open turn, on the reader thread
         self.limits_file = limits_file      # where the plan limits the agent reports are kept (write_limit), or None
@@ -920,6 +1083,7 @@ class Client:
         self.mode_id = None                 # the session's mode, from the agent's answers and updates
         self.capabilities = {}
         self.pgid = None
+        self.program_killed = []            # the pids of the agent's own program a close had to KILL (program_first)
         self._proc = None
         self._lock = threading.RLock()      # the program's input, and the tables below
         self._next_id = 0
@@ -927,6 +1091,7 @@ class Client:
         self._turns = []                    # the prompts sent whose turn has not ended, oldest first
         self._ended = None                  # why the program ended, once it has
         self._replaying = False             # a session/load is under way: its history is read and dropped
+        self._history = None                # called with each update of that history, or None to drop them
         self._stderr = ""
         self._stderr_done = threading.Event()   # set once the program's error output has ended
         self._threads = []
@@ -946,6 +1111,10 @@ class Client:
                                             # one by its call's id, a Codex one by "thread " and its thread id
         self._tasks = {}                    # task id -> the key of its subagent, the newest CALLS_KEPT
         self._done_tasks = {}               # task id -> its subagent once it ended, for a run resumed later
+        self._aliases = {}                  # the Agent call that first started a subagent -> the key of its run now:
+                                            # a resumed run's steps are stamped with the original call
+        self._resumed = {}                  # task id -> the Agent call that first started it, for the workers a quit
+                                            # cut off (set_resumed_calls), so a run resumed in a new client finds them
         self._parents = {}                  # tool call id -> the call of the subagent that made it, CALLS_KEPT
         self._cycle = None                  # the Cycle open now, or None
         self._joined = []                   # runs placeholder results answered, for the cycle that answers them
@@ -1028,11 +1197,6 @@ class Client:
             waiter.error = AcpClosed(self._ended_words())
             self._finish(waiter)
             waiter.done.set()
-        if self.on_ended is not None:
-            try:
-                self.on_ended(self)
-            except Exception:
-                pass
 
     def _finish(self, waiter):
         """The agent's answer to a prompt (or the end of its program) is in
@@ -1062,7 +1226,9 @@ class Client:
                     error = message["error"]
                     code = error.get("code") if isinstance(error.get("code"), int) else None
                     waiter.error = AcpError("the agent refused: %s" % (error.get("message") or error.get("code")),
-                                            code=code)
+                                            code=code,
+                                            data=error["data"] if isinstance(error.get("data"), dict) else None,
+                                            said=error["message"] if isinstance(error.get("message"), str) else None)
                 else:
                     waiter.result = message.get("result") if isinstance(message.get("result"), dict) else {}
                 self._finish(waiter)
@@ -1083,9 +1249,17 @@ class Client:
         update = params.get("update")
         if isinstance(update, dict):
             with self._lock:
-                if self._replaying:
-                    return      # the history of a conversation being loaded: read, and thrown away
+                replaying, sink = self._replaying, self._history
                 turn = self._turns[0] if self._turns else None
+            if replaying:
+                # the history of a conversation being loaded: read, and thrown away, or handed to the sink, which is
+                # called outside the lock and never feeds on_update, a turn or the limits file
+                if sink is not None and params.get("sessionId") == self.session_id:
+                    try:
+                        sink(update)
+                    except Exception:
+                        pass
+                return
             step = late = worker = cycle = None
             mine = params.get("sessionId") == self.session_id
             if mine:
@@ -1170,14 +1344,15 @@ class Client:
         """An update of the session: the quiet's clock starts again, a tool
         call is open from its start to its end (completed or failed), a
         command's times are kept (see the top of this file), and Codex's
-        subagents running are kept with their names (_subagent)."""
+        subagents running are kept with their names (_subagent) and told to the
+        operator as workers."""
         ident = update.get("toolCallId")
         with self._lock:
             self._seen_at = clock()
             if update.get("sessionUpdate") not in ("tool_call", "tool_call_update") or not isinstance(ident, str) \
                     or not ident or ident.startswith(REVIEW):
                 return
-            self._subagent(ident, update)
+            started, ended = self._subagent(ident, update)
             status = update.get("status")
             if status in ENDED:
                 self._open.pop(ident, None)
@@ -1190,33 +1365,97 @@ class Client:
                 _trim(self._commands, COMMANDS_KEPT)
             if command is not None and status in ENDED and command[1] is None:
                 command[1] = time.time()
+        self._tell_workers(started, ended)
 
     def _subagent(self, ident, update):
-        """Keeps Codex's subagents running now: a call naming the threads it
-        hands work to (receiverThreadIds) starts a subagent on each thread,
-        named by the call's prompt, which runs until an update names that
-        thread (agentThreadId) as ended. The Claude agent's are kept from its
-        own messages of their tasks (_task). Callers hold _lock."""
+        """Keeps Codex's subagents running now, and gives back ([(key, one)]
+        that started, [(key, one, how it ended)] that ended), which the caller
+        tells the operator of once it let go of _lock (_tell_workers). A call
+        naming the threads it hands work to (receiverThreadIds) starts a
+        subagent on each thread, named by the call's prompt. A call naming a
+        thread (agentThreadId) with the activity started or interacted
+        (followup_task, which also starts one this client never saw: a
+        conversation picked up again) starts one on that thread, named by the
+        last part of its path (agentPath), tagged by the turn the call was
+        started in; it is started by the call itself, never by the later update
+        that ends the call, so an end that came first is not undone. Each runs
+        until an update naming that thread as ended (SUBAGENT_ENDS). The
+        Claude agent's are kept from its own messages of their tasks (_task).
+        Callers hold _lock."""
         raw = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
         ended = update.get("status") in ENDED
+        began, over = [], []
         for thread in raw.get("receiverThreadIds") if isinstance(raw.get("receiverThreadIds"), list) else ():
             if isinstance(thread, str) and thread and ("thread " + thread) not in self._subagents:
                 named = raw.get("prompt") if isinstance(raw.get("prompt"), str) else update.get("title")
-                self._subagents["thread " + thread] = {"name": one_line(named or "a subagent", TITLE_SHOWN),
-                                                       "tag": self._tags.get(ident), "task": None, "run": None,
-                                                       "background": False}
-        thread = raw.get("agentThreadId")
-        if isinstance(thread, str) and thread and ended and raw.get("activityKind") in SUBAGENT_ENDS:
-            self._subagents.pop("thread " + thread, None)
+                one = self._subagents["thread " + thread] = self._thread_subagent(
+                    one_line(named or "a subagent", TITLE_SHOWN), self._tags.get(ident), thread, None)
+                began.append(("thread " + thread, one))
+        thread, kind = raw.get("agentThreadId"), raw.get("activityKind")
+        if isinstance(thread, str) and thread:
+            key = "thread " + thread
+            if kind in SUBAGENT_STARTS and key not in self._subagents \
+                    and not (ended and update.get("sessionUpdate") == "tool_call_update"):
+                path = raw.get("agentPath") if isinstance(raw.get("agentPath"), str) and raw.get("agentPath") else None
+                name = (path or "").rstrip("/").rsplit("/", 1)[-1] or "a subagent"
+                one = self._subagents[key] = self._thread_subagent(
+                    one_line(name, TITLE_SHOWN), self._tags.get(key) or self._tags.get(ident), thread, path)
+                began.append((key, one))
+            elif ended and kind in SUBAGENT_ENDS:
+                one = self._subagents.pop(key, None)
+                if one is not None:
+                    over.append((key, one, kind))
         _trim(self._subagents)
+        return began, over
+
+    @staticmethod
+    def _thread_subagent(name, tag, thread, path):
+        """A Codex subagent's entry: kind thread, its ID the thread."""
+        return {"name": name, "tag": tag, "task": None, "run": None, "background": True, "id": thread, "call": None,
+                "path": path, "kind": "thread"}
+
+    def _tell_workers(self, started, ended):
+        """The operator told of Codex's subagents that started (on_subagent,
+        then on_worker) and ended (on_worker_end, with how: the activity that
+        ended it), outside _lock, on the reader thread."""
+        for key, one in started:
+            if self.on_subagent is not None:
+                try:
+                    self.on_subagent(key, {k: one[k] for k in WORKER_INFO})
+                except Exception:
+                    pass
+            if self.on_worker is not None:
+                try:
+                    self.on_worker(key, {k: one[k] for k in WORKER_INFO})
+                except Exception:
+                    pass
+        for key, one, how in ended:
+            if self.on_worker_end is not None:
+                try:
+                    self.on_worker_end(key, {k: one[k] for k in WORKER_INFO}, how)
+                except Exception:
+                    pass
 
     def subagents(self):
-        """[(name, tag)] of each subagent running now, oldest first, tag being
-        that of the turn (or cycle) it was started in, when known: what a
-        program that stops takes with it, which the operator names to the
-        conversation it picks up again (lanes.py, a crash)."""
+        """[{name, tag, id, path}] of each subagent running now, oldest first,
+        tag being that of the turn (or cycle) it was started in, when known; id
+        a Claude subagent's task id or a Codex one's thread, path a Codex
+        one's (else None): what a program that stops takes with it, which the
+        operator names to the conversation it picks up again (lanes.py, a
+        crash)."""
         with self._lock:
-            return [(one["name"], one["tag"]) for one in self._subagents.values()]
+            return [{"name": one["name"], "tag": one["tag"], "id": one["id"], "path": one["path"]}
+                    for one in self._subagents.values()]
+
+    def set_resumed_calls(self, calls):
+        """{task id: the Agent call that first started it} for the workers a
+        restart cut off (the operator's record keeps each one's call): a run
+        resumed in this client, which starts with a SendMessage call of its own
+        while the steps it makes still name the original Agent call, is found
+        by them (_task, _worker_of)."""
+        with self._lock:
+            self._resumed = {task: call for task, call in (calls or {}).items()
+                             if isinstance(task, str) and task and isinstance(call, str) and call}
 
     def cycle_open(self):
         """Whether a cycle of the agent's own is open: it writes, or runs a
@@ -1247,9 +1486,13 @@ class Client:
             for _ in range(NESTING_MOST):
                 if not isinstance(ident, str) or not ident:
                     return None
-                one = self._subagents.get(ident)
+                # a run resumed later has a key of its own, while its steps name the call that first started it
+                key = self._aliases.get(ident)
+                if key is None or key not in self._subagents:
+                    key = ident
+                one = self._subagents.get(key)
                 if one is not None and one["background"]:
-                    return ident
+                    return key
                 ident = self._parents.get(ident)
         return None
 
@@ -1313,9 +1556,16 @@ class Client:
                     tag = self._turns[0].tag
                 else:
                     tag = self._cycle
+                # the Agent call that first started the task: a run resumed later (a SendMessage call's) is
+                # known by it from the one that ended here, or from the call the operator's record kept
+                origin = (self._done_tasks.get(task) or {}).get("call") or self._resumed.get(task) or call
+                if origin is not None and origin != key:
+                    self._aliases[origin] = key
+                    _trim(self._aliases)
                 one = self._subagents[key] = {
                     "name": one_line(message.get("description") or "a subagent", TITLE_SHOWN), "tag": tag,
-                    "task": task, "run": run, "background": message.get("is_backgrounded") is True}
+                    "task": task, "run": run, "background": message.get("is_backgrounded") is True,
+                    "id": task, "call": origin, "path": None, "kind": "task"}
                 _trim(self._subagents)
                 self._tasks[task] = key
                 _trim(self._tasks)
@@ -1340,28 +1590,30 @@ class Client:
                         return      # a task not kept, or the end of a run already told
                     key = done["key"]
                     tag = self._tags.get(call, done["tag"]) if call else done["tag"]
-                    one = {"name": done["name"], "tag": tag, "task": task, "run": run, "background": True}
+                    one = {"name": done["name"], "tag": tag, "task": task, "run": run, "background": True,
+                           "id": task, "call": done.get("call"), "path": None, "kind": "task"}
                 ended, status = (key, one), message.get("status")
             if ended is not None:
                 key, one = ended
                 if run is not None:
                     one["run"] = run
                 self._subagents.pop(key, None)
-                self._done_tasks[task] = {"key": key, "name": one["name"], "tag": one["tag"], "run": one["run"]}
+                self._done_tasks[task] = {"key": key, "name": one["name"], "tag": one["tag"], "run": one["run"],
+                                          "call": one["call"]}
                 _trim(self._done_tasks)
         if began is not None and self.on_subagent is not None:
             try:
-                self.on_subagent(began[0], {k: began[1][k] for k in ("name", "tag", "task", "run")})
+                self.on_subagent(began[0], {k: began[1][k] for k in WORKER_INFO})
             except Exception:
                 pass
         if started is not None and self.on_worker is not None:
             try:
-                self.on_worker(started[0], {k: started[1][k] for k in ("name", "tag", "task", "run")})
+                self.on_worker(started[0], {k: started[1][k] for k in WORKER_INFO})
             except Exception:
                 pass
         if ended is not None and ended[1]["background"] and self.on_worker_end is not None:
             try:
-                self.on_worker_end(ended[0], {k: ended[1][k] for k in ("name", "tag", "task", "run")}, status)
+                self.on_worker_end(ended[0], {k: ended[1][k] for k in WORKER_INFO}, status)
             except Exception:
                 pass
 
@@ -1485,6 +1737,9 @@ class Client:
             if turn is not None:
                 self._tags[ident] = turn.tag
                 threads = raw.get("receiverThreadIds") if isinstance(raw.get("receiverThreadIds"), list) else []
+                if isinstance(raw.get("agentThreadId"), str) and raw.get("activityKind") in SUBAGENT_STARTS:
+                    # a subagent started, or carried on, in this turn: its end belongs to this turn's card
+                    threads = list(threads) + [raw["agentThreadId"]]
                 for thread in threads:
                     if isinstance(thread, str) and thread:
                         self._tags["thread " + thread] = turn.tag
@@ -1677,12 +1932,15 @@ class Client:
         self._options(result.get("configOptions"), result.get("modes"))
         return result
 
-    def resume_session(self, session_id, folder, how, meta=None, directories=None):
+    def resume_session(self, session_id, folder, how, meta=None, directories=None, history=None):
         """Pick up the conversation session_id, which this agent held before its
         program was ended, in folder: how is "resume" or "load" (way_back), with
         directories beside the folder as for new_session. The history a load
-        sends back is read and thrown away. Raises AcpError when the agent will
-        not (it no longer knows the conversation, say)."""
+        sends back is read and thrown away, unless history is given (a function
+        of one update): it is called with each update of the loaded session's
+        history, in order, on the reader thread, until the load is answered; a
+        resume sends no history, so it is never called then. Raises AcpError
+        when the agent will not (it no longer knows the conversation, say)."""
         if how not in ("resume", "load"):
             raise AcpError("the agent offers neither session/resume nor session/load")
         if not isinstance(folder, str) or not os.path.isabs(folder):
@@ -1698,12 +1956,14 @@ class Client:
         self.session_id = session_id
         with self._lock:
             self._replaying = how == "load"
+            self._history = history if self._replaying and callable(history) else None
         try:
             result = self.request("session/" + how, params, timeout=PICK_UP_SECONDS)
         finally:
             # the program sends the history before it answers, and this reads in order
             with self._lock:
                 self._replaying = False
+                self._history = None
         self.mode_id = None
         self._options(result.get("configOptions"), result.get("modes"))
         return result
@@ -1851,17 +2111,24 @@ class Client:
         seen = (process_table() or {}).get(proc.pid) if proc is not None else None
         return seen[2] if seen is not None else None
 
-    def close(self, grace=CLOSE_GRACE):
+    def close(self, grace=CLOSE_GRACE, program_first=False):
         """End the program and everything below it: the processes below it are
         read by parent process id before its input closes (a shell an agent
         started in a session of its own is outside the program's group), then
         its input is closed and the group and each of them is sent TERM; new
         processes that come below the program or below any of them meanwhile
         are sent TERM too, and whatever is left after the grace gets KILL.
-        Reaps the program. Safe to call twice."""
+        Reaps the program. Safe to call twice.
+
+        program_first (an agent whose entry says end_program_first: Claude
+        Code) ends the agent's own program, which the adapter started, before
+        any of that, while the adapter's input is open and it has had no signal
+        (_end_program); the pids it had to KILL are kept in program_killed."""
         proc = self._proc
         if proc is None:
             return
+        if program_first and proc.poll() is None and self._walked():
+            self.program_killed = _end_program(proc.pid)[1]
         tree = {}
         if self._walked():
             self._tree(tree, proc.poll() is None)

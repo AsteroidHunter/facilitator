@@ -26,7 +26,9 @@ const execFileAsync = promisify(execFile);
 let board: BoardFixture;
 
 before(async () => {
-  board = await startBoard({ lock: true });
+  // operator_link.py beside the server, as on an install, so the board proves it holds its key
+  // and the command sends it
+  board = await startBoard({ lock: true, extra: ["operator_link.py"] });
   await copyFile(path.join(ROOT, "facilitator"), path.join(board.app, "facilitator"));
   await copyFile(path.join(ROOT, "data_folder.py"), path.join(board.app, "data_folder.py"));
   await writeFile(path.join(board.data, "run.config.json"), JSON.stringify({ port: board.port, lanes: [] }));
@@ -161,6 +163,9 @@ function pageCode(source: string, start: string, end: string, tail: string, cook
     sessionStorage: { getItem: k => (marks.has(k) ? marks.get(k) : null), setItem: (k, v) => marks.set(k, String(v)),
                       removeItem: k => marks.delete(k) },
     location: { reload: () => opened.push("reload"), replace: to => opened.push(to) },
+    // the Mac page's cover over a move into the app (appMoveView), not up: it holds the page's
+    // own opening only while it asks the port itself (app-move-view-unit.test.cts)
+    appMoves: { asksPort: () => false },
     async fetch(route) {
       const r = await raw("GET", route, { headers: { ...page(), ...(cookie() ? { Cookie: cookie() } : {}) } });
       return { status: r.status, ok: r.status >= 200 && r.status < 300, json: async () => JSON.parse(r.text) };
@@ -225,20 +230,23 @@ test("the phone's door is the gate's: it asks for the phone's sign-in, not the k
   assert.deepEqual([forwarded.status, json(forwarded)], [401, { error: "sign in required" }]);
 });
 
-test("a restart keeps the key and the window's cookie, and puts back a loosened or edited key file", async () => {
+test("a restart makes a new key, refuses the old one and keeps the window's cookie", async () => {
   const before = board.key();
   const cookie = await windowCookie();
   await board.restart(async () => {
     await chmod(path.join(board.data, "agent.key"), 0o644);
     await writeFile(path.join(board.data, "agent.curl"), "edited\n");
   });
-  assert.equal(board.key(), before);
+  const after = board.key();
+  assert.match(after, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(after, before);
+  assert.equal((await raw("GET", "/state", { headers: { Authorization: `Bearer ${before}` } })).status, 401);
+  assert.equal((await raw("GET", "/state", { headers: key() })).status, 200);
   for (const name of ["agent.key", "agent.curl"])
     assert.equal((await stat(path.join(board.data, name))).mode & 0o777, 0o600, name);
   assert.equal(await readFile(path.join(board.data, "agent.curl"), "utf8"),
-               `header = "Authorization: Bearer ${before}"\nnoproxy = "*"\n`);
+               `header = "Authorization: Bearer ${after}"\nnoproxy = "*"\n`);
   assert.equal((await raw("GET", "/state", { headers: { ...page(), Cookie: cookie } })).status, 200);
-  assert.equal((await raw("GET", "/state", { headers: key() })).status, 200);
 });
 
 // the command, beside the board as on an install: what it asks the board

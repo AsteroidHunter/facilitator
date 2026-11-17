@@ -9,7 +9,7 @@
 // brings its foot along with a caret on its last line (revealCaret in m.html).
 //
 // Played in a background tab of a browser that is already running
-// (box-typing-fixture.cjs), on both faces of the row.
+// (box-typing-fixture.cts), on both faces of the row.
 "use strict";
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");

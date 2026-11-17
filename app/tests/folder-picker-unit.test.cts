@@ -111,6 +111,33 @@ test("it opens at home on this machine, with home's folders", async () => {
   assert.equal(p.off, false);
 });
 
+test("it opens on the folder a page asks for, and on home when that cannot be listed", async () => {
+  const { p, s } = await picker({ start: "~/projects/website" });
+  assert.deepEqual(s.asked, ["/machines", "/dirs?path=%7E%2Fprojects%2Fwebsite"]);
+  assert.equal(p.at!.path, HOME + "/projects/website");
+  assert.equal(p.place, "home");
+  const lost = await picker({ start: "~/missing/folder" });
+  assert.deepEqual(lost.s.asked, ["/machines", "/dirs?path=%7E%2Fmissing%2Ffolder", "/dirs?path=%2FUsers%2Frobin"]);
+  assert.equal(lost.p.at!.path, HOME);
+  assert.equal(lost.p.note, "", "the refusal of the first folder is not left on show");
+  assert.equal(lost.p.off, false);
+  const plain = await picker({ start: "" });
+  assert.deepEqual(plain.s.asked, ["/machines", "/dirs?path=%2FUsers%2Frobin"]);
+});
+
+test("a picker told to ask no trust question chooses the folder at once, and one not told asks", async () => {
+  const { p, s } = await picker({ skipTrust: true }, { untrusted: [HOME + "/projects"] });
+  await p.go(HOME + "/projects");
+  const chosen = await p.choose();
+  assert.equal(chosen!.path, HOME + "/projects");
+  assert.equal(p.trust, null);
+  assert.deepEqual(s.asked.filter(url => url.startsWith("/trust")), [], "the board was asked nothing about trust");
+  const asking = await picker({}, { untrusted: [HOME + "/projects"] });
+  await asking.p.go(HOME + "/projects");
+  assert.equal(await asking.p.choose(), null);
+  assert.ok(asking.p.trust, "an ordinary picker still asks");
+});
+
 test("into a folder, Back up one, Forward down again, and any other move clears Forward", async () => {
   const { p } = await picker();
   await p.go(HOME + "/projects");

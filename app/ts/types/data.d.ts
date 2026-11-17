@@ -48,6 +48,13 @@ interface CardMagic {
   wrev?: number;
 }
 
+// the open question a card asks the person about work on another card: that card's
+// id and when it was asked (_asks_reading)
+interface CardAsks {
+  to: string;
+  ts: number;
+}
+
 // a card as /state carries it (_ui_state)
 interface BoardBox {
   id: string;
@@ -82,6 +89,8 @@ interface BoardBox {
   // one entry for each queued message, null for one that names no card (_card_refs_reading)
   pendingRefs?: (CardRefs | null)[];
   replyRefs?: CardRefs;
+  // the open question the card asks about another card, only on a card that has one
+  asks?: CardAsks;
   // where a reply that says a failure failed, and the raw error (_reply_report_reading)
   replyReport?: { step: string; error: string };
   ws: unknown;
@@ -95,6 +104,10 @@ interface BoardBox {
   answered: AnsweredMessage[] | null;
   seen: number;
   turnTs: number;
+  // the sound the card asks for when its work is done, waiting, and the last one that
+  // rang (_sound_reading): a page plays a sound when rang.at rises (alertRings)
+  sound?: { level: AlertLevel; marked: boolean };
+  rang?: { level: AlertLevel; at: number };
   engine: string;
   writing: boolean;
   bg: boolean;
@@ -155,6 +168,31 @@ interface RemoteFade {
   name: string;
   outdated?: boolean;
 }
+// a project of this Mac whose folder is in question, as each reading carries it (folderTrouble, the
+// folder watch in server.py): gone, replaced (another folder is at its path) or unsure (one folder
+// may be the renamed one, named by now, or more than one could be), the path it had and the one
+// folder it may have been renamed to, each written from ~ when it is inside the home folder
+interface FolderTrouble {
+  kind: "gone" | "replaced" | "unsure";
+  was: string;
+  now?: string;
+}
+// the line on such a project (folderTroubleLine): its words, and whether it offers Use it
+interface FolderTroubleLine {
+  kind: string;
+  text: string;
+  use: boolean;
+}
+// how a page takes part in the line's buttons (showFolderTrouble): its last reading, its way to say
+// a refusal, to read the board again, where its folder picker stands, and where the line stands
+interface FolderTroubleHost {
+  state(): HostState | null;
+  say(words: string): void;
+  poll(): Promise<unknown>;
+  picker(): FolderPickerOptions;
+  // where the line stands: the Mac's card (main), under its bar; none, the body
+  place?(): HTMLElement | null;
+}
 interface RemoteReading {
   servers: Record<string, RemoteServer>;
 }
@@ -194,6 +232,18 @@ interface SetupReading {
   failed?: string;
   why?: "network" | "server" | "checksum" | "disk" | "other";
   again?: boolean;
+}
+
+// where the move of this Chrome-version board into the Mac app stands, on every reading while the job has
+// a state and the folder may move (_app_move_reading): the run, the state, the step while it runs, the
+// bytes of the download and the cause of a failure
+interface AppMoveReading {
+  run: number;
+  state: "wanted" | "running" | "opened" | "moved" | "failed";
+  stage: "downloading" | "checking" | "installing" | "opening" | null;
+  done: number | null;
+  total: number | null;
+  why: string | null;
 }
 
 // a quick note without its words (_quicknote_meta)
@@ -240,6 +290,7 @@ interface BoardState {
   pwd: string;
   pwds: Record<string, string>;
   projects: BoardProject[];
+  folderTrouble?: Record<string, FolderTrouble>;
   remote: RemoteReading;
   phoneOff?: unknown;
   busy: Record<string, string | null>;
@@ -261,9 +312,13 @@ interface BoardState {
   agentTyping?: Record<string, string>;
   // the agents that stopped unexpectedly whose pop-ups are still to show (_crash_reading)
   crashes?: CrashNotice[];
+  // the html pages waiting to be drawn and checked before they are posted (_check_reading)
+  checks?: MagicCheckAsk[];
   onboarding?: boolean;
   update?: UpdateReading;
   setup?: SetupReading;
+  // the move of this Chrome-version board into the Mac app (_app_move_reading)
+  appMove?: AppMoveReading;
   // speech to text in the reply box: the provider whose key the board keeps, on
   // every reading while one is kept, and absent otherwise
   speech?: SpeechFlag;
@@ -320,12 +375,17 @@ interface PhoneBox {
   notedTexts: string[];
   pendingRefs?: (CardRefs | null)[];
   replyRefs?: CardRefs;
+  // the open question the card asks about another card, only on a card that has one
+  asks?: CardAsks;
   // where a reply that says a failure failed, and the raw error (_reply_report_reading)
   replyReport?: { step: string; error: string };
   agentTs: number;
   agent: string;
   seen: number;
   turnTs: number;
+  // as on the board's card (_sound_reading)
+  sound?: { level: AlertLevel; marked: boolean };
+  rang?: { level: AlertLevel; at: number };
   replyKind: string;
   replyId: string;
   replyTs: number;
@@ -369,6 +429,7 @@ interface PhoneLive {
   agentTyping?: Record<string, string>;
   setup?: SetupReading | null;
   crashes?: CrashNotice[];
+  checks?: MagicCheckAsk[];
 }
 
 // the phone's reading, /m/state (_phone_state); the cards, the order's changes and
@@ -386,6 +447,7 @@ interface PhoneState {
   tabs?: BoardTabs;
   pwds?: Record<string, string>;
   projects?: BoardProject[];
+  folderTrouble?: Record<string, FolderTrouble>;
   epoch?: string;
   page?: string;
   delta?: number;
@@ -559,6 +621,10 @@ interface MagicBody {
   reason?: string;
   preview?: MagicPreview;
   widget?: string;
+  // the width a page says it is laid out at, 360 to 2000 (its box mark), and what the page
+  // kept of itself last time (the page store, _get_magic_body)
+  width?: number;
+  store?: MagicStore;
 }
 
 // a widget's record, for the page showing it (_get_magic_widget): the card, the widget's
@@ -573,6 +639,13 @@ interface MagicWidgetRecord {
   trev: number;
   state: unknown;
   srev: number;
+}
+
+// a page waiting to be drawn and checked: its id, to be fetched with (GET /magic/check), and
+// the card it is for
+interface MagicCheckAsk {
+  id: string;
+  box: string;
 }
 
 // a website's preview, for a site that will not be framed (_magic_preview): its title, its

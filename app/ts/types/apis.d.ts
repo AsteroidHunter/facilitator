@@ -218,9 +218,70 @@ interface MagicBoxApi {
   // the script that mutes a page kept loaded out of sight (magicView's keep)
   PAGE_HUSH: string;
   WIDGET: string;
-  pageDoc(html: unknown, word?: string, sized?: boolean, tall?: boolean, widget?: boolean): string;
+  // what the box gives every page (BASE sheet, PAGE_KIT for storage, fields and copying) and
+  // the check's own script (PAGE_CHECK), the places the check draws a page at, a design
+  // width's range and how it is drawn, and the board's verdict from what each place said
+  BASE: string;
+  PAGE_KIT: string;
+  PAGE_CHECK: string;
+  STORE_MAX: number;
+  CHECK_PLACES: { place: string; width: number; tall: boolean; sized: boolean; height: number }[];
+  DESIGN_MIN: number;
+  DESIGN_MAX: number;
+  DESIGN_FIT: boolean;
+  designLaid(design: number, room: number): number;
+  designScale(design: number, room: number): number;
+  judge(reports: Record<string, MagicCheckReport | null | undefined>, design?: number): MagicVerdict;
+  pageDoc(html: unknown, word?: string, sized?: boolean, tall?: boolean, widget?: boolean, options?: MagicPageOptions): string;
   holderDoc(page: unknown): string;
   SITE_SANDBOX: string;
+}
+// pageDoc's options: what the board kept of a page ({local: its localStorage, fields: its
+// fields by id or place}), and whether it is a hidden copy for the check
+interface MagicPageOptions {
+  store?: MagicStore | null;
+  check?: boolean;
+}
+interface MagicStore {
+  local?: Record<string, string>;
+  fields?: Record<string, unknown>;
+}
+// what a hidden copy of a page said it measured (PAGE_CHECK), or why it could not
+interface MagicCheckReport {
+  fail?: string;
+  W: number;
+  H: number;
+  spill: number;
+  causes: [string, number, number][];
+  fixedCut: string[];
+  cutLeft: number;
+  fixed: number;
+  sticky: number;
+  scrollers: number;
+  ctls: number;
+  ctl44: number;
+  small: [string, number, number][];
+  narrow: [number, string, number, string][];
+  wide: Record<string, string>;
+  empty: boolean;
+  height: number;
+  errors: string[];
+  res: string[];
+  csp: [string, string][];
+}
+// one thing the check found: a refusal carries the fix too
+interface MagicFinding {
+  code: string;
+  text: string;
+  fix?: string;
+}
+// the board's verdict on a page (MagicBox.judge): whether any copy answered, what is
+// refused, what is only warned of, and the places that answered
+interface MagicVerdict {
+  ran: boolean;
+  refuse: MagicFinding[];
+  warn: MagicFinding[];
+  seen: string[];
 }
 
 // ---- mac-phone-view.js (MacPhoneView) -------------------------------------------------
@@ -508,6 +569,7 @@ interface ComposeFormatApi {
   listening(ta: unknown, state: ListeningState | null): void;
   shownText(ta: unknown): string;
   heardHeight(ta: unknown): number;
+  drawnScroll(ta: unknown): number;
   insertWords(ta: unknown, text: string): boolean;
   caretOf(ta: unknown): number;
   withWords(text: string, at: number, words: string): string;
@@ -528,15 +590,19 @@ interface ComposeListen {
   deco: import("@codemirror/view").DecorationSet;
 }
 // the plain field's side of a listening row (shadeOn): the layer laid over the field,
-// the field, the words, the field's own text fill from before, the frame that keeps
-// the layer over the field, and what the layer was last drawn from
+// the field, the words, the field's own text fill and caret colour from before, the
+// frame that keeps the layer over the field, what the layer was last drawn from, the
+// faint words' element in it, and whether the layer stands scrolled past the field
 interface ComposeShade {
   el: HTMLDivElement;
   ta: HTMLTextAreaElement;
   words: string;
   fill: string;
+  caret: string;
   frame: number;
   drawn: string;
+  faint: HTMLSpanElement | null;
+  apart: boolean;
 }
 // the words speech to text put in a row (insertWords), as dictated reads them: the row's
 // words when they were last looked at, and the spans of them, [from, to), that came from
@@ -678,10 +744,8 @@ interface DictationPost {
 // what a listening is handed (session): the page's fetch and clock, where it runs, how
 // to open the microphone, the reply box's two calls, where a line for a reply box
 // goes, which card is on screen where that reply box is, the page's own steps
-// around the microphone, whether the browser will ask the person before it opens
-// the microphone ("prompt", "granted", "denied", or null where it cannot say), the
-// step that shows the record button from the moment it listens until the
-// microphone closes, and the step told a listening is open, from its start until
+// around the microphone, the step that shows the record button from the moment it
+// listens until the microphone closes, and the step told a listening is open, from its start until
 // its words have landed and the faint words have gone
 interface DictationSessionOptions {
   fetch(url: string, init: RequestInit): Promise<Response>;
@@ -691,7 +755,6 @@ interface DictationSessionOptions {
   // how loud each piece of the microphone's audio heard while listening is (its root
   // mean square, 0 to 1), which the record button's red follows
   sound?(level: number): void;
-  permission?(): Promise<string | null>;
   compose: Pick<ComposeFormatApi, "listening" | "insertWords" | "shownText">;
   note(target: DictationTarget, text: string, report?: string): void;
   shown?(target: DictationTarget): string | null;
@@ -712,14 +775,11 @@ interface DictationSessionOptions {
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
 type SessionState = "idle" | "opening" | "listening" | "ending";
-// latched: listening on after a hold the browser's question about the microphone ended,
-// until the person stops it, or waiting on that question's answer
 // pending: whether a reply box has words speech to text has not put in it yet (faint
-// words, or a listening that just ended whose last words have not come); takeWords: a send
+// words, a listening still open, or one that just ended whose last words have not come); takeWords: a send
 // takes them, and is handed them, joined, once the last words are in
 interface DictationSession {
   state(): SessionState;
-  latched(): boolean;
   start(target: DictationTarget): void;
   end(why: string): void;
   pending(ta: unknown): boolean;
@@ -728,10 +788,8 @@ interface DictationSession {
 }
 // one listening, from its hold to its last words (session): its state and why it is
 // ending, the reply box, the board's session, the open microphone and whether it has
-// opened, whether the browser said it would ask about the microphone, whether the
-// window lost its focus while the microphone opened, whether the hold ended while the
-// microphone was still opening (its answer is then waited for), whether it listens on
-// after its hold until stopped, the card on screen when it began, the audio gathered
+// opened, whether the hold ended while the microphone was still opening (its answer is
+// then waited for), the card on screen when it began, the audio gathered
 // and not yet posted, the posts numbered and on their way, the number of the next
 // words to apply, the words come ahead of one still on its way, how the board said the
 // listening is over (null until it has), the words heard so far, the level, its
@@ -752,10 +810,7 @@ interface DictationRun {
   id: string;
   mic: DictationMic | null;
   micReady: boolean;
-  asks: boolean;
-  lost: boolean;
   waits: boolean;
-  latched: boolean;
   shownAt: string | null;
   queue: Int16Array[];
   queued: number;
@@ -879,6 +934,7 @@ interface DictationApi {
   OFFLINE_MS: number;
   STUCK_MS: number;
   OPEN_MS: number;
+  WAKE_MS: number;
   PIECE_MS: number;
   PIECE_MAX: number;
   IN_FLIGHT: number;
@@ -932,6 +988,12 @@ interface FolderPickerOptions {
   anchor?: Element | null;
   span?: (Element | null)[];
   back?: HTMLElement | null;
+  // a folder to open the picker on, as a path or ~ and a path, in place of the home folder (a
+  // folder the board cannot list is passed over for the home folder), and whether a chosen
+  // folder is chosen with no question about trusting it: Find folder on a project whose folder
+  // was renamed, whose trust the board carries itself
+  start?: string;
+  skipTrust?: boolean;
   ask?: (url: string, init?: RequestInit) => Promise<unknown>;
   store?: Storage | BoardSettingsStore | null;
 }

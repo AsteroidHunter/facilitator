@@ -2,7 +2,7 @@
 // Codex, a private Python through uv, the optional phone client
 // (Tailscale, then the app password), the command and skill, then the end.
 // Each run is on a throwaway home and copy of the checkout with fake commands
-// on PATH (see installer-sandbox.cjs), and the questions are answered through a
+// on PATH (see installer-sandbox.cts), and the questions are answered through a
 // pseudo terminal, so nothing real is looked up, installed or downloaded.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
@@ -85,7 +85,7 @@ test("the four answers: yes and no, no and yes, both yes each go on and name the
       assert.match(text, /\n2\. Python\n/);
       assert.ok(text.indexOf("✓ Packages installed.") < text.indexOf("is ready."), "the download comes after the Python step:\n" + text);
       for (const name of ready) assert.ok(text.includes(`\r⠋ Downloading Facilitator's copy of ${name}\r✓ Facilitator's copy of ${name} is ready.\n`), `${answers} ${name} turns its spinner line into the tick line:\n${text}`);
-      assert.doesNotMatch(text, /Downloading Facilitator's copy of [A-Za-z ]+\.\n/, "no second, plain line");
+      assert.doesNotMatch(text, /Downloading Facilitator's copy of [A-Za-z ]+\n/, "no second, plain line");
     });
   }
 });
@@ -117,8 +117,8 @@ test("a download that cannot finish stops setup with its reason, and the copies 
   await using({ download: "fails" }, async f => {
     const { code, text } = await f.piped([], { answers: "yy" });
     assert.equal(code, 1, text);
-    assert.ok(text.includes("✓ Packages installed.\nDownloading Facilitator's copy of Claude Code.\n⚠ Facilitator's copy of Claude Code could not be downloaded: the server said 404.\n"), text);
-    assert.ok(text.includes("Downloading Facilitator's copy of Claude Code.\n"), text);
+    assert.ok(text.includes("✓ Packages installed.\nDownloading Facilitator's copy of Claude Code\n⚠ Facilitator's copy of Claude Code could not be downloaded: the server said 404.\n"), text);
+    assert.ok(text.includes("Downloading Facilitator's copy of Claude Code\n"), text);
     assert.doesNotMatch(text, /⠋|\r/, "a pipe gets no spinner and no carriage return");
     assert.doesNotMatch(text, /3\. Mobile app|Facilitator is ready/);
     assert.deepEqual((await f.calls()).filter(line => line.startsWith("agents ")), ["agents --claude y --codex y"]);
@@ -129,7 +129,7 @@ test("in Terminal a yes that is not signed in stops setup, after the download, w
   await using({ download: "unsigned" }, async f => {
     const { code, text } = await f.piped();
     assert.equal(code, 1, text);
-    assert.ok(text.includes("Downloading Facilitator's copy of Claude Code.\n"), text);
+    assert.ok(text.includes("Downloading Facilitator's copy of Claude Code\n"), text);
     assert.ok(text.includes("⚠ Claude Code is not signed in on this machine. Sign in to it, then run setup again.\n"), text);
     assert.doesNotMatch(text, /3\. Mobile app|4\. Signing in|Facilitator is ready/);
   });
@@ -139,7 +139,7 @@ test("piped, each download shows a plain Downloading line then its ready line: n
   await using({}, async f => {
     const { code, text } = await f.piped([], { answers: "yy" });
     assert.equal(code, 0, text);
-    assert.ok(text.includes("✓ Packages installed.\nDownloading Facilitator's copy of Claude Code.\n✓ Facilitator's copy of Claude Code is ready.\nDownloading Facilitator's copy of Codex.\n✓ Facilitator's copy of Codex is ready.\n\n3. Mobile app\n"), text);
+    assert.ok(text.includes("✓ Packages installed.\nDownloading Facilitator's copy of Claude Code\n✓ Facilitator's copy of Claude Code is ready.\nDownloading Facilitator's copy of Codex\n✓ Facilitator's copy of Codex is ready.\n\n3. Mobile app\n"), text);
     assert.doesNotMatch(text, /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|\r/);
   });
 });
@@ -395,7 +395,7 @@ test("with no Python it can use, uv is fetched and then a Python, and the enviro
         + "No Python this setup can use was found (it needs 3.9 or newer).\n"
         + "uv will provide one for the private environment.\n"
         + "uv is not installed. Installing it with the astral.sh installer\ninto your home.\n"), `${python}: ${text}`);
-      assert.match(text, /\n✓ uv installed\.\n✓ Python 3\.14\.10 environment ready\.\n✓ Packages installed\.\nDownloading Facilitator's copy of Claude Code\.\n✓ Facilitator's copy of Claude Code is ready\.\n\n3\. Mobile app\n/);
+      assert.match(text, /\n✓ uv installed\.\n✓ Python 3\.14\.10 environment ready\.\n✓ Packages installed\.\nDownloading Facilitator's copy of Claude Code\n✓ Facilitator's copy of Claude Code is ready\.\n\n3\. Mobile app\n/);
       assert.doesNotMatch(text, /Installing Python|Python 3\.14\.10 installed|uv found|Setting up|Installing the packages|Board settings created|Starting board created/,
         "a line between the uv lines and the two ready lines was printed:\n" + text);
       assert.doesNotMatch(text, /Installed Python 3\.14\.10 \(fake uv\)/, "uv's own line was printed");
@@ -452,7 +452,7 @@ for (const python of ["missing", "system"] as const) {
       assert.doesNotMatch(text, /downloading uv|installing to/, "the uv installer's own progress lines were printed:\n" + text);
       assert.doesNotMatch(text, /Homebrew|brew/, text);
       const calls = await f.calls();
-      assert.ok(calls.some(line => /^curl --proto =https --tlsv1\.2 -LsSf https:\/\/astral\.sh\/uv\/0\.13\.7\/install\.sh/.test(line)), calls.join(" | "));
+      assert.ok(calls.some(line => /^curl --proto =https --tlsv1\.2 -LsSf https:\/\/astral\.sh\/uv\/0\.13\.8\/install\.sh/.test(line)), calls.join(" | "));
       assert.ok(!calls.some(line => /astral\.sh\/uv\/install\.sh/.test(line)), "the unpinned address was fetched");
       assert.ok(calls.includes("uv installer ran with UV_NO_MODIFY_PATH=1"), calls.join(" | "));
       assert.ok(!calls.some(line => line.startsWith("brew")), "Homebrew was used: " + calls.join(" | "));
@@ -523,11 +523,11 @@ test("a uv too old for Python 3.14.10 on PATH, as Homebrew's 0.11.18 is, is left
       const { code, text } = await f.piped();
       assert.equal(code, 0, `${python}: ${text}`);
       assert.ok(text.includes("uv 0.11.18 is too old to install Python 3.14.10.\n"
-        + "Installing uv 0.13.7 with the astral.sh installer into your home.\n✓ uv installed.\n"), `${python}: ${text}`);
+        + "Installing uv 0.13.8 with the astral.sh installer into your home.\n✓ uv installed.\n"), `${python}: ${text}`);
       assert.doesNotMatch(text, /upgrade it to|brew/, `${python}: ${text}`);
       const calls = await f.calls();
       assert.ok(calls.includes("uv installer ran with UV_NO_MODIFY_PATH=1"), calls.join(" | "));
-      assert.ok(calls.some(line => /^curl --proto =https --tlsv1\.2 -LsSf https:\/\/astral\.sh\/uv\/0\.13\.7\/install\.sh/.test(line)), calls.join(" | "));
+      assert.ok(calls.some(line => /^curl --proto =https --tlsv1\.2 -LsSf https:\/\/astral\.sh\/uv\/0\.13\.8\/install\.sh/.test(line)), calls.join(" | "));
       assert.ok(!calls.some(line => line.startsWith("brew")), "Homebrew was used: " + calls.join(" | "));
       // the old uv on PATH is only asked its version, and never changed
       assert.deepEqual([...new Set(calls.filter(line => line.startsWith("path-uv")))], ["path-uv --version"], calls.join(" | "));
@@ -730,7 +730,7 @@ test("in the app: no banner, the box begins with the two paragraphs, step 2 says
     assert.ok(text.includes("2. Python\n─────────\n\nSetup installs what Facilitator needs when it is missing.\n\n"
       + "✓ Python 3.14 is inside the app.\n"), text);
     assert.ok(text.includes("✓ Facilitator's copy of Claude Code is ready.\n\n3. Mobile app\n"), text);
-    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board.\n"), text);
+    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board\n"), text);
     assert.deepEqual((await f.calls()).filter(line => /^uv|^curl|^python3/.test(line)), [], "no uv or Python was fetched");
     for (const name of ["run.config.json", "seed.json"]) assert.equal(await f.has(path.join(f.data, name)), true, name);
   });
@@ -797,7 +797,7 @@ test("in the app, a yes whose agent is not signed in goes on through the phone s
     const { code, text } = await inBox(f, "y", "y");
     assert.equal(code, 0, text);
     assert.doesNotMatch(text, /Signing in/);
-    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board.\n"), text);
+    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board\n"), text);
   });
   await using({ download: "unsigned" }, async f => {
     const { code } = await f.piped();
@@ -831,7 +831,7 @@ test("in the app, a missing data/.venv is made again from the app's Python and t
     assert.equal(await f.has(path.join(f.data, ".venv", "pyvenv.cfg")), true, "the environment was not made again");
     assert.ok(text.includes("✓ Python 3.14 is inside the app.\n"), text);
     assert.doesNotMatch(text, /could not set up|not found|venv|environment|Quit Facilitator/i);
-    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board.\n"), text);
+    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board\n"), text);
   });
 });
 
@@ -916,7 +916,7 @@ test("the app-mode switch is not in the help text", async () => {
 const APP_ABOUT = "Facilitator is an opinionated and minimalist interface for interacting with claude or codex on the terminal.\n\n"
   + "Facilitator's UI is designed to help you ship more by atomizing your builds and orchestrating several subagents.\n";
 const rule = (title: string) => `\n${title}\n${"─".repeat(title.length)}\n\n`;
-const MOVED = "\n✦ Your cards and settings are now in the Facilitator app!\n\nStarting the board.\n";
+const MOVED = "\n✦ Your cards and settings are now in the Facilitator app!\n\nStarting the board\n";
 // the box's run when it moves a board: there is nothing to answer
 const moving = (f: InstallerSandbox) => f.terminal([], [], { answers: "" });
 
@@ -1029,7 +1029,7 @@ test("in the app, a developer install's command and skill links are kept, on bot
     assert.doesNotMatch(text, /Move or remove that file|already exists|which leads to another Facilitator folder/);
     assert.equal(await fs.readlink(links.command), path.join(dev, "facilitator-command"), "the command link is left alone");
     for (const name of ["agents", "claude"] as const) assert.equal(await fs.readlink(links[name]), path.join(dev, ".agents", "skills", "facilitator"), name);
-    assert.ok(text.endsWith("Starting the board.\n"), text);
+    assert.ok(text.endsWith("Starting the board\n"), text);
   });
 });
 

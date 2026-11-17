@@ -145,10 +145,11 @@ function pageHelpers() {
 // pass over the same section changes those rows in place
 const phonePainter = () => new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
   "spinGlyph", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
-  "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen",
+  "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen", "questionRows", "questionNode",
   `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
 )(queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], "none", testReady, appendOmniRowArt, sandbox.omniRowFace,
-  record("select"), record("closeDrawer"), logic("onFold"), logic("unfoldTicket"), false, record("setHome"), () => false);
+  record("select"), record("closeDrawer"), logic("onFold"), logic("unfoldTicket"), false, record("setHome"), () => false,
+  sandbox.questionRows, sandbox.questionNode);
 
 // each surface's painter, handed one pool and the view it is drawing, answers
 // with the rows it drew
@@ -156,10 +157,10 @@ const PAINT = {
   desktop: (pool: Partial<BoardBox>[], view = "todo") => {
     const paint = new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
-      "select", "onFold", "unfoldTicket",
+      "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
       `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
     )(DateStub, queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], () => view, "none", null, testReady,
-      appendOmniRowArt, record("select"), logic("onFold"), logic("unfoldTicket"));
+      appendOmniRowArt, record("select"), logic("onFold"), logic("unfoldTicket"), sandbox.questionRows, sandbox.questionNode);
     const pane = new FakeElement("div");
     paint(pane, pool, view, { agents: {} }, "lane");
     return pane.children;
@@ -213,6 +214,24 @@ for (const where of SURFACES) {
     // marker still down: the fold does not come back on its own
     const back = rowOf(PAINT[where]([card({ testing: false })]), "m1");
     assert.ok(!classes(back).includes("testc"), "the card came back folded");
+  });
+}
+
+// a closed card is drawn faded, so it reads as put away; a closed card an agent
+// is still working on is green, shows its spinner, and is not faded, since the
+// row is the one place that says work is running
+for (const where of SURFACES) {
+  test(`${where}: a done row fades unless the card is green`, () => {
+    const faded = rowOf(PAINT[where]([closed()], "done"), "m1");
+    assert.ok(classes(faded).includes("donec"), "a closed card that is not green is not faded");
+    for (const working of [{ writing: true }, { bg: true }]) {
+      const green = rowOf(PAINT[where]([closed(working)], "done"), "m1");
+      assert.ok(classes(green).includes("working"), `the green done row is not drawn working (${Object.keys(working)})`);
+      assert.ok(!classes(green).includes("donec"), `the green done row is faded (${Object.keys(working)})`);
+    }
+    // the card leaves green: the fade comes back
+    const after = rowOf(PAINT[where]([closed({ writing: false, bg: false })], "done"), "m1");
+    assert.ok(classes(after).includes("donec"), "the row is not faded once the work ends");
   });
 }
 

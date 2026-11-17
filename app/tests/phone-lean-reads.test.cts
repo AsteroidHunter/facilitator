@@ -50,10 +50,11 @@ before(async () => {
        `            _state["boxes"].remove(box)\n` +
        `            _state["boxes"].append(box)\n` +
        `        _log("title", bid, box["title"])`],
-      [`        "testing": bool(b.get("testing", False)),\n    }\n\n\ndef _live_section`,
+      // the last field of a card as the phone reads it (_phone_box), and the closing of its dict
+      [`        "testing": bool(b.get("testing", False)),\n    }\n`,
        `        "testing": bool(b.get("testing", False)),\n` +
        `        "probe": (HERE / "probe.txt").read_text() if b["id"] == "m1" and (HERE / "probe.txt").exists() else "",\n` +
-       `    }\n\n\ndef _live_section`],
+       `    }\n`],
     ],
   });
 });
@@ -94,7 +95,9 @@ const plain: (value: unknown) => any = value => JSON.parse(JSON.stringify(value)
 // the page's mergeReading on its own
 function pageMerge(){
   const ctx = vm.createContext({});
-  vm.runInContext(html.slice(html.indexOf("function mergeReading("), html.indexOf("// the fetch and the render each get")), ctx);
+  // the function alone, up to its own closing brace: the page's covers are made after it
+  const from = html.indexOf("function mergeReading(");
+  vm.runInContext(html.slice(from, html.indexOf("\n}\n", from) + 3), ctx);
   return ctx.mergeReading;
 }
 
@@ -127,6 +130,12 @@ function page({ legacy = false, patches = [] }: { legacy?: boolean; patches?: [s
     cardsMoving: () => false, stampText: () => "",
     remoteFaded: () => false, showRemoteFade(){},   // a server's projects fade while its link is down; none is here
     sentCatchUp(){},   // no card is built here, so no sent panel waits on a send (phone-sent-catch-up.test.cjs)
+    // the cover over a board that is restarting or a page reloading onto new files (restartCover,
+    // phone-restart-cover.test.cts) and the one over the downloads the agents wait on (setupView,
+    // setup-view-unit.test.cts), never up here, and the pop-ups and page checks a reading can carry
+    restartCover: () => ({ away(){}, answered(){}, codeSeen(){}, listens(){}, waiting: () => false, listening: () => false }),
+    setupView: () => ({ see(){}, isOpen: () => false }), crashNotices(){}, magicChecks(){},
+    speechWatch(){},   // speech to text's own watch on a reading (speech-watch tests), off here
     reportProblem(kind, e){ problems.push(e.message); },
     async fetch(url, opts = {}){
       const target = new URL(url, board.origin);

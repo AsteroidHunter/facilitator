@@ -1132,6 +1132,19 @@ document.getElementById("homeico")!.addEventListener("click", () => {
 // the pill's list, from wherever it is. the picker gives the focus back to
 // where it was, or to the pill when the list it was opened from has shut
 const homePick = { picking: false }, menuPick = { picking: false };
+// what the line on a project whose folder the board cannot find asks of this page (showFolderTrouble,
+// card-logic.js): the last reading, a refusal said in the project note, the board read again, the
+// folder picker's panel opened from the pill, and the card, which the line stands in under its bar
+// (a function, so a reading drawn before this line has run finds it)
+function folderHost(): FolderTroubleHost {
+  return {
+    state: () => lastState,
+    say: words => projNote(words),
+    poll: () => poll(),
+    picker: () => ({ kind: "panel", back: projPill }),
+    place: () => document.querySelector("main"),
+  };
+}
 document.getElementById("npstart")!.addEventListener("click", () => pickFolder(draft));
 async function pickFolder(slot: { picking: boolean } | null){
   if (!slot || slot.picking) return;   // one picker at a time
@@ -2494,7 +2507,9 @@ function fitTicketList(){
   const cs = getComputedStyle(pane), rows = pane.children, first = rows[0];
   let need = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
   if (first){
-    // the rows share one height, so one read stands for all of them
+    // the rows share one height, so one read stands for all of them. a question
+    // card's row stands in a wrapper (.qkid) exactly as tall as the row and is never
+    // the first, so the pane's children are one height each all the same
     need += rows.length * parseFloat(getComputedStyle(first).height) + (rows.length - 1) * (parseFloat(cs.rowGap) || 0);
   }
   const fit = Math.ceil(need) + "px";
@@ -2997,7 +3012,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
       // a row at its foot, standing a padding above it
       if (ta.scrollHeight > ta.clientHeight + 1 && ta.selectionEnd === ta.value.length &&
           ComposeFormat.focused(ta)) ta.scrollTop = ta.scrollHeight;
-      pageStep("seatSquare", () => seatSquare(ta, send, stageScale || 1));
+      pageStep("seatSquare", () => seatSquare(ta, send));
       send.classList.toggle("show", ta.value.trim().length > 0 || traySendable(els[b.id]) || arrowAgainFor(b.id));
       pageStep("riseBand", () => riseBand(ta));
     };
@@ -3346,8 +3361,8 @@ function deskMessage(el: CardParts, typed: string){
 }
 
 // whether speech to text still has words for a card's reply box that are not in it
-// (Dictation.wire's pending): the faint words heard so far, or the last words of a
-// listening that has just ended
+// (Dictation.wire's pending): the faint words heard so far, a listening still open,
+// which a send ends, or the last words of a listening that has just ended
 function speechHeard(id: string){
   const el = els[id];
   return !!dictation && !!el && dictation.pending({ box: id, ta: el.ta });
@@ -3579,6 +3594,8 @@ function* applyPass(state: BoardReading): Generator<undefined, void, unknown>{
   // a project on a server whose link has been down for 30 seconds is faded,
   // on every reading and at once on a switch to it or away
   showRemoteFade(remoteFaded(state, activeProject!));
+  // a project whose folder the board cannot find says so, with the way to find it
+  showFolderTrouble(state, activeProject!, folderHost());
   // a selection carried over from another lane (a reload into an empty lane,
   // or the selected card's lane changing) never renders on this tab
   if (FOCUS && selectedId && activeProject !== DRAFT){
@@ -3815,7 +3832,7 @@ function drawListeners(state: BoardReading, gone = 0){
 // thousand cards written on every reading and every tick with the same words
 // cost a whole pass
 function writeAge(el: CardParts, b: BoardBox){
-  const text = age(b.ts);
+  const text = shortAge(b.ts);
   if (el.tageText === text) return;
   el.tageText = text;
   el.tage!.textContent = text;
@@ -4873,9 +4890,11 @@ function magicMeasure(){
   if (!MB.el || MB.measuring) return;
   const room = magicRoom();
   if (!room) return magicPrepare();
-  const width = room.most.width - 2 * (parseFloat(getComputedStyle(MB.el).borderLeftWidth) || 0);
+  const across = room.most.width - 2 * (parseFloat(getComputedStyle(MB.el).borderLeftWidth) || 0);
   for (const [id, have] of MB.bodies){
     const key = id + ":" + have.rev;
+    // a page with a design width is laid out at it, or the box's if wider (MagicBox.designLaid), as it is shown
+    const width = have.box && have.box.width! >= MagicBox.DESIGN_MIN && have.box.width! <= MagicBox.DESIGN_MAX ? MagicBox.designLaid(have.box.width!, across) : across;
     if (!have.box || have.box.kind !== "html" || magicHeight(key, width) || have.tried === width) continue;
     have.tried = width;
     const frame = document.createElement("iframe"), word = "magic-" + Math.random().toString(36).slice(2);
@@ -4894,7 +4913,7 @@ function magicMeasure(){
       magicMeasure();
     };
     const m = MB.measuring = { frame, word, key, width, settle: 0, most: setTimeout(done, MEASURE_MOST), done };
-    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(have.box.html || "", word, true, false, !!have.box.widget));
+    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(have.box.html || "", word, true, false, !!have.box.widget, { store: have.box.store }));
     document.body.appendChild(frame);
     return;
   }
@@ -5289,6 +5308,12 @@ if (MB.el) new MutationObserver(() => document.body.classList.toggle("mbheld",
 // window too narrow for it leaves the card as if it had none
 if (MB.el) new MutationObserver(() => document.body.classList.toggle("mbon",
   MB.el.classList.contains("on") && MB.el.style.visibility !== "hidden")).observe(MB.el, { attributeFilter: ["class", "style"] });
+// and when a full-screen overlay the body holds is up that stands under the sent
+// bubble's own height (body.overlayup, for the flight lowered under it in the sheet):
+// a picture zoomed in the player's panel, a veil, the folder picker's shade, a picture
+// opened full screen. the project list's, the search's and the expanded box's shades
+// mark the body themselves
+markCovers("#p3zoom.on, .qn-veil.open, .fp-veil, #picfull.on");
 // which of the two is being worked in, the card or its box. clicking or
 // focusing into the box hands it over; clicking anywhere else, or the focus
 // going into the card to type, hands it back, as magic box 2 takes and gives
@@ -8232,7 +8257,7 @@ function renderMiniCards(state: BoardReading){
       x.dataset.tip = SECTION_CHIP_TIPS.done;
       x.addEventListener("click", async e => {
         e.stopPropagation();
-        if (chipOff(x)) return;   // a green card stays in Doing: the board holds the close (askHeld)
+        if (chipOff(x)) return;   // the cross stands faded on a card already in Done
         await fetch(closeCardUrl(b.id), { method: "POST" }).catch(() => {});
         poll();
       });
@@ -8457,7 +8482,7 @@ function renderMiniCards(state: BoardReading){
 // ---- the carousel: the workspace's other chats as a queue -----------------
 // Front: chats the agent has addressed (yellow), newest first. Back: chats
 // answered and waiting on the agent (green), the just-answered one last.
-// cardState, queueState, awaitsYou, viewFilter, viewPool and poolOf are shared
+// cardState, queueState, awaitsYou, viewPool and poolOf are shared
 // with the phone page in card-logic.js. the desktop narrows the lane's pool to
 // the chosen workspace, and hands poolOf that test here
 poolScope = state => { const w = curWs(state); return w ? (b => b.ws === w.id) : null; };
@@ -8479,21 +8504,16 @@ function carouselRow(state: BoardReading){
   return [...you, ...wait, ...done];
 }
 
-function relAge(ts: number){
-  if (!ts) return "no reply yet";
-  const sec = Date.now() / 1000 - ts;
-  if (sec < 60) return "replied just now";
-  if (sec < 3600) return "replied " + Math.floor(sec / 60) + "m ago";
-  if (sec < 86400) return "replied " + Math.floor(sec / 3600) + "h ago";
-  return "replied " + Math.floor(sec / 86400) + "d ago";
-}
-
 // shortAge, ticketTs (the stamp it counts from) and the list's spinner
 // (syncSpinner, SPIN_FRAMES, spinGlyph) are shared with the phone page in card-logic.js
 // one section of the sheet: its own rows, its own scroll kept across a rebuild,
 // and the row-glide of survivors. drawn only when its own group's signature
-// changes, so a change in one section never rebuilds the others.
+// changes, so a change in one section never rebuilds the others. in Doing a
+// question card's row stands in a .qkid (questionNode) that holds it stepped in
+// under the card it asks about, with the line (card-tokens.css); the wrapper is
+// the pane's child, with the card's data-id, so the glide below moves it whole
 function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state: BoardReading, laneSig: string){
+  const shape = view === "todo" ? questionRows(pool) : null;
   const sig = view + "|" + laneSig + "|" +
               pool.map(b => b.id + b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.done ? "d" : "") + b.pending +
                       // the state the row's colour is drawn from: the board can
@@ -8508,7 +8528,9 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
                       // the age the row shows ("5m", "3h"), not the minute: with
                       // hundreds of rows some minute turns on nearly every poll,
                       // which rebuilt the whole section while nothing shown changed
-                      shortAge(ticketTs(b)) + (b.agent || "")).join(",") +
+                      shortAge(ticketTs(b)) + (b.agent || "") +
+                      // a question card's step-in, and whether it is the last under its card
+                      (shape?.get(b.id) ? (shape.get(b.id)!.last ? "K" : "k") : "")).join(",") +
               "|" + selectedTask;
   if (pane.dataset.sig === sig) return;
   pane.dataset.sig = sig;
@@ -8523,7 +8545,9 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
   // redraw has run, and the ticket dropped back down before it rose again
   const kept = [...pane.children];
   const inPlace = kept.some(r => r.style?.transition) && kept.length === pool.length &&
-                  pool.every((b, i) => kept[i].dataset?.id === b.id);
+                  pool.every((b, i) => kept[i].dataset?.id === b.id &&
+                    kept[i].classList.contains("qkid") === !!shape?.get(b.id) &&
+                    (!shape?.get(b.id) || kept[i].classList.contains("qlast") === shape.get(b.id)!.last));
   const oldPos: Record<string, number> = {};
   if (!inPlace){
     for (const prev of kept) if (prev.dataset && prev.dataset.id) oldPos[prev.dataset.id] = prev.getBoundingClientRect().top;
@@ -8545,7 +8569,7 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
                 (s === "yours" && read >= (b.replies || 0) ? " seen" : "") +
                 (isYours ? " yours" : "") +
                 (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
-                (s === "done" ? " donec" : "") +
+                (s === "done" && !busy ? " donec" : "") +
                 (isMatch ? " match" : "") +
                 (isTest ? " testc" : ""));
     const inner = h("div", "trowin");
@@ -8570,12 +8594,15 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
     // where it is; anywhere else on the row opens the card. the fold is read
     // off the row, since a row kept below may have taken a new face
     r.addEventListener("click", e => { if (r.classList.contains("testc") && onFold(r, e)) unfoldTicket(b.id); else select(b.id); });
-    if (!inPlace){ pane.appendChild(r); continue; }
+    const node = questionNode(r, shape?.get(b.id) || null);
+    if (!inPlace){ pane.appendChild(node); continue; }
     const old = kept[i];
-    if (!old.style.transition){ pane.replaceChild(r, old); continue; }
-    old.className = r.className;
-    old.textContent = "";
-    for (const part of [...r.children]) old.appendChild(part);
+    if (!old.style.transition){ pane.replaceChild(node, old); continue; }
+    // a gliding row keeps its node and takes the new face in place: inside its wrapper, if it has one
+    const face = old.classList.contains("qkid") ? old.firstElementChild! : old;
+    face.className = r.className;
+    face.textContent = "";
+    for (const part of [...r.children]) face.appendChild(part);
   }
   pane.ages = ages;
   if (!pool.length) pane.appendChild(h("div", "tempty", view === "done" ? "no done chats yet" : view === "docked" ? "no docked chats yet" : view === "deferred" ? "no deferred chats yet" : "no open chats here"));
@@ -8793,15 +8820,6 @@ function binHide(state: BoardReading){
 
 function ord(n: number){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].includes(n % 100) ? 0 : n % 10] || "th"); }
 
-function age(ts: number){
-  if (!ts) return "";
-  const s = Date.now() / 1000 - ts;
-  if (s < 60) return "now";
-  if (s < 3600) return Math.floor(s / 60) + "m";
-  if (s < 86400) return Math.floor(s / 3600) + "h";
-  return Math.floor(s / 86400) + "d";
-}
-
 // ---- the reply chime ---------------------------------------------------------
 // One soft two-note bell when a card turns to the reader's turn. The board's
 // readings show that as a card's turnTs moving, the same event a phone is told
@@ -8812,9 +8830,18 @@ function age(ts: number){
 // window behind or hidden every project does. Chrome plays sound only after a
 // click or key press, and a chime that cannot play is dropped, never held for
 // later. The speaker on the bar mutes it. The choice is one of the board's
-// settings, kept in settings.json like the background colour
+// settings, kept in settings.json like the background colour.
+//
+// A sound the person asked for on a card (alertRings, card-logic.js) rings in place
+// of the chime for its reading: whatever window is in front and whichever project
+// is on screen, since they asked for it, and through the same speaker, the same
+// audio and the same output level. It counts as a ring for the two minutes after
+// the chime's, and the newest one a window of this browser played is kept
+// (ALERT_LAST_KEY) so two windows never both play it
 const CHIME_MUTED_KEY = "chimemuted";
 const CHIME_LAST_KEY = "chimelast";   // when a window of this browser last rang, so two windows do not both ring
+const ALERT_LAST_KEY = "alertlast";   // the newest sound's time a window of this browser played, in the board's seconds
+const ALERT_WAIT_MS = 2000;           // how long a sound waits for the audio to wake, as the dictation cues do
 const CHIME_GAP_MS = 2 * 60 * 1000;
 const CHIME_VOLUME = 0.6;
 let chimeCtx: AudioContext | null = null;
@@ -8822,6 +8849,7 @@ let chimeRang = 0;
 let chimeTurns = new Map<string, number>();   // card id -> the newest turnTs read for it
 let chimeClock = 0;           // the board's clock at the newest reading
 let chimeFirst = true;        // the first reading only sets the baseline
+const alertSeen: AlertSeen = { first: true, at: new Map(), clock: 0 };   // what alertRings has read
 
 // the chosen sound: C5 then G5, pure sine, a soft 45 ms start, 0.91 s in all
 function chimeBellRoundA(ctx: BaseAudioContext, when: number, volume: number) {
@@ -8883,6 +8911,35 @@ function chimeRing(){
   try { localStorage.setItem(CHIME_LAST_KEY, String(t)); } catch (err) {}
 }
 
+// a sound the person asked for plays at once, or as soon as the audio wakes if that
+// comes within 2 s, and is dropped otherwise, as the chime is
+function alertPlay(level: AlertLevel){
+  chimeEnsure();
+  const ctx = chimeCtx;
+  if (!ctx) return;
+  const go = () => { try { alertSound(ctx, ctx.currentTime + 0.03, level); } catch (err) {} };
+  if (ctx.state === "running"){ go(); return; }
+  const asked = Date.now();
+  try {
+    Promise.resolve(ctx.resume()).then(() => {
+      if (ctx.state === "running" && Date.now() - asked < ALERT_WAIT_MS) go();
+    }).catch(() => {});
+  } catch (err) {}
+}
+
+// the sounds a reading rang: the loudest plays, unless a window of this browser has
+// already played one as new as the newest
+function alertRing(rings: { level: AlertLevel; at: number }[]){
+  const at = Math.max(...rings.map(r => r.at)), level = alertLoudest(rings);
+  let last = 0;
+  try { last = Number(localStorage.getItem(ALERT_LAST_KEY)) || 0; } catch (err) {}
+  if (!level || at <= last) return;
+  try { localStorage.setItem(ALERT_LAST_KEY, String(at)); } catch (err) {}
+  chimeRang = Date.now();
+  try { localStorage.setItem(CHIME_LAST_KEY, String(chimeRang)); } catch (err) {}
+  alertPlay(level);
+}
+
 // whether any of these replies is one to ring for
 function chimeWanted(turned: BoardBox[]){
   const front = document.visibilityState === "visible" && document.hasFocus();
@@ -8895,9 +8952,11 @@ function chimeWanted(turned: BoardBox[]){
 // every reading goes through here. A card seen before turned when its turnTs
 // rose; a card new to the page turned when its turnTs is later than the board's
 // clock at the reading before. The newest value is kept, so a reading that
-// arrives late with older numbers changes nothing
+// arrives late with older numbers changes nothing. A reading in which a sound the
+// person asked for rang plays that sound and not the chime
 function chimeWatch(state: BoardReading){
   chimeShowSpeaker();
+  const rings = alertRings(state.boxes, state.now, alertSeen);
   const turned: BoardBox[] = [], next = new Map<string, number>();
   for (const b of state.boxes || []){
     const ts = Number(b.turnTs) || 0, was = chimeTurns.get(b.id);
@@ -8907,6 +8966,10 @@ function chimeWatch(state: BoardReading){
   chimeTurns = next;
   chimeClock = Math.max(chimeClock, Number(state.now) || 0);
   chimeFirst = false;
+  if (rings.length){
+    if (!chimeMuted()) alertRing(rings);
+    return;
+  }
   if (turned.length && !chimeMuted() && chimeWanted(turned)) chimeRing();
 }
 
@@ -9302,12 +9365,15 @@ async function deskCopy(reading: DeskHeld["reading"], pause: () => Promise<unkno
 // itself again once; the board answers that open with its own page saying to
 // open the board in the Facilitator app. The mark kept for this tab stops a page
 // that is refused again from opening itself over and over, and the next good
-// reading lets it go
+// reading lets it go. While the move into the Mac app covers the page and asks
+// the port itself (appMoveView), the app's board turning this window away is the
+// move's end, which the cover says on its last message: the page does not open
+// itself again over it
 const LOCK_RELOAD_MARK = "facilitator-lock-reload";
 const LOCK_REFUSED = "the board's lock refused this window";
 function lockRefused(){
   try {
-    if (!sessionStorage.getItem(LOCK_RELOAD_MARK)){
+    if (!sessionStorage.getItem(LOCK_RELOAD_MARK) && !appMoves.asksPort()){
       sessionStorage.setItem(LOCK_RELOAD_MARK, "1");
       location.reload();
     }
@@ -9407,7 +9473,7 @@ const restart = restartCover({
     return !!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
   },
   held: () => !!window.macPhoneHost?.active() || fileNavUnsaved(),
-  back: () => updates.mode() === "work" || updates.mode() === "told" || updates.mode() === "note",
+  back: () => updates.mode() === "work" || updates.mode() === "told" || updates.mode() === "note" || appMoves.isOpen(),
   reload: () => location.reload(),
 });
 
@@ -9487,10 +9553,17 @@ async function poll(timed = false){
     try { setupWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
+    try { appMoveWatch(clock); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
     try { speechWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
-    try { if (!setupCover.isOpen()) crashNotices(clock.crashes, updates.mode() === "note"); } catch (e) {
+    try { if (!setupCover.isOpen() && !appMoves.isOpen()) crashNotices(clock.crashes, updates.mode() === "note"); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
+    // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
+    try { magicChecks(clock.checks); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
     try { chimeWatch(clock); drawClock(clock); } catch (e) {
@@ -9515,6 +9588,10 @@ async function poll(timed = false){
   try { setupWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
+  // and whether this board's move into the Mac app covers it
+  try { appMoveWatch(state); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
   // and whether speech to text is armed, on its own try for the same reason
   try { speechWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
@@ -9522,7 +9599,11 @@ async function poll(timed = false){
   // and whether an agent that stopped unexpectedly has a pop-up to show (crashNotices,
   // card-logic.js), on its own try for the same reason; while the downloads the
   // agents wait on cover the board it waits for them, one screen at a time
-  try { if (!setupCover.isOpen()) crashNotices(state.crashes, updates.mode() === "note"); } catch (e) {
+  try { if (!setupCover.isOpen() && !appMoves.isOpen()) crashNotices(state.crashes, updates.mode() === "note"); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
+  // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
+  try { magicChecks(state.checks); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   noteDoing("render");
@@ -10723,7 +10804,7 @@ const updates = updateView(document.body, {
   ...(window.facilitatorApp ? { restart: () => window.facilitatorApp!.restartForUpdate() } : {}),
 });
 function updateWatch(state: BoardReading){
-  updates.see(state.update, !!state.onboarding || !!onboard.frame || setupCover.isOpen());
+  updates.see(state.update, !!state.onboarding || !!onboard.frame || setupCover.isOpen() || appMoves.isOpen());
   // the update's progress coming up over a cover that was up puts the cover away:
   // one screen at a time
   restart.recheck();
@@ -10740,8 +10821,28 @@ const setupCover = setupView(document.body, {
   refresh: () => poll(),
 });
 function setupWatch(state: BoardReading){
-  setupCover.see(state.setup, !!state.onboarding || !!onboard.frame || updates.mode() !== "shut" ||
+  setupCover.see(state.setup, !!state.onboarding || !!onboard.frame || updates.mode() !== "shut" || appMoves.isOpen() ||
     document.body.classList.contains("phoneview-active"));
+}
+
+// ---- the move into the Mac app -------------------------------------------------
+// the cover over the whole board while this Chrome-version board moves into the Mac app
+// (appMoveView in card-logic.js), put up by the board's readings (appMove) from the moment the
+// update asks for it. it stands over every screen of the page, the board's own "not answering"
+// line and the restart cover included, which stay back while it shows, so the person sees the
+// move and its last message and not a board that went quiet; and it holds back the update's
+// pop-up and the downloads' cover, one screen at a time. only the Mac board's page has it: the
+// phone's page does not, so it stands over the Mac's narrow view too, which shows the phone's page.
+// its own watch asks the port (GET /app-move) once the app is opened, since the board these
+// readings come from is stopped for the app's
+const appMoves = appMoveView(document.body, {
+  ask: () => fetch("/app-move", { cache: "no-store", signal: AbortSignal.timeout(2000) })
+    .then(async r => ({ status: r.status, body: r.ok ? await r.json() : null })).catch<null>(() => null),
+  again: () => fetch("/app-move/again", { method: "POST" }).then(r => r.status).catch(() => 0),
+  refresh: () => poll(),
+});
+function appMoveWatch(state: BoardReading){
+  appMoves.see(state.appMove, !!state.onboarding || !!onboard.frame);
 }
 
 // ---- speech to text --------------------------------------------------------
@@ -11935,11 +12036,14 @@ addEventListener("keydown", e => {
     // marker offset, the field's own scroll and the ascent are all untransformed
     // pixels (the mirror sits outside the stage), so the vertical scale is
     // applied the same way the horizontal terms above already take it, to land
-    // the baseline in the field's viewport space under a scaled stage
+    // the baseline in the field's viewport space under a scaled stage. the
+    // scroll is the one the field's words are drawn at, which while speech to
+    // text listens is the layer over the field and can run on past the field's
+    // own (ComposeFormat.drawnScroll)
     return { x: r.left + (kr.left - mr.left) * rangeScaleX
                      - el.scrollLeft * fieldScaleX,
              base: r.top + ((kr.top - mr.top) * rangeScaleX
-                     - el.scrollTop * fieldScaleX + m.asc * fieldScaleX),
+                     - ComposeFormat.drawnScroll(el) * fieldScaleX + m.asc * fieldScaleX),
              fs: parseFloat(cs.fontSize), fbA: m.fbA, fbD: m.fbD,
              width, scaleX: fieldScaleX, clip: r };
   }

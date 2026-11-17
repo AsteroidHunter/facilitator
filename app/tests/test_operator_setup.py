@@ -8,8 +8,11 @@ leaves this machine: a small HTTP server on it stands in for the npm registry, a
 the agent started is the scripted one (fixtures/fake_acp_agent.py).
 
   bytes   install_pin says the bytes it has brought as they come, and pin_size,
-          asked first, how many it is to bring, from the registry's answers to
-          HEAD requests, and nothing when one cannot be told
+          asked first, how many it is to bring, from the registry's answer to a
+          request for the first byte of each tarball (the total in its
+          Content-Range, as the npm registry tells it, which sends no
+          Content-Length to a HEAD request) or else to a HEAD request, and nothing
+          when one cannot be told
   why     a download that stopped says which kind of trouble it was: no answer,
           the server's error, a checksum that does not match, a full disk
   run     each copy missing is set out in order before the thread starts, one
@@ -92,24 +95,36 @@ def integrity(data):
 
 class Registry:
     """An HTTP server on this machine standing in for the npm registry: GET and
-    HEAD for each tarball it holds, each piece of a GET sent pause seconds apart."""
+    HEAD for each tarball it holds, each piece of a GET sent pause seconds apart.
+    A GET for the first byte alone (Range: bytes=0-0) is answered 206 with the
+    total in Content-Range, as the npm registry does, unless ranges is off, and
+    is then written down as ("RANGE", path), never as a GET."""
 
     def __init__(self):
         self.served = {}        # path -> bytes
         self.heads = {}         # path -> what a HEAD says instead: None for no Content-Length, an int for a status
+        self.ranges = True      # whether a request for a byte range is answered as one, or with the whole file
         self.pause = 0
         self.asked = []
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
             def answer(self, body):
-                owner.asked.append((self.command, self.path))
+                first = self.command == "GET" and owner.ranges and self.headers.get("Range") == "bytes=0-0"
+                owner.asked.append(("RANGE" if first else self.command, self.path))
                 data = owner.served.get(self.path)
                 said = owner.heads.get(self.path, "size") if self.command == "HEAD" else "size"
                 if data is None or isinstance(said, int):
                     self.send_response(said if isinstance(said, int) else 404)
                     self.send_header("Content-Length", "0")
                     self.end_headers()
+                    return
+                if first:
+                    self.send_response(206)
+                    self.send_header("Content-Range", "bytes 0-0/%d" % len(data))
+                    self.send_header("Content-Length", "1")
+                    self.end_headers()
+                    self.wfile.write(data[:1])
                     return
                 self.send_response(200)
                 if said == "size":
@@ -186,7 +201,8 @@ class Bytes(WithRegistry):
     def test_install_pin_says_the_bytes_it_has_brought_and_pin_size_says_them_first(self):
         size = fetch.pin_size(self.source, THIS)
         self.assertEqual(size, len(self.a) + len(self.b))
-        self.assertEqual(sorted(self.registry.asked), [("HEAD", "/a.tgz"), ("HEAD", "/b.tgz")])
+        self.assertEqual(sorted(self.registry.asked), [("RANGE", "/a.tgz"), ("RANGE", "/b.tgz")],
+                         "one request for the first byte of each, and no HEAD")
         told = []
         fetch.install_pin(self.source, self.target, THIS, progress=told.append)
         self.assertGreaterEqual(len(told), 3)
@@ -195,15 +211,61 @@ class Bytes(WithRegistry):
         self.assertIn(len(self.a), told)       # the first tarball's last piece, then the second's on top of it
         self.assertTrue((self.target / "node_modules/b/index.js").is_file())
 
+    def test_the_size_comes_from_a_range_when_a_head_says_none_as_the_npm_registry_does(self):
+        # the npm registry answers a HEAD with no Content-Length, which left every size unknown
+        # and the bar of the cover with nothing to fill by
+        for name in ("a", "b"):
+            self.registry.heads["/%s.tgz" % name] = None
+        self.assertEqual(fetch.pin_size(self.source, THIS), len(self.a) + len(self.b))
+        self.assertEqual([a for a in self.registry.asked if a[0] == "GET"], [], "a tarball was downloaded to be measured")
+        self.assertEqual(fetch._size(self.registry.base + "a.tgz", 5), len(self.a))
+        self.assertEqual(fetch._size(self.registry.base + "missing.tgz", 5), None)
+
+    def test_a_server_that_gives_no_range_is_asked_with_a_head_instead(self):
+        self.registry.ranges = False
+        self.assertEqual(fetch.pin_size(self.source, THIS), len(self.a) + len(self.b))
+        self.assertEqual(sorted(a for a in self.registry.asked if a[0] == "HEAD"), [("HEAD", "/a.tgz"), ("HEAD", "/b.tgz")])
+        for name in ("a", "b"):
+            self.assertIn(("GET", "/%s.tgz" % name), self.registry.asked)     # its answer was a whole file, never read
+        self.assertEqual(fetch._size(self.registry.base + "a.tgz", 5), len(self.a))
+
+    def test_a_range_answer_that_names_no_size_is_none(self):
+        class Odd(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(206)
+                self.send_header("Content-Range", self.server.said)
+                self.send_header("Content-Length", "1")
+                self.end_headers()
+                self.wfile.write(b"x")
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Odd)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        url = "http://127.0.0.1:%d/x.tgz" % server.server_address[1]
+        for said, size in (("bytes 0-0/1234", 1234), ("bytes 0-0/*", None), ("bytes 0-0/", None), ("bytes 5-9/1234", None),
+                           ("bytes 0-0/%d" % (fetch.MAX_TARBALL + 1), None), ("nonsense", None)):
+            server.said = said
+            self.assertEqual(fetch._size(url, 5), size, said)
+
     def test_no_size_is_guessed(self):
+        self.registry.ranges = False
         self.registry.heads["/b.tgz"] = None        # no Content-Length
         self.assertIsNone(fetch.pin_size(self.source, THIS))
         self.registry.heads["/b.tgz"] = 404
         self.assertIsNone(fetch.pin_size(self.source, THIS))
+        self.registry.ranges = True                 # the range is answered now, and says it
+        self.assertEqual(fetch.pin_size(self.source, THIS), len(self.a) + len(self.b))
+        self.registry.ranges = False
         self.registry.heads.clear()
+        self.registry.asked.clear()
         (self.source / "package-lock.json").write_text('{"lockfileVersion": 3}')     # one install_pin refuses
         self.assertIsNone(fetch.pin_size(self.source, THIS))
-        self.assertEqual([a for a in self.registry.asked if a[0] == "GET"], [])
+        self.assertEqual(self.registry.asked, [], "the registry was asked about a lockfile that is refused")
 
     def test_why_a_download_stopped(self):
         good = self.registry.served["/b.tgz"]

@@ -44,6 +44,16 @@ real process runs); its start again is a new Lanes on the same record.
   words     which way back an agent offers (resume before load), a model found again
             by the name it was recorded under, and the line a card handed over again
             ends with
+  moved     a project's folder renamed (the board names the new one, folders): an
+            agent that is off is picked up in the new folder on the same
+            conversation, and its first message says so, once, and again after
+            a second rename only if the first was never told; an agent that is
+            running is ended and brought back in the new folder, its cut card
+            handed again with the line and its worker named as stopped; a lane
+            the board stops naming is ended and held until it names it again; an
+            agent whose folder is gone when the operator starts waits for the
+            board's first answer, and is recorded failed as before when none is
+            named; an answer with no folders changes nothing
   version   an operator of an earlier version is not replaced while one of its
             agents is in the middle of a turn, or writing its handoff note (the
             record's handoff says writing): a process waits, and replaces it
@@ -367,6 +377,11 @@ class Reload(unittest.TestCase):
         second = self.generation(FAKE_ACP_WAY="resume")
         self.bring_back(second)
         self.assertEqual(second.running(), [])
+        # a folder that is gone waits for the board's first answer, which may name where it is now
+        self.assertEqual(self.entry(gone)["state"], "running")
+        for thread in second.follow_folders({}):        # the board names no folder for it
+            thread.join(60)
+        self.assertEqual(second.running(), [])
         self.assertEqual(self.entry(gone)["state"], "failed")
         self.assertEqual(self.entry(gone)["reason"], "project folder unavailable: no folder there")
         self.assertEqual(self.entry(unknown)["state"], "failed")
@@ -490,7 +505,7 @@ class Reload(unittest.TestCase):
         self.assertIn("did not re-send interrupted cards (lane %s): already answered or left to the board" % lane,
                       second.notes)
 
-    def test_an_agent_whose_turn_was_held_for_a_worker_is_told_the_worker_was_ended(self):
+    def test_an_agent_whose_turn_was_held_for_a_worker_is_told_the_cards_workers_were_cut_off(self):
         lane, folder = self.lane("worker-ended")
         first = self.generation(FAKE_ACP_WAY="resume", FAKE_ACP_HOLD="1", FAKE_ACP_BOARD=self.board.base,
                                 FAKE_ACP_KEY_FILE=str(self.board.key_file))
@@ -509,11 +524,18 @@ class Reload(unittest.TestCase):
         self.assertEqual(second.running(), [lane], second.notes)
         self.assertTrue(until(lambda: len(self.prompts_seen()) > seen, 20), second.notes)
         told = self.prompts_seen()[seen:]
-        self.assertEqual(told, [cards.worker_ended_text(card)])
-        self.assertEqual(told[0], "The operator restarted, so any worker you started for card %s was ended. "
-                                  "Finish that card now. Nothing you write in answer to this message is posted for you, "
-                                  "so post what the person needs on that card yourself, with the two calls the runbook "
-                                  "gives for a reply." % card)
+        # the worker was not recorded (the agent holds its turn open for it, as a client that takes no background
+        # subagents does), so the message names no worker and says where its ID is; the agent's own turn on the
+        # card was cut off too, and whatever it was still doing there itself it is told to finish, as before
+        self.assertIn("A turn of yours on card %s was still open when Facilitator quit, so it was cut off too. If "
+                      "in that turn you were doing something for the card yourself" % card, told[0] if told else "")
+        self.assertEqual(told, [cards.workers_cut_off_text(card, [], "fake", held_open=True)])
+        self.assertTrue(told[0].startswith("This message is from Facilitator's operator, not from a card. Facilitator "
+                                           "quit while workers you started for card %s were running" % card), told[0])
+        self.assertIn("the workers you started for it (each one's agent ID is in the result of the call that "
+                      "started it)", told[0])
+        self.assertIn("Nothing you write in answer to this message is posted", told[0])
+        self.assertNotIn("The operator restarted, so any worker", told[0])
         # no card is attached and the operator posts nothing for it: the card keeps the agent's own note
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
         time.sleep(1)
@@ -526,6 +548,234 @@ class Reload(unittest.TestCase):
         # and the lane goes on
         card2 = self.say(lane, "Next", "a plain question")
         self.assertEqual(self.reply_of(card2), "ECHO: a plain question")
+
+    # -- a folder renamed
+    def renamed(self, folder, name):
+        """folder renamed to name beside it: its real path now."""
+        new = folder.parent / name
+        folder.rename(new)
+        return str(new.resolve())
+
+    def want(self, mine, lane, folder, project="Moved"):
+        for thread in mine.want([{"lane": lane, "folder": folder, "project": project, "since": time.time() + 1,
+                                  "trusted": True}]):
+            thread.join(60)
+
+    def test_the_line_for_a_renamed_folder_names_both_paths(self):
+        text = cards.moved_text("/Users/robin/work/atlaslibrary", "/Users/robin/work/Atlas stacks")
+        self.assertEqual(text, "This project's folder was renamed: it is now /Users/robin/work/Atlas stacks. "
+                               "/Users/robin/work/atlaslibrary no longer exists, so use the new path, also for any "
+                               "path earlier in this conversation.")
+
+    def test_an_agent_that_is_off_is_picked_up_in_the_renamed_folder_on_the_same_conversation_and_told_once(self):
+        lane, folder = self.lane("off-rename")
+        first = self.generation(FAKE_ACP_WAY="resume")
+        first.start(lane, "fake", "helper", "haiku", str(folder), "Off")
+        card = self.say(lane, "First", "words of the first card")
+        self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
+        before = self.entry(lane)
+        old = before["folder"]
+        first.stop(lane)
+        new = self.renamed(folder, "off-renamed")
+        second = self.generation(FAKE_ACP_WAY="resume")
+        self.want(second, lane, new, "Off")
+        self.assertEqual(second.running(), [lane], second.notes)
+        picked = self.logged("picked_up")[-1]
+        self.assertEqual((picked["how"], picked["sessionId"], picked["cwd"]), ("resume", before["session"], new))
+        entry = self.entry(lane)
+        self.assertEqual((entry["name"], entry["session"], entry["folder"], entry["state"]),
+                         (before["name"], before["session"], new, "running"))
+        self.assertEqual(entry["moved_from"], old, "the move waits in the record for the agent's next message")
+        self.assertEqual(len(self.prompts_seen()), 1, "nothing is said to the agent before a card comes")
+        card2 = self.say(lane, "Second", "words of the second card")
+        self.assertEqual(self.reply_of(card2), "ECHO: words of the second card")
+        line = cards.moved_text(old, new)
+        told = self.prompts_seen()
+        self.assertEqual(told[-1], line + "\n\nCard %s: Second\n\nMessage from the person:\nwords of the second card" % card2)
+        self.assertTrue(until(lambda: self.entry(lane)["moved_from"] is None, 10), "told, so not told again")
+        card3 = self.say(lane, "Third", "words of the third card")
+        self.assertEqual(self.reply_of(card3), "ECHO: words of the third card")
+        self.assertEqual(sum(line in p for p in self.prompts_seen()), 1)
+        self.assertEqual(self.entry(lane)["name"], before["name"])
+
+    def test_the_move_is_told_with_the_first_card_after_the_operator_ended_and_a_second_rename_keeps_the_first_path(self):
+        lane, folder = self.lane("twice")
+        first = self.generation(FAKE_ACP_WAY="resume")
+        first.start(lane, "fake", "helper", "haiku", str(folder), "Twice")
+        self.assertTrue(self.reply_of(self.say(lane, "First", "words of the first card")))
+        old = self.entry(lane)["folder"]
+        first.stop(lane)
+        middle = self.renamed(folder, "twice-middle")
+        second = self.generation(FAKE_ACP_WAY="resume")
+        self.want(second, lane, middle, "Twice")
+        self.assertEqual(self.entry(lane)["moved_from"], old)
+        second.close_all()          # the operator ends before a card came
+        final = self.renamed(Path(middle), "twice-final")
+        third = self.generation(FAKE_ACP_WAY="resume")
+        self.want(third, lane, final, "Twice")
+        self.assertEqual(third.running(), [lane], third.notes)
+        self.assertEqual(self.entry(lane)["moved_from"], old, "the agent was never told of the middle name")
+        card = self.say(lane, "After", "words after")
+        self.assertEqual(self.reply_of(card), "ECHO: words after")
+        told = self.prompts_seen()[-1]
+        self.assertTrue(told.startswith(cards.moved_text(old, final) + "\n\nCard %s" % card), told)
+        self.assertNotIn(middle, told)
+
+    def test_the_folder_named_again_where_it_was_is_not_a_move(self):
+        lane, folder = self.lane("same")
+        first = self.generation(FAKE_ACP_WAY="resume")
+        first.start(lane, "fake", "helper", "haiku", str(folder), "Same")
+        self.assertTrue(self.reply_of(self.say(lane, "First", "words of the first card")))
+        old = str(folder.resolve())
+        first.stop(lane)
+        second = self.generation(FAKE_ACP_WAY="resume")
+        self.want(second, lane, old, "Same")
+        self.assertEqual(second.running(), [lane])
+        self.assertIsNone(self.entry(lane).get("moved_from"))
+        card = self.say(lane, "After", "words after")
+        self.assertEqual(self.reply_of(card), "ECHO: words after")
+        self.assertNotIn("was renamed", self.prompts_seen()[-1])
+
+    def test_a_running_agent_given_a_new_folder_is_ended_and_brought_back_there_with_its_card_and_the_line(self):
+        lane, folder = self.lane("running-rename")
+        first = self.generation(FAKE_ACP_WAY="resume", FAKE_ACP_STALL="1")
+        first.start(lane, "fake", "helper", "haiku", str(folder), "Running")
+        card = self.say(lane, "A long job", "please stall here")
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 40))
+        before = self.entry(lane)
+        old, pgid = before["folder"], first._running[lane].client.pgid
+        first.table["fake"]["env"]["FAKE_ACP_STALL"] = ""          # the program brought back does not stall
+        new = self.renamed(folder, "running-renamed")
+        threads = first.follow_folders({lane: new})
+        self.assertEqual(len(threads), 1)
+        for thread in threads:
+            thread.join(60)
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(pgid, 0)
+        self.assertEqual(first.running(), [lane], first.notes)
+        self.assertNotEqual(first._running[lane].client.pgid, pgid)
+        picked = self.logged("picked_up")[-1]
+        self.assertEqual((picked["sessionId"], picked["cwd"]), (before["session"], new))
+        reply = self.reply_of(card)
+        self.assertEqual(reply, "ECHO: " + cards.AGAIN_NOTE)
+        again = self.prompts_seen()[-1]
+        self.assertTrue(again.startswith(cards.moved_text(old, new) + "\n\nCard %s: A long job\n\n" % card), again)
+        self.assertTrue(again.endswith(cards.AGAIN_NOTE))
+        entry = self.entry(lane)
+        self.assertEqual((entry["state"], entry["folder"], entry["name"]), ("running", new, before["name"]))
+        self.assertTrue(until(lambda: self.entry(lane)["moved_from"] is None and self.entry(lane)["working"] == [], 10))
+        status, thread = self.board.call("GET", "/thread?box=" + card + "&n=50", page=True)
+        self.assertEqual([m["text"] for m in thread["messages"] if m["kind"] == "agent"], [reply], "answered once")
+        # the same folder named again changes nothing
+        self.assertEqual(first.follow_folders({lane: new}), [])
+
+    def test_a_running_agent_whose_worker_ended_with_it_is_told_the_move_and_the_worker_is_named_as_stopped(self):
+        lane, folder = self.lane("worker-rename")
+        first = self.generation(FAKE_ACP_WAY="resume", FAKE_ACP_HOLD="1", FAKE_ACP_BOARD=self.board.base,
+                                FAKE_ACP_KEY_FILE=str(self.board.key_file))
+        first.start(lane, "fake", "helper", "haiku", str(folder), "Worker")
+        card = self.say(lane, "Long job", "please start a worker for me")
+        self.assertEqual(self.reply_of(card), "Dispatched. The worker is running.")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        self.assertEqual(self.entry(lane)["working"], [card])
+        old = self.entry(lane)["folder"]
+        seen = len(self.prompts_seen())
+        new = self.renamed(folder, "worker-renamed")
+        for thread in first.follow_folders({lane: new}):
+            thread.join(60)
+        self.assertEqual(first.running(), [lane], first.notes)
+        self.assertTrue(until(lambda: len(self.prompts_seen()) > seen, 20), first.notes)
+        told = self.prompts_seen()[seen:]
+        # the worker was not recorded with an ID, so the message names none, and the turn held open on the card was
+        # cut off too
+        cut_off = cards.workers_cut_off_text(card, [], "fake", held_open=True)
+        self.assertEqual(told, [cards.moved_text(old, new) + "\n\n" + cut_off])
+        self.assertEqual(self.logged("picked_up")[-1]["cwd"], new)
+
+    def test_a_lane_the_board_stops_naming_is_ended_and_held_until_it_names_a_folder_again(self):
+        lane, folder = self.lane("question")
+        first = self.generation(FAKE_ACP_WAY="resume", FAKE_ACP_STALL="1")
+        first.start(lane, "fake", "helper", "haiku", str(folder), "Question")
+        card = self.say(lane, "A long job", "please stall here")
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 40))
+        pgid = first._running[lane].client.pgid
+        first.table["fake"]["env"]["FAKE_ACP_STALL"] = ""
+        for thread in first.follow_folders({}):         # the board's folder for it is in question
+            thread.join(60)
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(pgid, 0)
+        self.assertEqual(first.running(), [])
+        self.assertEqual((self.entry(lane)["state"], self.entry(lane)["working"]), ("running", [card]),
+                         "the record keeps what it was doing")
+        self.assertEqual(first.follow_folders({}), [], "still held")
+        self.assertEqual(len(self.logged("picked_up")), 0)
+        new = self.renamed(folder, "question-renamed")
+        for thread in first.follow_folders({lane: new}):
+            thread.join(60)
+        self.assertEqual(first.running(), [lane], first.notes)
+        self.assertEqual(self.logged("picked_up")[-1]["cwd"], new)
+        self.assertEqual(self.reply_of(card), "ECHO: " + cards.AGAIN_NOTE)
+
+    def test_with_the_folder_gone_a_reload_waits_for_the_boards_first_answer_and_brings_the_agent_back_where_it_names_it(self):
+        lane, folder = self.lane("restart-rename")
+        first = self.generation(FAKE_ACP_WAY="resume", FAKE_ACP_STALL="1")
+        first.start(lane, "fake", "helper", "haiku", str(folder), "Restart")
+        card = self.say(lane, "A long job", "please stall here")
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 40))
+        old = self.entry(lane)["folder"]
+        self.ended(first, lane)
+        new = self.renamed(folder, "restart-renamed")
+        second = self.generation(FAKE_ACP_WAY="resume")
+        self.assertEqual(second.reload(), [], "nothing is brought back before the board has answered")
+        self.assertEqual((second.running(), self.entry(lane)["state"]), ([], "running"))
+        for thread in second.follow_folders({lane: new}):
+            thread.join(60)
+        self.assertEqual(second.running(), [lane], second.notes)
+        self.assertEqual(self.logged("picked_up")[-1]["cwd"], new)
+        self.assertEqual(self.reply_of(card), "ECHO: " + cards.AGAIN_NOTE)
+        self.assertTrue(self.prompts_seen()[-1].startswith(cards.moved_text(old, new)), self.prompts_seen()[-1])
+        self.assertEqual(self.entry(lane)["folder"], new)
+
+    def test_an_agent_whose_folder_is_still_there_is_brought_back_at_once(self):
+        lane, folder = self.lane("there")
+        first = self.generation(FAKE_ACP_WAY="resume", FAKE_ACP_STALL="1")
+        first.start(lane, "fake", "helper", "haiku", str(folder), "There")
+        card = self.say(lane, "A long job", "please stall here")
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 40))
+        self.ended(first, lane)
+        second = self.generation(FAKE_ACP_WAY="resume")
+        self.bring_back(second)
+        self.assertEqual(second.running(), [lane], "its folder is there: no wait for the board")
+        self.assertEqual(second.follow_folders({lane: str(folder.resolve())}), [])
+
+    def test_an_answer_with_no_folders_changes_nothing_for_a_running_agent_and_lets_a_waiting_one_go_as_before(self):
+        lane, folder = self.lane("old-board")
+        first = self.generation(FAKE_ACP_WAY="resume")
+        first.start(lane, "fake", "helper", "haiku", str(folder), "Old")
+        pgid = first._running[lane].client.pgid
+        for value in (None, [], "no", 3):
+            with self.subTest(folders=value):
+                self.assertEqual(first.follow_folders(value), [])
+        self.assertEqual(first.running(), [lane])
+        self.assertEqual(first._running[lane].client.pgid, pgid)
+        os.killpg(pgid, 0)
+        # an agent held for a folder that is gone is let go as it always was, by an answer that names none
+        gone, gone_folder = self.lane("old-board-gone")
+        first.start(gone, "fake", "helper", "haiku", str(gone_folder), "Gone")
+        first.close_all()
+        shutil.rmtree(str(gone_folder))
+        record = json.loads((self.folder / "agents.json").read_text())
+        for item in record["agents"]:
+            item["working"] = ["m0"]
+        (self.folder / "agents.json").write_text(json.dumps(record))
+        second = self.generation(FAKE_ACP_WAY="resume")
+        for thread in second.reload():
+            thread.join(60)
+        self.assertEqual(self.entry(gone)["state"], "running", "held")
+        for thread in second.follow_folders(None):
+            thread.join(60)
+        self.assertEqual(self.entry(gone)["state"], "failed")
+        self.assertEqual(self.entry(gone)["reason"], "project folder unavailable: no folder there")
 
     # -- the record
     def test_the_record_names_the_open_turns_and_holds_no_key_and_no_text(self):

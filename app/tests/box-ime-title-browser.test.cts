@@ -9,7 +9,7 @@
 // (imeKey in card-logic.js). A plain Enter still saves the name.
 //
 // Played in a background tab of a browser that is already running
-// (box-typing-fixture.cjs), on the Mac board and the phone.
+// (box-typing-fixture.cts), on the Mac board and the phone.
 "use strict";
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");

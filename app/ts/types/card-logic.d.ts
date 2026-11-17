@@ -379,6 +379,23 @@ interface MagicPage {
   reads?: Promise<{ status: number; body: WidgetRecordAnswer | null }>;
   readAt?: number;
   reading?: boolean;
+  // the width it says it is laid out at, or 0, and whether the frame is drawn at it now
+  // (fitDesign); the card's revision it is and the "card@name" its store is kept under, and
+  // its saves of that store (pageStore); when it last asked to copy (pageCopy)
+  design: number;
+  fitted?: boolean;
+  rev: number | null;
+  storeAt: string | null;
+  storing: MagicStoreSave | null;
+  copies: number;
+}
+// a page's saves of its store (storeSave): one on its way, the latest asked, when the last
+// one went and the timer for the next
+interface MagicStoreSave {
+  busy: boolean;
+  next: MagicStore | null;
+  at: number;
+  timer: number;
 }
 // a widget's saves of its memory (widgetSave): one on its way, the latest asked, when
 // the last one went and the timer for the next
@@ -862,12 +879,10 @@ interface FlagHold {
   guard?: number;
 }
 // the board's answer to a flag's tap (POST /dock, /park, /done): taken or not, why it kept
-// what it had, whether it kept a green card in Doing, and the flags as it holds them now
+// what it had, and the flags as it holds them now
 interface FlagAnswer {
   ok?: boolean;
   stale?: string;
-  green?: boolean;
-  pending?: string;
   docked?: boolean;
   parked?: boolean;
   done?: boolean;
@@ -1138,6 +1153,8 @@ interface WidgetParams {
   text?: unknown;
   about?: unknown;
   state?: unknown;
+  // a page's store (page/store)
+  store?: unknown;
 }
 
 // what /search answers (_get_search, card_search.py): the cards found, the index's state
@@ -1208,6 +1225,32 @@ interface SetupViewApi {
   see(setup: SetupReading | null | undefined, held: boolean): void;
   mode(): string;
   isOpen(): boolean;
+  root: HTMLElement;
+}
+
+// one answer of the board's port to GET /app-move, as the cover over a move into the Mac app asks it: the
+// status, and the JSON when there was one (the reading the readings carry, and the board's epoch)
+interface AppMoveAnswer {
+  status: number;
+  body: (Partial<AppMoveReading> & { epoch?: string }) | null;
+}
+// what the cover does with one answer (appMoveNext): show a line (with the fresh reading when the board
+// gave one), show a failure, end on the last message, shut, or hold what shows
+type AppMoveStep = { do: "line"; line: string; reading?: AppMoveReading } | { do: "fail"; reading: AppMoveReading } | { do: "final" } | { do: "shut" } | { do: "hold" };
+// what the cover over a move into the Mac app is made with (appMoveView's opts): the ask to the port,
+// the ask to try a failed move again (the status the board answered, 0 when none did), a fresh reading
+interface AppMoveViewOptions {
+  ask: () => Promise<AppMoveAnswer | null>;
+  again: () => Promise<number>;
+  refresh: () => unknown;
+}
+// the cover for its page (appMoveView): each reading's appMove shown, where it stands, whether it is
+// up, and its veil
+interface AppMoveViewApi {
+  see(move: AppMoveReading | null | undefined, held: boolean): void;
+  mode(): string;
+  isOpen(): boolean;
+  asksPort(): boolean;
   root: HTMLElement;
 }
 
@@ -1319,7 +1362,8 @@ type WidgetRecordAnswer = MagicWidgetRecord & { error?: string };
 
 // the list of cards under a [[ in a card's typing row while it stands (cardLinkShown): the row
 // it is for and the card that row is on, the titles it offers, the one picked, what was typed
-// after the brackets to find them and where they start, and the element drawn
+// after the brackets to find them and where they start, the element drawn, and the side of the
+// line being typed it stands on, kept while it stays open on these brackets (cardLinkPlace)
 interface CardLinkShown {
   ta: HTMLTextAreaElement;
   id: () => string | null;
@@ -1328,6 +1372,7 @@ interface CardLinkShown {
   from: number;
   query: string;
   list: HTMLElement;
+  side: "above" | "below" | null;
 }
 
 // the cards a window has shown, for back and forward (cardTrailAdd): the steps, oldest first,
@@ -1399,4 +1444,57 @@ interface RestartCoverApi {
   waiting(): boolean;
   listening(): boolean;
   root: HTMLElement;
+}
+
+// the sound a card's finished work asks for (alertRings, alertLoudest): its level, and what a
+// page remembers between readings so a ring plays once. at is the board's clock
+type AlertLevel = "gentle" | "attention" | "urgent";
+interface AlertSeen {
+  first: boolean;
+  at: Map<string, number>;
+  clock: number;
+}
+// one note of a sound: its semitone on the keyboard, its pitch, its start in seconds, its
+// loudness, its attack, its length and its partials, each [frequency ratio, level, length ratio]
+type AlertPartial = [number, number, number];
+interface AlertNote {
+  m?: number;
+  f: number;
+  t: number;
+  peak?: number;
+  attack?: number;
+  len?: number;
+  partials?: AlertPartial[];
+}
+// one level of a set: its steps above the root and when each starts, how long they ring, how
+// loud, and how the last one rings (alertNotes)
+interface AlertStep {
+  s: number;
+  t: number;
+  last?: boolean;
+}
+interface AlertLevelSet {
+  desc: string;
+  notes: AlertStep[];
+  ring: number;
+  lastLen?: number;
+  lastOnly?: boolean;
+  attack: number;
+  peak: number;
+  partials: AlertPartial[];
+}
+interface AlertSet {
+  id: string;
+  name: string;
+  root: number;
+  shifts: number[];
+  levels: Record<AlertLevel, AlertLevelSet>;
+}
+// the sliders of a set (ALERT_TUNE)
+interface AlertTune {
+  pitch: number;
+  speed: number;
+  ring: number;
+  volume: number;
+  step: number;
 }

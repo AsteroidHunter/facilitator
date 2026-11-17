@@ -6,11 +6,11 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer, request: httpRequest }: typeof import("node:http") = require("node:http");
+const { request: httpRequest }: typeof import("node:http") = require("node:http");
 const { copyFile, mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PYTHON = process.env.FACILITATOR_TEST_PYTHON || path.join(ROOT, "..", "data", ".venv", "bin", "python3");
@@ -20,17 +20,6 @@ let baseDir: string;
 let serverSource: string;
 let seq = 0;
 const running: import("node:child_process").ChildProcess[] = [];
-
-async function freePort() {
-  const probe = createServer() as TestPortProbeServer;
-  await new Promise<void>((resolve, reject) => {
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", resolve);
-  });
-  const port = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
-  return port;
-}
 
 // A GET on node:http, its whole answer read before it is handed back. Node's
 // own fetch can throw an error no test can catch when an answer over 64 KiB,
@@ -60,7 +49,7 @@ async function startServer(config: Record<string, string>) {
   // a checkout of its own beside the others: code in srv-N/app, its files in srv-N/data
   const dir = path.join(baseDir, "srv-" + (++seq), "app");
   await mkdir(dir, { recursive: true });
-  const port = await freePort();
+  const port = await freePortPair();
   await writeFile(path.join(dir, "server.py"), serverSource);
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(dir, "server.py")));
   await copyFile(path.join(ROOT, "index.html"), path.join(dir, "index.html"));

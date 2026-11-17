@@ -81,6 +81,7 @@ class Fixture:
         self.old = self.dir / "Old Clone"
         self.board = self.dir / "Application Support" / "Facilitator Board"
         self.stop_log = self.dir / "stops.log"
+        self.run_log = self.dir / "runs.log"
         self.env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home)}
         self.make_home()
         self.make_old()
@@ -102,7 +103,10 @@ class Fixture:
             "import os, sys\n"
             "if sys.argv[1:] == ['stop']:\n"
             "    open(os.environ['STOP_LOG'], 'a').write(os.getcwd() + '\\n')\n"
-            "    print('Board stopped.')\n")
+            "    print('Board stopped.')\n"
+            "if sys.argv[1:] == ['run']:\n"
+            "    open(os.environ['RUN_LOG'], 'a').write(os.getcwd() + '\\n')\n"
+            "    print('Board started.')\n")
         data = old / "data"
         (data / ".venv" / "bin").mkdir(parents=True)
         (data / ".venv" / "bin" / "python3").symlink_to(sys.executable)
@@ -164,7 +168,7 @@ class Fixture:
         (board / "data" / ".venv" / "bin" / "python3").symlink_to(sys.executable)
 
     def run(self, *args, board=None, extra=None):
-        env = dict(self.env, STOP_LOG=str(self.stop_log), **(extra or {}))
+        env = dict(self.env, STOP_LOG=str(self.stop_log), RUN_LOG=str(self.run_log), **(extra or {}))
         board = board or self.board
         return subprocess.run([sys.executable, str(board / "app" / "facilitator"), *args],
                               capture_output=True, text=True, env=env, cwd=str(self.dir), timeout=120)
@@ -744,6 +748,203 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(len(done.stdout.strip().splitlines()), 1)
         self.assertEqual(json.loads(done.stdout)["answer"], "ok")
         self.assertNotIn("_move", self.f.run("--help").stdout)
+
+
+class NoteTest(unittest.TestCase):
+    """The note the Chrome-version board writes for the app (<profile>/move-from.json, the board
+    folder's parent): the folder to move in, found before the links, deleted when it is moved
+    and kept, with the reason, when it is not, and the old board started again when the
+    move is refused after it was stopped (app_move.py, `facilitator _old-board`, `_move-from`)."""
+
+    def setUp(self):
+        self.f = Fixture()
+        self.addCleanup(self.f.clean)
+        self.note = self.f.board.parent / "move-from.json"
+        self.other = self.f.dir / "Other Clone"
+        shutil.copytree(self.f.old, self.other, symlinks=True)
+
+    def write_note(self, old=None, **fields):
+        self.note.write_text(json.dumps({"version": 1, "old": str(old or self.other), "at": "2026-11-15T10:00:00",
+                                         "board_up": True, **fields}))
+
+    def found(self):
+        done = self.f.run("_old-board")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def test_the_note_names_the_folder_before_the_links_do(self):
+        f = self.f
+        self.assertEqual(self.found(), str(f.old))      # no note: today's look through the links
+        self.write_note()
+        self.assertEqual(self.found(), str(self.other))
+        self.write_note(failed="an earlier refusal")    # a failed note still names it: Try again moves the same one
+        self.assertEqual(self.found(), str(self.other))
+
+    def test_a_note_that_names_nothing_usable_is_passed_over_for_the_links(self):
+        f = self.f
+        (self.other / "data" / "state.json").unlink()
+        self.write_note()
+        self.assertEqual(self.found(), str(f.old))       # no cards in it
+        (self.other / "data" / "state.json").write_text("{}")
+        for name, what in (("a missing folder", lambda: shutil.rmtree(self.other)),
+                           ("a developer install", lambda: (self.other / "data" / ".facilitator-install.json")
+                            .write_text(json.dumps({"tests/node_modules": "directory"}))),
+                           ("a Uno board", lambda: (self.other / "uno.json").write_text("{}")),
+                           ("a marker naming another board", lambda: (self.other / "data" / data_folder.APP_MARKER)
+                            .write_text(json.dumps({"board": "/elsewhere"})))):
+            if name == "a missing folder":
+                what()
+            else:
+                shutil.rmtree(self.other, ignore_errors=True)
+                shutil.copytree(f.old, self.other, symlinks=True)
+                what()
+            self.write_note()
+            self.assertEqual(self.found(), str(f.old), name)
+        self.write_note(old=f.board)                     # the board folder itself
+        self.assertEqual(self.found(), str(f.old))
+        self.note.write_text("not json")
+        self.assertEqual(self.found(), str(f.old))
+        self.note.write_text(json.dumps({"version": 1, "old": 5}))
+        self.assertEqual(self.found(), str(f.old))
+
+    def test_a_marker_naming_this_board_is_not_another_board(self):
+        (self.other / "data" / data_folder.APP_MARKER).write_text(json.dumps({"board": str(self.f.board)}))
+        self.write_note()
+        self.assertEqual(self.found(), str(self.other))
+
+    def test_a_move_deletes_the_note_that_names_its_folder_and_keeps_another_folders(self):
+        f = self.f
+        self.write_note(old=f.old)
+        done = f.run("_move-from", str(f.old))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(self.note.exists())
+        g = Fixture()
+        self.addCleanup(g.clean)
+        shutil.copytree(g.old, g.dir / "Elsewhere", symlinks=True)
+        (g.board.parent / "move-from.json").write_text(json.dumps({"version": 1, "old": str(g.dir / "Elsewhere")}))
+        self.assertEqual(g.run("_move-from", str(g.old)).returncode, 0)
+        self.assertTrue((g.board.parent / "move-from.json").exists())
+        self.assertNotIn("failed", json.loads((g.board.parent / "move-from.json").read_text()))
+
+    def test_a_refusal_writes_the_headline_into_the_note_and_keeps_it(self):
+        f = self.f
+        (f.board / "data" / "state.json").write_text("{}")
+        self.write_note(old=f.old)
+        done = f.run("_move-from", str(f.old))
+        self.assertEqual(done.returncode, 1)
+        headline = done.stderr.strip().splitlines()[0]
+        self.assertIn("already holds cards", headline)
+        note = json.loads(self.note.read_text())
+        self.assertEqual(note["failed"], headline)
+        self.assertEqual(note["old"], str(f.old))
+        self.assertEqual(note["board_up"], True)
+        self.assertFalse(f.run_log.exists())            # refused before the stop: nothing started
+        # the app's Try again moves the same folder: the refusal gone, it goes, and the note with it
+        (f.board / "data" / "state.json").unlink()
+        self.assertEqual(f.run("_move-from", str(f.old)).returncode, 0)
+        self.assertFalse(self.note.exists())
+
+    def test_the_steps_route_keeps_the_note_in_step_with_the_move(self):
+        f = self.f
+        (f.board / "data" / "state.json").write_text("{}")
+        self.write_note(old=f.old)
+        self.assertEqual(f.run("_move-from", str(f.old), "--steps").returncode, 1)
+        self.assertIn("failed", json.loads(self.note.read_text()))
+        (f.board / "data" / "state.json").unlink()
+        self.assertEqual(f.run("_move-from", str(f.old), "--steps").returncode, 0)
+        self.assertFalse(self.note.exists())
+
+    def cut_the_copy(self):
+        """A move refused after the old board was stopped and before the marker: one file's copy
+        comes out different."""
+        real = data_folder.copy_entry
+
+        def broken(src, dst):
+            real(src, dst)
+            if str(src).endswith("settings.json"):
+                Path(dst).write_text("tampered")
+        return mock.patch.object(data_folder, "copy_entry", broken)
+
+    def test_a_refusal_after_the_stop_starts_the_old_board_again_when_asked(self):
+        f = self.f
+        with mock.patch.dict(os.environ, {"STOP_LOG": str(f.stop_log), "RUN_LOG": str(f.run_log)}):
+            with self.cut_the_copy():
+                with self.assertRaises(app_move.Refused):
+                    app_move.move_from(f.old, f.board, restart_old=True)
+        self.assertEqual(f.stop_log.read_text().splitlines(), [str(f.old)])
+        self.assertEqual(f.run_log.read_text().splitlines(), [str(f.old)])
+        self.assertFalse((f.old / "data" / data_folder.APP_MARKER).exists())
+
+    def test_nothing_is_started_without_the_ask_before_the_stop_or_after_the_marker(self):
+        f = self.f
+        env = {"STOP_LOG": str(f.stop_log), "RUN_LOG": str(f.run_log)}
+        with mock.patch.dict(os.environ, env):
+            with self.cut_the_copy():
+                with self.assertRaises(app_move.Refused):
+                    app_move.move_from(f.old, f.board)                       # the download route: as it was
+            self.assertFalse(f.run_log.exists())
+            (f.board / "data" / "state.json").write_text("{}")
+            with self.assertRaises(app_move.Refused):
+                app_move.move_from(f.old, f.board, restart_old=True)         # refused before the stop
+            self.assertFalse(f.run_log.exists())
+            (f.board / "data" / "state.json").unlink()
+            real = app_move._put_in_place
+            calls = []
+
+            def late(*args):
+                calls.append(args[-1])
+                if args[-1] is True:                                          # state.json, after the marker
+                    raise app_move.Refused("cut after the marker")
+                return real(*args)
+            with mock.patch.object(app_move, "_put_in_place", late):
+                with self.assertRaises(app_move.Refused):
+                    app_move.move_from(f.old, f.board, restart_old=True)
+            self.assertTrue((f.old / "data" / data_folder.APP_MARKER).exists())
+        self.assertFalse(f.run_log.exists())
+
+    def test_the_command_asks_for_the_restart_only_with_a_note_that_names_the_folder_and_says_the_board_was_up(self):
+        f = self.f
+        loader = importlib.machinery.SourceFileLoader("note_facilitator", str(f.board / "app" / "facilitator"))
+        cli = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(cli)
+        asked = []
+        real = app_move.move_from
+
+        def spy(old, clone, **kwargs):
+            asked.append(kwargs.get("restart_old"))
+            raise app_move.Refused("refused for the test")
+        for note, want in ((dict(old=f.old, board_up=True), True), (dict(old=f.old, board_up=False), False),
+                           (dict(old=self.other, board_up=True), False), (None, False)):
+            del asked[:]
+            if note is None:
+                self.note.unlink() if self.note.exists() else None
+            else:
+                self.write_note(**note)
+            with mock.patch.object(app_move, "move_from", spy), self.assertRaises(SystemExit):
+                cli.cmd_move_from(["_move-from", str(f.old)])
+            self.assertEqual(asked, [want], note)
+        self.assertIs(app_move.move_from, real)
+
+    def test_the_jobs_own_files_are_never_copied_nor_watched(self):
+        f = self.f
+        data = f.old / "data"
+        for name in ("app-move.json", "app-move.json.tmp", ".app-move.lock", "app-move-output.txt"):
+            (data / name).write_text("the job's")
+        (data / ".app-download").mkdir()
+        (data / ".app-download" / "image.dmg").write_text("big")
+        done = f.move()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        record = json.loads((f.board / "data" / ".moved-from.json").read_text())
+        for name in ("app-move.json", "app-move.json.tmp", ".app-move.lock", "app-move-output.txt", ".app-download"):
+            self.assertNotIn(name, record["files"])
+            self.assertFalse((f.board / "data" / name).exists(), name)
+        # the job goes on writing its state after the move: the seven day check does not mind
+        (data / "app-move.json").write_text("moved")
+        self.assertEqual(json.loads(f.run("_move-check").stdout)["answer"], "ok")
+        sys.path.insert(0, str(APP))
+        import app_download
+        self.assertEqual({app_download.STATE, app_download.STATE + ".tmp", app_download.LOCK, app_download.OUTPUT,
+                          app_download.DOWNLOAD}, set(app_move.JOB_FILES))
 
 
 class DecideTest(unittest.TestCase):

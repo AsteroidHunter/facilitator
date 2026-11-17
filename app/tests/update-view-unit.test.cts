@@ -214,7 +214,7 @@ test("a refusal shows the update's own line in the same box with Close, and noth
   await h.answerStart({ ok: true, epoch: "E0" });
   assert.equal(h.view.mode(), "told");
   assert.equal(h.veil.classList.contains("frost"), false);
-  assert.equal(h.title.textContent, "The update stopped");
+  assert.equal(h.title.textContent, "The update failed");
   assert.equal(h.line.textContent, "This checkout has uncommitted changes.");
   assert.equal(h.yes.textContent, "Close");
   assert.equal(h.later.hidden, true);
@@ -238,7 +238,7 @@ test("a refusal that names the command to try again shows it under the line, on 
   h.answers.push({ epoch: "E0", state: "failed", stage: "updating-app", message: said, command: "facilitator app restart" });
   await h.answerStart({ ok: true, epoch: "E0" });
   assert.equal(h.view.mode(), "told");
-  assert.equal(h.title.textContent, "The update stopped");
+  assert.equal(h.title.textContent, "The update failed");
   assert.equal(h.line.textContent, said, "the command is in the line, not under it");
   assert.equal(h.code.textContent, "facilitator app restart");
   assert.equal(h.code.hidden, false);
@@ -471,7 +471,7 @@ test("the downloaded app's error line, with the refusal's title and Close", () =
   const h = harness();
   h.view.see({ app: true, failed: "v0.5.0", version: "v0.4.102" }, false);
   assert.equal(h.view.mode(), "note");
-  assert.equal(h.title.textContent, "The update stopped");
+  assert.equal(h.title.textContent, "The update failed");
   assert.equal(h.line.textContent, "v0.5.0 could not be downloaded. Facilitator will try again tomorrow.");
   assert.equal(h.yes.textContent, "Close");
   assert.equal(h.later.hidden, true);

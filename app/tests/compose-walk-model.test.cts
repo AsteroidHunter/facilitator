@@ -1,6 +1,6 @@
 // The typing walk's reference, checked on its own: the rules it holds the row
-// to (compose-walk-model.cjs), each pinned on the case it was written for, and
-// the walk's matrix (compose-walk-matrix.cjs), every cell of which has to have
+// to (compose-walk-model.cts), each pinned on the case it was written for, and
+// the walk's matrix (compose-walk-matrix.cts), every cell of which has to have
 // an answer. No browser.
 "use strict";
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");

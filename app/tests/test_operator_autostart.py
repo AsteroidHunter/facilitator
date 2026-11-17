@@ -190,6 +190,7 @@ class Wanted(unittest.TestCase):
         S._lane_start = self.now - 60 * MINUTE      # the board started a while ago
         for kept in (S._lane_heard, S._keepers, S._keep_ended, S._typed_at):
             kept.clear()
+        S._folder_trouble.clear()
         S._load()
         S._state["projects"] = [{"id": "demo", "name": "Demo", "dir": "/home/you/demo"},
                                 {"id": "other", "name": "Other", "dir": "/home/you/other"},
@@ -211,6 +212,7 @@ class Wanted(unittest.TestCase):
     def tearDown(self):
         self.clock.stop()
         self.paths.stop()
+        S._folder_trouble.clear()
         S._lane_start = self.start
         for kept in (S._lane_heard, S._keepers, S._keep_ended, S._typed_at):
             kept.clear()
@@ -256,7 +258,10 @@ class Wanted(unittest.TestCase):
             self.assertEqual([w["lane"] for w in S._wanted_lanes()], ["demo"])
             self.assertTrue(S._operator_holds("other", True))
             self.assertFalse(S._operator_holds("demo", True), "a lane the operator never listened on is kept alive")
-        self.assertEqual([w["lane"] for w in S._wanted_now()], ["demo"])
+        # the folders of this fixture are not on the disk, which the board's look at a wanted lane's folder
+        # (the folder watch) would take for folders gone
+        with mock.patch.object(S, "_folder_look", lambda only=None: False):
+            self.assertEqual([w["lane"] for w in S._wanted_now()], ["demo"])
 
     # -- wanted
     def test_a_waiting_card_makes_its_lane_wanted_with_its_folder_and_project(self):
@@ -896,7 +901,9 @@ class Autostart(unittest.TestCase):
         self.assertTrue(told.startswith("Card %s: Breaks once" % card), told)
         self.assertIn("Your last turn on this card ended because the agent's program stopped (exit 1: Error: the "
                       "fake agent broke). Check what you already did", told)
-        self.assertTrue(told.endswith("still needs:\n- Check the docs"), told)
+        self.assertIn("These workers were running when it stopped, and stopped with it:\n\n"
+                      "- Check the docs (agent ID asub1)\n\n", told)
+        self.assertTrue(told.endswith(cards.CUT_OFF_RULES["claude"] % (cards.CARRY_ON, cards.NEW_WORKER)), told)
         self.assertEqual([p["sessionId"] for p in self.picked_up()], [session], "not picked up again once")
         # the pop-up, the moment it was confirmed
         [notice] = self.crashes(card)

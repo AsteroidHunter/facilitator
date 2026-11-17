@@ -46,6 +46,9 @@ NONCE_HEADER = "X-Facilitator-Nonce"
 PROOF_HEADER = "X-Facilitator-Operator"
 SEAL_HEADER = "X-Facilitator-Seal"
 SERVER_HEADER = "X-Facilitator-Server"   # on a paired server's operator's calls: the server's id
+# the board proves it holds its agent key before the operator sends it (see board_proof)
+BOARD_NONCE_HEADER = "X-Facilitator-Board-Nonce"
+BOARD_PROOF_HEADER = "X-Facilitator-Board-Proof"
 KEY_SHAPE = re.compile(r"[0-9a-f]{64}")
 CHALLENGE_SHAPE = re.compile(r"[0-9]{1,15}\.[0-9a-f]{32}\.[0-9a-f]{32}")
 
@@ -104,6 +107,12 @@ def _mac(secret, *parts):
 
 def poll_proof(secret, challenge, nonce, body):
     return _mac(secret, "facilitator-operator-poll", challenge, nonce, hashlib.sha256(body or b"").hexdigest())
+
+
+def board_proof(key, port, nonce):
+    """The board's proof that it holds the agent key, as operator_link.board_proof
+    makes it: the key's HMAC over the board's own port and the caller's nonce."""
+    return _mac(key, "facilitator-board-proof", str(int(port)), nonce)
 
 
 def answer_seal(secret, nonce, method, target, status, body):

@@ -158,10 +158,8 @@ interface PhoneWorkerPageCodeSandbox {
 
 // node's http server, named so an interface can extend it (PhoneStartupPortProbe)
 type PhoneStartupHttpServer = import("node:http").Server;
-// the server the freePort of phone-startup-worker.test.cts, phone-shell.test.cts and
-// phone-typing-row.test.cts binds to a loopback port before it reads the port, and the
-// fixture board phone-startup.test.cts's startFixture serves on one: bound to a port,
-// its address is the port's, never a pipe's name
+// the fixture board phone-startup.test.cts's startFixture serves on a loopback port:
+// bound to a port, its address is the port's, never a pipe's name
 interface PhoneStartupPortProbe extends PhoneStartupHttpServer {
   address(): import("node:net").AddressInfo;
 }

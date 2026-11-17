@@ -24,6 +24,7 @@ interface SetupViewFakeElement {
   classList: { add(...names: string[]): void; remove(...names: string[]): void; contains(name: string): boolean };
   closest(selector: string): SetupViewFakeElement | null;
   setAttribute(name: string, value: unknown): void;
+  removeAttribute(name: string): void;
   append(...nodes: SetupViewFakeElement[]): void;
   appendChild(node: SetupViewFakeElement): SetupViewFakeElement;
   addEventListener(type: string, fn: (event: SetupViewFakeEvent) => void): void;

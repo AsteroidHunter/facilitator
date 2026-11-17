@@ -48,6 +48,8 @@ would.
             agent not used on when it is signed in (and records nothing otherwise), and --download
             downloads that copy; each refuses a name that is not an agent
   kept      only a yes is kept for a minute: a refusal of any kind is asked again at the next call
+  limit     each agent's entry names how its own plan-limit error is read (limit_error,
+            for acp.plan_used_up) and the plan's name in words (plan)
   operator  a start the board wants and a reload both download into the
             operator's folder, and a refusal goes to the operator's log; nothing
             newer having come, the lane is not tried again
@@ -473,10 +475,10 @@ class Found(Scratch):
         entry = agents.KNOWN["claude"]
         self.assertNotIn("install", entry)
         lock = json.loads((agents.HERE / entry["package"] / "package-lock.json").read_text())
-        self.assertEqual(lock["packages"]["node_modules/@agentclientprotocol/claude-agent-acp"]["version"], "0.102.0")
-        self.assertEqual(lock["packages"]["node_modules/@anthropic-ai/claude-agent-sdk"]["version"], "0.3.321")
+        self.assertEqual(lock["packages"]["node_modules/@agentclientprotocol/claude-agent-acp"]["version"], "0.106.0")
+        self.assertEqual(lock["packages"]["node_modules/@anthropic-ai/claude-agent-sdk"]["version"], "0.3.322")
         pinned = json.loads((agents.HERE / entry["package"] / "package.json").read_text())
-        self.assertEqual(pinned["dependencies"], {"@agentclientprotocol/claude-agent-acp": "0.102.0"})
+        self.assertEqual(pinned["dependencies"], {"@agentclientprotocol/claude-agent-acp": "0.106.0"})
         for key, package in lock["packages"].items():
             if key:
                 self.assertTrue(package["resolved"].startswith("https://registry.npmjs.org/"), key)
@@ -943,9 +945,9 @@ class Command(Scratch):
     def test_both_yes_records_both_and_downloads_each_one_after_the_other(self):
         code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
         self.assertEqual(code, 0)
-        self.assertEqual(lines, ["Downloading Facilitator's copy of Claude Code.",
+        self.assertEqual(lines, ["Downloading Facilitator's copy of Claude Code",
                                  "Facilitator's copy of Claude Code is ready.",
-                                 "Downloading Facilitator's copy of Codex.",
+                                 "Downloading Facilitator's copy of Codex",
                                  "Facilitator's copy of Codex is ready."])
         self.assertEqual(agents.chosen(self.operator), {"claude": True, "codex": True})
         self.assertEqual([Path(c["cwd"]).parent.name for c in self.install_calls()], ["claude", "codex"])
@@ -967,7 +969,7 @@ class Command(Scratch):
         self.install_control(fail=True)
         code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
         self.assertEqual(code, 1)
-        self.assertEqual(lines, ["Downloading Facilitator's copy of Claude Code.",
+        self.assertEqual(lines, ["Downloading Facilitator's copy of Claude Code",
                                  "\N{WARNING SIGN} Facilitator's copy of Claude Code could not be downloaded: @fake/acp could not be "
                                  "downloaded (the server said 404)."])
         self.assertEqual(agents.chosen(self.operator), {"claude": True, "codex": True})     # the operator repairs it
@@ -999,9 +1001,9 @@ class Command(Scratch):
         self.assertEqual(code, 3)
         self.assertEqual(lines[-1], "\N{WARNING SIGN} Codex is not signed in on this machine. Sign in with ChatGPT: "
                                     "run codex login. Then run setup again.")
-        self.assertEqual(lines[:-1], ["Downloading Facilitator's copy of Claude Code.",
+        self.assertEqual(lines[:-1], ["Downloading Facilitator's copy of Claude Code",
                                       "Facilitator's copy of Claude Code is ready.",
-                                      "Downloading Facilitator's copy of Codex.",
+                                      "Downloading Facilitator's copy of Codex",
                                       "Facilitator's copy of Codex is ready."])
         # the answers and the copies stay: the person signs in and runs setup again
         self.assertEqual(agents.chosen(self.operator), {"claude": True, "codex": True})
@@ -1020,9 +1022,9 @@ class Command(Scratch):
         with mock.patch.dict(os.environ, {"FACILITATOR_INSTALL_FROM_APP": "1"}):
             code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
         # only the downloads are said; the app signs the person in itself
-        self.assertEqual((code, lines), (3, ["Downloading Facilitator's copy of Claude Code.",
+        self.assertEqual((code, lines), (3, ["Downloading Facilitator's copy of Claude Code",
                                              "Facilitator's copy of Claude Code is ready.",
-                                             "Downloading Facilitator's copy of Codex.",
+                                             "Downloading Facilitator's copy of Codex",
                                              "Facilitator's copy of Codex is ready."]))
         self.assertFalse(any("Check again" in line or "signed in" in line for line in lines))
         self.assertEqual(agents.chosen(self.operator), {"claude": True, "codex": True})
@@ -1518,7 +1520,7 @@ class SignInCommand(Scratch):
     def test_download_prints_setups_two_lines_and_the_copy_is_there_afterwards(self):
         agents.write_chosen(self.operator, {"claude": True, "codex": True})
         code, text = self.run_command("--folder", str(self.operator), "--download", "codex")
-        self.assertEqual((code, text), (0, "Downloading Facilitator's copy of Codex.\nFacilitator's copy of Codex is ready.\n"))
+        self.assertEqual((code, text), (0, "Downloading Facilitator's copy of Codex\nFacilitator's copy of Codex is ready.\n"))
         self.assertEqual([Path(c["cwd"]).parent.name for c in self.install_calls()], ["codex"])
         self.assertTrue(self.programs()["codex"].is_file())
         self.assertFalse(self.programs()["claude"].exists())
@@ -1534,7 +1536,7 @@ class SignInCommand(Scratch):
         self.install_control(fail=True)
         code, text = self.run_command("--folder", str(self.operator), "--download", "claude")
         self.assertEqual(code, 1)
-        self.assertEqual(text.splitlines(), ["Downloading Facilitator's copy of Claude Code.",
+        self.assertEqual(text.splitlines(), ["Downloading Facilitator's copy of Claude Code",
                                              "\N{WARNING SIGN} Facilitator's copy of Claude Code could not be downloaded: "
                                              "@fake/acp could not be downloaded (the server said 404)."])
         self.assertFalse(self.programs()["claude"].exists())
@@ -1543,7 +1545,7 @@ class SignInCommand(Scratch):
     def test_download_works_for_an_agent_the_board_does_not_use_and_records_nothing(self):
         agents.write_chosen(self.operator, {"claude": False, "codex": True})
         code, text = self.run_command("--folder", str(self.operator), "--download", "claude")
-        self.assertEqual((code, text), (0, "Downloading Facilitator's copy of Claude Code.\n"
+        self.assertEqual((code, text), (0, "Downloading Facilitator's copy of Claude Code\n"
                                            "Facilitator's copy of Claude Code is ready.\n"))
         self.assertTrue(self.programs()["claude"].is_file())
         self.assertEqual([Path(c["cwd"]).parent.name for c in self.install_calls()], ["claude"])
@@ -1729,6 +1731,30 @@ class Operator(Scratch):
         self.assertTrue(entry["reason"].startswith('Claude Code is signed in with "api_key"'), entry["reason"])
         self.assertEqual(self.install_calls()[0]["cwd"], str(self.pin_folder()))
         self.assertIn("could not reload an agent (lane work): Claude Code is signed in", "\n".join(self.notes))
+
+
+class PlanWords(unittest.TestCase):
+    """Guard: the table names, for each agent, how its plan-limit error is read and what its plan is called."""
+
+    def test_each_agent_names_the_reader_of_its_plan_limit_error_and_its_plan(self):
+        self.assertEqual((agents.KNOWN["claude"]["limit_error"], agents.KNOWN["claude"]["plan"]), ("claude", "Claude"))
+        self.assertEqual((agents.KNOWN["codex"]["limit_error"], agents.KNOWN["codex"]["plan"]), ("codex", "ChatGPT"))
+
+    def test_the_reader_an_entry_names_is_one_plan_used_up_knows(self):
+        for name, entry in agents.KNOWN.items():
+            with self.subTest(agent=name):
+                kind = entry["limit_error"]
+                self.assertIn(kind, ("claude", "codex"))
+                # an error of that agent's own gives a used-up plan, read by the entry's own word
+                said = "Internal error: You've hit your limit" if kind == "claude" else "Internal error"
+                data = {"codexErrorInfo": "usageLimitExceeded"} if kind == "codex" else None
+                self.assertTrue(acp.plan_used_up(kind, acp.AcpError("refused", code=-32603, data=data, said=said)))
+
+    def test_the_plan_words_are_those_the_crash_replies_use(self):
+        # server.py's CRASH_WHY says "your Claude plan's usage limit is reached" and "your ChatGPT plan's ..."
+        source = (HERE.parent / "server.py").read_text()
+        for name in agents.KNOWN:
+            self.assertIn("your %s plan's usage limit is reached" % agents.KNOWN[name]["plan"], source)
 
 
 if __name__ == "__main__":

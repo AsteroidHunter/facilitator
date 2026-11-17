@@ -1,6 +1,6 @@
 // Control + Shift + ' and ; step the board's ticket list to the next or previous
 // section, as they do the phone's card list. The Mac page's own key handlers and
-// its setView are cut out of index.html as shipped (see hotkey-pages.cjs) and run
+// its setView are cut out of index.html as shipped (see hotkey-pages.cts) and run
 // over card-logic.js as shipped; only the drawing of the list is a spy. No
 // browser, no board, no network.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");

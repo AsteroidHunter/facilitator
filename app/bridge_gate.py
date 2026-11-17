@@ -102,13 +102,15 @@ PAGE_OPENS = frozenset({"/m", "/"})
 # Mac do, the Bin, which only the Mac board has, and the update, which only the
 # Mac board asks about and starts. A signed-in phone reads what a box holds and its picture, and closes
 # it, as the board does: those three routes pass, and so do a widget's own
-# (its record, the person's messages typed in it and its memory). Its agent's
-# answers come only from an agent, never through this gate. The profile is not here: a
+# (its record, the person's messages typed in it and its memory), a page's kept
+# store and the board page's answer to a page waiting to be checked. Its agent's
+# answers, and its asking for a page to be drawn without posting it
+# (/magic/check-page), come only from an agent, never through this gate. The profile is not here: a
 # signed-in phone reads it, and its route refuses a write that did not come from
 # the Mac
 LOCAL_ONLY = frozenset({"/spotify/session", "/open-in-browser", "/usage/email",
                         "/onboarding", "/onboarding/sample", "/startup-sound", "/assets/phone_app_on_stand.webp",
-                        "/magic", "/magic/reopen", "/magic/answer", "/bin", "/bin/restore",
+                        "/magic", "/magic/reopen", "/magic/answer", "/magic/check-page", "/bin", "/bin/restore",
                         "/update", "/update/later", "/update/look", "/update/app"})
 
 

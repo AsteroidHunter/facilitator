@@ -16,7 +16,7 @@
 // words out, and was not told when they changed.
 //
 // Played in a background tab of a browser that is already running
-// (box-typing-fixture.cjs), on the phone page at its typing layout and on the Mac page.
+// (box-typing-fixture.cts), on the phone page at its typing layout and on the Mac page.
 "use strict";
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");

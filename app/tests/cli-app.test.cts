@@ -247,6 +247,9 @@ before(async () => {
   await mkdir(path.join(nest, "guard"));
   cli = path.join(clone, "app", "facilitator");
   await copyFile(path.join(ROOT, "facilitator"), cli);
+  // what the move into the app needs beside the command (app_download.py and what it reads)
+  for (const name of ["app_download.py", "app_move.py", "data_folder.py", "release-feed.json"])
+    await copyFile(path.join(ROOT, name), path.join(clone, "app", name));
   await writeFile(path.join(clone, "app", "server.py"), STANDIN_SERVER);
   await writeFile(path.join(nest, "guard", "board_guard.py"), STANDIN_GUARD);
   bundle = path.join(nest, "Facilitator.app");
@@ -506,6 +509,8 @@ test("a stale record is not believed: dead pids, or a pid whose start time diffe
 });
 
 test("app install stops before building when the board's own Python is missing, and says what to run", { skip: !DARWIN }, async () => {
+  // a developer's folder, which keeps today's build with node and npm
+  await writeFile(path.join(clone, "data", ".facilitator-install.json"), JSON.stringify({ ".venv": "directory", "tests/node_modules": "directory" }));
   await mkdir(path.join(clone, "desktop", "electron"), { recursive: true });
   await writeFile(path.join(clone, "desktop", "electron", "package.json"), "{}");
   const got = await py(command([
@@ -531,9 +536,12 @@ test("app install stops before building when the board's own Python is missing, 
   assert.match(String(lastJson(empty.out).exit), /data\/\.venv\) is missing/);
   await rm(path.join(clone, "data", ".venv"), { recursive: true, force: true });
   await rm(path.join(clone, "desktop"), { recursive: true, force: true });
+  await rm(path.join(clone, "data", ".facilitator-install.json"), { force: true });
 });
 
 test("app install builds, installs and writes the record that run then honours", { skip: !DARWIN }, async () => {
+  // a developer's folder, which keeps today's build with node and npm
+  await writeFile(path.join(clone, "data", ".facilitator-install.json"), JSON.stringify({ ".venv": "directory", "tests/node_modules": "directory" }));
   await mkdir(path.join(clone, "desktop", "electron"), { recursive: true });
   await writeFile(path.join(clone, "desktop", "electron", "package.json"), "{}");
   await mkdir(path.join(clone, "data", ".venv", "bin"), { recursive: true });
@@ -575,6 +583,57 @@ test("app install builds, installs and writes the record that run then honours",
   assert.deepEqual(lastJson(run.out).opened, [path.join(apps, "Facilitator.app")]);
   await rm(path.join(clone, "desktop"), { recursive: true, force: true });
   await rm(path.join(clone, "data", ".venv"), { recursive: true, force: true });
+  await rm(path.join(clone, "data", ".facilitator-install.json"), { force: true });
+});
+
+test("app install in a cloned folder that is not a developer's moves into the app the release holds, with no node or npm", { skip: !DARWIN }, async () => {
+  await mkdir(path.join(clone, "desktop", "electron"), { recursive: true });
+  await writeFile(path.join(clone, "desktop", "electron", "package.json"), "{}");
+  const got = await py(command([
+    "ran = []",
+    "    def boom(*a, **k):",
+    "        raise AssertionError('looked for node or npm')",
+    "    cli.find_node_tools = boom",
+    "    cli.run_held = boom",
+    "    cli.shutil.which = boom",
+    "    import app_download",
+    "    app_download.run_or_follow = lambda folder, observe=None, board_up=None, **k: (",
+    "        ran.append(str(folder)), observe({'state': 'moved', 'stage': None}), {'state': 'moved'})[2]",
+    "    cli.cmd_app(['app', 'install'])",
+  ].join("\n"), "print(json.dumps({'ran': ran}))"));
+  const lines = String(got.out).trim().split("\n");
+  assert.deepEqual(JSON.parse(lines.at(-2)!).ran, [clone], got.out + got.err);
+  assert.equal(lastJson(got.out).exit, 0, got.out + got.err);
+  assert.match(got.out, /Your board is in the Facilitator app now\. Open Facilitator from your Applications folder from now on\./);
+  assert.equal(await stat(path.join(clone, "data", "desktop-app.json")).then(() => true, () => false), false, "nothing was built or noted");
+  // a move that did not end well is a failed command
+  const failed = await py(command([
+    "    import app_download",
+    "    app_download.run_or_follow = lambda folder, observe=None, board_up=None, **k: (",
+    "        observe({'state': 'failed', 'stage': None, 'why': 'network'}), {'state': 'failed'})[1]",
+    "    cli.cmd_app(['app', 'install'])",
+  ].join("\n").replace(/^    /, "")));
+  assert.equal(lastJson(failed.out).exit, 1, failed.out + failed.err);
+  assert.match(failed.err, /The Facilitator app could not be downloaded/);
+  await rm(path.join(clone, "desktop"), { recursive: true, force: true });
+});
+
+test("app install in the app's own board folder says there is nothing to install and builds nothing", { skip: !DARWIN }, async () => {
+  await writeFile(path.join(clone, "program.json"), JSON.stringify({ layout: "app" }));
+  try {
+    const got = await py(command([
+      "RAN = []",
+      "    cli.find_node_tools = lambda: RAN.append('node') or '/usr/bin/npm-stand-in'",
+      "    cli.run_held = lambda argv, cwd=None: RAN.append(argv)",
+      "    cli.cmd_app(['app', 'install'])",
+    ].join("\n"), "print(json.dumps({'ran': RAN}))"));
+    const lines = String(got.out).trim().split("\n");
+    assert.deepEqual(JSON.parse(lines.at(-2)!).ran, []);
+    assert.equal(lastJson(got.out).exit, 0, got.out + got.err);
+    assert.ok(got.out.includes("This is the Facilitator app's own board, so there is nothing to install.\n"), got.out);
+  } finally {
+    await rm(path.join(clone, "program.json"), { force: true });
+  }
 });
 
 test("the app's rebuild finds the node the install recorded where the board's PATH has none",

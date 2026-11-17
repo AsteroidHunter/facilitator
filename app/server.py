@@ -50,7 +50,11 @@ Endpoints:
                                downloads the agents wait on; the phone's live
                                section carries it too, null when there is none),
                                and speech: {provider} while speech to text is
-                               on, a key kept and wsproto installed (GET /speech)
+                               on, a key kept and wsproto installed (GET /speech).
+                               A card that asks the person about work on another
+                               card carries asks: {to, ts}, that card's id and
+                               when the question was asked, until the person
+                               writes on it (see POST /reply)
   GET  /state?since=R[&delta=E] -> the same reading for a page that holds one
                                (the Mac board). since blank, or a reading
                                this run cannot build on, is the whole reading
@@ -91,7 +95,8 @@ Endpoints:
                                to 32 operation ids and each is answered
                                {status: applied|unknown, result} in the same
                                reading. Every reading carries speech as /state
-                               does, while speech to text is on
+                               does, while speech to text is on, and a card's
+                               asks as /state does
   GET  /op?id=OP            -> one operation id's receipt: {status, kind, box,
                                result, rev}; status unknown for an id the board
                                holds no receipt of. A receipt is kept well past
@@ -131,6 +136,9 @@ Endpoints:
                                them. The phone's door says phone whatever the
                                page says, and a Mac page can never say phone;
                                any other value of device is ignored.
+                               The reader's own message answers the question
+                               the card asks about another card, if it asks one
+                               (see question cards); an agent's send does not.
                                by states who sent it, apart from how: by=agent
                                is an agent that put the message on the card for
                                the reader (a voice or text assistant), and agent
@@ -150,15 +158,15 @@ Endpoints:
                                the transcript row, /thread and the pages
                                (pendingBy), whose bubble shows a small robot.
                                Sending to a docked or parked card brings it back to
-                               Doing in the same saved update, and lets go a move
-                               held on a green card (_green_move), unless the
+                               Doing in the same saved update, unless the
                                page says stay=1: a message that waited on the page
                                for the last words of speech to text, and
                                landed after the reader put the card in Docked
                                or Deferred meanwhile, leaves the card where the
                                reader put it, and is marked stay, so the claim
-                               that brings the card to Doing for it remembers
-                               the section the card was put in (_lit). Only the
+                               that takes it leaves the card in its section too
+                               (_lit). Any message lets go a move the agent asked
+                               for while the card was green (_green_move). Only the
                                literal 1 counts, any
                                other value and any older caller land exactly
                                as before. A done card is reopened by the page
@@ -220,8 +228,14 @@ Endpoints:
                                /timezone) and move with it, keeping their local
                                time, unless they carry an offset. Answers
                                {ok, id, next, added, zone, every and words or
-                               once, until, count and left, upcoming (the next
-                               few times), more}. When the time comes the
+                               once, until, count and left, sound, upcoming (the
+                               next few times), more}. "sound": "gentle",
+                               "attention" or "urgent" makes the reminder ring
+                               that sound, in place of the reply chime, when the
+                               reply to it reaches the person; null takes it
+                               away, and the same request again with another
+                               sound changes the one kept (see "a sound when a
+                               reminder goes off" below). When the time comes the
                                reminder goes off: the card's agent is handed its
                                words, a line saying which reminder it is and
                                when it was due, and its details, in the next
@@ -278,21 +292,36 @@ Endpoints:
                                after now
   POST /schedule/edit?id=ID&box=ID -> body JSON with any of the fields POST
                                /schedule takes (null clears at, every, until or
-                               count): its text, time, repeat or end, keeping
-                               its id; a follow-up's are text and latest.
+                               count, and sound): its text, time, repeat, end or
+                               sound, keeping its id; a follow-up's are text
+                               and latest.
                                Each of these names the card the schedule is
                                on, as cancel does
   POST /work-done?box=ID[&agent=NAME] -> the agent working the card marks its
                                work finished: kept on the card as workDone
                                {ts, agent}, which GET /props reads, and every
-                               follow-up waiting on the card posts. Closing a
-                               card does not do this. Answers {ok, box,
-                               workDone, posted, later}
+                               follow-up waiting on the card posts, and a
+                               sound the card asks for (POST /sound) is marked
+                               and rings when the done note reaches the person.
+                               Closing a card does not do this. Answers {ok,
+                               box, workDone, posted, later, sound}
+  POST /sound?box=ID[&level=gentle|attention|urgent|off][&agent=NAME] -> the
+                               agent working the card asks for a sound to play
+                               when its work is done (see "a sound when a
+                               card's work is done" below): gentle when no
+                               level is named, off takes the request away, and
+                               asking again changes the level. Kept on the
+                               card as sound {level, by, made}, which GET
+                               /props reads with rang {level, at}, the last
+                               time one rang. Answers {ok, box, sound, added},
+                               or {ok, box, sound: null, removed} for off.
+                               Only an agent asks this
   POST /done?box=ID&v=1|0[&sid=S&seq=N] -> mark a box done / not done
   POST /close?box=ID[&sid=S&seq=N] -> atomically close from the authoritative card:
                                a card with a reply, reply count, or pending
-                               message is marked done; only a truly empty meta
-                               card is removed
+                               message is marked done, and so is a green one
+                               (an agent's card under its flag before its first
+                               reply); only a truly empty meta card is removed
   POST /working?box=ID&v=1|0 -> a job runs behind this box: it shows green
                                without holding the lane's claim, for as long
                                as the card's lane's agent is in touch with the
@@ -351,15 +380,15 @@ Endpoints:
                                The pages send v=0 when the reader unfolds the
                                ticket.
                                It adds no reply, consumes no claim and moves no card
-  POST /doing?box=ID        -> the lane's agent keeps a card in Doing: the section
-                               the person put it in, held for the moment the
-                               claim ends (filed, in /wait and /fresh), is let
-                               go, and a card in Done, Docked or Deferred comes
-                               back to Doing. Under the claim or after the
-                               answer, whether or not it has posted one, and
-                               allowed on a server's lane too. Answers {ok,
-                               doing: true} with the card's sections; a page
-                               asking is 403, a card not on the board 400
+  POST /doing?box=ID        -> the lane's agent brings a card back to Doing when its
+                               reply needs the person: a move it asked for and has
+                               not made yet is let go, and a card in Done, Docked or
+                               Deferred, where the person put it (filed, in /wait,
+                               /fresh and /reply), comes back to Doing. Under the
+                               claim or after the answer, whether or not it has
+                               posted one, and allowed on a server's lane too.
+                               Answers {ok, doing: true} with the card's sections;
+                               a page asking is 403, a card not on the board 400
   POST /dock?box=ID&v=1|0[&after=T&sid=S&seq=N] -> move a card to Docked / Doing
   POST /park?box=ID&v=1|0[&after=T&sid=S&seq=N] -> defer a card / bring it back.
                                Docked keeps the card's working or reply color.
@@ -368,35 +397,34 @@ Endpoints:
                                replace a newer one from that page. Dock and park
                                refuse a move decided before a message from the person
                                newer than after, when that basis is supplied.
-                               A move to Done, Docked or Deferred (done, dock
-                               and park with v=1, close, delete) of a green
-                               card, one its lane holds the claim on or whose
-                               working flag is live, leaves the card in Doing
-                               and is held on it, saved with it, then made the
-                               moment the card stops being green: when the
-                               agent's answer is posted, its claim ends with
-                               none, or its working flag is off (_green_move,
-                               _move_after). The person's move is held under
-                               the claim and under a live flag alike, and
-                               answers {ok, pending, sections}; the agent's
-                               under its claim answers {ok, pending, note, and
-                               sections}; the agent's under a live flag is
-                               refused (409, green true, with the card's
-                               sections as they stand). A card the person put
-                               in a section after writing to it is brought to
-                               Doing by the claim that takes the message, which
-                               holds that section the same way (filed, in
-                               /wait and /fresh), so the card goes back there
-                               when the answer is posted. Any newer move, a
-                               move back to Doing (v=0, from the agent too: how
-                               it keeps the card in Doing, as /reply's doing=1
-                               and /doing do), a message from the person without stay, a
-                               raised working flag (the person's held move
-                               excepted) and the Bin let a held move go. A
-                               reminder brings its card to Doing for good and
-                               holds nothing. The dock and park of a person that
-                               a message crossed (after) is judged before it is
-                               held
+                               The person's move to Done, Docked or Deferred
+                               (done, dock and park with v=1, close, delete) goes
+                               at once, green card or not: a card its lane holds
+                               the claim on, or whose working flag is live, stays
+                               green in its new section until the work ends, and
+                               a move back to Doing brings it back. The agent's
+                               move of a green card leaves the card where it is:
+                               under its claim it is held on the card, saved with
+                               it, then made the moment the answer is posted or
+                               the claim ends with none, and answers {ok, pending,
+                               note, and sections}; under a live working flag it
+                               is refused (409, green true, with the card's
+                               sections as they stand), so the agent turns the flag
+                               off first (_green_move, _move_after). A card the
+                               person put in a section after writing to it stays
+                               there when the claim takes its message, green; the
+                               agent is told the section (filed, in /wait, /fresh
+                               and /reply) and brings the card back to Doing with
+                               /doing, or doing=1 on its reply, when its answer
+                               needs the person. Any newer move, a move back to
+                               Doing (v=0, from the agent too), a message from the
+                               person, a raised working flag and the Bin let go a
+                               move the agent held. A reminder or follow-up, a
+                               message written after the card was put away and a
+                               flag raised on a card that was not green bring the
+                               card to Doing (_lit). The dock and park of a person
+                               that a message crossed (after) is judged before it
+                               is made
   POST /context?box=ID      -> body = the box's two-line context strip (agent-kept)
   POST /title?box=ID        -> body = replacement title (agent keeps titles brief;
                                auto-names are just the chopped first message)
@@ -492,7 +520,7 @@ Endpoints:
                                is a 404. Lets an agent working in another project
                                show a picture on the board without writing a file
                                into this repo
-  POST /magic?box=ID&kind=K[&title=T][&widget=NAME] -> fill the card's magic box, the box
+  POST /magic?box=ID&kind=K[&title=T][&widget=NAME][&anyway=REASON] -> fill the card's magic box, the box
                                beside the card on the Mac board (and above
                                it on the phone, pulled in from the right edge),
                                and open it, in place of whatever it held.
@@ -538,7 +566,51 @@ Endpoints:
                                talk with the board (see /magic/widget), and the
                                card's magic field carries widget and wrev too.
                                The same name on a later page keeps the
-                               widget's record
+                               widget's record.
+                               An html page is drawn by an open board page
+                               first, at the widths the box shows it at, and
+                               refused (422, error in plain words, refused and
+                               warnings as lists) when the whole page runs past
+                               the box at the phone's or the Mac's usual width,
+                               is empty, or loads a script, style, picture or
+                               sound by an address the sealed box cannot reach.
+                               Everything else it finds only warns (an outside
+                               font, a font host's stylesheet too), in the
+                               answer's and the record's check {ran, warnings}.
+                               anyway=REASON (300 characters at most) posts a
+                               refused page as it is, the reason kept in
+                               check.anyway. A page says it is wide on purpose
+                               with <meta name="box" content="width=N"> (360 to
+                               2000): the box lays it out at N and shows it
+                               shrunk to fit, and the answer carries width.
+                               With no board page open, or none answering
+                               within 8 seconds, the page is posted unchecked
+                               (check.ran false). Every page also gets a base
+                               sheet, working localStorage and sessionStorage,
+                               its fields kept as they change and a copy the
+                               board does (magic-box.js)
+  POST /magic/check-page?box=ID -> body = an html page: draws it as above and
+                               answers {ok, box, check: {ran, warnings}[, width]}
+                               or 422 as a refused post does, and stores nothing.
+                               Only from an agent: the phone is refused
+  GET  /magic/check?id=ID   -> a page waiting to be drawn, {id, box, html, width,
+                               widget}, for a board page that finds its id in
+                               the reading's checks. The first page to ask has
+                               it for 3 seconds. Board pages only (403 for an
+                               agent)
+  POST /magic/check?id=ID   -> body = a board page's verdict {ran, refuse:
+                               [{code, text, fix}], warn: [{code, text}]}. The
+                               first answer is the one (409 after it). Board
+                               pages only
+  GET  /magic/store?box=ID[&rev=N] -> what the page in the box kept of itself,
+                               {box, rev, store: {local, fields}}; the same
+                               rides in GET /magic/body as store
+  POST /magic/store?box=ID&rev=N -> body = {"store": {"local": {key: text},
+                               "fields": {key: value}}}, at most 64 KiB, kept
+                               whole per card and widget name (or page) across
+                               the box's revisions and gone with the card. From
+                               the board's own pages and the phone only; wakes no
+                               agent and writes no transcript row. {ok}
   POST /magic/close?box=ID  -> hide the box and keep what it holds; {ok, open}.
                                404 when the card has no box
   POST /magic/reopen?box=ID -> show it again; {ok, open}
@@ -702,13 +774,20 @@ Endpoints:
                                turns to the person's turn (a plain reply with no
                                live working flag, or a working flag dropped or
                                expired while a reply waited in deferred) one
-                               push with that event's encrypted card id and
-                               title goes to every subscription with an active
+                               push goes to every subscription with an active
                                bridge session
                                only while Tailscale is connected and its HTTPS
                                Serve proxy targets this board. The push is
                                signed with a VAPID token openssl produces; the
-                               phone's worker uses that event identity directly.
+                               message is a declarative push message
+                               (web_push 8030): the card's title, the tap
+                               address https://<the Serve host>/m?box=<id>, the
+                               tag facilitator-<id> and the card id as data,
+                               encrypted for the phone. iOS 18.4 and later
+                               shows it itself and opens the address on a tap,
+                               without starting the phone app; other browsers
+                               hand it to the phone's worker, which shows it
+                               the same way.
                                A subscription the push service reports gone
                                (404, 410) is dropped, and so is one whose
                                bridge session has ended.
@@ -931,6 +1010,14 @@ Endpoints:
                                agents wait on). {ok}; 409 while no download
                                failed. From the Mac's own page or the
                                signed-in phone, never an agent
+  GET  /app-move            -> where this Chrome-version board's move into the
+                               Mac app stands, as every reading carries it
+                               (appMove), with the board's epoch (see the move
+                               into the Mac app). Local only
+  POST /app-move/again      -> Try again, on the cover a failed move leaves up:
+                               starts the job once more. {ok}; 409 while one
+                               runs or when none failed. From the Mac's own
+                               page, never an agent
   POST /feedback            -> body = {"message": "<words>"}: the feedback box in
                                Settings, Improvements, on the Mac board and the
                                phone. Sends one "feedback sent" message to
@@ -1252,7 +1339,11 @@ Endpoints:
                                the worker did with the tap), notifyarrive (the
                                card reaching the page and what stood over it)
                                and notifyresult (whether the card was shown
-                               once drawn). A field outside the list or a
+                               once drawn). A phone that shows the board's
+                               declarative push itself (iOS 18.4 and later)
+                               runs no worker for the push or its tap, so it
+                               sends no pushreceived and no notifytap. A
+                               field outside the list or a
                                value outside its words is a 400. A notifycheck
                                from a phone adds nothing to the daily counts.
                                Confirmation follows a successful log write/flush
@@ -1381,6 +1472,20 @@ Endpoints:
                                folder as trusted (data/state.json,
                                trusted_folders). {ok, path}. Only the board's
                                own pages ask this; an agent is refused (403)
+  POST /project-folder?project=ID[&confirm=1] -> body = a folder, as /project's:
+                               the person points a project of this Mac at its
+                               folder, from the line on a project whose folder
+                               the board cannot find (see "the folder watch").
+                               A folder with the project's stored identity is
+                               followed as a rename is, its trust with it:
+                               {ok, id, dir, name}.
+                               Any other folder answers 409 {error: different
+                               folder} until asked again with confirm=1; another
+                               project's folder answers 409 {error, project},
+                               and a project whose folder is not in question
+                               409. A folder outside home or hidden is refused
+                               (400), a project not on this Mac too, and an
+                               agent is refused (403)
   GET  /tokens/daily?days=N -> the tokens the local coding agents spent per
                                day, what the home page's charts draw: the last
                                N days (1 to 3660, 365 when absent) ending today,
@@ -1531,8 +1636,7 @@ Endpoints:
                                covers them and nothing is delivered twice.
                                Answers {box, messages, message_via, message_by,
                                message_agent, filed}, with filed as /wait has
-                               it, only while the board holds a section the
-                               person put the card in, and
+                               it, only while the card stands in a section, and
                                message_via in the same shape /wait uses: one
                                entry per handed-over message in the same order,
                                "mini" for a small card message, "voice" for a
@@ -1588,11 +1692,12 @@ Endpoints:
                                after 15 minutes with no reply. A claim answers
                                {box, title, messages, message_via, message_by,
                                message_agent, queued_after, ack, filed}:
-                               filed (only when it holds) names the section the
-                               person put the card in after writing to it, done,
-                               docked or deferred, which the card goes back to
-                               when the answer is posted unless the agent keeps
-                               it in Doing; messages stays
+                               filed (only when the card stands in a section)
+                               names it, done, docked or deferred: the person put
+                               the card there, after writing to it or while the
+                               agent worked, and it stays there while the agent
+                               answers, which the agent decides whether it
+                               needs the person to see (/doing); messages stays
                                a list of plain strings and
                                message_via runs beside it, one entry per message
                                in the same order, "mini" for a small card message,
@@ -1669,14 +1774,16 @@ Endpoints:
                                a Stop hook checking whether anything is waiting
                                before the agent goes idle, and for humans
   POST /reply?box=ID[&ctx=S][&short=S][&claim=ACK][&doing=1] -> body = the agent's full final reply
-                               text (plain text). doing=1 keeps the card in
-                               Doing with this reply: the section the person
-                               put it in, held for the moment the claim ends
-                               (filed, in /wait and /fresh), is let go, and a
-                               card still in Done, Docked or Deferred comes
-                               back to Doing. Only the literal 1 counts; any
-                               other value is refused (400, nothing stored).
-                               The answer says doing true. short is an OPTIONAL,
+                               text (plain text). doing=1 brings the card back to
+                               Doing with this reply, for a reply that needs
+                               the person: a move the agent held is let go, and
+                               a card in Done, Docked or Deferred comes back to
+                               Doing. Only the literal 1 counts; any other
+                               value is refused (400, nothing stored). The
+                               answer says doing true, or, with no doing=1 and
+                               a card standing in a section, filed (as /wait has
+                               it), so the agent can decide that after the reply
+                               too. short is an OPTIONAL,
                                separately stored small-card version. When it
                                is absent, the full text is used in both places.
                                claim is an OPTIONAL receipt (ack) of the claim
@@ -1714,6 +1821,13 @@ Endpoints:
                                the messages it was handed. This is the only
                                message an agent sends on a card; /note and
                                /progress were removed.
+                               A first line asks for:: [[Title]] marks the card
+                               as a question card about the card named: the
+                               open question shows in both readings as asks on
+                               it, and a title that names no other card of the
+                               card's project on the board is refused (409,
+                               nothing stored). Only an agent's reply asks
+                               (see question cards).
   POST /release?box=ID[&claim=ACK] -> the lane's claim on the card is let go
                                with nothing posted, for an agent the operator
                                runs whose turn ended with no reply to post.
@@ -1887,6 +2001,12 @@ try:
     import uno
 except ImportError:
     uno = None
+# the move of a Chrome-version board into the Mac app (app_download.py, the move into
+# the Mac app, below). A copy of the board without the file has no move to show or start
+try:
+    import app_download
+except ImportError:
+    app_download = None
 
 HERE = Path(__file__).resolve().parent
 # the checkout, the folder that was cloned: app/, which holds this file and the
@@ -3264,6 +3384,15 @@ WIDGET_TEXT_MAX = 8000                # characters of one message or answer
 WIDGET_STATE_MAX = 64 * 1024          # bytes of the widget's own memory, as JSON
 WIDGET_SEND_GAP = 1.0                 # seconds between two of the person's messages in one box
 WIDGET_SEND_MINUTE = 30               # and the most of them in a minute
+# the check a page gets before it is posted (see the check below): how long the
+# board waits for an open board page to draw the page and answer, how long a
+# page that took the check may keep it before another may, and the most the
+# page's kept store (its storage and fields) and an --anyway reason may hold
+CHECK_WAIT = float(os.environ.get("FACILITATOR_CHECK_WAIT") or 8.0)   # seconds
+CHECK_LEASE = 3.0                     # seconds
+STORE_MAX = 64 * 1024                 # bytes of a page's kept store, as JSON
+ANYWAY_MAX = 300                      # characters of the reason a refused page is posted anyway
+DESIGN_MIN, DESIGN_MAX = 360, 2000    # the design width a page may say it is laid out at, in px
 # the control bytes a real text file never carries: every C0 control except tab,
 # newline, carriage return and form feed. A file can decode as utf-8 and still be
 # binary (an ascii-only payload, or bytes that merely validate), so the navigator
@@ -3433,10 +3562,11 @@ LANE_ROUTES = {
     "/reply": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/ping": "box", "/title": "box",
     "/testing": "box", "/park": "box", "/doing": "box", "/props": "box", "/context": "box", "/link": "from",
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
-    "/magic/answer": "box", "/magic/widget": "box",
+    "/magic/answer": "box", "/magic/widget": "box", "/magic/check-page": "box",
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
     "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/snooze": "box", "/schedule/edit": "box", "/schedules/all": "project",
     "/work-done": "box", "/crash": "box", "/worker-card": "project", "/worker-card/take": "project",
+    "/sound": "box",
 }
 
 
@@ -3543,6 +3673,8 @@ def _wanted_lanes(server: str = "") -> list:
     for lane in sorted(newest):
         if lane not in LANES or (_lane_server(lane) or "") != server or not folders.get(lane) or newest[lane] <= since:
             continue
+        if lane in _folder_trouble:
+            continue    # its folder is in question: no agent starts, and the cards wait (the folder watch)
         if _state["busy"].get(lane) is not None or _waiters.get(lane, 0) > 0:
             continue
         out.append({"lane": lane, "folder": str(folders[lane]), "project": str(names.get(lane) or lane),
@@ -3558,6 +3690,11 @@ def _wanted_now(server: str = "") -> list:
     with _lock:
         wanted = _wanted_lanes(server)
     if not server:
+        # a lane about to be started is looked at first: a folder renamed in the
+        # last few seconds is followed before the operator is told where to start
+        if wanted and _folder_look({w["lane"] for w in wanted}):
+            with _lock:
+                wanted = _wanted_lanes(server)
         for w in wanted:
             if not w["trusted"]:
                 w["trusted"] = _claude_trusts(w["folder"])
@@ -3571,11 +3708,14 @@ def _wanted_now(server: str = "") -> list:
 # window, which carries the window cookie. The phone's door and the agent door
 # are not this port's: the bridge gate and RemoteGate decide those, as before.
 #
-# The agent key is made at the first start and kept in data/agent.key, with a
+# The agent key is made anew at every start and kept in data/agent.key, with a
 # curl config beside it, data/agent.curl, that sends it as a bearer key and
 # never through a proxy, the way a paired server's lane key goes, so
 # `curl -K data/agent.curl` carries it and it never shows in ps. Both are for
-# this account alone, in a folder for this account alone.
+# this account alone, in a folder for this account alone. A key caught while
+# the board is down stops working when it starts again, and whatever reads the
+# file at each call (the agents' curl, the command, the operator) carries the
+# new one by itself.
 #
 # The board's window is the Facilitator app's, and it gets its cookie this
 # way: its board guard has the facilitator command make a cookie's value
@@ -3592,7 +3732,14 @@ def _wanted_now(server: str = "") -> list:
 #
 # The limit, which no secret sent over a loopback port can close: while the
 # board is down, during a restart say, a program of another account can take
-# its port and catch what the window or an agent sends it. A cookie also
+# its port and catch what the window or an agent sends it. What an agent sends
+# is a key the next start makes useless; the window's cookie is not part of
+# that, and is caught the same way. The facilitator command, this Mac's
+# operator and the app's reads send the key only after the board has shown it
+# holds it without being sent it (BoardLock: a call with a board nonce and no
+# key is answered with the key's HMAC over the board's own port and the
+# nonce), so those send such a program nothing; an agent's own curl does not
+# ask, and its key is the one the next start makes useless. A cookie also
 # belongs to the host and not the port, so a browser holding a window cookie
 # sends it to every port of 127.0.0.1, and a page another account serves on
 # one of them could catch it when opened there.
@@ -3602,9 +3749,6 @@ AGENT_CURL_PATH = DATA / "agent.curl"
 # before only the operator listened; it is removed at the next start
 OLD_OPERATOR_CURL_PATH = DATA / "operator-agent.curl"
 WINDOW_KEYS_PATH = DATA / "window-keys.json"
-# the shape of secrets.token_urlsafe(32), the key's own shape: a file holding
-# anything else is made again
-AGENT_KEY_SHAPE = re.compile(r"[A-Za-z0-9_-]{43}")
 WINDOW_HASH_SHAPE = re.compile(r"[0-9a-f]{64}")
 # a name per port, since a cookie is the host's: two boards on this Mac each
 # keep their own window's, and one never takes the other's place
@@ -3685,27 +3829,19 @@ def _read_window_keys() -> list:
 
 def _lock_up() -> None:
     """As the board starts: whether this run asks for the key and the cookie,
-    the agent key and its curl config, made when there is none and kept after,
-    and the window cookies' hashes. A key that cannot be kept stops the start,
-    since a board that could not be asked for one would answer anybody. The
-    key file with the operator's mark an earlier board wrote is removed."""
+    a new agent key for this run and its curl config, and the window cookies'
+    hashes. Both files are written anew at every start, so a key caught while
+    the board was down, or kept from an earlier run, is refused from now on. A
+    key that cannot be kept stops the start, since a board that could not be
+    asked for one would answer anybody. The key file with the operator's mark
+    an earlier board wrote is removed."""
     global _board_lock, _agent_key, _window_keys
     _board_lock = (not os.environ.get("FACILITATOR_TEST_PORT")
                    or os.environ.get("FACILITATOR_TEST_LOCK") == "1")
+    key = secrets.token_urlsafe(32)
     try:
-        key = AGENT_KEY_PATH.read_text().strip()
-    except OSError:
-        key = ""
-    try:
-        if not AGENT_KEY_SHAPE.fullmatch(key):
-            key = secrets.token_urlsafe(32)
-            _write_private(AGENT_KEY_PATH, key + "\n")
-        try:
-            kept = AGENT_CURL_PATH.read_text() == _agent_curl(key)
-        except OSError:
-            kept = False
-        if not kept:
-            _write_private(AGENT_CURL_PATH, _agent_curl(key))
+        _write_private(AGENT_KEY_PATH, key + "\n")
+        _write_private(AGENT_CURL_PATH, _agent_curl(key))
         OLD_OPERATOR_CURL_PATH.unlink(missing_ok=True)
         for path in (AGENT_KEY_PATH, AGENT_CURL_PATH):
             if stat.S_IMODE(path.stat().st_mode) != 0o600:
@@ -3935,9 +4071,7 @@ def _sync_lane_registries() -> None:
         for lane in [lane for lane in registry if lane not in LANES]:
             del registry[lane]
     for lane in LANES:
-        _waiters.setdefault(lane, 0)
-        _last_wait.setdefault(lane, 0.0)
-        _agent_names.setdefault(lane, None)
+        _register_lane(lane)
 
 
 def _lane_pwds() -> dict:
@@ -3993,10 +4127,19 @@ def _nav_roots(lane: str) -> list[tuple]:
     d = _lane_pwds().get(lane) if lane in NAV_LANES else None
     if not d or _lane_server(lane):
         return []
+    # the folder of a project that was renamed is no longer named as its
+    # internal and wiki folders are, which were made for its old name; they
+    # moved with it, and the lane's id keeps its old name (_lane_internal), so a
+    # kind with no folder named for the folder is offered from the folder named
+    # for the lane, for a project's lane
+    project = any(isinstance(p, dict) and p.get("id") == lane for p in _state.get("projects", []))
     out = []
     for kind in NAV_KINDS:
         try:
-            out.append((kind, (Path(d) / (Path(d).name + "-" + kind)).resolve()))
+            named = Path(d) / (Path(d).name + "-" + kind)
+            if project and not named.is_dir() and (Path(d) / (lane + "-" + kind)).is_dir():
+                named = Path(d) / (lane + "-" + kind)
+            out.append((kind, named.resolve()))
         except OSError:
             pass   # unreadable or a symlink loop: the folder simply is not offered
     return out
@@ -4616,6 +4759,13 @@ def _migrate() -> None:
         _register_lane(lane)
     for p in _state.setdefault("projects", []):
         _register_lane(p["id"])
+        # a project of this Mac from before folder identity has the identity of
+        # its folder recorded now, when the folder is there to read; one whose
+        # folder is already gone has nothing to record, and a server's never has
+        if isinstance(p, dict) and not p.get("server") and not p.get("folder_id") and isinstance(p.get("dir"), str):
+            identity = _folder_identity(p["dir"])
+            if identity:
+                p["folder_id"] = identity
     for b in _state["boxes"]:
         if b.get("project"):
             _register_lane(b["project"])
@@ -4883,12 +5033,18 @@ def _migrate() -> None:
     # the card's reminder queue, where a reminder that goes off waits now
     _move_reminder_posts()
     _state["boxes"] = [b for b in _state["boxes"] if id(b) not in binned]
-    # a green card is in Doing (2026-11-10, _lit): a board saved while a card
-    # sat green in Done, Docked or Deferred, as one could before the rule,
-    # starts with that card in Doing, each move written down like a move by
-    # hand. Nothing else on the card changes, and the Bin is not looked at
+    # a move held for the person while a card was green (2026-11-15): the
+    # person's press goes at once now, and a card put away after writing to it
+    # stays where it was put, so a move a board of v0.4.126 to v0.4.137 saved
+    # for either (move_after with by "person" or "filed") is made here, once,
+    # with the time the card was filed given back. A move with no mark is the
+    # agent's and waits for the first sweep. A card saved green in a section
+    # starts there, as the person left it: nothing pulls it to Doing
     for b in _state["boxes"]:
-        _lit(b, False)
+        move = b.get("move_after")
+        if isinstance(move, dict) and move.get("by") in ("person", "filed"):
+            b.pop("move_after")
+            _make_move(b, move)
     _save()
 
 
@@ -5216,8 +5372,11 @@ def _remove_empty_meta_box(box: dict) -> str:
 
 
 def _close_box(box: dict) -> str:
-    """Close from current state; only an empty meta card may be destroyed."""
-    if box["bucket"] != "meta" or _box_has_content(box):
+    """Close from current state; only an empty meta card may be destroyed, and
+    never one that is green (_green_now): an agent raises its flag on a card
+    it made before its first reply, which then lands on the card in Done
+    rather than on no card at all."""
+    if box["bucket"] != "meta" or _box_has_content(box) or _green_now(box):
         return _mark_box_done(box)
     return _remove_empty_meta_box(box)
 
@@ -5324,8 +5483,7 @@ def _bin_clock() -> None:
 
 def _section_name(card: dict) -> str:
     """The section a card sits in, as the Bin and the links name it."""
-    return ("done" if card.get("done") else "deferred" if card.get("parked")
-            else "docked" if card.get("docked") else "doing")
+    return _section_of(card) or "doing"
 
 
 # ---- links between cards ------------------------------------------------------
@@ -5343,6 +5501,15 @@ def _section_name(card: dict) -> str:
 # twice and the two ways cannot disagree. A card in the Bin keeps its links and
 # brings them back on a restore, though no reading shows them meanwhile; a card
 # deleted for good takes every link to and from it along.
+#
+# question cards. A link may carry "asked", the time an agent's reply on the card
+# it starts from asked the person about the card it points at (asks for::, see
+# cards named in messages), and "answered", the time of the person's next message
+# on that card. The question is open while asked is set and answered is missing or
+# older. The readings carry the open question as asks: {to, ts} on the card that
+# asks (_asks_reading), and the pages draw that card stepped in under the card it
+# asks about. Nothing else reads the two times, and /links, /links/all and the
+# graph are unchanged.
 LINK_KINDS = ("continues", "split", "merge")
 
 
@@ -5393,6 +5560,34 @@ def _add_link(card: dict, dst: str, agent: str, ts: float, kind: str | None = No
     return made
 
 
+def _asked_open(link: dict) -> bool:
+    """Whether a link holds a question the person has not answered yet."""
+    asked, answered = link.get("asked"), link.get("answered")
+    return _a_time(asked) and not (_a_time(answered) and answered >= asked)
+
+
+def _ask_links(box: dict, refs: dict, asked: set, ts: float, agent: str) -> None:
+    """An agent's reply on box asked the person about each card named after
+    asks for::: stamp the link to it (made just before by _link_refs) as asked
+    now, answered or not before. Caller holds _lock and saves."""
+    for title in sorted(asked):
+        dst = refs.get(title)
+        link = next((l for l in _card_links(box) if l["to"] == dst), None) if dst else None
+        if link is None:
+            continue
+        link["asked"] = ts
+        link.pop("answered", None)
+        _log("ask", box["id"], "", log_fields={"to": dst}, to=dst, agent=agent)
+
+
+def _asks_answered(box: dict, ts: float) -> None:
+    """The person wrote on box: every question it holds open is answered.
+    Caller holds _lock and saves."""
+    for link in _card_links(box):
+        if _asked_open(link):
+            link["answered"] = ts
+
+
 # ---- cards named in messages --------------------------------------------------------
 # A message or a reply that holds [[the exact title of a card]] names that card.
 # The title is looked up once, when the words reach the board, and the card's id
@@ -5441,6 +5636,11 @@ def _add_link(card: dict, dst: str, agent: str, ts: float, kind: str | None = No
 # is not checked against the board's titles (see checked titles below). It is no
 # kind and keeps none; a title a card already has links as any other. The pages
 # draw the title alone for new::, with the word and the colons left out.
+#
+# asks for:: before a title, written the same way, is read like the three forms but
+# keeps no kind. On an agent's reply it marks the card the words are on as asking a
+# question about the card named (see question cards). The pages draw it in italics
+# with no parentheses, "Asks for Title.".
 CARD_REFS_MAX = 20        # distinct titles looked up in one message or reply
 WAITING_MAX = 100         # titles one card remembers as waiting; the oldest go first
 _CARD_REF = re.compile(r"\[\[([^\[\]\n]+)\]\]")
@@ -5449,9 +5649,9 @@ _CARD_REF_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 _CARD_REF_LIST = re.compile(r"^[\t ]*(?:[-+*]|\d+[.)])[\t ]+")
 # the three forms and new::, the word and its colons directly before a title
 # (re.ASCII keeps the case folding to the letters a-z, as the page's reading does)
-_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into|new)::[ \t]*\[\[([^\[\]\n]+)\]\]",
+_CARD_REF_FORM = re.compile(r"(continues|split[ \t]+from|merged[ \t]+into|asks[ \t]+for|new)::[ \t]*\[\[([^\[\]\n]+)\]\]",
                             re.IGNORECASE | re.ASCII)
-_CARD_REF_FORM_KINDS = {"continues": "continues", "split": "split", "merged": "merge", "new": None}
+_CARD_REF_FORM_KINDS = {"continues": "continues", "split": "split", "merged": "merge", "asks": None, "new": None}
 
 
 def _card_ref_titles(text: str, limit: int = CARD_REFS_MAX) -> list:
@@ -5482,16 +5682,28 @@ def _card_ref_new(*texts: str) -> set:
     return marked
 
 
+def _card_ref_asks(*texts: str) -> set:
+    """The titles written directly after asks for:: in some words, where the
+    title is read at all (_card_ref_titles): the cards the words ask the person
+    about (see question cards)."""
+    asked: set = set()
+    for text in texts:
+        asked |= _card_ref_scan(text, CARD_REFS_MAX)[3]
+    return asked
+
+
 def _card_ref_scan(text: str, limit: int) -> tuple:
-    """(titles, kinds, marked): the distinct titles written inside [[ ]] in the
-    words (_card_ref_titles), for each one written directly after one of the
-    three forms its kind (_card_ref_kinds), and the ones written directly after
-    new:: (_card_ref_new)."""
+    """(titles, kinds, marked, asked): the distinct titles written inside [[ ]]
+    in the words (_card_ref_titles), for each one written directly after one of
+    the three forms its kind (_card_ref_kinds), the ones written directly after
+    new:: (_card_ref_new) and the ones written directly after asks for::
+    (_card_ref_asks)."""
     titles: list = []
     kinds: dict = {}
     marked: set = set()
+    asked: set = set()
     if "[[" not in str(text or ""):
-        return titles, kinds, marked
+        return titles, kinds, marked, asked
     fence = None             # the fence character and length that ends the block
     prev_blank, in_code, in_list = True, False, False
     for raw in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
@@ -5528,17 +5740,20 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                     run += 1
                 close = line.find("`" * run, i + run)
                 i = close + run if close >= 0 else i + 1
-            elif c in "cCsSmMnN" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _CARD_REF_FORM.match(line, i)):
+            elif c in "aAcCsSmMnN" and not (i and re.match(r"[^\W_]", line[i - 1])) and (form := _CARD_REF_FORM.match(line, i)):
                 title = form.group(2)
-                kind = _CARD_REF_FORM_KINDS[form.group(1).split()[0].lower()]
+                word = form.group(1).split()[0].lower()
+                kind = _CARD_REF_FORM_KINDS[word]
                 if kind:
                     kinds.setdefault(title, kind)
+                elif word == "asks":
+                    asked.add(title)
                 else:
                     marked.add(title)
                 if title not in titles:
                     titles.append(title)
                     if len(titles) >= limit:
-                        return titles, kinds, marked
+                        return titles, kinds, marked, asked
                 i = form.end()
             elif c == "[" and line.startswith("[[", i):
                 found = _CARD_REF.match(line, i)
@@ -5546,21 +5761,31 @@ def _card_ref_scan(text: str, limit: int) -> tuple:
                     if found.group(1) not in titles:
                         titles.append(found.group(1))
                         if len(titles) >= limit:
-                            return titles, kinds, marked
+                            return titles, kinds, marked, asked
                     i = found.end()
                 else:
                     i += 1
             else:
                 i += 1
-    return titles, kinds, marked
+    return titles, kinds, marked, asked
 
 
 def _card_id_for_title(title: str, project: str | None = None) -> str:
-    """The id of the card on the board whose title is exactly title: the one in
-    project `project` when two share it, else the first on the board; "" when no card
-    on the board has it."""
+    """The id of the card on the board whose title is exactly title and that is
+    on the same machine as `project`: both on this Mac, or both in projects on
+    the same paired server. A [[title]] never names a card across that line, in
+    either direction, so a server's words never link to this Mac's cards and
+    this Mac's never to a server's. Of those, the one in project `project` when
+    two share the title, else the first on the board; "" when no card there has
+    it. A project the board does not list is on this Mac."""
     with _lock:
         found = [b for b in _state["boxes"] if b.get("title") == title]
+        if not found:
+            return ""
+        servers = {p["id"]: p.get("server") or None for p in _state.get("projects", [])
+                   if isinstance(p, dict) and isinstance(p.get("id"), str)}
+        where = servers.get(project) if project else None
+        found = [b for b in found if servers.get(b.get("project", "facilitator")) == where]
         if not found:
             return ""
         return next((b for b in found if b.get("project", "facilitator") == project), found[0])["id"]
@@ -5626,7 +5851,7 @@ def _connect_waiting(card: dict, ts: float | None = None) -> None:
     card first (two share it) is not linked to this one, and no card links to
     itself. Caller holds _lock and saves."""
     title = card.get("title")
-    if not isinstance(title, str) or not title.strip() or title == "…":
+    if not _titled(card):
         return
     ts = time.time() if ts is None else ts
     for writer in _state["boxes"] + [e["card"] for e in _bin_entries()]:
@@ -5691,6 +5916,17 @@ def _card_refs_reading(b: dict) -> dict:
     if reply:
         out["replyRefs"] = reply
     return out
+
+
+def _asks_reading(b: dict) -> dict:
+    """{asks: {to, ts}} for a card with an open question about a card on the board,
+    the first it holds (see question cards): the card it asks about and when it
+    asked. Nothing for every other card, so a card reads as it always did. Caller
+    holds _lock."""
+    for link in _card_links(b):
+        if _asked_open(link) and _box(link["to"]) is not None:
+            return {"asks": {"to": link["to"], "ts": link["asked"]}}
+    return {}
 
 
 def _drop_links(card: dict) -> None:
@@ -5882,6 +6118,23 @@ def _unsure_titles(q: Query, refs: dict, *texts: str) -> str:
     if not said:
         return ""
     return " ".join(said) + (" Fix it, or " if len(said) == 1 else " Fix them, or ") + NEW_CARD_HINT
+
+
+ASKS_NAMES_NO_CARD = ("asks for:: [[{title}]] names no other card of this project on the board: a question "
+                      "card asks about work on a card that is there, so write that card's exact title (GET /titles)")
+
+
+def _asks_refused(box: dict, refs: dict, asked: set) -> str:
+    """The words a 409 refuses an agent's reply with when a title it writes
+    after asks for:: names no card that is on the board, is not box itself and is
+    in box's project (see question cards), else "". Caller holds _lock."""
+    project = box.get("project", "facilitator")
+    for title in sorted(asked):
+        dst = refs.get(title)
+        card = _box(dst) if dst else None
+        if card is None or card is box or card.get("project", "facilitator") != project:
+            return ASKS_NAMES_NO_CARD.format(title=title)
+    return ""
 
 
 def _get_titles(q: Query, _):
@@ -6138,12 +6391,14 @@ def _pages(project: str) -> list:
 # itself and when a quiet lane is heard again (_heard).
 # A card that turns green, by its raised flag or its lane's claim, leaves
 # Done, Docked or Deferred for Doing in that same move (_lit), and stays in
-# Doing when its flag's green ends. While it is green no move takes it out of
-# Doing: the person's is held on the card and made when the green ends, and so
-# is the agent's under its claim, while the agent's under a live flag is refused
-# (_green_move, _move_after). A card the person filed after writing to it goes
-# back to that section when its claim ends, unless its agent keeps it in Doing:
-# the claim remembers the section the card came from (_lit), as a held move.
+# Doing when its flag's green ends. The person's own press always works: a
+# card they put in a section while it is green moves there at once and stays
+# green there, and a card they put away after their last words stays there
+# when the claim takes it (_lit). Only the agent's move of a green card waits:
+# held under its claim and made after its reply, refused under a live flag
+# (_green_move, _move_after). A reply that lands on a card in a section is the
+# agent's to judge: it brings the card back to Doing when the reply needs the
+# person (/doing, or doing=1 on /reply).
 
 # note stays green, so a card saved in it still leaves it when its flag goes,
 # exactly as it did while /note was taken
@@ -6190,96 +6445,87 @@ def _section_of(b: dict) -> str | None:
 SECTION_STAMPS = {"done": "done_ts", "deferred": "parked_ts", "docked": "docked_ts"}
 
 
-def _lit(b: dict, was: bool, remember: bool = False) -> None:
-    """The one rule for a card that turns green: a green card is in Doing. was
-    is whether the card was green (_green_now) before the move that may have
-    lit it; a card that was not and is now leaves Done, Docked or Deferred
-    the way those sections' own routes take it out (_to_doing).
+def _lit(b: dict, was: bool, claim: bool = False) -> None:
+    """The one rule for a card that turns green: it comes to Doing. was is
+    whether the card was green (_green_now) before the move that may have lit
+    it; a card that was not and is now leaves Done, Docked or Deferred the way
+    those sections' own routes take it out (_to_doing).
 
-    A card turns green in four places, and each calls this: its flag raised
-    (/working v=1, which counts as lighting it every time, since an agent
-    may have moved the card it held by its claim alone), its lane's claim on
-    it (/wait, a reminder or a follow-up handed over with it included), its
-    return from the Bin with a live flag, and a board starting on a saved
-    state that held one green (_migrate). A reply or a message under a live
-    flag keeps a green the card already had, so neither lights it. A green
-    card is not moved out of Doing while it stays green (_green_move), and a
-    card whose green ends stays in Doing.
+    A card turns green in three places, and each calls this: its flag raised
+    (/working v=1; a flag raised on a card that was green already moves
+    nothing, so a card the person put away while it worked stays where they
+    put it), its lane's claim on it (/wait, which a reminder or a follow-up
+    handed over with it included), and its return from the Bin with a live
+    flag. A reply or a message under a live flag keeps a green the card
+    already had, so neither lights it. The person's own press is the one thing
+    that keeps a green card out of Doing: it moves the card at once, green or
+    not (_green_move), and the card stays green in its new section until the
+    work ends.
 
-    remember is the claim's: a card the person put in a section after writing
-    to it was filed on purpose, so the claim keeps the section as a held move
-    (move_after, by "filed") that is made when the claim ends, and the card
-    goes back where it was put, unless its agent keeps it in Doing. Nothing is
-    kept for a claim that hands over a reminder, which brings its card to
-    Doing for good, or when a message was written to the card after the card
-    was filed, which the person's page reopens a Done card for (a message sent
-    with stay says the card was filed after it was pressed, and counts as
-    filed after). Words typed in the card's widget count as a message here,
-    though they move no card. A move already held on the card is left as it
-    is. Callers hold _lock and save."""
-    if was or not _green_now(b):
+    claim is the lane's claim, which counts a card already green too, since a
+    claim is also what hands over what the person wrote last. A card the
+    person put in a section after writing to it was filed on purpose, so the
+    claim leaves it where it is, green; the agent hears the section (filed, in
+    /wait and /fresh) and decides when it replies whether the reply needs the
+    person. Everything else the claim takes comes to Doing: a reminder or a
+    follow-up, and a message or a widget message written after the card was put
+    away, which the person's page reopens a Done card for. A message sent with
+    stay says the card was put away after it was written, and counts as written
+    before. A card with no stamp for its section, which the board cannot date,
+    counts as put away after the person's words. Callers hold _lock and save."""
+    if not _green_now(b):
         return
-    kept = None
-    section = _section_of(b) if remember else None
-    if section and "move_after" not in b and not b.get("reminder_pending"):
-        filed = b.get(SECTION_STAMPS[section])
-        filed = filed if isinstance(filed, (int, float)) else None
-        written = [*b["pending"], *(b.get("widget_pending") or [])]
-        if filed is None or all(m.get("stay") or m.get("ts", 0) <= filed for m in written):
-            kept = {"to": section, "ts": time.time(), "by": "filed"}
-            if filed is not None:
-                kept["at"] = filed
+    if claim:
+        section = _section_of(b)
+        if section and not b.get("reminder_pending"):
+            filed = b.get(SECTION_STAMPS[section])
+            filed = filed if isinstance(filed, (int, float)) else None
+            written = [*b["pending"], *(b.get("widget_pending") or [])]
+            if filed is None or all(m.get("stay") or m.get("ts", 0) <= filed for m in written):
+                return
+    elif was:
+        return
     _to_doing(b)
-    if kept:
-        b["move_after"] = kept
 
 
-# what a move of a green card out of Doing is answered, by the reason the card
-# is green: its working flag, which refuses the agent's own move. The person's
-# move is held, under the flag as under the claim
-GREEN_FLAG_STAYS = "the card is green, so it stays in Doing: it moves only after its working flag is off"
+# what the agent's own move of a green card out of Doing is answered under a live
+# working flag, which refuses it; under its claim alone the move is held. The
+# person's move is never held or refused
+GREEN_FLAG_STAYS = ("the card is green: your own move is refused while its working flag is up, "
+                    "so turn the flag off first")
 # the sections a move out of Doing can ask for, and the name an agent is told
 # its kept move goes to (_green_move)
 MOVE_SECTIONS = {"deferred": "Deferred", "docked": "Docked", "done": "Done", "close": "Done"}
 
 
 def _green_move(q: Query, b: dict, to: str | None):
-    """The other half of the rule _lit keeps, a green card is in Doing: what a
-    move of a card is answered when the card is green, or None when the route
-    makes the move now and saves. to is the section the move asks for
-    (deferred, docked or done, from /park, /dock and /done with v=1; close,
-    from /close and /delete), None for a move back to Doing, which always goes.
-    The Bin is no move: it holds a card in no section.
+    """What a move of a card is answered when the agent asks it of a green
+    card, or None when the route makes the move now and saves. to is the
+    section the move asks for (deferred, docked or done, from /park, /dock and
+    /done with v=1; close, from /close and /delete), None for a move back to
+    Doing, which always goes. The Bin is no move: it holds a card in no section.
 
-    Every move call lets go of a move pending on the card (_move_after), since
-    it is newer: a move the person makes, the agent's next one, a move back
-    to Doing, which is also how an agent keeps a card in Doing. A move out of
-    Doing asked of a green card is held on the card as move_after, saved with
-    it, and made the moment the card stops being green: when its agent's
-    reply is posted, its claim ends without one, or its working flag is off
-    (_move_after). The person's is held under the claim and under a live
-    working flag alike (by "person"; the page is not told no, since the move
-    stands); the agent's is held under its claim alone, and refused under a
-    live working flag (_flag_live), which the agent can turn off first. A
-    refusal is a 409 with green true and the card's sections as they stand
-    (_section_fields), so a page puts the card back where the board holds it.
-    Callers hold _lock."""
+    The person's move always goes, green or not: the card is in its new
+    section at once and stays green there while the work runs, and a press on
+    Doing brings it back. Every move call lets go of a move pending on the
+    card, since it is newer: the person's, the agent's next one, a move back to
+    Doing, which is also how an agent keeps a card in Doing. The agent's move
+    of a green card is held on the card as move_after under its claim, saved
+    with it, and made the moment the card stops being green: when its reply is
+    posted or its claim ends without one (_move_after). Under a live working
+    flag (_flag_live) the agent's move is refused with a 409, green true and
+    the card's sections as they stand (_section_fields), since the flag is the
+    agent's own to turn off first. Callers hold _lock."""
     dropped = b.pop("move_after", None) is not None
     answer = None
-    if to is not None and _green_now(b):
-        pending = "done" if to == "close" else to
-        now = time.time()
-        if not q.agent:
-            b["move_after"] = {"to": to, "ts": now, "by": "person", "at": now}
-            dropped = True   # the card changed: saved below
-            answer = 200, {"ok": True, "pending": pending, **_section_fields(b)}
-        elif _flag_live(b):
+    if to is not None and q.agent and _green_now(b):
+        if _flag_live(b):
             answer = 409, {"error": GREEN_FLAG_STAYS, "green": True, **_section_fields(b)}
         else:
-            b["move_after"] = {"to": to, "ts": now}
+            b["move_after"] = {"to": to, "ts": time.time()}
             dropped = True   # the card changed: saved below
-            answer = 200, {"ok": True, "pending": pending,
-                           "note": f"the card stays in Doing while you answer it: it moves to "
+            answer = 200, {"ok": True, "pending": "done" if to == "close" else to,
+                           "note": f"the card stays where it is while you answer it: it moves to "
                                    f"{MOVE_SECTIONS[to]} when your answer is posted", **_section_fields(b)}
     # a pending move let go is saved here, whatever the route does next
     if dropped:
@@ -6287,21 +6533,12 @@ def _green_move(q: Query, b: dict, to: str | None):
     return answer
 
 
-def _move_after(b: dict) -> bool:
-    """Make the move that waited on the card while it was green (move_after,
-    _green_move, _lit), once the card is no longer green: the same move its
-    route makes, with the same transcript row, and the pending move let go in
-    the same change, so it is made once. One still green waits; one naming no
-    section this board knows is let go. A card put back in its section by the
-    claim's memory (by "filed") or the person's own move (by "person") is given
-    the time it was filed back, so it keeps its place in the section's list.
-    Called where the claim ends with the answer (/reply, /release) and by
-    _sweep for every other end, so a board that starts with one waiting makes it
-    at its first sweep. True when the card changed. Callers hold _lock and
-    save."""
-    if "move_after" not in b or _green_now(b):
-        return False
-    move = b.pop("move_after")
+def _make_move(b: dict, move) -> None:
+    """Make one move that waited on a card (move_after): the same move its
+    route makes, with the same transcript row. One naming no section this board
+    knows makes nothing. A move with a time (at) gives the card the time it was
+    filed back, so it keeps its place in the section's list. Callers hold _lock
+    and save."""
     to = move.get("to") if isinstance(move, dict) else None
     if to in ("deferred", "docked"):
         flag = "parked" if to == "deferred" else "docked"
@@ -6315,24 +6552,23 @@ def _move_after(b: dict) -> bool:
     elif to == "close":
         _close_box(b)
     at = move.get("at") if isinstance(move, dict) else None
-    if to in SECTION_STAMPS and isinstance(at, (int, float)) and b.get(SECTION_STAMPS[to]) is not None:
-        b[SECTION_STAMPS[to]] = at
+    stamp = SECTION_STAMPS.get("done" if to == "close" else to)
+    if stamp and isinstance(at, (int, float)) and b.get(stamp) is not None:
+        b[stamp] = at
+
+
+def _move_after(b: dict) -> bool:
+    """Make the move the agent asked for while the card was green (move_after,
+    _green_move) once the card is no longer green: the move its route makes,
+    with the pending move let go in the same change, so it is made once. One
+    still green waits. Called where the claim ends with the answer (/reply,
+    /release) and by _sweep for every other end, so a board that starts with one
+    waiting makes it at its first sweep. True when the card changed. Callers
+    hold _lock and save."""
+    if "move_after" not in b or _green_now(b):
+        return False
+    _make_move(b, b.pop("move_after"))
     return True
-
-
-def _filed(b: dict) -> str | None:
-    """The section the person put the card in, when the board holds it for the
-    moment its green ends: the section the claim remembered (_lit) or a move
-    the person made while the card was green (_green_move). What an agent is
-    handed beside the person's message (filed, in /wait and /fresh), so it can
-    keep the card in Doing when the work asks for it. None when no filing of
-    the person's is held, and for a move the agent asked for itself."""
-    move = b.get("move_after")
-    if isinstance(move, dict) and move.get("by") in ("filed", "person"):
-        to = "done" if move.get("to") == "close" else move.get("to")
-        if to in SECTION_STAMPS:
-            return to
-    return None
 
 
 def _rest(b: dict) -> str:
@@ -6367,9 +6603,7 @@ def _await_reader_test(b: dict) -> bool:
     work available."""
     if b.get("done"):
         return False
-    if _flag_live(b):
-        return False
-    if _state["busy"].get(b.get("project", "facilitator")) == b["id"]:
+    if _green_now(b):
         return False
     return b.get("state") == "yours"
 
@@ -6383,9 +6617,12 @@ def _turn_to_you(b: dict) -> None:
     bridge check and the push run on their own thread, so no request waits on
     either. Exactly two events lead here: a plain reply with no live working
     flag, and a deferred turn handed over when its flag drops or expires. A
-    progress note never does."""
+    progress note never does. A sound the card asks for, once its work is
+    marked done, rings here, at this moment (see a sound when a card's work is
+    done)."""
     b["ball"] = "you"
     b["turn_ts"] = time.time()
+    _sound_ring(b, b["turn_ts"])
     if _state.get("push_subs"):
         _push_due.append(b["id"])
 
@@ -6766,12 +7003,10 @@ OMNI_FILES = {
         (HERE / "assets" / f"ticket-{number}.webp", "image/webp")
     for number in range(1, 4)
 }
-# Web push without a payload: the push service only has to be told "wake the
-# phone's worker", and the worker reads /state itself, so nothing here is
-# encrypted and the one piece of cryptography left is the VAPID signature, an
-# ES256 JWT. The openssl command line does that, so this file stays standard
-# library only: openssl makes the key pair once, into a gitignored file beside
-# state.json, and signs each token. The DER signature it prints is turned into
+# Web push: each message is encrypted for the phone it goes to (RFC 8291,
+# aes128gcm, by http_ece) and signed with a VAPID token, an ES256 JWT the
+# openssl command line signs. openssl makes the key pair once, into a
+# gitignored file beside state.json; the DER signature it prints is turned into
 # the raw r||s form the JWT wants, which is plain byte handling.
 PUSH_KEY_PATH = DATA / "vapid-key.pem"
 def _push_contact() -> str:
@@ -6958,9 +7193,11 @@ def _proxy_targets_board(proxy) -> bool:
         return False
 
 
-def _serve_config_targets_board(config: dict) -> bool:
-    """Whether a background or live foreground Serve config exposes this
-    board at the root of HTTPS port 443."""
+def _serve_config_board_host(config: dict) -> str:
+    """The host a background or live foreground Serve config exposes this
+    board at, at the root of HTTPS port 443, lowercase and with no trailing
+    dot; "" when it exposes it nowhere. The phone app lives at this host, so
+    a notification's tap address is built on it."""
     configs = [config]
     foreground = config.get("Foreground")
     if isinstance(foreground, dict):
@@ -6985,26 +7222,30 @@ def _serve_config_targets_board(config: dict) -> bool:
             root = handlers.get("/") if isinstance(handlers, dict) else None
             if (on_https and isinstance(root, dict) and
                     _proxy_targets_board(root.get("Proxy"))):
-                return True
-    return False
+                return public.hostname.rstrip(".")
+    return ""
 
 
-def _push_bridge_available() -> tuple[bool, str]:
-    """A fresh, fail-closed check that this board's phone bridge is usable."""
+def _push_bridge_available() -> tuple[bool, str, str]:
+    """A fresh, fail-closed check that this board's phone bridge is usable:
+    whether it is, why not, and the phone app's address. The third value is the
+    https address the phone app is served at, and is "" whenever the first is
+    False."""
     ts = _tailscale_command()
     if ts is None:
-        return False, "tailscale unavailable"
+        return False, "tailscale unavailable", ""
     status = _tailscale_json(ts, ["status", "--json"])
     if status is None:
-        return False, "tailscale status unavailable"
+        return False, "tailscale status unavailable", ""
     if status.get("BackendState") != "Running":
-        return False, "tailscale disconnected"
+        return False, "tailscale disconnected", ""
     serve = _tailscale_json(ts, ["serve", "status", "--json"])
     if serve is None:
-        return False, "serve status unavailable"
-    if not _serve_config_targets_board(serve):
-        return False, "bridge not serving this board"
-    return True, ""
+        return False, "serve status unavailable", ""
+    host = _serve_config_board_host(serve)
+    if not host:
+        return False, "bridge not serving this board", ""
+    return True, "", "https://" + host
 
 
 def _push_rec(endpoint: str) -> str:
@@ -7013,6 +7254,26 @@ def _push_rec(endpoint: str) -> str:
     endpoint itself is never written; the same endpoint always gives the same
     name, a new subscription a new one."""
     return hashlib.sha256(endpoint.encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def _push_payload(bid: str, title: str, origin: str) -> bytes:
+    """One card's notification as a declarative push message (Push API,
+    "Declarative push message"). iOS 18.4 and later and Safari 18.5 and later
+    show it themselves from these words, without starting the phone app or
+    its worker, and open navigate when it is tapped; other browsers hand the
+    same JSON to the worker (m-sw.js), which shows it the same way. It must
+    never carry "mutable", at either level: with it iOS wakes the worker
+    again. navigate must be absolute: WebKit reads it with no base and drops
+    a message whose navigate does not parse."""
+    return json.dumps({
+        "web_push": 8030,
+        "notification": {
+            "title": title,
+            "navigate": f"{origin}/m?box={quote(bid, safe='')}",
+            "tag": "facilitator-" + bid,
+            "data": {"box": bid},
+        },
+    }, separators=(",", ":")).encode()
 
 
 def _push_turn(bid: str) -> None:
@@ -7024,9 +7285,12 @@ def _push_turn(bid: str) -> None:
     whose sign-in has ended."""
     with _lock:
         subs = list(_state.get("push_subs", []))
-        box = _box(bid)
-        payload = json.dumps({"box": bid, "title": (box or {}).get("title") or "facilitator"},
-                             separators=(",", ":")).encode()
+        title = (_box(bid) or {}).get("title")
+    # the words the phone's worker fell back to; iOS now shows the message
+    # itself, so the fallback is made here. The worker's trim() also dropped
+    # U+FEFF, which str.strip keeps
+    if not isinstance(title, str) or not title.replace("\ufeff", "").strip():
+        title = "facilitator"
     gone = []
     gone_status = {}
     ended = set()   # (endpoint, session) of the ones whose sign-in has ended
@@ -7046,7 +7310,7 @@ def _push_turn(bid: str) -> None:
         # Probe immediately before every service call. A bridge can go down
         # while an earlier phone's push service is answering, and that must
         # close the gate for every subscription still waiting in this turn.
-        available, reason = _push_bridge_available()
+        available, reason, origin = _push_bridge_available()
         if not available:
             _info("pushskip", bid, reason=reason)
             break
@@ -7055,7 +7319,7 @@ def _push_turn(bid: str) -> None:
         host = urlparse(sub.get("endpoint", "")).netloc
         rec = _push_rec(sub.get("endpoint", ""))
         try:
-            code, said = _push_one(sub, payload)
+            code, said = _push_one(sub, _push_payload(bid, title, origin))
         except Exception as e:   # a signing failure: reported, never fatal
             # the type alone: openssl's own words name the key file's path
             _error("pushfail", bid, host=host, rec=rec, reason=type(e).__name__)
@@ -7305,8 +7569,10 @@ def _phone_box(b: dict) -> dict:
         "pendingStates": _pending_states(b),
         "notedTexts": _noted_texts(b),
         **_card_refs_reading(b),
+        **_asks_reading(b),
         **_reply_report_reading(b),
         "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
+        **_sound_reading(b),
         # the card's last COMPLETED reply: its own name, when it was completed,
         # and the messages it was given, which is what the box above the answer
         # is drawn from. replyKind says what wrote the words the card is
@@ -7364,6 +7630,8 @@ def _live_section() -> dict:
         "agentTyping": _agent_typing_reading(),
         # and the agents that stopped unexpectedly, whose pop-ups are still to show
         "crashes": _crash_reading(),
+        # and the pages waiting to be drawn and checked before they are posted
+        "checks": _check_reading(),
         # and the downloads the agents wait on, which cover the board while they run
         "setup": _setup_reading(),
     }
@@ -7436,6 +7704,7 @@ def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
             "title": _state.get("title", "facilitator"),
             "tabs": _state.get("tabs", {"order": [], "closed": []}),
             "pwds": _lane_pwds(), "projects": _state.get("projects", []),
+            **({"folderTrouble": trouble} if (trouble := _folder_trouble_reading()) else {}),
         })
         if base is None:
             cards = texts
@@ -7613,6 +7882,9 @@ def _ui_state() -> dict:
                 # {title: id} as they were found when each was written, only on
                 # a card that has any (_card_refs_reading)
                 **_card_refs_reading(b),
+                # the open question the card asks about another card, {to, ts},
+                # only on a card that has one (_asks_reading)
+                **_asks_reading(b),
                 **_reply_report_reading(b),
                 "ws": b.get("ws"), "task": b.get("task"),
                 # the card's own worktree, empty for a card that has never
@@ -7643,6 +7915,7 @@ def _ui_state() -> dict:
                 # when the card last turned to the reader's turn: the phone's push
                 # handler reads the board and names the card that turned last
                 "turnTs": b.get("turn_ts", 0),
+                **_sound_reading(b),
                 "engine": b.get("engine", "claude"),
                 "writing": st["busy"].get(b.get("project", "facilitator")) == b["id"],
                 # green only while the flag is up and the lane's agent is
@@ -7683,6 +7956,9 @@ def _ui_state() -> dict:
         "pwd": str(CLONE),
         "pwds": _lane_pwds(),
         "projects": st.get("projects", []),
+        # the lanes whose folder is in question, while there are any: the pages
+        # say so on the project, with a way to find its folder (the folder watch)
+        **({"folderTrouble": trouble} if (trouble := _folder_trouble_reading()) else {}),
         # each server's link: whether it is up, and whether it has been down
         # long enough that the pages fade that server's projects
         "remote": _remote_reading(),
@@ -7697,6 +7973,9 @@ def _ui_state() -> dict:
         # the agents that stopped unexpectedly while working on a card, whose
         # pop-ups are still to show (_crash_reading)
         "crashes": _crash_reading(),
+        # the pages waiting to be drawn and checked before they are posted
+        # (_check_reading), which the first page open draws
+        "checks": _check_reading(),
         "queued": len(st["inbox"]),
         "title": st.get("title", "facilitator"),
         # the lane whose own internal folder feeds the image panel, read
@@ -7860,15 +8139,13 @@ def _desk_keep(rev: int, ids: list[str], marks: dict, field_marks: dict, keys_ma
 
 class Query(dict):
     """The query string parsed the way it always was, plus the raw string for
-    the one route that has to tell a blank value from an absent one, the
+    the routes that have to tell a blank value from an absent one, the
     request path for the routes that read a name out of it, the encodings
     the caller takes, for the one route whose answer is compressed,
     whether the request is a local page's and names its own origin, for the
     routes only a page on this Mac may use (_local_request), whether an
-    agent sent it rather than a page (_agent_request), the lane of a
-    request that came through a server's agent door (None for every other),
-    and whether the board itself posts it for a schedule (_schedule_fire),
-    which no request from outside can say."""
+    agent sent it rather than a page (_agent_request), and the lane of a
+    request that came through a server's agent door (None for every other)."""
     raw: str = ""
     path: str = ""
     accept_encoding: str = ""
@@ -7878,6 +8155,7 @@ class Query(dict):
     agent: bool = False
     operator: bool = False
     remote_lane: str | None = None
+    remote_server: str | None = None      # the id of the server whose agent door the request came through
 
     def one(self, name: str, default: str = "") -> str:
         values = self.get(name)
@@ -8028,9 +8306,11 @@ def _quiet_fields() -> dict:
         "remote": _remote_reading(),
         "agentTyping": _agent_typing_reading(),
         "crashes": _crash_reading(),
+        "checks": _check_reading(),
         "phoneOff": _serve_hold,
         "update": _update_reading(),
         "setup": _setup_reading(),
+        "appMove": _app_move_reading(),
         "onboarding": _profile_needed(),
         "settingsRev": _settings_rev(),
         "version": _reading_version(),
@@ -8106,6 +8386,11 @@ def _get_state(q: Query, _):
         setup = _setup_reading()
         if setup:
             reading["setup"] = setup
+        # and the move of this Chrome-version board into the Mac app, while the job has a
+        # state and the folder may move, so every open board window covers the board
+        move = _app_move_reading()
+        if move:
+            reading["appMove"] = move
         # a page that names since reads lean (_desk_reading), and a blank since
         # is its first reading, so the blank is looked for in the raw query
         named = parse_qs(q.raw, keep_blank_values=True)
@@ -8256,9 +8541,9 @@ def _get_fresh(q: Query, _):
         # listen calls once it hands the card to its agent again (_listener_in_touch)
         rec = (_state.get("ack") or {}).get(project) or {}
         receipt = rec.get("token") if q.one("held") == "1" and rec.get("box") == fbid else None
-        # the section the person has put the card in since the claim, or the one
-        # the claim remembered, while the board holds it (filed, as /wait has it)
-        filed = _filed(fbox)
+        # the section the card stands in, when the person put it there, since
+        # the claim or before it (filed, as /wait has it)
+        filed = _section_of(fbox)
         return 200, *_snapshot({"box": fbid, "messages": [m["text"] for m in fresh],
                                 "message_via": [m.get("via") for m in fresh],
                                 "message_by": [_sender(m).get("by") for m in fresh],
@@ -9449,8 +9734,9 @@ def _wait_poll(project: str):
                 box = _box(bid)
                 was = _green_now(box)
                 _state["busy"][project] = bid
-                # the claim turns the card green, which brings it to Doing
-                _lit(box, was, remember=True)
+                # the claim turns the card green, which brings it to Doing, unless
+                # the person put it away after writing to it, or on a reminder
+                _lit(box, was, claim=True)
                 _state["claimed"][project] = [m["mid"] for m in box["pending"]]
                 # and the widget messages waiting on it, which the claim hands
                 # over beside them and never among them
@@ -9516,9 +9802,10 @@ def _wait_poll(project: str):
                     "ack": token,
                 }
                 # the section the person put the card in after writing to it,
-                # which the card goes back to when the reply is posted unless
-                # the agent keeps it in Doing: only on a claim that holds one
-                filed = _filed(box)
+                # where it stays while the agent answers: the agent decides
+                # whether its reply needs them and brings the card back to
+                # Doing when it does. Only on a claim on a card in a section
+                filed = _section_of(box)
                 if filed:
                     payload["filed"] = filed
                 # what the person typed in the card's widget, in a list of its
@@ -9701,14 +9988,14 @@ def _magic_sweep(bid: str) -> None:
     """Every file of a card's box but the revision the card names now, and all
     of them for a card the board no longer has. A widget's own record is kept
     across the box's revisions, whatever the box holds now, and goes only with
-    the card. Callers hold _lock."""
+    the card, as does the store a page kept (_store_file). Callers hold _lock."""
     box = _box(bid)
     if box is None:   # a card in the Bin keeps its box until it is deleted for good
         entry = _binned(bid)
         box = entry["card"] if entry else None
     keep = (box.get("magic") or {}).get("rev") if box else None
     mine = re.compile(re.escape(_magic_stem(bid)) + r"-([0-9]+)\.[a-z]+")
-    widgets = re.compile(re.escape(_magic_stem(bid)) + r"@[a-z0-9-]+\.widget\.json")
+    widgets = re.compile(re.escape(_magic_stem(bid)) + r"@[a-z0-9_-]+\.(?:widget|store)\.json")
     try:
         names = os.listdir(MAGIC_DIR)
     except OSError:
@@ -10012,7 +10299,7 @@ def _magic_store(bid: str, kind: str, title: str, record: dict, picture: bytes |
         _save()
         answer = {"ok": True, "box": bid, "kind": kind, "rev": rev, "shown": record.get("shown", "inline"),
                   **({"widget": widget} if widget else {})}
-        for key in ("reason", "url"):
+        for key in ("reason", "url", "width", "check"):
             if record.get(key):
                 answer[key] = record[key]
         return 200, answer
@@ -10036,6 +10323,13 @@ def _post_magic(q: Query, body: bytes):
         return 400, {"error": f"title over {MAGIC_TITLE_MAX} characters"}
     if not body.strip():
         return 400, {"error": "the box would be empty"}
+    anyway = " ".join(q.one("anyway").split())
+    if "anyway" in q and kind != "html":
+        return 400, {"error": "only an html page is checked, so only an html page can be posted anyway"}
+    if "anyway" in q and not anyway:
+        return 400, {"error": "anyway is the reason the page is posted as it is, in a few words"}
+    if len(anyway) > ANYWAY_MAX:
+        return 400, {"error": f"the reason is at most {ANYWAY_MAX} characters"}
     picture, host = None, None
     # the web is asked here, before the board's lock is taken, since a site
     # can take seconds to answer and the board must not wait on it
@@ -10063,6 +10357,17 @@ def _post_magic(q: Query, body: bytes):
             record = {"html": words} if kind == "html" else {"text": words}
     except _MagicRefused as refused:
         return refused.status, {"error": refused.words}
+    if kind == "html":
+        # an open board page draws the page at the widths it is shown at and
+        # says what is wrong with it; the wait is outside the board's lock
+        design, said = _design_width(words)
+        verdict = _check_page(bid, words, design, widget)
+        if verdict["refuse"] and not anyway:
+            return 422, {"error": _refusal_words(verdict), "refused": verdict["refuse"], "warnings": verdict["warn"]}
+        record["check"] = {"ran": verdict["ran"], "warnings": verdict["warn"] + said,
+                           **({"refused": verdict["refuse"], "anyway": anyway} if verdict["refuse"] else {})}
+        if design:
+            record["width"] = design
     # the host of a website or a web picture, never the rest of its address
     note = {"action": "open", "magic": kind, "bytes": len(body), "title_chars": len(title),
             **({"host": host} if host else {})}
@@ -10123,7 +10428,7 @@ def _get_magic(q: Query, _):
         return _magic_missing(status)
     out = {"box": bid, "open": magic["open"], "kind": record["kind"], "title": record.get("title", ""),
            "rev": magic["rev"], "ts": record.get("ts", 0), "shown": record.get("shown", "inline")}
-    for key in ("reason", "url", "widget"):
+    for key in ("reason", "url", "widget", "width", "check"):
         if record.get(key):
             out[key] = record[key]
     return 200, out
@@ -10139,9 +10444,14 @@ def _get_magic_body(q: Query, _):
            "rev": magic["rev"]}
     if record["kind"] == "image":
         out["src"] = f"/magic/img?box={quote(bid, safe='')}&rev={magic['rev']}"
-    for key in ("text", "html", "url", "shown", "reason", "preview", "widget"):
+    for key in ("text", "html", "url", "shown", "reason", "preview", "widget", "width"):
         if key in record:
             out[key] = record[key]
+    if record["kind"] == "html":
+        # what the page kept of itself last time (the page store, below)
+        store = _store_read(bid, record.get("widget") or STORE_PAGE)
+        if store["local"] or store["fields"]:
+            out["store"] = store
     return Response(json.dumps(out).encode(), media_type="application/json",
                     headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
@@ -10340,6 +10650,7 @@ def _post_magic_send(q: Query, text: str):
             return 500, {"error": "the widget could not be written"}
         msg = {"wid": wid, "widget": name, "about": about, "text": words, "ts": ts, **({"op": op} if op else {})}
         box.setdefault("widget_pending", []).append(msg)
+        _asks_answered(box, ts)
         box["magic"]["wrev"] = int(box["magic"].get("wrev", 0)) + 1
         lane = box.get("project", "facilitator")
         if bid not in _state["inbox"] and _state["busy"].get(lane) != bid:
@@ -10450,6 +10761,252 @@ def _post_magic_answer(q: Query, text: str):
              widget=name, about=about, wid=wid, answered=answered, **({"agent": agent} if agent else {}))
         _widget_saved(bid, name, before)
         return 200, {"ok": True, "box": bid, "id": wid, "answered": answered, "released": released}
+
+
+# ---- the check before a page is posted ----------------------------------------------
+# An html page is drawn by a board page that is open before the box takes it, at
+# the widths the box shows it at, and judged (MagicBox.judge, magic-box.js): a few
+# faults refuse it, most things that look off only warn, and a page may say it is
+# wide on purpose (<meta name="box" content="width=N">, which the box then lays out
+# at N and shows shrunk to fit). The page is held here as a candidate; the pages
+# are told by the reading's checks (_check_reading, rung by _quiet_fields), one of
+# them fetches the candidate (GET /magic/check) and answers with its verdict
+# (POST /magic/check), and the post goes on with it. With no board page open, or
+# none answering within CHECK_WAIT, the page is posted unchecked, which the box's
+# record says (check.ran false). A refused page is posted all the same when its
+# agent gives a reason (anyway), which the record keeps. The check never changes
+# a box: POST /magic/check-page draws a page and answers without storing it.
+
+_checks: dict = {}   # candidate id -> {id, box, html, width, widget, taken, verdict, done}, under _lock
+_BOX_META = re.compile(r"<meta\b[^>]*>", re.I)
+_META_NAME = re.compile(r"""\bname\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""", re.I)
+_META_CONTENT = re.compile(r"""\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""", re.I)
+
+
+def _design_width(html: str):
+    """(the design width a page says it is wide on purpose, or None, the
+    warnings that come of the mark): <meta name="box" content="width=1440">,
+    DESIGN_MIN to DESIGN_MAX px. A mark outside that range is not taken, and
+    the page is told so."""
+    for tag in _BOX_META.finditer(html):
+        name = _META_NAME.search(tag.group(0))
+        if not name or (name.group(1) or name.group(2) or name.group(3) or "").lower() != "box":
+            continue
+        content = _META_CONTENT.search(tag.group(0))
+        said = next((g for g in (content.groups() if content else ()) if g), "")
+        hit = re.search(r"(?i)\bwidth\s*=\s*([0-9]+)", said)
+        if not hit:
+            return None, [{"code": "mark", "text": 'The box mark was not understood: it is <meta name="box" content="width=1440">.'}]
+        width = int(hit.group(1))
+        if not DESIGN_MIN <= width <= DESIGN_MAX:
+            return None, [{"code": "mark", "text": f"The box mark's width is {DESIGN_MIN} to {DESIGN_MAX} px, so {width} was not used."}]
+        return width, []
+    return None, []
+
+
+def _check_reading() -> list:
+    """The candidates a board page may take now, [{id, box}]: those no page has
+    taken, and those one took more than CHECK_LEASE ago and has not answered.
+    Callers hold _lock."""
+    now = time.monotonic()
+    return [{"id": c["id"], "box": c["box"]} for c in _checks.values()
+            if c["taken"] is None or now - c["taken"] > CHECK_LEASE]
+
+
+def _check_page(bid: str, html: str, design, widget) -> dict:
+    """The board's verdict on a page, {ran, refuse, warn}: asked of an open board
+    page, which is waited for up to CHECK_WAIT seconds, so the caller must not
+    hold _lock. With no board page open nobody is asked, and ran is false."""
+    unseen = {"ran": False, "refuse": [], "warn": []}
+    if not _streams_open:
+        return unseen
+    cand = {"id": secrets.token_hex(8), "box": bid, "html": html, "width": design, "widget": widget,
+            "taken": None, "verdict": None, "done": threading.Event()}
+    with _lock:
+        _checks[cand["id"]] = cand
+        _ring_quiet()
+    try:
+        cand["done"].wait(CHECK_WAIT)
+    finally:
+        with _lock:
+            _checks.pop(cand["id"], None)
+            _ring_quiet()
+    return cand["verdict"] or unseen
+
+
+def _refusal_words(verdict: dict) -> str:
+    """What an agent is told when its page is refused: each fault with the way
+    to fix it, then how to post the page as it is."""
+    lines = ["The board drew this page and did not post it."]
+    for n, found in enumerate(verdict["refuse"], 1):
+        lines.append(f"{n}. {found['text']}" + (f" {found['fix']}" if found.get("fix") else ""))
+    if verdict["warn"]:
+        lines.append("It also noticed: " + " ".join(w["text"] for w in verdict["warn"][:4]))
+    lines.append('To post it as it is, give the reason: --anyway "REASON" on the command, or anyway=REASON in the '
+                 "address. The reason is kept with the box.")
+    return "\n".join(lines)
+
+
+def _check_findings(raw, refusals: bool) -> list | None:
+    """A verdict's list of findings as a board page said it, cut to size, or
+    None when it is not one."""
+    if not isinstance(raw, list) or len(raw) > 12:
+        return None
+    out = []
+    for item in raw:
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str) or not isinstance(item.get("code"), str):
+            return None
+        found = {"code": item["code"][:24], "text": item["text"][:500]}
+        if refusals and isinstance(item.get("fix"), str):
+            found["fix"] = item["fix"][:900]
+        out.append(found)
+    return out
+
+
+def _get_magic_check(q: Query, _):
+    """A candidate page for a board page to draw: {id, box, html, width, widget}.
+    Taken by the first page that asks, for CHECK_LEASE seconds. Board pages only."""
+    if q.agent:
+        return 403, {"error": "a page is checked only by the board's own pages"}
+    with _lock:
+        cand = _checks.get(q.one("id"))
+        now = time.monotonic()
+        if cand is None or (cand["taken"] is not None and now - cand["taken"] <= CHECK_LEASE):
+            return 404, {"error": "no such check, or another page has it"}
+        cand["taken"] = now
+        _ring_quiet()
+        out = {"id": cand["id"], "box": cand["box"], "html": cand["html"], "width": cand["width"], "widget": cand["widget"]}
+    return Response(json.dumps(out).encode(), media_type="application/json",
+                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+def _post_magic_check(q: Query, text: str):
+    """A board page's verdict on a candidate: {ran, refuse: [{code, text, fix}],
+    warn: [{code, text}]}. Board pages only; the first answer is the one."""
+    if q.agent:
+        return 403, {"error": "a page is checked only by the board's own pages"}
+    said = _widget_body(text)
+    refuse = _check_findings(said.get("refuse", []), True) if said is not None else None
+    warn = _check_findings(said.get("warn", []), False) if said is not None else None
+    if said is None or refuse is None or warn is None or not isinstance(said.get("ran"), bool):
+        return 400, {"error": "a verdict is {ran, refuse, warn}"}
+    with _lock:
+        cand = _checks.get(q.one("id"))
+        if cand is None:
+            return 404, {"error": "no such check"}
+        if cand["verdict"] is not None:
+            return 409, {"error": "this check has an answer"}
+        cand["verdict"] = {"ran": said["ran"], "refuse": refuse, "warn": warn}
+    cand["done"].set()
+    return 200, {"ok": True}
+
+
+def _post_magic_check_page(q: Query, body: bytes):
+    """Draw a page as the box would and say what is wrong with it, storing
+    nothing: the box is not changed. Answers {ok, box, check: {ran, warnings}},
+    or 422 with the faults that would refuse it."""
+    bid = q.one("box")
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": "bad box"}
+        widget = _widget_of(box)
+    if not body.strip():
+        return 400, {"error": "the page would be empty"}
+    if len(body) > MAX_TEXT_BODY:
+        return 413, {"error": "text and pages are limited to 1 MiB"}
+    words = body.decode("utf-8", "replace").strip()
+    design, said = _design_width(words)
+    verdict = _check_page(bid, words, design, widget)
+    if verdict["refuse"]:
+        return 422, {"error": _refusal_words(verdict), "refused": verdict["refuse"], "warnings": verdict["warn"]}
+    return 200, {"ok": True, "box": bid, "check": {"ran": verdict["ran"], "warnings": verdict["warn"] + said},
+                 **({"width": design} if design else {})}
+
+
+# ---- what a page keeps of itself --------------------------------------------------------
+# A page in the box has no storage of its own (the seal), so the box gives it
+# some (MagicBox.PAGE_KIT): its localStorage and its fields' values are handed to
+# the board's own page a moment after each change, which sends them here, and are
+# handed back when the page is drawn (GET /magic/body carries them as store). One
+# file per card and page name in MAGIC_DIR, beside the widget's record, which is a
+# different file: the widget's name, or STORE_PAGE for a page that is no widget.
+# It stays across the box's revisions, so a page posted again finds its settings,
+# and goes with the card. Written only from the board's own pages and the phone,
+# as a widget's memory is; it wakes nobody and writes no transcript row.
+
+STORE_PAGE = "_page"   # no widget's name starts with an underscore (WIDGET_NAME)
+
+
+def _store_file(bid: str, name: str) -> Path:
+    return MAGIC_DIR / f"{_magic_stem(bid)}@{name}.store.json"
+
+
+def _store_read(bid: str, name: str) -> dict:
+    """{local: {key: text}, fields: {key: value}}: what the page kept, or both
+    empty when it kept nothing or the file cannot be read."""
+    try:
+        rec = json.loads(_store_file(bid, name).read_bytes())
+    except (OSError, ValueError):
+        rec = None
+    rec = rec if isinstance(rec, dict) else {}
+    local = rec.get("local") if isinstance(rec.get("local"), dict) else {}
+    fields = rec.get("fields") if isinstance(rec.get("fields"), dict) else {}
+    return {"local": {k: v for k, v in local.items() if isinstance(k, str) and isinstance(v, str)},
+            "fields": fields}
+
+
+def _store_card(q: Query):
+    """(status, error or None, the card, the store's name) for a store route's
+    box= and rev=, a page that has been replaced being a 409. Callers hold _lock."""
+    box = _box(q.one("box"))
+    if box is None:
+        return 400, {"error": "bad box"}, None, None
+    magic = box.get("magic") or {}
+    if magic.get("kind") != "html":
+        return 404, {"error": "this card's box holds no page"}, None, None
+    if "rev" in q and q.one("rev") != str(magic["rev"]):
+        return 409, {"error": "this page was replaced"}, None, None
+    return 200, None, box, _widget_of(box) or STORE_PAGE
+
+
+def _get_magic_store(q: Query, _):
+    """What the page in the card's box kept: {box, rev, store: {local, fields}}."""
+    with _lock:
+        status, error, box, name = _store_card(q)
+        if error:
+            return status, error
+        bid, rev = box["id"], box["magic"]["rev"]
+    return Response(json.dumps({"box": bid, "rev": rev, "store": _store_read(bid, name)}).encode(),
+                    media_type="application/json", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+def _post_magic_store(q: Query, text: str):
+    """The page's store, whole: {store: {local: {key: text}, fields: {key:
+    value}}}, at most STORE_MAX bytes. Only from the board's own pages."""
+    if q.agent:
+        return 403, {"error": "a page's store is kept only by the board's own page"}
+    said = _widget_body(text)
+    store = said.get("store") if said is not None else None
+    local = store.get("local", {}) if isinstance(store, dict) else None
+    fields = store.get("fields", {}) if isinstance(store, dict) else None
+    if (not isinstance(local, dict) or not isinstance(fields, dict)
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in local.items())
+            or not all(isinstance(k, str) and (v is None or isinstance(v, (bool, str, list))) for k, v in fields.items())):
+        return 400, {"error": "a page's store is {local: {key: text}, fields: {key: value}}"}
+    data = json.dumps({"local": local, "fields": fields}).encode()
+    if len(data) > STORE_MAX:
+        return 413, {"error": f"a page's store is at most {STORE_MAX // 1024} KiB"}
+    with _lock:
+        status, error, box, name = _store_card(q)
+        if error:
+            return status, error
+        try:
+            _magic_write(_store_file(box["id"], name), data)
+        except OSError as e:
+            _error("storefail", box["id"], reason=e.strerror or type(e).__name__)
+            return 500, {"error": "the page's store could not be written"}
+        return 200, {"ok": True}
 
 
 def _sweep_upload_parts() -> None:
@@ -10822,18 +11379,20 @@ def _post_send(q: Query, text: str):
         if stay:
             msg["stay"] = True
         box["pending"].append(msg)
+        # the reader's own words answer the question the card asks about another
+        # card (see question cards); a message an agent sends answers nothing
+        if not by:
+            _asks_answered(box, msg["ts"])
         # a message takes the card back to Doing from Docked and Deferred, unless
         # the page says the reader put it there after pressing send (stay)
         if not stay:
             box["docked"] = False
             box["parked"] = False
-        # a message takes the card back to Doing, so a move held while the card
-        # was green (_green_move), the agent's, the person's or the section the
-        # claim remembered, is let go: the card stays in Doing with the message
-        # waiting. Not for a message sent with stay, which the person pressed
-        # before putting the card away: the held move is the later word
-        if not stay:
-            box.pop("move_after", None)
+        # any message of the person's is newer than a move the agent asked for
+        # while the card was green (_green_move), so that move is let go, a
+        # message sent with stay included: the person's press moves the card at
+        # once, so only the agent's move can be held
+        box.pop("move_after", None)
         _stamp_rest(box, msg["ts"])
         # fresh feedback lowers the ready-to-test marker: the reader has answered,
         # so any earlier "ready to try" no longer stands. This sits past the op
@@ -10845,6 +11404,9 @@ def _post_send(q: Query, text: str):
         # and a deferred turn dies here, since the reader has read and
         # answered: it must not resurface when the flag goes down
         box["state"] = "working" if _flag_live(box) else "queued"
+        # the held reply's turn died with it, and so does the sound a reminder
+        # asked of it: it must not ring for a later reply
+        box.pop("sound_due", None)
         box["ts"] = time.time()
         _state["next_mid"] += 1
         # untitled user-created meta box: its first message names it
@@ -10917,7 +11479,9 @@ def _post_send(q: Query, text: str):
 # again if their time went by. A card deleted for good takes them along.
 #
 # Each record: id, kind ("once" or "every", or "after" for a follow-up, see
-# follow-ups), text, by (the agent that set it),
+# follow-ups), text, by (the agent that set it), sound (gentle, attention or
+# urgent: the sound its post asks to ring when the reply to it reaches the
+# person; a reminder only, see a sound when a reminder goes off),
 # made, next (the next time it is due, seconds since 1970), zone (the IANA time
 # zone its times were last worked out in; a record from before zones has none,
 # which is this machine's own clock), fixed (a once time given with its own
@@ -10979,7 +11543,11 @@ SCHEDULE_PER_CARD = 20
 SCHEDULE_PER_BOARD = 200
 SCHEDULE_SENDER = "reminder"    # the agent name a post carried when it was put among a card's messages
 HISTORY_BOARD = "board"         # who acted, in the reminder history, for what the board's own clock did
-SCHEDULE_FIELDS = ("text", "at", "every", "until", "count")
+SCHEDULE_FIELDS = ("text", "at", "every", "until", "count", "sound")
+SCHEDULE_SOUND_WORDS = "sound is gentle, attention or urgent, or null to take the sound away"
+FOLLOWUP_SOUND_WORDS = ("a follow-up carries no sound: for a sound when a card's work is done, "
+                        "ask that card with POST /sound")
+_SOUND_UNASKED = object()       # a set or an edit that names no sound leaves the reminder's as it is
 SCHEDULE_COUNT_MAX = 10000      # due times in all, for a repeat that ends after a number of them
 SCHEDULE_SHOWN = 5              # upcoming times an answer gives unless asked for another number
 SCHEDULE_SHOWN_MAX = 500        # upcoming times one answer gives a schedule; the next page asks from past the last
@@ -11960,6 +12528,24 @@ def _sched_snooze(s: dict) -> dict | None:
     return z if ok else None
 
 
+def _sched_sound(s: dict) -> str | None:
+    """The sound a reminder rings when its reply reaches the person (gentle,
+    attention or urgent), or None for none and for one damaged on disk."""
+    level = s.get("sound")
+    return level if isinstance(level, str) and level in SOUND_LEVELS else None
+
+
+def _sched_set_sound(s: dict, sound) -> None:
+    """Keep a sound on a reminder, or take it away for None; _SOUND_UNASKED
+    leaves the reminder as it is."""
+    if sound is _SOUND_UNASKED:
+        return
+    if sound is None:
+        s.pop("sound", None)
+    else:
+        s["sound"] = sound
+
+
 def _sched_due_at(s: dict) -> float:
     """When a schedule next needs the board's look: its next time, or its
     snooze's when that is sooner; a follow-up's as _followup_due_at says."""
@@ -12005,6 +12591,8 @@ def _schedule_out(s: dict, waiting: bool = False) -> dict:
         out["once"] = True
     if s.get("paused"):
         out["paused"] = True
+    if _sched_sound(s) is not None:
+        out["sound"] = _sched_sound(s)
     if _a_time(s.get("last")):
         out["last"] = _sched_iso(s["last"], tz)
     if _a_time(s.get("lastDue")):
@@ -12053,6 +12641,25 @@ def _schedule_words(asked: dict):
     return words, None
 
 
+def _schedule_sound(asked: dict):
+    """The sound of a set or an edit: (level, None) for a level named (gentle,
+    attention or urgent, in any case), (None, None) for null or off, which
+    take a sound away, (_SOUND_UNASKED, None) when the body names none, or
+    (None, refusal) for anything else."""
+    if "sound" not in asked:
+        return _SOUND_UNASKED, None
+    sound = asked["sound"]
+    if sound is None:
+        return None, None
+    if isinstance(sound, str):
+        level = sound.strip().lower()
+        if level == "off":
+            return None, None
+        if level in SOUND_LEVELS:
+            return level, None
+    return None, (400, {"error": SCHEDULE_SOUND_WORDS})
+
+
 def _post_schedule(q: Query, text: str):
     # only an agent sets a schedule for now: no page of the board does. The
     # schedule is worked out before the board's lock is taken, since checking
@@ -12066,6 +12673,9 @@ def _post_schedule(q: Query, text: str):
     if refused:
         return refused
     words, refused = _schedule_words(asked)
+    if refused:
+        return refused
+    sound, refused = _schedule_sound(asked)
     if refused:
         return refused
     if "after" in asked or "latest" in asked:
@@ -12085,12 +12695,15 @@ def _post_schedule(q: Query, text: str):
                            fixed="at" in asked and _sched_has_offset(asked["at"]))
     except ValueError as refused:
         return 400, {"error": str(refused)}
-    return _run_state_request(_schedule_add, q, bid, words, plan, zone, now)
+    return _run_state_request(_schedule_add, q, bid, words, plan, zone, now, sound)
 
 
-def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float):
+def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float, sound=_SOUND_UNASKED):
     """Keep a schedule worked out by _post_schedule, under the board's lock:
-    the same request again is the one already kept."""
+    the same request again is the one already kept. A sound named on it is
+    not part of what makes two requests the same: the one kept takes the
+    new sound, or loses its own for null, so asking again with another
+    sound never makes a second reminder."""
     box = _box(bid)
     if box is None:
         return 400, {"error": f"no card {bid} on the board"}
@@ -12101,6 +12714,13 @@ def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float):
                  and s.get("until") == plan["until"] and s.get("count") == plan["count"]
                  and bool(s.get("fixed")) == plan["fixed"]), None)
     if same is not None:
+        if sound is not _SOUND_UNASKED and sound != _sched_sound(same):
+            before = _history_record(box, same)
+            _sched_set_sound(same, sound)
+            _history("changed", "edited", box, same, actor=_history_actor(q, box), ts=now, fields=["sound"],
+                     before=before)
+            _save()
+            _info("schedule", bid, outcome="edited", id=same["id"], fields="sound")
         return 200, {"ok": True, "id": same["id"], "next": _sched_iso(same["next"], _sched_tz(same)),
                      "added": False, **_schedule_answer(same, now)}
     if len(held) >= SCHEDULE_PER_CARD:
@@ -12112,6 +12732,7 @@ def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float):
     agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
     rec = {"id": sid, "kind": plan["kind"], "text": words, "by": agent, "made": now, "next": plan["first"],
            "said": plan["said"], "start": plan["start"], "zone": zone}
+    _sched_set_sound(rec, sound)
     if plan["rule"]:
         rec["rule"], rec["anchor"] = plan["rule"], plan["first"]
     for name in ("until", "count"):
@@ -12384,6 +13005,8 @@ def _post_schedule_snooze(q: Query, text: str):
                 s["zone"] = zone
             if fixed:
                 s["fixed"] = True
+            if _sched_sound(post) is not None:
+                s["sound"] = _sched_sound(post)
             _set_schedules(box, [*(box.get("schedules") or []), s])
         elif s.get("snoozeOnly"):
             s["next"] = at
@@ -12477,6 +13100,9 @@ def _post_schedule_edit(q: Query, text: str):
         words, refused = _schedule_words(asked)
         if refused:
             return refused
+    sound, refused = _schedule_sound(asked)
+    if refused:
+        return refused
     for _ in range(3):
         now = _sched_now()
         zone = _person_zone()
@@ -12494,6 +13120,8 @@ def _post_schedule_edit(q: Query, text: str):
             change = _schedule_change(seen, asked, now, _sched_zone(zone))
         except ValueError as refused:
             return 400, {"error": str(refused)}
+        if sound is not _SOUND_UNASKED:
+            change["sound"] = sound
         answer = _run_state_request(_schedule_apply, q, seen, change, words, zone, now, asked)
         if answer is not None:
             return answer
@@ -12549,6 +13177,8 @@ def _schedule_apply(q: Query, seen: dict, change: dict, words, zone, now: float,
     before = _history_record(box, s)
     if words is not None:
         s["text"] = words
+    if "sound" in change:
+        _sched_set_sound(s, change["sound"])
     plan = change["plan"]
     until, count = (plan["until"], plan["count"]) if plan else (change["until"], change["count"])
     if plan:
@@ -12648,6 +13278,10 @@ def _reminder_deliver(box: dict, s: dict, line: str, meta: dict, now: float,
     mid = _state["next_mid"]
     _state["next_mid"] += 1
     post = {"mid": mid, "id": s["id"], "text": s["text"], "line": line, "ts": time.time(), "reminder": meta}
+    if _sched_sound(s) is not None:
+        # the sound rings when the reply to this post reaches the person, in
+        # place of the reply chime (see a sound when a reminder goes off)
+        post["sound"] = _sched_sound(s)
     box.setdefault("reminder_pending", []).append(post)
     if bid not in _state["inbox"] and _state["busy"].get(box.get("project", "facilitator")) != bid:
         _state["inbox"].append(bid)
@@ -12944,6 +13578,8 @@ def _post_followup(q: Query, bid: str, asked: dict, words: str):
     if asked.keys() & {"at", "every", "until", "count"}:
         return 400, {"error": "a follow-up waits on a card's work, not on a time: "
                               "give after and latest, without at, every, until or count"}
+    if "sound" in asked:
+        return 400, {"error": FOLLOWUP_SOUND_WORDS}
     after = asked.get("after")
     if not isinstance(after, str) or not after.strip():
         return 400, {"error": 'after is the id of the card whose work it waits on, like "m12"'}
@@ -12988,7 +13624,7 @@ def _followup_add(q: Query, bid: str, after: str, words: str, latest: float, fix
     _state["next_schedule"] = int(_state.get("next_schedule", 1)) + 1
     agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
     rec = {"id": sid, "kind": "after", "text": words, "by": agent, "made": now, "next": latest,
-           "said": "", "start": latest, "zone": zone, "after": after}
+           "said": "", "start": latest, "zone": zone, "after": after, "afterTitle": other.get("title", "")}
     if fixed:
         rec["fixed"] = True
     _set_schedules(box, [*(box.get("schedules") or []), rec])
@@ -13044,21 +13680,49 @@ def _followups_on(bid: str) -> list:
             if s["kind"] == "after" and s["after"] == bid and _followup_ready(s) is None]
 
 
+def _server_name(sid: str) -> str:
+    """A paired server by the name the person gave it when pairing it, or by its
+    id when its record has none: what a mark through its door is said to be by."""
+    record = _remote.server(sid) if _remote is not None else None
+    return _agent_cut((record or {}).get("name")) or _agent_cut(sid)
+
+
+def _followup_title(s: dict, box: dict, card: dict | None) -> str:
+    """The title a follow-up's post names the card it waited on by. A card of a
+    paired server's project, waited on from a card that is not on that server,
+    goes by the title it had when the follow-up was set (afterTitle), or by its
+    id for a follow-up set before that title was kept: the server can rename
+    its card at any time, and those words must not reach an agent here. Any
+    other card goes by the title it has now, and a card that is gone by its id.
+    box is the card the follow-up is on, card the one it waits on. Callers hold
+    _lock."""
+    if card is None:
+        return s["after"]
+    there = _lane_server(card.get("project", "facilitator"))
+    if there and there != _lane_server(box.get("project", "facilitator")):
+        kept = s.get("afterTitle")
+        return kept if isinstance(kept, str) else s["after"]
+    return card.get("title", "")
+
+
 def _followups_orphaned(card: dict) -> None:
     """A card deleted for good: every follow-up waiting on its work is
     readied, to post at the board's next look that the card was deleted.
     Caller holds _lock and saves."""
     now = _sched_now()
-    for _, s in _followups_on(card["id"]):
-        s["ready"] = {"at": now, "why": "deleted", "title": card.get("title", "")}
+    for box, s in _followups_on(card["id"]):
+        s["ready"] = {"at": now, "why": "deleted", "title": _followup_title(s, box, card)}
 
 
 def _post_work_done(q: Query, text: str):
     """The agent working a card marks its work finished (see follow-ups). The
     mark is kept on the card, and every follow-up waiting on the card is
-    readied in the same save and posted at once. Answers {ok, box, workDone,
-    posted, later}: posted the follow-ups that posted now, later those that
-    post when they can (their card in the Bin, paused, or a save refused)."""
+    readied in the same save and posted at once. A sound the card asks for
+    (POST /sound) is marked, and rings now when the card already is the
+    person's turn, else when the reply lands. Answers {ok, box, workDone,
+    posted, later, sound}: posted the follow-ups that posted now, later those
+    that post when they can (their card in the Bin, paused, or a save
+    refused), sound {level, rang} or null when none waited."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
     bid = q.one("box")
@@ -13069,12 +13733,25 @@ def _post_work_done(q: Query, text: str):
         box = _box(bid)
         if box is None:
             return 400, {"error": f"no card {bid} on the board"}
-        agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
+        if q.remote_server is not None:
+            # a server's agent is named by the name the person gave the server when pairing it, never by
+            # one the server sends: the name reaches an agent here in the follow-up's post
+            agent = _server_name(q.remote_server)
+        else:
+            agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
         box["workDone"] = {"ts": now, "agent": agent}
         waiting = _followups_on(bid)
-        for _, s in waiting:
-            s["ready"] = {"at": now, "why": "done", "agent": agent, "title": box.get("title", "")}
+        for carrier, s in waiting:
+            s["ready"] = {"at": now, "why": "done", "agent": agent, "title": _followup_title(s, carrier, box)}
         _log("workdone", bid, "", agent=agent)
+        # a sound the card asks for is marked now and rings at the person's
+        # turn: at once when the card already is theirs, else when the reply lands
+        sound, rang = _sound_waiting(box), False
+        if sound is not None:
+            if not _a_time(sound.get("marked")):
+                sound["marked"] = now
+            if _sound_turn_now(box):
+                rang = _sound_ring(box, time.time())
         _save()
         _info("schedule", bid, outcome="workdone", followUps=len(waiting) or None)
         mark, posted = _work_done(box), []
@@ -13085,7 +13762,8 @@ def _post_work_done(q: Query, text: str):
             except SaveFailed:
                 break   # the mark is kept; the board's next look posts the rest
         return 200, {"ok": True, "box": bid, "workDone": mark, "posted": posted,
-                     "later": [s["id"] for _, s in waiting if s["id"] not in posted]}
+                     "later": [s["id"] for _, s in waiting if s["id"] not in posted],
+                     "sound": {"level": sound["level"], "rang": rang} if sound is not None else None}
 
 
 def _followup_head(s: dict, why: str, due: float, title: str, now: float) -> str:
@@ -13122,8 +13800,7 @@ def _followup_fire(box: dict, s: dict, now: float) -> bool:
             return False
         s["overdue"] = now
         why, due = "late", s["next"]
-        card = _followup_card(s["after"])
-        title = card.get("title", "") if card else s["after"]
+        title = _followup_title(s, box, _followup_card(s["after"]))
     else:
         _drop_schedule(box, s)
         why, due = ready["why"], ready["at"]
@@ -13136,6 +13813,183 @@ def _followup_fire(box: dict, s: dict, now: float) -> bool:
                       ended_by=marked if isinstance(marked, str) and marked else HISTORY_BOARD)
     _info("schedule", bid, outcome="posted", id=s["id"], repeat=False, followUp=why, late=round(now - due))
     return True
+
+
+# ---- a sound when a card's work is done -------------------------------------------
+# The person can ask, on a card, for a sound to play when that card's task is
+# done (POST /sound?box=ID[&level=...], by the agent working it). The card keeps
+# the request, sound {level, by, made}, beside its work-done mark; it is not one
+# of the card's schedules, which all need words and a time. One request to a
+# card: asking again changes the level, and level=off takes it away. No level is
+# gentle.
+#
+# It rings once, at the moment the done note reaches the person. The agent marks
+# the card's work done (POST /work-done, see follow-ups) as it posts that note,
+# and the mark stamps the request (marked). The ring is the board's one "card
+# turns to the person's turn" moment (_turn_to_you), the one the reply chime and
+# a phone's notification are made at: at the mark when the card already is the
+# person's turn, otherwise when the reply lands or the working flag drops under
+# a reply already posted. A request with no mark never rings, and a request
+# rings once: the card then keeps rang {level, at} in its place, and a page
+# that reads rang rise plays the sound in place of the reply chime for that
+# moment (card-logic.js, alertRings). Nothing plays where no page is open, and
+# the board does not ring again later.
+#
+# New code here never reads a card's lane key: who set the request is
+# _history_actor, and whether the lane holds the card is a look through
+# _state["busy"].
+#
+# a sound when a reminder goes off
+# A reminder or a repeat set with POST /schedule can carry a sound (gentle,
+# attention or urgent), kept on its record and shown by every answer that shows
+# the reminder. When it goes off its post carries the sound (_reminder_deliver:
+# a snoozed post too). The sound rings when the agent's reply to that post
+# reaches the person, which is the same moment as above (_turn_to_you): the
+# reply to the claim that handed the post over keeps the loudest sound among the
+# posts it answered on the card as sound_due, and the turn rings it, at once
+# when no working flag is up, else when the flag drops. A reply to anything
+# else, a note, a dismissal and a claim let go unanswered ring nothing, and so
+# does the reply to a post a snooze put off: that one rings when it goes off
+# again and the reply to it reaches the person. One
+# ring serves a reminder's sound and a finish sound that are both due, at the
+# louder level, as rang {level, at} in place of the reply chime; a repeat rings
+# again for each of its posts that is answered. The person's own message sent
+# under a live flag ends the held turn and the sound with it. A follow-up
+# carries no sound: a card's finish sound is asked with POST /sound.
+SOUND_LEVELS = ("gentle", "attention", "urgent")
+SOUND_LEVEL_ERROR = "level is gentle, attention or urgent, or off to take the sound away"
+
+
+def _sound_waiting(card: dict) -> dict | None:
+    """The sound a card asks for, {level, by, made} and marked once the mark has
+    come, or None for none and for a record damaged on disk."""
+    sound = card.get("sound")
+    if not isinstance(sound, dict) or sound.get("level") not in SOUND_LEVELS or not _a_time(sound.get("made")):
+        return None
+    return sound
+
+
+def _sound_rang(card: dict) -> dict | None:
+    """The last sound that rang for a card, {level, at}, or None."""
+    rang = card.get("rang")
+    if not isinstance(rang, dict) or rang.get("level") not in SOUND_LEVELS or not _a_time(rang.get("at")):
+        return None
+    return rang
+
+
+def _sound_reading(card: dict) -> dict:
+    """What a page's reading carries of a card's sound: sound {level, marked}
+    while one waits, rang {level, at} once one rang, both when both hold, and
+    nothing for neither."""
+    out = {}
+    waiting = _sound_waiting(card)
+    if waiting is not None:
+        out["sound"] = {"level": waiting["level"], "marked": _a_time(waiting.get("marked"))}
+    rang = _sound_rang(card)
+    if rang is not None:
+        out["rang"] = {"level": rang["level"], "at": rang["at"]}
+    return out
+
+
+def _sound_out(sound: dict) -> dict:
+    """A waiting sound as an answer shows it."""
+    return {"level": sound["level"], "by": sound.get("by") if isinstance(sound.get("by"), str) else "",
+            "made": sound["made"], "marked": sound["marked"] if _a_time(sound.get("marked")) else None}
+
+
+def _sound_row(card: dict) -> dict:
+    """The sound and the last ring a card has in /props and /links/all, as
+    copies: sound {level, by, made, marked} or null, rang {level, at} or null."""
+    waiting, rang = _sound_waiting(card), _sound_rang(card)
+    return {"sound": _sound_out(waiting) if waiting is not None else None,
+            "rang": {"level": rang["level"], "at": rang["at"]} if rang is not None else None}
+
+
+def _sound_ring(card: dict, at: float) -> bool:
+    """A sound rings as the card turns to the person: the card keeps rang in its
+    place, with a row in the transcript and a line in the log. True when one
+    rang. Two kinds of sound wait for this moment: the one the card asks for
+    once its work is marked done, and the one a reminder carries, left on the
+    card by the reply to it (sound_due, see a sound when a reminder goes off).
+    One ring serves both, at the louder level, and each that was waiting is
+    spent: the reminder's always, the card's own only when it was marked. A
+    ring for a reminder says why=reminder. Callers hold _lock and save."""
+    waiting = _sound_waiting(card)
+    finish = waiting["level"] if waiting is not None and _a_time(waiting.get("marked")) else None
+    due = _sound_due(card)
+    card.pop("sound_due", None)
+    level = _sound_louder(finish, due)
+    if level is None:
+        return False
+    card["rang"] = {"level": level, "at": at}
+    if finish is not None:
+        card.pop("sound", None)
+    more = {"why": "reminder"} if due == level else {}
+    _log("sound", card["id"], "", event="rang", level=level, **more)
+    _info("sound", card["id"], outcome="rang", level=level, **more)
+    return True
+
+
+def _sound_due(card: dict) -> str | None:
+    """The level a reminder's reply left on the card to ring at the person's
+    turn, or None for none and for one damaged on disk."""
+    level = card.get("sound_due")
+    return level if isinstance(level, str) and level in SOUND_LEVELS else None
+
+
+def _sound_louder(*levels) -> str | None:
+    """The loudest of the levels given (urgent over attention over gentle),
+    leaving out any that is not one; None when none is."""
+    known = [level for level in levels if isinstance(level, str) and level in SOUND_LEVELS]
+    return max(known, key=SOUND_LEVELS.index) if known else None
+
+
+def _sound_turn_now(card: dict) -> bool:
+    """Whether the card is the person's turn as it stands: the ball is theirs,
+    no working flag keeps it green and no lane holds it. A mark that comes now
+    rings at once."""
+    return (card.get("ball", "you") == "you" and not _flag_live(card)
+            and card["id"] not in _state["busy"].values())
+
+
+def _post_sound(q: Query, text: str):
+    """The agent working a card asks for a sound when its work is done, or takes
+    the request away (see a sound when a card's work is done). Answers {ok,
+    box, sound, added}, sound being {level, by, made, marked} and added false
+    when the same level already waited; with level=off, {ok, box, sound: null,
+    removed}."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    bid = q.one("box")
+    if not bid:
+        return 400, {"error": "name the card: box=ID"}
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": f"no card {bid} on the board"}
+        level = (q.one("level") or "gentle").strip().lower()
+        if level != "off" and level not in SOUND_LEVELS:
+            return 400, {"error": SOUND_LEVEL_ERROR}
+        waiting = _sound_waiting(box)
+        if level == "off":
+            removed = "sound" in box
+            if removed:
+                box.pop("sound", None)
+                _log("sound", bid, "", event="off")
+                _save()
+                _info("sound", bid, outcome="off")
+            return 200, {"ok": True, "box": bid, "sound": None, "removed": removed}
+        if waiting is not None and waiting["level"] == level:
+            return 200, {"ok": True, "box": bid, "sound": _sound_out(waiting), "added": False}
+        if waiting is not None:
+            waiting["level"] = level
+            _log("sound", bid, "", event="changed", level=level)
+        else:
+            box["sound"] = {"level": level, "by": _history_actor(q, box), "made": time.time()}
+            _log("sound", bid, "", event="set", level=level)
+        _save()
+        _info("sound", bid, outcome="set", level=level)
+        return 200, {"ok": True, "box": bid, "sound": _sound_out(box["sound"]), "added": True}
 
 
 # ---- reminder history -------------------------------------------------------------
@@ -13410,15 +14264,16 @@ def _post_reply(q: Query, text: str):
             return 400, {"error": "bad box"}
         if "quiet" in q:
             return 400, {"error": "quiet replies were removed; send progress as a normal /reply under /working"}
-        # doing=1 is the agent keeping the card in Doing with this reply: the
-        # section the person put it in (held for the moment the claim ends,
-        # _filed) is let go. Only the literal 1 counts, and any other value is
-        # refused before anything is stored, so an agent never thinks it kept
-        # a card it did not
+        # doing=1 is the agent bringing the card back to Doing with this reply,
+        # when what it says needs the person: a card in Done, Docked or Deferred
+        # stays there under the reply otherwise, and the answer names the
+        # section (filed). Only the literal 1 counts, and any other value is
+        # refused before anything is stored, so an agent never thinks it
+        # brought back a card it did not
         keep = False
         if "doing" in q:
             if q.one("doing") != "1":
-                return 400, {"error": "doing is 1, to keep the card in Doing, or left out"}
+                return 400, {"error": "doing is 1, to bring the card back to Doing, or left out"}
             keep = bool(q.agent)
         # the summary strip is optional as of 20260821: the person had
         # the summary box taken off the card, so nothing displays it and
@@ -13434,10 +14289,8 @@ def _post_reply(q: Query, text: str):
         # lost finds the claim gone (its first copy let it go), or a newer claim
         # in its place, and is refused before anything is stored
         claim = q.one("claim")
-        if claim:
-            rec = (_state.get("ack") or {}).get(lane) or {}
-            if _state["busy"].get(lane) != bid or rec.get("box") != bid or rec.get("token") != claim:
-                return 409, {"error": "the claim this reply was written for is no longer held", "held": False}
+        if claim and not _held_under(lane, bid, claim):
+            return 409, {"error": "the claim this reply was written for is no longer held", "held": False}
         # a reply the lane's operator posts with no claim, for work its agent
         # started that ended after the card's turn (agent_operator/cards.py,
         # post_result), names three conditions, each checked before anything is
@@ -13493,6 +14346,14 @@ def _post_reply(q: Query, text: str):
         unsure = _unsure_titles(q, refs, *versions)
         if unsure:
             return 409, {"error": unsure}
+        # asks for:: before a title says the card asks the person about work on
+        # that card (see question cards). Only an agent's reply asks, and its
+        # title must name another card of this project that is on the board,
+        # else the reply is refused before anything is kept
+        asked = _card_ref_asks(*versions) if q.agent else set()
+        refused = _asks_refused(box, refs, asked) if asked else ""
+        if refused:
+            return 409, {"error": refused}
         _last_wait[lane] = time.time()  # a reply proves that agent is alive too
         _set_reply_variants(box, text, short)
         if refs:
@@ -13525,16 +14386,28 @@ def _post_reply(q: Query, text: str):
         # a claim that handed over a reminder that went off: the reply is what
         # the agent did about it, so a card resting in Done, Docked or Deferred
         # comes back to Doing for the person to see it (_to_doing). The claim
-        # already brought it there when it turned the card green (_lit), and no
-        # move takes a green card out (_green_move); a move the agent asked for
-        # under the claim is made after the reply (_move_after). Any other
-        # reply leaves the card where it is: one under a live flag keeps a
+        # already brought it there when it turned the card green (_lit); a move
+        # the agent asked for under the claim is made after the reply
+        # (_move_after). Any other reply leaves the card where it is, a card
+        # the person put away included: the agent says with doing=1, or with
+        # /doing, when the reply needs them. One under a live flag keeps a
         # green the card already had, and one with no flag turns it yellow
         reminded = _state["busy"][lane] == bid and bool(box.get("reminder_held"))
         # the posts it handed over, which the release below takes off the
         # card's reminder queue: each answered, in the reminder history
         handed = set(box.get("reminder_held") or []) if reminded else set()
         settled = [m for m in box.get("reminder_pending") or [] if m.get("mid") in handed]
+        # a reminder that carries a sound rings it when this reply reaches the
+        # person, in place of the reply chime: the loudest one among those
+        # answered is kept on the card for the turn (_sound_ring), which comes
+        # just below with no working flag live, or when the flag drops. A post
+        # a snooze put off rings nothing now, since this reply only says when
+        # it comes back: it rings when it goes off again and that is answered
+        put_off = {z.get("mid") for z in map(_sched_snooze, _card_schedules(box)) if z is not None}
+        due = _sound_louder(box.get("sound_due"),
+                            *(m.get("sound") for m in settled if m.get("mid") not in put_off))
+        if due is not None:
+            box["sound_due"] = due
         _release_claim(box, for_answer=True)
         if reminded or keep:
             _to_doing(box)
@@ -13582,16 +14455,24 @@ def _post_reply(q: Query, text: str):
              answered=box["answered"], agent_kind=_agent_kind(answerer),
              **({"agent": answerer} if answerer else {}),
              **({"reply_refs": refs} if refs else {}))
-        # the reply ended the claim: a move held on the card, the agent's, the
-        # person's or the section the claim remembered, is made now, when no
-        # working flag keeps the card green, unless the agent keeps it in Doing
+        # the reply ended the claim: a move the agent held on the card is made
+        # now, when no working flag keeps the card green, unless the agent
+        # brought the card back to Doing. The section the card stands in is read
+        # first, so a move the agent asked for itself is never reported as the
+        # person's
         if keep:
             box.pop("move_after", None)
+        filed = _section_of(box)
         _move_after(box)
-        _link_refs(box, refs, _agent_cut(q.one("agent")) or answerer or "", now, _card_ref_kinds(text, box["reply_short"]))
+        linker = _agent_cut(q.one("agent")) or answerer or ""
+        _link_refs(box, refs, linker, now, _card_ref_kinds(text, box["reply_short"]))
+        if asked:
+            _ask_links(box, refs, asked, now, linker)
         answer = {"ok": True, "replyId": box["reply_id"], "after": followed} if op else {"ok": True}
         if keep:
             answer["doing"] = True
+        elif filed:
+            answer["filed"] = filed
         if op:
             _op_commit(op, fp, "reply", bid, answer)
         _save()
@@ -13633,9 +14514,8 @@ def _post_release(q: Query, text: str):
         if box is None:
             return 400, {"error": "bad box"}
         lane = box.get("project", "facilitator")
-        rec = (_state.get("ack") or {}).get(lane) or {}
         claim = q.one("claim")
-        if _state["busy"].get(lane) != bid or (claim and (rec.get("box") != bid or rec.get("token") != claim)):
+        if _state["busy"].get(lane) != bid or (claim and not _held_under(lane, bid, claim)):
             return 409, {"error": "the lane holds no such claim on this card", "held": False}
         _release_claim(box)
         _state["ack"][lane] = None
@@ -13827,28 +14707,26 @@ def _post_done(q: Query, text: str):
         held = _green_move(q, box, "done" if want else None)
         if held:
             return held
-        box["done"] = want
-        if box["done"]:
-            box["docked"] = False
-            box["parked"] = False
-            box["testing"] = False   # a done card is not awaiting a test
-        _stamp_rest(box, time.time())
-        _log("done" if box["done"] else "undone", bid, "")
+        if want:
+            _mark_box_done(box)
+        else:
+            box["done"] = False
+            _stamp_rest(box, time.time())
+            _log("undone", bid, "")
         _save()
         return 200, {"ok": True}
 
 
 def _post_doing(q: Query, text: str):
-    """The lane's agent keeps a card in Doing: whatever section the person put
-    it in, held for the moment its claim ends (move_after, by "filed" or
-    "person", the claim's filed field) or already made, is let go, and a card in
-    Done, Docked or Deferred comes back to Doing the way their own routes take
-    it out (_to_doing). Under the claim or after the answer, with or without a
-    reply: the one call that works on a server too, where /done and /dock are
-    not the agent's. A page asks 403, since a page has the sun and the moves
-    back; a card not on the board is 400. Answers {ok, doing: true, sections};
-    a card already in Doing with nothing held changes nothing and says the
-    same."""
+    """The lane's agent brings a card back to Doing when its reply needs the
+    person: a move it asked for under its claim and has not made yet
+    (move_after) is let go, and a card in Done, Docked or Deferred, where the
+    person put it, comes back to Doing the way their own routes take it out
+    (_to_doing). Under the claim or after the answer, with or without a reply:
+    the one call that works on a server too, where /done and /dock are not the
+    agent's. A page asks 403, since a page has the sun and the moves back; a
+    card not on the board is 400. Answers {ok, doing: true, sections}; a card
+    already in Doing with nothing held changes nothing and says the same."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
     bid = q.one("box")
@@ -13860,7 +14738,7 @@ def _post_doing(q: Query, text: str):
         before = _section_of(box)
         _to_doing(box)
         if held or before:
-            _log("keep", bid, "agent kept the card in Doing")
+            _log("keep", bid, "agent brought the card back to Doing")
             _save()
         return 200, {"ok": True, "doing": True, **_section_fields(box)}
 
@@ -13874,19 +14752,18 @@ def _post_working(q: Query, text: str):
         box = _box(bid)
         if box is None:
             return 400, {"error": "bad box"}
+        was = _green_now(box)
         box["flag"] = q.one("v", "1") == "1"
         if box["flag"]:
             _green(box)
-            # raised, even again or over its lane's claim, the flag brings the
-            # card to Doing, and the agent has chosen to work on it: a move it
-            # asked for while it held the card by its claim alone, and the
-            # section the claim remembered, are let go (_green_move). The flag
-            # keeps the card green from here, and the agent's move out of Doing
-            # is refused until it is off. A move the person made is theirs and
-            # waits for the flag to drop
-            if (box.get("move_after") or {}).get("by") != "person":
-                box.pop("move_after", None)
-            _lit(box, False)
+            # raised, the flag brings a card that was not green to Doing; one
+            # that was green already, under the claim or an earlier flag, stays
+            # where the person put it. The agent has chosen to work on the card,
+            # so a move it asked for while it held the card by its claim alone
+            # is let go (_green_move). The flag keeps the card green from here,
+            # and the agent's move out of Doing is refused until it is off
+            box.pop("move_after", None)
+            _lit(box, was)
         # v=0 is one of the two ways out of green, so the sweep runs
         # right here and a deferred turn is handed over at once. v=1
         # raises the flag again, so a deferred card just keeps
@@ -14305,7 +15182,8 @@ def _get_links_all(q: Query, _):
             cards.append({"id": card["id"], "title": card.get("title", ""),
                           "project": card.get("project", "facilitator"), "section": _section_name(card),
                           "made": made, "changed": changed,
-                          **{name: _card_prop(card, name) for name in CARD_PROPS}, "workDone": _work_done(card)})
+                          **{name: _card_prop(card, name) for name in CARD_PROPS}, "workDone": _work_done(card),
+                          **_sound_row(card)})
         now = time.time()
     links.sort(key=lambda link: link["ts"])   # stable, so a tie keeps board order
     return 200, {"now": now, "cards": cards, "links": links}
@@ -14326,7 +15204,8 @@ def _get_props(q: Query, _):
         return 200, {"id": bid, "title": card.get("title", ""),
                      "project": card.get("project", "facilitator"), "section": _section_name(card),
                      "made": made, "changed": changed,
-                     **{name: _card_prop(card, name) for name in CARD_PROPS}, "workDone": _work_done(card)}
+                     **{name: _card_prop(card, name) for name in CARD_PROPS}, "workDone": _work_done(card),
+                     **_sound_row(card)}
 
 
 def _post_props(q: Query, text: str):
@@ -14551,11 +15430,13 @@ def _post_create(q: Query, text: str):
 # servers), source, at}. source is "existing" for a lane's folder the board
 # already had when it first ran with this (so nothing from before is asked
 # again), "accepted" for a folder the person trusted in the picker, and
-# "sample" for the sample project's folder the board made itself. A folder on
-# this Mac is kept by its real path; a server's by the real path its link named.
+# "sample" for the sample project's folder the board made itself, and "moved"
+# for the new path of a renamed folder whose old path only Claude Code's record
+# trusted (_trust_follow). A folder on this Mac is kept by its real path; a
+# server's by the real path its link named.
 # A folder on this Mac is also trusted when Claude Code's own record says so
 # (_claude_trusts); that record is only ever read.
-TRUST_SOURCES = ("existing", "accepted", "sample")
+TRUST_SOURCES = ("existing", "accepted", "sample", "moved")
 TRUSTED_KEPT = 5000                  # entries the record holds; past that the oldest accepted go
 CLAUDE_TRUST_FLAG = "hasTrustDialogAccepted"
 CLAUDE_CONFIG_MAX = 64 * 1024 * 1024     # bytes of Claude Code's record read at most
@@ -14594,6 +15475,29 @@ def _trust(server: str, folder: str, source: str) -> bool:
         oldest = next((i for i, e in enumerate(kept) if e.get("source") == "accepted"), 0)
         del kept[oldest]
     return True
+
+
+def _trust_follow(old: str, new: str, claude: bool) -> None:
+    """A project's folder of this Mac was renamed from old to new: the board's
+    entry for the old path takes the new path, keeping its source, its time and
+    its place in the record, so the new path is trusted as the old one was and
+    the old path is trusted no longer (a folder made there later is asked about
+    afresh). When the new path is already trusted the old entry is dropped, so
+    it is never entered twice. With no entry for the old path, only Claude
+    Code's record (claude, looked up by the caller outside the lock) trusted it,
+    and the new path gets a moved entry. A server's entry for the same path is
+    left alone. Callers hold _lock and save."""
+    old, new = _trust_dir("", old), _trust_dir("", new)
+    kept = _state.setdefault("trusted_folders", [])
+    had = next((e for e in kept if isinstance(e, dict) and e.get("dir") == old and not e.get("server")), None)
+    if had is None:
+        if claude:
+            _trust("", new, "moved")
+        return
+    if _trusted_by_board("", new):
+        kept.remove(had)
+    else:
+        had["dir"] = new
 
 
 def _trust_existing() -> list:
@@ -14697,6 +15601,355 @@ def _folder_here(text: str) -> Path | None:
     except (OSError, RuntimeError, ValueError):
         return None
     return d if d.is_dir() and _inside(d, _home()) else None
+
+
+# ---- folder identity ---------------------------------------------------------------
+# A project keeps its folder as a path (its dir), and the person can rename the
+# folder in Finder with the board open or closed. So a project of this Mac also
+# keeps what the folder is, its folder_id: the file id (ino) and creation time
+# (born) of the folder, and the same pair for its .git entry (git, null when it
+# had none). A rename keeps a folder where it is in its parent, with its id and
+# its creation time. When the path is gone, the board looks in the old path's
+# parent, and only there, for the one real folder with that identity and the same
+# .git (_find_renamed), and follows it (the folder watch, below). It never
+# searches the disk: a file id alone is not stable across every file system or
+# every mount, so it is used only to recognise a folder in its own parent, always
+# with the creation time and the .git entry, and a changed id can only make the
+# board unsure, never make it attach another folder. Where the system reports no
+# creation time (a Linux board) there is no identity and nothing repairs itself.
+FOLDER_LOOK = 5          # seconds between the folder watch's looks at the projects' folders
+# what the board last found wrong with a lane's folder, in memory only: lane ->
+# {kind: gone | replaced | unsure, was: the stored path, now: the one folder it
+# may have been renamed to, when there is one}. A lane in it starts no agent
+_folder_trouble: dict = {}
+
+
+def _birth(st) -> float | None:
+    """The creation time a stat result carries, or None on a system that
+    reports none. One function, so a test can say there is none."""
+    return getattr(st, "st_birthtime", None)
+
+
+def _folder_identity(path: str) -> dict | None:
+    """{ino, born, git} for the real folder at path: its file id and creation
+    time, and the same two for its .git entry (a folder, or a file in a
+    worktree), or None when it has none. None for a link, a non-folder, a path
+    that is not there and a system that gives no creation time."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    born = _birth(st)
+    if not stat.S_ISDIR(st.st_mode) or born is None:
+        return None
+    git = None
+    try:
+        entry = os.lstat(os.path.join(path, ".git"))
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return None
+    else:
+        git_born = _birth(entry)
+        if git_born is None:
+            return None
+        git = {"ino": entry.st_ino, "born": git_born}
+    return {"ino": st.st_ino, "born": born, "git": git}
+
+
+def _same_folder(here: dict | None, identity: dict | None) -> bool:
+    return bool(here and identity and here.get("ino") == identity.get("ino") and here.get("born") == identity.get("born"))
+
+
+def _same_git(had: dict | None, has: dict | None) -> bool:
+    """Whether two identities have the same .git entry: both none, or both the
+    same file id and creation time."""
+    a, b = (had or {}).get("git"), (has or {}).get("git")
+    return (a is None and b is None) or (isinstance(a, dict) and isinstance(b, dict)
+                                         and a.get("ino") == b.get("ino") and a.get("born") == b.get("born"))
+
+
+def _usable_folder(real: str, taken: dict, lane: str) -> bool:
+    """Whether a folder the board found may be a project's: its real path inside
+    the home folder with no hidden part, as the folder picker fences a folder,
+    and not the folder of any other lane (another project's, a run.config.json
+    lane's or the checkout's), which taken maps by lane."""
+    top = _home()
+    d = Path(real)
+    return _inside(d, top) and d != top and not _hidden_below(d, top) \
+        and real not in {os.path.realpath(v) for k, v in taken.items() if k != lane}
+
+
+def _find_renamed(lane: str, folder: str, identity: dict | None, taken: dict) -> tuple:
+    """What a project's folder is now, read from the disk (never under _lock):
+
+      ("ok", None)       the folder is at its path, or something is and nothing
+                         can tell it from the folder (no identity recorded, or no
+                         creation time to read)
+      ("moved", path)    exactly one real folder in the old path's parent has the
+                         stored identity, with the same .git, in a place a project
+                         may use: the folder was renamed, and path is its real path
+      ("replaced", None) another real folder is at the path, and the folder is
+                         nowhere in the parent
+      ("gone", None)     nothing is at the path, or no link or file is a folder,
+                         and the folder is nowhere in the parent
+      ("unsure", path)   one folder is the one, but it fails a check (its .git is
+                         not the one it had, its place is hidden or outside the
+                         home folder, or it is another lane's folder): path names it
+      ("unsure", None)   more than one folder could be it
+
+    taken maps every lane to its folder; this lane's own is not another's. The
+    parent is read with scandir, matching each entry's id first and confirming
+    with lstat, so a big folder costs one pass."""
+    try:
+        is_folder = stat.S_ISDIR(os.lstat(folder).st_mode)
+    except OSError:
+        is_folder = False
+    if is_folder:
+        here = _folder_identity(folder)
+        if identity is None or here is None or _same_folder(here, identity):
+            return "ok", None
+    if identity is None or not isinstance(identity.get("ino"), int):
+        return "gone", None
+    found = []
+    try:
+        with os.scandir(os.path.dirname(folder)) as entries:
+            for entry in entries:
+                try:
+                    if entry.inode() != identity["ino"] or not entry.is_dir(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                known = _folder_identity(entry.path)
+                if _same_folder(known, identity):
+                    found.append((entry.path, known))
+    except OSError:
+        return "gone", None
+    if len(found) > 1:
+        return "unsure", None
+    if not found:
+        return ("replaced" if is_folder else "gone"), None
+    path, known = found[0]
+    real = os.path.realpath(path)
+    if not _same_git(identity, known) or not _usable_folder(real, taken, lane):
+        return "unsure", real
+    return "moved", real
+
+
+# ---- the folder watch --------------------------------------------------------------
+# Every FOLDER_LOOK seconds, and once before the board answers anything, the
+# board looks at the folder of each project of this Mac (_folder_look). A folder
+# renamed in place is followed at once: the project's dir and name, its folder
+# identity and the board's trust of the folder move to the new path (_trust_follow),
+# the revision moves, and the change is saved and logged. The project's id, its
+# cards, tabs, pages and workspaces are keyed by the id and need no change. A
+# folder that is not certainly the renamed one changes nothing: the project
+# carries a status in _folder_trouble, the board starts no agent for it
+# (_wanted_lanes), and the pages say so on the project (folderTrouble, in each
+# reading). A wanted lane is looked at again just before its answer is built
+# (_wanted_now), so a card sent within a few seconds of a rename starts in the
+# right folder. The disk is read outside _lock; the project is changed under it,
+# only when its dir and identity are still what the look read.
+_folder_said: set = set()
+_shown_home = ""    # the home folder as the last look read it, which the readings write a path under it from
+
+
+def _folder_shown(path: str) -> str:
+    """A path as the pages show it: from the home folder as ~, else whole. No
+    disk is read, so a reading under _lock can call it."""
+    home = _shown_home.rstrip("/")
+    if home and (path == home or path.startswith(home + "/")):
+        return "~" + path[len(home):]
+    return path
+
+
+def _folder_trouble_reading() -> dict:
+    """{lane: {kind, was, now}} for each lane whose folder is in question, the
+    paths as the pages show them (now only when one folder may be the renamed
+    one): what both readings carry as folderTrouble while there is one, and
+    what the line on the project says. Callers hold _lock."""
+    return {lane: {"kind": t["kind"], "was": _folder_shown(t["was"]),
+                   **({"now": _folder_shown(t["now"])} if t.get("now") else {})}
+            for lane, t in _folder_trouble.items()}
+
+
+def _folder_look(only=None) -> bool:
+    """One look at the folder of each project of this Mac (only: those lanes, when
+    given), and what follows: a renamed folder followed, a status set, changed or
+    taken away, an identity recorded or refreshed. True when anything changed.
+    A look that fails is written down once for each kind of failure and changes
+    nothing."""
+    try:
+        return _folder_look_here(only)
+    except Exception as error:
+        if type(error).__name__ not in _folder_said:
+            _folder_said.add(type(error).__name__)
+            _error("folderwatch", **_crash_fields(error))
+        return False
+
+
+def _folder_look_here(only) -> bool:
+    global _shown_home
+    _shown_home = str(_home())
+    with _lock:
+        mine = [(p["id"], p["dir"], p.get("folder_id")) for p in _state.get("projects", [])
+                if isinstance(p, dict) and not p.get("server") and isinstance(p.get("dir"), str) and p["dir"]
+                and (only is None or p["id"] in only)]
+        taken = dict(_lane_pwds())
+    if not mine:
+        return False
+    looks = []
+    for lane, folder, identity in mine:
+        status, path = _find_renamed(lane, folder, identity, taken)
+        here = _folder_identity(folder) if status == "ok" else None
+        there = _folder_identity(path) if status == "moved" else None
+        claude = _claude_trusts(folder) if status == "moved" else False
+        looks.append((lane, folder, identity, status, path, here, there, claude))
+    changed = False
+    with _lock:
+        projects = {p.get("id"): p for p in _state.get("projects", []) if isinstance(p, dict)}
+        for lane, folder, identity, status, path, here, there, claude in looks:
+            p = projects.get(lane)
+            if p is None or p.get("server") or p.get("dir") != folder or p.get("folder_id") != identity:
+                continue    # changed since it was read: the next look reads it again
+            if status == "moved":
+                if there is None:
+                    continue
+                if path in {d for other, d in _lane_pwds().items() if other != lane}:
+                    status = "unsure"       # another lane took that folder since
+                else:
+                    _follow_folder(p, path, there, claude)
+                    changed = True
+                    continue
+            if status == "ok":
+                if lane in _folder_trouble:
+                    del _folder_trouble[lane]
+                    _info("folder", change="found")
+                    changed = True
+                if here is not None and here != identity:
+                    p["folder_id"] = here   # recorded the first time, and the .git entry made again
+                    changed = True
+                continue
+            trouble = {"kind": status, "was": folder, **({"now": path} if path else {})}
+            if _folder_trouble.get(lane) != trouble:
+                _folder_trouble[lane] = trouble
+                _info("folder", change=status)
+                changed = True
+        if changed:
+            _save()
+    if changed:
+        _folders_changed()
+    return changed
+
+
+def _follow_folder(p: dict, path: str, identity: dict | None, claude: bool) -> None:
+    """The project p (of this Mac) follows its folder, renamed to path, which has
+    identity: its dir, name and identity are set, the board's trust moves with
+    it (_trust_follow; claude says Claude Code's record alone trusted the old
+    path), and its status is taken away. The id, and with it the cards, tabs,
+    pages and workspaces, stay. Callers hold _lock and save."""
+    old = p["dir"]
+    p["dir"], p["name"] = path, Path(path).name
+    if identity:
+        p["folder_id"] = identity
+    else:
+        p.pop("folder_id", None)
+    _trust_follow(old, path, claude)
+    _folder_trouble.pop(p["id"], None)
+    _info("folder", change="followed")
+
+
+def _take_folder(p: dict, path: str, identity: dict | None) -> None:
+    """The project p takes a folder the person chose that is not the one it had:
+    its dir, name and identity are set and its status is taken away. The board's
+    trust entry for the old path is dropped (unless another project has that
+    folder), and the new folder is not trusted by it: Claude Code's question is
+    asked when the project opens, unless Claude Code already trusts the folder.
+    Callers hold _lock and save."""
+    old = p["dir"]
+    p["dir"], p["name"] = path, Path(path).name
+    if identity:
+        p["folder_id"] = identity
+    else:
+        p.pop("folder_id", None)
+    if not any(other is not p and isinstance(other, dict) and not other.get("server") and other.get("dir") == old
+               for other in _state.get("projects", [])):
+        gone = _trust_dir("", old)
+        _state["trusted_folders"] = [e for e in _state.get("trusted_folders") or []
+                                     if not (isinstance(e, dict) and e.get("dir") == gone and not e.get("server"))]
+    _folder_trouble.pop(p["id"], None)
+    _info("folder", change="chosen")
+
+
+def _post_project_folder(q: Query, text: str):
+    """POST /project-folder?project=ID[&confirm=1], body a folder: the person
+    points a project of this Mac at its folder, from the line on a project whose
+    folder is in question (Find folder, Use it). Only the board's own page asks
+    this: an agent is refused (403). The folder is fenced as the folder picker
+    fences one (a folder inside home, not hidden), and another lane's is refused
+    (409, naming it). A folder with the project's stored identity is the folder:
+    the project follows it exactly as the folder watch follows a rename, trust
+    included. Any other folder, or a project
+    with no identity recorded, answers 409 {error: different folder} until it is
+    asked again with confirm, when the project takes it (_take_folder). Only a
+    project whose folder is in question is pointed at another folder."""
+    if q.agent:
+        return 403, {"error": "only the board's own page points a project at a folder"}
+    lane = q.one("project")
+    d = _folder_here(text)
+    if d is None or _hidden_below(d, _home()):
+        return 400, {"error": "body must be a folder under home"}
+    path = str(d)
+    with _lock:
+        p = next((p for p in _state.get("projects", []) if isinstance(p, dict) and p.get("id") == lane), None)
+        if p is None:
+            return 404, {"error": "unknown project"}
+        if p.get("server"):
+            return 400, {"error": "only a project of this Mac has its folder found again"}
+        old, stored = p.get("dir"), p.get("folder_id")
+        taken = {other: folder for other, folder in _lane_pwds().items() if other != lane}
+    for other, folder in taken.items():
+        if os.path.realpath(folder) == path:
+            return 409, {"error": "that folder is already a project", "project": other}
+    identity = _folder_identity(path)
+    certain = bool(stored) and _same_folder(identity, stored) and _same_git(identity, stored)
+    claude = _claude_trusts(old) if certain and old != path else False
+    confirm = q.one("confirm") == "1"
+    with _lock:
+        p = next((p for p in _state.get("projects", []) if isinstance(p, dict) and p.get("id") == lane), None)
+        if p is None or p.get("dir") != old or p.get("folder_id") != stored:
+            return 409, {"error": "this project changed meanwhile; try again"}
+        if certain:
+            if old == path:
+                if lane in _folder_trouble:
+                    del _folder_trouble[lane]
+                    _save()
+                return 200, {"ok": True, "id": lane, "dir": path, "name": p.get("name")}
+            _follow_folder(p, path, identity, claude)
+        else:
+            if lane not in _folder_trouble:
+                return 409, {"error": "this project's folder is not in question"}
+            if not confirm:
+                return 409, {"error": "different folder"}
+            _take_folder(p, path, identity)
+        _save()
+        name = p["name"]
+    _folders_changed()
+    return 200, {"ok": True, "id": lane, "dir": path, "name": name}
+
+
+def _folders_changed() -> None:
+    """The folders the answer to this Mac's operator's poll names may differ now:
+    its held poll goes home with them at once."""
+    remote = _remote
+    if remote is not None:
+        remote.nudge_mac()
+
+
+def _folder_watch() -> None:
+    """The folder watch's thread, from the start until the stop."""
+    while not _STOPPING.wait(FOLDER_LOOK):
+        _folder_look()
 
 
 def _trust_folder_of(q: Query, text: str):
@@ -14824,6 +16077,9 @@ def _post_project(q: Query, text: str, found: dict | None = None, sample: bool =
             d = None
     if found is None and (d is None or not d.is_dir() or not _inside(d, home)):
         return 400, {"error": "body must be a folder under home"}
+    # what the folder is, so a rename of it is followed (folder identity); read
+    # here, with no lock held. A server's folder keeps none
+    identity = _folder_identity(str(d)) if found is None else None
     with _lock:
         # a taken id walks numbered suffixes until free; built-in lane
         # ids (hidden internal lanes included) and stored project ids
@@ -14835,7 +16091,7 @@ def _post_project(q: Query, text: str, found: dict | None = None, sample: bool =
             while f"{slug}-{n}" in taken:
                 n += 1
             slug = f"{slug}-{n}"
-        record = {"id": slug, "name": name, "dir": str(d)}
+        record = {"id": slug, "name": name, "dir": str(d), **({"folder_id": identity} if identity else {})}
         if found is not None:
             record = {"id": slug, "name": name, "dir": found["dir"], "server": found["server"],
                       **({"git": found["git"]} if found.get("git") else {})}
@@ -14983,14 +16239,28 @@ class OperatorPollRoute:
                                        heard=remote.mac_heard)
 
 
+def _wanted_folders() -> dict:
+    """{lane: folder} for every lane of this Mac that is not in question (the
+    folder watch): the folder each lane's agent is to run in now. This Mac's
+    operator holds a running agent to it, and ends one whose lane is in it no
+    longer or names another folder (lanes.py, follow_folders). A paired server's
+    lanes are not here: the answer to a server's poll names none."""
+    with _lock:
+        return {lane: str(folder) for lane, folder in _lane_pwds().items()
+                if lane not in _folder_trouble and not _lane_server(lane)}
+
+
 async def _wanted_answer() -> dict:
     """What a proven poll of this Mac's operator is answered with besides its
     questions: the lanes it is to start an agent for (_wanted_lanes), the agent
     model setting (_agent_model_now), the auto-handoff threshold (_handoff_now,
-    left out by a copy of the board without agent_names.py), and setup: "again"
-    once after the person asked for the downloads that failed to be tried again
-    (the downloads the agents wait on, below)."""
+    left out by a copy of the board without agent_names.py), the folder of each
+    of its lanes (_wanted_folders, read after the wanted lanes, whose look at
+    their folders may have followed a rename), and setup: "again" once after
+    the person asked for the downloads that failed to be tried again (the
+    downloads the agents wait on, below)."""
     answer = {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now()}
+    answer["folders"] = await run_in_threadpool(_wanted_folders)
     handoff = _handoff_now()
     if handoff is not None:
         answer["handoff"] = handoff
@@ -15274,7 +16544,7 @@ def _post_delete(q: Query, text: str):
 # what a card holds that only some other hand could have put there: a reminder, a magic
 # box, the agent's context strip, a link from it (and one to it, which the other card
 # holds), its work-done mark or its worktree. /discard leaves a card holding any of them
-_DISCARD_KEEPS = ("schedules", "magic", "context", "links", "workDone", "worktree")
+_DISCARD_KEEPS = ("schedules", "magic", "context", "links", "workDone", "worktree", "sound")
 
 
 def _post_discard(q: Query, text: str):
@@ -15316,13 +16586,6 @@ def _post_bin(q: Query, text: str):
         _bin_box(box)
         _save()
         return 200, {"ok": True, "box": bid, "rev": _state["rev"]}
-
-
-def _section_name(card: dict) -> str:
-    """The section a card is in, by its flags: the one rule the Bin's list and
-    the search index both read it by."""
-    return ("done" if card.get("done") else "deferred" if card.get("parked")
-            else "docked" if card.get("docked") else "doing")
 
 
 def _get_bin(q: Query, _):
@@ -17168,6 +18431,9 @@ def _update_clock() -> None:
             wanted = _update_wanted()
             if wanted and time.time() >= _update_due:
                 _update_look()
+                # a move into the app that failed for a cause that may pass is tried again with
+                # each daily look
+                _app_move_after_look()
             elif wanted and _update_waiting():
                 _update_fit = _update_checkout()
         except Exception as e:
@@ -17488,6 +18754,141 @@ def _post_setup_again(q: Query, _):
     return 200, {"ok": True}
 
 
+# ---- the move into the Mac app -----------------------------------------------------------
+# A cloned folder on a Mac that is not a developer's moves its board into the Mac app with
+# the update: a numbered update step (updates/0002) writes {"state": "wanted"} into
+# data/app-move.json, and this board, on its new code, starts the job (`facilitator
+# _app-move`, app_download.py) at its start and with each daily look while the state is
+# wanted, or failed for a cause that may pass by itself (network, server, checksum, disk,
+# signature, install, other). A refusal only the person can settle (another app of that
+# name, the app's own board already holding cards, the app not opening, closing before it
+# moved the board in, or refusing the move) is tried again only by Try again on the cover
+# (POST /app-move/again), from the board's own page and never an agent. The job runs in a
+# session of its own with its output in data/app-move-output.txt, so stopping this board
+# for the move never ends it; it keeps data/.app-move.lock while it runs.
+#
+# Every reading carries appMove, {run, state, stage, done, total, why}, for the Mac page's
+# cover (appMoveView in card-logic.js), only while the folder may move (app_download.
+# may_move) and the job has a state. GET /app-move answers the same with the run of this
+# board (epoch), for the cover's watch while the board is replaced by the app's.
+# A state of running or opened with no job holding the lock and no marker is a job that
+# died: at this board's start it becomes failed, closed. No change to the board's lock: the
+# window that pressed Update is let in by the cookie it already holds.
+_app_move_lock = threading.Lock()
+_app_move_proc = None   # the job this board started
+
+
+def _app_move_reading() -> dict | None:
+    """What every reading says of the move into the app, or None: the state's run, state,
+    stage, bytes and why, never its log line."""
+    if app_download is None:
+        return None
+    try:
+        state = app_download.read_state(CLONE)
+        if state is None or not app_download.may_move(CLONE):
+            return None
+    except Exception:
+        return None
+    return {"run": state.get("run"), "state": state.get("state"), "stage": state.get("stage"),
+            "done": state.get("done"), "total": state.get("total"), "why": state.get("why")}
+
+
+def _app_move_running() -> bool:
+    """Whether a job runs: the one this board started, or one another process holds the lock for."""
+    if _app_move_proc is not None and _app_move_proc.poll() is None:
+        return True
+    return app_download is not None and app_download.job_running(CLONE)
+
+
+def _app_move_start(why: str) -> bool:
+    """Start the job, in a session of its own, unless one runs. False when one does or it could
+    not be started."""
+    global _app_move_proc
+    if app_download is None:
+        return False
+    with _app_move_lock:
+        if _app_move_running():
+            return False
+        try:
+            with open(DATA / app_download.OUTPUT, "wb", opener=_private_opener) as out:
+                proc = subprocess.Popen([sys.executable, str(CLONE / "facilitator"), "_app-move"], cwd=str(CLONE),
+                                        stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                        start_new_session=True, env={**os.environ, "PYTHONUNBUFFERED": "1"})
+        except OSError as e:
+            _error("appmove", outcome="notstarted", reason=e.strerror or type(e).__name__)
+            return False
+        _app_move_proc = proc
+    threading.Thread(target=_app_move_ended, args=(proc,), name="app-move-wait", daemon=True).start()
+    _info("appmove", outcome="started", why=why)
+    return True
+
+
+def _app_move_ended(proc) -> None:
+    code = proc.wait()
+    _info("appmove", outcome="ended", code=code)
+
+
+def _app_move_maybe(why: str) -> bool:
+    """Start the job when the state is wanted, or failed for a cause that may pass by itself."""
+    if app_download is None:
+        return False
+    try:
+        state = app_download.read_state(CLONE)
+        if state is None or not app_download.may_move(CLONE):
+            return False
+    except Exception:
+        return False
+    if state.get("state") == "wanted" or (state.get("state") == "failed" and state.get("why") in app_download.AUTOMATIC):
+        return _app_move_start(why)
+    return False
+
+
+def _app_move_at_start() -> None:
+    """At this board's start: a job that died with the board's folder not yet moved is failed,
+    closed, and a move that is wanted, or failed for a cause that may pass, is started. Never
+    raises."""
+    try:
+        if app_download is None:
+            return
+        state = app_download.read_state(CLONE)
+        if (state is not None and state.get("state") in ("running", "opened") and app_download.may_move(CLONE)
+                and not app_download.job_running(CLONE)):
+            app_download.write_state(CLONE, state="failed", stage=None, why="closed",
+                                     detail="the job ended before it finished")
+        _app_move_maybe("start")
+    except Exception as e:
+        _error("appmove", outcome="crash", error=type(e).__name__)
+
+
+def _app_move_after_look() -> None:
+    """With each daily update look: the move tried again while it is still so."""
+    try:
+        _app_move_maybe("look")
+    except Exception as e:
+        _error("appmove", outcome="crash", error=type(e).__name__)
+
+
+def _get_app_move(q: Query, _):
+    if not q.local:
+        return 404, {"error": "not found"}
+    return 200, {**(_app_move_reading() or {}), "epoch": PHONE_EPOCH}
+
+
+def _post_app_move_again(q: Query, _):
+    """Try again, on the cover a failed move leaves up: the job once more. {ok}; 409 while a job
+    runs or when nothing failed. From the Mac's own page, never an agent."""
+    if q.agent:
+        return 403, {"error": "the board's pages ask for this, not an agent"}
+    if not (q.local and q.same_origin):
+        return 403, {"error": "origin refused"}
+    reading = _app_move_reading()
+    if reading is None or reading["state"] != "failed":
+        return 409, {"error": "no move failed"}
+    if not _app_move_start("again"):
+        return 409, {"error": "a move is already running"}
+    return 200, {"ok": True}
+
+
 # hidden in v0: False refuses the quick note routes, drops quicknotes from /state, leaves stored notes alone
 QUICK_NOTES_ON = False
 
@@ -17616,6 +19017,7 @@ def _query(scope: dict) -> Query:
     q.agent = _agent_request(scope)
     door = scope.get("facilitator.remote")
     q.remote_lane = door.get("lane") if isinstance(door, dict) else None
+    q.remote_server = door.get("server") if isinstance(door, dict) else None
     # this Mac's operator's mark (see the operator listens): its nonce, on an
     # agent's request on the board's own port. A copy of the board without
     # operator_link.py keeps no operator, so nothing carries it there. Through
@@ -17672,8 +19074,7 @@ def _via_gate(scope: dict) -> bool:
 
 
 def _answer(status: int, payload, ctype: str | None = None, *,
-            route: str = "", box: str = "", close: bool = False,
-            retry_after: int | None = None) -> Response:
+            route: str = "", box: str = "", close: bool = False) -> Response:
     """The one door every answer leaves through. A dict is JSON; bytes carry
     the type they were handed with. A refusal is written down here, once, so
     one added a year from now is written down without anybody remembering to
@@ -17693,8 +19094,6 @@ def _answer(status: int, payload, ctype: str | None = None, *,
     headers = {"Cache-Control": "no-store"}
     if close:
         headers["Connection"] = "close"
-    if retry_after is not None:
-        headers["Retry-After"] = str(retry_after)
     return Response(body, status_code=status, media_type=ctype, headers=headers)
 
 
@@ -18568,6 +19967,15 @@ ROUTES = [
     Route("/magic/state", _endpoint(_post_magic_state, "text", WIDGET_STATE_MAX + 4096,
                                     "a widget's state is at most 64 KiB"), methods=["POST"]),
     Route("/magic/answer", _state_endpoint(_post_magic_answer, "text"), methods=["POST"]),
+    # the check before a page is posted: the open board page fetches a page
+    # waiting to be drawn and answers with its verdict; an agent asks for a page
+    # to be drawn without posting it (the check section above)
+    Route("/magic/check", _endpoint(_get_magic_check), methods=["GET"]),
+    Route("/magic/check", _endpoint(_post_magic_check, "text", 64 * 1024, "a verdict is at most 64 KiB"), methods=["POST"]),
+    Route("/magic/check-page", _endpoint(_post_magic_check_page, "raw", MAX_TEXT_BODY, "text and pages are limited to 1 MiB"), methods=["POST"]),
+    # what a page keeps of itself (the section above)
+    Route("/magic/store", _endpoint(_get_magic_store), methods=["GET"]),
+    Route("/magic/store", _endpoint(_post_magic_store, "text", STORE_MAX + 4096, "a page's store is at most 64 KiB"), methods=["POST"]),
     Route("/upload", _post_upload, methods=["POST"]),
     Route("/upload", _get_upload_receipt, methods=["GET"]),
     Route("/clientlog", _endpoint(_post_clientlog, "raw", CLIENT_MAX_BODY, "report batch too large"), methods=["POST"]),
@@ -18585,6 +19993,7 @@ ROUTES = [
     Route("/schedules/all", _endpoint(_get_schedules_all), methods=["GET"]),
     Route("/schedules/history", _endpoint(_get_schedules_history), methods=["GET"]),
     Route("/work-done", _state_endpoint(_post_work_done, "text"), methods=["POST"]),
+    Route("/sound", _state_endpoint(_post_sound, "text"), methods=["POST"]),
     Route("/typing", _state_endpoint(_post_typing), methods=["POST"]),
     Route("/ack", _state_endpoint(_post_ack, "text"), methods=["POST"]),
     Route("/reply", _state_endpoint(_post_reply, "text"), methods=["POST"]),
@@ -18611,6 +20020,7 @@ ROUTES = [
     # a plain endpoint that takes the lock itself, once a server's folder has
     # been read: a folder on this Mac goes straight into the state request
     Route("/project", _endpoint(_post_project_route, "text"), methods=["POST"]),
+    Route("/project-folder", _endpoint(_post_project_folder, "text"), methods=["POST"]),
     Route("/operator/poll", OperatorPollRoute(), methods=["POST"]),
     Route("/remote/servers", _endpoint(_get_remote_servers), methods=["GET"]),
     Route("/remote/pair/new", _endpoint(_post_remote_pair_new, "text"), methods=["POST"]),
@@ -18666,6 +20076,9 @@ ROUTES = [
     Route("/update/look", _endpoint(_post_update_look, "text"), methods=["POST"]),
     Route("/update/app", _endpoint(_post_update_app, "text"), methods=["POST"]),
     Route("/setup/again", _endpoint(_post_setup_again, "text"), methods=["POST"]),
+    # the move of a Chrome-version board into the Mac app: where it stands, and Try again
+    Route("/app-move", _endpoint(_get_app_move), methods=["GET"]),
+    Route("/app-move/again", _endpoint(_post_app_move_again, "text"), methods=["POST"]),
     # the profile, in profile.json, and the onboarding that fills it
     Route("/profile", _endpoint(_get_profile), methods=["GET"]),
     Route("/profile", _endpoint(_post_profile, "text", PROFILE_BODY_MAX), methods=["POST"]),
@@ -18813,12 +20226,20 @@ class BoardLock(SiteGuard):
     settings asks for. /operator/poll is let through to its route, which lets
     in only this Mac's operator, by its proof (OperatorPollRoute). The
     phone's door is the bridge gate's and passes through untouched. Refusals
-    are written down as SiteGuard writes its own."""
+    are written down as SiteGuard writes its own.
+
+    A request that carries a board nonce (operator_link.BOARD_NONCE_HEADER) is
+    answered with the board's proof that it holds the agent key
+    (BOARD_PROOF_HEADER, operator_link.board_proof), whatever the answer is,
+    the 401 of this lock included. A caller that holds the key asks before it
+    sends it, so it goes to the board and not to a program that took the port
+    while the board was down. The proof covers the board's own port."""
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] != "http" or _via_gate(scope):
             await self.app(scope, receive, send)
             return
+        send = _proving(scope, send)
         method, path = scope.get("method", ""), scope.get("path", "")
         keyed, windowed = _keyed(scope), _windowed(scope)
         if keyed or windowed or not _board_lock or (method in ("GET", "HEAD") and path == "/unread") \
@@ -18840,6 +20261,26 @@ class BoardLock(SiteGuard):
             answer = Response(json.dumps({"error": LOCK_REFUSAL}).encode(), status_code=401,
                               media_type="application/json", headers={"Cache-Control": "no-store"})
         await answer(scope, receive, send)
+
+
+def _proving(scope: dict, send):
+    """send, with the board's proof that it holds the agent key on the answer's
+    start when the request carries a board nonce and the board has a key."""
+    key = _agent_key
+    if not key or operator_link is None:
+        return send
+    nonce = operator_link.header_of(scope, operator_link.BOARD_NONCE_HEADER)
+    if not operator_link.NONCE_SHAPE.fullmatch(nonce):
+        return send
+    proof = operator_link.board_proof(key, PORT, nonce).encode()
+
+    async def proven(message) -> None:
+        if message.get("type") == "http.response.start":
+            message = {**message, "headers": [*(message.get("headers") or []),
+                                              (operator_link.BOARD_PROOF_HEADER.encode(), proof)]}
+        await send(message)
+
+    return proven
 
 
 def _fetch_header(scope: dict, key: str) -> str:
@@ -19445,6 +20886,9 @@ def main() -> None:
                     _state["inbox"].append(b["id"])
             _bin_expire()   # cards past their 30 days in the Bin go for good
             _save()
+        # a folder renamed while the board was down is followed before anything
+        # answers, the operator's first poll included
+        _folder_look()
         pushed = _state.get("push_last_ok") or {}
         _info("start", port=PORT, boxes=len(_state["boxes"]), log_level=LOG_LEVEL,
               push_ok=pushed.get("ts"), push_host=pushed.get("host"))
@@ -19454,9 +20898,11 @@ def main() -> None:
             _warning("speechoff", reason="wsproto is not installed")
         _start_usage_counts()
         threading.Thread(target=_update_clock, name="update-check", daemon=True).start()
+        threading.Thread(target=_app_move_at_start, name="app-move", daemon=True).start()
         _start_card_search()
         threading.Thread(target=_bin_clock, name="bin-clock", daemon=True).start()
         threading.Thread(target=_board_clock, name="board-clock", daemon=True).start()
+        threading.Thread(target=_folder_watch, name="folder-watch", daemon=True).start()
         threading.Thread(target=_schedule_clock, name="schedule-clock", daemon=True).start()
         if _serve_hold is not None:
             threading.Thread(target=_serve_watch, name="serve-check", daemon=True).start()

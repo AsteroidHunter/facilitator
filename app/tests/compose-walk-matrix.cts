@@ -1,9 +1,9 @@
 // The typing walk's matrix: document shapes, the caret and selection
 // positions each shape is generated with, the edits made from each, and what
-// each step of an edit should leave behind (compose-walk-model.cjs).
+// each step of an edit should leave behind (compose-walk-model.cts).
 //
-// THIS IS NOT A TEST FILE. compose-walk-browser.test.cjs walks it in a real
-// browser and compose-walk-model.test.cjs checks it without one.
+// THIS IS NOT A TEST FILE. compose-walk-browser.test.cts walks it in a real
+// browser and compose-walk-model.test.cts checks it without one.
 "use strict";
 const M: import("./compose-walk-model.cts").Api = require("./compose-walk-model.cts");
 

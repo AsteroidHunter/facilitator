@@ -9,9 +9,9 @@ REPO="$CLONE/app"
 # uv's own installer, locked to one release and run only when what comes back
 # has exactly this fingerprint; keep both in step with UV_PIN and
 # UV_INSTALL_SHA256 in app/facilitator.
-UV_PIN='0.13.7'
+UV_PIN='0.13.8'
 UV_INSTALL_URL="https://astral.sh/uv/$UV_PIN/install.sh"
-UV_INSTALL_SHA256='d263ee68314cf5bea36b08e6bd9e2c4563240d7adb73756cf33af5c199b92db4'
+UV_INSTALL_SHA256='4d8fa56e00f16b66feecacbd943773c61d61ab768b13856de350d86fd8740e2f'
 MIN_PYTHON='3.9'      # runs the setup and the command; keep in step with MIN_PYTHON in app/facilitator
 MANAGED_PYTHON='3.14.10' # the Python data/.venv is built on, and the oldest 3.14 it may stay on; keep in step with APP_PYTHON in app/facilitator
 UV_MIN='0.13.6'       # the first uv that installs Python 3.14.10; keep in step with UV_MIN in app/facilitator
@@ -288,7 +288,7 @@ move_steps() {
   printf '\n'
   ok "Found your board in $old."
   FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _move-from "$old" --steps || exit 1
-  printf '\nStarting the board.\n'
+  printf '\nStarting the board\n'
   exit 0
 }
 
@@ -436,7 +436,7 @@ fi
 
 printf '\n%s✦%s Facilitator is ready!\n\n' "$GREEN" "$RESET"
 if [ "$APP_MODE" -eq 1 ]; then
-  printf 'Starting the board.\n'
+  printf 'Starting the board\n'
   exit 0
 fi
 printf '%sNext steps:%s\n\n' "$BOLD" "$RESET"

@@ -121,8 +121,8 @@ interface NextCardLeavingOutside {
 // node's http server, named so an interface can extend it
 type LoopbackPortHttpServer = import("node:http").Server;
 // an http server a test binds to a loopback port and then reads the port of
-// (no-scrollbars' freePort, file-navigator-regressions' fixture server): bound to a
-// port, its address is the port's, never a pipe's name
+// (file-navigator-regressions' and file-navigator-editor-regressions' fixture
+// servers): bound to a port, its address is the port's, never a pipe's name
 interface LoopbackPortServer extends LoopbackPortHttpServer {
   address(): import("node:net").AddressInfo;
 }

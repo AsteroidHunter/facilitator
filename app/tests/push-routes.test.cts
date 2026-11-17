@@ -9,7 +9,7 @@ const { execFileSync, spawn }: typeof import("node:child_process") = require("no
 const { once }: typeof import("node:events") = require("node:events");
 const { createServer }: typeof import("node:http") = require("node:http");
 const { createECDH, randomBytes }: typeof import("node:crypto") = require("node:crypto");
-const { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 
@@ -44,11 +44,11 @@ const receiverKeys = {
   auth: b64url(randomBytes(16)),
 };
 
-function servesBoard(targetPort = port + 1, mount = "/") {
+function servesBoard(targetPort = port + 1, mount = "/", host = "fixture.tail0000.ts.net:443") {
   return {
     TCP: { "443": { HTTPS: true } },
     Web: {
-      "fixture.tail0000.ts.net:443": {
+      [host]: {
         Handlers: { [mount]: { Proxy: `http://127.0.0.1:${targetPort}` } },
       },
     },
@@ -317,6 +317,8 @@ before(async () => {
   assert.match(patched, /TAILSCALE_APP = "\/facilitator-test\/no-tailscale-app"/,
     "the fixture could fall through to the real Mac app");
   await writeFile(path.join(fixtureDir, "server.py"), patched);
+  // the page a notification's tap address opens
+  await copyFile(path.join(ROOT, "m.html"), path.join(fixtureDir, "m.html"));
   require('./fixture-auth.cts').copyBridgeFiles(require('node:path').dirname(path.join(fixtureDir, "server.py")));
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({ title: "push test", items: [] }));
   await installFakeTailscale();
@@ -504,7 +506,15 @@ test("a plain reply sends one signed, encrypted push containing its card identit
   assert.ok(push.body.length > 0, "the card payload was not sent");
   assert.equal(Number(push.headers["content-length"]), push.body.length);
   assert.equal(push.headers["content-encoding"], "aes128gcm");
-  assert.deepEqual(decryptPush(push), { box: id, title: "Push on reply" });
+  assert.deepEqual(decryptPush(push), {
+    web_push: 8030,
+    notification: {
+      title: "Push on reply",
+      navigate: `https://fixture.tail0000.ts.net/m?box=${id}`,
+      tag: `facilitator-${id}`,
+      data: { box: id },
+    },
+  });
   assert.ok(Number(push.headers.ttl) > 0, "no TTL header");
   await verifyVapid(push.headers.authorization!, publicKey);
   const state = (await api<BoardState>("/state")).body;
@@ -520,11 +530,94 @@ test("two quick turns carry independent card ids and titles", async () => {
   assert.equal((await post(`/reply?box=${first}`, "first answer")).status, 200);
   assert.equal((await post(`/reply?box=${second}`, "second answer")).status, 200);
   await pushesAfter(before + 2);
-  const payloads = pushes.slice(before, before + 2).map(decryptPush);
-  assert.deepEqual(payloads.sort((a, b) => a.box.localeCompare(b.box)), [
-    { box: first, title: "First distinct notification" },
-    { box: second, title: "Second distinct notification" },
-  ].sort((a, b) => a.box.localeCompare(b.box)));
+  const notifications = pushes.slice(before, before + 2).map(decryptPush).map(payload => payload.notification);
+  const wanted = [
+    { title: "First distinct notification", navigate: `https://fixture.tail0000.ts.net/m?box=${first}`,
+      tag: `facilitator-${first}`, data: { box: first } },
+    { title: "Second distinct notification", navigate: `https://fixture.tail0000.ts.net/m?box=${second}`,
+      tag: `facilitator-${second}`, data: { box: second } },
+  ];
+  const byBox = (a: { data: { box: string } }, b: { data: { box: string } }) => a.data.box.localeCompare(b.data.box);
+  assert.deepEqual(notifications.sort(byBox), wanted.sort(byBox));
+});
+
+test("the push is a declarative message iOS shows by itself and never hands to the worker", async () => {
+  const id = await create("Declarative card");
+  const before = pushes.length;
+  assert.equal((await post(`/reply?box=${id}`, "an answer")).status, 200);
+  await pushesAfter(before + 1);
+  const payload = decryptPush(pushes[before]);
+  // what the spec's parser and WebKit's NotificationJSONParser need
+  assert.equal(payload.web_push, 8030, "the magic key is the number 8030");
+  const note = payload.notification;
+  assert.equal(typeof note, "object");
+  assert.equal(typeof note.title, "string");
+  assert.ok(note.title.length > 0, "an empty title makes iOS drop the message");
+  // WebKit reads navigate with no base, so a relative address would be dropped
+  const tap = new URL(note.navigate);
+  assert.equal(tap.protocol, "https:");
+  assert.equal(tap.pathname, "/m");
+  assert.deepEqual([...tap.searchParams.keys()], ["box"]);
+  assert.equal(tap.searchParams.get("box"), id);
+  // mutable brings the worker (and the wake-up) back, at either level
+  assert.ok(!("mutable" in payload), "mutable at the top level wakes the worker");
+  assert.ok(!("mutable" in note), "mutable inside notification wakes the worker");
+  // the banner stays as the worker drew it: no badge, sound, text or icon of its own
+  for (const name of ["app_badge", "silent", "body", "icon"]) {
+    assert.ok(!(name in payload) && !(name in note), `${name} would change the banner`);
+  }
+});
+
+test("the tap address opens the phone page on the bridge", async () => {
+  const id = await create("Tap address card");
+  const before = pushes.length;
+  assert.equal((await post(`/reply?box=${id}`, "an answer")).status, 200);
+  await pushesAfter(before + 1);
+  const tap = new URL(decryptPush(pushes[before]).notification.navigate);
+  const page = await fetch(bridgeOrigin + tap.pathname + tap.search, { headers: { Cookie: bridgeCookie } });
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /<aside id="settings"/, "the tap address did not serve the signed-in phone page");
+});
+
+test("the tap address follows the bridge's own host", async () => {
+  await setTailscale(CONNECTED, servesBoard(port + 1, "/", "Phone-Door.Tail1111.ts.net.:443"));
+  try {
+    const id = await create("Moved bridge card");
+    const before = pushes.length;
+    assert.equal((await post(`/reply?box=${id}`, "an answer")).status, 200);
+    await pushesAfter(before + 1);
+    assert.equal(decryptPush(pushes[before]).notification.navigate,
+      `https://phone-door.tail1111.ts.net/m?box=${id}`);
+  } finally {
+    await setTailscale(CONNECTED, servesBoard());
+  }
+});
+
+test("a card with a blank title notifies as facilitator, as the phone showed it", async () => {
+  // a text body is stripped before any route sees it, so "   " makes a card with
+  // no title at all, and no route can store a title of spaces. That one is
+  // written into the saved board while the server is stopped.
+  const nameless = await create("   ");
+  const spaced = await create("Soon blank");
+  // the worker's trim() also dropped U+FEFF, which the server's strip keeps, so
+  // a title of only that character is stored, and the phone showed it as facilitator
+  const invisible = await create("\ufeff");
+  await stopServer();
+  const file = path.join(dataOf(fixtureDir), "state.json");
+  const saved = JSON.parse(await readFile(file, "utf8")) as PushRoutesSavedState;
+  saved.boxes.find(card => card.id === spaced)!.title = " \t ";
+  await writeFile(file, JSON.stringify(saved));
+  await startServer();
+  const stored = async (id: string) => (await stateFile()).boxes.find(card => card.id === id)!.title;
+  assert.equal(await stored(nameless), "");
+  assert.equal(await stored(spaced), " \t ", "the stored title is not whitespace only");
+  assert.equal(await stored(invisible), "\ufeff");
+  for (const id of [nameless, spaced, invisible]) {
+    const before = pushes.length;
+    assert.equal((await post(`/reply?box=${id}`, "an answer")).status, 200);
+    await pushesAfter(before + 1);
+    assert.equal(decryptPush(pushes[before]).notification.title, "facilitator");
+  }
 });
 
 test("a refused note and a refused progress update never push", async () => {
@@ -560,6 +653,27 @@ test("a reply under a live working flag waits, and the flag dropping hands the t
   card = (await api<BoardState>("/state")).body.boxes.find(b => b.id === id)!;
   assert.equal(card.state, "yours");
   assert.ok(card.turnTs > 0);
+});
+
+test("a reply on a question card pushes at once while its working card stays green, and a progress reply there sends none", async () => {
+  const working = await create("Working under a question");
+  const question = await create("The question about the work");
+  assert.equal((await post(`/working?box=${working}&v=1`)).status, 200);
+  const before = pushes.length;
+  assert.equal((await post(`/reply?box=${question}`, "asks for:: [[Working under a question]]\nWhich sender address?")).status, 200);
+  await pushesAfter(before + 1);
+  assert.equal(pushes.length, before + 1, "more than one push for one question");
+  const note = decryptPush(pushes[before]).notification;
+  assert.deepEqual({ box: note.data.box, title: note.title }, { box: question, title: "The question about the work" });
+  const boxes = (await api<BoardState>("/state")).body.boxes;
+  assert.equal(boxes.find(b => b.id === question)!.asks?.to, working, "the question card reads as asking about the working card");
+  assert.equal(boxes.find(b => b.id === working)!.state, "working", "the working card stays green");
+  assert.equal((await post(`/reply?box=${working}`, "half way through the move")).status, 200);
+  await noPushWithin(400);
+  const next = pushes.length;
+  assert.equal((await post(`/working?box=${working}&v=0`)).status, 200);
+  await pushesAfter(next + 1);
+  assert.equal(pushes.length, next + 1, "the flag dropping hands the working card's own turn over");
 });
 
 test("a working flag expiring while a reply waits hands the turn over with one push", async () => {
@@ -834,6 +948,8 @@ test("the subscription lines carry only their listed fields, and no endpoint, ke
   const forbidden = [
     ...["/ok/one", "/ok/five", "/ok/seven", "/gone/two", "/gone/six", "/refused/three", "/nobody/home"],
     pushOrigin, receiverKeys.p256dh, receiverKeys.auth, bridgeCookie, bridgeCookie.split("=")[1], publicKey,
+    // the tap address carries the tailnet name, and that never reaches a line
+    "fixture.tail0000.ts.net", "tail1111",
     ...["Push on reply", "Push to a gone phone", "Push to a phone that has gone", "Push after one phone signed out",
         "First distinct notification", "A push the service refuses", "Push after the signed-out phone was dropped"],
   ];
