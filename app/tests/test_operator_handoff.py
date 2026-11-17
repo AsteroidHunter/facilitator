@@ -4116,7 +4116,7 @@ class Helper(unittest.TestCase):
         def __init__(self):
             self.calls = []
 
-        def close(self, *more):
+        def close(self, *more, **named):
             self.calls.append("close")
 
         def close_session(self):
@@ -4244,7 +4244,7 @@ class Elsewhere(unittest.TestCase):
         def close_session(self):
             self.calls.append("close_session")
 
-        def close(self, *more):
+        def close(self, *more, **named):
             self.calls.append("close")
 
     def setUp(self):
@@ -4560,7 +4560,7 @@ class Elsewhere(unittest.TestCase):
                 self.during()
                 calls.append("start")
 
-            def close(self, *more):
+            def close(self, *more, **named):
                 calls.append("close")
 
             def close_session(self):
