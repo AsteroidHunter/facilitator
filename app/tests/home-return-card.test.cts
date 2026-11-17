@@ -40,6 +40,7 @@ function fixture(kind: string, { selected, lastSel = {}, home = true, project: p
   if (kind === "board") {
     Object.assign(context, {
       LOCKED: null, projectReady: true, draft: false, projLeft: "",
+      projPill: null,   // where the folder question would stand (setTab's trustHold): no project here has a folder to ask about
       validActiveProjectIds: new Set(["alpha", "beta"]),
       setHome(on: boolean) { context.homeOpen = on; },
       endDraft() {}, applySavedLayout() {}, panelPoll() {}, chatPoll() {}, fileNavPoll() {},
@@ -49,6 +50,7 @@ function fixture(kind: string, { selected, lastSel = {}, home = true, project: p
   } else {
     Object.assign(context, {
       macHost: null, validProjects: new Set(["alpha", "beta"]), tracePhone() {}, endPhoneTrace() {},
+      trustPlace: () => ({}),   // where the folder question would stand (setTab's trustHold): no project here has a folder to ask about
       paneFadeGiven: undefined, paneFadeTake() { return null; }, paneFadeLand() {},
     });
     vm.runInContext(between(phone, "function setTab(project){", "// the board's tabs, without the ones the board has"), context);

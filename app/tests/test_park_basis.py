@@ -63,11 +63,14 @@ def _load():
 
 
 class Q:
-    """What _post_park and _post_send read of a query: one(name, default), and
-    agent, which _query sets on every request (False: the page, his own message)."""
+    """What _post_park and _post_send read of a query: one(name, default),
+    agent, which _query sets on every request (False: the page, the person's
+    own message), and gated, which it sets too (False: the Mac's own door, not the
+    phone's, which a send names its device by)."""
 
-    def __init__(self, agent=False, **values):
+    def __init__(self, agent=False, gated=False, **values):
         self.agent = agent
+        self.gated = gated
         self.values = {k: str(v) for k, v in values.items() if v is not None}
 
     def one(self, name, default=""):

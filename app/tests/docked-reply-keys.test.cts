@@ -47,7 +47,9 @@ function fixture(mode: string, extra: DockedReplyKeysCard[] = []) {
     FOCUS: true, phoneDeveloperMode: false, macHost: mode === 'narrow Mac' ? {} : null, innerWidth: desktop ? 1440 : 390,
     selectedId: null, activeProject: 'one', lastState: { boxes: [card('reply', { docked: true }), card('before', { ts: 30 }), card('after', { ts: 1 }), ...extra] },
     els: {}, hist: null, enterAgain: null, phoneEnterAgain: null, autoNext: null, AUTONEXT_MS: 0,
-    ComposeFormat: { outgoing },
+    ComposeFormat: { outgoing, dictated: () => false },
+    // speech to text, off here: the box holds typed words only and none wait on it (dictation on the board, phoneDictation on the phone)
+    dictation: null, phoneDictation: null, speechHeard: () => false,
     curWs: () => ({ id: 'work' }), ticketsShown: () => true,
     tracePhone() {}, endPhoneTrace() {}, syncSpinner() {}, h: node,
     // the list's height and the bin can's place under the pointer are painting too

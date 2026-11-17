@@ -226,6 +226,10 @@ function desktop(): BrowseAndReadDesktop<Node> {
     // what setTab asks of the rest of the board
     projectReady: true, validActiveProjectIds: new Set(["lane", "other"]), LOCKED: null, endDraft: noop,
     applySavedLayout: noop, panelPoll: noop, chatPoll: noop, fileNavPoll: noop, apply: noop,
+    // the address the page was opened at (the ?home of a board just moved in): nothing on it
+    URLSearchParams, location: { search: "", pathname: "/", hash: "" },
+    // where the folder question would stand (setTab's trustHold): no project here has a folder to ask about
+    projPill: null,
     // the crossfade between projects has no page to stand on here
     boardFadeTake: () => null, boardFadeLand: noop, boardFadeStop: noop,
   };

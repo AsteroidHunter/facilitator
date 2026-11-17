@@ -81,6 +81,7 @@ function phone(kept: KeptOp[] = []) {
     lastRev: null, poll() {},
     els: { 1: { sentItems: [] } },
     homeOpen: false, activeProject: "facilitator",
+    macHost: false,   // a phone, not the Mac's narrow view: a send names no device
   };
   const ctx = vm.createContext(sandbox) as PhoneCtx & import("node:vm").Context;
   vm.runInContext(line(LOGIC, "const RETRY_MIN_MS") + block(LOGIC, "function backoffMs(") +

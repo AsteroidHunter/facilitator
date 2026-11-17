@@ -53,12 +53,22 @@ test("the send's lengths are shared by both pages: the flight, its compress, the
     assert.match(page, /src="\/card-logic\.js/, name);
     assert.match(page, /href="\/card-tokens\.css/, name);
     const send = page.slice(page.indexOf("function doSend(id, opts){"));
-    const capture = send.indexOf("const motion = armSentMotion(el);");
-    const clear = send.indexOf('el.ta.value = "";');
-    const draw = send.indexOf(name === "index.html" ? "const sentItem = sentLaunch(" : "drawSent(el, id, true);");
-    const play = send.indexOf("motion?.play();");
-    assert.ok(capture >= 0 && capture < clear && clear < draw && draw < play,
-      name + " must capture the typed field before collapse and fly after insertion");
+    // a send goes one of two ways since one can wait for the last spoken words (d874008b): the held
+    // one, drawn at the press as it stands, and the one that goes at the press; each is held to the order
+    const heldCapture = "const motion = /\\S/.test(press.text) ? armSentMotion(el) : null;";
+    const paths = name === "index.html"
+      ? [[heldCapture, 'el.ta.value = "";', "item = sentLaunch(el, press.text", "motion?.play();"],
+         ["const motion = late ? null : armSentMotion(el);", 'el.ta.value = "";', "const sentItem = stood && late.item ? late.item : sentLaunch(el, ", "motion?.play();"]]
+      : [[heldCapture, 'el.ta.value = "";', "drawSent(el, id, true);", "motion?.play();"],
+         ["const motion = armSentMotion(el);", 'el.ta.value = "";', "drawSent(el, id, true);", "motion?.play();"]];
+    for (const marks of paths) {
+      let at = -1;
+      for (const mark of marks) {
+        const next = send.indexOf(mark, at + 1);
+        assert.ok(next > at, name + " must capture the typed field before collapse and fly after insertion: " + mark);
+        at = next;
+      }
+    }
   }
 });
 

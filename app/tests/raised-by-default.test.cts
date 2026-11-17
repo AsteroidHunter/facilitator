@@ -90,6 +90,7 @@ function phone() {
     els, lastState: state, lastSel: {}, selectedId: null, shownId: null, browsing: false, homeOpen: false,
     activeProject: "lane", hist: null, macHost: false, parent: {}, validProjects: new Set(["lane", "other"]),
     tracePhone: noop, endPhoneTrace: noop, ensureCard: id => els[id], cancelAutoNext: noop, histExit: noop,
+    trustPlace: () => ({}),   // where the folder question would stand (setTab's trustHold): no project here has a folder to ask about
     // every read mark the page sends is recorded, as the board would receive it
     fetch: (url: string, opts: { body: string }) => {
       if (url === "/seen") seen.push(JSON.parse(opts.body));

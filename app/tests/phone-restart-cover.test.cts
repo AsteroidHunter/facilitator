@@ -168,8 +168,7 @@ const FRAMES = ["|", "/", "-", "\\"];
 function sandbox(page: ReturnType<typeof fakes>, macHost: unknown = null){
   return {
     macHost,
-    // the body's mark of the overlays that are up (card-logic.js): nothing here reads it
-    markCovers: () => {},
+    markCovers(){},   // the body's mark for a full-screen overlay (markCovers, card-logic.js), which no test here reads
     h: (tag: string, cls?: string | null, text?: string) => node(tag, cls || "", text ?? ""),
     makeCardSpinner: () => { const spin = node("span", "cardspin"); spin.dataset.f = FRAMES[0]; return spin; },
     SPIN_FRAMES: FRAMES, SPIN_STEP_MS: 180,
@@ -342,7 +341,8 @@ test("the cover stands just under the startup curtain on the phone and on the Ma
   assert.ok(mac < z(between(BOARD, "  #loading{", "}")), "the board's cover stood over its curtain");
   assert.ok(mac > z(between(BOARD, "  body.pagewarn #pagewarn{", "}")), "the confirmation stood over the cover");
   // in the narrow view the board's own page is hidden under the phone page, its cover with it
-  assert.match(BOARD, /body\.phoneview-active > :not\(#phoneview\):not\(#phoneviewstatus\):not\(script\)\{visibility:hidden !important\}/);
+  // (the move into the Mac app's cover alone stays up over the narrow view, 6a7aa0bf)
+  assert.match(BOARD, /body\.phoneview-active > :not\(#phoneview\):not\(#phoneviewstatus\):not\(#appmovecover\):not\(script\)\{visibility:hidden !important\}/);
 });
 
 test("the two lines carry the drawing beside the first and the spinner beside the second, turning until the cover has faded", () => {
@@ -644,8 +644,7 @@ async function listeningPhone(){
     ComposeFormat: compose, HTMLTextAreaElement: TextArea, navigator: {}, pickPhase: "", shownId: "b1",
     els: { b1: { ta, clip, bottombar: { contains: (at: unknown) => at === field }, titleEl: { isContentEditable: false } } },
     toastNote: (text: string) => { notes.push(text); },
-    // the typing row's look while a reply box listens: not what these tests read
-    replyListening(){},
+    replyListening(){},   // the typing row keeps its resting look while a reply box listens (replyListening, m.html), which is not drawn here
     // the board's sound switch, read as the page starts and as each hold starts: not muted here
     fetch: async (url: string) => { assert.equal(url, "/settings"); return { ok: true, json: async () => ({ values: {} }) }; },
     // the window the page's count of its active minutes listens on (activityStart, card-logic.js);
