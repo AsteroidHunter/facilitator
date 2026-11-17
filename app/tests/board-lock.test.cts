@@ -26,7 +26,9 @@ const execFileAsync = promisify(execFile);
 let board: BoardFixture;
 
 before(async () => {
-  board = await startBoard({ lock: true });
+  // operator_link.py beside the server, as on an install, so the board proves it holds its key
+  // and the command sends it
+  board = await startBoard({ lock: true, extra: ["operator_link.py"] });
   await copyFile(path.join(ROOT, "facilitator"), path.join(board.app, "facilitator"));
   await copyFile(path.join(ROOT, "data_folder.py"), path.join(board.app, "data_folder.py"));
   await writeFile(path.join(board.data, "run.config.json"), JSON.stringify({ port: board.port, lanes: [] }));
