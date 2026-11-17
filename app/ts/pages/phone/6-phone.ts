@@ -1482,8 +1482,8 @@ function toastNote(text: string, report: ReportFieldsIn | null = null){
 // on the same machine is a millisecond; here that wait can be a second of
 // nothing happening under a finger
 // whether speech to text still has words for a card's reply box that are not in it
-// (Dictation.wire's pending): the faint words heard so far, or the last words of a
-// listening that has just ended
+// (Dictation.wire's pending): the faint words heard so far, a listening still open,
+// which a send ends, or the last words of a listening that has just ended
 function speechHeard(id: string){
   const el = els[id];
   return !!phoneDictation && !!el && phoneDictation.pending({ box: id, ta: el.ta });
@@ -2138,6 +2138,18 @@ projMenu.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click"
 // a refusal is said in the drop, which stays open for another folder. the
 // focus goes back to the capsule, as Escape on the list gives it. the Mac's
 // narrow phone view is this page, so it opens the same
+// what the line on a project whose folder the board cannot find asks of this page (showFolderTrouble,
+// card-logic.js): the last reading, a refusal said in the toast, the board read again, and the folder
+// picker's drop over the capsule
+// (a function, so a reading drawn before this line has run finds it)
+function folderHost(): FolderTroubleHost {
+  return {
+    state: () => lastState,
+    say: words => toastNote(words),
+    poll: () => poll(),
+    picker: () => trustPlace(),
+  };
+}
 let folderPicking = false;
 async function pickFolder(){
   if (folderPicking) return;   // one picker at a time
@@ -2485,11 +2497,15 @@ document.addEventListener("DOMContentLoaded", () => {
 // selects the card and leaves the list out, so selection never travels the
 // sheet; only a tab tap does.
 // one section of the list's sheet. touch() is called before the first change
-// the pass makes; the answer says whether a row started or stopped working
+// the pass makes; the answer says whether a row started or stopped working. in
+// Doing a question card's row stands in a .qkid (questionNode) that holds it stepped
+// in under the card it asks about, with the line (card-tokens.css): the part's node is
+// what the section holds, the row or its wrapper
 function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: PhoneBoard, touch: () => void){
   let kept = phonePanes.get(pane);
   if (!kept){ kept = { rows: new Map(), none: null }; phonePanes.set(pane, kept); }
   const rows = kept.rows;
+  const shape = view === "todo" ? questionRows(pool) : null;
   let keep: number | null = null, spin = false;
   // rows come and go and change places, and the scroll position stays where it was
   const shift = () => { touch(); if (keep == null) keep = pane.scrollTop; };
@@ -2498,7 +2514,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
   for (const [id, part] of rows){
     if (here.has(id)) continue;
     shift();
-    part.row.remove();
+    part.node.remove();
     rows.delete(id);
     spin = true;
   }
@@ -2511,10 +2527,12 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
     const age = busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b));
     const ag = state.agents?.[b.project];
     const eng = b.agent || (ag ? (ag.alive ? ag.name : "offline") : "");
+    const kid = shape?.get(b.id) || null;
     let part = rows.get(b.id);
     if (!part){
       touch();
       part = phoneRow(b, marks, age, eng);
+      part.node = questionNode(part.row, kid);
       rows.set(b.id, part);
       if (marks & 1) spin = true;
     } else {
@@ -2529,8 +2547,22 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
       if (part.ttl.textContent !== b.title){ touch(); omniRowFace(r, b.title); }
       if (part.age.textContent !== age){ touch(); part.age.textContent = age; }
       if (part.eng.textContent !== eng){ touch(); part.eng.textContent = eng; part.eng.title = eng; }
+      // the step-in: a row moves into a wrapper or out of one, or the last question changes.
+      // the node it stood in leaves the section (it is gone from it, or holds the row no
+      // more) and the walk below puts the new one where it belongs
+      const stood = part.node, now = stood.classList.contains("qkid");
+      if (now !== !!kid || (kid && stood.classList.contains("qlast") !== kid.last)){
+        touch();
+        shift();
+        const after = stood.nextElementSibling;
+        part.node = questionNode(part.row, kid, stood);
+        if (part.node !== stood){
+          if (at === stood) at = after;
+          if (now) stood.remove();
+        }
+      }
     }
-    const r = part.row;
+    const r = part.node;
     if (r === at) at = at.nextElementSibling;
     else if (at && r === at.nextElementSibling) at = r.nextElementSibling;   // the row ahead of it is moving on
     else { shift(); pane.insertBefore(r, at); }
@@ -2552,7 +2584,7 @@ function rowMarks(b: HostBox, s: string, busy: boolean){
          (s === "yours" && read >= (b.replies || 0) ? 2 : 0) |
          (s === "yours" || (s === "new" && b.ball === "you") ? 4 : 0) |
          (s === "queued" || (s === "new" && b.ball !== "you") ? 8 : 0) |
-         (s === "done" ? 16 : 0) |
+         (s === "done" && !busy ? 16 : 0) |
          (testReady(b) ? ROW_FOLDED : 0);
 }
 function setRowMarks(row: Element, marks: number){
@@ -2584,7 +2616,7 @@ function phoneRow(b: HostBox, marks: number, age: string, eng: string): PhoneRow
   inner.appendChild(meta);
   r.appendChild(inner);
   r.dataset.id = b.id;
-  const part = { row: r, ttl, age: ageEl, eng: engEl, marks };
+  const part: PhoneRowParts = { row: r, node: r, ttl, age: ageEl, eng: engEl, marks };
   // a tap on the folded corner unfolds the ticket; anywhere else on the row
   // selects the card below immediately. a second tap on the same ticket also
   // shuts the list, including touch clicks that never produce a dblclick
@@ -3952,6 +3984,8 @@ function apply(state: PhoneBoard){
   draftKeep(onBoard);
   // a project on a server whose link has been down for 30 seconds is faded
   showRemoteFade(remoteFaded(state, activeProject));
+  // a project whose folder the board cannot find says so, with the way to find it
+  showFolderTrouble(state, activeProject, folderHost());
   // only the cards built are drawn, with the card on show and one just made
   // built first if they are not (reachCards builds the cards around it). any
   // other card is drawn from this reading when it is built
@@ -4418,6 +4452,11 @@ const restart = restartCover({
   },
   reload: () => location.reload(),
 });
+// the body says when one of the page's full-screen overlays is up (body.overlayup), for
+// the sent bubble's flight lowered under it in the sheet: the startup curtain, the sign
+// out question, the board restarting or reloading until its white has faded, a veil, a
+// picture opened full screen. the server-down screen marks the body itself (body.down)
+markCovers("#loading, #signoutask:not([hidden]), #restarting:is(.on, .said), .qn-veil.open, #picfull.on");
 // a reading that was not answered: the response, when one came. A refusal (401,
 // 403) is the board answering
 function boardAway(response: Response | null){
@@ -4497,6 +4536,10 @@ async function readBoard(){
       try { if (!setupCover.isOpen()) crashNotices(data.live && data.live.crashes); } catch (e) {
         if (typeof reportProblem === "function") reportProblem("error", e);
       }
+      // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
+      try { magicChecks(data.live && data.live.checks); } catch (e) {
+        if (typeof reportProblem === "function") reportProblem("error", e);
+      }
       if (createRevFloor != null && Number.isSafeInteger(data.rev) && data.rev < createRevFloor){
         pollAgain = true;
         if (!opsStarted){ opsStarted = true; wakeOps(); }
@@ -4524,6 +4567,10 @@ async function readBoard(){
         }
         if (data.changed){
           const state: PhoneBoardRaw = { ...data, ...(data.live || {}), boxes: served!.boxes, fetchedAt: asked };
+          // a sound a card asked for when its work is done, on its own try (alertWatch)
+          try { alertWatch(state); } catch (e) {
+            if (typeof reportProblem === "function") reportProblem("error", e);
+          }
           delete state.live; delete state.ops;
           // and the reading's own bookkeeping, which is no part of the board
           delete state.epoch; delete state.delta; delete state.gone; delete state.after; delete state.ids; delete state.count;
@@ -5156,7 +5203,8 @@ function keyboardClosed(){
   }, CLOSE_RETRY_MS);
 }
 // ---- the row of buttons, while anything is typed -----------------------------------
-// the row fades out the moment a finger comes down on the typing row or a text
+// the row fades out the moment a finger comes down on the typing row (or lifts
+// from a tap, where a finger held there would talk into the box) or a text
 // field is focused on a touch screen, and while any loss of the viewport is
 // measured, whatever its size, and it stays
 // out through the close's settle window, so it is gone before a keyboard or a
@@ -5179,12 +5227,14 @@ let dockAway = false, dockHidden = false, dockTimer: number | null = null, dockI
 const DOCK_STILL_MS = 450;
 let dockMovedAt = -Infinity;
 function dockStill(){ return !dockAway && !dockHeld() && performance.now() - dockMovedAt >= DOCK_STILL_MS; }
-// a field that takes typing; a switch or a button focused in the settings does not
+// a field that takes typing; a switch or a button focused in the settings does not,
+// and nor does a reply box a hold has made still (holdBox), which the phone may put
+// the caret in all the same
 function typingFocus(){
   if (!document.hasFocus()) return false;   // back from another app the phone gives the page no keys until a tap, so a caret left in the box is not typing
   const a = document.activeElement as PageElement | null;
   if (!a || a === document.body) return false;
-  if (a.isContentEditable || a.matches("textarea")) return true;
+  if (a.isContentEditable || (a.matches("textarea") && !(a as HTMLTextAreaElement).readOnly)) return true;
   return a.matches("input") && !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/i.test(a.type);
 }
 // out of sight is the fade's own end, which the phone reports as the opacity's
@@ -5204,16 +5254,40 @@ dockEl.addEventListener("transitionend", e => {
 // a finger coming down on the typing row is a keyboard about to rise. the row's
 // focus is a busy one, frames go by before the fade can start, so the fade starts
 // from the touch instead, which comes well before the focus. the row's buttons
-// are not typing, and a touch that brings no focus brings the row back
+// are not typing, and a touch that brings no focus brings the row back.
+// with speech to text on, a finger on a reply box with the keyboard down and the
+// caret elsewhere (replyHoldBox) may be a hold, which talks into the box and
+// brings no keyboard (dictation.js): there the fade waits for the finger to lift,
+// and starts only for a lift that came before a hold would have
+// (Dictation.HOLD_MS), a tap. a hold never fades the row
 const DOCK_EARLY_MS = 600;
 let dockEarly = false, dockEarlyTimer: number | null = null;
-document.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
-  if (e.pointerType === "mouse" || !touchScreen.matches) return;
-  if (!e.target.closest?.(".compose") || e.target.closest("button")) return;
+let dockPress: { pointer: number; at: number } | null = null;   // a finger that may be a hold, until it lifts
+function dockFadeEarly(){
   dockEarly = true;
   clearTimeout(dockEarlyTimer);
   dockEarlyTimer = setTimeout(() => { dockEarly = false; syncDock(appliedObstruction, dockHeld(), appliedInset); }, DOCK_EARLY_MS);
   syncDock(appliedObstruction, dockHeld(), appliedInset);
+}
+document.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
+  dockPress = null;
+  if (e.pointerType === "mouse" || !touchScreen.matches) return;
+  if (!e.target.closest?.(".compose") || e.target.closest("button")) return;
+  if (!macHost && e.pointerType === "touch" && document.body.classList.contains("speechon") && replyHoldBox(e.target as Element)){
+    dockPress = { pointer: e.pointerId, at: performance.now() };
+    return;
+  }
+  dockFadeEarly();
+}, { capture: true, passive: true });
+document.addEventListener<"pointerup", Targeted<PointerEvent, MaybeElement>>("pointerup", e => {
+  const press = dockPress;
+  if (!press || e.pointerId !== press.pointer) return;
+  dockPress = null;
+  if (Dictation && performance.now() - press.at < Dictation.HOLD_MS) dockFadeEarly();
+}, { capture: true, passive: true });
+// a finger the phone takes for a scroll brings no keyboard
+document.addEventListener<"pointercancel", Targeted<PointerEvent, MaybeElement>>("pointercancel", e => {
+  if (dockPress && e.pointerId === dockPress.pointer) dockPress = null;
 }, { capture: true, passive: true });
 function dockHeld(){
   const now = performance.now();
@@ -5256,10 +5330,28 @@ const TYPING_GRACE_MS = 100;     // a focus the phone reports no lost height for
 let typingFoot: HTMLElement | null = null, graceTimer: number | null = null;
 let wideUp = false, wideStarted = false, wideEnded = false, wideLanded = false, wideOn = false, wideHidden = false;
 let wideClock: number | null = null, wideRelease: (() => void) | null = null, returningFoot: HTMLElement | null = null, returnTimer: number | null = null;
+// while a reply box listens (speech to text) its paperclip is the record button, the
+// microphone in the paperclip's place, so the row keeps its resting look, the paperclip
+// in its place, from the listening's start until its close, whether the caret is in the
+// box (the space bar of a paired keyboard held) or not; the typing look comes back once
+// it is over if the caret is still there
+let replyListens = false;
+function replyListening(on: boolean){
+  replyListens = on;
+  syncTyping(appliedObstruction);
+}
 
+// the foot whose box has the caret: the box itself, the field or the editor's line, and
+// nothing else in the row. the phone gives the send square the focus when it is pressed
+// and leaves it there, and a focus on it once kept the typing look on with the keyboard
+// down, the paperclip gone and the words in its place, until the focus moved on. a reply
+// box a hold has made still (holdBox) takes no typing, and the caret the phone puts in it
+// all the same is not typing
 function focusedFoot(){
-  if (!document.hasFocus()) return null;
-  const a = document.activeElement, compose = a && a.closest ? a.closest(".compose") : null;
+  if (replyListens || !document.hasFocus()) return null;
+  const a = document.activeElement as PageElement | null;
+  if (!a || !(a.isContentEditable || (a.matches?.("textarea") && !(a as HTMLTextAreaElement).readOnly))) return null;
+  const compose = a.closest ? a.closest(".compose") : null;
   return compose ? compose.parentElement : null;
 }
 function wideCaret(hide: boolean){
@@ -5993,6 +6085,20 @@ function keyBytes(b64url: string){
 // the Mac's holds stay instead: the paperclip held with the mouse and the space bar, and
 // the Settings line that names them is the Mac page's own
 let stillBox: { el: HTMLElement; was: string | null } | null = null;
+// the reply box a finger on it may hold to talk into: a card's reply box, the field itself
+// and not the send square beside it, while the keyboard is down and the caret is not in
+// the box. while the card's name is being typed the box is left as it is. the row of
+// buttons reads it too, and keeps its fade for a tap there (dockPress)
+function replyHoldBox(at: Element): DictationTarget | null {
+  if (document.body.classList.contains("kb")) return null;
+  const field = at.closest(".compose > textarea:not(.twin), .compose > .cffield");
+  if (!field) return null;
+  for (const [id, el] of Object.entries(els)) {
+    if (!el.bottombar.contains(field)) continue;
+    return ComposeFormat.focused(el.ta) || el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
+  }
+  return null;
+}
 const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wire({
   platform: "phone",
   // a phone puts its own keyboard away when a keyboard is paired with it, so a space held
@@ -6013,19 +6119,7 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
       if (el.clip === clip) return el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
     return null;
   } : undefined,
-  // a finger on a card's reply box, the field itself and not the send square beside it,
-  // while the keyboard is down and the caret is not in the box. while the card's name
-  // is being typed the box is left as it is
-  pressBox: macHost ? undefined : at => {
-    if (document.body.classList.contains("kb")) return null;
-    const field = at.closest(".compose > textarea:not(.twin), .compose > .cffield");
-    if (!field) return null;
-    for (const [id, el] of Object.entries(els)) {
-      if (!el.bottombar.contains(field)) continue;
-      return ComposeFormat.focused(el.ta) || el.titleEl.isContentEditable ? null : { box: id, ta: el.ta };
-    }
-    return null;
-  },
+  pressBox: macHost ? undefined : replyHoldBox,
   // while a finger holds the box, the box is kept from taking the press as its own. the
   // phone's long press in a field shows the magnifier and puts the caret there, which
   // brings the keyboard up; a field that cannot be typed in, and from which nothing can
@@ -6066,8 +6160,9 @@ const phoneDictation = typeof Dictation === "object" && Dictation ? Dictation.wi
     try { if (navigator.audioSession) navigator.audioSession.type = "play-and-record"; } catch (_) {}
   },
   afterMic: () => { try { if (navigator.audioSession) navigator.audioSession.type = "auto"; } catch (_) {} },
-  // the page reloading itself onto new files waits while a reply box listens
-  listens: pageListens,
+  // the page reloading itself onto new files waits while a reply box listens, and the
+  // typing row keeps its paperclip, the record button then, in its place
+  listens: on => { replyListening(on); pageListens(on); },
   // each piece of audio posted while the person talks counts toward the active minutes
   talked: () => activityTouch(),
   // the soft sounds of the microphone turning on and off follow the board's sound switch
@@ -6085,14 +6180,109 @@ function speechWatch(data: PhoneState){
 // starts (beforeMic above); a board that does not answer leaves the last reading as it was
 let soundMuted = false;
 function soundRead(){
-  fetch("/settings").then(r => r.ok ? r.json() : null)
+  return fetch("/settings").then(r => r.ok ? r.json() : null)
     .then((answer: SettingsAnswer | null) => { if (answer && answer.values) soundMuted = answer.values.chimemuted === "1"; }, () => {});
 }
 soundRead();
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") soundRead(); });
+
 // the minutes this page is in front and touched, told to the board (card-logic.js); the
 // Mac's narrow window runs it too, since input inside its frame never reaches the board page
 activityStart();
+// ---- a sound when a card's work is done ----------------------------------------------
+// A card the person asked a sound for (card-logic.js, the sound a card's finished work
+// asks for) rings once, when its done note reaches them, and every reading carries it as
+// the card's rang. While the app is open the phone plays it, in the Glass set's level,
+// unless the speaker on the Mac's bar is muted (the chimemuted setting, read from the
+// board as the sound is about to play; a board that does not answer leaves the last
+// reading). The phone's browser starts a page's audio only inside a tap, and audio that
+// has started once may be woken again later with no tap (WebKit, AudioContext.cpp,
+// willBeginPlayback), so the audio is made inside the page's first tap, press or key,
+// with a one-sample silent buffer started in that same event for older iPhones, and put
+// to sleep at once. A sound asked for wakes it with no tap, so a tap at any time since the
+// page opened is enough, the one that asked for the sound included; a tap while a sound
+// waits wakes it too. It is put to sleep as soon as no sound waits and the last one has
+// ended, so the page holds no audio open the rest of the time. The
+// phone's audio is left to the browser ("auto"): the sound follows the silent switch,
+// plays beside the person's music and takes nothing from it. The Mac's narrow window
+// (macHost) does nothing: the Mac board around its frame plays it
+const ALERT_WAIT_MS = 2000;   // how long a sound waits for the audio to wake, as the dictation cues do
+const ALERT_LINGER_MS = 200;  // after a sound ends, before the audio goes to sleep
+const alertSeen: AlertSeen = { first: true, at: new Map(), clock: 0 };
+let alertCtx: AudioContext | null = null;
+let alertArmed = false;       // some card has a sound waiting
+let alertBusyUntil = 0;       // when the sound playing now ends, in ms
+let alertPending = 0;         // rings whose sound is still to be started
+let alertRestTimer = 0;
+function alertEnsure(){
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!alertCtx){
+      if (!AC) return;
+      alertCtx = new AC();
+      try {
+        const silent = alertCtx.createBuffer(1, 1, 22050), source = alertCtx.createBufferSource();
+        source.buffer = silent; source.connect(alertCtx.destination); source.start(0);
+      } catch (_) {}
+    }
+    alertWake();
+  } catch (_) {}
+}
+// the audio wakes, and goes back to sleep at once when nothing waits for it
+function alertWake(){
+  const ctx = alertCtx;
+  if (!ctx || ctx.state === "running") return;
+  try { Promise.resolve(ctx.resume()).then(alertRest, () => {}); } catch (_) {}
+}
+// the audio goes to sleep once nothing waits for it and the last sound has ended
+function alertRest(){
+  if (alertRestTimer){ window.clearTimeout(alertRestTimer); alertRestTimer = 0; }
+  const ctx = alertCtx;
+  if (!ctx || alertArmed || alertPending || ctx.state !== "running") return;
+  const rest = alertBusyUntil - Date.now();
+  if (rest > 0){ alertRestTimer = window.setTimeout(alertRest, rest); return; }
+  try { ctx.suspend().catch(() => {}); } catch (_) {}
+}
+// plays at once if the audio runs, or when it wakes if that comes within 2 s; otherwise
+// the sound is dropped, never held for later
+function alertPlay(level: AlertLevel){
+  const ctx = alertCtx;
+  if (!ctx) return;
+  const go = () => {
+    try {
+      const len = alertSound(ctx, ctx.currentTime + 0.03, level);
+      alertBusyUntil = Date.now() + (0.03 + len) * 1000 + ALERT_LINGER_MS;
+    } catch (_) {}
+    alertRest();
+  };
+  if (ctx.state === "running"){ go(); return; }
+  const asked = Date.now();
+  try {
+    Promise.resolve(ctx.resume()).then(() => {
+      if (ctx.state === "running" && Date.now() - asked < ALERT_WAIT_MS) go(); else alertRest();
+    }).catch(() => {});
+  } catch (_) {}
+}
+// a ring: the speaker's state is read from the board first
+function alertHeard(level: AlertLevel){
+  alertPending++;
+  soundRead().then(() => { if (!soundMuted) alertPlay(level); })
+    .finally(() => { alertPending--; alertRest(); });
+}
+if (!macHost){
+  for (const type of ["pointerdown", "touchend", "keydown", "click"])
+    document.addEventListener(type, () => { if (!alertCtx || (alertArmed && alertCtx.state !== "running")) alertEnsure(); }, true);
+}
+// every changed reading goes through here
+function alertWatch(state: PhoneBoardRaw){
+  if (macHost) return;
+  const boxes = state.boxes || [];
+  alertArmed = boxes.some(b => !!b.sound);
+  if (alertArmed) alertWake();
+  const level = alertLoudest(alertRings(boxes, state.now, alertSeen));
+  if (level) alertHeard(level);
+  alertRest();
+}
 // Editor, Speech to text: the key the board keeps for the provider, which this phone
 // never sees (Dictation.settings in dictation.js). Read from the board when the page
 // starts and again when its section is opened; a key added or taken away arms or

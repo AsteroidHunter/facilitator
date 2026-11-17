@@ -2,15 +2,6 @@
 
 // ---- the browser tests of batch b4 that serve their own copy of the board -----------
 
-// node's http server, named so an interface can extend it (OwnBoardCopyPortProbe)
-type OwnBoardCopyHttpServer = import("node:http").Server;
-// an http server a browser test binds to a free loopback port and then reads the port
-// of (freePort in spotify-app-id-browser, tabs-and-read-state-browser,
-// shared-shortcuts-browser and workspace-pages-browser): bound to a port, its address is
-// the port's, never a pipe's name
-interface OwnBoardCopyPortProbe extends OwnBoardCopyHttpServer {
-  address(): import("node:net").AddressInfo;
-}
 // a copy of server.py a browser test starts with its stdout and stderr piped to it
 // (spawn with stdio ["ignore", "pipe", "pipe"] in spotify-app-id-browser,
 // tabs-and-read-state-browser, shared-shortcuts-browser and workspace-pages-browser)

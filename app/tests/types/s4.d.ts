@@ -176,6 +176,7 @@ interface PushRoutesSubscription {
 interface PushRoutesSavedState {
   push_subs: PushRoutesSubscription[];
   push_last_ok: { ts: number; host: string } | null;
+  boxes: { id: string; title: string }[];
   [field: string]: unknown;
 }
 // a card of the phone's reading as operation-ids.test reads it: the phone's card, and

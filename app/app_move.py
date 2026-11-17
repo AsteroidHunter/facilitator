@@ -14,6 +14,11 @@ Records:
   <board folder>/data/.moved-from.json   the old folder's path, the time of the
                                          move and the SHA-256 of every file copied
   <old folder>/data/.moved-to-app.json   the marker: this folder and the time
+  <board folder's parent>/move-from.json the note a Chrome-version board's update
+                                         leaves before it opens the app (app_download.py):
+                                         the folder to move in, found before the
+                                         links; deleted when that folder is moved, kept
+                                         with "failed" and the reason when it is not
 
 Standard library only, and Python 3.9 compatible: the facilitator command runs
 this on whichever python3 macOS offers.
@@ -23,6 +28,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -42,10 +48,15 @@ STAGING = ".moving-from-staging"
 WAIT_DAYS = 7
 WAIT_SECONDS = WAIT_DAYS * 24 * 3600
 STOP_SECONDS = 60
+NOTE = "move-from.json"
+# the files the update's job keeps in the old folder's data/ while it moves into the app
+# (app_download.py: its state, its lock, its output and its private download folder); the
+# job goes on writing them after the move, so they are neither copied nor watched
+JOB_FILES = ("app-move.json", "app-move.json.tmp", ".app-move.lock", "app-move-output.txt", ".app-download")
 # never copied and never watched: the old board's Python, the pass hashes of the
-# Chrome window (the app has its own), the server's lock, the marker, and
-# anything of an unfinished move
-NOT_COPIED = (".venv", "window-keys.json", MARKER, *data_folder.LOCKS)
+# Chrome window (the app has its own), the server's lock, the marker, the job's own
+# files, and anything of an unfinished move
+NOT_COPIED = (".venv", "window-keys.json", MARKER, *data_folder.LOCKS, *JOB_FILES)
 # why a card may be missing from the app's board: deleted for good by the person
 GONE_KINDS = ("expire", "delete")
 
@@ -81,6 +92,60 @@ def _json(path):
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def read_note(profile):
+    """<profile>/move-from.json as a dict, or None."""
+    note = _json(Path(profile) / NOTE)
+    return note if isinstance(note, dict) else None
+
+
+def noted_old(clone):
+    """The folder the note beside this board folder names, when it can be moved in: it holds
+    data/state.json, is not the board folder, is not a developer install or a Facilitator Uno
+    board, and carries no marker naming another board. None otherwise, and the look goes on
+    through the links."""
+    note = read_note(Path(clone).parent)
+    if not note or not isinstance(note.get("old"), str) or not os.path.isabs(note["old"]):
+        return None
+    old = Path(note["old"])
+    if (not (old / data_folder.DATA_NAME / "state.json").is_file()
+            or os.path.realpath(old) == os.path.realpath(clone)
+            or is_dev_install(old)
+            or (uno is not None and os.path.lexists(old / uno.RECORD))):
+        return None
+    marker = _json(old / data_folder.DATA_NAME / MARKER)
+    if isinstance(marker, dict) and marker.get("board") != str(clone):
+        return None
+    return old
+
+
+def note_naming(clone, old):
+    """The note beside this board folder when it names old, else None."""
+    note = read_note(Path(clone).parent)
+    if note and isinstance(note.get("old"), str) and os.path.realpath(note["old"]) == os.path.realpath(old):
+        return note
+    return None
+
+
+def note_done(clone, old):
+    """The move of old is done: the note that names it goes."""
+    if note_naming(clone, old) is not None:
+        try:
+            os.unlink(Path(clone).parent / NOTE)
+        except OSError:
+            pass
+
+
+def note_failed(clone, old, headline):
+    """The move of old was refused: the note that names it keeps the reason, so the job that
+    watches it can say so, and the app's Try again moves the same folder."""
+    note = note_naming(clone, old)
+    if note is not None:
+        try:
+            _write_json(Path(clone).parent / NOTE, {**note, "failed": headline})
+        except OSError:
+            pass
 
 
 def data_files(old):
@@ -178,6 +243,25 @@ def _stop_old_board(old):
         if lines:
             raise Refused(f"The old board in {old} could not be stopped: {lines[-1]}")
         raise Refused(STOP_FAILED, raw=f"facilitator stop ended with {done.returncode}.")
+
+
+def _start_old_board(old):
+    """The old folder's board started again, by its own command on its own Python, after a move
+    that stopped it was refused. Its output is held back and said, on standard error, only if it
+    fails; a board that does not start leaves the refusal that is being raised as it was."""
+    python = Path(old) / "data" / ".venv" / "bin" / "python3"
+    command = [str(python) if python.is_file() else sys.executable, str(Path(old) / "facilitator"), "run"]
+    with tempfile.TemporaryFile() as held:
+        try:
+            done = subprocess.run(command, cwd=str(old), stdout=held, stderr=subprocess.STDOUT,
+                                  stdin=subprocess.DEVNULL, timeout=STOP_SECONDS)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            print(f"Your old board could not be started again: {error}", file=sys.stderr)
+            return
+        if done.returncode != 0:
+            held.seek(0)
+            lines = [line.strip() for line in held.read().decode("utf-8", "replace").splitlines() if line.strip()]
+            print("Your old board could not be started again" + (f": {lines[-1]}" if lines else "."), file=sys.stderr)
 
 
 def _write_json(path, value):
@@ -290,7 +374,7 @@ def repoint_records(old, clone):
             _write_json(path, swapped)
 
 
-def move_from(old, clone, say=lambda kind, *words: None, statusline=None):
+def move_from(old, clone, say=lambda kind, *words: None, statusline=None, restart_old=False):
     """Move the old folder's board into clone (the app's board folder). Raises
     Refused with one line when it will not, with nothing changed except that the
     old board may have been stopped. statusline(old, clone) takes out the status
@@ -301,6 +385,10 @@ def move_from(old, clone, say=lambda kind, *words: None, statusline=None):
     ("copied", files, bytes) once every file is copied and checked; "placed"
     once they are in data/ and checked again; "linking", then ("linked", lines)
     with shell_integration's line for each link it changed or kept; "moved".
+    restart_old: a move that fails after the old board was stopped and before the
+    marker is written starts the old board again (_start_old_board) and then
+    raises as before, so a board that was running keeps working; the update route
+    asks for it, the download route does not.
     Returns the move's record."""
     old, clone = Path(old), Path(clone)
     old = Path(os.path.realpath(old)) if old.exists() else old
@@ -308,30 +396,37 @@ def move_from(old, clone, say=lambda kind, *words: None, statusline=None):
     say("stopping")
     _stop_old_board(old)
     say("stopped")
-    say("copying")
-    data = clone / data_folder.DATA_NAME
-    data.mkdir(mode=0o700, exist_ok=True)
-    staging = data / STAGING
-    if os.path.lexists(staging):
-        shutil.rmtree(staging)
-    staging.mkdir(mode=0o700)
-    files, folders = data_files(old)
-    size = _copy_checked(old, staging, files, folders)
-    say("copied", len(files), size)
-    when = time.time()
-    record = {"version": 1, "old": str(old), "board": str(clone), "moved_at": when,
-              "moved": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when)), "files": files}
-    marker = {"version": 1, "board": str(clone), "moved_at": when, "moved": record["moved"]}
-    # everything but state.json lands first and is checked; only then do the record
-    # and the marker go down, so the old board is never kept from starting by a move
-    # that did not get its copy whole. state.json goes in last: with the marker in
-    # place the old board cannot start on the same cards, and a move cut off before
-    # state.json lands can be run again
-    aside = data / ".moving-from-aside" / time.strftime("%Y%m%d-%H%M%S", time.localtime(when))
-    _put_in_place(staging, data, aside, False)
-    _verify_landed(files, data, False)
-    _write_json(data / RECORD, record)
-    _write_json(old / data_folder.DATA_NAME / MARKER, marker)
+    marked = False
+    try:
+        say("copying")
+        data = clone / data_folder.DATA_NAME
+        data.mkdir(mode=0o700, exist_ok=True)
+        staging = data / STAGING
+        if os.path.lexists(staging):
+            shutil.rmtree(staging)
+        staging.mkdir(mode=0o700)
+        files, folders = data_files(old)
+        size = _copy_checked(old, staging, files, folders)
+        say("copied", len(files), size)
+        when = time.time()
+        record = {"version": 1, "old": str(old), "board": str(clone), "moved_at": when,
+                  "moved": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when)), "files": files}
+        marker = {"version": 1, "board": str(clone), "moved_at": when, "moved": record["moved"]}
+        # everything but state.json lands first and is checked; only then do the record
+        # and the marker go down, so the old board is never kept from starting by a move
+        # that did not get its copy whole. state.json goes in last: with the marker in
+        # place the old board cannot start on the same cards, and a move cut off before
+        # state.json lands can be run again
+        aside = data / ".moving-from-aside" / time.strftime("%Y%m%d-%H%M%S", time.localtime(when))
+        _put_in_place(staging, data, aside, False)
+        _verify_landed(files, data, False)
+        _write_json(data / RECORD, record)
+        _write_json(old / data_folder.DATA_NAME / MARKER, marker)
+        marked = True
+    except Exception:
+        if restart_old and not marked:
+            _start_old_board(old)
+        raise
     _put_in_place(staging, data, aside, True)
     os.rmdir(staging)
     _verify_landed(files, data, True)

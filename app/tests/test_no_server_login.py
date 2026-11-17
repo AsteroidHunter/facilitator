@@ -55,6 +55,15 @@ def code_lines(path):
     return out
 
 
+def load_operator_module(name):
+    """A program of the server side, loaded from its file."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("operator_side_" + name, OPERATOR / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 LOGIN_PROGRAMS = ("ssh", "scp", "sftp", "rsync", "sshpass", "autossh", "mosh", "telnet", "rsh", "rlogin", "plink",
                   "ssh-agent", "ssh-add", "ssh-keygen", "ssh-copy-id", "ssh-keyscan")
 PROGRAM = re.compile(r"""["'](?:/usr/bin/|/bin/|/usr/local/bin/|/opt/homebrew/bin/)?(%s)["']"""
@@ -134,6 +143,25 @@ class NoLogin(unittest.TestCase):
         folders = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(folders)
         self.assertEqual(set(folders.OPS), set(operator_link.OPS))
+
+    def test_the_operator_waits_at_least_as_long_as_the_board_holds_a_poll(self):
+        # the board holds a poll for HOLD seconds at most (operator_link.py) and the operator gives each
+        # poll HOLD + SLACK seconds to come back (board.py): the two programs cannot import each other,
+        # so each writes the hold, and a hold longer than the operator waits would time every poll out
+        import operator_link
+        board = load_operator_module("board")
+        self.assertEqual(operator_link.HOLD, board.HOLD)
+        self.assertLess(operator_link.HOLD, board.HOLD + board.SLACK)
+
+    def test_both_sides_check_a_challenge_by_the_same_shape(self):
+        # the board hands out a challenge, and the operator and the setup program refuse any that is not
+        # shaped as the board makes it: three copies of one pattern, which must stay the same
+        import operator_link
+        board = load_operator_module("board")
+        pair = load_operator_module("pair")
+        for side in (board, pair):
+            self.assertEqual((side.CHALLENGE_SHAPE.pattern, side.CHALLENGE_SHAPE.flags),
+                             (operator_link.CHALLENGE_SHAPE.pattern, operator_link.CHALLENGE_SHAPE.flags))
 
     def test_the_server_side_runs_no_shell_and_evaluates_nothing(self):
         server_side = [OPERATOR / "agent_operator.py", OPERATOR / "board.py", OPERATOR / "folders.py", OPERATOR / "pair.py",

@@ -155,6 +155,12 @@ MAC_KEY_SHAPE = re.compile(r"[0-9a-f]{64}")
 NONCE_HEADER = "x-facilitator-nonce"        # the operator's, new for each request
 PROOF_HEADER = "x-facilitator-operator"     # on a poll: "CHALLENGE PROOF"
 SEAL_HEADER = "x-facilitator-seal"          # on the board's answer to the operator
+# a caller that holds the board's agent key (the facilitator command, this Mac's operator, the Mac
+# app's guard) asks the board to prove it holds the key before it sends it: a call with a nonce of
+# its own and no key is answered, on the board's own port, with the proof (board_proof). Never the
+# operator's NONCE_HEADER, which marks the operator's own calls
+BOARD_NONCE_HEADER = "x-facilitator-board-nonce"
+BOARD_PROOF_HEADER = "x-facilitator-board-proof"
 SERVER_HEADER = "x-facilitator-server"      # on a paired server's operator's calls: the server's id
 PAIRING_HEADER = "x-facilitator-pairing"    # on a pairing's call: "CHALLENGE PROOF" over the code
 NONCE_SHAPE = re.compile(r"[0-9a-f]{32}")
@@ -185,14 +191,16 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # as on the Mac; its body goes to its route unread here, so the route's own
 # limits and refusals answer it, and what the page reads (/magic/body,
 # /magic/img) stays the Mac's. A widget's agent answers in it and reads its
-# record the same way; what its page sends (/magic/send, /magic/state) is the
-# board's own page's and never an agent's. An agent sets, reads and cancels a
+# record the same way; what its page sends (/magic/send, /magic/state, /magic/store,
+# /magic/check) is the board's own page's and never an agent's. An agent has a
+# page drawn and checked without posting it (/magic/check-page). An agent sets, reads and cancels a
 # scheduled message on its lane's own cards (/schedule, /schedules and
 # /schedule/cancel, which names the card too, so the lane can be read from it
 # and the board refuses a schedule that is on another card), and marks its
 # lane's cards' work done (/work-done), which posts the follow-ups waiting on it
 # (the board lets a follow-up set through here wait on the lane's cards alone),
-# and reads its lane's reminder history (/schedules/history, which names a card
+# asks for a sound when one of its lane's cards' work is done (/sound, by the
+# card), and reads its lane's reminder history (/schedules/history, which names a card
 # or the lane and is handed the lane, so it answers that lane's events alone,
 # a card deleted for good included). The server's operator lets a claim go
 # with nothing posted (/release, by the card), as this Mac's does, says that
@@ -210,10 +218,12 @@ AGENT_ROUTES = {
     ("POST", "/park"): "box", ("POST", "/doing"): "box", ("POST", "/progress"): "box", ("POST", "/context"): "box",
     ("POST", "/magic"): "box", ("POST", "/magic/close"): "box", ("POST", "/magic/reopen"): "box",
     ("GET", "/magic"): "box", ("POST", "/magic/answer"): "box", ("GET", "/magic/widget"): "box",
+    ("POST", "/magic/check-page"): "box",
     ("POST", "/schedule"): "box", ("GET", "/schedules"): "box", ("POST", "/schedule/cancel"): "box",
     ("POST", "/schedule/pause"): "box", ("POST", "/schedule/resume"): "box", ("POST", "/schedule/edit"): "box",
     ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box", ("POST", "/release"): "box",
     ("POST", "/agent-typing"): "box", ("POST", "/crash"): "box",
+    ("POST", "/sound"): "box",
     ("GET", "/schedules/all"): "project", ("GET", "/schedules/history"): "own",
     ("GET", "/titles"): "own", ("GET", "/remote/cards"): "cards",
 }
@@ -576,6 +586,15 @@ def poll_proof(key: str, challenge: str, nonce: str, body: bytes) -> str:
 def answer_seal(key: str, nonce: str, method: str, target: str, status: int, body: bytes) -> str:
     """The board's seal on one answer: target is the path and query as sent."""
     return _mac_of(key, "facilitator-board-answer", nonce, method, target, str(int(status)), _body_digest(body))
+
+
+def board_proof(key: str, port: int, nonce: str) -> str:
+    """The board's proof that it holds the agent key, for a caller that has not sent
+    it: the key's HMAC over the board's own port and the caller's nonce. A program
+    that took the port while the board was down cannot make it, and one that
+    passes the question on to the board from another port gets a proof for the
+    board's port, which does not match the port the caller asked."""
+    return _mac_of(key, "facilitator-board-proof", str(int(port)), nonce)
 
 
 def header_of(scope, name: str) -> str:

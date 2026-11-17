@@ -180,7 +180,8 @@ test("the phone card list lists tickets with no embedded well around them", asyn
   // pad back in by the amount the list reaches out, so every row stands in line
   // with the names above
   const pane = declsFor(rules, ".tikpane");
-  assert.equal(pane.gap, "calc(6 * var(--u))");
+  assert.equal(pane.gap, "var(--tik-gap)");
+  assert.equal(pane["--tik-gap"], "calc(6 * var(--u))");
   assert.equal(pane["overflow-y"], "auto");
   assert.match(pane.padding, /var\(--list-side\)/);
   assert.match(declsFor(rules, "#tikhead").padding, /^calc\(6 \* var\(--u\)\) 0 0$/);

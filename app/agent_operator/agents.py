@@ -87,6 +87,17 @@ An entry says:
                and the model cycles their ends start (acp.SDK_MESSAGES); what
                the agent writes when one ends is posted on the card it was
                started for (lanes.py)
+  end_program_first  True for an agent whose own program, the one its adapter
+               starts (Claude Code), is ended before the adapter is: a close
+               sends TERM to that program and what it started while the
+               adapter's input is open and the adapter has had no signal, and
+               only then ends the adapter (acp.py, Client.close, end_program).
+               The adapter's own shutdown interrupts Claude Code, which takes
+               that for a person's stop and marks its background workers
+               stopped by the person, so it later refuses to carry them on;
+               with Claude Code already gone nothing receives the interrupt
+               (lanes.py, Workers). Left out, a close ends the adapter and its
+               program together, which Codex's workers carried on after
   group_check  True when the agent reports no end of a background shell it
                started (the Claude agent), so the operator counts a process
                below the agent that one of its commands started (acp.py,
@@ -205,6 +216,10 @@ KNOWN = {
         "words": "cancel",      # a plain No does not end a Claude turn, so the turn is stopped first
         "group_check": True,    # it reports no end of a background shell: its group is looked at
         "background_subagents": True,   # its turns end while a background subagent goes on
+        # the adapter's own shutdown interrupts Claude Code, which takes that for a person's stop and marks every
+        # background worker stopped by the person, so a worker the quit cut off is refused when the agent
+        # later sends it a message; Claude Code is ended first, and the workers can carry on (acp.py)
+        "end_program_first": True,
     },
     "codex": {
         "label": "Codex",

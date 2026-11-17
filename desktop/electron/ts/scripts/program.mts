@@ -13,11 +13,14 @@ import path from "node:path";
 import { WORKTREE } from "./env.mjs";
 
 // the files at the top of the checkout, and the folders taken whole except what
-// follows them
+// follows them. docs/ is taken for the help pages the agent skill sends a person to
+// (.agents/skills/facilitator/SKILL.md reads docs/README.md in the board folder); the
+// pages link only to each other, and docs/images/ serves only the README and the
+// changelog on GitHub
 export const TOP_FILES = ["facilitator", "facilitator-command", "install.sh", "uninstall.sh", "LICENSE.md",
                           "THIRD-PARTY-NOTICES.md"];
-export const TREES = ["app/", ".agents/"];
-export const LEFT_OUT = ["app/tests/", "app/ts/"];
+export const TREES = ["app/", ".agents/", "docs/"];
+export const LEFT_OUT = ["app/tests/", "app/ts/", "docs/images/"];
 
 // whether a tracked path (relative, with slashes) is part of the board's program
 export function isProgramFile(rel: string): boolean {

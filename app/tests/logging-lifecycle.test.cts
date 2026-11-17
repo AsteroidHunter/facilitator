@@ -6,11 +6,10 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { mkdir, mkdtemp, readFile, readdir, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -18,17 +17,6 @@ function today() {
   const now = new Date();
   return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}` +
     `${String(now.getDate()).padStart(2, "0")}`;
-}
-
-async function freePort() {
-  const probe = createServer() as ServerCopyBoundHttpServer;
-  await new Promise<void>((resolve, reject) => {
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", resolve);
-  });
-  const chosen = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
-  return chosen;
 }
 
 // a fixture folder with the patched server and a two card seed in it, plus its
@@ -102,7 +90,7 @@ async function eventsUntil(place: LoggingTestsPlace, kind: string, ms = 5000) {
 
 test("a start writes one start line with the port it bound and the level in force", async () => {
   const place = await fixture("start");
-  const port = await freePort();
+  const port = await freePortPair();
   const run = launch(place, port);
   try {
     await waitReady(run, `http://127.0.0.1:${port}`);
@@ -130,7 +118,7 @@ test("a start writes one start line with the port it bound and the level in forc
 test("a stopping signal is named in one stop line, and the process leaves cleanly", async () => {
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
     const place = await fixture("stop");
-    const port = await freePort();
+    const port = await freePortPair();
     const run = launch(place, port);
     try {
       await waitReady(run, `http://127.0.0.1:${port}`);
@@ -157,7 +145,7 @@ test("a stopping signal is named in one stop line, and the process leaves cleanl
 
 test("a second server on a taken port writes an error line and exits one", async () => {
   const place = await fixture("taken");
-  const port = await freePort();
+  const port = await freePortPair();
   const holder = launch(place, port);
   let loser;
   try {

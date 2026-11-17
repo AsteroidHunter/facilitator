@@ -8,7 +8,7 @@
 // its "Last updated" line and the way a bar moves to fresh numbers are held in
 // the small DOM below. the route's answer is replaced in the browser, so one
 // fixture board serves every combination of tools; the route itself is held in
-// limits.test.cjs. every number is invented
+// limits.test.cts. every number is invented
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
