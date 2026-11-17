@@ -99,7 +99,7 @@ sys.path.insert(0, str(HERE.parent / "agent_operator"))
 import agent_operator  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, until  # noqa: E402
+from scratch_board import WindowBoard, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 FIXED = calendar.timegm((2026, 11, 6, 22, 13, 51))        # the clock at a start, in the tests that fix it
@@ -202,7 +202,7 @@ class Lanes(unittest.TestCase):
         """Each prompt the agent was sent, without what it is on top of the first."""
         if not self.prompts.exists():
             return []
-        return [bare(json.loads(line)["prompt"]) for line in self.prompts.read_text().splitlines()]
+        return [untimed(bare(json.loads(line)["prompt"])) for line in self.prompts.read_text().splitlines()]
 
     def record(self):
         return json.loads((self.folder / "agents.json").read_text())["agents"]
@@ -239,8 +239,8 @@ class Lanes(unittest.TestCase):
         self.assertIn('first line of its brief ("Your code name is ...")', told[0])
         self.assertIn("haiku-irm06_sonnet-irm06.1", told[0])
         self.assertNotIn("ready", told[0])
-        self.assertTrue(told[0].endswith("\n\nCard %s: First\n\nMessage from the person:\nwords of the first card"
-                                         % card), told[0])
+        self.assertTrue(told[0].endswith("\n\nCard %s: First\n\nMessage from the person, sent under a minute ago:\n"
+                                         "words of the first card" % card), told[0])
         self.assertEqual(self.lanes.stop(lane), {"state": "stopped"})
         self.assertEqual(self.entry(lane)["state"], "stopped")
 

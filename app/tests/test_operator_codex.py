@@ -50,7 +50,7 @@ import agent_operator  # noqa: E402
 import agents  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, until  # noqa: E402
+from scratch_board import WindowBoard, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_codex_agent.py")
 CLOSING = "\n\nReply with a number, or write what to do instead."
@@ -147,7 +147,7 @@ class Codex(unittest.TestCase):
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def prompts_seen(self):
-        return [entry["prompt"] for entry in self.lines(self.prompts)]
+        return [untimed(entry["prompt"]) for entry in self.lines(self.prompts)]
 
     def logged(self, key):
         return [entry[key] for entry in self.lines(self.log) if key in entry]

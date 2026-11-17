@@ -172,6 +172,7 @@ import os
 import re
 import socket
 import threading
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -185,6 +186,22 @@ WORKER_CARD_TIMEOUT = 10    # seconds the board's answer to the ask which card a
 VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken",
              "dictation": "dictated with speech to text",
              "mini-dictation": "typed in the small card, dictated with speech to text"}
+# the line under a card's first line that says what the board knows about time on the card
+# (prompt_text, catch_up_line): when the person last wrote before the messages handed over, the
+# replies posted after that, when they last opened the card with replies new to them, and how many
+# are unread still. Facts
+# only: the runbook's Replies section says why they matter, and the agent judges what to do
+SAID_LINE = "Before these messages, the person last wrote on this card %s."
+SINCE_NONE = "Nothing was posted on it since then."
+SINCE_ONE = "1 reply was posted on it since then%s."
+SINCE_MANY = "%d replies were posted on it since then%s."
+LAST_REPLY_LINE = "The last reply on this card was posted %s."
+OPENED_LINE = "The person last opened the card with unread replies %s, %s of them"
+OPENED_BEFORE = "; before that, %s"
+UNREAD_ONE = "1 reply on it is still unread."
+UNREAD_MANY = "%d replies on it are still unread."
+# beside each message, when it was sent
+SENT_WORDS = "sent %s"
 # a reminder's fields that are not among its details: the mark, its words and its
 # line, which have places of their own, and when it went off, which due and late say
 REMINDER_SHOWN = ("from", "text", "line", "ts")
@@ -717,15 +734,71 @@ def _who(by, agent):
     return "the person"
 
 
-def _messages(texts, vias, bys, agents):
+def _count(n, word):
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
+
+
+def ago(seconds):
+    """How long ago, in plain words: under a minute, then minutes, then hours
+    and minutes under a day, then days and hours."""
+    minutes = max(0, int(seconds)) // 60
+    if minutes < 1:
+        return "under a minute ago"
+    if minutes < 60:
+        return _count(minutes, "minute") + " ago"
+    hours, minutes = divmod(minutes, 60)
+    if hours < 24:
+        return _count(hours, "hour") + (" and " + _count(minutes, "minute") if minutes else "") + " ago"
+    days, hours = divmod(hours, 24)
+    return _count(days, "day") + (" and " + _count(hours, "hour") if hours else "") + " ago"
+
+
+def _stamp(value):
+    """value when it is a time the board gave, else None."""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+
+def _messages(texts, vias, bys, agents, stamps=(), now=None):
     lines = []
     for i, text in enumerate(texts):
         via = vias[i] if i < len(vias) else None
         by = bys[i] if i < len(bys) else None
         agent = agents[i] if i < len(agents) else None
-        how = VIA_WORDS.get(via)
-        lines.append("Message from %s%s:\n%s" % (_who(by, agent), ", " + how if how else "", text))
+        sent = _stamp(stamps[i]) if i < len(stamps) else None
+        marks = [m for m in (VIA_WORDS.get(via), SENT_WORDS % ago(now - sent) if sent else None) if m]
+        lines.append("Message from %s%s:\n%s" % (_who(by, agent), "".join(", " + m for m in marks), text))
     return "\n\n".join(lines)
+
+
+def catch_up_line(claim, now):
+    """The line under a card's first line with what the board knows about time
+    on the card (SAID_LINE and the rest): when the person last wrote before
+    these messages and the replies since, else when the last reply was, when
+    they last opened the card with unread replies, and how many are unread
+    still. '' when the board gave none of it."""
+    parts = []
+    said, last = _stamp(claim.get("said_ts")), _stamp(claim.get("last_reply_ts"))
+    since = claim.get("replies_since")
+    if said and isinstance(since, int) and not isinstance(since, bool):
+        parts.append(SAID_LINE % ago(now - said))
+        when = ago(now - last) if last else None
+        if since <= 0:
+            parts.append(SINCE_NONE)
+        elif since == 1:
+            parts.append(SINCE_ONE % (", " + when if when else ""))
+        else:
+            parts.append(SINCE_MANY % (since, ", the last one " + when if when else ""))
+    elif last:
+        parts.append(LAST_REPLY_LINE % ago(now - last))
+    opened, new = _stamp(claim.get("opened_ts")), claim.get("opened_new")
+    if opened and isinstance(new, int) and not isinstance(new, bool) and new > 0:
+        before = _stamp(claim.get("opened_before_ts"))
+        parts.append(OPENED_LINE % (ago(now - opened), new) + (OPENED_BEFORE % ago(now - before) if before else "")
+                     + ".")
+    unread = claim.get("unread")
+    if isinstance(unread, int) and not isinstance(unread, bool) and unread > 0:
+        parts.append(UNREAD_ONE if unread == 1 else UNREAD_MANY % unread)
+    return " ".join(parts)
 
 
 def _widget_messages(entries):
@@ -802,18 +875,22 @@ def filed_after_text(card, filed):
     return FILED_AFTER % (card, section, card)
 
 
-def prompt_text(claim):
+def prompt_text(claim, now=None):
     """The prompt for a claim the board handed over: the card's id and title,
-    then each message with how it was typed and who sent it, the last message
-    last, then each message typed in the card's widget, then each reminder or
-    follow-up that went off on the card."""
+    with the line of what the board knows about time on the card under it
+    (catch_up_line, as of now), then each message with how it was typed, when
+    it was sent and who sent it, the last message last, then each message typed
+    in the card's widget, then each reminder or follow-up that went off on the
+    card."""
+    now = time.time() if now is None else now
     parts = [_messages(claim.get("messages") or [], claim.get("message_via") or [], claim.get("message_by") or [],
-                       claim.get("message_agent") or []),
+                       claim.get("message_agent") or [], claim.get("message_ts") or [], now),
              _widget_messages(claim.get("widget_messages") or []),
              _reminders(claim.get("reminder_messages") or []),
              _filed(claim.get("box"), claim.get("filed"))]
-    return "Card %s: %s\n\n%s" % (claim.get("box"), claim.get("title") or "(no title)",
-                                  "\n\n".join(p for p in parts if p))
+    facts = catch_up_line(claim, now)
+    return "Card %s: %s%s\n\n%s" % (claim.get("box"), claim.get("title") or "(no title)",
+                                    "\n" + facts if facts else "", "\n\n".join(p for p in parts if p))
 
 
 HELD_BACK = ("The user sent additional messages after you read and replied, so your last reply was not posted. "

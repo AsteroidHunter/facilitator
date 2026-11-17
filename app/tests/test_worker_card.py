@@ -66,7 +66,7 @@ import cards  # noqa: E402
 import lanes  # noqa: E402
 import operator_link  # noqa: E402
 import test_events_stream as E  # noqa: E402
-from scratch_board import WindowBoard, until  # noqa: E402
+from scratch_board import WindowBoard, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 S = E.S
@@ -622,7 +622,7 @@ class Operator(unittest.TestCase):
     def prompts_seen(self):
         if not self.prompts.exists():
             return []
-        return [json.loads(line)["prompt"] for line in self.prompts.read_text().splitlines()]
+        return [untimed(json.loads(line)["prompt"]) for line in self.prompts.read_text().splitlines()]
 
     def workers_kept(self, lane):
         return [(one["card"], one["name"]) for one in (self.entry(lane) or {}).get("workers") or []]

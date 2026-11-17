@@ -989,7 +989,7 @@ LIMIT_NAMES = {"five_hour": "five-hour", "seven_day": "weekly",
 
 INTRO = """You are the Facilitator orchestrator for the project "{project}" (board lane "{lane}"). Facilitator's operator started you and listens to the board for you, so the cards of this project reach you as messages.
 
-- A message that starts with "Card" and then a card's id and title is one card, with the person's words under it. A message that starts with "More came on card" holds further words on the card you are answering; when one comes, your last reply was not posted, so answer the whole card again in full.
+- A message that starts with "Card" and then a card's id and title is one card, with the person's words under it and, above them when the board knows it, a line on how time has passed on the card. A message that starts with "More came on card" holds further words on the card you are answering; when one comes, your last reply was not posted, so answer the whole card again in full.
 - You never listen to the board. Do not open a listen call (/wait); the board takes one only from the operator.
 - Your last message in a turn is your reply to the card. The operator posts it for you after it checks for new words, so write it as the reply should show on the card: complete, and understood without the question. A message that opens by naming the cards in your turn can share the turn with them: your last message is posted only on the last card, so answer each other card with its own reply call.
 - Post a reply yourself only for a card that is not this turn's. A card you answered yourself is not answered again. When a worker you started ends, what you write about it is posted on the card it was started for. Right before you start a subagent, name the card it is for with one call, the runbook's POST /worker-card, so its results go there whichever card you are answering.
@@ -5293,7 +5293,7 @@ def _after(claim, count):
     """The claim without its first count messages (answers to requests read off
     the board's state), its widget messages and reminders kept."""
     rest = dict(claim)
-    for name in ("messages", "message_via", "message_by", "message_agent"):
+    for name in ("messages", "message_via", "message_by", "message_agent", "message_ts"):
         rest[name] = list(claim.get(name) or [])[count:]
     return rest
 

@@ -1711,7 +1711,7 @@ Endpoints:
                                received. A claim no /wait names is taken back
                                after 15 minutes with no reply. A claim answers
                                {box, title, messages, message_via, message_by,
-                               message_agent, queued_after, ack, filed}:
+                               message_agent, message_ts, queued_after, ack, filed}:
                                filed (only when the card stands in a section)
                                names it, done, docked or deferred: the person put
                                the card there, after writing to it or while the
@@ -1730,6 +1730,16 @@ Endpoints:
                                and the sending agent's name (null when it gave
                                none) for a message an agent sent for the reader
                                (/send by=agent), null for the reader's own.
+                               message_ts runs beside it too: when each was
+                               sent. When the board knows them, the claim adds
+                               said_ts and replies_since (when the reader last
+                               wrote words a reply answered, and the replies
+                               posted after them), last_reply_ts (the card's
+                               last reply), and opened_ts, opened_new and
+                               opened_before_ts (when the reader last opened
+                               the card with replies new to them, how many,
+                               and when they did so before that), and unread
+                               (how many of its replies they have not opened).
                                A card with reminders that went off adds
                                reminder_messages, each {from: "reminder", text
                                (its words as set), line (which reminder, when it
@@ -6655,6 +6665,56 @@ def _handover(b: dict) -> None:
         _log("handover", b["id"], "working flag down, deferred turn handed over")
 
 
+def _note_said(b: dict, answered: list) -> None:
+    """The reader's last words on the card that a reply answered: the newest of
+    their own messages among answered, kept as {ts, replies}, its send time and
+    the replies the card had then. The next claim says from it when the reader
+    last wrote and how many replies came after (_catch_up). Words let go
+    unanswered, an agent's message and one stored before replies_before leave
+    it as it was. Callers hold _lock."""
+    own = [m for m in answered if not _sender(m).get("by") and isinstance(m.get("replies_before"), int)]
+    if own:
+        last = max(own, key=lambda m: m.get("ts", 0))
+        b["said"] = {"ts": last.get("ts", 0), "replies": last["replies_before"]}
+
+
+def _note_opened(b: dict, was: int, count: int) -> None:
+    """The reader opened the card with replies they had not opened yet: its
+    read count went from was to count. Kept as {ts, new, before}: when, how
+    many were new to them, and when they last did so before this. Callers hold
+    _lock."""
+    before = b.get("opened") if isinstance(b.get("opened"), dict) else {}
+    b["opened"] = {"ts": time.time(), "new": count - was, "before": before.get("ts")}
+
+
+def _catch_up(b: dict) -> dict:
+    """What a claim tells the agent about time on the card, beside its messages:
+    when the reader last wrote before them and how many replies came after
+    (said_ts, replies_since), when the last reply was (last_reply_ts), and when
+    the reader last opened the card with replies new to them, how many, and the
+    time before that (opened_ts, opened_new, opened_before_ts), and how many of
+    its replies they have still not opened (unread). Each only when the board
+    knows it. Callers hold _lock."""
+    out = {}
+    said = b.get("said")
+    if isinstance(said, dict) and said.get("ts"):
+        out["said_ts"] = said["ts"]
+        out["replies_since"] = max(0, b.get("replies", 0) - int(said.get("replies") or 0))
+    last = b.get("reply_ts") or b.get("agent_ts")
+    if last:
+        out["last_reply_ts"] = last
+    opened = b.get("opened")
+    if isinstance(opened, dict) and opened.get("ts"):
+        out["opened_ts"] = opened["ts"]
+        out["opened_new"] = opened.get("new", 0)
+        if opened.get("before"):
+            out["opened_before_ts"] = opened["before"]
+    unread = b.get("replies", 0) - b.get("seen", 0)
+    if unread > 0:
+        out["unread"] = unread
+    return out
+
+
 def _release_claim(b: dict, for_answer: bool = False) -> str:
     """Consume this box's handed-over messages and free its lane. Messages sent
     while the agent was composing were not in the claim, so they stay pending
@@ -6674,6 +6734,8 @@ def _release_claim(b: dict, for_answer: bool = False) -> str:
     gets the safe reading of its own intent."""
     lane = b.get("project", "facilitator")
     claimed = set(_state["claimed"][lane]) if _state["busy"][lane] == b["id"] else set()
+    if for_answer:
+        _note_said(b, [m for m in b["pending"] if m["mid"] in claimed])
     b["pending"] = [m for m in b["pending"] if m["mid"] not in claimed]
     _consume_claim(b, claimed, for_answer)
     # the widget messages the claim handed over go with it the same way: a
@@ -9827,6 +9889,13 @@ def _wait_poll(project: str):
                     # reader's own. how it arrived stays message_via's
                     "message_by": [_sender(m).get("by") for m in box["pending"]],
                     "message_agent": [_sender(m).get("agent") for m in box["pending"]],
+                    # when each one was sent, in the same shape, so the agent
+                    # knows a message that waited
+                    "message_ts": [m.get("ts") for m in box["pending"]],
+                    # and when the reader last wrote and opened the card before
+                    # these, with the replies since, so the agent can tell how
+                    # much of the card they are likely to remember (_catch_up)
+                    **_catch_up(box),
                     "queued_after": sum(1 for i in _state["inbox"]
                                         if (_box(i) or {}).get("project", "facilitator") == project),
                     # the receipt this hand-off has to come back with
@@ -11379,6 +11448,11 @@ def _post_send(q: Query, text: str):
         # keeps only on the reader's own messages (an agent's carry neither)
         sent_from = {} if by else {"device": _send_device(q, via), "method": _send_method(via)}
         msg.update(sent_from)
+        # how many replies the card had when the reader wrote this, kept on the
+        # reader's own messages only: once a reply answers it, the next claim
+        # can say how many replies came after their last words (_note_said)
+        if not by:
+            msg["replies_before"] = box.get("replies", 0)
         # where it was typed: via=mini means the small card in the corner,
         # via=voice that it was spoken through the voice layer, and
         # via=dictation (mini-dictation from the small card) that words speech
@@ -16907,6 +16981,8 @@ def _post_seen(q: Query, text: str):
         out = {}
         for box, n in marks:
             _overwrite("seen", box["id"], "count", box.get("seen", 0), n)
+            if n > box.get("seen", 0):
+                _note_opened(box, box.get("seen", 0), n)
             box["seen"] = n
             out[box["id"]] = n
         _save()
