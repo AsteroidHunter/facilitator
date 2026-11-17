@@ -39,9 +39,15 @@ of the board on a free port in a /tmp folder, never 8877.
             the exact id of the call that started it, from Claude Code's own
             task messages: a background command's end ends no subagent, and
             each worker's end names its own call; a cycle of the agent's own
-            names the runs it answered, the placeholders' with it, and one a
-            prompt took over says so; a worker's request and blocked step name
-            the worker; a client that does not take them keeps no cycle
+            names the runs it answered, the placeholders' with it, a hand-back
+            of a worker's report the run of that worker's end, and one a prompt
+            took over says so; a prompt sent while a cycle runs takes nothing of
+            it (words, a worker it starts, a request) until the cycle's result
+            says Claude Code took the prompt in; a turn the agent answered with
+            no result of its own while later prompts were open was folded into
+            them; a worker's end while background work of its own runs is a
+            pause; a worker's request and blocked step name the worker; a
+            client that does not take them keeps no cycle
   limit     a refused request keeps the error's data and its own message
             (AcpError.data, .said); only the plan's own usage-limit error is a
             used-up plan (plan_used_up): Claude Code's, code -32603 whose message
@@ -66,7 +72,11 @@ of the board on a free port in a /tmp folder, never 8877.
             agent's prompt, marked as the board's, with its line, its words
             and its details, after the person's words when there are any;
             words typed in the card's widget come before it, each marked
-            with the widget's name and the item it is about
+            with the widget's name and the item it is about; a message sent
+            while turns on other cards are open names every card of the turn
+            and says the last message goes only to the last card; a card or a
+            message sent again after its turn was folded says so under its
+            first lines
 
     python3 -B -m unittest tests/test_operator_acp.py -v
 """
@@ -1493,6 +1503,29 @@ class Prompt(unittest.TestCase):
             self.assertEqual(cards.filed_after_text("m12", filed), "")
 
 
+    def test_a_message_sent_while_turns_on_other_cards_are_open_names_every_card_and_where_the_last_goes(self):
+        self.assertEqual(cards.bundle_text(["m1"], "m2"), (
+            "This message came while your turn on card m1 was still open, so they can reach you in one turn. The "
+            "cards in this turn, in order: m1, m2. Your last message in the turn is posted only on card m2, the last "
+            "one. Answer each other card with its own reply call (the runbook's \"Agents the operator starts\"), "
+            "unless you answered it already. A card you leave unanswered comes back to you after this turn, in a turn "
+            "of its own."))
+        self.assertTrue(cards.bundle_text(["m1", "m2", "m3"], "m4").startswith(
+            "This message came while your turns on cards m1, m2 and m3 were still open, so they can reach you in one "
+            "turn. The cards in this turn, in order: m1, m2, m3, m4. Your last message in the turn is posted only on "
+            "card m4, the last one."))
+
+    def test_a_card_or_a_message_sent_again_after_its_turn_was_folded_says_so_under_its_first_lines(self):
+        note = ("This comes to you again: your turn on it ended when the next message was taken into the same turn, "
+                "and card m3 got no answer from you there, since only a turn's last message is posted, on its last "
+                "card. Answer it now; your last message in this turn is posted on card m3.")
+        self.assertEqual(cards.folded_text("Card m3: Title\n\nMessage from the person:\nhi", "m3"),
+                         "Card m3: Title\n\n" + note + "\n\nMessage from the person:\nhi")
+        late = cards.late_text("m3", [("alpha", "completed")])
+        first, _, rest = late.partition("\n\n")
+        self.assertEqual(cards.folded_text(late, "m3"), first + "\n\n" + note + "\n\n" + rest)
+
+
 class Workers(unittest.TestCase):
     """The client's own bookkeeping of subagents and cycles, fed the messages
     the Claude agent sends, with no program."""
@@ -1564,6 +1597,20 @@ class Workers(unittest.TestCase):
         self.raw(client, type="system", subtype="task_updated", task_id="b1", run_id="r3", patch={"status": "completed"})
         self.assertEqual(len(self.ended), 2)
 
+    def handback(self, client, task, turns=1):
+        """The result of the turn Claude Code runs to hand a finished subagent's report back: its origin
+        names the subagent's task, and no run."""
+        self.raw(client, type="result", subtype="success", is_error=False, num_turns=turns, result="",
+                 origin={"kind": "peer", "from": task, "senderTaskId": task, "name": "general-purpose",
+                         "body": "[Subagent hand-back] The final report.", "handback": True})
+
+    def answered(self, client, ident, prompt_result=True):
+        """The answer to the prompt ident (end_turn), after its turn's own result when prompt_result."""
+        if prompt_result:
+            self.raw(client, type="result", subtype="success", is_error=False, num_turns=1, result="",
+                     origin={"kind": "human"})
+        client._dispatch({"jsonrpc": "2.0", "id": ident, "result": {"stopReason": "end_turn"}})
+
     def test_a_cycle_names_the_runs_it_answered_and_one_a_prompt_took_over_says_so(self):
         client = self.client()
         for call, task, run in (("toolu_A", "a1", "r1"), ("toolu_B", "b1", "r2"), ("toolu_D", "d1", "r4")):
@@ -1583,15 +1630,141 @@ class Workers(unittest.TestCase):
                     content={"type": "text", "text": "Something ended."})
         self.result(client)
         self.assertEqual(self.cycles[-1].runs, [])
-        # a prompt sent while a cycle runs takes it over: what comes after is the turn's, and the result says so
+        # a prompt sent while a cycle runs waits in Claude Code's queue: what the cycle writes after it is still
+        # the cycle's, and a result that does not say it took the prompt in ends the cycle on its own
         self.update(client, sessionUpdate="agent_thought_chunk", messageId="c3", content={"type": "text", "text": "."})
         turn = client.start_prompt("Card m1: words", tag="m1")
+        ident = client._next_id
         self.update(client, sessionUpdate="agent_message_chunk", messageId="c4",
-                    content={"type": "text", "text": "The answer."})
+                    content={"type": "text", "text": "D is done."})
         self.result(client, run="r4")
         cycle = self.cycles[-1]
-        self.assertEqual((cycle.runs, cycle.taken, cycle.last_message()), (["r4"], turn, ""))
-        self.assertEqual(turn.last_message(), "The answer.")
+        self.assertEqual((cycle.runs, cycle.taken, cycle.last_message()), (["r4"], None, "D is done."))
+        self.assertEqual(turn.messages, [])
+        # then Claude Code takes the prompt in: what comes now is the turn's
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="m1",
+                    content={"type": "text", "text": "The answer."})
+        self.answered(client, ident)
+        self.assertEqual((turn.last_message(), turn.resulted, turn.folded_into), ("The answer.", True, []))
+        # a prompt Claude Code folds into a cycle: the cycle's result names it taken in (user_message_uuids), so
+        # the cycle's words are the turn's, and the cycle says the turn took it over
+        self.start(client, "toolu_E", "e1", "r5", "toolu_E")
+        self.end(client, "toolu_E", "e1", "r5")
+        self.update(client, sessionUpdate="agent_thought_chunk", messageId="c5", content={"type": "text", "text": "."})
+        second = client.start_prompt("Card m2: words", tag="m2")
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="c6",
+                    content={"type": "text", "text": "E is done, and here is your answer."})
+        self.raw(client, type="result", subtype="success", is_error=False, num_turns=2, result="",
+                 origin={"kind": "task-notification", "runId": "r5"}, user_message_uuid="u-m2",
+                 user_message_uuids=["u-m2"])
+        cycle = self.cycles[-1]
+        self.assertEqual((cycle.runs, cycle.taken, cycle.last_message()), (["r5"], second, ""))
+        self.assertEqual((second.last_message(), second.resulted), ("E is done, and here is your answer.", True))
+
+    def test_a_hand_back_turn_names_the_run_of_the_worker_whose_report_it_answers(self):
+        client = self.client()
+        for call, task, run in (("toolu_A", "a1", "r1"), ("toolu_B", "b1", "r2"), ("toolu_C", "c1", "r3")):
+            self.start(client, call, task, run, call)
+            self.end(client, call, task, run)
+        # Claude Code hands a finished worker's report back in a turn of its own, whose result names the
+        # worker's task and no run: the turn answered that task's end
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="h1",
+                    content={"type": "text", "text": "A is done."})
+        self.handback(client, "a1")
+        self.assertEqual((self.cycles[-1].runs, self.cycles[-1].last_message()), (["r1"], "A is done."))
+        # two reports one model call answers: the first's result is a placeholder that comes before the turn
+        self.handback(client, "b1", turns=0)
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="h2",
+                    content={"type": "text", "text": "B and C are done."})
+        self.handback(client, "c1")
+        self.assertEqual(self.cycles[-1].runs, ["r2", "r3"])
+        # a report of a task the client never kept names no run
+        self.update(client, sessionUpdate="agent_message_chunk", messageId="h3",
+                    content={"type": "text", "text": "Something else."})
+        self.handback(client, "zz9")
+        self.assertEqual(self.cycles[-1].runs, [])
+        # a report Claude Code took into a turn that is open: a cycle that turn took over, naming the run
+        turn = client.start_prompt("Card m1: words", tag="m1")
+        self.start(client, "toolu_D", "d1", "r4", "toolu_D")
+        self.end(client, "toolu_D", "d1", "r4")
+        self.handback(client, "d1")
+        self.assertEqual((self.cycles[-1].runs, self.cycles[-1].taken), (["r4"], turn))
+
+    def test_a_worker_a_cycle_starts_while_a_prompt_waits_is_the_cycles(self):
+        client = self.client()
+        self.start(client, "toolu_A", "a1", "r1", "Build the parser")
+        self.end(client, "toolu_A", "a1", "r1")
+        # the cycle that answers the end runs; a card's prompt is sent meanwhile, and waits in Claude Code's queue
+        self.update(client, sessionUpdate="agent_thought_chunk", messageId="c1", content={"type": "text", "text": "."})
+        turn = client.start_prompt("Card m1: words", tag="m1")
+        # a tenth of a second later the cycle starts a worker, and asks for an OK: both are the cycle's, not the
+        # waiting prompt's
+        self.start(client, "toolu_G", "g1", "r2", "Gamma")
+        client._dispatch({"jsonrpc": "2.0", "id": 7, "method": "session/request_permission",
+                          "params": {"sessionId": "s1", "toolCall": {"toolCallId": "x1", "title": "Run it"},
+                                     "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]}})
+        self.assertTrue(until(lambda: self.asked, 5))
+        self.result(client, run="r1")
+        cycle = self.cycles[-1]
+        self.assertEqual(self.started[-1], ("toolu_G", "Gamma", cycle))
+        self.assertIsNone(self.asked[-1].turn)
+        self.assertIsNone(cycle.taken)
+        # once the cycle ended, a worker started belongs to the turn
+        self.start(client, "toolu_H", "h1", "r3", "Eta")
+        self.assertEqual(self.started[-1], ("toolu_H", "Eta", "m1"))
+        self.assertIs(turn.tag, "m1")
+
+    def test_a_turn_handed_off_with_no_result_of_its_own_was_folded_into_the_turns_open_after_it(self):
+        client = self.client()
+        first = client.start_prompt("Card m1: one", tag="m1")
+        one = client._next_id
+        second = client.start_prompt("Card m2: two", tag="m2")
+        two = client._next_id
+        third = client.start_prompt("Card m3: three", tag="m3")
+        three = client._next_id
+        # Claude Code takes the second prompt into the first's model turn: the Claude agent answers the first
+        # end_turn as it does, with no result for it
+        self.answered(client, one, prompt_result=False)
+        self.assertEqual(first.folded_into, [second, third])
+        # a turn with a result of its own was answered, whatever is open after it
+        self.answered(client, two)
+        self.assertEqual((second.resulted, second.folded_into), (True, []))
+        # and the last one, with nothing open after it, never was
+        self.answered(client, three, prompt_result=False)
+        self.assertEqual(third.folded_into, [])
+        # a client that takes no background subagents asks for no results, and says nothing of the kind
+        plain = self.client(background=False)
+        first = plain.start_prompt("Card m1: one", tag="m1")
+        one = plain._next_id
+        plain.start_prompt("Card m2: two", tag="m2")
+        plain._dispatch({"jsonrpc": "2.0", "id": one, "result": {"stopReason": "end_turn"}})
+        self.assertEqual(first.folded_into, [])
+        # the tags of the turns open, oldest first
+        self.assertEqual(plain.open_tags(), ["m2"])
+
+    def test_a_workers_end_while_background_work_of_its_own_runs_is_a_pause(self):
+        client = self.client()
+        self.start(client, "toolu_A", "a1", "r1", "Land the move")
+        # the worker starts a build in the background, a task of its own
+        self.raw(client, type="system", subtype="task_started", task_id="bb1", tool_use_id="toolu_X", run_id="rb1",
+                 description="npm run build", task_type="local_bash", is_backgrounded=True, owned_by_subagent=True,
+                 parent_task_id="a1")
+        # Claude Code reports the worker completed while it only waits on that build: a pause, not an end
+        self.end(client, "toolu_A", "a1", "r1")
+        self.assertEqual(self.ended, [("toolu_A", "r1", acp.PAUSED)])
+        # the build ends; the worker goes on in a later run and ends for good, which is its end
+        self.raw(client, type="system", subtype="task_notification", task_id="bb1", tool_use_id="toolu_X",
+                 run_id="rb1", status="completed", output_file="", summary="build")
+        self.end(client, "toolu_A", "a1", "r2")
+        self.assertEqual(self.ended[-1], ("toolu_A", "r2", "completed"))
+        # a worker whose own step in the foreground had ended, or never ran in the background, simply ends
+        self.start(client, "toolu_B", "b1", "r3", "Fix the docs")
+        self.raw(client, type="system", subtype="task_started", task_id="bf1", tool_use_id="toolu_Y", run_id="rf1",
+                 description="ls", task_type="local_bash", is_backgrounded=False, owned_by_subagent=True,
+                 parent_task_id="b1")
+        self.raw(client, type="system", subtype="task_updated", task_id="b1", run_id="r3",
+                 patch={"status": "completed"})
+        self.assertEqual(self.ended[-1], ("toolu_B", "r3", "completed"))
 
     def test_a_workers_request_and_blocked_step_name_the_worker(self):
         client = self.client()

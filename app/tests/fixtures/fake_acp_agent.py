@@ -332,6 +332,30 @@ FAKE_ACP_KEY_FILE as post_own_reply uses them:
                            that auto mode blocked: a tool call stamped with the worker's call
                            (_meta.claudeCode.parentToolUseId), in the same two updates
                            FAKE_ACP_BLOCKED sends
+  handback, pause, cycle_blocked  more in a NAME.end file: "handback": true makes its cycle the turn
+                           Claude Code runs to hand a finished subagent's report back, whose result's
+                           origin is {kind: peer, senderTaskId: the task, handback: true} and names no
+                           run; "pause": true has the worker start a background task of its own first
+                           (task_started with parent_task_id, owned_by_subagent and is_backgrounded),
+                           which is still running when the worker's end comes, as Claude Code reports a
+                           worker that only waits on its own background work; the next NAME.end of it
+                           ends that task (its task_notification) before the worker's end;
+                           "cycle_blocked": "TITLE" sends, inside the cycle, one step of the agent's
+                           own that auto mode blocked, in FAKE_ACP_BLOCKED's two updates
+
+With FAKE_ACP_WORKERS (the session asked for Claude Code's own messages) each prompt's turn also
+gets its result (origin human) right before its answer, as the Claude agent passes Claude Code's
+result on before it answers the prompt. And:
+
+  FAKE_ACP_BUNDLE          "1": prompts that come within half a second of each other are taken
+                           into one model turn, as Claude Code joins waiting messages: each one but
+                           the last is answered end_turn at once, with no words and no result, as
+                           the Claude agent ends a turn when the next prompt is taken in, and the
+                           last is worked as any prompt; its log gets {"bundle": N prompts}. When
+                           the last one opens with the operator's line naming the cards in the
+                           turn ("The cards in this turn, in order: ..."), it first posts a reply of
+                           its own ("Posted by the agent itself.") on each of those cards but the
+                           last, or on the first FAKE_ACP_BUNDLE_ANSWERS of them
 """
 
 import json
@@ -883,6 +907,56 @@ def raw(message):
     send({"jsonrpc": "2.0", "method": "_claude/sdkMessage", "params": {"sessionId": CURRENT[0], "message": message}})
 
 
+def turn_result():
+    """The result of a prompt's own model turn (origin human), which the Claude agent passes on right
+    before it answers the prompt, to a session that asked for Claude Code's own messages."""
+    COUNT[0] += 1
+    raw({"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "origin": {"kind": "human"},
+         "result": "", "session_id": CURRENT[0], "uuid": "res-p%d" % COUNT[0]})
+
+
+def bundled(message, session):
+    """FAKE_ACP_BUNDLE: the prompts that come within half a second of each other, from message on, taken
+    into one model turn as Claude Code joins waiting messages. Each but the last is answered end_turn at
+    once, with no words and no result; the last is given back, to be worked as any prompt. Anything else
+    read meanwhile is kept for later."""
+    joined = [message]
+    while True:
+        line = readline(0.5)
+        if not line:
+            if line == "":
+                LINES.put("")       # the input ended: the main loop reads that too
+            break
+        more = json.loads(line)
+        if more.get("method") != "session/prompt":
+            BACKLOG.append(more)
+            break
+        joined.append(more)
+    for earlier in joined[:-1]:
+        text = earlier["params"]["prompt"][0]["text"]
+        learn_identity(text)
+        if os.environ.get("FAKE_ACP_PROMPTS"):
+            with open(os.environ["FAKE_ACP_PROMPTS"], "a") as f:
+                f.write(json.dumps({"prompt": text, "model": session["model"], "mode": session["mode"],
+                                    "effort": session["effort"], "bundled": True}) + "\n")
+        reply(earlier.get("id"), {"stopReason": "end_turn"})
+    if len(joined) > 1:
+        log({"bundle": len(joined)})
+    return joined[-1]
+
+
+def answer_bundle(text):
+    """The cards the operator's line names for a turn that holds several ("The cards in this turn, in
+    order: ..."): a reply of its own on each but the last, or on the first FAKE_ACP_BUNDLE_ANSWERS of them."""
+    named = re.search(r"The cards in this turn, in order: ([^.]+)\.", text)
+    if not named:
+        return
+    others = [card.strip() for card in named.group(1).split(",")][:-1]
+    count = int(os.environ.get("FAKE_ACP_BUNDLE_ANSWERS") or len(others))
+    for card in others[:count]:
+        post_own_reply("Card %s: x" % card, "Posted by the agent itself.")
+
+
 def card_of(text):
     named = next((line for line in text.splitlines() if line.startswith("Card ")), None)
     return named.split(":")[0].split()[1] if named else None
@@ -1099,6 +1173,8 @@ def cycle(name, said):
             "content": {"type": "text", "text": "The task ended."}})
     if said.get("seconds"):
         time.sleep(float(said["seconds"]))
+    if said.get("cycle_blocked"):
+        blocked(0, said["cycle_blocked"], "both")      # a step of the agent's own, in the cycle
     if said.get("start"):
         # a worker started with no card's turn open, tied to the card named for it first when "for" is given
         named = name_card(said["for"]) if said.get("for") else None
@@ -1113,7 +1189,11 @@ def cycle(name, said):
     update({"sessionUpdate": "agent_message_chunk", "messageId": "c%d" % COUNT[0],
             "content": {"type": "text", "text": said.get("text") or "Result of %s." % name}})
     origin = {"kind": "task-notification"}
-    if not said.get("no_run"):
+    if said.get("handback"):
+        # the turn that hands a finished subagent's report back: its origin names the subagent's task, no run
+        origin = {"kind": "peer", "from": one["task"], "senderTaskId": one["task"], "name": "general-purpose",
+                  "body": "[Subagent hand-back] The text below is the final report of a subagent.", "handback": True}
+    elif not said.get("no_run"):
         origin["runId"] = one["run"]
     raw({"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "origin": origin,
          "result": said.get("text") or "", "session_id": CURRENT[0], "uuid": "res-%d" % COUNT[0]})
@@ -1142,6 +1222,20 @@ def idle_workers():
             TASKS[name]["run"] = said["run"]        # a later run of a task that ended already
         if said.get("blocked"):
             blocked(0, said["blocked"], "both", parent=TASKS[name]["call"])
+        one = TASKS[name]
+        if one.get("owned"):
+            # the background task it started itself ends first, and the worker then goes on to its real end
+            raw({"type": "system", "subtype": "task_notification", "task_id": one["owned"], "run_id": "r" + one["owned"],
+                 "tool_use_id": "tu" + one["owned"], "status": "completed", "output_file": "", "summary": "build",
+                 "uuid": "n-" + one["owned"], "session_id": CURRENT[0]})
+            one["owned"] = None
+        if said.get("pause"):
+            # a background task of its own, still running when Claude Code reports the worker's end
+            one["owned"] = "b" + one["task"]
+            raw({"type": "system", "subtype": "task_started", "task_id": one["owned"], "run_id": "r" + one["owned"],
+                 "owned_by_subagent": True, "tool_use_id": "tu" + one["owned"], "description": "npm run build",
+                 "is_backgrounded": True, "parent_task_id": one["task"], "task_type": "local_bash",
+                 "uuid": "u-" + one["owned"], "session_id": CURRENT[0]})
         end_task(name, said.get("status") or "completed")
         if said.get("cycle", True) and TASKS[name]["kind"] != "thread":
             cycle(name, said)
@@ -1312,6 +1406,9 @@ def main():
             update({"sessionUpdate": "config_option_update", "configOptions": config_options(session)})
             reply(ident, {})
         elif method == "session/prompt":
+            if os.environ.get("FAKE_ACP_BUNDLE") and not BACKLOG:
+                message = bundled(message, session)
+                ident, params = message.get("id"), message.get("params") or {}
             text = params["prompt"][0]["text"]
             learn_identity(text)
             if os.environ.get("FAKE_ACP_PROMPTS"):
@@ -1365,6 +1462,7 @@ def main():
                     update({"sessionUpdate": "agent_message_chunk", "messageId": "co%d" % COUNT_TASKS[0],
                             "content": {"type": "text", "text": "Carrying on: %s." % ", ".join(carried)}})
                     update(usage(1234))
+                    turn_result()
                     reply(ident, {"stopReason": "end_turn"})
                     continue
             if os.environ.get("FAKE_ACP_BLOCKED") and "blocked" in text:
@@ -1377,6 +1475,7 @@ def main():
                 update({"sessionUpdate": "tool_call_update", "toolCallId": "tf", "status": "failed",
                         "content": [{"type": "content", "content": {"type": "text", "text": "Exit code 1"}}]})
             if "say nothing" in text.splitlines()[-1]:
+                turn_result()
                 reply(ident, {"stopReason": "end_turn"})
                 continue
             if held is not None:
@@ -1472,6 +1571,8 @@ def main():
                 log({"unknown_method": answer.get("error")})
             if os.environ.get("FAKE_ACP_POST_REPLY") == "1":
                 post_own_reply(text, "Posted by the agent itself.")
+            if os.environ.get("FAKE_ACP_BUNDLE"):
+                answer_bundle(text)
             if os.environ.get("FAKE_ACP_TAKES") and "take your time" in text:
                 time.sleep(float(os.environ["FAKE_ACP_TAKES"]))
             last = text.splitlines()[-1] if text.splitlines() else ""
@@ -1487,6 +1588,7 @@ def main():
             for info in json.loads(os.environ.get("FAKE_ACP_RATE_LIMITS") or "[]"):
                 update({**usage(1234), "_meta": {"_claude/rateLimit": info}})
             stop = os.environ.get("FAKE_ACP_STOP") if "stop early" in text else None
+            turn_result()
             reply(ident, {"stopReason": stop or "end_turn"})
             if worker_result:
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "w1",

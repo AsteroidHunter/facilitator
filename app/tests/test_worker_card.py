@@ -23,8 +23,9 @@ as before.
              so the reader of the agent's messages never waits; a board that does not
              know the route is asked no more, one that cannot be reached leaves the
              subagent with the card of its turn, and the thread goes on; with no call,
-             or one the board answered after a cycle took the end, a result and a
-             blocked step go where they went before any call
+             or one the board answered after a cycle took the end, a result goes where
+             it went before any call; a blocked step, a worker's or a cycle's own, goes
+             on the card of its turn or cycle as known once the gather is over
   operator   end to end, the real operator and the scripted agent
              (fixtures/fake_acp_agent.py, FAKE_ACP_WORKERS) on a scratch board with its
              lock on: a worker named for another card reports there (its result, a later
@@ -418,9 +419,9 @@ class Binder(unittest.TestCase):
                 self.assertEqual(posted, [("m1", "Beta's result.", "r1", ["toolu_1"])])
                 self.assertEqual([r.card for r in mine._results], ["m1"])
 
-    def test_a_blocked_step_of_a_worker_no_call_was_made_for_goes_where_it_went_before(self):
+    def test_a_blocked_step_of_a_worker_no_call_was_made_for_goes_on_the_card_its_cycle_was_for(self):
         # a worker started in a cycle, whose card is found only as the cycle ends: a step of it blocked before then
-        # went on the agent's most recent card, and still does, however the cycle ended meanwhile
+        # goes on that card once the gather is over, not on the agent's most recent card
         mine, _ = self.orchestrator(FakeBoard(200, {"ok": True, "box": None}))
         cycle = acp.Cycle()
         posted = []
@@ -431,9 +432,16 @@ class Binder(unittest.TestCase):
         self.assertIsNone(mine._card_for("toolu_1", "a1", cycle, wait=True))
         with mock.patch.object(lanes, "GATHER_SECONDS", 0.5):
             mine._stray_step({"worker": "toolu_1", "id": "tb1", "title": "rm -rf build", "reason": "blocked"})
-            cycle.card = "m5"       # the cycle ended meanwhile, answering an end on another card
+            cycle.card = "m5"       # the cycle ended meanwhile, answering the end of a worker of that card
             self.assertTrue(until(lambda: posted, 5))
-        self.assertEqual(posted, [("m2", ["rm -rf build"])])
+        self.assertEqual(posted, [("m5", ["rm -rf build"])])
+        # a step of the cycle's own goes there too, and one with no card known on the most recent card
+        posted.clear()
+        with mock.patch.object(lanes, "GATHER_SECONDS", 0.5):
+            mine._stray_step({"cycle": cycle, "id": "tb2", "title": "curl x", "reason": "blocked"})
+            mine._stray_step({"cycle": acp.Cycle(), "id": "tb3", "title": "curl y", "reason": "blocked"})
+            self.assertTrue(until(lambda: len(posted) == 2, 5))
+        self.assertEqual(sorted(posted), [("m2", ["curl y"]), ("m5", ["curl x"])])
 
     def test_a_board_that_does_not_know_the_route_is_asked_no_more(self):
         board = FakeBoard(404, {"error": "not found"})
