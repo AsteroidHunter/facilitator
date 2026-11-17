@@ -1710,6 +1710,51 @@ test("a terminal update that finds the board's job already opened follows it to 
   }
 });
 
+// the update's end, or a failure when it is still waiting after a while
+function endsWithin<T>(ending: Promise<T>, ms = 30000) {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`the update was still waiting after ${ms} ms`)), ms);
+  });
+  return Promise.race([ending, late]).finally(() => clearTimeout(timer));
+}
+
+test("a terminal update whose board's job lets go of the lock with no result does not wait on it: it says the app closed and still ends well", async () => {
+  const world = await worldWithRealMove();
+  const board = await updateWhileBoardHolds(world, { run: 1, state: "running", stage: "downloading", done: 0, total: 1000, release: "v0.2.2" });
+  try {
+    await board.seen("Downloading the Facilitator app");
+    // the job goes mid-download, the state still running
+    board.end();
+    const done = await endsWithin(board.finished);
+    assert.equal(done.code, 0, done.stdout + done.stderr);
+    assert.deepEqual(sectionTitles(done.stdout), ["1. Checkout", "2. Update steps", "3. Board", "4. The Facilitator app"]);
+    assert.match(done.stderr, /⚠ Facilitator closed before it moved your board in\. Try again to open it\./);
+    assert.doesNotMatch(done.stderr, /tries again the next time/);
+    assert.match(done.stdout, /Facilitator updated\./);
+    const state = await readMove(world);
+    assert.deepEqual([state.state, state.why, state.detail, state.run], ["failed", "closed", "the job ended with no result", 1]);
+  } finally {
+    board.stop();
+  }
+});
+
+test("a terminal update that finds a run left going or opened by a job that is gone runs the job itself, and does not wait", async () => {
+  for (const left of [{ state: "running", stage: "downloading" }, { state: "opened", stage: null }]) {
+    const world = await worldWithRealMove();
+    await writeFile(moveState(world), JSON.stringify({ version: 1, run: 4, done: 0, total: null, why: null, detail: "",
+      bundle: null, release: "v0.2.2", ...left }));
+    // a stand-in with no requirement: the job here stops at its first check, with nothing downloaded or opened
+    const done = await world.update({ FACILITATOR_APP_SOURCE: "http://127.0.0.1:9" });
+    assert.equal(done.code, 0, done.stdout + done.stderr);
+    assert.deepEqual(sectionTitles(done.stdout), ["1. Checkout", "2. Update steps", "3. Board", "4. The Facilitator app"], left.state);
+    assert.match(done.stderr, /⚠ The Facilitator app could not be set up\. Try again\./, left.state);
+    assert.match(done.stderr, /^  Facilitator tries again the next time the board starts\. To try again now, run: facilitator app install$/m);
+    const state = await readMove(world);
+    assert.deepEqual([state.state, state.why, state.run], ["failed", "other", 5], left.state);
+  }
+});
+
 // ---- the hand-over from v0.3.72, the version a Chrome-version person has --------------
 
 // this branch's program as a signed commit on the world's main: its tracked files under app/, the
