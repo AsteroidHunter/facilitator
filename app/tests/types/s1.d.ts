@@ -220,7 +220,8 @@ interface BoardLockAnswer {
 }
 // the vm sandbox board-lock.test runs a page's reading code in (pageCode): the
 // page's MessageChannel and problem report, a tab's session marks, its location's
-// reload and replace, which are written down, and a fetch that asks this board
+// reload and replace, which are written down, the Mac page's cover over a move into
+// the app (not up), and a fetch that asks this board
 type BoardLockPageSandbox = {
   MessageChannel: typeof MessageChannel;
   reportProblem(): void;
@@ -230,6 +231,7 @@ type BoardLockPageSandbox = {
     removeItem: (key: string) => unknown;
   };
   location: { reload: () => unknown; replace: (to: string) => unknown };
+  appMoves: { asksPort: () => boolean };
   fetch(route: string): Promise<{ status: number; ok: boolean; json: () => Promise<any> }>;
 };
 

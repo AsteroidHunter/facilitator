@@ -19,7 +19,9 @@ let board: BoardFixture, cli: string;
 const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), Buffer.alloc(64, 7)]);
 
 before(async () => {
-  board = await startBoard({ lock: true });
+  // operator_link.py beside the server, as on an install, so the board proves it holds its key
+  // and the command sends it
+  board = await startBoard({ lock: true, extra: ["operator_link.py"] });
   cli = path.join(board.app, "facilitator");
   await copyFile(path.join(ROOT, "facilitator"), cli);
   await copyFile(path.join(ROOT, "data_folder.py"), path.join(path.dirname(cli), "data_folder.py"));

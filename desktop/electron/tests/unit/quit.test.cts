@@ -7,7 +7,7 @@ const { quitQuestions, lanesAtStake, agentsQuestion, keepsBoard, replacedLaunch,
   require("../../src/pure/quit-order");
 const { LeaveQuestion, QUESTION }: import("../../ts/leave-question").Api = require("../../src/leave-question");
 const { parseCommand }: import("../../ts/pure/commands").Api = require("../../src/pure/commands");
-const { keyHeaders, readState }: import("../../ts/pure/agent-key").Api = require("../../src/pure/agent-key");
+const { keyHeaders, readState, ProvenBoard }: import("../../ts/pure/agent-key").Api = require("../../src/pure/agent-key");
 const fs: typeof import("node:fs") = require("node:fs");
 const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
@@ -135,21 +135,31 @@ async function standInBoard(key: string) {
   return { origin, seen, close: () => new Promise<void>(done => server.close(() => done())) };
 }
 
+// the guard's word that the board at this address is ready, for a board it started (owned) or one it read back
+// as this folder's own server (verified)
+const ready = (origin: string, more: Partial<GuardEvent> = {}): GuardEvent => ({ event: "ready", url: origin + "/", mode: "owned", ...more });
+const provenAt = (origin: string, more: Partial<GuardEvent> = {}) => {
+  const proven = new ProvenBoard();
+  proven.onGuardEvent(ready(origin, more));
+  return proven;
+};
+
 test("the agents question reads /state with the key from data/agent.key, read again at each ask", async () => {
   const key = "k".repeat(43), other = "j".repeat(43);
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-quit-key-"));
   fs.mkdirSync(path.join(folder, "data"));
   const board = await standInBoard(key);
+  const proven = provenAt(board.origin);
   try {
     // no key file: the locked board refuses and the question asks nothing
-    assert.equal(await readState(board.origin, folder, 2000), null);
-    assert.equal(lanesAtStake(await readState(board.origin, folder, 2000)), 0);
+    assert.equal(await readState(board.origin, folder, 2000, proven), null);
+    assert.equal(lanesAtStake(await readState(board.origin, folder, 2000, proven)), 0);
     fs.writeFileSync(path.join(folder, "data", "agent.key"), key + "\n");
-    const state = await readState(board.origin, folder, 2000);
+    const state = await readState(board.origin, folder, 2000, proven);
     assert.equal(lanesAtStake(state), 1, "with the key the agent that listens is counted");
     // the board made a new key (data deleted): the next ask carries the new one, not a held one
     fs.writeFileSync(path.join(folder, "data", "agent.key"), other + "\n");
-    assert.equal(await readState(board.origin, folder, 2000), null, "the old key is refused");
+    assert.equal(await readState(board.origin, folder, 2000, proven), null, "the old key is refused");
     assert.equal(board.seen.at(-1), "Bearer " + other, "the file was read again");
   } finally {
     await board.close();
@@ -170,6 +180,82 @@ test("the key is a bearer header only for a file of the board's key shape", () =
     }
     fs.writeFileSync(file, "A-_".repeat(14) + "a\n");
     assert.deepEqual(keyHeaders(folder), { Authorization: "Bearer " + "A-_".repeat(14) + "a" });
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("the key goes only to a board the guard has shown is this folder's, and only while that was its last word", async () => {
+  const key = "k".repeat(43);
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-quit-key-"));
+  fs.mkdirSync(path.join(folder, "data"));
+  fs.writeFileSync(path.join(folder, "data", "agent.key"), key + "\n");
+  const board = await standInBoard(key);
+  const other = await standInBoard(key);
+  const asks = async (proven: InstanceType<typeof ProvenBoard>) => {
+    const before = board.seen.length;
+    const state = await readState(board.origin, folder, 2000, proven);
+    assert.equal(board.seen.length, before + 1, "the call was made");
+    return { state, sent: board.seen.at(-1) };
+  };
+  try {
+    // before any ready: no key is sent, and the locked board refuses
+    const none = new ProvenBoard();
+    assert.deepEqual(await asks(none), { state: null, sent: undefined });
+    // a ready for a board the guard only attached to and could not read back as this folder's: no key
+    assert.deepEqual(await asks(provenAt(board.origin, { mode: "attached", verified: false })), { state: null, sent: undefined });
+    assert.deepEqual(await asks(provenAt(board.origin, { mode: "attached" })), { state: null, sent: undefined });
+    // a board the guard started, or attached to and verified as this folder's own server: the key goes
+    for (const more of [{ mode: "owned" }, { mode: "attached", verified: true }, { mode: "adopted", verified: true }]) {
+      const got = await asks(provenAt(board.origin, more));
+      assert.equal(got.sent, "Bearer " + key, JSON.stringify(more));
+      assert.equal(lanesAtStake(got.state), 1);
+    }
+    // a ready for another address says nothing of this one
+    assert.deepEqual(await asks(provenAt(other.origin)), { state: null, sent: undefined });
+    // a ready url that is not the loopback root of a usable port proves nothing
+    for (const url of ["", "http://127.0.0.1:80/", board.origin, board.origin + "/x", "http://localhost:" + board.origin.split(":").pop() + "/"]) {
+      const proven = new ProvenBoard();
+      proven.onGuardEvent({ event: "ready", url, mode: "owned" });
+      assert.deepEqual(await asks(proven), { state: null, sent: undefined }, url);
+    }
+    // any later word about the board takes the proof away until the next ready; the guard's pass and hello change nothing
+    for (const word of ["lost", "moved", "probing", "starting", "refused", "stopped", "stopping", "stop-refused", "bye"]) {
+      const proven = provenAt(board.origin);
+      proven.onGuardEvent({ event: word });
+      assert.deepEqual(await asks(proven), { state: null, sent: undefined }, word);
+      proven.onGuardEvent(ready(board.origin));
+      assert.equal((await asks(proven)).sent, "Bearer " + key, word + ", then ready again");
+    }
+    for (const word of ["pass", "hello"]) {
+      const proven = provenAt(board.origin);
+      proven.onGuardEvent({ event: word });
+      assert.equal((await asks(proven)).sent, "Bearer " + key, word);
+    }
+    // a board that moved: the proof was for the old address
+    const moved = provenAt(board.origin);
+    moved.onGuardEvent(ready(other.origin));
+    assert.deepEqual(await asks(moved), { state: null, sent: undefined });
+    // the other board never saw a key in all of it
+    assert.deepEqual(other.seen.filter(seen => seen !== undefined), []);
+  } finally {
+    await board.close();
+    await other.close();
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("the key's header for a call is none for an address the guard has not proven, whatever the file holds", () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-quit-key-"));
+  fs.mkdirSync(path.join(folder, "data"));
+  fs.writeFileSync(path.join(folder, "data", "agent.key"), "k".repeat(43) + "\n");
+  try {
+    const proven = provenAt("http://127.0.0.1:8877");
+    assert.deepEqual(proven.headers("http://127.0.0.1:8877", folder), { Authorization: "Bearer " + "k".repeat(43) });
+    assert.deepEqual(proven.headers("http://127.0.0.1:8878", folder), {});
+    assert.deepEqual(proven.headers(null, folder), {});
+    assert.deepEqual(proven.headers("http://127.0.0.1:8877", null), {});
+    assert.deepEqual(new ProvenBoard().headers("http://127.0.0.1:8877", folder), {});
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }

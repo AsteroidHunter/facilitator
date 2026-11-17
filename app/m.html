@@ -1562,9 +1562,13 @@
      scroll-padding keeps a row that is scrolled into view clear of both ramps.
      a section is as tall as its rows, gaps and padding, and never taller than
      the list, so what the list has spare under it is the list's height less
-     the section's, which is all the card's drop needs to know (listSlack) */
+     the section's, which is all the card's drop needs to know (listSlack).
+     --q-row is a ticket's height, the same as .trow's: the lengths of a question
+     card's step-in and line are shares of it (card-tokens.css), and --tik-gap is
+     the gap the line crosses */
   .tikpane{flex:0 0 100%; min-width:0; align-self:flex-start; max-height:100%; overflow-y:auto; overflow-x:hidden;
-    -webkit-overflow-scrolling:touch; display:flex; flex-direction:column; gap:calc(6 * var(--u));
+    -webkit-overflow-scrolling:touch; display:flex; flex-direction:column; gap:var(--tik-gap);
+    --tik-gap:calc(6 * var(--u)); --q-row:calc(52 * var(--u));
     padding:calc(var(--edge-drawn) + 10 * var(--u))
             calc(var(--list-side) + var(--tik-inset-r))
             calc(var(--list-air) + var(--edge-drawn) + 10 * var(--u))
@@ -5064,11 +5068,15 @@ document.addEventListener("DOMContentLoaded", () => {
 // selects the card and leaves the list out, so selection never travels the
 // sheet; only a tab tap does.
 // one section of the list's sheet. touch() is called before the first change
-// the pass makes; the answer says whether a row started or stopped working
+// the pass makes; the answer says whether a row started or stopped working. in
+// Doing a question card's row stands in a .qkid (questionNode) that holds it stepped
+// in under the card it asks about, with the line (card-tokens.css): the part's node is
+// what the section holds, the row or its wrapper
 function paintPhonePane(pane, pool, view, state, touch){
   let kept = phonePanes.get(pane);
   if (!kept){ kept = { rows: new Map(), none: null }; phonePanes.set(pane, kept); }
   const rows = kept.rows;
+  const shape = view === "todo" ? questionRows(pool) : null;
   let keep = null, spin = false;
   // rows come and go and change places, and the scroll position stays where it was
   const shift = () => { touch(); if (keep == null) keep = pane.scrollTop; };
@@ -5077,7 +5085,7 @@ function paintPhonePane(pane, pool, view, state, touch){
   for (const [id, part] of rows){
     if (here.has(id)) continue;
     shift();
-    part.row.remove();
+    part.node.remove();
     rows.delete(id);
     spin = true;
   }
@@ -5090,10 +5098,12 @@ function paintPhonePane(pane, pool, view, state, touch){
     const age = busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b));
     const ag = state.agents?.[b.project];
     const eng = b.agent || (ag ? (ag.alive ? ag.name : "offline") : "");
+    const kid = shape?.get(b.id) || null;
     let part = rows.get(b.id);
     if (!part){
       touch();
       part = phoneRow(b, marks, age, eng);
+      part.node = questionNode(part.row, kid);
       rows.set(b.id, part);
       if (marks & 1) spin = true;
     } else {
@@ -5108,8 +5118,22 @@ function paintPhonePane(pane, pool, view, state, touch){
       if (part.ttl.textContent !== b.title){ touch(); omniRowFace(r, b.title); }
       if (part.age.textContent !== age){ touch(); part.age.textContent = age; }
       if (part.eng.textContent !== eng){ touch(); part.eng.textContent = eng; part.eng.title = eng; }
+      // the step-in: a row moves into a wrapper or out of one, or the last question changes.
+      // the node it stood in leaves the section (it is gone from it, or holds the row no
+      // more) and the walk below puts the new one where it belongs
+      const stood = part.node, now = stood.classList.contains("qkid");
+      if (now !== !!kid || (kid && stood.classList.contains("qlast") !== kid.last)){
+        touch();
+        shift();
+        const after = stood.nextElementSibling;
+        part.node = questionNode(part.row, kid, stood);
+        if (part.node !== stood){
+          if (at === stood) at = after;
+          if (now) stood.remove();
+        }
+      }
     }
-    const r = part.row;
+    const r = part.node;
     if (r === at) at = at.nextElementSibling;
     else if (at && r === at.nextElementSibling) at = r.nextElementSibling;   // the row ahead of it is moving on
     else { shift(); pane.insertBefore(r, at); }
@@ -5163,7 +5187,7 @@ function phoneRow(b, marks, age, eng){
   inner.appendChild(meta);
   r.appendChild(inner);
   r.dataset.id = b.id;
-  const part = { row: r, ttl, age: ageEl, eng: engEl, marks };
+  const part = { row: r, node: r, ttl, age: ageEl, eng: engEl, marks };
   // a tap on the folded corner unfolds the ticket; anywhere else on the row
   // selects the card below immediately. a second tap on the same ticket also
   // shuts the list, including touch clicks that never produce a dblclick

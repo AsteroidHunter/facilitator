@@ -155,6 +155,12 @@ MAC_KEY_SHAPE = re.compile(r"[0-9a-f]{64}")
 NONCE_HEADER = "x-facilitator-nonce"        # the operator's, new for each request
 PROOF_HEADER = "x-facilitator-operator"     # on a poll: "CHALLENGE PROOF"
 SEAL_HEADER = "x-facilitator-seal"          # on the board's answer to the operator
+# a caller that holds the board's agent key (the facilitator command, this Mac's operator, the Mac
+# app's guard) asks the board to prove it holds the key before it sends it: a call with a nonce of
+# its own and no key is answered, on the board's own port, with the proof (board_proof). Never the
+# operator's NONCE_HEADER, which marks the operator's own calls
+BOARD_NONCE_HEADER = "x-facilitator-board-nonce"
+BOARD_PROOF_HEADER = "x-facilitator-board-proof"
 SERVER_HEADER = "x-facilitator-server"      # on a paired server's operator's calls: the server's id
 PAIRING_HEADER = "x-facilitator-pairing"    # on a pairing's call: "CHALLENGE PROOF" over the code
 NONCE_SHAPE = re.compile(r"[0-9a-f]{32}")
@@ -580,6 +586,15 @@ def poll_proof(key: str, challenge: str, nonce: str, body: bytes) -> str:
 def answer_seal(key: str, nonce: str, method: str, target: str, status: int, body: bytes) -> str:
     """The board's seal on one answer: target is the path and query as sent."""
     return _mac_of(key, "facilitator-board-answer", nonce, method, target, str(int(status)), _body_digest(body))
+
+
+def board_proof(key: str, port: int, nonce: str) -> str:
+    """The board's proof that it holds the agent key, for a caller that has not sent
+    it: the key's HMAC over the board's own port and the caller's nonce. A program
+    that took the port while the board was down cannot make it, and one that
+    passes the question on to the board from another port gets a proof for the
+    board's port, which does not match the port the caller asked."""
+    return _mac_of(key, "facilitator-board-proof", str(int(port)), nonce)
 
 
 def header_of(scope, name: str) -> str:
