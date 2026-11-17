@@ -7430,15 +7430,23 @@ _phone_kept: dict = {}
 # when the page is opened. A merge changes them on disk without restarting the
 # board, and an open page keeps running the code it loaded, so every phone
 # reading names them by a mark ("page") and the page reloads itself when the
-# mark moves (m.html). The vendored editor and the font files are left out: they
-# are prebuilt and do not change with a merge, and the worker keeps its own copy
-# of the editor and the board's font sheet until a new cache name in m-sw.js,
-# which is in the list
+# mark moves (m.html). A new version of the board alone does not reload it: the
+# page shows the new version in its heading and keeps running. The vendored
+# editor and the font files are left out: they are prebuilt and do not change
+# with a merge, and the worker keeps its own copy of the editor and the board's
+# font sheet until a new cache name in m-sw.js, which is in the list. The
+# manifest (m-manifest.json) is left out too: it is data the browser reads for
+# the installed app's name and icons, not code the page runs.
+# tests/test_phone_code_list.py reads the page's text and fails when it loads a
+# file that is neither in this list nor one of those three, so a new script
+# cannot be forgotten here. board-line-worker.js is in the list because
+# board-line.js, which the phone loads, can start it, though the phone asks for
+# its own line (own) and never does
 PHONE_CODE = (
     "m.html", "m-sw.js", "card-tokens.css", "home-widgets.css",
     "card-markdown.js", "card-logic.js", "magic-box.js", "card-report.js", "compose-format.js",
     "dictation.js", "dictation-worklet.js", "home-widgets.js", "m-splash.js", "board-line.js",
-    "folder-picker.js", "folder-picker.css",
+    "board-line-worker.js", "folder-picker.js", "folder-picker.css",
 )
 _phone_code_seen: tuple = (None, None)   # (each file's stamp, the mark worked out from them)
 # The files the Mac board's page loads, by the same rule: the page, its sheets

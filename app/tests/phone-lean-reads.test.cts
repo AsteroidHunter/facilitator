@@ -135,6 +135,9 @@ function page({ legacy = false, patches = [] }: { legacy?: boolean; patches?: [s
     // setup-view-unit.test.cts), never up here, and the pop-ups and page checks a reading can carry
     restartCover: () => ({ away(){}, answered(){}, codeSeen(){}, listens(){}, waiting: () => false, listening: () => false }),
     setupView: () => ({ see(){}, isOpen: () => false }), crashNotices(){}, magicChecks(){},
+    // the heading's version, which a reading's version of the board writes over (brandVersion,
+    // phone-restart-cover.test.cts): not read here
+    brandVersion(){},
     speechWatch(){},   // speech to text's own watch on a reading (speech-watch tests), off here
     reportProblem(kind, e){ problems.push(e.message); },
     async fetch(url, opts = {}){

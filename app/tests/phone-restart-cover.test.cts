@@ -6,8 +6,9 @@
 // board; it goes when a reading is answered, once it has stood a second. A new mark
 // of the page's files reloads the page once nothing is being typed, no input method
 // is composing and no reply box listens, after "Facilitator was updated." and
-// "Reloading …", and only once for each new mark; a new version waits for a
-// listening too, and both go ahead once its words have landed. Its two lines stand
+// "Reloading …", and only once for each new mark. A new version of the board does
+// not reload the page: the version shown in the heading, and the copy of it kept in
+// the phone, take it in place. Its two lines stand
 // as the server-down screen's do, a line drawing beside the first and the card's
 // spinner beside the second, turning while the screen is up and until it has
 // faded; in the Mac's narrow view it is the same, over the whole window the page
@@ -42,8 +43,10 @@ function coverBlock(){
   assert.ok(a >= 0, "card-logic.js has no cover");
   return LOGIC.slice(a);
 }
-// the phone's use of it, with the version's reload beside it
-const PHONE_BLOCK = () => between(HTML, "// A NEW VERSION OF THE BOARD", "// the fetch and the render each get");
+// the heading's mark and version and the copy kept in the phone (brandPaint, brandVersion),
+// and the phone's use of the cover with the version's reading beside it
+const BRAND_BLOCK = () => between(HTML, "// the heading's mark and version are the board page's own", "function setHome(on");
+const PHONE_BLOCK = () => BRAND_BLOCK() + "\n" + between(HTML, "// A NEW VERSION OF THE BOARD", "// the fetch and the render each get");
 
 // the cover as restartCover hands it to its page (RestartCoverApi in card-logic.d.ts)
 interface CoverApi {
@@ -129,11 +132,14 @@ function fakes(kept = new Map<string, string>()){
   const listeners: Record<string, Listener[]> = {};
   const history = { state: null as Record<string, unknown> | null, replaced: 0,
     replaceState(state: Record<string, unknown>){ this.state = state; this.replaced++; } };
+  // the heading's version and mark (#homeversion, #homemark), and what the phone keeps for it
+  const heading = { version: { textContent: "" }, mark: { style: { backgroundImage: "" }, classList: { add(){} } } };
+  const brand = new Map<string, string>();
   const cover = () => body.kids.find(k => k.id === "restarting")!;
   const say = () => cover().firstElementChild!;
   const spinner = () => say().kids.flatMap(p => p.kids).find(k => k.className === "cardspin") ?? null;
   const page = {
-    clock: c, kept, history, reloads: 0, body, cover,
+    clock: c, kept, history, reloads: 0, body, cover, heading, brand,
     on: () => cover().classList.contains("on"),
     said: () => cover().classList.contains("said"),
     // each line's words, the drawing beside the first, and the spinner: the line it
@@ -147,7 +153,8 @@ function fakes(kept = new Map<string, string>()){
       body,
       activeElement: { tagName: "BODY", isContentEditable: false } as { tagName: string; isContentEditable: boolean },
       addEventListener(type: string, fn: Listener){ (listeners[type] ||= []).push(fn); },
-      getElementById: (id: string) => (id === "restarting" ? cover() : null),
+      getElementById: (id: string) => (id === "restarting" ? cover() : id === "homeversion" ? heading.version
+        : id === "homemark" ? heading.mark : null),
     },
     fire(type: string){ for (const fn of listeners[type] || []) fn(event(type)); },
     // an event of the test's own making, to every listener of its type
@@ -161,6 +168,8 @@ const FRAMES = ["|", "/", "-", "\\"];
 function sandbox(page: ReturnType<typeof fakes>, macHost: unknown = null){
   return {
     macHost,
+    // the body's mark of the overlays that are up (card-logic.js): nothing here reads it
+    markCovers: () => {},
     h: (tag: string, cls?: string | null, text?: string) => node(tag, cls || "", text ?? ""),
     makeCardSpinner: () => { const spin = node("span", "cardspin"); spin.dataset.f = FRAMES[0]; return spin; },
     SPIN_FRAMES: FRAMES, SPIN_STEP_MS: 180,
@@ -168,8 +177,8 @@ function sandbox(page: ReturnType<typeof fakes>, macHost: unknown = null){
     document: page.document,
     sessionStorage: { getItem: (k: string) => page.kept.get(k) ?? null, setItem: (k: string, v: string) => { page.kept.set(k, String(v)); },
                       removeItem: (k: string) => { page.kept.delete(k); } },
-    localStorage: { getItem: () => null, setItem(){}, removeItem(){} },
-    BRAND_KEY: "brand",
+    localStorage: { getItem: (k: string) => page.brand.get(k) ?? null, setItem: (k: string, v: string) => { page.brand.set(k, String(v)); },
+                    removeItem: (k: string) => { page.brand.delete(k); } },
     history: page.history,
     location: { reload: () => { page.reloads++; } },
     setTimeout: page.clock.setTimeout, clearTimeout: page.clock.clearTimeout,
@@ -182,10 +191,11 @@ function pageParts(kept?: Map<string, string>, macHost: unknown = null){
   const page = fakes(kept);
   const ctx = vm.createContext(sandbox(page, macHost));
   vm.runInContext(coverBlock() + "\n" + PHONE_BLOCK() + "\n" +
-    "globalThis.probe = { boardAway, restart, versionSeen, AWAY_READS, COVER_MIN_MS, COVER_FADE_MS,\n" +
+    "globalThis.probe = { boardAway, restart, versionSeen, brandStart, BRAND_KEY, AWAY_READS, COVER_MIN_MS, COVER_FADE_MS,\n" +
     "  RELOAD_SAY_MS, RESTART_WORDS, UPDATED_WORDS, COVER_ICONS, PAGE_RELOAD_MARK };", ctx, { filename: "m.html" });
   const p = ctx.probe as {
     boardAway(response: { status: number } | null): void; restart: CoverApi; versionSeen(version: string): void;
+    brandStart(): void; BRAND_KEY: string;
     AWAY_READS: number; COVER_MIN_MS: number; COVER_FADE_MS: number; RELOAD_SAY_MS: number;
     RESTART_WORDS: string[]; UPDATED_WORDS: string[]; COVER_ICONS: Record<string, string>; PAGE_RELOAD_MARK: string;
   };
@@ -431,23 +441,86 @@ test("a page told a mark it has already reloaded for does not reload for it agai
   assert.equal(kept.get("facilitator-page-reload"), "C");
 });
 
-test("a new version heard with new page files waits for the page's own reload and its lines", () => {
+// what the phone keeps of the heading (brandPaint): the version, the mark's picture, and when it was read
+function keepBrand(page: ReturnType<typeof fakes>, p: { BRAND_KEY: string; brandStart(): void }, version: string){
+  const mark = "data:image/png;base64,AAAA";
+  const at = page.clock.now();
+  page.brand.set(p.BRAND_KEY, JSON.stringify({ version, mark, at }));
+  p.brandStart();   // the page's start: the heading is painted from the kept copy
+  return { mark, at };
+}
+const keptCopy = (page: ReturnType<typeof fakes>, p: { BRAND_KEY: string }) => JSON.parse(page.brand.get(p.BRAND_KEY)!);
+
+test("a new version alone does not reload the page: the heading and its kept copy take it in place", () => {
+  const { page, p } = pageParts();
+  const { mark, at } = keepBrand(page, p, "v0.4.1");
+  assert.equal(page.heading.version.textContent, "v0.4.1", "the heading was not painted from the kept copy");
+  p.versionSeen("v0.4.1");
+  assert.equal(page.heading.version.textContent, "v0.4.1");
+  p.versionSeen("v0.4.2");
+  page.fire("focusout");
+  page.clock.advance(5000);
+  assert.equal(page.reloads, 0, "a new version alone reloaded the page");
+  assert.equal(page.on(), false, "the lines came up for a version alone");
+  assert.equal(page.heading.version.textContent, "v0.4.2", "the heading kept the old version");
+  assert.deepEqual(keptCopy(page, p), { version: "v0.4.2", mark, at }, "the kept copy did not take the version, or lost its mark or its age");
+  // another after it, and a reading that names the one already shown, change nothing more
+  p.versionSeen("v0.4.2");
+  p.versionSeen("v0.4.3");
+  page.fire("focusout");
+  page.clock.advance(5000);
+  assert.equal(page.reloads, 0);
+  assert.equal(page.heading.version.textContent, "v0.4.3");
+  assert.equal(keptCopy(page, p).version, "v0.4.3");
+  // a reading with no version, or a mistaken one, leaves the heading as it is
+  p.versionSeen(undefined as unknown as string);
+  p.versionSeen("");
+  assert.equal(page.heading.version.textContent, "v0.4.3");
+});
+
+test("a page that comes up on a kept copy of an older version shows the version its first reading names", () => {
+  // a reload for the page's own new files comes up with the new version already on the board
+  const { page, p } = pageParts();
+  keepBrand(page, p, "v0.4.1");
+  p.versionSeen("v0.4.2");
+  assert.equal(page.heading.version.textContent, "v0.4.2", "the heading stayed on the kept copy's old version");
+  assert.equal(keptCopy(page, p).version, "v0.4.2");
+  assert.equal(page.reloads, 0);
+  // a phone that keeps no copy has the word alone in its heading: nothing is invented, and nothing reloads
+  const bare = pageParts();
+  bare.p.versionSeen("v0.4.1");
+  bare.p.versionSeen("v0.4.2");
+  bare.page.clock.advance(5000);
+  assert.equal(bare.page.heading.version.textContent, "");
+  assert.equal(bare.page.brand.size, 0);
+  assert.equal(bare.page.reloads, 0);
+});
+
+test("a new mark of the page's files reloads once, and a new version heard with it adds no second reload", () => {
   const { page, p, codeSeen } = pageParts();
+  keepBrand(page, p, "v0.4.1");
   codeSeen("A");
   p.versionSeen("v0.4.1");
   codeSeen("B");
   p.versionSeen("v0.4.2");
-  assert.equal(page.reloads, 0, "the version reloaded the page before its lines were seen");
+  assert.equal(page.reloads, 0, "the page reloaded before its lines were seen");
   assert.deepEqual(page.lines(), UPDATED);
+  assert.equal(page.heading.version.textContent, "v0.4.2");
   page.clock.advance(1000);
-  assert.equal(page.reloads, 1);
-  // a new version alone reloads at once, as it always did
+  assert.equal(page.reloads, 1, "new files did not reload the page");
+  page.fire("focusout");
+  page.clock.advance(5000);
+  assert.equal(page.reloads, 1, "the new version reloaded the page a second time");
+  // the same files with a new version after them: no reload at all
   const alone = pageParts();
+  keepBrand(alone.page, alone.p, "v0.4.1");
   alone.codeSeen("A");
   alone.p.versionSeen("v0.4.1");
   alone.codeSeen("A");
   alone.p.versionSeen("v0.4.2");
-  assert.equal(alone.page.reloads, 1);
+  alone.page.clock.advance(5000);
+  assert.equal(alone.page.reloads, 0);
+  assert.equal(alone.page.heading.version.textContent, "v0.4.2");
 });
 
 // the page's reading code, with each answer the test's own: a reading the board
@@ -479,7 +552,7 @@ test("the page's readings bring the cover up and down and reload it onto new fil
       return new Response(JSON.stringify(next), { status: 200, headers: { "Content-Type": "application/json" } });
     },
   });
-  vm.runInContext(coverBlock() + "\n" +
+  vm.runInContext(coverBlock() + "\n" + BRAND_BLOCK() + "\n" +
     "let lastState = null, pollFails = 0, wantBox = null, validProjects = new Set(), activeProject = \"facilitator\"," +
     " selectedId = null, opsStarted = true;\n" + between(HTML, "// ---- reading the board", "// waking up: the phone was locked") +
     "\nglobalThis.probe = { poll };", ctx, { filename: "m.html" });
@@ -571,6 +644,8 @@ async function listeningPhone(){
     ComposeFormat: compose, HTMLTextAreaElement: TextArea, navigator: {}, pickPhase: "", shownId: "b1",
     els: { b1: { ta, clip, bottombar: { contains: (at: unknown) => at === field }, titleEl: { isContentEditable: false } } },
     toastNote: (text: string) => { notes.push(text); },
+    // the typing row's look while a reply box listens: not what these tests read
+    replyListening(){},
     // the board's sound switch, read as the page starts and as each hold starts: not muted here
     fetch: async (url: string) => { assert.equal(url, "/settings"); return { ok: true, json: async () => ({ values: {} }) }; },
     // the window the page's count of its active minutes listens on (activityStart, card-logic.js);
@@ -579,8 +654,9 @@ async function listeningPhone(){
   });
   vm.runInContext(coverBlock() + "\n" + PHONE_BLOCK() + "\n" +
     between(HTML, "// ---- speech to text ---", "// Editor, Speech to text:") + "\n" +
-    "globalThis.probe = { restart, versionSeen, speechWatch };", ctx, { filename: "m.html" });
-  const p = ctx.probe as { restart: CoverApi; versionSeen(version: string): void; speechWatch(data: { speech: boolean }): void };
+    "globalThis.probe = { restart, versionSeen, speechWatch, brandStart, BRAND_KEY };", ctx, { filename: "m.html" });
+  const p = ctx.probe as { restart: CoverApi; versionSeen(version: string): void; speechWatch(data: { speech: boolean }): void;
+    brandStart(): void; BRAND_KEY: string };
   const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(resolve => setImmediate(resolve)); };
   const finger = { pointerType: "touch", pointerId: 1, button: 0, isPrimary: true, clientX: 5, clientY: 5 };
   p.speechWatch({ speech: true });
@@ -618,15 +694,18 @@ test("a new mark of the page's files heard while a reply box listens waits until
   assert.deepEqual(notes, []);
 });
 
-test("a new version heard while a reply box listens reloads the page only once its words have landed", async () => {
+test("a new version heard while a reply box listens never reloads the page, and its words land as they did", async () => {
   const { page, p, letGo, words } = await listeningPhone();
+  keepBrand(page, p, "v0.4.1");
   p.restart.codeSeen("A");
   p.versionSeen("v0.4.1");
   p.versionSeen("v0.4.2");
   page.clock.advance(5000);
   assert.equal(page.reloads, 0, "the page reloaded while a reply box listened");
+  assert.equal(page.heading.version.textContent, "v0.4.2", "the heading did not take the version while a reply box listened");
   await letGo();
   assert.deepEqual(words(), ["So the build is green and the tests pass."]);
-  page.clock.advance(0);
-  assert.equal(page.reloads, 1, "the page did not reload once the listening was over");
+  page.clock.advance(5000);
+  assert.equal(page.reloads, 0, "the page reloaded for a version once the listening was over");
+  assert.equal(page.cover().classList.contains("on"), false);
 });

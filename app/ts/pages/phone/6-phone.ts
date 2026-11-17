@@ -2439,6 +2439,17 @@ function brandStart(){
   brandPaint(b);
   if (!b || !(Date.now() - b.at < BRAND_EVERY)) (window.requestIdleCallback || (fn => setTimeout(fn, 300)))(brandAsk);
 }
+// a new version of the board (versionSeen) is written over the version in the kept copy and in
+// the heading, where they stand: the mark, and the time they were read, stay as they were. a
+// phone that keeps no copy has the word alone in its heading until brandAsk brings the rest
+function brandVersion(version: string){
+  let b: HomeBrand | null = null;
+  try { b = JSON.parse(localStorage.getItem(BRAND_KEY)!); } catch (err){}
+  if (!b || !b.version || !b.mark || b.version === version) return;
+  b = { ...b, version };
+  try { localStorage.setItem(BRAND_KEY, JSON.stringify(b)); } catch (err){}
+  brandPaint(b);
+}
 function setHome(on: boolean){
   homeOpen = !!on;
   try {
@@ -4407,31 +4418,21 @@ function mergeReading(held: ServedCards | null, data: PhoneState): ServedCards |
   return { rev: data.rev, epoch, cards, order, boxes: order.map(id => ({ ...cards.get(id)! })) };
 }
 // A NEW VERSION OF THE BOARD. Every reading names the version the board shows
-// (#npversion in index.html), and a phone open across an update (server.py, the
-// update) reloads itself onto the new one once the board answers again: at
-// once, or, while a box here holds the caret or a reply box listens
-// (pageListens, below), as soon as none does, so nothing being typed or said is
-// cut off. the first version heard is the one this page loaded
-// with. the heading's kept copy of the version (brandStart) goes too, so the
-// new page shows the new one
-let boardVersion: string | null = null, versionReload = false;
+// (#npversion in index.html). A new one does not reload the page: the page's own
+// files are what it reloads for, and they have a mark of their own (restart.codeSeen,
+// below), so a version alone has no new code to load. The version in the heading and
+// the phone's kept copy of it (brandVersion) take the new one in place. the first
+// version heard is the one this page loaded with, and is written there too when the
+// kept copy is of an older one, as a page reloaded for new files comes up
+let boardVersion: string | null = null;
 function typingHere(){
   const at = document.activeElement as PageElement | null;
   return !!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
 }
-function versionReloadNow(){
-  // a reload for the page's own new code (restart.codeSeen, below) is the same
-  // reload, said first, so this one leaves it to that
-  if (!typingHere() && !restart.listening() && !restart.waiting()) location.reload();
-}
 function versionSeen(version: string){
-  if (typeof version !== "string" || !version) return;
-  if (boardVersion === null){ boardVersion = version; return; }
-  if (version === boardVersion || versionReload) return;
-  versionReload = true;
-  try { localStorage.removeItem(BRAND_KEY); } catch (_) {}
-  document.addEventListener("focusout", () => setTimeout(versionReloadNow, 0));
-  versionReloadNow();
+  if (typeof version !== "string" || !version || version === boardVersion) return;
+  boardVersion = version;
+  brandVersion(version);
 }
 // THE BOARD RESTARTING, AND THE PAGE'S OWN CODE CHANGING, as card-logic.js says
 // (restartCover): the page's cover, over the whole page, and in the Mac's narrow
@@ -4463,12 +4464,11 @@ function boardAway(response: Response | null){
   if (response && (response.status === 401 || response.status === 403)) restart.answered(null);
   else restart.away();
 }
-// a reply box listening (dictation.js) holds both reloads back, from its start until
+// a reply box listening (dictation.js) holds the reload back, from its start until
 // the words it heard have landed in the box and the faint ones have gone; then a
-// reload that waited goes ahead
+// reload that waited goes ahead (restart.listens)
 function pageListens(on: boolean){
   restart.listens(on);
-  if (!on && versionReload) setTimeout(versionReloadNow, 0);
 }
 // the fetch and the render each get their own try, as on the board: a failed
 // reading is for a server that did not answer, and a card that will not draw is

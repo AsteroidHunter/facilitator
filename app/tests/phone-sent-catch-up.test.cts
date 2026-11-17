@@ -101,6 +101,9 @@ function page(): PhoneSentCatchUpPage{
     // setup-view-unit.test.cts), never up here, and the pop-ups and page checks a reading can carry
     restartCover: () => ({ away(){}, answered(){}, codeSeen(){}, listens(){}, waiting: () => false, listening: () => false }),
     setupView: () => ({ see(){}, isOpen: () => false }), crashNotices(){}, magicChecks(){},
+    // the heading's version, which a reading's version of the board writes over (brandVersion,
+    // phone-restart-cover.test.cts): not read here
+    brandVersion(){},
     macHost: false,   // a phone, not the Mac's narrow view: a send names no device
     reportProblem(kind, e){ problems.push(`${kind}: ${e && e.message}`); },
     // the rest of the pass over a card
