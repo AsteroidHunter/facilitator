@@ -2169,7 +2169,7 @@ function draftRestore(el, id){
 // device stamps a change no earlier than the stamp of the version it last saw,
 // so a clock that runs behind the other device's never puts a change before it.
 // a draft saved before this had no stamp: it is the oldest there is, so it goes
-// up to a board that holds none and gives way to one that does
+// up to a board that holds none and is joined with one that does (draftTake)
 //
 // kept apart from the drafts themselves, in this browser's localStorage, one
 // entry a card: { text, at, sent }, the words a stamp belongs to, the stamp of
@@ -2346,12 +2346,22 @@ function draftTake(id, board){
     }
     return;
   }
-  const same = board.text === (draftOf(id)?.text || "");
-  if (!same) draftPut(id, board.text, draftOf(id)?.files || []);
-  draftMarksWrite({ ...draftMarksRead(), [id]: { text: board.text, at: board.at, sent: board.at } });
+  const local = draftOf(id)?.text || "";
+  // a draft saved before there were stamps (stamp 1, never sent) meeting a different draft on
+  // the board is joined with it, the board's words, a blank line, then these, and the joined
+  // draft goes up; when one holds the other, the longer stands. nothing typed before the
+  // update is lost to the other device's draft
+  const old = !!mark && mark.at === 1 && mark.sent === 0 && !!local && !!board.text && local !== board.text;
+  const text = !old ? board.text : local.includes(board.text) ? local : board.text.includes(local) ? board.text : board.text + "\n\n" + local;
+  const same = text === local;
+  if (!same) draftPut(id, text, draftOf(id)?.files || []);
+  if (old && text !== board.text){
+    draftMarksWrite({ ...draftMarksRead(), [id]: { text, at: Math.max(Date.now(), board.at + 1), sent: board.at } });
+    draftAsk(DRAFT_CLEAR_MS);
+  } else draftMarksWrite({ ...draftMarksRead(), [id]: { text: board.text, at: board.at, sent: board.at } });
   if (same || !el || !el.ta) return;
-  el.ta.value = board.text;
-  try { el.ta.setSelectionRange(board.text.length, board.text.length); } catch (e) {}
+  el.ta.value = text;
+  try { el.ta.setSelectionRange(text.length, text.length); } catch (e) {}
   el.tick();
 }
 // ---- pictures the board could not hand over -----------------------------------

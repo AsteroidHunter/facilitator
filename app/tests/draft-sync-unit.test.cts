@@ -306,7 +306,7 @@ test("a board that cannot be reached keeps the draft and is asked again", async 
   assert.equal(shared.drafts[CARD].text, "typed offline");
 });
 
-test("a draft saved before the update goes up to a board that holds none, and gives way to one that does", async () => {
+test("a draft saved before the update goes up to a board that holds none, and is joined with one that does", async () => {
   const { phone, mac, board: shared } = pair();
   phone.card(CARD, "saved before the update");
   mac.card(CARD);
@@ -317,10 +317,45 @@ test("a draft saved before the update goes up to a board that holds none, and gi
   await phone.open(); await mac.open();
   assert.equal(shared.drafts[CARD].text, "saved before the update", "it went up with no keystroke");
   assert.equal(phone.drafts()[CARD].text, "saved before the update", "and is still the phone's");
-  assert.equal(mac.drafts()["13"].text, "newer, on the board", "a draft that is already on the board is the newer one");
-  assert.equal(mac.S.els["13"].ta.value, "newer, on the board");
+  assert.equal(mac.drafts()["13"].text, "newer, on the board\n\nolder, from before", "the board's words, a blank line, then the ones saved here");
+  assert.equal(mac.S.els["13"].ta.value, "newer, on the board\n\nolder, from before");
   await mac.select();
   assert.equal(mac.S.els[CARD].ta.value, "saved before the update");
+});
+
+test("two devices that each saved a different draft before the update end with both drafts in the box", async () => {
+  const { phone, mac, board: shared } = pair();
+  const row = mac.card(CARD, "mac words");
+  const phoneRow = phone.card(CARD, "phone words");
+  phone.store.set("composedrafts", JSON.stringify({ [CARD]: { text: "phone words", files: [] } }));
+  mac.store.set("composedrafts", JSON.stringify({ [CARD]: { text: "mac words", files: [] } }));
+  await phone.open();
+  assert.equal(shared.drafts[CARD].text, "phone words", "the first to load gives the board its draft");
+  await mac.open();
+  assert.equal(row.ta.value, "phone words\n\nmac words", "the second joins: the board's words, a blank line, its own");
+  assert.equal(mac.drafts()[CARD].text, "phone words\n\nmac words");
+  await mac.advance(1_000);
+  assert.equal(shared.drafts[CARD].text, "phone words\n\nmac words", "and the joined draft goes up");
+  await phone.select();
+  assert.equal(phoneRow.ta.value, "phone words\n\nmac words", "the first device takes the joined draft too");
+  await mac.advance(60_000); await phone.advance(60_000);
+  assert.equal(shared.drafts[CARD].text, "phone words\n\nmac words", "and nothing is joined again");
+});
+
+test("a draft saved before the update that holds the board's, or is held by it, leaves the longer one", async () => {
+  for (const [board, local, longer] of [["short", "short and then more", "short and then more"], ["the whole draft", "whole", "the whole draft"]]) {
+    const { phone, mac, board: shared } = pair();
+    const row = mac.card(CARD, local);
+    phone.card(CARD);
+    shared.drafts[CARD] = { text: board, at: START - 1_000 };
+    mac.store.set("composedrafts", JSON.stringify({ [CARD]: { text: local, files: [] } }));
+    await mac.open();
+    assert.equal(row.ta.value, longer);
+    await mac.advance(1_000);
+    assert.equal(shared.drafts[CARD].text, longer);
+    await phone.open();
+    assert.equal(phone.S.els[CARD].ta.value, longer);
+  }
 });
 
 test("a clock that runs behind the other device's never puts a change before the draft it was given", async () => {
