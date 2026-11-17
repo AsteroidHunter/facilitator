@@ -59,7 +59,7 @@ const SIGN_IN_WORDS = {
   signedIn: (label) => `✓ Signed in to ${label}.`,
   wentOn: (label) => `⊘ Going on without ${label}.`,   // a draft
   ready: "✦ Facilitator is ready!",
-  starting: "Starting the board.",
+  starting: "Starting the board",
   couldNotStart: "⚠ Facilitator could not start the sign-in.",
   // at the top of the sign-in box, and the x in its bar (Settings'), which is read aloud
   close: "Close the sign-in",   // a draft

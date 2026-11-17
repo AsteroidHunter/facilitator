@@ -13,6 +13,12 @@
 //    paired keyboard held), and when the phone put the caret in a box a hold had made
 //    still. Now the typing row keeps its resting look while a reply box listens, and a
 //    field a hold has made still is not typing.
+// 3. The phone gives the send square the focus when it is pressed and leaves it there
+//    (the input trail's "focus: field" just before each message reached the board). The
+//    typing look took any focus in the typing row for the caret in the box, so after a
+//    message was sent, typed or spoken, the row stood in the typing look with the keyboard
+//    down: no paperclip, and the words where it stands. Every listening's end put that
+//    look back. Now only the box itself, the field or the editor's line, is typing.
 //
 // No browser, no board, no network.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -74,9 +80,13 @@ function replyCard() {
     closest: (sel: string) => (sel === ".compose" ? compose : sel === "button" ? null : sel.includes("textarea") ? ta : null),
     getAttribute: () => null,
   };
-  const send = { closest: (sel: string) => (sel === ".compose" ? compose : sel === "button" ? send : null) };
-  const bottombar = { contains: (el: unknown) => el === ta || el === send || el === clip };
-  return { foot, classes, ta, send, clip, bottombar, titleEl: { isContentEditable: false } };
+  const send = { isContentEditable: false, matches: (sel: string) => sel === "button",
+                 closest: (sel: string) => (sel === ".compose" ? compose : sel === "button" ? send : null) };
+  // the formatting editor's line, which a hold makes still by taking its contenteditable away
+  const line = { isContentEditable: true, matches: () => false,
+                 closest: (sel: string) => (sel === ".compose" ? compose : null) };
+  const bottombar = { contains: (el: unknown) => el === ta || el === send || el === clip || el === line };
+  return { foot, classes, ta, send, line, clip, bottombar, titleEl: { isContentEditable: false } };
 }
 
 // ---- 1. the row of buttons ---------------------------------------------------------------
@@ -279,4 +289,62 @@ test("with no listening the typing row is as it was: the caret in the box hides 
   r.state.focus = null;
   r.run("syncTyping(false)");
   assert.equal(r.hidden(), false);
+});
+
+// ---- 3. the send square, which keeps the focus after a press ----------------------------
+
+test("a message spoken and sent leaves the paperclip in its place while the send square keeps the focus", () => {
+  const r = typingRow();
+  // the words landed with the keyboard down, and the send square was pressed: the phone
+  // gives it the focus and leaves it there
+  r.state.focus = r.card.send;
+  r.run("syncTyping(false)");
+  r.clock.advance(1000);
+  assert.equal(r.hidden(), false, "the send square's focus was taken for the caret in the box");
+});
+
+test("a message typed and sent brings the paperclip back as the keyboard goes down", () => {
+  const r = typingRow();
+  r.state.focus = r.card.ta;
+  r.run("syncTyping(true)");
+  r.clock.advance(1000);
+  assert.equal(r.hidden(), true, "the typing look, the paperclip stepped aside");
+  // the send square pressed: the box lets go of the caret, the square takes the focus and
+  // the keyboard goes down
+  r.state.focus = r.card.send;
+  r.run("syncTyping(false)");
+  r.clock.advance(1000);
+  assert.equal(r.hidden(), false, "the paperclip did not come back once the keyboard was down");
+});
+
+test("a listening that ends while the send square keeps the focus leaves the paperclip in its place", () => {
+  const r = typingRow();
+  r.state.focus = r.card.send;   // a message sent before this hold
+  r.run("syncTyping(false)");
+  const to = { box: "c1", ta: r.card.ta };
+  r.page.holdBox!(to, true);
+  r.page.listens!(true);
+  r.clock.advance(1000);
+  assert.equal(r.hidden(), false, "the record button was hidden while the box listened");
+  // let go: the last words land and the listening closes, the send square still focused
+  r.page.holdBox!(to, false);
+  r.page.listens!(false);
+  r.clock.advance(1000);
+  assert.equal(r.hidden(), false, "the paperclip went away as the listening ended");
+});
+
+test("an editor line a hold has made still is not typing", () => {
+  const r = typingRow();
+  // a hold on the formatting editor takes its contenteditable away, and the phone puts the
+  // caret in its line all the same; the listening ends before the hold's quiet is over
+  r.card.line.isContentEditable = false;
+  r.state.focus = r.card.line;
+  r.run("syncTyping(false)");
+  r.clock.advance(1000);
+  assert.equal(r.hidden(), false, "the paperclip was hidden for a caret in a line that takes no typing");
+  // given back its typing, the line with the caret is the box
+  r.card.line.isContentEditable = true;
+  r.run("syncTyping(false)");
+  r.clock.advance(1000);
+  assert.equal(r.hidden(), true, "the editor's line with the caret did not take the typing look");
 });

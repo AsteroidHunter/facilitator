@@ -135,7 +135,7 @@ names = {"--claude": "Claude Code", "--codex": "Codex"}
 for word, name in names.items():
     if words[word] != "y":
         continue
-    print("Downloading Facilitator's copy of " + name + ".")
+    print("Downloading Facilitator's copy of " + name)
     if mode == "fails":
         print("\\N{WARNING SIGN} Facilitator's copy of " + name + " could not be downloaded: the server said 404.")
         sys.exit(1)

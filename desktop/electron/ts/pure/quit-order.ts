@@ -42,7 +42,8 @@ function lanesAtStake(state: UncheckedJson | null): number {
 function agentsQuestion(n: number): { message: string; detail: string; buttons: string[]; checkboxLabel: string } {
   return {
     message: "Quit Facilitator?",
-    detail: `Quitting also stops the agents this app started, and the board. Agents listening on ${n} project${n === 1 ? "" : "s"} ` +
+    detail: "Quitting stops your agents.\n\n" +
+            `Agents listening on ${n} project${n === 1 ? "" : "s"} ` +
             "lose the board, and your phone can't reach it until you open Facilitator again. " +
             "Workers they started carry on when you open Facilitator again.",
     buttons: ["Quit", "Cancel"],

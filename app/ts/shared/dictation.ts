@@ -33,7 +33,9 @@
  * file is on the page, and the space bar, the paperclip and the reply box
  * behave exactly as they did before it existed (wire, setOn).
  *
- * The microphone opens at each hold and closes at its end. Its audio is turned
+ * The microphone opens at each hold and closes at its end. While it is open, an
+ * audio context that has stopped drawing, or has not been let start, is started
+ * again (WAKE_MS). Its audio is turned
  * into 16 kHz 16-bit mono here (resampler, toPcm16) and posted to the board
  * about every PIECE_MS (/speech/audio); the board streams it on to the
  * provider with the key it keeps, which never reaches a page. Each answer
@@ -90,6 +92,10 @@
   // the person's answer to the browser's question, or on a board that does not
   // answer
   const OPEN_MS = 3000;
+  // while the microphone is open, its audio context's clock is looked at this often:
+  // a clock that has not moved since the last look is a context that draws nothing,
+  // so no audio reaches the worklet, and it is started again (openMic)
+  const WAKE_MS = 500;
   // how often the audio gathered is posted to the board, the most one post
   // carries (the board's own limit), and how many posts may be on their way
   const PIECE_MS = 200;
@@ -452,19 +458,18 @@
   }
 
   // From the hold to the last words: the microphone and the board's session
-  // are asked for together; the words are listened for once both are open. A
-  // hold that brings the browser's question about the microphone waits for
-  // its answer: allowed while the hold is still on, it listens on that hold.
-  // The phone's question takes the window's focus as it comes up, which ends
-  // the hold there, and answering it means lifting the finger, so a hold that
-  // ended while the question was up (the window lost its focus to it, or the
-  // browser had said it would ask) listens from the Allow on, until the
-  // person stops it (latched): a tap on the record button, Space, or any of
-  // the stops a held listening has. A hold that ended while the microphone
-  // opened with no question up listened for nothing and says nothing.
-  // Refused, the line says the microphone is off, however late the answer
-  // came. From the moment it listens until the microphone closes, the page is
-  // told so (recording), which shows the record button. While
+  // are asked for together; the words are listened for once both are open,
+  // and only on a hold: nothing listens without one. A hold that brings the
+  // browser's question about the microphone waits for its answer: allowed
+  // while the hold is still on, it listens on that hold. The phone's question
+  // takes the window's focus as it comes up, which ends the hold there, and
+  // answering it means lifting the finger: a hold that ended before the
+  // microphone opened, by the question or by letting go, listened for
+  // nothing, so its Allow closes the microphone at once and says nothing, and
+  // the next hold talks. Refused, the line says the microphone is off,
+  // however late the answer came. From the moment it listens until the
+  // microphone closes, the page is told so (recording), which shows the
+  // record button. While
   // listening, the audio is posted in order, at most IN_FLIGHT at
   // a time. The board numbers the words it hands out (n) in the order it heard
   // them, and two posts on their way may be answered in either order, so the
@@ -686,8 +691,7 @@
     function start(to: DictationTarget) {
       if (cur) return;
       const r: DictationRun = {
-        state: "opening", why: "", target: to, id: "", mic: null, micReady: false,
-        asks: false, lost: false, waits: false, latched: false,
+        state: "opening", why: "", target: to, id: "", mic: null, micReady: false, waits: false,
         shownAt: o.shown ? o.shown(to) : null,
         queue: [], queued: 0, seq: 0, inFlight: 0, next: 1, ahead: new Map(), over: null,
         words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false, rec: false,
@@ -696,11 +700,6 @@
       };
       cur = r;
       if (o.listens) o.listens(true);
-      // whether the browser will ask the person first, read beside the opening
-      // and never waited for
-      if (o.permission) {
-        try { o.permission().then(state => { if (state === "prompt") r.asks = true; }, () => {}); } catch (error) {}
-      }
       if (o.beforeMic) o.beforeMic();
       open(r);
     }
@@ -733,15 +732,12 @@
       r.id = id;
       r.resend = !!(answer && answer.data && answer.data.resend === true);
       if (refusal) { close(r, refusal); return; }
-      if (r.state !== "opening") {
-        // the hold ended while the microphone and the session opened. With no
-        // question up nothing was listened for, and there is nothing to say;
-        // with the question up, its Allow listens from now on
-        if (!r.waits || !(r.lost || r.asks)) { close(r, ""); return; }
-        r.latched = true;
-      }
+      // the hold ended while the microphone and the session opened, the
+      // question about the microphone having ended it or not: nothing was
+      // listened for, the microphone closes now, and there is nothing to say
+      if (r.state !== "opening") { close(r, ""); return; }
       if (!id) { close(r, answer ? kindOf(answer) : "offline"); return; }
-      // still held, or allowed after a hold the question ended: this listens
+      // still held: this listens
       clear(r);
       r.state = "listening";
       r.spoke = true;
@@ -915,27 +911,24 @@
       // question about the microphone
       const asking = why === "release" || why === "blur";
       if (r.state === "opening") {
-        // open() finishes it once the microphone and the board have answered.
-        // A microphone not yet open when the hold ended by its release or a
-        // lost focus may be waiting on the person's answer to the browser's
-        // question, which is waited for however long it takes (open() decides
-        // whether the question was up). Otherwise one still waiting after
-        // OPEN_MS is waiting on a board that does not answer
+        // open() closes it once the microphone and the board have answered,
+        // having listened for nothing. A microphone not yet open when the hold
+        // ended by its release or a lost focus may be waiting on the person's
+        // answer to the browser's question, which is waited for however long it
+        // takes, so that a refusal is said and an Allow's microphone is closed.
+        // Otherwise one still waiting after OPEN_MS is waiting on a board that
+        // does not answer
         r.state = "ending";
         r.why = why;
-        if (!r.micReady && asking) {
-          r.waits = true;
-          if (why === "blur") r.lost = true;
-          return;
-        }
+        if (!r.micReady && asking) { r.waits = true; return; }
         r.tail = o.clock.wait(OPEN_MS, () => { r.tail = 0; close(r, r.micReady ? "offline" : ""); });
         return;
       }
       if (r.state === "ending" && r.waits) {
         // while that answer is waited for, a lost focus is the question's own;
         // any other stop (a hidden page, another card, a key), or any stop
-        // once the microphone is open, means no listening after it
-        if (asking && !r.micReady) { if (why === "blur") r.lost = true; return; }
+        // once the microphone is open, closes it now
+        if (asking && !r.micReady) return;
         close(r, "");
         return;
       }
@@ -973,9 +966,6 @@
 
     return {
       state: () => (cur ? cur.state : "idle"),
-      // listening on after its hold, or waiting on the answer to the question
-      // that ended the hold, whose Allow would listen on
-      latched: () => !!cur && (cur.latched ? cur.state === "listening" : cur.waits && (cur.lost || cur.asks)),
       start, end, pending, takeWords,
       // the faint words standing in a reply box now, which a send takes at its press
       faintWords: (ta: unknown) => {
@@ -1003,8 +993,11 @@
           if (c.state !== "running") c.resume().catch(() => {});
         } catch (error) {}
       },
+      // put to rest whatever its state reads: a start asked for while the microphone
+      // was open (openMic) may still be on its way, and the browser takes the two in
+      // the order asked
       rest() {
-        if (context && context.state === "running") context.suspend().catch(() => {});
+        if (context && context.state !== "closed") context.suspend().catch(() => {});
       },
       context: made,
       worklet(c) {
@@ -1017,7 +1010,25 @@
   // The microphone, one channel with the browser's echo, noise and level
   // handling, fed through the worklet into 16 kHz 16-bit pieces. Every track
   // is stopped on close, and on any failure while opening.
-  async function openMic(win: Window & typeof globalThis, audio: DictationAudio): Promise<DictationMic> {
+  //
+  // The context is kept drawing while the microphone is open. On an iPhone with
+  // Bluetooth earphones in, the microphone turning on moves the earphones from
+  // their music profile to their headset one: WebKit records in the play and
+  // record category with Bluetooth hands-free allowed (AudioSessionIOS.mm), and
+  // iOS routes a device that has both profiles to hands-free (AVAudioSession,
+  // allowBluetoothA2DP). A context that draws hands the worklet its input,
+  // silent or not (AudioWorkletNode.cpp), so a hold that sends no audio at all
+  // is one whose context did not draw: the board's log has such holds of up to
+  // 22 seconds, nearly all the first after the app came back on screen, each
+  // followed by a hold that was heard. The context the press started can stop
+  // drawing as the route changes under it, whatever its state reads, and one
+  // asked to run once as the microphone opened may not have been let start. So
+  // every WAKE_MS the context's clock is looked at: one that has not moved is
+  // stopped and started again when it reads running, as the next hold's press
+  // and microphone start it anew, and asked to run when it does not. Neither
+  // needs a tap while the page records (AudioContext.cpp,
+  // shouldDocumentAllowWebAudioToAutoPlay).
+  async function openMic(win: Window & typeof globalThis, audio: DictationAudio, clock: DictationClock): Promise<DictationMic> {
     const media = win.navigator.mediaDevices;
     if (!media || typeof media.getUserMedia !== "function") {
       const none = new Error("no microphone");
@@ -1050,9 +1061,29 @@
       // the node is drawn by the graph only while it reaches the output; it
       // writes nothing, so what reaches it is silence
       node.connect(context.destination);
+      let open = true, was = context.currentTime, watch = 0, restarting = false;
+      const wake = () => {
+        if (context.state !== "running") { context.resume().catch(() => {}); return; }
+        if (restarting) return;
+        restarting = true;
+        context.suspend().then(() => (open ? context.resume() : undefined))
+          .catch(() => {}).then(() => { restarting = false; });
+      };
+      const look = () => {
+        watch = 0;
+        if (!open) return;
+        const now = context.currentTime;
+        if (now === was) wake();
+        was = now;
+        watch = clock.wait(WAKE_MS, look);
+      };
+      watch = clock.wait(WAKE_MS, look);
       return {
         frames(fn) { take = fn; },
         close() {
+          open = false;
+          if (watch) clock.cancel(watch);
+          watch = 0;
           take = null;
           node.port.onmessage = null;
           try { node.port.postMessage("stop"); } catch (error) {}
@@ -1064,19 +1095,6 @@
     } catch (error) {
       stopTracks();
       throw error;
-    }
-  }
-
-  // whether opening the microphone will ask the person first: "prompt",
-  // "granted" or "denied", or null where the browser cannot say
-  function micPermission(win: Window & typeof globalThis): Promise<string | null> {
-    try {
-      const permissions = win.navigator.permissions;
-      if (!permissions || typeof permissions.query !== "function") return Promise.resolve(null);
-      return permissions.query({ name: "microphone" as PermissionName })
-        .then(status => status.state, () => null);
-    } catch (error) {
-      return Promise.resolve(null);
     }
   }
 
@@ -1248,10 +1266,9 @@
       fetch: (url, init) => win.fetch(url, init),
       clock,
       platform: page.platform,
-      mic: () => openMic(win, audio),
+      mic: () => openMic(win, audio, clock),
       // the newest piece's loudness, for the record button's red (record)
       sound: loud => { heardRms = loud; heardAt = clock.now(); },
-      permission: () => micPermission(win),
       compose: {
         listening: (ta, state) => compose().listening(ta, state),
         insertWords: (ta, text) => compose().insertWords(ta, text),
@@ -1451,9 +1468,9 @@
       withRing(el);
     }
 
-    // the Space that stopped a listening that went on after its hold, still
-    // held: its repeats come until it is let go, after the listening is over
-    // too, and type nothing either
+    // a Space still held when the window's lost focus ended its hold (the
+    // Mac's question about the microphone takes the focus as it comes up): its
+    // repeats come back with the focus until it is let go, and type nothing
     let stopper = false;
     const keydown = (event: KeyboardEvent) => {
       if (stopper && isSpace(event)) {
@@ -1461,14 +1478,7 @@
         stopper = false;
       }
       if (space.state() === "idle" && talk.state() !== "idle") {
-        // a hold of the paperclip or the reply box is on, or a listening that
-        // goes on after its hold: another key typed stops it. Space stops the
-        // second too, pressed or still held from the hold the question ended,
-        // and is then the person stopping it, so it types nothing
-        if (talk.latched() && plainSpace(event)) {
-          event.preventDefault();
-          stopper = true;
-        }
+        // a hold of the paperclip or the reply box is on: another key typed stops it
         if (!MODIFIERS.has(event.key)) stopAll("key");
         return;
       }
@@ -1527,7 +1537,10 @@
       if (clip) clip.click(event);
     };
     const follow = (event: Event) => { if (quiet) keep(event); };
-    const blur = () => stopAll("blur");
+    const blur = () => {
+      if (space.state() === "held") stopper = true;
+      stopAll("blur");
+    };
     const hidden = () => { if (doc.hidden) stopAll("hidden"); };
     const pagehide = () => stopAll("hidden");
     const offline = () => stopAll("offline");
@@ -1717,7 +1730,7 @@
 
   return {
     HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, RETRY_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, PIECE_MS, PIECE_MAX,
-    IN_FLIGHT, RATE, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
+    WAKE_MS, IN_FLIGHT, RATE, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
     line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, session, wire, settings,
   };
 });

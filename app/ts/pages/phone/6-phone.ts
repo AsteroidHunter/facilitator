@@ -5321,12 +5321,16 @@ function replyListening(on: boolean){
   syncTyping(appliedObstruction);
 }
 
-// the foot whose box has the caret. a reply box a hold has made still (holdBox) takes
-// no typing, and the caret the phone puts in it all the same is not typing
+// the foot whose box has the caret: the box itself, the field or the editor's line, and
+// nothing else in the row. the phone gives the send square the focus when it is pressed
+// and leaves it there, and a focus on it once kept the typing look on with the keyboard
+// down, the paperclip gone and the words in its place, until the focus moved on. a reply
+// box a hold has made still (holdBox) takes no typing, and the caret the phone puts in it
+// all the same is not typing
 function focusedFoot(){
   if (replyListens || !document.hasFocus()) return null;
   const a = document.activeElement as PageElement | null;
-  if (!a || (a.matches?.("textarea") && (a as HTMLTextAreaElement).readOnly)) return null;
+  if (!a || !(a.isContentEditable || (a.matches?.("textarea") && !(a as HTMLTextAreaElement).readOnly))) return null;
   const compose = a.closest ? a.closest(".compose") : null;
   return compose ? compose.parentElement : null;
 }

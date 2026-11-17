@@ -569,6 +569,7 @@ interface ComposeFormatApi {
   listening(ta: unknown, state: ListeningState | null): void;
   shownText(ta: unknown): string;
   heardHeight(ta: unknown): number;
+  drawnScroll(ta: unknown): number;
   insertWords(ta: unknown, text: string): boolean;
   caretOf(ta: unknown): number;
   withWords(text: string, at: number, words: string): string;
@@ -589,15 +590,19 @@ interface ComposeListen {
   deco: import("@codemirror/view").DecorationSet;
 }
 // the plain field's side of a listening row (shadeOn): the layer laid over the field,
-// the field, the words, the field's own text fill from before, the frame that keeps
-// the layer over the field, and what the layer was last drawn from
+// the field, the words, the field's own text fill and caret colour from before, the
+// frame that keeps the layer over the field, what the layer was last drawn from, the
+// faint words' element in it, and whether the layer stands scrolled past the field
 interface ComposeShade {
   el: HTMLDivElement;
   ta: HTMLTextAreaElement;
   words: string;
   fill: string;
+  caret: string;
   frame: number;
   drawn: string;
+  faint: HTMLSpanElement | null;
+  apart: boolean;
 }
 // the words speech to text put in a row (insertWords), as dictated reads them: the row's
 // words when they were last looked at, and the spans of them, [from, to), that came from
@@ -739,10 +744,8 @@ interface DictationPost {
 // what a listening is handed (session): the page's fetch and clock, where it runs, how
 // to open the microphone, the reply box's two calls, where a line for a reply box
 // goes, which card is on screen where that reply box is, the page's own steps
-// around the microphone, whether the browser will ask the person before it opens
-// the microphone ("prompt", "granted", "denied", or null where it cannot say), the
-// step that shows the record button from the moment it listens until the
-// microphone closes, and the step told a listening is open, from its start until
+// around the microphone, the step that shows the record button from the moment it
+// listens until the microphone closes, and the step told a listening is open, from its start until
 // its words have landed and the faint words have gone
 interface DictationSessionOptions {
   fetch(url: string, init: RequestInit): Promise<Response>;
@@ -752,7 +755,6 @@ interface DictationSessionOptions {
   // how loud each piece of the microphone's audio heard while listening is (its root
   // mean square, 0 to 1), which the record button's red follows
   sound?(level: number): void;
-  permission?(): Promise<string | null>;
   compose: Pick<ComposeFormatApi, "listening" | "insertWords" | "shownText">;
   note(target: DictationTarget, text: string, report?: string): void;
   shown?(target: DictationTarget): string | null;
@@ -773,14 +775,11 @@ interface DictationSessionOptions {
 // a listening's state: none, the microphone and the session opening, listening, and
 // waiting for the last words after the hold ended
 type SessionState = "idle" | "opening" | "listening" | "ending";
-// latched: listening on after a hold the browser's question about the microphone ended,
-// until the person stops it, or waiting on that question's answer
 // pending: whether a reply box has words speech to text has not put in it yet (faint
 // words, a listening still open, or one that just ended whose last words have not come); takeWords: a send
 // takes them, and is handed them, joined, once the last words are in
 interface DictationSession {
   state(): SessionState;
-  latched(): boolean;
   start(target: DictationTarget): void;
   end(why: string): void;
   pending(ta: unknown): boolean;
@@ -789,10 +788,8 @@ interface DictationSession {
 }
 // one listening, from its hold to its last words (session): its state and why it is
 // ending, the reply box, the board's session, the open microphone and whether it has
-// opened, whether the browser said it would ask about the microphone, whether the
-// window lost its focus while the microphone opened, whether the hold ended while the
-// microphone was still opening (its answer is then waited for), whether it listens on
-// after its hold until stopped, the card on screen when it began, the audio gathered
+// opened, whether the hold ended while the microphone was still opening (its answer is
+// then waited for), the card on screen when it began, the audio gathered
 // and not yet posted, the posts numbered and on their way, the number of the next
 // words to apply, the words come ahead of one still on its way, how the board said the
 // listening is over (null until it has), the words heard so far, the level, its
@@ -813,10 +810,7 @@ interface DictationRun {
   id: string;
   mic: DictationMic | null;
   micReady: boolean;
-  asks: boolean;
-  lost: boolean;
   waits: boolean;
-  latched: boolean;
   shownAt: string | null;
   queue: Int16Array[];
   queued: number;
@@ -940,6 +934,7 @@ interface DictationApi {
   OFFLINE_MS: number;
   STUCK_MS: number;
   OPEN_MS: number;
+  WAKE_MS: number;
   PIECE_MS: number;
   PIECE_MAX: number;
   IN_FLIGHT: number;

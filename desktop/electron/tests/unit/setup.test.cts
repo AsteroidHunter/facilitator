@@ -35,7 +35,7 @@ test("the sign-in box's constants are in one object and its words in one table",
   assert.equal(SIGN_IN_WORDS.signedIn("Codex"), "✓ Signed in to Codex.");
   assert.equal(SIGN_IN_WORDS.wentOn("Claude Code"), "⊘ Going on without Claude Code.");
   assert.equal(SIGN_IN_WORDS.ready, "✦ Facilitator is ready!");
-  assert.equal(SIGN_IN_WORDS.starting, "Starting the board.");
+  assert.equal(SIGN_IN_WORDS.starting, "Starting the board");
   assert.equal(SIGN_IN_WORDS.couldNotStart, "⚠ Facilitator could not start the sign-in.");
   assert.equal(SIGN_IN_WORDS.title("Codex"), "Sign in to Codex");
   assert.equal(SIGN_IN_WORDS.waiting.claude, "Your browser opens a sign-in page. Sign in with your Claude account, then come back here.");
@@ -94,7 +94,7 @@ test("the app's lines in the install box carry the installer's colour on their m
   assert.equal(installLine("✓ Signed in to Codex."), "\x1b[32m✓\x1b[0m Signed in to Codex.\r\n");
   assert.equal(installLine("✦ Facilitator is ready!"), "\x1b[32m✦\x1b[0m Facilitator is ready!\r\n");
   assert.equal(installLine("⊘ Going on without Codex."), "\x1b[2m⊘\x1b[0m Going on without Codex.\r\n");
-  assert.equal(installLine("Starting the board."), "Starting the board.\r\n");
+  assert.equal(installLine("Starting the board"), "Starting the board\r\n");
   assert.equal(installLine("⚠ Facilitator could not start the sign-in."), "⚠ Facilitator could not start the sign-in.\r\n");
 });
 
@@ -361,7 +361,7 @@ test("with nothing left to sign in to, the ready lines are written and the board
   await tick(30);
   assert.equal(asked.length, 1);
   assert.deepEqual(sent.map(m => m.type), ["data"]);
-  assert.equal((sent[0] as { text: string }).text, "\r\n\x1b[32m✦\x1b[0m Facilitator is ready!\r\n\r\nStarting the board.\r\n");
+  assert.equal((sent[0] as { text: string }).text, "\r\n\x1b[32m✦\x1b[0m Facilitator is ready!\r\n\r\nStarting the board\r\n");
   await tick(30);
   assert.deepEqual(done, ["done"]);
 });
@@ -387,7 +387,7 @@ test("when the last sign-in is done and the page says its box has slid out, the 
   handlers.get("facilitator-setup-signin-closed")!({ sender: page });
   await tick(30);
   const lines = sent.filter(m => m.type === "data").map(m => (m as { text: string }).text);
-  assert.equal(lines.at(-1), "\r\n\x1b[32m✦\x1b[0m Facilitator is ready!\r\n\r\nStarting the board.\r\n");
+  assert.equal(lines.at(-1), "\r\n\x1b[32m✦\x1b[0m Facilitator is ready!\r\n\r\nStarting the board\r\n");
   assert.deepEqual(done, ["done"]);
   assert.equal(commands.length, 1);
 });

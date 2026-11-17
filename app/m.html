@@ -2505,7 +2505,7 @@ for (const type of ["gesturestart", "gesturechange"])
         </div>
         <div class="setrow">
           <label class="setlabel" for="setusage"><span>Share daily usage counts</span>
-            <small class="sethelp">We collect basic usage counts, such as which device you used, whether you typed or spoke, and for how many minutes, along with daily token counts, to gauge the product's retention rate and its effect on token use. What you type or say, and personal data such as the contents of a card or project names, are <em>never</em> collected.</small></label>
+            <small class="sethelp">Each day this shares a few counts with us, like which device you used, whether you typed or talked and for how long, and how many tokens you used, so we can see how Facilitator is used. What you type or say, and personal data such as the contents of a card or project names, are <em>never</em> collected.</small></label>
           <input type="checkbox" role="switch" id="setusage" checked>
         </div>
       </div>
@@ -7888,12 +7888,16 @@ function replyListening(on){
   syncTyping(appliedObstruction);
 }
 
-// the foot whose box has the caret. a reply box a hold has made still (holdBox) takes
-// no typing, and the caret the phone puts in it all the same is not typing
+// the foot whose box has the caret: the box itself, the field or the editor's line, and
+// nothing else in the row. the phone gives the send square the focus when it is pressed
+// and leaves it there, and a focus on it once kept the typing look on with the keyboard
+// down, the paperclip gone and the words in its place, until the focus moved on. a reply
+// box a hold has made still (holdBox) takes no typing, and the caret the phone puts in it
+// all the same is not typing
 function focusedFoot(){
   if (replyListens || !document.hasFocus()) return null;
   const a = document.activeElement;
-  if (!a || (a.matches?.("textarea") && (a).readOnly)) return null;
+  if (!a || !(a.isContentEditable || (a.matches?.("textarea") && !(a).readOnly))) return null;
   const compose = a.closest ? a.closest(".compose") : null;
   return compose ? compose.parentElement : null;
 }
