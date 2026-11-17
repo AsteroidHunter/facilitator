@@ -798,8 +798,9 @@ it; new words: More came), a message about work that ended by the card's last
 reply against the one read when the work ended (_unfold). What the folded turn
 wrote is never posted. A card it left unanswered is sent to the agent again,
 with a line saying so (cards.folded_text), in a turn of its own: once no turn
-and no cycle of the agent's is open, one at a time (_alone), at most
-cards.MORE_ROUNDS times, and after that what the turn wrote is posted as any.
+and no cycle of the agent's is open, one at a time, in the order the
+messages were first sent (_alone), at most cards.MORE_ROUNDS times, and after
+that what the turn wrote is posted as any.
 
 A card the person put in Done, Docked or Deferred stays there while the agent
 works on it, and a reply there is easy to miss, so the agent decides whether
@@ -1228,6 +1229,7 @@ class _Hand:
         self.resend = False
         self.asked = False      # a request was posted on its card, which let its claim go, and no answer took its place
         self.recorded = True    # its turn is open in the record; not for a message that only tells (_tell_filed)
+        self.sent = 0           # the number of the last message sent for it, in the order the operator sent them
         self.finished = False
         self.bound = threading.Event()
         self.bound.set()
@@ -1334,6 +1336,8 @@ class Orchestrator:
         self._record_workers_lock = threading.Lock()    # one write of the record's workers at a time
         self._binds = queue.Queue()     # jobs for the binder, in order: ("take" or "let go", key, task, _Binding)
         self._solo = threading.Lock()   # held while a card or a message is sent again in a turn of its own (_alone)
+        self._sending = threading.Lock()    # one message sent at a time, numbered in that order (_prompt, _Hand.sent)
+        self._sent = 0
         self._worker_card_known = True  # False once the board did not know the ask (404, or a door's 403)
         self._fail_lock = threading.Lock()
         self.failed = None
@@ -2266,10 +2270,14 @@ class Orchestrator:
     def _prompt(self, hand, text):
         """Send text to the agent for a hand-over, its turn tied to it, and return the turn.
         A message for a card sent while turns on other cards are open opens with the lines
-        naming the cards the agent's turn may hold (_bundled)."""
-        lead = self._bundled(hand)
-        turn = self.client.start_prompt(lead + "\n\n" + text if lead else text, tag=hand)
-        hand.turns.append(turn)
+        naming the cards the agent's turn may hold (_bundled). Each message is numbered in the
+        order sent (hand.sent)."""
+        with self._sending:
+            lead = self._bundled(hand)
+            self._sent += 1
+            hand.sent = self._sent
+            turn = self.client.start_prompt(lead + "\n\n" + text if lead else text, tag=hand)
+            hand.turns.append(turn)
         return turn
 
     @staticmethod
@@ -2296,7 +2304,11 @@ class Orchestrator:
     def _alone(self, hand, text):
         """Send text for hand in a turn of its own, the card's or the message's
         again: once no turn of the agent's is open and no cycle of its own
-        runs, one such message at a time. The turn, once it ended."""
+        runs, one such message at a time, and after each message sent before
+        hand's that is to come back too (_folded_before), so the cards come back
+        in the order they were first sent. The turn, once it ended."""
+        while not self.stopping.is_set() and self._folded_before(hand):
+            self.stopping.wait(0.2)
         with self._solo:
             while not self.stopping.is_set():
                 client = self.client
@@ -2306,6 +2318,19 @@ class Orchestrator:
             if self.stopping.is_set():
                 raise acp.AcpError("the operator is ending")
             return self._prompt(hand, text).wait()
+
+    def _folded_before(self, hand):
+        """Whether a message sent before hand's last one, a card's or one about
+        work that ended, is still open with its last turn folded (acp.Turn.
+        folded_into): it is not yet answered, nor sent again, so it goes first.
+        One that waits for the claim of an answer read off the board's state
+        (bound) does not count: that claim may wait on the lane's claim this
+        hand holds. Holds no lock that _alone takes."""
+        with self._handed_lock:
+            earlier = [h for h in self._open_hands if h is not hand and self._answers(h) and h.sent < hand.sent
+                       and h.bound.is_set()]
+        return any(h.turns and h.turns[-1].done.is_set() and getattr(h.turns[-1], "folded_into", None)
+                   for h in earlier)
 
     def _wait_turns(self, turns):
         """Wait for each of turns to end. False when the agent was stopped first."""

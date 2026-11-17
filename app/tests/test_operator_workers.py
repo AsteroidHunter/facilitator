@@ -43,7 +43,8 @@ folder.
             turn: each names the cards of the turn, the last its own as the last,
             and each card gets one answer; when the agent answers two of them
             itself and the last by its last message, the third comes back after
-            that turn, on its own, and its answer is posted on its card
+            that turn, on its own, and its answer is posted on its card; two
+            left unanswered come back once each, in the order they were sent
   paused    a worker Claude Code reports done while it only waits on background
             work of its own posts nothing and is told of nowhere, stays running,
             and posts once when it really ends
@@ -576,6 +577,25 @@ class Workers(unittest.TestCase):
         for card, name in zip(made[:2], names):
             self.assertEqual(self.rows(card), ["ECHO: please start a background worker called %s" % name,
                                                "Posted by the agent itself."])
+
+    def test_two_cards_a_turn_left_unanswered_come_back_once_each_in_the_order_they_were_sent(self):
+        mine, lane, _ = self.started("one-of-four", FAKE_ACP_BUNDLE="1", FAKE_ACP_BUNDLE_ANSWERS="1")
+        names = ("alpha", "beta", "delta", "gamma")     # the stand-in ends them in this order, its files' order
+        made = self.bundle(lane, names)
+        self.end_all(names, cycle=False, touch=True)
+        told = [cards.late_text(card, [(name, "completed")]) for card, name in zip(made, names)]
+        self.assertTrue(until(lambda: self.logged("bundle") == [4], 30), (self.logged("bundle"), mine.notes[-5:]))
+        again = [cards.folded_text(told[i], made[i]) for i in (1, 2)]
+        for i in (1, 2):
+            self.rows_are(made[i], ["ECHO: please start a background worker called %s" % names[i],
+                                    "ECHO: " + told[i].splitlines()[-1]])
+        seen = self.prompts_seen()
+        self.assertEqual([p for p in seen if "This comes to you again" in p], again)
+        time.sleep(3)
+        self.assertEqual(self.rows(made[0]), ["ECHO: please start a background worker called alpha",
+                                              "Posted by the agent itself."])
+        self.assertEqual(self.rows(made[3]), ["ECHO: please start a background worker called gamma",
+                                              "ECHO: " + told[3].splitlines()[-1]])
 
     # -- pauses
     def test_a_worker_that_pauses_for_its_own_background_work_posts_once_when_it_really_ends(self):
