@@ -10,7 +10,7 @@ const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const vm: typeof import("node:vm") = require("node:vm");
 // what a send takes from the row is the composer's own rule, used as it is
-const { outgoing }: ComposeFormatApi = require("../compose-format.js");
+const { outgoing, dictated }: ComposeFormatApi = require("../compose-format.js");
 
 const ROOT = process.env.RAIL_SOURCE_ROOT || path.resolve(__dirname, "..");
 const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
@@ -89,7 +89,7 @@ function page() {
       addEventListener() {} },
     window: { addEventListener() {} },
     getComputedStyle: () => ({ paddingTop: "8px", paddingBottom: "12px" }),
-    ComposeFormat: { focused: () => false, outgoing },
+    ComposeFormat: { focused: () => false, outgoing, dictated },
     els: {},
   } satisfies MacAttachRailWindow);
   vm.runInContext(read("card-markdown.js"), ctx);
@@ -198,6 +198,10 @@ function desk() {
     hist: null, lastState: {}, boardAdvance() {},
     arrowAgainFor: () => false, askEnterAdvance: () => false, armEnterAgain: () => ({ id: "c1" }),
     controlShiftEnter: () => false, bareControlEnter: () => false,
+    // speech to text, off here: none waiting on a box and no words held for a card (dictation, speechHeard)
+    dictation: null, speechHeard: () => false,
+    // no project open, so a send holds no list order (holdListOrder)
+    activeProject: null,
   });
   el.send = { disabled: false };
   const source = read("index.html");
