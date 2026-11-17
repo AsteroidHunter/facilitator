@@ -934,6 +934,7 @@ interface DictationApi {
   OFFLINE_MS: number;
   STUCK_MS: number;
   OPEN_MS: number;
+  WAKE_MS: number;
   PIECE_MS: number;
   PIECE_MAX: number;
   IN_FLIGHT: number;
