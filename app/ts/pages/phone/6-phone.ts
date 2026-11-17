@@ -339,6 +339,32 @@ function watchShown(el: PhoneCardParts){
   el.shownObserver.observe(el.bottombar);
 }
 
+// a tap past the last word of a wrapped line of the title lands on the place the
+// next line starts, which is also the end of the line tapped. Chrome draws the
+// caret at the end of the line tapped; an iPhone draws it at the start of the next
+// line, and on a title cut at its second line that is the hidden third, below the
+// two on show. so a caret a tap leaves just past the spaces a line wraps at goes
+// back before them, to the end of the line tapped, which no browser draws on any
+// other line. a tap on the lower line, at its start, keeps the caret where it landed
+function titleTapCaret(t: HTMLElement, y: number){
+  const sel = getSelection();
+  if (!t.isContentEditable || !sel || !sel.rangeCount || !sel.isCollapsed) return;
+  const node = sel.focusNode as Text | null, at = sel.focusOffset;
+  if (!node || node.nodeType !== 3 || !t.contains(node) || at >= node.data.length) return;
+  let back = at;
+  while (back > 0 && /\s/.test(node.data[back - 1])) back--;
+  if (back === at || !back) return;
+  const letter = (i: number) => {
+    const r = document.createRange();
+    r.setStart(node, i);
+    r.setEnd(node, i + 1);
+    return r.getBoundingClientRect();
+  };
+  const end = letter(back - 1), next = letter(at);
+  if (next.top < end.top + end.height / 2 || y >= next.top) return;
+  sel.collapse(node, back);
+}
+
 // ---- the card ----------------------------------------------------------------
 function makeBox(b: PhoneBox){
   noteDoing("card");
@@ -379,6 +405,8 @@ function makeBox(b: PhoneBox){
   const titleEl = h("span", "title", omniCardTitle(b.title));   // Omni Card #N on the card itself
   // opened before the press picks what to focus, so the same tap focuses the name with the caret under the finger
   titleEl.addEventListener("mousedown", () => { if (!titleEl.isContentEditable) editTitle(b.id, { fromClick: true }); });
+  // and once the tap has put the caret down, one at the end of a wrapped line is kept on it
+  titleEl.addEventListener("click", e => titleTapCaret(titleEl, e.clientY));
   head.appendChild(titleEl);
   box.appendChild(head);
 
