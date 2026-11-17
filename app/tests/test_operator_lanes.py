@@ -213,9 +213,10 @@ class Lanes(unittest.TestCase):
     # -- told
     def test_the_first_card_starts_the_agent_and_tells_it_what_it_is(self):
         lane = self.lane("first-card")
+        # the clock holds until the first turn is answered: the day the agent is told is the one of its first turn
         with mock.patch.object(lanes, "now", lambda: FIXED + 0.7):
             card = self.running(lane, "First", "words of the first card")
-        self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
+            self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
         name = "haiku-irm06"
         entry = self.entry(lane)
         self.assertEqual((entry["name"], entry["agent"], entry["state"], entry["model"], entry["effort"],
