@@ -478,11 +478,11 @@ class Command(World):
         self.assertRegex(size[0], r"^✓ Downloaded the Facilitator app \(\d+(\.\d+)? (bytes|KB|MB)\)\.$")
         self.assertIn("✓ It is signed by Facilitator's developer and approved by Apple.", lines)
         self.assertIn("✓ Put Facilitator in %s." % self.apps, lines)
-        self.assertIn("Opening Facilitator. It moves your cards and settings in.", lines)
+        self.assertIn("Opening Facilitator. It moves your cards and settings in", lines)
         self.assertEqual(lines[-1], "✓ Your board is in the Facilitator app now. Open Facilitator from your Applications folder from now on.")
         order = [lines.index(x) for x in ("The Facilitator app", size[0], "✓ It is signed by Facilitator's developer and approved by Apple.",
                                           "✓ Put Facilitator in %s." % self.apps,
-                                          "Opening Facilitator. It moves your cards and settings in.", lines[-1])]
+                                          "Opening Facilitator. It moves your cards and settings in", lines[-1])]
         self.assertEqual(order, sorted(order))
         self.assertEqual(json.loads((self.clone / "data" / "app-move.json").read_text())["state"], "moved")
 

@@ -13633,7 +13633,8 @@ function setupView(host, opts){
 // /app-move/again) and Close, or Close alone when the app has a board of its own (nothing a
 // second try can change): Close and Escape put that run away, the board usable under it, on
 // every page of the board in that browser (APP_MOVE_CLOSED_KEY), and a new run covers the board
-// again. the words are drafts awaiting approval but the block's, which are approved
+// again. the words are the approved ones, used exactly. the step lines are said
+// while the work goes on, so they end with no full stop
 const APP_MOVE_TITLE = "Facilitator is now a Mac app!";
 const APP_MOVE_LEAD = "This is the biggest update yet and it brings:";
 const APP_MOVE_POINTS = [
@@ -13643,16 +13644,16 @@ const APP_MOVE_POINTS = [
 ];
 // the line over the bar, by the stage the job is at
 const APP_MOVE_LINES = {
-  downloading: "Downloading the Facilitator app.",
-  checking: "Checking the app's signature.",
-  installing: "Putting Facilitator in your Applications folder.",
-  opening: "Opening Facilitator.",
+  downloading: "Downloading the Facilitator app",
+  checking: "Checking the app's signature",
+  installing: "Putting Facilitator in your Applications folder",
+  opening: "Opening Facilitator",
 };
-const APP_MOVE_MOVING = "Moving your cards and settings into the app.";
+const APP_MOVE_MOVING = "Moving your cards and settings into the app";
 const APP_MOVE_SLOW = "This is taking a while. If Facilitator did not open, open it from your Applications folder.";
 const APP_MOVE_FINAL_TITLE = "Your board is in the Facilitator app";
 const APP_MOVE_FINAL_LINE = "Open Facilitator from your Applications folder from now on. This window no longer shows the board, so you can close it.";
-const APP_MOVE_STOPPED = "Moving into the app stopped";
+const APP_MOVE_FAILED = "Moving into the app failed";
 // why a move stopped, in the person's words (facilitator's APP_MOVE_WHY says the same in Terminal)
 const APP_MOVE_WHY = {
   network: "The Facilitator app could not be downloaded. Check that the Mac is connected to the internet, then try again.",
@@ -13760,7 +13761,7 @@ function appMoveView(host, opts){
   box.setAttribute("aria-labelledby", "amboxtitle");
   box.setAttribute("aria-describedby", "amwhy");
   box.tabIndex = -1;
-  const boxTitle = h("div", "up-title", APP_MOVE_STOPPED);
+  const boxTitle = h("div", "up-title", APP_MOVE_FAILED);
   boxTitle.id = "amboxtitle";
   const why = h("p", "up-line");
   why.id = "amwhy";
@@ -13868,7 +13869,7 @@ function appMoveView(host, opts){
     stopWatching();
     clearTimeout(waited);
     trying = "";
-    boxTitle.textContent = APP_MOVE_STOPPED;
+    boxTitle.textContent = APP_MOVE_FAILED;
     why.textContent = APP_MOVE_WHY[move.why || "other"] || APP_MOVE_WHY.other;
     row.hidden = false;
     close.hidden = false;

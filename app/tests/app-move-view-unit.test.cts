@@ -20,7 +20,7 @@ const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const BOARD = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const PHONE = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
 
-// the words, exactly: W1 and W2 as approved, the rest drafts awaiting approval
+// the words, exactly, as approved; the step lines end with no full stop
 const W1 = "Facilitator is now a Mac app!";
 const W2 = [
   "This is the biggest update yet and it brings:",
@@ -29,16 +29,16 @@ const W2 = [
   "- Automatic handoffs: when an agent's conversation fills up, it writes a handoff doc and a fresh agent carries on right where it left off.",
 ].join("\n");
 const LINES = {
-  downloading: "Downloading the Facilitator app.",
-  checking: "Checking the app's signature.",
-  installing: "Putting Facilitator in your Applications folder.",
-  opening: "Opening Facilitator.",
-  moving: "Moving your cards and settings into the app.",
+  downloading: "Downloading the Facilitator app",
+  checking: "Checking the app's signature",
+  installing: "Putting Facilitator in your Applications folder",
+  opening: "Opening Facilitator",
+  moving: "Moving your cards and settings into the app",
   slow: "This is taking a while. If Facilitator did not open, open it from your Applications folder.",
 };
 const FINAL_TITLE = "Your board is in the Facilitator app";
 const FINAL_LINE = "Open Facilitator from your Applications folder from now on. This window no longer shows the board, so you can close it.";
-const STOPPED = "Moving into the app stopped";
+const FAILED = "Moving into the app failed";
 const WHY: Record<string, string> = {
   network: "The Facilitator app could not be downloaded. Check that the Mac is connected to the internet, then try again.",
   server: "The Facilitator app could not be downloaded, because the download site did not answer properly. Try again in a few minutes.",
@@ -346,7 +346,7 @@ test("a failure says why in plain words for every cause, with Try again and Clos
     const g = harness();
     g.view.see(failed(why), false);
     assert.equal(g.view.mode(), "told", why);
-    assert.equal(g.boxTitle.textContent, STOPPED, why);
+    assert.equal(g.boxTitle.textContent, FAILED, why);
     assert.equal(g.why.textContent, words, why);
     assert.equal(g.close.textContent, "Close");
     assert.equal(g.close.hidden, false, why);

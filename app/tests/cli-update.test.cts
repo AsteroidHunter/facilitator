@@ -1530,7 +1530,7 @@ test("a terminal update with the move wanted runs it after the board, prints its
   assert.ok(lines.indexOf("Facilitator now runs as a Mac app. This installs it and moves your board into it.") > lines.indexOf("4. The Facilitator app"));
   assert.ok(lines.some(line => /^✓ Downloaded the Facilitator app \(\d+(\.\d)? (bytes|KB)\)\.$/.test(line)), done.stdout);
   for (const line of ["✓ It is signed by Facilitator's developer and approved by Apple.", "✓ Put Facilitator in /Applications.",
-    "Opening Facilitator. It moves your cards and settings in.",
+    "Downloading the Facilitator app", "Opening Facilitator. It moves your cards and settings in",
     "✓ Your board is in the Facilitator app now. Open Facilitator from your Applications folder from now on."])
     assert.ok(lines.includes(line), `${line}\n${done.stdout}`);
   assert.ok(done.stdout.indexOf("Old version:") > 0, "the update's own report is still printed");
