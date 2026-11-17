@@ -360,7 +360,7 @@ test("a failed run says why, with Close beside Try again, and a refused Try agai
   const h = harness();
   h.view.see(failed(), false);
   assert.equal(h.view.mode(), "told");
-  assert.equal(h.title.textContent, "The download stopped");
+  assert.equal(h.title.textContent, "The download failed");
   assert.equal(plain(h.why.textContent), NETWORK);
   assert.equal(h.again.textContent, "Try again");
   assert.ok(h.again.classList.contains("qn-glass"), "Try again is not the glass pill");

@@ -12951,7 +12951,7 @@ const UPDATE_LOST_APP = "The board did not come back after the update. Quit and 
 // the downloaded app's ready box and its error box, in their approved words
 const UPDATE_READY = { title: "Update ready", button: "Restart now",
                        line: (v: string) => v + " is downloaded. Restart Facilitator to start using it." };
-const UPDATE_FAILED = { title: "The update stopped", button: "Close",
+const UPDATE_FAILED = { title: "The update failed", button: "Close",
                         line: (v: string) => v + " could not be downloaded. Facilitator will try again tomorrow." };
 
 // what the progress view does with one answer to GET /update. epoch is the run
@@ -13073,7 +13073,7 @@ function updateView(host: HTMLElement, opts: UpdateViewOptions): UpdateViewApi{
     clearTimeout(timer);
     clearInterval(spinner);
     if (offer) putAway.add(offer);
-    title.textContent = "The update stopped";
+    title.textContent = "The update failed";
     line.textContent = message;
     code.textContent = command || "";
     code.hidden = !command;
@@ -13273,7 +13273,7 @@ const SETUP_LABELS: Record<string, string> = { claude: "Claude\u00a0Code", codex
 const SETUP_READY_MS = 1200;     // the full bar and the ready line, shown before the cover goes
 const SETUP_AGAIN_MS = 30000;    // trying again with no new run heard: the board's word as it stands then
 const SETUP_LIGHT_FROM = 0.1;    // the share from which the fill shows, wide enough for its light to be seen moving
-const SETUP_TITLE = "The download stopped";
+const SETUP_TITLE = "The download failed";
 const SETUP_TRYING = "Trying again";
 // why a run failed, in the person's words, {copy} being the copy that failed
 const SETUP_WHY: Record<string, string> = {
