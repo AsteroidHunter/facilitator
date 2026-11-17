@@ -48,6 +48,8 @@ would.
             agent not used on when it is signed in (and records nothing otherwise), and --download
             downloads that copy; each refuses a name that is not an agent
   kept      only a yes is kept for a minute: a refusal of any kind is asked again at the next call
+  limit     each agent's entry names how its own plan-limit error is read (limit_error,
+            for acp.plan_used_up) and the plan's name in words (plan)
   operator  a start the board wants and a reload both download into the
             operator's folder, and a refusal goes to the operator's log; nothing
             newer having come, the lane is not tried again
@@ -1729,6 +1731,30 @@ class Operator(Scratch):
         self.assertTrue(entry["reason"].startswith('Claude Code is signed in with "api_key"'), entry["reason"])
         self.assertEqual(self.install_calls()[0]["cwd"], str(self.pin_folder()))
         self.assertIn("could not reload an agent (lane work): Claude Code is signed in", "\n".join(self.notes))
+
+
+class PlanWords(unittest.TestCase):
+    """Guard: the table names, for each agent, how its plan-limit error is read and what its plan is called."""
+
+    def test_each_agent_names_the_reader_of_its_plan_limit_error_and_its_plan(self):
+        self.assertEqual((agents.KNOWN["claude"]["limit_error"], agents.KNOWN["claude"]["plan"]), ("claude", "Claude"))
+        self.assertEqual((agents.KNOWN["codex"]["limit_error"], agents.KNOWN["codex"]["plan"]), ("codex", "ChatGPT"))
+
+    def test_the_reader_an_entry_names_is_one_plan_used_up_knows(self):
+        for name, entry in agents.KNOWN.items():
+            with self.subTest(agent=name):
+                kind = entry["limit_error"]
+                self.assertIn(kind, ("claude", "codex"))
+                # an error of that agent's own gives a used-up plan, read by the entry's own word
+                said = "Internal error: You've hit your limit" if kind == "claude" else "Internal error"
+                data = {"codexErrorInfo": "usageLimitExceeded"} if kind == "codex" else None
+                self.assertTrue(acp.plan_used_up(kind, acp.AcpError("refused", code=-32603, data=data, said=said)))
+
+    def test_the_plan_words_are_those_the_crash_replies_use(self):
+        # server.py's CRASH_WHY says "your Claude plan's usage limit is reached" and "your ChatGPT plan's ..."
+        source = (HERE.parent / "server.py").read_text()
+        for name in agents.KNOWN:
+            self.assertIn("your %s plan's usage limit is reached" % agents.KNOWN[name]["plan"], source)
 
 
 if __name__ == "__main__":

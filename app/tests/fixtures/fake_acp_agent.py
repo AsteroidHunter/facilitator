@@ -24,7 +24,12 @@ gives in the program's table entry:
   FAKE_ACP_LOG             append what it learned of the client, one JSON object per line:
                            {"permission": <outcome>}, {"unknown_method": <error>},
                            {"picked_up": {"how": "resume" or "load", "sessionId": ..., "cwd": ...,
-                           "meta": ...}} for a conversation the client asked it to pick up again
+                           "meta": ...}} for a conversation the client asked it to pick up again,
+                           and, for a handoff turn that names a conversation file (a line that is an
+                           absolute path ending .txt), {"transcript": {"path": ..., "bytes": ...,
+                           "lines": ...}} as that file is when the prompt comes ("exists": false when
+                           it is not there)
+  FAKE_ACP_CWD_LOG         append {"cwd": folder} to this file for each session/new
 
   FAKE_ACP_PERMISSION      a prompt that holds the words "run something" asks permission before
                            its final message and waits for the answer, reading what else comes
@@ -135,11 +140,16 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            as an agent that answers a card itself
   FAKE_ACP_WAY             how it offers to pick up a conversation again: "resume" offers
                            session/resume (and session/load), "load" offers session/load only,
-                           and without it (or "none") it offers neither. Either one answers
+                           "resume-only" offers session/resume only, and without it (or "none")
+                           it offers neither. Either one answers
                            only the session id it was given at session/new, with a model
                            option that starts on opus as a new program does; session/load
                            sends back a short history first (a user message, an agent message
-                           and a usage report of 99999) and then answers
+                           and a usage report of 99999), then each prompt recorded in
+                           FAKE_ACP_PROMPTS, when that file is set, as a user message holding
+                           the prompt and an agent message "ECHO: " and its last line, then a
+                           tool call ("Read a file", its input {"path": "x"}) and its update
+                           holding the text "FILE TEXT", and then answers
   FAKE_ACP_SESSIONS        a file holding the ids of the sessions it opened (a JSON list), kept
                            across its programs: each session/new answers a new id, fake-session-N
                            with N one more than the ids there (fake-session-1 first, as without
@@ -201,7 +211,13 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
                            "limit" sends a usage report whose plan limits show the five-hour window
                            used up, as the Claude agent sends them, and answers the prompt with
                            JSON-RPC's Internal error saying the plan's limit was reached, the program
-                           going on; "importance" asks permission ("Ask about the note's
+                           going on (words that are no usage-limit phrase of the Claude SDK: a near
+                           miss); "out" answers the prompt with the error the Claude agent gives when
+                           the plan has run out, as it comes to the client: code -32603, the message
+                           "Internal error: You've hit your limit \u00b7 resets 3pm" and the data
+                           {"errorKind": "rate_limit"}, the program going on; "out-partial" writes
+                           "PARTIAL" to the path first and then gives that same error;
+                           "importance" asks permission ("Ask about the note's
                            importance"), as the frontmatter skill says to ask the person, unless the
                            prompt says to make the choice itself (HANDOFF_DECIDE), then writes the doc;
                            "late" answers nothing until a session/cancel comes, then writes the doc and
@@ -428,8 +444,8 @@ def send(message):
     sys.stdout.flush()
 
 
-def log(entry):
-    path = os.environ.get("FAKE_ACP_LOG")
+def log(entry, name="FAKE_ACP_LOG"):
+    path = os.environ.get(name)
     if path:
         with open(path, "a") as f:
             f.write(json.dumps(entry) + "\n")
@@ -442,7 +458,7 @@ def reply(ident, result):
 def way_back():
     way = os.environ.get("FAKE_ACP_WAY")
     caps = {"loadSession": way in ("resume", "load")}
-    if way == "resume":
+    if way in ("resume", "resume-only"):
         caps["sessionCapabilities"] = {"resume": {}}
     if os.environ.get("FAKE_ACP_CLOSE") == "1":
         caps.setdefault("sessionCapabilities", {})["close"] = {}
@@ -453,6 +469,28 @@ def way_back():
 
 def update(body):
     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": CURRENT[0], "update": body}})
+
+
+def replay_recorded():
+    """What a session/load sends back after its short history: each prompt recorded in FAKE_ACP_PROMPTS (when
+    that file is set) as a user message and the agent's "ECHO: " reply to it, then one tool call and its update."""
+    path = os.environ.get("FAKE_ACP_PROMPTS")
+    recorded = []
+    if path:
+        try:
+            with open(path) as f:
+                recorded = [json.loads(line)["prompt"] for line in f if line.strip()]
+        except (OSError, ValueError, KeyError):
+            recorded = []
+    for n, text in enumerate(recorded, 1):
+        last = text.splitlines()[-1] if text.splitlines() else ""
+        update({"sessionUpdate": "user_message_chunk", "messageId": "ru%d" % n, "content": {"type": "text", "text": text}})
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "ra%d" % n,
+                "content": {"type": "text", "text": "ECHO: " + last}})
+    update({"sessionUpdate": "tool_call", "toolCallId": "rt1", "title": "Read a file", "kind": "read",
+            "status": "completed", "rawInput": {"path": "x"}})
+    update({"sessionUpdate": "tool_call_update", "toolCallId": "rt1", "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "FILE TEXT"}}]})
 
 
 def usage(used):
@@ -675,11 +713,31 @@ def handoff_path(text):
                  if line.strip().startswith("/") and line.strip().endswith(".md")), None)
 
 
+def transcript_path(text):
+    """The conversation file a handoff turn names (a line that is an absolute path ending .txt), or None."""
+    return next((line.strip() for line in text.splitlines()
+                 if line.strip().startswith("/") and line.strip().endswith(".txt")), None)
+
+
+def note_transcript(text):
+    """The conversation file the turn names, as it is now, logged."""
+    found = transcript_path(text)
+    if found is None:
+        return
+    try:
+        with open(found, "rb") as f:
+            data = f.read()
+        log({"transcript": {"path": found, "bytes": len(data), "lines": data.count(b"\n")}})
+    except OSError:
+        log({"transcript": {"path": found, "exists": False}})
+
+
 def handoff_turn(ident, path, text=""):
     """Answer the operator's handoff turn (text) as FAKE_ACP_HANDOFF says.
     False when the turn is left unanswered (stall)."""
     how = os.environ.get("FAKE_ACP_HANDOFF")
     log({"handoff": path})
+    note_transcript(text)
     if how == "stall":
         return False
     if os.environ.get("FAKE_ACP_HANDOFF_SECONDS"):
@@ -689,6 +747,16 @@ def handoff_turn(ident, path, text=""):
         update({**usage(1234), "_meta": {"_claude/rateLimit": used_up}})
         send({"jsonrpc": "2.0", "id": ident,
               "error": {"code": -32603, "message": "Internal error: the plan's usage limit was reached"}})
+        return True
+    if how in ("out", "out-partial"):
+        # the Claude agent's answer when the plan's usage limit stopped the turn: its adapter's internalError
+        # (-32603) carrying the SDK's own words, which the person's plan limit begins with "You've hit your"
+        if how == "out-partial":
+            with open(path, "w") as f:
+                f.write("PARTIAL")
+        send({"jsonrpc": "2.0", "id": ident,
+              "error": {"code": -32603, "message": "Internal error: You've hit your limit \u00b7 resets 3pm",
+                        "data": {"errorKind": "rate_limit"}}})
         return True
     if how == "crash":
         update({"sessionUpdate": "agent_message_chunk", "messageId": "hc",
@@ -1070,7 +1138,7 @@ def main():
             reply(ident, {"protocolVersion": 1, "agentCapabilities": way_back(),
                           "agentInfo": {"name": "fake-acp-agent", "version": "0"}})
         elif method in ("session/resume", "session/load") and os.environ.get("FAKE_ACP_WAY") in (
-                ("resume", "load") if method == "session/load" else ("resume",)):
+                ("resume", "load") if method == "session/load" else ("resume", "resume-only")):
             trouble = resume_trouble()
             if trouble == "stall":
                 continue
@@ -1089,6 +1157,7 @@ def main():
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "old1",
                         "content": {"type": "text", "text": "HISTORY agent words"}})
                 update({"sessionUpdate": "usage_update", "used": 99999, "size": 200000})
+                replay_recorded()
             reply(ident, session_answer(session))
             cut_off_tasks()
         elif method == "session/close":
@@ -1099,6 +1168,7 @@ def main():
                 send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32603, "message": "Internal error"}})
                 continue
             opened(params, "new")
+            log({"cwd": params.get("cwd")}, "FAKE_ACP_CWD_LOG")
             if os.environ.get("FAKE_ACP_WORKERS"):
                 log({"session_meta": params.get("_meta")})
             CURRENT[0] = open_session()
