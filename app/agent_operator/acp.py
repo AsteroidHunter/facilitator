@@ -1666,8 +1666,10 @@ class Client:
             else:
                 if one is None:
                     done = self._done_tasks.get(task)
-                    if done is None or (not done.get("paused") and (run is None or run == done["run"])):
-                        return      # a task not kept, or the end of a run already told (a pause told no end)
+                    if done is None or (run is not None and run == done["run"]) \
+                            or (run is None and not done.get("paused")):
+                        return      # a task not kept, or the end of a run already told (a pause, too: its run
+                                    # told no end, and only a later run's end is the worker's)
                     key = done["key"]
                     tag = self._tags.get(call, done["tag"]) if call else done["tag"]
                     one = {"name": done["name"], "tag": tag, "task": task, "run": run, "background": True,

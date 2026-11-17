@@ -46,7 +46,8 @@ of the board on a free port in a /tmp folder, never 8877.
             says Claude Code took the prompt in; a turn the agent answered with
             no result of its own while later prompts were open was folded into
             them; a worker's end while background work of its own runs is a
-            pause; a worker's request and blocked step name the worker; a
+            pause, told once, and only a later run's end ends the worker; a
+            worker's request and blocked step name the worker; a
             client that does not take them keeps no cycle
   limit     a refused request keeps the error's data and its own message
             (AcpError.data, .said); only the plan's own usage-limit error is a
@@ -1765,6 +1766,22 @@ class Workers(unittest.TestCase):
         self.raw(client, type="system", subtype="task_updated", task_id="b1", run_id="r3",
                  patch={"status": "completed"})
         self.assertEqual(self.ended[-1], ("toolu_B", "r3", "completed"))
+
+    def test_a_pause_told_twice_is_one_pause_and_only_a_later_run_ends_the_worker(self):
+        client = self.client()
+        self.start(client, "toolu_A", "a1", "r1", "Land the move")
+        self.raw(client, type="system", subtype="task_started", task_id="bb1", tool_use_id="toolu_X", run_id="rb1",
+                 description="npm run build", task_type="local_bash", is_backgrounded=True, parent_task_id="a1")
+        # Claude Code tells an end twice, its task_updated and then its notification; the build may end between
+        self.raw(client, type="system", subtype="task_updated", task_id="a1", run_id="r1",
+                 patch={"status": "completed"})
+        self.raw(client, type="system", subtype="task_notification", task_id="bb1", tool_use_id="toolu_X",
+                 run_id="rb1", status="completed", output_file="", summary="build")
+        self.end(client, "toolu_A", "a1", "r1")
+        self.assertEqual(self.ended, [("toolu_A", "r1", acp.PAUSED)])
+        # the run that goes on after the build is the worker's end
+        self.end(client, "toolu_A", "a1", "r2")
+        self.assertEqual(self.ended, [("toolu_A", "r1", acp.PAUSED), ("toolu_A", "r2", "completed")])
 
     def test_a_workers_request_and_blocked_step_name_the_worker(self):
         client = self.client()
