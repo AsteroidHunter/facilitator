@@ -2035,10 +2035,11 @@ function composeTurn(id, el){
 // so a reload, a restart or a force close gives the card its row back as it
 // was left. one entry a card: { text, files }, the text as the row holds it,
 // markdown and all, and each file as the board's own address for it with what
-// its square shows. a file still on its way is not kept. nothing here goes to
-// the board. a send the board has taken or an emptied row takes the entry away,
-// and a card that is gone from the board loses it. the Mac board and its phone
-// view share one browser and so one store; the phone keeps its own
+// its square shows. a file still on its way is not kept. a send the board has
+// taken or an emptied row takes the entry away, and a card that is gone from the
+// board loses it. the Mac board and its phone view share one browser and so one
+// store; the phone keeps its own. the words, and not the files, are also kept on
+// the board, so the other device shows them too (the draft on the board, below)
 const DRAFT_STORE = "composedrafts";
 let draftMemory = {};   // the same map, for a browser that will not keep it
 // an absent entry is an empty store and not a reason to read the memory: the
@@ -2080,15 +2081,26 @@ function draftPut(id, text, files){
   } else all[key] = { text: String(text || ""), files: kept };
   draftsWrite(all);
 }
-function draftClear(id){ draftPut(id, "", []); }
-// the cards on the board are the only ones that keep a draft
+function draftClear(id){ draftPut(id, "", []); draftTouch(id); }
+// the cards on the board are the only ones that keep a draft. the page says which
+// they are at every reading of the board, and the first of them starts the draft's
+// trips to the board (draftArm)
 function draftKeep(ids){
-  const all = draftsRead(), live = new Set([...ids].map(String));
-  const gone = Object.keys(all).filter(key => !live.has(key));
-  if (!gone.length) return;
-  const kept = {};
-  for (const key of Object.keys(all)) if (live.has(key)) kept[key] = all[key];
-  draftsWrite(kept);
+  const live = new Set([...ids].map(String));
+  draftLive = live;
+  const all = draftsRead();
+  if (Object.keys(all).some(key => !live.has(key))){
+    const kept = {};
+    for (const key of Object.keys(all)) if (live.has(key)) kept[key] = all[key];
+    draftsWrite(kept);
+  }
+  const marks = draftMarksRead();
+  if (Object.keys(marks).some(key => !live.has(key))){
+    const kept = {};
+    for (const key of Object.keys(marks)) if (live.has(key)) kept[key] = marks[key];
+    draftMarksWrite(kept);
+  }
+  draftArm();
 }
 // what a tray square needs to stand again, and nothing of the file itself
 function draftFile(it){
@@ -2110,8 +2122,12 @@ function draftSave(id){
   const own = (el.trayItems || []).filter(it => it.state === "done" && it.url);
   const held = el.trayHeld || new Set();
   const other = (draftOf(id)?.files || []).filter(f => !held.has(f.url) && !own.some(it => it.url === f.url));
-  const words = [...draftUnsent(el), el.ta.value].filter(text => String(text).trim()).join("\n\n");
-  draftPut(id, words, [...other, ...own.map(draftFile)]);
+  draftPut(id, draftWords(el), [...other, ...own.map(draftFile)]);
+  draftTouch(id);
+}
+// the words a card's draft holds: its unsent sends ahead of what its row holds now
+function draftWords(el){
+  return [...draftUnsent(el), el.ta.value].filter(text => String(text).trim()).join("\n\n");
 }
 // the words of the Mac board's sends the board has not confirmed: on their way,
 // or held under the fail mark. they live in the page alone (sentLaunch), so the
@@ -2132,6 +2148,210 @@ function draftRestore(el, id){
     try { el.ta.setSelectionRange(kept.text.length, kept.text.length); } catch (e) {}
   }
   trayRestore(el, kept.files);
+  el.tick();
+}
+// ---- the draft on the board ------------------------------------------------------
+// the words of a card's draft are also kept on the board, one copy a card, so the
+// phone and the Mac board show each other's. the words only: a file stays on the
+// device that uploaded it. nothing here is live. a device sends its words after
+// they have been left alone for DRAFT_PUSH_MS (at once when a page is put away
+// or the card is left, and soon after a row is emptied, which is how a send
+// clears the draft on the other device), and takes the board's when a card is
+// opened, a page comes back to the front or a page loads
+//
+// every version of a draft carries a stamp, the time the device that wrote it
+// changed it last. the board keeps the newer stamp and never an older one, and a
+// device takes the board's version only when its stamp is newer than its own and
+// the row is not being typed in: not changed here within DRAFT_PUSH_MS, not
+// holding words the draft has not saved (a hand over from the Mac's phone view),
+// not holding sends the board has not confirmed, not listening. a row typed in
+// is never replaced, and its words, being the newest, replace the board's. a
+// device stamps a change no earlier than the stamp of the version it last saw,
+// so a clock that runs behind the other device's never puts a change before it.
+// a draft saved before this had no stamp: it is the oldest there is, so it goes
+// up to a board that holds none and gives way to one that does
+//
+// kept apart from the drafts themselves, in this browser's localStorage, one
+// entry a card: { text, at, sent }, the words a stamp belongs to, the stamp of
+// this device's last change to them, and the stamp of the version the board is
+// known to hold (what was sent or taken last). at above sent is a change the
+// board has not been given
+const DRAFT_MARKS = "composedraftsync";
+const DRAFT_PUSH_MS = 10000;    // a draft's quiet before it goes to the board
+const DRAFT_CLEAR_MS = 1000;    // an emptied row's, so the other device is not offered the words that were sent
+const DRAFT_RETRY_MS = 30000;   // the board did not answer: the call is made again after this
+let draftMarkMemory = {};   // the same map, for a browser that will not keep it
+let draftLive = null;   // the cards on the board, as the page last said (draftKeep)
+let draftTimer = null;
+let draftArmed = false;
+let draftRunning = false;
+let draftAgain = null;   // a pass asked for while one ran: whether it pulls
+const draftTyped = new Map();   // card -> when this page last changed its draft
+function draftMarksRead(){
+  let raw;
+  try { raw = localStorage.getItem(DRAFT_MARKS); } catch (e) { return draftMarkMemory; }
+  try {
+    const kept = JSON.parse(raw || "null");
+    if (kept && typeof kept === "object" && !Array.isArray(kept)) return kept;
+  } catch (e) {}
+  return {};
+}
+function draftMarksWrite(all){
+  draftMarkMemory = all;
+  try {
+    if (Object.keys(all).length) localStorage.setItem(DRAFT_MARKS, JSON.stringify(all));
+    else localStorage.removeItem(DRAFT_MARKS);
+  } catch (e) {}
+}
+// a card's mark, or null when it has none or one that does not add up
+function draftMarkOf(id){
+  const mark = draftMarksRead()[id];
+  if (!mark || typeof mark.text !== "string" || typeof mark.at !== "number" || typeof mark.sent !== "number") return null;
+  return mark;
+}
+// the card's draft as a version. words that differ from the mark's are a change, stamped now. a
+// change the page made (here) is the newest there is; one found under it, left by a page of
+// an older version or a draft saved before there were marks, is stamped as old as can be
+function draftMark(id, here){
+  const key = String(id == null ? "" : id);
+  const mark = draftMarkOf(key);
+  const words = draftOf(key)?.text || "";
+  if (mark ? mark.text === words : !words) return mark;
+  const stamp = here || mark ? Math.max(Date.now(), mark ? Math.max(mark.at, mark.sent) + 1 : 0) : 1;
+  const next = { text: words, at: stamp, sent: mark ? mark.sent : 0 };
+  draftMarksWrite({ ...draftMarksRead(), [key]: next });
+  if (here) draftTyped.set(key, Date.now());
+  return next;
+}
+// the page changed the card's draft (draftSave, draftClear): when a change is the board's to be
+// given, the trip waits for the row to be left alone
+function draftTouch(id){
+  if (globalThis.macPhoneInactive) return;
+  const mark = draftMark(id, true);
+  if (mark && mark.at > mark.sent) draftAsk(mark.text ? DRAFT_PUSH_MS : DRAFT_CLEAR_MS);
+}
+function draftAsk(ms){
+  if (!draftLive) return;
+  if (draftTimer !== null) clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => { draftTimer = null; draftSync(false); }, ms);
+}
+// the cards whose draft the board has not been given the latest of
+function draftDirty(){
+  const keys = new Set([...Object.keys(draftsRead()), ...Object.keys(draftMarksRead())]);
+  return [...keys].filter(key => {
+    if (!draftLive?.has(key)) return false;
+    const mark = draftMark(key);
+    return !!mark && mark.at > mark.sent;
+  });
+}
+// the listeners that start the trips, once, at the first reading of the board
+function draftArm(){
+  if (draftArmed || typeof fetch !== "function" || typeof document?.addEventListener !== "function") return;
+  draftArmed = true;
+  document.addEventListener("visibilitychange", () => { if (document.hidden) draftFlush(); else draftSync(true); });
+  if (typeof addEventListener === "function"){
+    addEventListener("pagehide", draftFlush);
+    addEventListener("focus", () => draftSync(true));
+  }
+  draftSync(true);
+}
+// everything this device has changed goes up now, with no wait for the answers: the page is going
+// out of sight, where a trip that waited would not finish
+function draftFlush(){
+  if (!draftLive || globalThis.macPhoneInactive) return;
+  for (const id of draftDirty()) draftPush(id, true);
+}
+// one pass with the board: what this device changed goes up, and, when pull says so, the board's
+// drafts come down. a pass asked for during another follows it. the other view of the Mac
+// board is not on show, and says nothing
+async function draftSync(pull){
+  if (!draftLive || typeof fetch !== "function" || globalThis.macPhoneInactive) return;
+  if (draftRunning){ draftAgain = !!(draftAgain || pull); return; }
+  draftRunning = true;
+  let reached = true;
+  try {
+    for (const id of draftDirty()) if (!await draftPush(id)) reached = false;
+    if (pull && reached) reached = await draftPull();
+  } finally {
+    draftRunning = false;
+  }
+  if (!reached) draftAsk(DRAFT_RETRY_MS);
+  const again = draftAgain;
+  draftAgain = null;
+  if (again !== null) draftSync(again);
+}
+// the card's draft, given to the board. false when the board could not be asked, which is asked again
+// later; a board that refuses it has said it does not want it, and that is the end of it
+async function draftPush(id, keepalive){
+  const sent = draftMark(id);
+  if (!sent || sent.at <= sent.sent) return true;
+  const body = JSON.stringify({ text: sent.text, at: sent.at });
+  let board;
+  try {
+    const res = await fetch("/draft?box=" + encodeURIComponent(id), { method: "POST", body, keepalive: !!keepalive && body.length < 60000 });
+    if (res.status >= 500) return false;
+    board = res.ok ? (await res.json()).draft : undefined;
+  } catch (e) { return false; }
+  if (!board || typeof board.text !== "string" || !(board.at > 0)) return true;
+  if (board.text === sent.text && board.at <= sent.at){
+    // kept as sent (a stamp far ahead of the board's clock comes back cut), unless the row has
+    // changed again since, which is then the next change to give
+    const now = draftMarkOf(id);
+    if (now) draftMarksWrite({ ...draftMarksRead(), [id]: now.at === sent.at ? { ...now, at: board.at, sent: board.at } : { ...now, sent: Math.max(now.sent, board.at) } });
+  } else draftTake(id, board);
+  return true;
+}
+// every draft the board holds, offered to this device. false when the board could not be asked
+async function draftPull(){
+  let held;
+  try {
+    const res = await fetch("/drafts");
+    if (res.status >= 500) return false;
+    held = res.ok ? (await res.json()).drafts : undefined;
+  } catch (e) { return false; }
+  if (!held || typeof held !== "object") return true;
+  for (const id of Object.keys(held)){
+    const board = held[id];
+    if (draftLive?.has(id) && board && typeof board.text === "string" && board.at > 0) draftTake(id, board);
+  }
+  return true;
+}
+// why a card's row is not to be written over now: "typing" when this page changed it within the
+// quiet the board waits for, and "held" when it holds words the draft has not saved, sends the
+// board has not confirmed or the words speech to text is still putting in
+function draftHeld(el, id){
+  const typed = draftTyped.get(id);
+  if (typed !== undefined && Date.now() - typed < DRAFT_PUSH_MS) return "typing";
+  if (!el || !el.ta) return "";
+  if (draftUnsent(el).length || draftWords(el) !== (draftOf(id)?.text || "")) return "held";
+  if (typeof speechHeard === "function" && speechHeard(id)) return "held";
+  return "";
+}
+// a version the board holds for a card, offered to this device. it is taken when its stamp is newer
+// than this device's own, and not while the row is being typed in; the words go into the store
+// first and the row after, so what the row then tells nobody is no change
+function draftTake(id, board){
+  const mark = draftMark(id);
+  if (mark && (board.at < mark.at || (board.at === mark.at && board.text === mark.text))){
+    if (board.at === mark.at && mark.sent < board.at) draftMarksWrite({ ...draftMarksRead(), [id]: { ...mark, sent: board.at } });
+    return;
+  }
+  const el = typeof els === "object" && els ? els[id] : null;
+  const held = draftHeld(el, id);
+  if (held){
+    // words typed here are the newest there are, so they stand and go up in place of the board's
+    if (held === "typing" && mark){
+      draftMarksWrite({ ...draftMarksRead(), [id]: { ...mark, at: Math.max(mark.at, board.at + 1) } });
+      draftAsk(DRAFT_PUSH_MS);
+    }
+    return;
+  }
+  const same = board.text === (draftOf(id)?.text || "");
+  if (!same) draftPut(id, board.text, draftOf(id)?.files || []);
+  draftMarksWrite({ ...draftMarksRead(), [id]: { text: board.text, at: board.at, sent: board.at } });
+  if (same || !el || !el.ta) return;
+  el.ta.value = board.text;
+  try { el.ta.setSelectionRange(board.text.length, board.text.length); } catch (e) {}
   el.tick();
 }
 // ---- pictures the board could not hand over -----------------------------------

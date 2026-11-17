@@ -636,6 +636,18 @@ interface CardDraft {
   text: string;
   files: DraftFile[];
 }
+// where a card's draft stands with the board (draftMarksRead): the words a stamp belongs to, the stamp
+// of this device's last change to them, and the stamp of the version the board is known to hold
+interface DraftMark {
+  text: string;
+  at: number;
+  sent: number;
+}
+// a card's draft as the board keeps it (GET /drafts, POST /draft): the words and the stamp
+interface BoardDraft {
+  text: string;
+  at: number;
+}
 // the ticket list's slide in flight (moveTicketSheet, tikJoinTravel), in sections on
 // the document timeline's clock: the sheet stands at `from` plus each step's `by`,
 // eased by the board's curve over `ms` from `at` (null until first drawn) and held
