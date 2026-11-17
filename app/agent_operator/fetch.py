@@ -30,8 +30,11 @@ so only the npm registry is used; a test passes the address of its own server.
 How far an install is: install_pin's progress, when given, is called with the
 bytes of tarballs it has downloaded so far, as they arrive. pin_size says, before
 anything is downloaded, how many bytes install_pin is to download: each tarball's
-size as the registry answers a HEAD request for it (its Content-Length), and none
-at all when one cannot be told, so a size is never guessed. A FetchError's why says
+size as the registry answers a request for its first byte (the total in its
+Content-Range, which is how the npm registry tells it, as it sends no
+Content-Length to a HEAD request) or, when it does not, a HEAD request for it (its
+Content-Length), and none at all when one cannot be told, so a size is never
+guessed. A FetchError's why says
 which kind of trouble stopped it, for the words a page shows: "network", "server",
 "checksum", "disk", or None.
 
@@ -82,8 +85,8 @@ NODE_VERSION = re.compile(r"22\.\d+\.\d+")
 RELEASE_FOLDER = re.compile(r"v\d+\.\d+\.\d+")     # a Node release's folder in node/
 SHA256 = re.compile(r"[0-9a-f]{64}")
 EXACT = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
-SIZE_SECONDS = 20                   # for the registry's answer to one HEAD request
-SIZE_AT_ONCE = 8                    # HEAD requests in flight at once
+SIZE_SECONDS = 20                   # for the registry's answers about the size of every tarball
+SIZE_AT_ONCE = 8                    # size requests in flight at once
 FULL = (errno.ENOSPC, errno.EDQUOT)  # a disk with no room left, or past its quota
 
 
@@ -264,11 +267,10 @@ def _download(key, url, path, seconds, progress=None):
 
 def pin_size(source, machine=None, registry=None, seconds=SIZE_SECONDS):
     """The bytes install_pin is to download for the lockfile in source: the sum of
-    each tarball's size as the registry answers a HEAD request for it (its
-    Content-Length), SIZE_AT_ONCE asked at a time, all within seconds. None when
-    any one cannot be told in that time (no answer, an error, no Content-Length,
-    or a lockfile install_pin refuses), so a size is never guessed. Nothing is
-    written."""
+    each tarball's size as _size tells it, SIZE_AT_ONCE asked at a time, all within
+    seconds. None when any one cannot be told in that time (no answer, an error, no
+    size in the answer, or a lockfile install_pin refuses), so a size is never
+    guessed. Nothing is written."""
     system, chip = machine or this_machine()
     try:
         packages = _plan(Path(source), system, chip, registry or REGISTRY)
@@ -286,18 +288,37 @@ def pin_size(source, machine=None, registry=None, seconds=SIZE_SECONDS):
 
 
 def _size(url, seconds):
-    """A tarball's bytes, as the registry's answer to a HEAD request for it says, or None."""
+    """A tarball's bytes, or None. The registry is asked for the first byte alone,
+    and says the whole size in the Content-Range of its answer (206: "bytes 0-0/N");
+    the npm registry sends no Content-Length to a HEAD request, so only this tells
+    it. When that gives no size, a HEAD request for the tarball is asked, and its
+    Content-Length is the size. None when neither says one. No more than the one
+    byte is read."""
+    got = _ask(url, seconds, {"Range": "bytes=0-0"})
+    if got is not None and got[0] == 206:
+        said = re.fullmatch(r"bytes 0-0/(\d+)", (got[1].get("Content-Range") or "").strip())
+        return _within(said.group(1)) if said else None
+    got = _ask(url, seconds, {}, "HEAD")
+    return _within(got[1].get("Content-Length")) if got is not None and got[0] == 200 else None
+
+
+def _ask(url, seconds, headers, method=None):
+    """(status, headers) of the registry's answer to one request, whose body is not read, or None."""
     opener = urllib.request.build_opener(_NoRedirect)
+    headers = dict(headers, **{"User-Agent": "facilitator-fetch"})
     try:
-        with opener.open(urllib.request.Request(url, method="HEAD", headers={"User-Agent": "facilitator-fetch"}),
-                         timeout=seconds) as answer:
-            said = answer.headers.get("Content-Length") or ""
+        with opener.open(urllib.request.Request(url, method=method, headers=headers), timeout=seconds) as answer:
+            return answer.status, answer.headers
     except urllib.error.HTTPError as problem:
         problem.close()
         return None
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
         return None
-    said = said.strip()
+
+
+def _within(said):
+    """The bytes a size header says, or None when it names none or more than a tarball may be."""
+    said = (said or "").strip()
     return int(said) if said.isdigit() and int(said) <= MAX_TARBALL else None
 
 

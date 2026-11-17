@@ -1618,8 +1618,28 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .su-veil .su-work .up-bar{width:100%}
 .su-words{display:block; max-width:100%; text-align:center; text-wrap:balance; overflow-wrap:break-word}
 .su-veil.full .up-fill{transition:none}
+/* the bar is never still while the work goes on (fillTo in setupView). with a share
+   to show it is filled to it, and a light runs along what is filled for as long as
+   the work lasts, so a stretch with no new bytes (the unpacking, a slow network)
+   still moves; with none to show (no size yet, no byte yet: .busy) a stripe a third
+   of the bar wide runs steadily along the whole of it, and the aria value is left
+   off, as a progress bar of no known value is read. at ready the bar is full and
+   still, which is the end */
+.su-veil .up-fill{position:relative; overflow:hidden}
+.su-veil .up-fill::after{content:""; position:absolute; top:0; bottom:0; left:0; width:45%;
+  background:linear-gradient(90deg, transparent, rgba(255,255,255,.5), transparent);
+  animation:su-light 1.8s linear infinite}
+@keyframes su-light{from{transform:translateX(-100%)} to{transform:translateX(222%)}}
+.su-veil .up-bar.busy .up-fill{width:36%; transform:none; transition:none; animation:su-stripe 1.5s linear infinite}
+.su-veil .up-bar.busy .up-fill::after, .su-veil.full .up-fill::after{display:none}
+@keyframes su-stripe{from{transform:translateX(-100%)} to{transform:translateX(278%)}}
+/* with reduced motion the movement is calmer, never gone: a bar holding still says the
+   download died, as the startup globe's turn is kept for the same reason (both pages
+   switch every animation off in this case, so these say !important) */
 @media (prefers-reduced-motion: reduce){
   .sp-veil.up-veil.su-veil.open, .sp-veil.up-veil.su-veil.open.frost{transition-duration:0s}
+  .su-veil .up-fill::after{animation:su-light 4.5s linear infinite !important}
+  .su-veil .up-bar.busy .up-fill{animation:su-stripe 3.6s linear infinite !important}
 }
 
 /* ---- the board restarting, and the page's own new code (restartCover in card-logic.js)

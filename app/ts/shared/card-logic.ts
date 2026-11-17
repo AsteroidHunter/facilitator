@@ -13240,11 +13240,15 @@ function updateView(host: HTMLElement, opts: UpdateViewOptions): UpdateViewApi{
 // board draws: one calm surface of the board's paper over a deep blur, and in its
 // middle one line naming the copy downloading now, which changes as the next one
 // starts, with one bar under it as wide as the line, for all of them, filled by the
-// bytes brought of all there are to bring (by the copies done while their size
-// cannot be told), and never moving back within a run. while the copies download it
-// has no close: Escape does nothing, and no press, touch or key reaches the board
-// under it, while the app's own Command keys (quit, hide, the menu) still reach the
-// app. each reading is settled by what the board says now, whatever this page saw
+// bytes brought of all there are to bring, and never moving back within a run. the
+// bar is never still while the work goes on: a share that can be told fills it with
+// a light running along what is filled, even while no bytes come (the unpacking, a
+// slow stretch of the network), and while it cannot be told (no size yet, no byte
+// yet) a stripe runs steadily along the whole bar; with reduced motion both run
+// slower, never stop. the lines are one-off words, and end with no full stop.
+// while the copies download it has no close: Escape does nothing, and no press,
+// touch or key reaches the board under it, while the app's own Command keys (quit,
+// hide, the menu) still reach the app. each reading is settled by what the board says now, whatever this page saw
 // before: a run the board reports ready takes the cover down on any page, after the
 // full bar and the ready line, a page that never saw that run start included; a
 // running run shows; a failed one puts the update's glass box over the same surface,
@@ -13268,7 +13272,7 @@ const SETUP_LABELS: Record<string, string> = { claude: "Claude\u00a0Code", codex
 const SETUP_READY_MS = 1200;     // the full bar and the ready line, shown before the cover goes
 const SETUP_AGAIN_MS = 30000;    // trying again with no new run heard: the board's word as it stands then
 const SETUP_TITLE = "The download stopped";
-const SETUP_TRYING = "Trying again.";
+const SETUP_TRYING = "Trying again";
 // why a run failed, in the person's words, {copy} being the copy that failed
 const SETUP_WHY: Record<string, string> = {
   network: "{copy} could not be downloaded. Check that the Mac is connected to the internet, then try again.",
@@ -13296,20 +13300,21 @@ function setupLive(setup: SetupReading | null | undefined): setup is SetupReadin
 function setupLine(setup: SetupReading){
   if (setup.state === "ready"){
     const names = setup.items.map(i => SETUP_LABELS[i.agent] || i.agent);
-    return names.length > 1 ? "Facilitator's copies of " + names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " are ready."
-      : setupCopy(setup.items[0].agent) + " is ready.";
+    return names.length > 1 ? "Facilitator's copies of " + names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " are ready"
+      : setupCopy(setup.items[0].agent) + " is ready";
   }
   const now = setup.now || (setup.items.find(i => i.state === "waiting" || i.state === "downloading") || setup.items[0]).agent;
-  return "Downloading " + setupCopy(now) + ".";
+  return "Downloading " + setupCopy(now);
 }
 
 // how far along the bar stands, 0 to 1: the bytes brought of all there are to
-// bring, or, while that cannot be told, the copies that are there of all of them
+// bring; null while that cannot be told, no size being known or no byte having
+// come yet, when the bar only shows that the work goes on
 function setupFill(setup: SetupReading){
   if (setup.state === "ready") return 1;
-  if (typeof setup.total === "number" && setup.total > 0 && typeof setup.done === "number")
+  if (typeof setup.total === "number" && setup.total > 0 && typeof setup.done === "number" && setup.done > 0)
     return Math.max(0, Math.min(1, setup.done / setup.total));
-  return setup.items.filter(i => i.state === "ready").length / setup.items.length;
+  return null;
 }
 
 // why a failed run stopped, in plain words
@@ -13430,7 +13435,15 @@ function setupView(host: HTMLElement, opts: SetupViewOptions): SetupViewApi{
     back = null;
     if (to && to.isConnected && typeof (to as HTMLElement).focus === "function") (to as HTMLElement).focus({ preventScroll: true });
   }
-  function fillTo(part: number){
+  // the bar at this share, or, for null (a share that cannot be told), a stripe running
+  // along it with no value, as a progress bar of no known value is read (CSS .busy)
+  function fillTo(part: number | null){
+    if (part === null){
+      bar.classList.add("busy");
+      bar.removeAttribute("aria-valuenow");
+      return;
+    }
+    bar.classList.remove("busy");
     fill.style.transform = "scaleX(" + part + ")";
     bar.setAttribute("aria-valuenow", String(Math.round(part * 100)));
   }
@@ -13446,8 +13459,9 @@ function setupView(host: HTMLElement, opts: SetupViewOptions): SetupViewApi{
     veil.classList.add("frost");
     veil.classList.remove("full");
     say(line);
-    if (setup) best = Math.max(best, setupFill(setup));
-    fillTo(best);
+    const share = setup ? setupFill(setup) : null;
+    if (share !== null) best = Math.max(best, share);
+    fillTo(share === null ? null : best);
     if (was !== "work" || !veil.contains(document.activeElement)) hold(work);
   }
   function tell(setup: SetupReading){
