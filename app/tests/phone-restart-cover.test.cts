@@ -161,6 +161,7 @@ const FRAMES = ["|", "/", "-", "\\"];
 function sandbox(page: ReturnType<typeof fakes>, macHost: unknown = null){
   return {
     macHost,
+    markCovers(){},   // the body's mark for a full-screen overlay (markCovers, card-logic.js), which no test here reads
     h: (tag: string, cls?: string | null, text?: string) => node(tag, cls || "", text ?? ""),
     makeCardSpinner: () => { const spin = node("span", "cardspin"); spin.dataset.f = FRAMES[0]; return spin; },
     SPIN_FRAMES: FRAMES, SPIN_STEP_MS: 180,
@@ -571,6 +572,7 @@ async function listeningPhone(){
     ComposeFormat: compose, HTMLTextAreaElement: TextArea, navigator: {}, pickPhase: "", shownId: "b1",
     els: { b1: { ta, clip, bottombar: { contains: (at: unknown) => at === field }, titleEl: { isContentEditable: false } } },
     toastNote: (text: string) => { notes.push(text); },
+    replyListening(){},   // the typing row keeps its resting look while a reply box listens (replyListening, m.html), which is not drawn here
     // the board's sound switch, read as the page starts and as each hold starts: not muted here
     fetch: async (url: string) => { assert.equal(url, "/settings"); return { ok: true, json: async () => ({ values: {} }) }; },
     // the window the page's count of its active minutes listens on (activityStart, card-logic.js);

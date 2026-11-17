@@ -120,7 +120,7 @@ function board(){
     Date: { now: c.now },
     noteDoing(){}, curtainTrouble(){}, curtainDrawn(){}, curtain: null, els: {}, miniEls: {}, sentAskHeld(){},
     deskStill: () => false, drawIdle(){}, deskBehind: () => false, validateActiveProject: () => false,
-    onboardingWatch(){ watched.push("onboarding"); }, speechWatch(){}, crashNotices(){}, chimeWatch(){}, drawClock(){},
+    onboardingWatch(){ watched.push("onboarding"); }, speechWatch(){}, crashNotices(){}, magicChecks(){}, chimeWatch(){}, drawClock(){},
     // the cover over the downloads the agents wait on (setupView), never up here
     setupCover: { isOpen: () => false }, setupWatch(){},
     reportProblem(_kind: string, e: Error){ throw e; },
