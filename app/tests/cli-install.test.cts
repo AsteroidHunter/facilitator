@@ -570,8 +570,8 @@ test("a failed step's held output is cut to its last ten lines, without colour, 
   assert.deepEqual(res.none, []);
 });
 
-const UV_PIN = "0.13.7";
-const UV_PIN_SHA256 = "d263ee68314cf5bea36b08e6bd9e2c4563240d7adb73756cf33af5c199b92db4";
+const UV_PIN = "0.13.8";
+const UV_PIN_SHA256 = "4d8fa56e00f16b66feecacbd943773c61d61ab768b13856de350d86fd8740e2f";
 
 test("the uv installer is one exact version, fetched over https only and run only as downloaded", async () => {
   const dir = await freshClone();
@@ -625,14 +625,14 @@ test("where sha256sum already exists the installer is given no stand-in, and wit
 });
 
 test("a uv older than 0.13.6, or one that cannot say its version, is left alone and uv's own installer puts the pinned one in the home folder", async () => {
-  const INSTALLING = " is too old to install Python 3.14.10.\nInstalling uv 0.13.7 with the astral.sh installer into your home.\n";
+  const INSTALLING = " is too old to install Python 3.14.10.\nInstalling uv 0.13.8 with the astral.sh installer into your home.\n";
   for (const [label, uvSays, who] of [
     ["Homebrew's", "uv 0.11.18 (Homebrew 2026-06-01 aarch64-apple-darwin)", "uv 0.11.18"],
     ["one short", "uv 0.13.5", "uv 0.13.5"],
     ["unreadable", "something else", `The uv at ${UV}, whose version could not be read,`],
   ] as [string, string, string][]) {
     const dir = await freshClone();
-    const res = await run(dir, stubs({ uvSays, installedSays: "uv 0.13.7" }) + "\n" + snapshot("cli.cmd_install(['install'])"));
+    const res = await run(dir, stubs({ uvSays, installedSays: "uv 0.13.8" }) + "\n" + snapshot("cli.cmd_install(['install'])"));
     assert.equal(res.exit, null, `${label}: ${res.out}`);
     assert.ok(res.out.startsWith(`${who}${INSTALLING}✓ uv installed.\n`), `${label}: ${JSON.stringify(res.out)}`);
     const curl = res.calls.find(c => c[0] === "curl");

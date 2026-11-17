@@ -3010,7 +3010,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
       // a row at its foot, standing a padding above it
       if (ta.scrollHeight > ta.clientHeight + 1 && ta.selectionEnd === ta.value.length &&
           ComposeFormat.focused(ta)) ta.scrollTop = ta.scrollHeight;
-      pageStep("seatSquare", () => seatSquare(ta, send, stageScale || 1));
+      pageStep("seatSquare", () => seatSquare(ta, send));
       send.classList.toggle("show", ta.value.trim().length > 0 || traySendable(els[b.id]) || arrowAgainFor(b.id));
       pageStep("riseBand", () => riseBand(ta));
     };
@@ -8817,9 +8817,18 @@ function ord(n: number){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12
 // window behind or hidden every project does. Chrome plays sound only after a
 // click or key press, and a chime that cannot play is dropped, never held for
 // later. The speaker on the bar mutes it. The choice is one of the board's
-// settings, kept in settings.json like the background colour
+// settings, kept in settings.json like the background colour.
+//
+// A sound the person asked for on a card (alertRings, card-logic.js) rings in place
+// of the chime for its reading: whatever window is in front and whichever project
+// is on screen, since they asked for it, and through the same speaker, the same
+// audio and the same output level. It counts as a ring for the two minutes after
+// the chime's, and the newest one a window of this browser played is kept
+// (ALERT_LAST_KEY) so two windows never both play it
 const CHIME_MUTED_KEY = "chimemuted";
 const CHIME_LAST_KEY = "chimelast";   // when a window of this browser last rang, so two windows do not both ring
+const ALERT_LAST_KEY = "alertlast";   // the newest sound's time a window of this browser played, in the board's seconds
+const ALERT_WAIT_MS = 2000;           // how long a sound waits for the audio to wake, as the dictation cues do
 const CHIME_GAP_MS = 2 * 60 * 1000;
 const CHIME_VOLUME = 0.6;
 let chimeCtx: AudioContext | null = null;
@@ -8827,6 +8836,7 @@ let chimeRang = 0;
 let chimeTurns = new Map<string, number>();   // card id -> the newest turnTs read for it
 let chimeClock = 0;           // the board's clock at the newest reading
 let chimeFirst = true;        // the first reading only sets the baseline
+const alertSeen: AlertSeen = { first: true, at: new Map(), clock: 0 };   // what alertRings has read
 
 // the chosen sound: C5 then G5, pure sine, a soft 45 ms start, 0.91 s in all
 function chimeBellRoundA(ctx: BaseAudioContext, when: number, volume: number) {
@@ -8888,6 +8898,35 @@ function chimeRing(){
   try { localStorage.setItem(CHIME_LAST_KEY, String(t)); } catch (err) {}
 }
 
+// a sound the person asked for plays at once, or as soon as the audio wakes if that
+// comes within 2 s, and is dropped otherwise, as the chime is
+function alertPlay(level: AlertLevel){
+  chimeEnsure();
+  const ctx = chimeCtx;
+  if (!ctx) return;
+  const go = () => { try { alertSound(ctx, ctx.currentTime + 0.03, level); } catch (err) {} };
+  if (ctx.state === "running"){ go(); return; }
+  const asked = Date.now();
+  try {
+    Promise.resolve(ctx.resume()).then(() => {
+      if (ctx.state === "running" && Date.now() - asked < ALERT_WAIT_MS) go();
+    }).catch(() => {});
+  } catch (err) {}
+}
+
+// the sounds a reading rang: the loudest plays, unless a window of this browser has
+// already played one as new as the newest
+function alertRing(rings: { level: AlertLevel; at: number }[]){
+  const at = Math.max(...rings.map(r => r.at)), level = alertLoudest(rings);
+  let last = 0;
+  try { last = Number(localStorage.getItem(ALERT_LAST_KEY)) || 0; } catch (err) {}
+  if (!level || at <= last) return;
+  try { localStorage.setItem(ALERT_LAST_KEY, String(at)); } catch (err) {}
+  chimeRang = Date.now();
+  try { localStorage.setItem(CHIME_LAST_KEY, String(chimeRang)); } catch (err) {}
+  alertPlay(level);
+}
+
 // whether any of these replies is one to ring for
 function chimeWanted(turned: BoardBox[]){
   const front = document.visibilityState === "visible" && document.hasFocus();
@@ -8900,9 +8939,11 @@ function chimeWanted(turned: BoardBox[]){
 // every reading goes through here. A card seen before turned when its turnTs
 // rose; a card new to the page turned when its turnTs is later than the board's
 // clock at the reading before. The newest value is kept, so a reading that
-// arrives late with older numbers changes nothing
+// arrives late with older numbers changes nothing. A reading in which a sound the
+// person asked for rang plays that sound and not the chime
 function chimeWatch(state: BoardReading){
   chimeShowSpeaker();
+  const rings = alertRings(state.boxes, state.now, alertSeen);
   const turned: BoardBox[] = [], next = new Map<string, number>();
   for (const b of state.boxes || []){
     const ts = Number(b.turnTs) || 0, was = chimeTurns.get(b.id);
@@ -8912,6 +8953,10 @@ function chimeWatch(state: BoardReading){
   chimeTurns = next;
   chimeClock = Math.max(chimeClock, Number(state.now) || 0);
   chimeFirst = false;
+  if (rings.length){
+    if (!chimeMuted()) alertRing(rings);
+    return;
+  }
   if (turned.length && !chimeMuted() && chimeWanted(turned)) chimeRing();
 }
 
@@ -11948,11 +11993,14 @@ addEventListener("keydown", e => {
     // marker offset, the field's own scroll and the ascent are all untransformed
     // pixels (the mirror sits outside the stage), so the vertical scale is
     // applied the same way the horizontal terms above already take it, to land
-    // the baseline in the field's viewport space under a scaled stage
+    // the baseline in the field's viewport space under a scaled stage. the
+    // scroll is the one the field's words are drawn at, which while speech to
+    // text listens is the layer over the field and can run on past the field's
+    // own (ComposeFormat.drawnScroll)
     return { x: r.left + (kr.left - mr.left) * rangeScaleX
                      - el.scrollLeft * fieldScaleX,
              base: r.top + ((kr.top - mr.top) * rangeScaleX
-                     - el.scrollTop * fieldScaleX + m.asc * fieldScaleX),
+                     - ComposeFormat.drawnScroll(el) * fieldScaleX + m.asc * fieldScaleX),
              fs: parseFloat(cs.fontSize), fbA: m.fbA, fbD: m.fbD,
              width, scaleX: fieldScaleX, clip: r };
   }
