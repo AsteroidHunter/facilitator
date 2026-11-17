@@ -9,7 +9,9 @@ const vm: typeof import("node:vm") = require("node:vm");
 const read: (name: string) => string = name => fs.readFileSync(path.join(process.env.PAGE_GUARD_SOURCE_ROOT || path.join(__dirname, ".."), name), "utf8");
 const html = process.env.MAC_ZOOM_HTML ? fs.readFileSync(process.env.MAC_ZOOM_HTML, "utf8") : read("index.html");
 const logic = read("card-logic.js");
-const guard = html.slice(html.indexOf("function chromeShortcutBlocked(e){"), html.indexOf("\n</script>", html.indexOf("function chromeShortcutBlocked(e){")));
+// the guard is the page's last block but the time zone it reports as it opens (reportZone), which stands after it
+const guardEnd = html.indexOf("installMacZoomGuard();", html.indexOf("function chromeShortcutBlocked(e){")) + "installMacZoomGuard();".length;
+const guard = html.slice(html.indexOf("function chromeShortcutBlocked(e){"), guardEnd);
 assert.ok(guard.includes("installChromeShortcutGuard();"));
 
 const { Node, dispatch }: import("./page-event-model.cts").Api = require("./page-event-model.cts");
