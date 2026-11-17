@@ -3804,7 +3804,7 @@ LOCKED_PAGE = """<!doctype html>
 </style>
 </head><body>@AGAIN@<main>
 <h1>Open the board in the Facilitator app</h1>
-<p>On this Mac, the board only opens in the Facilitator app. Open the app, or run <code>facilitator run</code> on your terminal.</p>
+<p>On this Mac, the board only opens in the Facilitator app. Open Facilitator from your Applications folder.</p>
 </main></body></html>
 """
 # a page open another site set off, such as the Spotify sign-in coming back,
@@ -20454,7 +20454,7 @@ class BoardLock(SiteGuard):
     """Under the site guard, on the board's own port: a request that carries
     neither the agent key nor a window cookie is answered here, and nothing
     under it sees it. A page open of / or /m gets the page that says to open
-    the board with facilitator run, and anything else a 401 saying how an
+    the board in the Facilitator app, and anything else a 401 saying how an
     agent gets the key. /unread answers without either: it reads two
     counts and nothing else, which a Stop hook pasted into an agent's
     settings asks for. /operator/poll is let through to its route, which lets
