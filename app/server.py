@@ -865,6 +865,26 @@ Endpoints:
                                below zero; an unknown box or a bad count is a
                                400 with nothing stored at all. Answers the
                                stored counts for the ids it was given
+  GET  /drafts              -> the words left unsent in cards' typing boxes, for
+                               the pages to show each other: {"drafts": {"<box
+                               id>": {"text": ..., "at": ms}}}, one entry a card
+                               still on the board. An emptied box is an entry
+                               with no text, so the empty reaches the other
+                               device too. A page's alone: an agent's call is
+                               refused (403), since these are words nobody has
+                               sent
+  POST /draft?box=ID        -> body = {"text": ..., "at": ms}: this device's
+                               draft for the card, stamped with the time of its
+                               last change there. The newer stamp stands: an
+                               older one is not kept, an equal one only when it
+                               is the same words. Answers the entry now held in
+                               {"ok": true, "draft": {"text", "at"}}, which is
+                               the caller's own when it was kept and the newer
+                               one when it was not. An unknown box is a 400, a
+                               text past 200000 characters a 413, and an agent's
+                               call a 403. Kept in data/drafts.json, apart from
+                               state.json, so a draft never moves the board's
+                               revision or reaches an agent
   GET  /board-settings.js   -> the desktop pages' settings store, the file
                                beside this one, with the board's settings
                                written in front of it as
@@ -11046,7 +11066,7 @@ PRIVATE_FILES = ("state.json", "state.json.bak-*", "state.tmp", "transcript.json
                  "search-index.sqlite", "search-index.sqlite-wal", "search-index.sqlite-shm",
                  "board.sqlite", "board.sqlite-wal", "board.sqlite-shm",
                  "server.lock", "agent.key", "agent.key.tmp", "agent.curl", "agent.curl.tmp",
-                 "window-keys.json", "window-keys.json.tmp")
+                 "window-keys.json", "window-keys.json.tmp", "drafts.json", "drafts.json.tmp")
 PRIVATE_LOGS = ("server-*.log", "client-*.jsonl", "bridge-*.log", "chromelog-*.log")
 
 
@@ -16893,6 +16913,129 @@ def _post_seen(q: Query, text: str):
         return 200, {"ok": True, "seen": out}
 
 
+# ---- the drafts the pages share ---------------------------------------------------
+# What is typed in a card's typing box and not sent is kept in the browser it was
+# typed in (card-logic.js, draftSave). The Mac board and the phone are two
+# browsers, so each also keeps its copy here, and the other takes it up when the
+# card is opened or the page comes back. One entry a card: {text, at}, the words
+# as the box held them and the time, in milliseconds, that device stamped on them
+# when it last changed them. The newer stamp stands, so a draft is never
+# overwritten by an older one, and an emptied box is an entry with no text, which
+# is how a send clears the draft on the other device as well. A page that stamps
+# a time far ahead of this clock is kept to a little past it, so one wrong clock
+# cannot leave a card unable to take a newer draft.
+#
+# In a file of its own and not in state.json: every state.json save moves the
+# board's revision and sends every page the board again, a draft is written every
+# few seconds while someone types, and these are words nobody has sent, so no
+# reading of the board an agent gets carries them. Only the board's own pages
+# use these routes. The words are never written to a log line.
+DRAFTS_PATH = DATA / "drafts.json"
+DRAFT_TEXT_MAX = 200_000        # characters in one draft
+DRAFT_AHEAD_MAX = 10 * 60_000   # milliseconds a stamp may stand ahead of this clock
+_drafts_lock = threading.Lock()
+_drafts: dict | None = None     # {box id: {"text", "at"}}, read from the file the first time it is asked for
+
+
+def _drafts_file() -> dict:
+    """The kept drafts. Callers hold _drafts_lock. A file that cannot be read is
+    no drafts: they are copies of what each device still holds."""
+    global _drafts
+    if _drafts is not None:
+        return _drafts
+    kept: dict = {}
+    try:
+        raw = json.loads(DRAFTS_PATH.read_text())
+        entries = raw.get("drafts") if isinstance(raw, dict) else None
+        for bid, rec in (entries if isinstance(entries, dict) else {}).items():
+            at = rec.get("at") if isinstance(rec, dict) else None
+            if (isinstance(rec, dict) and isinstance(rec.get("text"), str)
+                    and isinstance(at, int) and not isinstance(at, bool) and at > 0):
+                kept[bid] = {"text": rec["text"], "at": at}
+    except (OSError, ValueError):
+        pass
+    _drafts = kept
+    return _drafts
+
+
+def _save_drafts(drafts: dict) -> None:
+    """drafts.json the way settings.json is written: a temp file beside it, one
+    rename, readable by this account alone. Memory is changed by the caller only
+    after this returns."""
+    payload = json.dumps({"drafts": drafts})
+    tmp = DRAFTS_PATH.with_name("drafts.json.tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(payload)
+            f.flush()
+            _durable_fsync(f.fileno())
+        os.replace(tmp, DRAFTS_PATH)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _live_box_ids() -> set:
+    with _lock:
+        return {b["id"] for b in _state["boxes"]}
+
+
+def _get_drafts(q: Query, _):
+    global _drafts
+    if q.agent:
+        return 403, {"error": "drafts are the board's pages to read, not an agent's"}
+    live = _live_box_ids()
+    with _drafts_lock:
+        held = _drafts_file()
+        kept = {bid: rec for bid, rec in held.items() if bid in live}
+        if len(kept) != len(held):
+            # a card that is gone takes its draft with it
+            try:
+                _save_drafts(kept)
+                _drafts = kept
+            except OSError as e:
+                _error("savefail", step="drafts", reason=e.strerror or type(e).__name__)
+        return 200, {"drafts": {bid: dict(rec) for bid, rec in kept.items()}}
+
+
+def _post_draft(q: Query, text: str):
+    global _drafts
+    if q.agent:
+        return 403, {"error": "drafts are the board's pages to keep, not an agent's"}
+    bid = q.one("box")
+    if bid not in _live_box_ids():
+        return 400, {"error": "bad box"}
+    try:
+        said = json.loads(text) if text else None
+    except ValueError:
+        said = None
+    words = said.get("text") if isinstance(said, dict) else None
+    at = said.get("at") if isinstance(said, dict) else None
+    if (not isinstance(words, str) or not isinstance(at, int) or isinstance(at, bool) or at <= 0):
+        return 400, {"error": "a draft is its words and the time they were last changed"}
+    if len(words) > DRAFT_TEXT_MAX:
+        return 413, {"error": "that draft is too long to keep"}
+    at = min(at, int(time.time() * 1000) + DRAFT_AHEAD_MAX)
+    with _drafts_lock:
+        held = _drafts_file()
+        was = held.get(bid)
+        if was is not None and (at < was["at"] or (at == was["at"] and words != was["text"])):
+            # an older stamp does not stand, and neither does a second device's
+            # words stamped in the same millisecond as the first's
+            return 200, {"ok": True, "draft": dict(was)}
+        new = {"text": words, "at": at}
+        if was != new:
+            kept = {**held, bid: new}
+            try:
+                _save_drafts(kept)
+            except OSError as e:
+                _error("savefail", step="drafts", box=bid, reason=e.strerror or type(e).__name__)
+                return 500, {"error": "the draft could not be saved"}
+            _drafts = kept
+        return 200, {"ok": True, "draft": dict(new)}
+
+
 # ---- the board's settings ---------------------------------------------------------
 # What the reader arranges on the desktop pages: where each box sits and how
 # big it is, which boxes are put away, the background colour, the outline's
@@ -20057,6 +20200,8 @@ ROUTES = [
     Route("/push/unsubscribe", _state_endpoint(_post_push_unsubscribe, "text"), methods=["POST"]),
     Route("/tabs", _state_endpoint(_post_tabs, "text"), methods=["POST"]),
     Route("/seen", _state_endpoint(_post_seen, "text"), methods=["POST"]),
+    Route("/drafts", _endpoint(_get_drafts), methods=["GET"]),
+    Route("/draft", _endpoint(_post_draft, "text"), methods=["POST"]),
     # the desktop pages' settings, in settings.json and never in state.json
     Route("/board-settings.js", _endpoint(_get_board_settings_js), methods=["GET"]),
     Route("/settings", _endpoint(_get_settings), methods=["GET"]),
