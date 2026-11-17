@@ -419,7 +419,7 @@ def tidy_node(operator, keep=(), pin=None):
     their names. On the Mac the app puts each release there and leaves the old
     one in place, since an agent that started on it keeps running on it, so the
     operator removes it once none does. Only a real folder named like a release
-    (v22.23.4) is touched, never a link or a staging folder."""
+    (v22.23.5) is touched, never a link or a staging folder."""
     try:
         version, _ = pin or node_pin()
     except FetchError:
