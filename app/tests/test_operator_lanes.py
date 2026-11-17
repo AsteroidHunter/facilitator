@@ -1092,6 +1092,12 @@ class Lines(unittest.TestCase):
             def start_prompt(self, text, tag=None):
                 return Ended()
 
+            def turns_open(self):
+                return 0
+
+            def cycle_open(self):
+                return False
+
         owner = Owner()
         owner.record.put({"name": "lane-haiku-20261106_221351Z", "agent": "fake", "lane": "lane", "cards": [],
                           "working": [], "state": "running"})
