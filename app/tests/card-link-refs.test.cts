@@ -99,15 +99,27 @@ test("a card is linked once however often it is named, and never to itself", asy
   assert.equal((await rows()).filter(r => r.kind === "link" && r.box === source).length, 1);
 });
 
-test("no more than twenty titles are looked up in one message", async () => {
-  const names = Array.from({ length: 22 }, (_, i) => `Capped title ${i}`);
+test("every title in a message or a reply is looked up and linked, however many there are", async () => {
+  const names = Array.from({ length: 45 }, (_, i) => `Uncapped title ${i}`);
   const ids: string[] = [];
   for (const name of names) ids.push(await make(name));
-  const source = await make("Names too many");
-  await post(`/send?box=${source}`, names.map(name => `[[${name}]]`).join(" "));
+  const source = await make("Names many");
+  const words = names.map(name => `[[${name}]]`).join(" ");
+  await post(`/send?box=${source}`, words);
   const refs = (await cardOf(source)).pendingRefs![0]!;
-  assert.deepEqual(Object.keys(refs), names.slice(0, 20), "the first twenty titles written are the ones looked up");
-  assert.deepEqual((await linkedTo(source)).sort(), ids.slice(0, 20).sort());
+  assert.deepEqual(Object.keys(refs), names, "every title written is looked up, in the order written");
+  assert.deepEqual((await linkedTo(source)).sort(), ids.slice().sort());
+  const answerer = await make("Answers many");
+  await post(`/send?box=${answerer}`, "a question");
+  await post(`/reply?box=${answerer}&agent=opus`, words);
+  assert.deepEqual((await cardOf(answerer)).replyRefs, Object.fromEntries(names.map((name, i) => [name, ids[i]])));
+});
+
+test("only a wall of more than five hundred titles is cut short", async () => {
+  const names = Array.from({ length: 505 }, (_, i) => `Wall title ${i * 7919}`);
+  const source = await make("Pastes a wall");
+  await post(`/send?box=${source}`, names.map(name => `[[${name}]]`).join(" "));
+  assert.equal(Object.keys((await cardOf(source)).pendingRefs![0]!).length, 500);
 });
 
 test("a reply names cards the same way, with the agent that wrote it", async () => {

@@ -5671,7 +5671,11 @@ def _asks_answered(box: dict, ts: float) -> None:
 # keeps no kind. On an agent's reply it marks the card the words are on as asking a
 # question about the card named (see question cards). The pages draw it in italics
 # with no parentheses, "Asks for Title.".
-CARD_REFS_MAX = 20        # distinct titles looked up in one message or reply
+# Far above any real message or reply, so none is cut short: it only keeps a pasted
+# wall of thousands of [[ ]] from being looked up one by one. Titles past it are
+# left as typed.
+CARD_REFS_MAX = 500       # distinct titles looked up in one message or reply
+CARD_REFS_OLD_MAX = 20    # the most any message or reply stored before 1117 holds refs for
 WAITING_MAX = 100         # titles one card remembers as waiting; the oldest go first
 _CARD_REF = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 _CARD_REF_ESCAPABLE = "\\`*_[]{}()#+-.!~|"
@@ -5916,8 +5920,28 @@ def _refs_live(refs: dict, project: str | None = None) -> dict:
 
 
 def _refs_out(record: dict | None, field: str = "refs", project: str | None = None) -> dict:
-    """The refs of a stored record as a reader gets them (_refs_of, _refs_live)."""
-    return _refs_live(_refs_of(record, field), project)
+    """The refs of a stored record as a reader gets them (_refs_of, _refs_live).
+    A record that holds as many refs as the old limit allowed (CARD_REFS_OLD_MAX)
+    may have been kept with the titles past it left out, so the titles its words
+    write out that it holds no ref for are looked up now, as when it was kept."""
+    refs = _refs_of(record, field)
+    if len(refs) >= CARD_REFS_OLD_MAX and isinstance(record, dict):
+        titles: list = []
+        for key in ("text", "reply_full", "reply_short", "reply"):
+            words = record.get(key)
+            if isinstance(words, str) and "[[" in words:
+                titles += [t for t in _card_ref_titles(words) if t not in refs and t not in titles]
+        if titles:
+            refs = dict(refs)
+            for title in titles:
+                if not title.strip() or title == "…":
+                    continue
+                found = _card_id_for_title(title, project)
+                if found:
+                    refs[title] = found
+                elif title == title.strip():
+                    refs[title] = ""
+    return _refs_live(refs, project)
 
 
 REPLY_REPORT_STEP = 120      # characters of a reply's report's step, as failure-report.json caps it
