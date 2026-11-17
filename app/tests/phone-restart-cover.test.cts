@@ -333,7 +333,8 @@ test("the cover stands just under the startup curtain on the phone and on the Ma
   assert.ok(mac < z(between(BOARD, "  #loading{", "}")), "the board's cover stood over its curtain");
   assert.ok(mac > z(between(BOARD, "  body.pagewarn #pagewarn{", "}")), "the confirmation stood over the cover");
   // in the narrow view the board's own page is hidden under the phone page, its cover with it
-  assert.match(BOARD, /body\.phoneview-active > :not\(#phoneview\):not\(#phoneviewstatus\):not\(script\)\{visibility:hidden !important\}/);
+  // (the move into the Mac app's cover alone stays up over the narrow view, 6a7aa0bf)
+  assert.match(BOARD, /body\.phoneview-active > :not\(#phoneview\):not\(#phoneviewstatus\):not\(#appmovecover\):not\(script\)\{visibility:hidden !important\}/);
 });
 
 test("the two lines carry the drawing beside the first and the spinner beside the second, turning until the cover has faded", () => {
