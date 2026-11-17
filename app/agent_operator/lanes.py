@@ -693,7 +693,9 @@ card got no post from it (the agent answered the card itself) go out on their
 own on the same card when the turn ends, or with the card's next reply when
 the card was handed over again. Steps that come with no turn open, and a
 worker's steps whatever turn is open, are gathered for GATHER_SECONDS and
-posted on the worker's card, else on the agent's most recent card.
+posted on the worker's card, or the card of the cycle of the agent's own they
+came in (below), each found once the gather is over, as the worker's result
+finds it, else on the agent's most recent card.
 
 Workers. The Claude agent's entry takes background subagents (agents.py,
 background_subagents): its turns end when the model is done writing, while a
@@ -702,7 +704,10 @@ at once and the lane takes its next card and words. Such a subagent is a
 worker, kept by the exact id of the Agent call that started it from Claude
 Code's own task messages (acp.py), never by matching text, and tied to the
 card the agent named for it right before it started it (below), else to the
-card of the turn that call was started in (or of the cycle, below); the record
+card of the turn that call was started in (or of the cycle, below). A message
+still waiting in Claude Code's queue never takes one: a prompt sent while a
+cycle of the agent's own runs counts only once the cycle's result says Claude
+Code took it in, so what the cycle starts meanwhile is the cycle's; the record
 keeps each running worker's card, name and ID (workers: for the Claude agent its
 task, which is the agent ID SendMessage takes, and the Agent call that first
 started it, which the steps of a run resumed later still name; for Codex the
@@ -719,13 +724,20 @@ there. Claude Code reports each worker a quit cut off as stopped when the
 conversation is picked up, which names a worker this client never started and
 changes nothing. When a worker ends,
 Claude Code runs a model cycle of the agent's own with no prompt open, whose
-result names the run of each end it answers: what the agent wrote last in it
-is posted on each such worker's card (_cycle_ended). An end a turn took in
-(a prompt sent while the cycle ran) is carried by that turn's reply when the
-turn was on the worker's card; any other end no cycle answered is told to the
-agent, once its own conversation has been quiet WORKER_SETTLE seconds, in one
-message per card naming the card and the work (cards.late_text), whose answer
-is posted on the card. Nothing is posted for a worker that was stopped. A
+result names the run of each end it answers, or, for the cycle that hands the
+worker's report back to the agent, the worker's task, whose last run it is
+(acp.py): what the agent wrote last in it is posted on each such worker's card
+(_cycle_ended), and the workers it starts with no call are that card's. An
+end a turn took in (a prompt Claude Code took into the cycle, or a cycle a
+turn took in) is carried by that turn's reply when the turn was on the
+worker's card; any other end no cycle answered is told to the agent, once its
+own conversation has been quiet WORKER_SETTLE seconds, in one message per card
+naming the card and the work (cards.late_text), whose answer is posted on the
+card, measured against the card's last reply as it was when the worker ended,
+so a reply the agent posted there since keeps it off. Nothing is posted for a
+worker that was stopped, and nothing for an end Claude Code reports while the
+worker only waits on background work of its own (acp.PAUSED): it runs on, in
+the record too, and its next end is its real one. A
 result is posted with no claim (cards.post_result) under one operation id for
 every try, so a post sent again after the board's answer to it was lost shows
 once; only while the card's last reply is the one read when the worker ended,
@@ -763,13 +775,31 @@ turn open and no cycle open after a hand-over finishes or a cycle ends
 (_let_go_if_quiet), and once as the agent starts, so an old call is never
 taken. With no call, a call the board refused, a board that does not know the
 ask (asked no more by this agent), or one that cannot be reached, the subagent
-keeps the card of its turn or cycle, as before, found at the same moments as
-before (as it ends, as a step of it is blocked). A subagent that ended before
+keeps the card of its turn or cycle, as before, found as it ends, and for a
+blocked step of it once the gather is over. A subagent that ended before
 the board answered keeps the card of its turn until it did, and takes the
 named card then, unless a cycle of the agent's own answered its end first,
 which is posted where it was before any call (_Result.later). A Codex
 subagent's end comes as late work (_late), whose message names the card the
 agent tied it to, else the card of its turn, as before.
+
+Several messages in one turn. Claude Code can take several waiting messages
+into one model turn, or a message into a turn that runs, and the Claude agent
+then ends each earlier turn as the next message is taken in, with no result of
+its own (acp.Turn.folded_into): only the last turn's message is posted, on its
+card. So a message for a card (a hand-over, or work that ended) sent while
+turns on other such cards are open opens with lines naming every card of the
+turn, in the order sent, and saying the last message goes only to the last
+card (cards.bundle_text, _bundled; for the Claude agent, which takes background
+subagents, alone). The agent answers each other card with its own reply call.
+A folded turn is judged once the turns it went on in ended: a card hand-over
+by finish_card's check (the lane no longer holds the card: the agent answered
+it; new words: More came), a message about work that ended by the card's last
+reply against the one read when the work ended (_unfold). What the folded turn
+wrote is never posted. A card it left unanswered is sent to the agent again,
+with a line saying so (cards.folded_text), in a turn of its own: once no turn
+and no cycle of the agent's is open, one at a time (_alone), at most
+cards.MORE_ROUNDS times, and after that what the turn wrote is posted as any.
 
 A card the person put in Done, Docked or Deferred stays there while the agent
 works on it, and a reply there is easy to miss, so the agent decides whether
@@ -960,7 +990,7 @@ INTRO = """You are the Facilitator orchestrator for the project "{project}" (boa
 
 - A message that starts with "Card" and then a card's id and title is one card, with the person's words under it. A message that starts with "More came on card" holds further words on the card you are answering; when one comes, your last reply was not posted, so answer the whole card again in full.
 - You never listen to the board. Do not open a listen call (/wait); the board takes one only from the operator.
-- Your last message in a turn is your reply to the card. The operator posts it for you after it checks for new words, so write it as the reply should show on the card: complete, and understood without the question.
+- Your last message in a turn is your reply to the card. The operator posts it for you after it checks for new words, so write it as the reply should show on the card: complete, and understood without the question. A message that opens by naming the cards in your turn can share the turn with them: your last message is posted only on the last card, so answer each other card with its own reply call.
 - Post a reply yourself only for a card that is not this turn's. A card you answered yourself is not answered again. When a worker you started ends, what you write about it is posted on the card it was started for. Right before you start a subagent, name the card it is for with one call, the runbook's POST /worker-card, so its results go there whichever card you are answering.
 - A message marked "typed in the small card" gets a reply of at most 100 words.
 - The rules for a reply, and the two calls that post one yourself, are in the section "Agents the operator starts" of the Facilitator runbook, app/RUNBOOK.md in the Facilitator folder. The facilitator skill's scripts/onboard.py inspect names the board and its key file.
@@ -1303,6 +1333,7 @@ class Orchestrator:
         self._bind_lock = threading.Lock()      # guards the two tables above and nothing else (taken after _ask_lock)
         self._record_workers_lock = threading.Lock()    # one write of the record's workers at a time
         self._binds = queue.Queue()     # jobs for the binder, in order: ("take" or "let go", key, task, _Binding)
+        self._solo = threading.Lock()   # held while a card or a message is sent again in a turn of its own (_alone)
         self._worker_card_known = True  # False once the board did not know the ask (404, or a door's 403)
         self._fail_lock = threading.Lock()
         self.failed = None
@@ -1993,6 +2024,7 @@ class Orchestrator:
             turn = turn.wait()
             while turn.stop_reason == "cancelled" and hand.take_resend():
                 turn = self._prompt(hand, hand.text).wait()
+            turn = self._unfold(hand, turn)
             if not self.stopping.is_set():
                 if hand.result is not None:
                     self._post_result(hand.card, turn.last_message(), hand.result.ref,
@@ -2014,6 +2046,34 @@ class Orchestrator:
                 self._let_go(hand)
                 if hand.recorded:
                     self.owner.record.end_turn(self.lane, hand.card)
+
+    def _unfold(self, hand, turn):
+        """A message about work that ended for a card (hand.result) whose turn
+        ended as the next message was taken into it (acp.Turn.folded_into):
+        once the turns that went on ended, nothing more when the agent answered
+        the card itself in them (_answered_since), else the message again, in a
+        turn of its own (_alone), at most cards.MORE_ROUNDS times. The last
+        turn, whose answer is posted by _post_result's rules."""
+        base, rounds = hand.text, 0
+        while hand.result is not None and getattr(turn, "folded_into", None) and rounds < cards.MORE_ROUNDS:
+            if not self._wait_turns(turn.folded_into) or self._answered_since(hand.card, hand.result.ref):
+                break
+            rounds += 1
+            self.owner.note("an agent's turn on a message about work for a card ended as the next message was taken "
+                            "into it, and the card got no answer, so the message was sent again on its own (lane %s)"
+                            % self.lane)
+            turn = self._alone(hand, cards.folded_text(base, hand.card))
+        return turn
+
+    def _answered_since(self, card, ref):
+        """Whether the card has had a reply since ref, its last reply as read
+        for a result, other than the operator's own posts (_own_ref), or is
+        gone. False when the board cannot be reached."""
+        try:
+            last = cards.last_reply(self.api, card)
+        except cards.BoardError:
+            return False
+        return last is None or (ref is not None and last != self._own_ref(card, ref))
 
     def _listen(self):
         """Listen for the lane's cards until the agent is stopped, each listen
@@ -2204,10 +2264,56 @@ class Orchestrator:
             self._hand_over(claim)
 
     def _prompt(self, hand, text):
-        """Send text to the agent for a hand-over, its turn tied to it, and return the turn."""
-        turn = self.client.start_prompt(text, tag=hand)
+        """Send text to the agent for a hand-over, its turn tied to it, and return the turn.
+        A message for a card sent while turns on other cards are open opens with the lines
+        naming the cards the agent's turn may hold (_bundled)."""
+        lead = self._bundled(hand)
+        turn = self.client.start_prompt(lead + "\n\n" + text if lead else text, tag=hand)
         hand.turns.append(turn)
         return turn
+
+    @staticmethod
+    def _answers(hand):
+        """Whether what the agent writes last for hand is posted on its card: a
+        card's hand-over, or a message about work that ended (hand.result)."""
+        return isinstance(hand, _Hand) and (hand.mine is not None or hand.result is not None)
+
+    def _bundled(self, hand):
+        """The lines above a message for hand's card sent while turns of the
+        agent's on other such cards are still open (cards.bundle_text), for an
+        agent Claude Code runs (it takes background subagents), which can take
+        them all into one model turn: every card, in the order sent, and that
+        only the last is posted; else None."""
+        client = self.client
+        if client is None or not getattr(client, "background_subagents", False) or not self._answers(hand):
+            return None
+        others = []
+        for tag in client.open_tags():
+            if tag is not hand and self._answers(tag) and tag.card != hand.card and tag.card not in others:
+                others.append(tag.card)
+        return cards.bundle_text(others, hand.card) if others else None
+
+    def _alone(self, hand, text):
+        """Send text for hand in a turn of its own, the card's or the message's
+        again: once no turn of the agent's is open and no cycle of its own
+        runs, one such message at a time. The turn, once it ended."""
+        with self._solo:
+            while not self.stopping.is_set():
+                client = self.client
+                if client is not None and not client.turns_open() and not client.cycle_open():
+                    break
+                self.stopping.wait(0.2)
+            if self.stopping.is_set():
+                raise acp.AcpError("the operator is ending")
+            return self._prompt(hand, text).wait()
+
+    def _wait_turns(self, turns):
+        """Wait for each of turns to end. False when the agent was stopped first."""
+        for turn in turns:
+            while not turn.done.wait(1):
+                if self.stopping.is_set():
+                    return False
+        return True
 
     def _hand_over(self, claim, text=None):
         """Send the card to the agent now, whatever the agent is still doing, and
@@ -2320,6 +2426,10 @@ class Orchestrator:
             turns.append(turn)
             if turn.stop_reason == "cancelled" and hand.take_resend():
                 return settle(self._prompt(hand, hand.text).wait())
+            # it ended as the next message was taken into its model turn: the agent may answer the card itself in
+            # the turns that went on, so they end before the card is checked (cards.finish_card)
+            if not self._wait_turns(getattr(turn, "folded_into", None) or ()):
+                raise acp.AcpError("the operator is ending")
             while not hand.bound.wait(1):
                 if self.stopping.is_set():
                     raise acp.AcpError("the operator is ending")
@@ -2327,6 +2437,8 @@ class Orchestrator:
 
         def ask(text):
             hand.text = text
+            if turns and getattr(turns[-1], "folded_into", None):
+                return settle(self._alone(hand, text))      # what follows a folded turn goes in a turn of its own
             return settle(self._prompt(hand, text).wait())
 
         def newest():
@@ -2362,6 +2474,9 @@ class Orchestrator:
                 for _ in range(done["held"]):
                     self.owner.note("an agent's reply on %s was held back: new words came on the card, so they were "
                                     "sent to the agent instead" % card)
+                for _ in range(done.get("folded", 0)):
+                    self.owner.note("an agent's turn on %s ended as the next message was taken into it, and the card "
+                                    "got no answer, so it was sent to the agent again on its own" % card)
                 if done["why"] and done["reply"] is not None:
                     self.owner.note("an agent's turn gave no full reply (%s); what it gave was posted" % done["why"])
                 elif done["released"]:
@@ -2831,15 +2946,19 @@ class Orchestrator:
     def _stray_step(self, step):
         """A blocked step with no turn open, or a worker's (its "worker"), on
         the client's reader thread: gathered for GATHER_SECONDS, then posted on
-        the card the worker was started for, else on the agent's most recent
-        card."""
-        worker = step.get("worker")
-        step = {k: v for k, v in step.items() if k != "worker"}
+        the card the worker was started for, or the card of the cycle of the
+        agent's own the step was in (its "cycle"), else on the agent's most
+        recent card."""
+        worker, cycle = step.get("worker"), step.get("cycle")
+        step = {k: v for k, v in step.items() if k not in ("worker", "cycle")}
         with self._ask_lock:
             one = self._workers.get(worker) if worker is not None else None
-            # the card the agent named for the worker is settled after the gather, once the board answered; else
-            # the card of its turn or cycle as it is now, as before any call was made
-            owner = (worker, one.get("id"), self._card_of(one["tag"])) if one is not None else None
+            # the card is found after the gather (_post_stray): the one the agent named for the worker, once the
+            # board answered, else the card of its turn or cycle, which a cycle has once its result came
+            if one is not None:
+                owner = (worker, one.get("id"), one["tag"])
+            else:
+                owner = (None, None, cycle) if cycle is not None else None
             self._stray.append((owner, step))
             if self._gathering:
                 return
@@ -2854,10 +2973,7 @@ class Orchestrator:
             return
         by_card = {}
         for owner, step in stray:
-            card = None
-            if owner is not None:
-                key, task, before = owner
-                card = self._named_card(key, task, wait=True) or before
+            card = self._card_for(*owner, wait=True) if owner is not None else None
             by_card.setdefault(card or self._last_card, []).append(step)
         for card, steps in by_card.items():
             if card is None:
@@ -2938,15 +3054,17 @@ class Orchestrator:
             if not self._tell_late(card, works):
                 return
 
-    def _tell_late(self, card, works):
+    def _tell_late(self, card, works, ref=None):
         """Tell the agent, in one message with no card attached (cards.late_text),
         that work it started for the card ended after the card's turn (works:
-        (title, status) of each). The card's last reply is read first (_ref_of),
-        so what the agent writes in answer is posted on the card by
+        (title, status) of each). ref is the card's last reply as read when
+        the work ended (a worker's _Result.ref); without one it is read now
+        (_ref_of). What the agent writes in answer is posted on the card by
         _post_result's rules when its turn ends (_finish_told): never after a
-        reply posted there since, the agent's own included, nor while words
+        reply posted there since ref, the agent's own included, nor while words
         wait on the card. False when the agent failed, or was stopped, first."""
-        ref = self._ref_of(card)
+        if ref is None:
+            ref = self._ref_of(card)
         if self.stopping.is_set():
             return False
         if ref is None:
@@ -3119,6 +3237,10 @@ class Orchestrator:
         so a restart tells the agent of it. A Codex subagent (kind thread) is
         one too: it counts as work, and the record names its thread and path."""
         with self._ask_lock:
+            # a run of a worker that paused (acp.PAUSED) told by a call of its own replaces the paused one
+            for other in [k for k, one in self._workers.items() if k != key and one.get("paused")
+                          and info.get("id") and one.get("id") == info.get("id")]:
+                del self._workers[other]
             self._workers[key] = {name: info.get(name) for name in ("name", "tag", "id", "call", "path")}
             self._workers[key]["kind"] = info.get("kind") or "task"
         self._record_workers()
@@ -3152,7 +3274,17 @@ class Orchestrator:
         end (_cycle_ended), else a message telling the agent of it once it is
         quiet (_settle_ends). The card's last reply is read at once, on a
         thread of its own (_read_ref), before the agent can write about the
-        end, so a reply the agent then posts there itself is told apart."""
+        end, so a reply the agent then posts there itself is told apart. An
+        end that is only a pause (acp.PAUSED: the worker waits on background
+        work of its own) is none: the worker runs on, and nothing is posted
+        or told for it; its next end is its real one."""
+        if status == acp.PAUSED:
+            with self._ask_lock:
+                if key in self._workers:
+                    self._workers[key]["paused"] = True
+            self.owner.note("a worker paused to wait on background work of its own, so nothing is posted until it "
+                            "ends (lane %s)" % self.lane)
+            return
         with self._ask_lock:
             gone = self._workers.pop(key, None)
         self._looked = False        # something ran outside the listen loop: a due handoff looks for its moment again
@@ -3239,6 +3371,14 @@ class Orchestrator:
             mine = [r for r in self._results if r.state == "pending" and r.run is not None and r.run in cycle.runs]
             for result in mine:
                 result.later = None     # answered before the board said which card was named: its turn's, as before
+        if mine:
+            # the workers it started are for the card of the first end it answered: what a cycle ran before a
+            # prompt was taken into it is the cycle's (acp.py), so a cycle a turn took over is no exception
+            cycle.card = mine[0].card
+            with self._ask_lock:
+                launched = any(one["tag"] is cycle for one in self._workers.values())
+            if launched:
+                self._record_workers()
         if cycle.taken is not None:
             tag = cycle.taken.tag
             own = isinstance(tag, _Hand) and tag.mine is not None
@@ -3253,11 +3393,6 @@ class Orchestrator:
                 self.owner.note("an agent wrote with no turn open about no worker's end the operator knows of; "
                                 "nothing was posted (lane %s)" % self.lane)
             return
-        cycle.card = mine[0].card
-        with self._ask_lock:
-            launched = any(one["tag"] is cycle for one in self._workers.values())
-        if launched:
-            self._record_workers()
         text = cycle.last_message()
         if not text.strip():
             self._settle(mine, "dropped")
@@ -3452,7 +3587,14 @@ class Orchestrator:
                     if card is None:
                         self.owner.note("a worker an agent started ended, with no card to name (lane %s)" % self.lane)
                         continue
-                    if not self._tell_late(card, [(r.name, r.status) for r in results]):
+                    # measured against the card's last reply as it was when the newest of these workers ended
+                    # (_read_ref), so a reply posted there since, the agent's own included, means it is not posted
+                    for result in results:
+                        while not result.ref_ready.wait(1):
+                            if self.stopping.is_set():
+                                return
+                    ref = results[-1].ref if results[-1].card == card else None
+                    if not self._tell_late(card, [(r.name, r.status) for r in results], ref):
                         return
         finally:
             # an end that came as this thread was ending starts it again

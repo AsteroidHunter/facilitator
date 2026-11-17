@@ -117,6 +117,15 @@ wait on the card and the lane does not hold it, since the result never saw
 them. A result not posted for words that came is told with the card's next
 hand-over (result_held_text), and the agent answers them with it.
 
+Claude Code can take several waiting messages into one model turn, or a message
+into a turn that runs, and only that turn's last message is posted, on the last
+card. So a message for a card (a hand-over, or work that ended) sent while the
+agent's turns on other cards are open opens with lines naming every card the turn
+may hold, in order, and saying the last message is posted only on the last one
+(bundle_text): the agent answers each other card with its own reply call. A
+card it left unanswered is sent to it again, in a turn of its own, with a line
+saying so (folded_text; lanes.py).
+
 A conversation due for a handoff is asked, in one message with no card
 attached (handoff_text), to write its handoff doc with the person's handoff
 skill into the one file the operator names in the project's handoffs folder,
@@ -282,6 +291,17 @@ LATE_NOTE = ("Work you started for card %s ended after the turn you started it i
 LATE_WORK = "- %s (%s)"
 LATE_STATUS = {"completed": "finished", "failed": "failed"}
 LATE_UNNAMED = "a step it did not name"
+# above a message for a card sent while the agent's turns on other cards are still open (lanes.py, several messages in
+# one turn): Claude Code can take them into one model turn, and only that turn's last message is posted, on its card
+BUNDLE_NOTE = ("This message came while %s still open, so they can reach you in one turn. The cards in this turn, in "
+               "order: %s. Your last message in the turn is posted only on card %s, the last one. Answer each other "
+               "card with its own reply call (the runbook's \"Agents the operator starts\"), unless you answered it "
+               "already. A card you leave unanswered comes back to you after this turn, in a turn of its own.")
+# under the first lines of a card, or of a message about work that ended, sent again in a turn of its own because the
+# agent's turn on it ended as the next message was taken into it, and the card got no answer (lanes.py)
+FOLDED_NOTE = ("This comes to you again: your turn on it ended when the next message was taken into the same turn, "
+               "and card %s got no answer from you there, since only a turn's last message is posted, on its last "
+               "card. Answer it now; your last message in this turn is posted on card %s.")
 # under the first line of a card handed over after a result for it was not posted, because the person's words came
 RESULT_HELD = ("What you wrote about work you started for this card, which ended after that card's turn, was not "
                "posted, because the person wrote on the card before it could be. Answer the words below, and "
@@ -1079,6 +1099,27 @@ def late_text(card, works):
     return LATE_NOTE % (card, "\n".join(lines), card)
 
 
+def bundle_text(others, card):
+    """The lines above a message for card sent while the agent's turns on the
+    cards others (in the order they were sent) are still open (BUNDLE_NOTE):
+    every card the turn may hold, in order, and that its last message is posted
+    only on card, the last one."""
+    if len(others) == 1:
+        open_now = "your turn on card %s was" % others[0]
+    else:
+        open_now = "your turns on cards %s and %s were" % (", ".join(others[:-1]), others[-1])
+    return BUNDLE_NOTE % (open_now, ", ".join(list(others) + [card]), card)
+
+
+def folded_text(text, card):
+    """text, a card's prompt or a message about work that ended for card, with
+    FOLDED_NOTE under its first lines (its first paragraph): it is sent again
+    because its turn ended as the next message was taken into it, and the card
+    got no answer."""
+    first, _, rest = text.partition("\n\n")
+    return first + "\n\n" + FOLDED_NOTE % (card, card) + ("\n\n" + rest if rest else "")
+
+
 def result_held_text(text):
     """A card's prompt (prompt_text, again_text) with RESULT_HELD under its
     first line: a result for the card was not posted, because the person's
@@ -1419,7 +1460,11 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
     why, a plain sentence, when the agent's whole reply was not posted, again
     (the card was handed over again), and unposted, the blocked steps no post
     carried, and held, how many replies the agent wrote that were not posted because new
-    words came, and filed, the section the reply's post landed in (done, docked or
+    words came, folded, how many times the card was sent again because a turn on it
+    ended as the next message was taken into it (a turn's folded_into, acp.Turn) with
+    no answer for the card (folded_text; `ask` then sends it in a turn of its own, and
+    after MORE_ROUNDS what such a turn wrote is posted as any), and filed, the
+    section the reply's post landed in (done, docked or
     deferred), a turn cut short's too, when the person put the card there and no line
     of this claim told the agent so (the claim's own, or the words that came after it),
     else None: the caller then tells the agent, in a message of its own, which it
@@ -1428,7 +1473,7 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
     call or a post, and whatever `first` and `ask` raise."""
     card = claim["box"]
     done = {"card": card, "title": claim.get("title"), "turns": [], "reply": None, "released": False, "why": None,
-            "again": False, "unposted": [], "held": 0, "filed": None}
+            "again": False, "unposted": [], "held": 0, "filed": None, "folded": 0}
     taken = []
     shown = _named(claim.get("filed"))    # the section the agent was last told the card stands in
 
@@ -1513,6 +1558,12 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
             shown = _named(fresh.get("filed")) or shown
             if turn.last_message().strip():
                 done["held"] += 1       # a reply was written and is not posted: the new words went instead
+        elif getattr(turn, "folded_into", None) and rounds < MORE_ROUNDS:
+            # the turn ended as the next message was taken into it (acp.Turn.folded_into), and the agent did not
+            # answer the card itself in the turns that went on: what it wrote before is no answer, so the card
+            # goes to it again
+            done["folded"] += 1
+            text = folded_text(prompt_text(claim), card)
         else:
             reply = turn.last_message()
             if not reply.strip():
