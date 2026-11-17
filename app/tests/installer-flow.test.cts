@@ -730,7 +730,7 @@ test("in the app: no banner, the box begins with the two paragraphs, step 2 says
     assert.ok(text.includes("2. Python\n─────────\n\nSetup installs what Facilitator needs when it is missing.\n\n"
       + "✓ Python 3.14 is inside the app.\n"), text);
     assert.ok(text.includes("✓ Facilitator's copy of Claude Code is ready.\n\n3. Mobile app\n"), text);
-    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board.\n"), text);
+    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board\n"), text);
     assert.deepEqual((await f.calls()).filter(line => /^uv|^curl|^python3/.test(line)), [], "no uv or Python was fetched");
     for (const name of ["run.config.json", "seed.json"]) assert.equal(await f.has(path.join(f.data, name)), true, name);
   });
@@ -797,7 +797,7 @@ test("in the app, a yes whose agent is not signed in goes on through the phone s
     const { code, text } = await inBox(f, "y", "y");
     assert.equal(code, 0, text);
     assert.doesNotMatch(text, /Signing in/);
-    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board.\n"), text);
+    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board\n"), text);
   });
   await using({ download: "unsigned" }, async f => {
     const { code } = await f.piped();
@@ -831,7 +831,7 @@ test("in the app, a missing data/.venv is made again from the app's Python and t
     assert.equal(await f.has(path.join(f.data, ".venv", "pyvenv.cfg")), true, "the environment was not made again");
     assert.ok(text.includes("✓ Python 3.14 is inside the app.\n"), text);
     assert.doesNotMatch(text, /could not set up|not found|venv|environment|Quit Facilitator/i);
-    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board.\n"), text);
+    assert.ok(text.endsWith("✦ Facilitator is ready!\n\nStarting the board\n"), text);
   });
 });
 
@@ -916,7 +916,7 @@ test("the app-mode switch is not in the help text", async () => {
 const APP_ABOUT = "Facilitator is an opinionated and minimalist interface for interacting with claude or codex on the terminal.\n\n"
   + "Facilitator's UI is designed to help you ship more by atomizing your builds and orchestrating several subagents.\n";
 const rule = (title: string) => `\n${title}\n${"─".repeat(title.length)}\n\n`;
-const MOVED = "\n✦ Your cards and settings are now in the Facilitator app!\n\nStarting the board.\n";
+const MOVED = "\n✦ Your cards and settings are now in the Facilitator app!\n\nStarting the board\n";
 // the box's run when it moves a board: there is nothing to answer
 const moving = (f: InstallerSandbox) => f.terminal([], [], { answers: "" });
 
@@ -1029,7 +1029,7 @@ test("in the app, a developer install's command and skill links are kept, on bot
     assert.doesNotMatch(text, /Move or remove that file|already exists|which leads to another Facilitator folder/);
     assert.equal(await fs.readlink(links.command), path.join(dev, "facilitator-command"), "the command link is left alone");
     for (const name of ["agents", "claude"] as const) assert.equal(await fs.readlink(links[name]), path.join(dev, ".agents", "skills", "facilitator"), name);
-    assert.ok(text.endsWith("Starting the board.\n"), text);
+    assert.ok(text.endsWith("Starting the board\n"), text);
   });
 });
 
