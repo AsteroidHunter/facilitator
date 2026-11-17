@@ -52,6 +52,7 @@ function phonePage({ view = 'todo' } = {}): PhoneDoubleEnterDrawerPage {
     bareControlEnter: e => e.key === 'Enter' && e.ctrlKey && !e.shiftKey && !e.metaKey && !e.altKey,
     imeKey: e => e.isComposing || e.keyCode === 229,
     traySendable: () => false,
+    speechHeard: () => false,   // speech to text, off here: no words held back for the box
     notePhoneEnter() {}, tracePhone() {}, saveOps() {}, drawSent() {}, ensureCard: id => ctx.els[id],
     undone() {}, drawerNote() {}, endPhoneTrace() {},
     sentCursesRead() {},   // the next send's saved words, tested in curse-words-switch.test.cjs
@@ -76,6 +77,7 @@ function phonePage({ view = 'todo' } = {}): PhoneDoubleEnterDrawerPage {
     block(phone, 'function cancelAutoNext(') + block(phone, 'function schedulePhoneAdvance(') +
     block(phone, 'function phoneOpenDrawer(') + block(phone, 'function phoneAdvance(') +
     block(phone, 'function armPhoneEnterAgain(') + block(phone, 'function askPhoneEnterAdvance(') +
+    block(phone, 'function phoneAgainOn(') +
     block(phone, 'function landSend(') + block(phone, 'function failOp(') +
     'var autoNext = null; (function(){' + HANDLER + '})();', ctx);
   vm.runInContext(`setTicketViewOf('one', ${JSON.stringify(view)})`, ctx);

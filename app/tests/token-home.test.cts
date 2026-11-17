@@ -1021,7 +1021,8 @@ test("the board's markup, sheet and routes carry the home page", () => {
   // every project leaves home, a new folder does too, no project is checked in
   // the pill's list while it is up, and the board's keys are off
   const setTab = HTML.slice(HTML.indexOf("function setTab("), HTML.indexOf("\n}\n", HTML.indexOf("function setTab(")));
-  assert.match(setTab, /if \(LOCKED && project !== LOCKED\) return;\n  if \(homeOpen\) setHome\(false\);/);
+  // (a step off the open project because its tab was just closed is no choice and leaves home up, 893b6607)
+  assert.match(setTab, /if \(LOCKED && project !== LOCKED\) return;\n(?:  \/\/[^\n]*\n)+  if \(homeOpen && !tabShut\(lastState, activeProject\)\) setHome\(false\);/);
   const pick = HTML.slice(HTML.indexOf("async function pickFolder("), HTML.indexOf("\n}\n", HTML.indexOf("async function pickFolder(")));
   assert.match(pick, /if \(\(slot === homePick \|\| slot === menuPick\) && homeOpen\) setHome\(false\);/);
   assert.match(HTML, /const lane = row\.dataset\.project, on = lane === activeProject && !homeOpen && !draft;\n    row\.classList\.toggle\("on", on\);/);
@@ -1050,11 +1051,14 @@ function homeBlock({ serve = true, stored = {} }: { serve?: boolean; stored?: Re
   let nextTimer = 0;
   const ctx: TokenHomeBlockContext = {
     console, document: doc, localStorage: store, settingsStore: settings, FOCUS: true, editMode: false, lastState: { rev: 1 },
+    // the address the page was opened at (the ?home of a board just moved in): nothing on it, and no locked project
+    LOCKED: null, URLSearchParams, location: { search: "", pathname: "/", hash: "" },
     setEditMode: on => { ctx.editMode = on; },
     renderTabs: st => tabs.push(st),
     magicSync: () => {},   // the card's magic box goes with the board and comes back with it
     boardFadeStop: () => {},   // a crossfade between projects gives way to home
     handMadeMoved: () => {},   // a new card left empty is judged when the card on screen changes (card-logic.js)
+    cardTrailSaw: () => {},   // the card the board comes back to is a step of the trail of cards shown; home is none (card-logic.js)
 
     setInterval: (fn, ms) => { timers.set(++nextTimer, { fn, ms }); return nextTimer; },
     clearInterval: id => { timers.delete(id); },

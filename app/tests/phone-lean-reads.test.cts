@@ -135,6 +135,10 @@ function page({ legacy = false, patches = [] }: { legacy?: boolean; patches?: [s
     // setup-view-unit.test.cts), never up here, and the pop-ups and page checks a reading can carry
     restartCover: () => ({ away(){}, answered(){}, codeSeen(){}, listens(){}, waiting: () => false, listening: () => false }),
     setupView: () => ({ see(){}, isOpen: () => false }), crashNotices(){}, magicChecks(){},
+    markCovers(){}, alertWatch(){},   // the body's mark for a full-screen overlay (markCovers) and a card's finished-work sound (alertWatch), both card-logic.js or m.html's own and neither read here
+    // the heading's version, which a reading's version of the board writes over (brandVersion,
+    // phone-restart-cover.test.cts): not read here
+    brandVersion(){},
     speechWatch(){},   // speech to text's own watch on a reading (speech-watch tests), off here
     reportProblem(kind, e){ problems.push(e.message); },
     async fetch(url, opts = {}){
@@ -210,7 +214,8 @@ test("a page that names no delta gets every card as before, compressed only when
   const still = await get(`/m/state?since=${older.body.rev}&delta=${older.body.epoch}`, GZ);
   assert.equal(still.body.changed, false);
   assert.equal(still.body.boxes, undefined);
-  assert.equal(still.body.epoch, undefined);
+  // the run's name rides every reading, changed or not, for the cover over a board that restarts (d1a9ec7d)
+  assert.equal(still.body.epoch, older.body.epoch);
   assert.ok(still.bytes < 400, `an unchanged reading took ${still.bytes} bytes`);
   for (const [accept, gzip] of [["gzip;q=0", false], ["br", false], ["identity", false], ["*", true],
                                 ["br, gzip;q=0.5", true], ["*, gzip;q=0", false], ["GZIP", true]]){

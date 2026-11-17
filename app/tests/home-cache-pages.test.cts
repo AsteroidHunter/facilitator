@@ -41,6 +41,7 @@ function page(name: string) {
   window.TokenWidgets = TokenWidgets;
   const ctx = vm.createContext({ window, document, TokenWidgets, settingsStore: {}, homeOpen: true,
     setInterval(fn: () => void, ms: number) { timers.set(++timer, { fn, ms }); return timer; }, clearInterval(id: number) { timers.delete(id); },
+    fetch: () => Promise.resolve(),   // the time zone the phone page reports as it opens (reportZone), which goes nowhere here
   });
   vm.runInContext(source.slice(start, end), ctx);
   const run: (expression: string) => any = expression => vm.runInContext(expression, ctx);

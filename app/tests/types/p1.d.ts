@@ -542,6 +542,7 @@ interface PhoneDeveloperModeElement {
   addEventListener(name: string, fn: (e?: unknown) => unknown): void;
   click(): unknown;
   querySelectorAll?: () => PhoneDeveloperModeElement[];
+  ownerDocument?: { activeElement: unknown };
 }
 // the history fixture's vm context as phone() in phone-developer-mode.test.cts sets it up:
 // the document's body and elements by id, and the page's local storage; the rest of the
