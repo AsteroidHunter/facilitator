@@ -635,8 +635,10 @@ class Handoff(unittest.TestCase):
     # -- running
     def test_nothing_ends_while_a_turn_is_open(self):
         mine, lane, _ = self.started("turn-open", FAKE_ACP_STALL="1")
-        self.say(lane, "Stuck", "stall here")
-        self.assertTrue(until(lambda: self.board.holds_claim(lane), 10))
+        card = self.say(lane, "Stuck", "stall here")
+        # the operator's own record of the open turn, not the board's claim, which comes a moment before the agent
+        # has the card (a claim not yet confirmed is let go when the agent goes off)
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 10))
         self.assertFalse(mine.start_fresh(lane, HANDOFF))
         self.stays(mine, lane)
         self.assertNotIn("fresh", self.entry(lane))
@@ -1684,7 +1686,8 @@ class Handoff(unittest.TestCase):
         self.assertEqual(again.running(), [lane], again.notes)
         # the new conversation, which started the worker, is the one told it ended; the old one is never resumed
         self.assertEqual(self.picked_up(), [("resume", "fake-session-2")])
-        self.assertTrue(until(lambda: self.prompts_seen()[-1] == lanes.cards.worker_ended_text(held), 10))
+        told = lanes.cards.workers_cut_off_text(held, [], "fake", held_open=True)     # its own turn on the card too
+        self.assertTrue(until(lambda: self.prompts_seen()[-1] == told, 10))
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10), again.notes)
         self.assertEqual(self.entry(lane)["past_sessions"], ["fake-session-1"])
         time.sleep(1)
@@ -1707,6 +1710,36 @@ class Handoff(unittest.TestCase):
         self.assertTrue(reply and reply.startswith("ECHO: "), reply)
         self.assertTrue(self.prompts_seen()[-1].endswith(lanes.cards.ENDED_NOTE))
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10), again.notes)
+
+    def test_a_worker_the_new_conversation_started_before_it_answered_is_kept_in_the_marks_copy_and_told_after_a_restart(self):
+        ends = self.root / ("ends-%d" % Handoff.count)
+        ends.mkdir()
+        mine, lane, folder = self.started("gap-background", {"background_subagents": True}, FAKE_ACP_WORKERS=str(ends),
+                                          FAKE_ACP_PERMISSION="both")
+        self.assertTrue(mine.start_fresh(lane, HANDOFF))
+        # the new conversation starts a background worker and then asks for an OK: its first turn is open
+        card = self.next_card(mine, lane, folder, "run something, then start a background worker called alpha")
+        kept = {"card": card, "name": "alpha", "id": "a1", "call": "toolu_w1"}
+        copy = lambda: ((self.entry(lane) or {}).get("fresh") or {}).get("entry") or {}
+        self.assertTrue(until(lambda: copy().get("workers") == [kept], 20), (copy(), mine.notes[-5:]))
+        # the record is still the previous conversation's, whose workers it does not hold; the mark's copy is the
+        # new conversation's own, which a restart brings back with them
+        self.assertEqual(self.entry(lane)["workers"], [])
+        self.assertEqual(copy()["session"], "fake-session-2")
+        # a restart brings the new conversation back, never the old one, and tells it of the worker, with its ID
+        mine.close_all()
+        again = self.generation({"background_subagents": True}, FAKE_ACP_WORKERS=str(ends), FAKE_ACP_PERMISSION="both")
+        for thread in again.reload():
+            thread.join(60)
+        self.assertEqual(again.running(), [lane], again.notes)
+        self.assertEqual(self.picked_up(), [("resume", "fake-session-2")])
+        told = lanes.cards.workers_cut_off_text(card, [kept], "fake")
+        # (not told what it is a second time: it had been, with its first card)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 30), self.prompts_seen()[-2:])
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 20), again.notes)
+        self.assertEqual(self.entry(lane)["past_sessions"], ["fake-session-1"])
+        self.assertTrue(until(lambda: self.entry(lane)["cut_off_workers"] == [], 20), self.entry(lane))
+        self.assertEqual(self.entry(lane)["workers"], [kept])
 
     # -- the new conversation does not start, or fails before it answers
     def test_a_new_conversation_that_cannot_start_counts_a_try_and_the_old_one_ends_again_with_no_limit(self):

@@ -113,7 +113,7 @@ test("the card goes down 55% of the screen and the box comes in, both on the one
   // the one fraction is written on the card, the box and the window together
   assert.match(MENUS, /cardPane\.style\.setProperty\("--list-v", num\);\s*tickets\.style\.setProperty\("--list-v", num\);\s*tikwin\.style\.setProperty\("--list-v", num\);/);
   // A tap on the card below closes the list. Row taps are exercised by the
-  // behavioral checks in phone-drawer-taps.test.cjs.
+  // behavioral checks in phone-drawer-taps.test.cts.
   assert.match(MENUS, /page\.addEventListener\("click", e => \{\s*if \(e\.target === page && drawerOpen\(\) && !suppressCardDrawerClick\) closeDrawer\(\);\s*\}\);/);
 });
 

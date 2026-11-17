@@ -156,7 +156,7 @@ class Mark(Base):
         status, said = self.mark()
         self.assertEqual(status, 200, said)
         self.assertEqual(said, {"ok": True, "box": "m2", "workDone": {"ts": self.now, "agent": "codex"},
-                                "posted": [], "later": []})
+                                "posted": [], "later": [], "sound": None})
         self.assertEqual(self.saved_card("m2")["workDone"], {"ts": self.now, "agent": "codex"})
         self.assertEqual(self.agent("GET", "/props", "box=m2")[1]["workDone"], {"ts": self.now, "agent": "codex"})
         rows = [json.loads(line) for line in S.TRANSCRIPT_PATH.read_text().splitlines()]

@@ -205,7 +205,8 @@ test("the Mac board follows control+S in a page whether the keys came by control
   const key = fn("magicPageKey");
   assert.match(key, /if \(ev\.type === "keyup"\) responseScrollKeyUp\(ev\);\s*else if \(responseScrollChord\(ev\)\) responseScrollKey\(ev, boardMagicScrollCard\);\s*else responseScrollOtherKey\(ev\);/);
   assert.match(key, /if \(!FOCUS \|\| !boardKeysLive\(\)\) return;/);
-  assert.match(HTML, /create: \(\) => \{ if \(FOCUS && boardKeysLive\(\)\) newCardHere\(\); \},\s*key: ev => magicPageKey\(ev\),/);
+  // (a key down is first counted as the hands being on the board, handsKeyed, update-hands.test.cts)
+  assert.match(HTML, /create: \(\) => \{ if \(FOCUS && boardKeysLive\(\)\) newCardHere\(\); \},\s*key: ev => \{ if \(ev\.type === "keydown"\) handsKeyed\(\); magicPageKey\(ev\); \},/);
   // and the card's own control+S is the same call as before, with the box in its place only while held
   // (and the response piped out beside the card in its place while that holds the keys, or while
   // it is out and the keys are still on the card)

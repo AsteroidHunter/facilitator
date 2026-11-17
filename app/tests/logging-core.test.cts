@@ -14,7 +14,7 @@ const { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile }: typeof import(
 const { homedir, tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const { promisify }: typeof import("node:util") = require("node:util");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
@@ -373,7 +373,7 @@ const SAID = "quokka-vestibule-1198";
 const ANSWERED = "marzipan-hydrofoil-4471";
 
 async function startBoard(dir: string, logs: string, extra = {}) {
-  const chosen = await freePort();
+  const chosen = await freePortPair();
   const child = spawn("python3", [path.join(dir, "server.py")], {
     cwd: dir,
     env: { ...process.env, FACILITATOR_TEST_PORT: String(chosen), FACILITATOR_LOG_DIR: logs, ...extra },

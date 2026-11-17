@@ -57,7 +57,7 @@
     const REPORT_WAIT = 3;
     const WORDS = {
       title: "This report goes to the developer",
-      counting: (n) => `Sending in ${n} second${n === 1 ? "" : "s"}.`,
+      counting: (n) => `Sending in ${n} second${n === 1 ? "" : "s"}`,
       cancel: "Cancel",
       sending: "Sending…",
       close: "Close",

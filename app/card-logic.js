@@ -384,15 +384,66 @@ function cardLinkMark(at){
   });
   shown.list.children[at]?.scrollIntoView({ block: "nearest" });
 }
-// the list stands above the row, as wide as the row up to a fixed width, or below it where there
-// is no room above
+// the line the caret is on in the row, on the screen: the editor's own reading of it where the
+// row wears the editor, and in a plain row its last line while the caret stands at the end of
+// the words with that line in sight (the row's line height over its foot padding, at the scale
+// the row is drawn at). kept inside the row's box and taken out to the row's edge where no other
+// line stands between them, so a row of one line is the whole row. a plain row with the caret
+// anywhere else is its box
+function cardLinkLine(ta){
+  const box = ta.getBoundingClientRect(), view = ComposeFormat.fieldOf(ta)?.view;
+  let at = null;
+  if (view) try { at = view.coordsAtPos(view.state.selection.main.head); } catch (_) { at = null; }
+  else if (ta.selectionEnd === ta.value.length && ta.scrollHeight - ta.scrollTop - ta.clientHeight <= 1){
+    const css = getComputedStyle(ta), scale = ta.offsetHeight ? box.height / ta.offsetHeight : 1;
+    const high = (parseFloat(css.lineHeight) || 0) * scale;
+    const foot = box.bottom - ((parseFloat(css.paddingBottom) || 0) + (parseFloat(css.borderBottomWidth) || 0)) * scale;
+    if (high > 0) at = { top: foot - high, bottom: foot };
+  }
+  if (!at) return { top: box.top, bottom: box.bottom };
+  const line = at.bottom - at.top;
+  let top = Math.min(Math.max(at.top, box.top), box.bottom), bottom = Math.max(Math.min(at.bottom, box.bottom), box.top);
+  if (top - box.top < line) top = box.top;
+  if (box.bottom - bottom < line) bottom = box.bottom;
+  return { top, bottom };
+}
+// which side of the line the list stands on, and how tall it may be there. it stands above the
+// line where it fits, else below it where it fits, else on the side with more room and as tall
+// as that room, scrolling inside. once open it keeps its side (kept) while that side has room
+// for one of its rows (least), so rows coming and going grow and shrink it away from the line
+// and never move it across. room is the part of the window that can be seen, in its 8 px margin
+function cardLinkSpot(line, tall, least,
+  room, kept){
+  const above = line.top - 6 - room.top, below = room.bottom - line.bottom - 6;
+  const side = kept && (kept === "above" ? above : below) >= least ? kept
+    : tall <= above ? "above" : tall <= below ? "below" : above >= below ? "above" : "below";
+  const high = Math.max(0, Math.min(tall, side === "above" ? above : below));
+  return { side, high, top: side === "above" ? line.top - 6 - high : line.bottom + 6 };
+}
+// the list stands next to the line being typed, as wide as the row up to a fixed width (left as
+// it was). read once the row has taken its new height for the key, the frame after it
 function cardLinkPlace(shown){
-  const list = shown.list, box = shown.ta.getBoundingClientRect(), win = window;
+  const list = shown.list, box = shown.ta.getBoundingClientRect(), win = window, seen = win.visualViewport;
   const wide = Math.min(Math.max(box.width, 220), 360, win.innerWidth - 16);
   list.style.width = wide + "px";
   list.style.left = Math.max(8, Math.min(box.left, win.innerWidth - wide - 8)) + "px";
-  const tall = list.offsetHeight, above = box.top - tall - 6;
-  list.style.top = (above >= 8 ? above : Math.max(8, Math.min(box.bottom + 6, win.innerHeight - tall - 8))) + "px";
+  const tall = list.scrollHeight + list.offsetHeight - list.clientHeight;
+  const room = seen ? { top: seen.offsetTop + 8, bottom: seen.offsetTop + seen.height - 8 } : { top: 8, bottom: win.innerHeight - 8 };
+  const spot = cardLinkSpot(cardLinkLine(shown.ta), tall, tall / Math.max(1, shown.rows.length), room, shown.side);
+  shown.side = spot.side;
+  list.style.maxHeight = spot.high + "px";
+  list.style.top = spot.top + "px";
+  if (spot.high < tall) list.children[shown.at]?.scrollIntoView({ block: "nearest" });
+}
+// the list is placed the frame after a key: the row's own listeners, heard after the list's,
+// give it its height for the key first
+let cardLinkFrame = 0;
+function cardLinkPlaceSoon(){
+  if (cardLinkFrame) return;
+  cardLinkFrame = requestAnimationFrame(() => {
+    cardLinkFrame = 0;
+    if (cardLinkShown) cardLinkPlace(cardLinkShown);
+  });
 }
 // look at the words in the row: open the list for a [[ at the caret that some card's title
 // holds, keep it open, or shut it
@@ -407,8 +458,9 @@ function cardLinkRefresh(ta, id){
   cardLinkQuiet = null;
   const was = cardLinkShown;
   const list = cardLinkList();
+  const same = !!was && was.ta === ta && was.from === where.from;
   const shown = cardLinkShown = { ta, id, rows, at: was && was.ta === ta && was.query === where.query ? was.at : 0,
-    from: where.from, query: where.query, list };
+    from: where.from, query: where.query, list, side: same ? was.side : null };
   list.textContent = "";
   rows.forEach((row, i) => {
     const one = h("div", "cardlinkrow", row.title);
@@ -419,7 +471,7 @@ function cardLinkRefresh(ta, id){
   ta.setAttribute("aria-expanded", "true");
   list.hidden = false;
   cardLinkMark(Math.min(shown.at, rows.length - 1));
-  cardLinkPlace(shown);
+  cardLinkPlaceSoon();
 }
 // the pick written into the row in place of what was typed, through the editor where the row
 // wears one so its undo and its listeners go on as for any typing
@@ -2729,7 +2781,6 @@ function viewFilterFor(b, view){
        : view === "docked" ? !!b.docked && s !== "done" && s !== "parked"
        : (!b.docked && s !== "done" && s !== "parked");
 }
-function viewFilter(b){ return viewFilterFor(b, curView()); }
 // the one section a card stands in, read off the very filter the four sections
 // are drawn from, so a card's chips can never name a section its tab disagrees
 // with. done outranks parked there, so a card the board holds both ways is done
@@ -2793,16 +2844,16 @@ function restedSince(b, field){ return b[field] || Number.MAX_SAFE_INTEGER; }
 // screen (heldCards). real asks for the order below alone, which is what the jump
 // to the card that has waited longest reads
 function poolOf(state, real = false){
-  return sortedPool(state, true, real ? null : heldCards());
+  return sortedPool(state, real ? null : heldCards());
 }
-// the order the board's record gives: Doing runs new cards, then each card an agent
-// asked a question about while its work runs with its question cards under it, then
-// the waiting group and the rest as they stood. scoped narrows it to the page's own
-// scope (poolScope), which leaves the order of the cards it keeps as it was. held: the
+// the order the board's record gives, narrowed to the page's own scope (poolScope),
+// which leaves the order of the cards it keeps as it was: Doing runs new cards, then
+// each card an agent asked a question about while its work runs with its question
+// cards under it, then the waiting group and the rest as they stood. held: the
 // cards that sort in Doing as they stood when they were sent on, each by its
 // copy from that moment, while the rest sort as they are
-function sortedPool(state, scoped, held = null){
-  const keep = scoped && poolScope ? poolScope(state) : null;
+function sortedPool(state, held = null){
+  const keep = poolScope ? poolScope(state) : null;
   const sortAs = (x) => held?.get(x.id) || x;
   const legacy = (a, b, newest) => {
     // an untouched new card stays on top; the first send drops it into the
@@ -3874,26 +3925,31 @@ function backoffMs(tries){ return Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Mat
 
 // the send square's seat. it is bottom aligned in the row, the way the chat
 // panel pins its arrow to the pill's bottom edge so it holds still while the
-// box grows, and the margin written here drops it so its middle lands on the
-// middle of the last line of type. while the field is at its cap and scrolling,
-// the last line on screen is the one it takes, which is the line being written.
+// box grows, and the margin written here lifts its middle to the middle of the
+// line the row's last line stands on once the row has grown past its floor:
+// a half line over the row's bottom padding. the margin reads nothing of the
+// words, so the square holds still from the first word to the cap and past it.
+// it once followed the last line of type, which moved it: a row of one line
+// stands at its floor, which is taller than a line and its padding, with the
+// line at its top, so the first wrap dropped the square by the difference
+// (about 2px at the usual size, 6px at the smallest); each new line moved it
+// by the row's rounding; and while speech to text listened the words heard so
+// far, on a layer over the plain field, were not in the field's scroll height,
+// so past the cap the row was read as not scrolling and the square dropped below
+// the last line until the words landed. on a row of one line at its floor the
+// square stands that difference under the line's middle, nearer the middle of
+// the letters themselves, which sit low in their line.
 // the plus is not seated here: it has left the row for a bar of its own, and
 // that bar stands it on the row's own floor, so it holds
 // the bottom however many lines the row has grown to. css alone puts it there,
 // so a margin written onto it here could only lift it off the floor it keeps.
-// scale: the screen's pixels to the row's own, where the page draws it scaled
-// (the Mac board's stage), so the row's height on screen is read in the same
-// pixels as its lines; a tall row read unscaled pushed the square off the card
-function seatSquare(ta, square, scale = 1){
+// the padding, the line and the square are all the row's own pixels, so a page
+// drawn scaled (the Mac board's stage) seats it the same
+function seatSquare(ta, square){
   const cs = getComputedStyle(ta);
-  const lh = parseFloat(cs.lineHeight);
-  const pt = parseFloat(cs.paddingTop), pb = parseFloat(cs.paddingBottom);
-  const hgt = ta.getBoundingClientRect().height / scale;
-  if (!lh || !hgt) return;
-  const lines = Math.max(1, Math.round((ta.scrollHeight - pt - pb) / lh));
-  const foot = ta.scrollHeight > ta.clientHeight + 1 ? hgt - pb : pt + lines * lh;
-  const mid = foot - lh / 2;
-  square.style.marginBottom = (hgt - mid - square.offsetHeight / 2) + "px";
+  const lh = parseFloat(cs.lineHeight), pb = parseFloat(cs.paddingBottom);
+  if (!lh || !ta.getBoundingClientRect().height) return;
+  square.style.marginBottom = (pb + lh / 2 - square.offsetHeight / 2) + "px";
 }
 
 // ---- the messages the answer was given ------------------------------------------
@@ -4038,9 +4094,6 @@ function answeredKey(e, el, which){
 // measured, the way the height is, so a press that catches a run turns the
 // fade round from where it stands as well. nothing in a run is a mask, so no
 // frame of it has a dissolve to draw again.
-// change, when given, is what the caller changes in the panel after the run's
-// start is read and before its far end is: a send puts its message into an open
-// sent panel as it cuts it back, so the run starts from what was on screen.
 // the two ends stay on the panel for the length of the run (answSpan), for a
 // page that has to hold one of its own measures still while the panel moves.
 //
@@ -4073,7 +4126,7 @@ function answeredKey(e, el, which){
 // motion the reader has asked not to see is a plain flip, as the old fold's was,
 // and the view is held for it too
 const FOLD_TIMER_MS = 430;   // behind the sheet's run, for a fold with nothing to transition
-function openAnswered(panel, open, change){
+function openAnswered(panel, open){
   const clip = panel.querySelector(".answclip");
   const mine = panel.answRun = (panel.answRun || 0) + 1;
   // a cut back, from its start until its landing has told the room: the band
@@ -4101,7 +4154,6 @@ function openAnswered(panel, open, change){
   const whole = view ? view.scrollHeight - heldSlack(view) : 0;
   const wide = view ? clip.getBoundingClientRect().height : 0;
   if (view) holdSlack(view, heldSlack(view) + from);   // room enough that no layout below can pull the scroll
-  if (change) change();
   // a cut always shows the head of the batch, so a lane that was scrolled while
   // the panel stood open starts there; the run below carries the words down
   // to it rather than the lane jumping
@@ -5267,6 +5319,37 @@ function sentView(seat){
   }
   return view && { left:view.left, top:view.top,
     width:Math.max(0, view.right - view.left), height:Math.max(0, view.bottom - view.top) };
+}
+
+// The flight is a child of the body, and each page lowers it under its full-screen
+// overlays while one of them is up (index.html, m.html: body.overlayup > .sentmorph).
+// covers names those overlays as each stands while it is up, all of them children of
+// the body too. Whether one is up is read off the body's children here, as a child
+// comes or goes or changes its class, id or hidden, and written on the body as a
+// class. It is not asked by a :has() on the body: in Chrome, the Mac app's engine and
+// the narrow view's, the body would then be restyled for nearly any change to one of
+// its children (a child coming or going with any attribute, since another :has() on
+// the page reads an attribute, or a child's "on" changing), and the restyle takes in
+// the whole page, since every :has() on a page shares one list of what to restyle and
+// one of them (.sp-box:has(> .setpickrow) > *) puts every element on it. Naming a card
+// changes the body's children on every key (the title's measuring copies,
+// titleLinesWith, and the block caret's "on"), so each key restyled the whole board
+// several times over and the typing lagged
+function markCovers(covers){
+  const body = document.body;
+  if (!body || typeof MutationObserver !== "function") return;
+  const look = () => {
+    const up = Array.from(body.children || []).some(n => typeof n.matches === "function" && n.matches(covers));
+    if (body.classList.contains("overlayup") !== up) body.classList.toggle("overlayup", up);
+  };
+  const each = { attributes: true, attributeFilter: ["class", "id", "hidden"] };
+  const watch = new MutationObserver(found => {
+    for (const m of found) for (const n of Array.from(m.addedNodes)) if (n.nodeType === 1 && n.parentNode === body) watch.observe(n, each);
+    look();
+  });
+  watch.observe(body, { childList: true });
+  for (const n of Array.from(body.children || [])) watch.observe(n, each);
+  look();
 }
 
 // Arm before the page empties its composer; play in that same task after the
@@ -6839,46 +6922,7 @@ function sentJoin(el, a, b){
 // under it as it falls, if the two still stand in one place and nothing else
 // has taken them
 function sentMove(el, a, b){
-  const run = el.sentMerge = { a, b, panels:[a, b], stage:"move", timers:[], shifts:[] };
-  a.markHeld = b.markHeld = true;
-  a.classList.add("coalesce");
-  const msgs = a.sentMsgs.concat(b.sentMsgs);
-  const tag = sentTagOf(msgs);
-  const faded = msgs.every(sentUndelivered);
-  for (const one of [a, b]) one.classList.toggle("undelivered", faded);
-  const later = (ms, fn) => run.timers.push(setTimeout(() => { if (el.sentMerge === run) fn(); }, ms));
-  const going = [a, b].filter(one => one.dataset.mark && (one === a || one.dataset.mark !== tag));
-  for (const one of going){
-    one.classList.remove("markin");
-    one.classList.add("markout", "markmove");
-  }
-  // a bubble taking its saved words as its word goes (sentReword) is let
-  // finish first, its word already gone
-  const fall = () => {
-    if ([a, b].some(one => one.sentReword && one.isConnected)){ later(2 * SENT_FRAME_MS, fall); return; }
-    const panels = sentPanels(el);
-    if (panels.indexOf(b) !== panels.indexOf(a) + 1 || panels.indexOf(a) < 0 ||
-        sentStands(a.sentMsgs) !== sentStands(b.sentMsgs) || sentBusy(a) || sentBusy(b)){
-      sentMoveBack(el);
-      return;
-    }
-    if (stillMotion() || !sentMotionVisible(a) || !sentMotionVisible(b)){
-      sentMergeStop(el);
-      sentJoin(el, a, b);
-      if (el.sentRoom) el.sentRoom();
-      sentCoalesce(el);
-      return;
-    }
-    if (sentColumnGrown(el, run)) return;
-    sentMerge(el, run);
-  };
-  later(MERGE_OUT_MS, () => {
-    for (const one of going){
-      one.classList.remove("markout", "markmove");
-      showMark(one, "", false);
-    }
-    fall();
-  });
+  sentColumnMove(el, [a, b]);
 }
 // a move whose bubbles no longer match, or that something else has taken: each
 // keeps its own word again, and the next merge is looked for
@@ -7253,7 +7297,7 @@ function sentColumnMove(el, panels){
       return;
     }
     if (sentColumnGrown(el, run)) return;
-    sentColumnMerge(el, run);
+    if (panels.length === 2) sentMerge(el, run); else sentColumnMerge(el, run);
   };
   later(MERGE_OUT_MS, () => {
     for (const one of going){
@@ -8272,25 +8316,6 @@ function sectionShown(id){
   return flagShown(id, "done") ? "done" : flagShown(id, "park") ? "deferred" : flagShown(id, "dock") ? "docked" : "doing";
 }
 
-// a green card stays in Doing, which the board holds to (server.py
-// _green_move): work is under way on it, so a move to Docked, Deferred or
-// Done is not drawn, and the card stays where it stands. The move is still
-// asked of the board (askHeld), which keeps it on the card and makes it when
-// the green ends, so the person's filing is never lost. A move back to Doing
-// always goes. Green is the green the ticket wears (ticketGreen), the card's
-// working flag or its lane's claim on it
-function greenStays(id){
-  const b = typeof lastState === "undefined" ? null : lastState?.boxes.find(x => x.id === id);
-  return !!b && ticketGreen(b);
-}
-
-// a move asked of a green card (greenStays): nothing is drawn and nothing is held on
-// screen, since the card stays in Doing until the board makes the move, and the board's
-// answer, whether it holds the move or has made it, is read by the poll that follows
-function askHeld(asking){
-  return asking.catch(() => null).then(() => poll());
-}
-
 // A destination is named, unlike the moon's reversible tap. Read the held value
 // so a second request during an unanswered one is judged against what the card
 // already shows, then use the same ordered flag requests as a tap.
@@ -8455,21 +8480,11 @@ function sectionKeyMove(id, section, el, close){
 // to that pass, exactly when it matters most, since the older command it is
 // there to overtake may still be on its way to the board.
 function setFlag(id, kind, want){
-  if (want && greenStays(id)){
-    // a green card stays in Doing: the move is asked, in this page's stream like any tap,
-    // and not drawn (askHeld). A destination still replaces an earlier one
-    for (const other of Object.keys(FLAG_KINDS)){
-      if (other !== kind) dropFlag(flagKey(id, other));
-    }
-    return askHeld(fetch("/" + kind + "?box=" + encodeURIComponent(id) + "&v=1" +
-      "&sid=" + encodeURIComponent(flagStreamOf()) + "&seq=" + (++flagTaps) +
-      "&after=" + encodeURIComponent(serverNow().toFixed(3)), { method: "POST" }));
-  }
   const current = typeof lastState === "undefined" ? null : lastState?.boxes.find(b => b.id === id);
   const section = current && cardSection(current);
   const advance = (kind === "park" || kind === "dock") && want &&
     typeof selectedId !== "undefined" && selectedId === id &&
-    typeof curView === "function" && curView() === section &&
+    curView() === section &&
     current && current.project === activeProject &&
     (section === "todo" || (kind === "park" && section === "docked"));
   const order = advance ? cardDeparture(lastState, id).order : null;
@@ -8544,16 +8559,6 @@ function flagAnswered(key, tap, sent, status, body, lost){
   // hold stops being this page's to protect and becomes the board's to answer
   hold.owed = false;
   if (lost){ flagUnsure(key, spec); return; }         // the request may well have landed
-  if (answer && (answer.green === true || typeof answer.pending === "string")){
-    // the card turned green before the board had the tap, and a green card
-    // stays in Doing (greenStays): the board refused it (green) or holds it for
-    // the moment the green ends (pending). Either way the card goes back to where
-    // the board holds it with no note, as a tap this page would not have sent had
-    // it known, and leaves Doing by itself when the board makes the move
-    flagTell(hold.id, spec, said, "");
-    poll();
-    return;
-  }
   if (!ok){
     // a definite refusal: the board answered and did not do it. The card goes
     // back to the board's word with the reason in plain sight, and the chip is
@@ -8781,12 +8786,6 @@ function closeCardUrl(id){
 // section is most of a draw on a board used a while, and drawing it in the
 // press held the card and its ticket on screen while it ran
 async function closeCardNow(id, send){
-  if (greenStays(id)){
-    // a green card stays in Doing: the close is asked and not drawn, so the card and
-    // its ticket stay where they are until the board makes it (askHeld)
-    await askHeld(send(id));
-    return;
-  }
   const { order, section } = cardDeparture(lastState, id);   // the list as it stands, before the close
   const going = send(id);
   const tap = flagTaps, key = flagKey(id, "done"), spec = flagSpec("done");
@@ -9628,12 +9627,12 @@ function spinCardId(el){
   const box = el.closest("article.box");
   return box && box.id ? box.id.slice(4) : "";
 }
-// forget every card that no longer works, then (when asked) stamp the frame of
+// forget every card that no longer works, then stamp the frame of
 // each one that does. a card the board still reports green counts as working
 // even while no row or card on the page shows it. this walks every card the
 // board holds, so it runs when the page draws (syncSpinner), which is the only
 // time a card can stop working; the timer's step stamps alone (spinStamp)
-function spinRefresh(stamp){
+function spinRefresh(){
   const rows = document.querySelectorAll("#tiklist .trow.working");
   const cards = document.querySelectorAll(".cardspin.on");
   const live = new Set();
@@ -9644,7 +9643,7 @@ function spinRefresh(stamp){
   }
   for (const id of [...spinStarts.keys()]) if (!live.has(id)) spinStarts.delete(id);
   for (const id of [...spinTs.keys()]) if (!live.has(id)) spinTs.delete(id);
-  if (stamp) spinStamp(rows, cards);
+  spinStamp(rows, cards);
 }
 // the frame of each row and card that shows a spinner, and nothing else
 function spinStamp(rows = document.querySelectorAll("#tiklist .trow.working"),
@@ -9671,7 +9670,7 @@ function syncSpinner(){
   } else if (!has && spinTimer != null){
     clearInterval(spinTimer); spinTimer = null;
   }
-  spinRefresh(true);
+  spinRefresh();
 }
 
 // ---- the card's own spinner ------------------------------------------------------------
@@ -9680,11 +9679,10 @@ function syncSpinner(){
 // (card-tokens.css, .cardspin) from the frame written in data-f. it is always
 // in the bar and only its strength changes, so it fades in, as the sun's mark
 // fades out, when the card turns green and out when the reply comes back, and
-// shows or hides without moving anything. a done or deferred card never shows
-// it, even where its ticket still pulses under a claim the agent holds.
+// shows or hides without moving anything. a green card shows it in every section,
+// Done and Deferred too, where the person put it while the work ran.
 function cardSpinning(b){
-  const s = cardState(b);
-  const on = s !== "done" && s !== "parked" && ticketGreen(b);
+  const on = ticketGreen(b);
   if (on) spinNote(b);   // the card's ts is what its frame is counted from
   return on;
 }
@@ -11266,7 +11264,7 @@ const REPORT_WAIT_S = 3;
 const REPORT_BUTTON = "Report to developer";
 const REPORT_WORDS = {
   title: "This report goes to the developer",
-  counting: (n) => `Sending in ${n} second${n === 1 ? "" : "s"}.`,
+  counting: (n) => `Sending in ${n} second${n === 1 ? "" : "s"}`,
   cancel: "Cancel",
   sending: "Sending…",
   ok: "OK",
@@ -11422,6 +11420,71 @@ function reportNote(note, text, fields){
   else delete note.dataset.said;
   if (text && fields) note.appendChild(reportButton(() => fields, "rptnote"));
 }
+// the html pages waiting to be drawn and checked before they are posted (checks, on every
+// reading, _check_reading in server.py): one the page takes (GET /magic/check) is drawn in
+// hidden copies at the places the box shows a page at (MagicBox.CHECK_PLACES, or its design
+// width alone), each sealed as the box's own page is and gone once it has answered, and the
+// verdict (MagicBox.judge) is sent back (POST /magic/check). The first page to ask has it, so
+// when the Mac's board and the phone are both open one of them does it. A widget's page is
+// answered an empty record, so it draws as it will for someone who has never used it; nothing
+// else a page asks of the board is done, and nothing is copied or kept
+const CHECK_MOST = 5000;
+const checkSeen = new Set();
+function magicChecks(list){
+  for (const ask of list || []){
+    if (checkSeen.has(ask.id)) continue;
+    checkSeen.add(ask.id);
+    if (checkSeen.size > 50) checkSeen.delete(checkSeen.values().next().value);
+    magicCheck(ask).catch(() => {});
+  }
+}
+async function magicCheck(ask){
+  const got = await fetch("/magic/check?id=" + encodeURIComponent(ask.id), { cache: "no-store", credentials: "same-origin" });
+  if (!got.ok) return;
+  const cand = await got.json();
+  const design = cand.width || 0;
+  const places = design ? [{ place: "design", width: design, tall: false, sized: true, height: 800 }] : MagicBox.CHECK_PLACES;
+  const reports = {};
+  const frames = [];
+  await Promise.all(places.map(place => new Promise(done => {
+    const frame = document.createElement("iframe"), word = "magic-" + Math.random().toString(36).slice(2);
+    const finish = () => { removeEventListener("message", listen); clearTimeout(limit); done(); };
+    const listen = (e) => {
+      if (e.source !== frame.contentWindow) return;
+      const m = e.data;
+      if (typeof m === "string"){
+        // loaded: it goes quiet, as a page kept out of sight does, and then says what it measured
+        if (m === word){ try { frame.contentWindow.postMessage(word + " hush", "*"); } catch (_) {} }
+        else if (m.startsWith(word + " check ")){
+          try { reports[place.place] = JSON.parse(m.slice(word.length + 7)); } catch (_) { reports[place.place] = null; }
+          finish();
+        }
+      } else if (m && typeof m === "object" && m.jsonrpc === "2.0" && typeof m.id === "string" && typeof m.method === "string"){
+        const say = (r) => { try { frame.contentWindow.postMessage({ jsonrpc: "2.0", id: m.id, ...r }, "*"); } catch (_) {} };
+        if (m.method === "widget/ready") say({ result: { thread: [], trev: 0, state: null, srev: 0 } });
+        else if (m.method === "widget/state") say({ result: { srev: 1 } });
+        else if (m.method === "page/copy") say({ result: { copied: true } });
+        else say({ error: { code: -32001, message: "not while the page is checked" } });
+      }
+    };
+    const limit = setTimeout(finish, CHECK_MOST);
+    addEventListener("message", listen);
+    frame.setAttribute("sandbox", MagicBox.PAGE_SANDBOX);
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    frame.inert = true;
+    Object.assign(frame.style, { position: "fixed", left: "-10000px", top: "0", width: place.width + "px", height: place.height + "px",
+      border: "0", visibility: "hidden", pointerEvents: "none" });
+    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(cand.html, word, place.sized, place.tall, !!cand.widget, { check: true }));
+    document.body.appendChild(frame);
+    frames.push(frame);
+  })));
+  for (const frame of frames) frame.remove();
+  const verdict = MagicBox.judge(reports, design);
+  await fetch("/magic/check?id=" + encodeURIComponent(ask.id), { method: "POST", credentials: "same-origin",
+    body: JSON.stringify({ ran: verdict.ran, refuse: verdict.refuse, warn: verdict.warn }) });
+}
 // a card's reply that says a failure (the board's replyReport): the button under its words,
 // which sends where it failed, the raw error and the reply as the person read it
 function replyReportRow(el, b, text){
@@ -11526,7 +11589,7 @@ function magicView(el, hooks = {}){
   };
   view.body.addEventListener("scroll", bands, { passive: true });
   // the box changing size lets go of a zoom (zoomResized, below)
-  const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => { bands(); zoomResized(); }) : null;
+  const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => { bands(); zoomResized(); fitDesign(); }) : null;
   if (sized) sized.observe(view.body);
   // expanded, the picture the box shows (.mbimg: an image box's own, or one
   // from its words shown alone, view.solo) zooms and moves where it stands, as
@@ -11750,6 +11813,7 @@ function magicView(el, hooks = {}){
   // back
   view.clear = () => {
     zoomOff(false);
+    copyDone(false);
     if (view.page) keep(view.page);
     view.url = ""; view.page = null; view.natural = null; view.fade = null; view.lead = null; view.known = false;
     view.widget = null;
@@ -11942,9 +12006,13 @@ function magicView(el, hooks = {}){
     frame.setAttribute("sandbox", MagicBox.PAGE_SANDBOX);
     frame.setAttribute("referrerpolicy", "no-referrer");
     const widget = box && box.widget ? { box: box.box, rev: box.rev, name: box.widget } : null;
+    // a page that says it is wide on purpose (its box mark, which the server read) is laid out at that width
+    // and drawn shrunk to fit (fitDesign)
+    const design = box && box.width >= MagicBox.DESIGN_MIN && box.width <= MagicBox.DESIGN_MAX ? box.width : 0;
     const run = { frame, cover: h("div", "mbcover"), box: box ? box.box : null, key: keyOf(box), widget,
       word: "magic-" + Math.random().toString(36).slice(2), loads: 0, said: 0, tries, height: 0,
-      seen: { top: 0, whole: 0, client: 0 }, sent: 0, ready: false, wrev: null, sends: [], save: null };
+      seen: { top: 0, whole: 0, client: 0 }, sent: 0, ready: false, wrev: null, sends: [], save: null,
+      design, rev: box && box.rev != null ? box.rev : null, storing: null, storeAt: storeKey(box), copies: 0 };
     run.loaded = () => {
       run.loads++;
       // the word is posted from the page's own load, so it lands about when
@@ -11955,7 +12023,7 @@ function magicView(el, hooks = {}){
         else drop(run);
       }, 500);
     };
-    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(html, run.word, !!hooks.sized, !!hooks.tall, !!widget));
+    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(html, run.word, !!hooks.sized, !!hooks.tall, !!widget, { store: storeOf(box) }));
     run.since = Date.now();
     return run;
   };
@@ -11969,6 +12037,7 @@ function magicView(el, hooks = {}){
     // (view.waiting), then shows it at whatever size it has
     if (hooks.sized) setTimeout(placed, PAGE_WAIT + 50);
     view.body.append(run.frame, run.cover);
+    fitDesign();
   };
   // a kept page shown again, as the page in the box. the height it last said
   // at the box's width is the box's again (on the phone, laid out that tall),
@@ -11982,6 +12051,7 @@ function magicView(el, hooks = {}){
     if (hooks.tall && run.height) view.body.style.setProperty("--mb-page", run.height + "px");
     run.since = Date.now();
     if (hooks.sized && !run.height) setTimeout(placed, PAGE_WAIT + 50);
+    fitDesign();
   };
   // the page a message came from: the one shown, or a kept one
   const runOf = source => {
@@ -12007,16 +12077,17 @@ function magicView(el, hooks = {}){
     run.same = over > 0 && over === run.over ? (run.same || 0) + 1 : 0;
     run.over = over;
     if (run.same < 2) view.body.style.setProperty("--mb-page", run.height + "px");
+    fitDesign();
   };
   addEventListener("message", e => {
     const run = runOf(e.source);
     if (!run) return;
     // the page has loaded in its holder, which alone says true (MagicBox.holderDoc)
     if (e.data === true) return run.loaded();
-    // a widget's request, heard only once the page has said its word since it
-    // last loaded (widgetNote, below)
+    // a page's store and copy, and a widget's request, heard only once the page
+    // has said its word since it last loaded (pageNote and widgetNote, below)
     if (e.data && typeof e.data === "object"){
-      if (run.said && run.said >= run.loads) widgetNote(run, e.data);
+      if (run.said && run.said >= run.loads) pageNote(run, e.data);
       return;
     }
     if (typeof e.data !== "string") return;
@@ -12080,6 +12151,134 @@ function magicView(el, hooks = {}){
       }
     }
   });
+  // what a page keeps of itself and how it copies, for every page (MagicBox.PAGE_KIT): its
+  // storage and its fields' values, handed over a moment after each change (page/store, a
+  // note with no id), and a copy (page/copy, answered once it is copied). Heard from the page
+  // shown or kept, never from the Mac's measuring copy or a check frame, which are no run of
+  // this view, so neither writes the store
+  // stores: "card@name" -> what the page last kept at that revision, so a page built again
+  // from a body fetched before finds its own latest; a body fetched after a newer revision is
+  // used as it is. The page's name is the widget's, or the page's own (_page)
+  const stores = new Map();
+  const storeKey = box => box && box.box ? box.box + "@" + (box.widget || "_page") : null;
+  const storeOf = box => {
+    const own = storeKey(box) && stores.get(storeKey(box));
+    return own && box && own.rev === box.rev ? own.store : box && box.store || {};
+  };
+  const pageStore = (run, p) => {
+    const store = p.store;
+    if (run.box == null || run.rev == null || !run.storeAt || !store || typeof store !== "object" || Array.isArray(store)) return;
+    for (const part of [store.local, store.fields]) if (part != null && (typeof part !== "object" || Array.isArray(part))) return;
+    let size = Infinity;
+    try { size = JSON.stringify(store).length; } catch (_) {}
+    if (size > MagicBox.STORE_MAX) return;
+    stores.set(run.storeAt, { rev: run.rev, store });
+    // at most four a second, and only the latest goes: one asked while another is on its way waits
+    const save = run.storing || (run.storing = { busy: false, next: null, at: 0, timer: 0 });
+    save.next = store;
+    storeSave(run, { box: run.box, rev: run.rev });
+  };
+  const storeSave = (run, w) => {
+    const save = run.storing;
+    if (!save || save.busy || !save.next || !live(run)) return;
+    const wait = save.at + 250 - Date.now();
+    if (wait > 0){
+      if (!save.timer) save.timer = setTimeout(() => { save.timer = 0; storeSave(run, w); }, wait);
+      return;
+    }
+    const store = save.next;
+    save.next = null; save.busy = true; save.at = Date.now();
+    widgetAsk("/magic/store?box=" + encodeURIComponent(w.box) + "&rev=" + encodeURIComponent(w.rev),
+      { method: "POST", body: JSON.stringify({ store }) })
+      .catch(() => {}).finally(() => { save.busy = false; storeSave(run, w); });
+  };
+  // a page's copy. The board copies it from its own window, which has the person's tap (a tap
+  // in a frame gives every window above it its activation); where the browser refuses, the
+  // text is shown on a small sheet over the box with a Copy button, which is the board's own
+  // tap, and the page's request is answered once it is copied, or refused when the sheet is put
+  // away unused. One sheet at a time
+  let copying = null;
+  const copyWrite = async (text) => {
+    try { await navigator.clipboard.writeText(text); return true; } catch (_) { return false; }
+  };
+  const copyAnswer = (c, ok) => {
+    if (c.answered) return;
+    c.answered = true;
+    widgetPost(c.run, ok ? { id: c.id, result: { copied: true } } : { id: c.id, error: { code: -32005, message: "not copied" } });
+  };
+  const copyDone = (ok) => {
+    const c = copying;
+    if (!c) return;
+    copying = null;
+    copyAnswer(c, ok);
+    c.sheet.remove();
+  };
+  const copySheet = (run, id, text) => {
+    copyDone(false);
+    const sheet = h("div", "mbcopy"), field = h("textarea", "mbcopytext"), go = h("button", "mbcopygo", "Copy");
+    const hint = h("div", "mbcopyhint"), away = h("button", "mbcopyaway", "\u00d7");
+    field.readOnly = true; field.value = text; field.setAttribute("aria-label", "The text to copy");
+    go.type = "button"; away.type = "button"; away.setAttribute("aria-label", "Close");
+    const mine = copying = { run, id, sheet, answered: false };
+    go.addEventListener("click", async () => {
+      if (copying !== mine) return;
+      if (await copyWrite(text)){
+        go.textContent = "Copied"; hint.textContent = "";
+        copyAnswer(mine, true);
+        setTimeout(() => { if (copying === mine) copyDone(true); }, 900);
+        return;
+      }
+      hint.textContent = "Select the text and copy it.";
+      field.focus({ preventScroll: true }); field.select();
+    });
+    away.addEventListener("click", () => { if (copying === mine) copyDone(false); });
+    const row = h("div", "mbcopyrow");
+    row.append(go, away);
+    sheet.append(field, hint, row);
+    el.appendChild(sheet);
+    // the text selected, so a long press or a copy key takes it; the field is read-only, so no keyboard opens
+    try { field.focus({ preventScroll: true }); field.select(); field.setSelectionRange(0, text.length); } catch (_) {}
+  };
+  const pageCopy = (run, id, p) => {
+    const text = p.text;
+    if (typeof text !== "string" || !text || text.length > 200000) return widgetFail(run, id, -32602, "text to copy is up to 200000 characters");
+    const now = Date.now();
+    if (now - (run.copies || 0) < 300) return widgetFail(run, id, -32002, "too many copies");
+    run.copies = now;
+    copyWrite(text).then(ok => {
+      if (!live(run)) return;
+      if (ok) return widgetPost(run, { id, result: { copied: true } });
+      if (run !== view.page) return widgetFail(run, id, -32005, "not copied");
+      copySheet(run, id, text);
+    });
+  };
+  function pageNote(run, m){
+    const p = m.params && typeof m.params === "object" ? m.params : {};
+    if (m.method === "page/store" && m.id === undefined) return pageStore(run, p);
+    if (m.method === "page/copy" && typeof m.id === "string" && WIDGET_ID.test(m.id)) return pageCopy(run, m.id, p);
+    widgetNote(run, m);
+  }
+  // a page with a design width is drawn as it would be laid out there, shrunk to the box
+  // (MagicBox.designScale; MagicBox.DESIGN_FIT turns it to true size, the box then scrolling
+  // sideways): the frame is laid out at that width, scaled from its top left, as tall as the
+  // box is at that scale or the page says it is, and given a negative foot so that what it
+  // takes of the box, which a transform does not change, is what it is drawn at
+  const fitDesign = () => {
+    const run = view.page, body = view.body;
+    if (!run || !run.frame || !run.frame.style) return;
+    const f = run.frame.style;
+    if (!run.design || !body.clientWidth){
+      if (run.fitted){ f.width = f.height = f.transform = f.transformOrigin = f.marginBottom = ""; run.fitted = false; body.classList.remove("wide"); }
+      return;
+    }
+    const room = body.clientWidth, laid = MagicBox.designLaid(run.design, room), scale = MagicBox.designScale(run.design, room);
+    const high = Math.max(body.clientHeight / scale, run.height || 0);
+    run.fitted = true;
+    f.width = laid + "px"; f.height = high + "px"; f.transformOrigin = "0 0";
+    f.transform = scale < 1 ? "scale(" + scale + ")" : "";
+    f.marginBottom = scale < 1 ? -(high * (1 - scale)) + "px" : "";
+    body.classList.toggle("wide", scale >= 1 && laid > room);
+  };
   // a widget: a page its agent named one (box.widget) asks the board in plain
   // JSON objects (MagicBox.WIDGET) and is answered here, for its own card and
   // nothing else: its record (widget/ready), the person's message about one of
@@ -12264,8 +12463,11 @@ function magicView(el, hooks = {}){
     if (kind === "html"){
       const run = view.page;
       if (!(hooks.sized || hooks.tall) || !run) return null;
-      if (!run.height && hooks.pageHeight) run.height = hooks.pageHeight(room.width - edges) || 0;
-      return run.height ? { height: run.height + edges + head } : null;
+      // a page with a design width is laid out at it (or the box's, if wider) and drawn shrunk to the box (fitDesign),
+      // so the box takes the page's height at that width, as drawn
+      const across = room.width - edges, laid = run.design ? MagicBox.designLaid(run.design, across) : across;
+      if (!run.height && hooks.pageHeight) run.height = hooks.pageHeight(laid) || 0;
+      return run.height ? { height: run.height * (run.design ? MagicBox.designScale(run.design, across) : 1) + edges + head } : null;
     }
     const words = view.body.querySelector(".mbtext");
     if (!words) return null;
@@ -12313,6 +12515,7 @@ function magicView(el, hooks = {}){
       run.height = run.small;
       if (hooks.tall && run.laid) view.body.style.setProperty("--mb-page", run.laid);
     }
+    fitDesign();
   };
   // a picture in the words shown alone (img), edge to edge in the body as an
   // image box shows its own (.mbimg), where it zooms the same way; the words
@@ -12453,6 +12656,135 @@ function lanePlace(state, project){
   if (!sid) return dir;
   const s = ((state.remote || {}).servers || {})[sid];
   return ((s && s.name) || sid) + ":" + dir;
+}
+// ---- a project whose folder the board cannot find ------------------------------------
+// the board looks at the folder of each project of this Mac (the folder watch, server.py)
+// and follows a folder renamed in Finder by itself. A folder it is not sure of changes
+// nothing, starts no agent, and shows here: the line on the project, the same on the
+// board and the phone, with Find folder (the folder picker, then POST /project-folder)
+// and, when another folder is at the project's old path, Use it. A folder that is not
+// the one the project had is asked about once more before it is taken
+const FOLDER_ASK = "This isn't the folder this project had. Use it anyway?";
+let folderAsk = null;   // the folder the board answered different folder to, until it is said yes or cancel to
+let folderFinding = false;                                     // the picker is open for Find folder: one at a time
+let folderSized = null;                 // measures the line again when its height changes
+// the line a project's folder in question is told in: the words, and whether Use it is offered. null for
+// a project whose folder is not in question
+function folderTroubleLine(state, lane) {
+  const t = state && state.folderTrouble ? state.folderTrouble[lane] : null;
+  if (!t) return null;
+  if (t.kind === "replaced") return { kind: t.kind, text: t.was + " is a different folder now.", use: true };
+  if (t.kind === "unsure")
+    return { kind: t.kind, use: false, text: t.now
+      ? "This project's folder was renamed to " + t.now + ", which can't be used for it."
+      : "This project's folder may have been renamed, but more than one folder could be it." };
+  return { kind: "gone", text: "Can't find this project's folder. It was " + t.was + ".", use: false };
+}
+// the folder a path is in, written as it was given (~/work/app is ~/work), for the picker to open on
+function folderParent(path){
+  const at = path.lastIndexOf("/");
+  return at > 0 ? path.slice(0, at) : "";
+}
+// the project is pointed at the folder at path (POST /project-folder). Taken, the page reads the board again and
+// the line is gone; a folder that is not the one the project had is asked about; the rest is said in words
+async function folderTroublePost(lane, path, confirm, host){
+  const r = await fetch("/project-folder?project=" + encodeURIComponent(lane) + (confirm ? "&confirm=1" : ""),
+    { method: "POST", body: path }).catch(() => null);
+  const said = r ? await r.json().catch(() => null) : null;
+  if (!r){ host.say("Could not reach the board."); return; }
+  if (r.ok){
+    folderAsk = null;
+    await host.poll();
+    // the project's folder may be another now, which the board trusts only if it knew the folder again: the
+    // page asks about it at once (trustHold), as an opening would, and a trusted folder is asked nothing
+    trustedProjects.delete(lane);
+    trustHold(host.state(), lane, () => {}, null, host.picker());
+    return;
+  }
+  if (r.status === 409 && said?.error === "different folder"){
+    folderAsk = { lane, path };
+    showFolderTrouble(host.state(), lane, host);
+    return;
+  }
+  if (r.status === 409 && said?.project) host.say("That folder is already the project " + labelOf(host.state(), said.project) + ".");
+  else if (r.status === 409 && said?.error === "this project's folder is not in question") await host.poll();
+  else host.say(r.status === 400 ? "That folder is outside your home folder." : "Could not use that folder.");
+}
+// Find folder: the folder picker, opened on the folder the project was in, and the folder chosen in it is
+// pointed at. The picker asks no question about trusting it: the board carries the trust of a folder it knows
+// again, and asks at the project's opening about any other (trustHold)
+async function folderTroubleFind(lane, host){
+  if (folderFinding) return;
+  folderFinding = true;
+  try {
+    if (!await folderPickerBundle()){ host.say("The folder picker needs the server restart."); return; }
+    const t = host.state()?.folderTrouble?.[lane];
+    const r = await FolderPicker.open({ ...host.picker(), start: t ? folderParent(t.was) : "", skipTrust: true });
+    if (!r?.path) return;     // closed without a choice: nothing to say
+    await folderTroublePost(lane, r.path, false, host);
+  } finally {
+    folderFinding = false;
+  }
+}
+// the line over the open project, on every reading and on a switch: made once, and written again only
+// when its words change, so a button under the pointer is not replaced by the next reading
+function showFolderTrouble(state, lane, host){
+  const t = state && state.folderTrouble ? state.folderTrouble[lane] : null;
+  if (folderAsk && (folderAsk.lane !== lane || !t)) folderAsk = null;    // the project was left or is well again: the question goes
+  const asking = folderAsk;
+  const line = asking ? { kind: "ask", text: FOLDER_ASK, use: true } : folderTroubleLine(state, lane);
+  let note = document.getElementById("foldernote");
+  if (!line){
+    if (note) note.hidden = true;
+    document.body.classList.remove("foldertrouble");
+    return;
+  }
+  if (!note){
+    note = document.createElement("div");
+    note.id = "foldernote";
+    note.setAttribute("role", "status");
+  }
+  // where the page puts it (the Mac in its card, under the card's bar; the phone on the body, under the bar)
+  const place = (host.place && host.place()) || document.body;
+  if (note.parentNode !== place) place.appendChild(note);
+  const sig = line.kind + "|" + line.text;
+  if (note.dataset.sig !== sig){
+    note.dataset.sig = sig;
+    note.textContent = "";
+    const words = document.createElement("div");
+    words.className = "fnwords";
+    words.textContent = line.text;
+    const row = document.createElement("div");
+    row.className = "fnbtns";
+    const add = (label, act) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = label;
+      b.addEventListener("click", act);
+      row.appendChild(b);
+    };
+    if (asking){
+      add("Use it", () => { folderTroublePost(lane, asking.path, true, host); });
+      add("Cancel", () => { folderAsk = null; showFolderTrouble(host.state(), lane, host); });
+    } else {
+      if (line.use) add("Use it", () => { folderTroublePost(lane, t.was, true, host); });
+      add("Find folder", () => { folderTroubleFind(lane, host); });
+    }
+    note.appendChild(words);
+    note.appendChild(row);
+  }
+  note.hidden = false;
+  // the body says the line is up and how tall it is, and each page's sheet moves the card's title and what is
+  // under it down by that much, so the line covers no button of the card's bar and none of its words. a line
+  // that changes height (its words, the phone turned) is measured again as it changes
+  const tall = note;
+  const measure = () => { document.body.style.setProperty("--fn-h", tall.offsetHeight + "px"); };
+  document.body.classList.add("foldertrouble");
+  measure();
+  if (typeof ResizeObserver === "function" && !folderSized){
+    folderSized = new ResizeObserver(measure);
+    folderSized.observe(tall);
+  }
 }
 // the fade over the project on screen, the same on the board and the phone: the
 // body's remotedown class, which each page's sheet dims the project by, and one
@@ -12703,7 +13035,7 @@ const UPDATE_LOST_APP = "The board did not come back after the update. Quit and 
 // the downloaded app's ready box and its error box, in their approved words
 const UPDATE_READY = { title: "Update ready", button: "Restart now",
                        line: (v) => v + " is downloaded. Restart Facilitator to start using it." };
-const UPDATE_FAILED = { title: "The update stopped", button: "Close",
+const UPDATE_FAILED = { title: "The update failed", button: "Close",
                         line: (v) => v + " could not be downloaded. Facilitator will try again tomorrow." };
 
 // what the progress view does with one answer to GET /update. epoch is the run
@@ -12825,7 +13157,7 @@ function updateView(host, opts){
     clearTimeout(timer);
     clearInterval(spinner);
     if (offer) putAway.add(offer);
-    title.textContent = "The update stopped";
+    title.textContent = "The update failed";
     line.textContent = message;
     code.textContent = command || "";
     code.hidden = !command;
@@ -12992,11 +13324,16 @@ function updateView(host, opts){
 // board draws: one calm surface of the board's paper over a deep blur, and in its
 // middle one line naming the copy downloading now, which changes as the next one
 // starts, with one bar under it as wide as the line, for all of them, filled by the
-// bytes brought of all there are to bring (by the copies done while their size
-// cannot be told), and never moving back within a run. while the copies download it
-// has no close: Escape does nothing, and no press, touch or key reaches the board
-// under it, while the app's own Command keys (quit, hide, the menu) still reach the
-// app. each reading is settled by what the board says now, whatever this page saw
+// bytes brought of all there are to bring, and never moving back within a run. the
+// bar is never still while the work goes on: a share that can be told fills it with
+// a light running along what is filled, even while no bytes come (the unpacking, a
+// slow stretch of the network), and while it cannot be told (no size yet, no byte
+// yet), or is still below SETUP_LIGHT_FROM, too thin a fill to carry a light that
+// shows, a stripe runs steadily along the whole bar; with reduced motion both run
+// slower, never stop. the lines are one-off words, and end with no full stop.
+// while the copies download it has no close: Escape does nothing, and no press,
+// touch or key reaches the board under it, while the app's own Command keys (quit,
+// hide, the menu) still reach the app. each reading is settled by what the board says now, whatever this page saw
 // before: a run the board reports ready takes the cover down on any page, after the
 // full bar and the ready line, a page that never saw that run start included; a
 // running run shows; a failed one puts the update's glass box over the same surface,
@@ -13019,8 +13356,9 @@ const SETUP_CLOSED_KEY = "setupclosed";
 const SETUP_LABELS = { claude: "Claude\u00a0Code", codex: "Codex" };
 const SETUP_READY_MS = 1200;     // the full bar and the ready line, shown before the cover goes
 const SETUP_AGAIN_MS = 30000;    // trying again with no new run heard: the board's word as it stands then
-const SETUP_TITLE = "The download stopped";
-const SETUP_TRYING = "Trying again.";
+const SETUP_LIGHT_FROM = 0.1;    // the share from which the fill shows, wide enough for its light to be seen moving
+const SETUP_TITLE = "The download failed";
+const SETUP_TRYING = "Trying again";
 // why a run failed, in the person's words, {copy} being the copy that failed
 const SETUP_WHY = {
   network: "{copy} could not be downloaded. Check that the Mac is connected to the internet, then try again.",
@@ -13048,20 +13386,21 @@ function setupLive(setup){
 function setupLine(setup){
   if (setup.state === "ready"){
     const names = setup.items.map(i => SETUP_LABELS[i.agent] || i.agent);
-    return names.length > 1 ? "Facilitator's copies of " + names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " are ready."
-      : setupCopy(setup.items[0].agent) + " is ready.";
+    return names.length > 1 ? "Facilitator's copies of " + names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " are ready"
+      : setupCopy(setup.items[0].agent) + " is ready";
   }
   const now = setup.now || (setup.items.find(i => i.state === "waiting" || i.state === "downloading") || setup.items[0]).agent;
-  return "Downloading " + setupCopy(now) + ".";
+  return "Downloading " + setupCopy(now);
 }
 
 // how far along the bar stands, 0 to 1: the bytes brought of all there are to
-// bring, or, while that cannot be told, the copies that are there of all of them
+// bring; null while that cannot be told, no size being known or no byte having
+// come yet, when the bar only shows that the work goes on
 function setupFill(setup){
   if (setup.state === "ready") return 1;
-  if (typeof setup.total === "number" && setup.total > 0 && typeof setup.done === "number")
+  if (typeof setup.total === "number" && setup.total > 0 && typeof setup.done === "number" && setup.done > 0)
     return Math.max(0, Math.min(1, setup.done / setup.total));
-  return setup.items.filter(i => i.state === "ready").length / setup.items.length;
+  return null;
 }
 
 // why a failed run stopped, in plain words
@@ -13182,7 +13521,15 @@ function setupView(host, opts){
     back = null;
     if (to && to.isConnected && typeof (to).focus === "function") (to).focus({ preventScroll: true });
   }
+  // the bar at this share, or, for null (a share that cannot be told), a stripe running
+  // along it with no value, as a progress bar of no known value is read (CSS .busy)
   function fillTo(part){
+    if (part === null){
+      bar.classList.add("busy");
+      bar.removeAttribute("aria-valuenow");
+      return;
+    }
+    bar.classList.remove("busy");
     fill.style.transform = "scaleX(" + part + ")";
     bar.setAttribute("aria-valuenow", String(Math.round(part * 100)));
   }
@@ -13198,8 +13545,9 @@ function setupView(host, opts){
     veil.classList.add("frost");
     veil.classList.remove("full");
     say(line);
-    if (setup) best = Math.max(best, setupFill(setup));
-    fillTo(best);
+    const share = setup ? setupFill(setup) : null;
+    if (share !== null) best = Math.max(best, share);
+    fillTo(share === null || best < SETUP_LIGHT_FROM ? null : best);
     if (was !== "work" || !veil.contains(document.activeElement)) hold(work);
   }
   function tell(setup){
@@ -13602,3 +13950,152 @@ function activityStart(win = window){
   look();
 }
 // ---- end of the active minutes ----------------------------------------------------
+
+// ---- the sound a card's finished work asks for ----------------------------------------
+// A card the person asked a sound for (POST /sound, server.py "a sound when a card's
+// work is done") rings once, when its done note reaches them. The board keeps the last
+// ring on the card as rang {level, at} and both pages read it in every reading: a page
+// plays the sound when a card's rang.at rises (alertRings), in place of the reply chime
+// for that moment. The sounds are the Glass set of the alert sounds mock, its code as
+// written there with types added: Gentle is one event, Attention three and Urgent five in
+// a burst, each level a little higher, quicker and brighter than the one before, in the
+// reply chime's own note (a pure sine tone with a soft rise, an exponential fall and 20
+// ms more to silence) through the board's output level. The voice is kept inside one
+// object so its plain names (note, build, one) stay out of the pages' own
+const alertVoice = (() => {
+  // the board's output level, the reply chime's own (CHIME_VOLUME in the board page)
+  const BOARD_LEVEL = 0.6;
+  const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+  // partials: [frequency ratio, level, length ratio]
+  const PURE = [[1, 1, 1]];
+  const AIRY = [[1, 1, 1], [1.0022, 0.35, 1], [2, 0.05, 0.5]];
+  const AIRY_GLINT = [[1, 1, 1], [1.0022, 0.35, 1], [2, 0.1, 0.5]];
+  const AIRY_BRIGHT = [[1, 1, 1], [1.0022, 0.35, 1], [2, 0.15, 0.5], [3, 0.03, 0.3]];
+
+  // one note; returns when it is silent
+  function note(ctx, dest, when, n){
+    const start = when + n.t;
+    const attack = n.attack != null ? n.attack : 0.045;
+    const len = n.len != null ? n.len : 0.66;
+    const peak = n.peak != null ? n.peak : 0.24;
+    let end = start;
+    for (const [ratio, level, lenRatio] of (n.partials || PURE)){
+      const plen = Math.max(attack + 0.05, len * lenRatio);
+      const osc = ctx.createOscillator(), g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(n.f * ratio, start);
+      g.gain.setValueAtTime(0, start);
+      g.gain.linearRampToValueAtTime(peak * level, start + attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, start + plen);
+      g.gain.linearRampToValueAtTime(0, start + plen + 0.02);
+      osc.connect(g); g.connect(dest);
+      osc.start(start); osc.stop(start + plen + 0.03);
+      end = Math.max(end, start + plen + 0.02);
+    }
+    return end;
+  }
+
+  // Notes are semitones above the set's root (72 is C5) plus the level's shift, each
+  // with its start in seconds. seq() places a figure at each given time and marks the
+  // last one, which rings lastLen times longer so the sound ends softly. Following the
+  // medical alarm standard's pattern (IEC 60601-1-8: low priority 1 or 2 pulses, medium
+  // 3, high a burst of 3 and 2), Gentle is one event, Attention three, Urgent five in a
+  // 3 + 2 burst; urgency also rises by pitch, pace and brightness, and only a little by
+  // loudness. Every sound is about 1.2 to 1.6 s, and its notes stay between about 520 Hz
+  // and 1.3 kHz.
+  const LEVELS = [
+    { id: "gentle", name: "Gentle", meaning: "a task finished", db: 0 },
+    { id: "attention", name: "Attention", meaning: "it needs you", db: 1.3 },
+    { id: "urgent", name: "Urgent", meaning: "something failed or is blocked", db: 2.2 }
+  ];
+  // db: how much louder than Gentle each level is at a step of 100%
+  const one = (steps, gap, at) => steps.map((s, i) => ({ s, t: (at || 0) + i * gap }));
+  const seq = (times, fig) => {
+    const out = [];
+    times.forEach((at, k) => { for (const x of fig(at)) out.push(Object.assign(x, { last: k === times.length - 1 })); });
+    return out;
+  };
+  const GLASS = { id: "glass", name: "Glass", root: 72, shifts: [0, 4, 7],
+    levels: {
+      gentle: { desc: "C and G swelling in together, shimmering.",
+        notes: one([0, 7], 0.08), ring: 1.4, attack: 0.12, peak: 0.0992, partials: AIRY },
+      attention: { desc: "E and B, struck three times, a little quicker each time.",
+        notes: seq([0, 0.28, 0.48], at => one([0, 7], 0.03, at)), ring: 0.65, lastLen: 1.5, attack: 0.035, peak: 0.0942, partials: AIRY_GLINT },
+      urgent: { desc: "G and D, struck five times, speeding up.",
+        notes: seq([0, 0.2, 0.36, 0.48, 0.57], at => one([0, 7], 0.015, at)), ring: 0.36, lastLen: 2, attack: 0.015, peak: 0.0966, partials: AIRY_BRIGHT } } };
+
+  // the step scales how much higher and louder Attention and Urgent are than Gentle
+  const shiftsOf = (set, step) => set.shifts.map(x => Math.round(x * step / 100));
+  function build(set, level, s){
+    const lv = set.levels[level], li = LEVELS.findIndex(L => L.id === level);
+    const shift = shiftsOf(set, s.step)[li], k = 100 / s.speed;
+    return lv.notes.map((n, i) => {
+      const m = set.root + shift + s.pitch + n.s;
+      const longer = lv.lastOnly ? i === lv.notes.length - 1 : n.last;
+      return { m, f: hz(m), t: n.t * k, peak: lv.peak, attack: lv.attack,
+        len: lv.ring * s.ring / 100 * (longer ? (lv.lastLen || 1) : 1), partials: lv.partials };
+    });
+  }
+  function gainOf(level, s){
+    const L = LEVELS.find(x => x.id === level);
+    return s.volume / 100 * Math.pow(10, L.db * (s.step / 100 - 1) / 20);
+  }
+  function playNotes(ctx, dest, when, notes, gain){
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    g.connect(dest);
+    let end = when;
+    for (const n of notes) end = Math.max(end, note(ctx, g, when, n));
+    return end - when;
+  }
+  return { BOARD_LEVEL, GLASS, build, gainOf, playNotes };
+})();
+
+// the sliders of the Glass set in the mock: pitch in semitones, speed, ring length, volume
+// and the step between levels, in percent. They are the mock's own starting values, kept
+// as one constant so the person's exported settings can replace them
+const ALERT_TUNE = { pitch: 0, speed: 100, ring: 100, volume: 100, step: 100 };
+
+// the sound of a level, from when on ctx, through the board's output level; its length in
+// seconds
+function alertSound(ctx, when, level){
+  const out = ctx.createGain();
+  out.gain.value = alertVoice.BOARD_LEVEL;
+  out.connect(ctx.destination);
+  return alertVoice.playNotes(ctx, out, when, alertVoice.build(alertVoice.GLASS, level, ALERT_TUNE),
+    alertVoice.gainOf(level, ALERT_TUNE));
+}
+
+// every reading goes through here, with its cards, the board's clock and what the page has
+// seen, {first, at, clock}: the newest rang.at read for each card and the clock at the
+// reading before. It is the reply chime's own rule (chimeWatch). A card seen before rang
+// when its rang.at rose; a card new to the page rang when its rang.at is later than the
+// board's clock at the reading before; the first reading only sets the baseline. The newest
+// value is kept, so a reading that arrives late with older numbers changes nothing. Returns
+// each ring, {level, at}, and updates seen
+function alertRings(boxes, now,
+                    seen){
+  const rings = [], next = new Map();
+  for (const b of boxes || []){
+    const at = Number(b.rang && b.rang.at) || 0, was = seen.at.get(b.id);
+    if (!seen.first && b.rang && at > (was === undefined ? (seen.clock || Infinity) : was))
+      rings.push({ level: b.rang.level, at });
+    next.set(b.id, Math.max(at, was || 0));
+  }
+  seen.at = next;
+  seen.clock = Math.max(seen.clock, Number(now) || 0);
+  seen.first = false;
+  return rings;
+}
+// the level to play when several rang at once: urgent over attention over gentle, or null
+// when none is a level this page knows
+function alertLoudest(list){
+  const order = ["gentle", "attention", "urgent"];
+  let best = null;
+  for (const r of list || []){
+    const rank = order.indexOf(r.level);
+    if (rank >= 0 && (best === null || rank > order.indexOf(best))) best = r.level;
+  }
+  return best;
+}
+// ---- end of the sound a card's finished work asks for ---------------------------------

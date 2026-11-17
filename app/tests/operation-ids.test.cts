@@ -10,7 +10,6 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const net: typeof import("node:net") = require("node:net");
 const { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
@@ -27,17 +26,6 @@ let app: string;
 let port: number;
 let origin: string;
 let child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>;
-
-async function freePort() {
-  const probe = createServer() as FixtureAuthBoundServer;
-  await new Promise<void>((resolve, reject) => {
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", resolve);
-  });
-  const chosen = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
-  return chosen;
-}
 
 function patch(source: string, from: string, to: string) {
   const out = source.replace(from, to);

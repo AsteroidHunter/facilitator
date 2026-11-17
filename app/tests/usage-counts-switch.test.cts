@@ -61,7 +61,7 @@ for (const [name, view] of Object.entries(VIEWS)) {
     assert.ok(improvements.html.indexOf('id="fbbox"') >= 0 && improvements.html.indexOf('id="fbbox"') < improvements.html.indexOf('id="setusage"'),
       "the feedback box is not above the switch");
     // the same words on both pages
-    assert.match(improvements.html, /We collect basic usage counts, such as which device you used, whether you typed or spoke, and for how many minutes, along with daily token counts, to gauge the product's retention rate and its effect on token use\. What you type or say, and personal data such as the contents of a card or project names, are <em>never<\/em> collected\./);
+    assert.match(improvements.html, /Each day this shares a few counts with us, like which device you used, whether you typed or talked and for how long, and how many tokens you used, so we can see how Facilitator is used\. What you type or say, and personal data such as the contents of a card or project names, are <em>never<\/em> collected\./);
     assert.doesNotMatch(improvements.html, /README/, "the old caption is still there");
   });
 }
@@ -86,15 +86,18 @@ function macPage(stored: Record<string, string> = {}) {
     document: { getElementById: element, body: { classList: { add: c => classes.add(c), remove: c => classes.delete(c) } } },
     settingsStore: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)),
                      removeItem: k => store.delete(k) },
-    settingsOverlay: (host, source, opts) => { overlay = opts; return { open: () => opts.onOpen() } },
+    settingsOverlay: (host, source, opts) => { overlay = opts; return { open: () => opts.onOpen(), page: { shows: () => false, focus() {} } } },
     ComposeFormat: { enabled: () => false, setEnabled() {}, onChange() {}, preload() {} },
     waitNewestFirst: () => false, lastState: null, renderCarousel() {},   // the block beside this switch, not under test here
     fetch: async () => ({ ok: false }),   // the Profile section's reading, not under test here
-    feedbackBox: () => ({ setReady() {} }),   // the feedback box above the switch, tested in feedback-box.test.cjs
+    feedbackBox: () => ({ setReady() {} }),   // the feedback box above the switch, tested in feedback-box.test.cts
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),   // the bar's bug and its sheet, tested there too
     controlShiftEnter: () => false, bareControlEnter: () => false,
-    SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},   // the curse words switch, tested in curse-words-switch.test.cjs
+    SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},   // the curse words switch, tested in curse-words-switch.test.cts
     settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }),   // the Agents section's model pick and auto-handoff field, not under test here
+    // the agents' sign-in rows, tested in settings-sign-in-rows.test.cts; no Mac app is behind this window
+    window: {},
+    agentSignInRows: () => ({ read() {}, close() {}, lines: () => [], begin() {}, press() {}, stop() {}, isOpen: () => false }),
   } satisfies UsageCountsMacSandbox);
   vm.runInContext(between(MAC, "// ---- settings ----", "function buildHandles()"), context);
   const usage = element("setusage");
