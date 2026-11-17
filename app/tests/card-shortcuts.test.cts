@@ -451,10 +451,19 @@ test("option enter is no card key, alone or with control, command or shift", asy
 test("every page's Enter send and title save leaves out the Option key", async () => {
   for (const page of ["index.html", "m.html", "page.html", "card-logic.js"]) {
     const lines = (await readFile(path.join(ROOT, page), "utf8")).split("\n");
+    // a key listener that gives up on the Option key before anything else (the card link list's, which
+    // takes Enter and Tab with no modifier held) leaves out Option+Enter on the lines under that guard
+    const guarded = (at: number) => {
+      for (let back = at - 1; back >= Math.max(0, at - 8); back--) {
+        if (/altKey\) return;/.test(lines[back])) return true;
+        if (/addEventListener\(/.test(lines[back])) return false;
+      }
+      return false;
+    };
     lines.forEach((line, at) => {
       const send = /"Enter"/.test(line) && /shiftKey/.test(line);
       const save = /key === "Enter"/.test(line) && /commit\(\)/.test(line);
-      if (send || save) assert.ok(/altKey/.test(line), `${page}:${at + 1} lets Option+Enter through: ${line.trim()}`);
+      if (send || save) assert.ok(/altKey/.test(line) || guarded(at), `${page}:${at + 1} lets Option+Enter through: ${line.trim()}`);
     });
   }
   // the phone composer names the key on a line of its own
@@ -590,10 +599,11 @@ test("the magic box chord needs control and shift alone, and ignores repeats and
   }
 });
 
-test("command shift comma and period, and every other chord on the period, name nothing", async () => {
+test("command shift comma and period step back and forward through the cards shown, and every other chord on the period names nothing", async () => {
   const { resolve } = await shortcuts();
-  assert.equal(resolve(event("<", OLD_COMMA)), null, "the old card list chord is still named");
-  assert.equal(resolve(event(">", OLD_PERIOD)), null, "the old settings chord is still named");
+  // the chords that once opened the card list and the settings are the card trail's now (b421e8a0)
+  assert.deepEqual(plain(resolve(event("<", OLD_COMMA))), { action: "cardTrail", value: -1 }, "command shift comma is not the card trail back");
+  assert.deepEqual(plain(resolve(event(">", OLD_PERIOD))), { action: "cardTrail", value: 1 }, "command shift period is not the card trail forward");
   // control and shift alone are the magic box's (above)
   const held = [{}, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true },
                 { metaKey: true, shiftKey: true },
@@ -601,7 +611,10 @@ test("command shift comma and period, and every other chord on the period, name 
   for (const modifiers of held) {
     for (const key of [">", ".", "Dead", "Unidentified"]) {
       const got = resolve(event(key, { ...modifiers, code: "Period" }));
-      assert.equal(got, null, "Period with " + JSON.stringify(modifiers) + " named " + (got && got.action));
+      // command and shift alone are the card trail forward, whatever the key types
+      const trail = JSON.stringify(modifiers) === JSON.stringify({ metaKey: true, shiftKey: true });
+      assert.deepEqual(plain(got), trail ? { action: "cardTrail", value: 1 } : null,
+        "Period with " + JSON.stringify(modifiers) + " named " + (got && got.action));
     }
   }
 });
