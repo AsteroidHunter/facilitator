@@ -199,12 +199,16 @@ interface SigningAsked {
   keychain: string;
 }
 
-// the notary service's credentials (release.mjs): the App Store Connect API key file,
-// its key ID and its issuer, each empty when not given
+// the notary service's credentials (release.mjs), in two sets, each field empty (or left
+// out) when not given: the App Store Connect API key file, its key ID and its issuer; or
+// an Apple ID, its app-specific password and the Team ID
 interface NotaryAsked {
   key: string;
   keyId: string;
   issuer: string;
+  appleId?: string;
+  password?: string;
+  teamId?: string;
 }
 
 // one step of a release (release.mjs, releasePlan): its name, whether it runs, and why

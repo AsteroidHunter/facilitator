@@ -16,6 +16,10 @@
 //   FACILITATOR_NOTARY_KEY, FACILITATOR_NOTARY_KEY_ID, FACILITATOR_NOTARY_ISSUER
 //                              an App Store Connect API key file, its key ID and its
 //                              issuer ID; all three, with an identity, notarize
+//   FACILITATOR_NOTARY_APPLE_ID, FACILITATOR_NOTARY_PASSWORD, FACILITATOR_NOTARY_TEAM_ID
+//                              an Apple ID, its app-specific password and the Team ID;
+//                              all three, with an identity, notarize when the key's
+//                              three are not all set (the key is used when they are)
 // a missing credential skips the steps that need it, with one line saying so. the
 // file names and the addresses they are published at come from app/release-feed.json,
 // which the board reads too. build.mjs signs the release build with signHardened and
@@ -40,6 +44,12 @@ export const DMG_REQUIREMENTS = path.join(PROJECT, "scripts", "requirements-dmg.
 export const FEED_FILE = path.join(WORKTREE, "app", "release-feed.json");
 export const NOTARY_VARIABLES: Record<keyof NotaryAsked, string> = {
   key: "FACILITATOR_NOTARY_KEY", keyId: "FACILITATOR_NOTARY_KEY_ID", issuer: "FACILITATOR_NOTARY_ISSUER",
+  appleId: "FACILITATOR_NOTARY_APPLE_ID", password: "FACILITATOR_NOTARY_PASSWORD", teamId: "FACILITATOR_NOTARY_TEAM_ID",
+};
+// the two ways to log in to the notary service: the fields each one needs
+const NOTARY_LOGINS: Record<"key" | "appleId", (keyof NotaryAsked)[]> = {
+  key: ["key", "keyId", "issuer"],
+  appleId: ["appleId", "password", "teamId"],
 };
 // what every Mach-O file that is not the app's or a helper's own program is signed with
 const NO_ENTITLEMENTS = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" ' +
@@ -108,12 +118,49 @@ export function signingFrom(env: NodeJS.ProcessEnv = process.env): SigningAsked 
 }
 
 export function notaryFrom(env: NodeJS.ProcessEnv = process.env): NotaryAsked {
-  return { key: env[NOTARY_VARIABLES.key] || "", keyId: env[NOTARY_VARIABLES.keyId] || "", issuer: env[NOTARY_VARIABLES.issuer] || "" };
+  return {
+    key: env[NOTARY_VARIABLES.key] || "", keyId: env[NOTARY_VARIABLES.keyId] || "", issuer: env[NOTARY_VARIABLES.issuer] || "",
+    appleId: env[NOTARY_VARIABLES.appleId] || "", password: env[NOTARY_VARIABLES.password] || "", teamId: env[NOTARY_VARIABLES.teamId] || "",
+  };
 }
 
-// the names of the notary variables that are not set
+// the names of one login's variables that are not set
+function loginMissing(notary: NotaryAsked, login: "key" | "appleId"): string[] {
+  return NOTARY_LOGINS[login].filter(field => !notary[field]).map(field => NOTARY_VARIABLES[field]);
+}
+
+// which login the credentials give: the key's when its three values are all set, else
+// the Apple ID's when its three are, else none
+export function notaryLogin(notary: NotaryAsked): "key" | "appleId" | null {
+  if (loginMissing(notary, "key").length === 0) return "key";
+  if (loginMissing(notary, "appleId").length === 0) return "appleId";
+  return null;
+}
+
+// the names of the notary variables that are not set; none when either login is whole
 export function notaryMissing(notary: NotaryAsked): string[] {
-  return (["key", "keyId", "issuer"] as const).filter(field => !notary[field]).map(field => NOTARY_VARIABLES[field]);
+  return notaryLogin(notary) ? [] : [...loginMissing(notary, "key"), ...loginMissing(notary, "appleId")];
+}
+
+// the plain message when neither login is whole: what each one still needs
+function notaryNotSet(notary: NotaryAsked): string {
+  return "the notary credentials are not all set (the key login needs " + loginMissing(notary, "key").join(", ") +
+         "; the Apple ID login needs " + loginMissing(notary, "appleId").join(", ") + ")";
+}
+
+// notarytool's login arguments for submit and log; throws, naming what is missing, when
+// neither login is whole. the password is passed to notarytool and goes nowhere else
+export function notaryArguments(notary: NotaryAsked): string[] {
+  const login = notaryLogin(notary);
+  if (login === "key") return ["--key", notary.key, "--key-id", notary.keyId, "--issuer", notary.issuer];
+  if (login === "appleId") return ["--apple-id", notary.appleId || "", "--password", notary.password || "", "--team-id", notary.teamId || ""];
+  throw new Error(notaryNotSet(notary));
+}
+
+// a text with the password taken out, for anything notarytool said that is printed or
+// put in an error
+export function withoutPassword(text: string, notary: NotaryAsked): string {
+  return notary.password ? text.split(notary.password).join("<password>") : text;
 }
 
 // the steps of a release in their order, and which run: with no identity the app is
@@ -121,10 +168,9 @@ export function notaryMissing(notary: NotaryAsked): string[] {
 // is signed and the disk image too, and notarization and what needs it are skipped
 export function releasePlan(asked: SigningAsked, notary: NotaryAsked): ReleaseStep[] {
   const identity = !!asked.identity;
-  const missing = notaryMissing(notary);
-  const notarize = identity && missing.length === 0;
+  const notarize = identity && notaryLogin(notary) !== null;
   const notNotarized = !identity ? "no signing identity, so nothing is sent to Apple (FACILITATOR_SIGN_IDENTITY is not set)"
-                                 : `the notary credentials are not all set (${missing.join(", ")})`;
+                                 : notaryNotSet(notary);
   const step = (name: string, runs: boolean, skipped: string): ReleaseStep => runs ? { step: name, run: true } : { step: name, run: false, skipped };
   return [
     step("sign", true, ""),
@@ -577,6 +623,23 @@ async function makeDiskImage(app: string, dmg: string) {
 
 // --- the steps' commands ---
 
+// the disk image sent to Apple's notary service and waited for, with the login
+// notaryArguments picks; a rejection carries the service's log. whatever notarytool said
+// is put through withoutPassword before it reaches an error, which is all that is printed.
+// the command runs through the runner given, so the tests can read what it was asked
+export function submitForNotarization(dmg: string, notary: NotaryAsked, runner: typeof run) {
+  const credentials = notaryArguments(notary);
+  const sent = runner("/usr/bin/xcrun", ["notarytool", "submit", dmg, ...credentials, "--wait", "--output-format", "json"]);
+  let answer: { id?: string; status?: string; message?: string } = {};
+  try { answer = JSON.parse(sent.out.slice(sent.out.indexOf("{"))); } catch (e) { answer = {}; }
+  if (sent.status !== 0 || answer.status !== "Accepted") {
+    const log = answer.id ? runner("/usr/bin/xcrun", ["notarytool", "log", answer.id, ...credentials]).out : "";
+    throw new Error(withoutPassword(
+      `notarization ended ${answer.status || "with no answer"}: ${answer.message || sent.out.slice(-1000)} ${log.slice(-3000)}`, notary));
+  }
+  return { id: answer.id, status: answer.status };
+}
+
 export function commandTools(): ReleaseTools {
   return {
     sign: (app, asked, timestamp) => signHardened(app, asked, timestamp),
@@ -602,17 +665,7 @@ export function commandTools(): ReleaseTools {
       if (verified.status !== 0) throw new Error("the disk image's signature does not verify: " + verified.out);
       return { identity: "<FACILITATOR_SIGN_IDENTITY>", timestamp, verify: true };
     },
-    notarize(dmg, notary) {
-      const credentials = ["--key", notary.key, "--key-id", notary.keyId, "--issuer", notary.issuer];
-      const sent = run("/usr/bin/xcrun", ["notarytool", "submit", dmg, ...credentials, "--wait", "--output-format", "json"]);
-      let answer: { id?: string; status?: string; message?: string } = {};
-      try { answer = JSON.parse(sent.out.slice(sent.out.indexOf("{"))); } catch (e) { answer = {}; }
-      if (sent.status !== 0 || answer.status !== "Accepted") {
-        const log = answer.id ? run("/usr/bin/xcrun", ["notarytool", "log", answer.id, ...credentials]).out : "";
-        throw new Error(`notarization ended ${answer.status || "with no answer"}: ${answer.message || sent.out.slice(-1000)} ${log.slice(-3000)}`);
-      }
-      return { id: answer.id, status: answer.status };
-    },
+    notarize: (dmg, notary) => submitForNotarization(dmg, notary, run),
     staple(files) {
       const stapled = files.map(file => ({ file: path.basename(file), ...run("/usr/bin/xcrun", ["stapler", "staple", file]) }));
       const failed = stapled.filter(one => one.status !== 0);
@@ -724,7 +777,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(file
     const notary = notaryFrom();
     const job = releaseJob(arch, option(argv, "--app"));
     say("release", { arch, version: job.version, app: job.app, signing: asked.identity ? "identity" : "ad hoc",
-                     notary_missing: notaryMissing(notary),
+                     notary_login: notaryLogin(notary), notary_missing: notaryMissing(notary),
                      plan: releasePlan(asked, notary).map(step => (step.run ? step.step : `${step.step} (skipped)`)) });
     const files = await runRelease(job, asked, notary, commandTools());
     say("done", { dist: job.dist, files: files.map(file => file.name) });

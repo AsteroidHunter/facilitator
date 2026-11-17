@@ -34,11 +34,16 @@ name: release
 # Secrets are read only from the `release` environment's secrets, by the steps that
 # need them, as environment variables of that step: the certificate (base64 of the
 # .p12) FACILITATOR_CERT_P12_BASE64 and its password FACILITATOR_CERT_PASSWORD, a
-# password for the temporary keychain FACILITATOR_KEYCHAIN_PASSWORD, the App Store
-# Connect API key file's text FACILITATOR_NOTARY_KEY, its key id
-# FACILITATOR_NOTARY_KEY_ID and the issuer id FACILITATOR_NOTARY_ISSUER. Nothing
-# prints them; the certificate file and the key file are written under RUNNER_TEMP
-# and removed, with the keychain, in a final step that always runs. The workflow's
+# password for the temporary keychain FACILITATOR_KEYCHAIN_PASSWORD, and the login to
+# Apple's notary service, in either of two forms: the App Store Connect API key file's
+# text FACILITATOR_NOTARY_KEY, its key id FACILITATOR_NOTARY_KEY_ID and the issuer id
+# FACILITATOR_NOTARY_ISSUER; or an Apple ID FACILITATOR_NOTARY_APPLE_ID, its
+# app-specific password FACILITATOR_NOTARY_PASSWORD and the Team ID
+# FACILITATOR_NOTARY_TEAM_ID. The job uses the key when its three secrets are set, and
+# the Apple ID when they are not. Nothing prints them; the certificate file and the key
+# file (only when its secret is set) are written under RUNNER_TEMP and removed, with
+# the keychain, in a final step that always runs; the Apple ID's three are written
+# nowhere, and reach only the signing step's environment. The workflow's
 # token is passed only to the steps that write a release (GH_TOKEN of that step),
 # never to a build tool, and every checkout leaves no credentials in the clone.
 # Setup by hand, and the first run's unknowns: desktop/electron/README.md, "Releasing
@@ -191,18 +196,29 @@ jobs:
           echo "FACILITATOR_SIGN_IDENTITY=$names" >> "$GITHUB_ENV"
           echo "FACILITATOR_SIGN_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
 
-      - name: Write the notary key to a temporary file
+      - name: Write the notary key to a temporary file (only when its secret is set)
+        # a secret cannot be tested in an `if:`, so the step tests its own variable. With
+        # no key secret nothing is written, and the Apple ID's login is the one used
         env:
           NOTARY_KEY: ${{ secrets.FACILITATOR_NOTARY_KEY }}
         run: |
           set -euo pipefail
+          if [ -z "$NOTARY_KEY" ]; then
+            echo "No notary key secret is set, so no key file is written."
+            exit 0
+          fi
           ( umask 077; printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary-key.p8" )
           echo "FACILITATOR_NOTARY_KEY=$RUNNER_TEMP/notary-key.p8" >> "$GITHUB_ENV"
 
       - name: Sign, notarize and package both chips
+        # release.mjs logs in with the key file when its three values are set, and with
+        # the Apple ID when they are not (an empty secret reads as an empty variable)
         env:
           FACILITATOR_NOTARY_KEY_ID: ${{ secrets.FACILITATOR_NOTARY_KEY_ID }}
           FACILITATOR_NOTARY_ISSUER: ${{ secrets.FACILITATOR_NOTARY_ISSUER }}
+          FACILITATOR_NOTARY_APPLE_ID: ${{ secrets.FACILITATOR_NOTARY_APPLE_ID }}
+          FACILITATOR_NOTARY_PASSWORD: ${{ secrets.FACILITATOR_NOTARY_PASSWORD }}
+          FACILITATOR_NOTARY_TEAM_ID: ${{ secrets.FACILITATOR_NOTARY_TEAM_ID }}
         run: |
           set -euo pipefail
           for arch in arm64 x64; do

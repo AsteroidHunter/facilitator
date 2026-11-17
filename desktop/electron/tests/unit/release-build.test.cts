@@ -21,7 +21,7 @@ const BUILT = { source: "a".repeat(64), packages: "b".repeat(64) };
 
 // the shapes release.mjs takes, as its own types file (ts/types/scripts.d.ts) gives them
 type Asked = { identity: string; keychain: string };
-type Notary = { key: string; keyId: string; issuer: string };
+type Notary = { key: string; keyId: string; issuer: string; appleId?: string; password?: string; teamId?: string };
 type Step = { step: string; run: boolean; skipped?: string };
 type Line = { step: string; [field: string]: unknown };
 
@@ -122,6 +122,9 @@ test("each chip's files are named from the release feed, and the update file is 
 
 const NONE = { key: "", keyId: "", issuer: "" };
 const ALL = { key: "/keys/AuthKey_TEST.p8", keyId: "KEYID12345", issuer: "issuer-0000-1111" };
+const APPLE = { key: "", keyId: "", issuer: "", appleId: "dev@example.com", password: "abcd-efgh-ijkl-mnop", teamId: "TEAM123456" };
+const NOT_SET = "the notary credentials are not all set (the key login needs FACILITATOR_NOTARY_KEY, FACILITATOR_NOTARY_KEY_ID, " +
+  "FACILITATOR_NOTARY_ISSUER; the Apple ID login needs FACILITATOR_NOTARY_APPLE_ID, FACILITATOR_NOTARY_PASSWORD, FACILITATOR_NOTARY_TEAM_ID)";
 
 test("with no identity the app is signed ad hoc and nothing goes to Apple; an identity alone signs both", async () => {
   const { releasePlan, notaryMissing } = await import(RELEASE_MODULE);
@@ -135,17 +138,140 @@ test("with no identity the app is signed ad hoc and nothing goes to Apple; an id
   assert.match(skipped(adhoc).notarize, /no signing identity/);
   const signedOnly = releasePlan({ identity: "Facilitator Stand-in", keychain: "/k" }, NONE);
   assert.deepEqual(runs(signedOnly), ["sign", "verify", "disk image", "sign disk image", "zip", "check zip", "update file"]);
-  assert.equal(skipped(signedOnly).notarize,
-               "the notary credentials are not all set (FACILITATOR_NOTARY_KEY, FACILITATOR_NOTARY_KEY_ID, FACILITATOR_NOTARY_ISSUER)");
+  assert.equal(skipped(signedOnly).notarize, NOT_SET);
   assert.deepEqual(Object.keys(skipped(signedOnly)), ["notarize", "staple", "gatekeeper"]);
   const one = releasePlan({ identity: "Developer ID Application: A Person (ABCDE12345)", keychain: "" }, { ...ALL, issuer: "" });
-  assert.match(skipped(one).notarize, /\(FACILITATOR_NOTARY_ISSUER\)$/);
+  assert.match(skipped(one).notarize, /\(the key login needs FACILITATOR_NOTARY_ISSUER; the Apple ID login needs /);
   const full: Step[] = releasePlan({ identity: "Developer ID Application: A Person (ABCDE12345)", keychain: "" }, ALL);
   assert.deepEqual(runs(full), full.map(step => step.step));
   assert.deepEqual(notaryMissing(ALL), []);
+  // an Apple ID, its app-specific password and a Team ID notarize as the key does
+  const byAppleId: Step[] = releasePlan({ identity: "Developer ID Application: A Person (ABCDE12345)", keychain: "" }, APPLE);
+  assert.deepEqual(runs(byAppleId), byAppleId.map(step => step.step));
+  assert.deepEqual(notaryMissing(APPLE), []);
+});
+
+test("the key logs in when its three values are set, the Apple ID when they are not, and each builds notarytool's own arguments", async () => {
+  const { notaryFrom, notaryLogin, notaryArguments } = await import(RELEASE_MODULE);
+  assert.equal(notaryLogin(ALL), "key");
+  assert.deepEqual(notaryArguments(ALL), ["--key", ALL.key, "--key-id", ALL.keyId, "--issuer", ALL.issuer]);
+  assert.equal(notaryLogin(APPLE), "appleId");
+  assert.deepEqual(notaryArguments(APPLE), ["--apple-id", APPLE.appleId, "--password", APPLE.password, "--team-id", APPLE.teamId]);
+  // both sets whole: the key is used, as before
+  const both: Notary = { ...ALL, appleId: APPLE.appleId, password: APPLE.password, teamId: APPLE.teamId };
+  assert.equal(notaryLogin(both), "key");
+  assert.ok(!notaryArguments(both).includes("--password") && !notaryArguments(both).includes(APPLE.password));
+  // a key set that is not whole gives way to a whole Apple ID set, and a whole key set to nothing else
+  assert.equal(notaryLogin({ ...both, issuer: "" }), "appleId");
+  assert.equal(notaryLogin({ ...both, password: "" }), "key");
+  // the environment's names
+  assert.deepEqual(notaryFrom({ FACILITATOR_NOTARY_APPLE_ID: "a@b.c", FACILITATOR_NOTARY_PASSWORD: "pw", FACILITATOR_NOTARY_TEAM_ID: "T1" }),
+                   { key: "", keyId: "", issuer: "", appleId: "a@b.c", password: "pw", teamId: "T1" });
+  assert.deepEqual(notaryFrom({ FACILITATOR_NOTARY_KEY: "/k.p8", FACILITATOR_NOTARY_KEY_ID: "K", FACILITATOR_NOTARY_ISSUER: "I" }),
+                   { key: "/k.p8", keyId: "K", issuer: "I", appleId: "", password: "", teamId: "" });
+  assert.deepEqual(notaryFrom({}), { key: "", keyId: "", issuer: "", appleId: "", password: "", teamId: "" });
+});
+
+test("when neither set is whole, notarizing stops with a message naming what is missing, before any command runs", async () => {
+  const { notaryArguments, notaryMissing, submitForNotarization } = await import(RELEASE_MODULE);
+  assert.throws(() => notaryArguments(NONE), { message: NOT_SET });
+  const ran: string[][] = [];
+  const runner = (cmd: string, args: string[]) => { ran.push([cmd, ...args]); return { status: 0, out: "" }; };
+  assert.throws(() => submitForNotarization("/x/Facilitator.dmg", NONE, runner), { message: NOT_SET });
+  // an Apple ID without its password, and a key without its issuer: each names what it lacks, for both logins
+  const noPassword = { ...APPLE, password: "" };
+  assert.throws(() => submitForNotarization("/x/Facilitator.dmg", noPassword, runner),
+                /the key login needs FACILITATOR_NOTARY_KEY, FACILITATOR_NOTARY_KEY_ID, FACILITATOR_NOTARY_ISSUER; the Apple ID login needs FACILITATOR_NOTARY_PASSWORD\)$/);
+  assert.throws(() => notaryArguments({ ...ALL, issuer: "" }), /the key login needs FACILITATOR_NOTARY_ISSUER; the Apple ID login needs FACILITATOR_NOTARY_APPLE_ID, /);
+  assert.deepEqual(ran, []);
+  assert.deepEqual(notaryMissing(noPassword), ["FACILITATOR_NOTARY_KEY", "FACILITATOR_NOTARY_KEY_ID", "FACILITATOR_NOTARY_ISSUER",
+                                              "FACILITATOR_NOTARY_PASSWORD"]);
+});
+
+test("notarytool is asked to submit and to log with the login given, and the password is never in what is printed or thrown", async () => {
+  const { submitForNotarization, withoutPassword } = await import(RELEASE_MODULE);
+  const dmg = "/x/Facilitator-0.4.60.dmg";
+  const accepted = JSON.stringify({ id: "11111111-2222", status: "Accepted", message: "Processing complete" });
+  for (const [notary, flags, unwanted] of [
+    [ALL, ["--key", ALL.key, "--key-id", ALL.keyId, "--issuer", ALL.issuer], ["--apple-id", "--password", "--team-id"]],
+    [APPLE, ["--apple-id", APPLE.appleId, "--password", APPLE.password, "--team-id", APPLE.teamId], ["--key", "--key-id", "--issuer"]],
+  ] as [Notary, string[], string[]][]) {
+    // accepted: one submit, the answer's id and status, nothing more
+    const ran: string[][] = [];
+    const ok = submitForNotarization(dmg, notary, (cmd: string, args: string[]) => { ran.push([cmd, ...args]); return { status: 0, out: accepted }; });
+    assert.deepEqual(ran, [["/usr/bin/xcrun", "notarytool", "submit", dmg, ...flags, "--wait", "--output-format", "json"]]);
+    assert.deepEqual(ok, { id: "11111111-2222", status: "Accepted" });
+    for (const flag of unwanted) assert.ok(!ran[0].includes(flag), `${flag} passed with the other login`);
+  }
+  // rejected: the log is fetched with the same login, and whatever notarytool echoed of the password is taken out,
+  // whether the Apple ID logs in or the key does (both sets given)
+  const both: Notary = { ...ALL, appleId: APPLE.appleId, password: APPLE.password, teamId: APPLE.teamId };
+  for (const [notary, flags] of [
+    [APPLE, ["--apple-id", APPLE.appleId, "--password", APPLE.password, "--team-id", APPLE.teamId]],
+    [both, ["--key", ALL.key, "--key-id", ALL.keyId, "--issuer", ALL.issuer]],
+  ] as [Notary, string[]][]) {
+    const asked: string[][] = [];
+    const echoing = (cmd: string, args: string[]) => {
+      asked.push([cmd, ...args]);
+      const said = args.includes("log") ? `log: rejected, the password ${APPLE.password} was seen`
+                                        : JSON.stringify({ id: "11111111-2222", status: "Invalid", message: `not accepted, password ${APPLE.password}` });
+      return { status: args.includes("log") ? 0 : 1, out: said };
+    };
+    let thrown = "";
+    try { submitForNotarization(dmg, notary, echoing); } catch (error) { thrown = String((error as Error).message); }
+    assert.match(thrown, /^notarization ended Invalid: not accepted, password <password> log: rejected, the password <password> was seen$/);
+    assert.deepEqual(asked.map(call => call[2]), ["submit", "log"]);
+    assert.deepEqual(asked[1], ["/usr/bin/xcrun", "notarytool", "log", "11111111-2222", ...flags]);
+    assert.ok(!thrown.includes(APPLE.password), "the password is in the error");
+    // no answer at all: the raw output is what is thrown, and it is cleaned too
+    let silent = "";
+    try { submitForNotarization(dmg, notary, () => ({ status: 1, out: `Error: bad login ${APPLE.password}` })); } catch (error) { silent = String((error as Error).message); }
+    assert.match(silent, /^notarization ended with no answer: Error: bad login <password>\s*$/);
+  }
+  assert.equal(withoutPassword(`x ${APPLE.password} y ${APPLE.password}`, APPLE), "x <password> y <password>");
+  assert.equal(withoutPassword("nothing to take out", ALL), "nothing to take out");
+});
+
+test("a release that notarizes by Apple ID prints every step, and no line holds the password", async () => {
+  const { runRelease } = await import(RELEASE_MODULE);
+  const dist = fs.mkdtempSync(path.join(os.tmpdir(), "release-apple-id-"));
+  const job = { arch: "arm64", version: "0.4.60", app: path.join(dist, "Facilitator.app"), dist,
+                diskImage: path.join(dist, "Facilitator-0.4.60.dmg"), zip: path.join(dist, "Facilitator-darwin-arm64.zip"),
+                updateFile: path.join(dist, "Facilitator-darwin-arm64.json"), pubDate: "2026-11-08T12:00:00.000Z" };
+  try {
+    const calls: string[] = [];
+    const printed: string[] = [];
+    const given: Notary[] = [];
+    const tools = { ...standIns(calls), notarize: (_dmg: string, notary: Notary) => { given.push(notary); return note(calls, "notarize"); } };
+    await runRelease(job, { identity: "Developer ID Application: A Person (ABCDE12345)", keychain: "" }, APPLE, tools,
+                     (step: string, value: object) => printed.push(JSON.stringify({ step, ...value })));
+    assert.deepEqual(calls, ["sign", "verify", "disk image", "sign disk image", "notarize", "staple", "zip", "check zip", "gatekeeper", "update file"]);
+    assert.deepEqual(given, [APPLE]);
+    assert.ok(!printed.join("\n").includes(APPLE.password), "the password was printed");
+  } finally {
+    fs.rmSync(dist, { recursive: true, force: true });
+  }
+});
+
+test("the release job reads the Apple ID's three secrets from the environment into the signing step alone, and writes none to disk", () => {
+  const workflow = fs.readFileSync(path.resolve(PROJECT, "..", "..", ".github", "workflows", "release.yml"), "utf8");
+  const code = workflow.split("\n").filter(line => !/^\s*#/.test(line)).join("\n");
+  const steps = code.split(/^ {6}- name: /m);
+  const names = ["FACILITATOR_NOTARY_APPLE_ID", "FACILITATOR_NOTARY_PASSWORD", "FACILITATOR_NOTARY_TEAM_ID"];
+  const sign = steps.find(step => step.startsWith("Sign, notarize and package both chips")) || "";
+  for (const name of names) {
+    assert.equal(code.split(`secrets.${name}`).length - 1, 1, `${name} is read in one place`);
+    assert.ok(sign.includes(`${name}: \${{ secrets.${name} }}`), `${name} is an environment variable of the signing step`);
+  }
+  assert.ok(!/GITHUB_ENV[^\n]*(APPLE_ID|NOTARY_PASSWORD|TEAM_ID)|(APPLE_ID|NOTARY_PASSWORD|TEAM_ID)[^\n]*GITHUB_ENV/.test(code), "one of them goes to later steps");
+  assert.ok(!/>\s*"?\$RUNNER_TEMP[^\n]*(APPLE_ID|NOTARY_PASSWORD|TEAM_ID)|(APPLE_ID|NOTARY_PASSWORD|TEAM_ID)[^\n]*>\s*"?\$RUNNER_TEMP/.test(code), "one of them is written to a file");
+  // the key file is written only when its secret is set
+  const keyStep = steps.find(step => step.startsWith("Write the notary key")) || "";
+  assert.match(keyStep, /if \[ -z "\$NOTARY_KEY" \]; then[\s\S]*exit 0[\s\S]*fi[\s\S]*notary-key\.p8/);
 });
 
 // stand-in commands that record what they were asked and return a line
+function note(calls: string[], name: string, value: object = {}) { calls.push(name); return { stand_in: name, ...value }; }
 function standIns(calls: string[]) {
   const note = (name: string, value: object = {}) => { calls.push(name); return { stand_in: name, ...value }; };
   return {
