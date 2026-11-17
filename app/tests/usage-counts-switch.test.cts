@@ -61,7 +61,7 @@ for (const [name, view] of Object.entries(VIEWS)) {
     assert.ok(improvements.html.indexOf('id="fbbox"') >= 0 && improvements.html.indexOf('id="fbbox"') < improvements.html.indexOf('id="setusage"'),
       "the feedback box is not above the switch");
     // the same words on both pages
-    assert.match(improvements.html, /We collect basic usage counts, such as which device you used, whether you typed or spoke, and for how many minutes, along with daily token counts, to gauge the product's retention rate and its effect on token use\. What you type or say, and personal data such as the contents of a card or project names, are <em>never<\/em> collected\./);
+    assert.match(improvements.html, /Each day this shares a few counts with us, like which device you used, whether you typed or talked and for how long, and how many tokens you used, so we can see how Facilitator is used\. What you type or say, and personal data such as the contents of a card or project names, are <em>never<\/em> collected\./);
     assert.doesNotMatch(improvements.html, /README/, "the old caption is still there");
   });
 }

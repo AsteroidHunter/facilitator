@@ -241,8 +241,55 @@ class New(Base):
 
     def test_new_is_no_kind_for_the_trajectory_forms(self):
         self.assertEqual(S._card_ref_scan("new:: [[A b]] continues:: [[C d]]", 20),
-                         (["A b", "C d"], {"C d": "continues"}, {"A b"}))
+                         (["A b", "C d"], {"C d": "continues"}, {"A b"}, set()))
         self.assertEqual(S._card_ref_kinds("new:: [[A b]]"), {})
+
+
+class Asks(Base):
+    """asks for:: before a title (a question card, see question cards in server.py) is read as
+    the three forms are, keeps no kind and is no new:: mark."""
+
+    def test_asks_for_names_the_title_and_marks_it_asked(self):
+        self.assertEqual(S._card_ref_scan("asks for:: [[A b]]", 20), (["A b"], {}, set(), {"A b"}))
+        self.assertEqual(S._card_ref_asks("asks for:: [[A b]]"), {"A b"})
+        self.assertEqual(S._card_ref_kinds("asks for:: [[A b]]"), {})
+        self.assertEqual(S._card_ref_new("asks for:: [[A b]]"), set())
+
+    def test_in_any_case_and_spacing_and_inside_other_words(self):
+        for words in ("ASKS FOR::[[A b]]", "Asks   for::   [[A b]]", "asks\tfor:: [[A b]]",
+                      "- **asks for:: [[A b]]**", "> asks for:: [[A b]]", "This asks for:: [[A b]] today"):
+            self.assertEqual(S._card_ref_asks(words), {"A b"}, words)
+
+    def test_only_the_title_right_after_it_is_marked(self):
+        self.assertEqual(S._card_ref_scan("[[C d]] then asks for:: [[A b]] and [[E f]]", 20),
+                         (["C d", "A b", "E f"], {}, set(), {"A b"}))
+
+    def test_not_after_a_letter_not_split_from_its_title_and_not_the_other_forms_words(self):
+        for words in ("masks for:: [[A b]]", "asks for: [[A b]]", "asks for [[A b]]", "asks:: [[A b]]",
+                      "asks for:: and [[A b]]", "asks for:: *[[A b]]*", "asks for::\n[[A b]]"):
+            self.assertEqual(S._card_ref_asks(words), set(), words)
+        self.assertEqual(S._card_ref_scan("masks for:: [[A b]]", 20), (["A b"], {}, set(), set()))
+
+    def test_inside_code_or_behind_a_backslash_it_names_nothing(self):
+        for words in ("`asks for:: [[A b]]`", "asks for:: \\[[A b]]", "```\nasks for:: [[A b]]\n```",
+                      "    asks for:: [[A b]]"):
+            self.assertEqual(S._card_ref_scan(words, 20), ([], {}, set(), set()), words)
+
+    def test_next_to_split_from_each_keeps_its_own(self):
+        self.assertEqual(S._card_ref_scan("split from:: [[A b]] asks for:: [[C d]]", 20),
+                         (["A b", "C d"], {"A b": "split"}, set(), {"C d"}))
+        self.assertEqual(S._card_ref_scan("split from:: [[A b]]\nasks for:: [[A b]]", 20),
+                         (["A b"], {"A b": "split"}, set(), {"A b"}))
+
+    def test_a_title_no_other_card_has_is_refused_for_an_agent_even_when_far_from_every_title(self):
+        error = self.refused("asks for:: [[Quarterly budget review]]")
+        self.assertIn("[[Quarterly budget review]]", error)
+        self.assertIn("names no other card of this project on the board", error)
+
+    def test_a_title_from_another_project_is_refused_and_one_of_this_project_is_kept(self):
+        self.assertIn("names no other card of this project", self.refused("asks for:: [[Demo work]]"))
+        self.assertEqual(self.kept("asks for:: [[Mic check]]"), {"Mic check": "m102"})
+        self.assertEqual(S._asks_reading(S._box("m101")), {"asks": {"to": "m102", "ts": S._box("m101")["links"][0]["asked"]}})
 
 
 class Person(Base):

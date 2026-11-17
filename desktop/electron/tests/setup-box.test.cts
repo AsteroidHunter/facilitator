@@ -216,7 +216,7 @@ test("the box runs the installer, answers y and n as Terminal does, then the boa
       await until(info, PHONE);
       await type(info, "n");
       await until(info, "Facilitator is ready!");
-      await until(info, "Starting the board.");
+      await until(info, "Starting the board");
       if (SHOTS) await shot(info, "done.png");
       const all = flat(await lines(info));
       assert.match(all, /✓ facilitator command and agent skill installed/);
@@ -310,7 +310,7 @@ test("a board set up earlier is moved in with the move's steps in the setup box,
       for (const step of ["1. Finding your board", `✓ Found your board in ${fs.realpathSync(old)}.`, "2. Stopping your board",
                           "✓ Your board is stopped.", "3. Copying your cards and settings", "✓ Copied 1 file",
                           "4. Command and skill", "✓ The facilitator command in your terminal now opens the app's board.",
-                          `✦ ${MOVED}`, "Starting the board."]) {
+                          `✦ ${MOVED}`, "Starting the board"]) {
         const next = all.indexOf(step, at + 1);
         assert.ok(next > at, `${step} is missing or out of order: ${all}`);
         at = next;
@@ -398,7 +398,7 @@ test("with an agent left to sign in to, the sign-in box slides in beside the ins
       assert.equal(after.mode, "single");
       near(after.install.left + after.install.width / 2, after.window.width / 2, "the install box returns to the centre");
       await until(info, "Facilitator is ready!");
-      await until(info, "Starting the board.");
+      await until(info, "Starting the board");
       await shot(info, "sign-in-4-after.png");
       const all = flat(await lines(info));
       assert.ok(all.indexOf("✓ Signed in to Claude Code.") < all.indexOf("✓ Signed in to Codex."));

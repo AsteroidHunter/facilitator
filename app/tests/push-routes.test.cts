@@ -655,6 +655,27 @@ test("a reply under a live working flag waits, and the flag dropping hands the t
   assert.ok(card.turnTs > 0);
 });
 
+test("a reply on a question card pushes at once while its working card stays green, and a progress reply there sends none", async () => {
+  const working = await create("Working under a question");
+  const question = await create("The question about the work");
+  assert.equal((await post(`/working?box=${working}&v=1`)).status, 200);
+  const before = pushes.length;
+  assert.equal((await post(`/reply?box=${question}`, "asks for:: [[Working under a question]]\nWhich sender address?")).status, 200);
+  await pushesAfter(before + 1);
+  assert.equal(pushes.length, before + 1, "more than one push for one question");
+  const note = decryptPush(pushes[before]).notification;
+  assert.deepEqual({ box: note.data.box, title: note.title }, { box: question, title: "The question about the work" });
+  const boxes = (await api<BoardState>("/state")).body.boxes;
+  assert.equal(boxes.find(b => b.id === question)!.asks?.to, working, "the question card reads as asking about the working card");
+  assert.equal(boxes.find(b => b.id === working)!.state, "working", "the working card stays green");
+  assert.equal((await post(`/reply?box=${working}`, "half way through the move")).status, 200);
+  await noPushWithin(400);
+  const next = pushes.length;
+  assert.equal((await post(`/working?box=${working}&v=0`)).status, 200);
+  await pushesAfter(next + 1);
+  assert.equal(pushes.length, next + 1, "the flag dropping hands the working card's own turn over");
+});
+
 test("a working flag expiring while a reply waits hands the turn over with one push", async () => {
   const id = await create("Deferred until expiry");
   assert.equal((await post(`/working?box=${id}&v=1`)).status, 200);

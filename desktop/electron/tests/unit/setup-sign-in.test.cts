@@ -98,7 +98,7 @@ const words = process.argv.slice(2);
 fs.appendFileSync(path.join(bin, "download.runs"), JSON.stringify(words) + "\\n");
 const name = words[words.length - 1];
 const label = name === "codex" ? "Codex" : "Claude Code";
-process.stdout.write("Downloading Facilitator's copy of " + label + ".\\n");
+process.stdout.write("Downloading Facilitator's copy of " + label + "\\n");
 if (fs.existsSync(path.join(bin, "download.fails"))) { process.stdout.write("\u26a0 Facilitator's copy of " + label + " could not be downloaded: no network.\\n"); process.exit(1); }
 fs.writeFileSync(path.join(bin, "copy.downloaded"), "x");
 process.stdout.write("Facilitator's copy of " + label + " is ready.\\n");
@@ -564,7 +564,7 @@ test("Settings: with no copy downloaded the operator's download runs in the same
   assert.equal(h.runner.facts().phase, "preparing");
   await until(() => runs("claude") === 1);
   await until(() => h.text().includes("Opening browser to sign in"));
-  assert.ok(h.text().includes("Downloading Facilitator's copy of Claude Code."));
+  assert.ok(h.text().includes("Downloading Facilitator's copy of Claude Code"));
   assert.ok(h.text().includes("Facilitator's copy of Claude Code is ready."));
   assert.ok(h.text().indexOf("is ready.") < h.text().indexOf("Opening browser to sign in"), "the download's lines come before the sign-in's");
   assert.equal(h.types().includes("signin-reset"), false, "the box is not cleared between them");

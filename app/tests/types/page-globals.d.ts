@@ -348,6 +348,11 @@ declare var unfoldSelected: any;
 declare var unselectShown: any;
 declare var updateWatch: any;
 declare var validateActiveProject: any;
+// the question cards' globals (card-logic.js), which the page and row tests reach
+declare var askedFor: any;
+declare var questionKids: any;
+declare var questionNode: any;
+declare var questionRows: any;
 // viewPool: the section's cards, which the tests map over, so its result is an array
 declare var viewPool: (state: any) => any[];
 // viewPoolFor: a section's cards, which the tests map over, so its result is an array

@@ -1507,9 +1507,12 @@
      how far it still can, each capped at that depth by the script beside
      riseBand, so an edge with nothing past it stays at full ink and a section
      that fits wears no fade at all. a mask does not scroll with the rows.
-     scroll-padding keeps a row that is scrolled into view clear of both ramps */
+     scroll-padding keeps a row that is scrolled into view clear of both ramps.
+     --q-row is a ticket's height, the same as .trow's: the lengths of a question
+     card's step-in and line are shares of it (card-tokens.css) */
   .tikpane{flex:0 0 100%; min-width:0; height:100%; overflow-y:auto; overflow-x:hidden;
     display:flex; flex-direction:column; gap:var(--tik-gap);
+    --q-row:calc(var(--ch)*0.072);
     padding:calc(var(--edge-drawn) + var(--ch)*0.012)
             calc(var(--list-side) + var(--tik-inset-r))
             calc(var(--ch)*0.0096)
@@ -3079,14 +3082,16 @@
   body.focus #respnav.toleft{left:10px}
 
   /* The phone page owns every pixel in the narrow view. Keep the Mac's layout
-     boxes measurable underneath; inert prevents hidden controls taking input. */
+     boxes measurable underneath; inert prevents hidden controls taking input.
+     The cover over a move into the Mac app (#appmovecover) stands over it: the
+     phone page has no cover for the move. */
   #phoneview{position:fixed; inset:0; width:100%; height:100%; border:0; z-index:100000}
   #phoneview[hidden], #phoneviewstatus[hidden]{display:none}
   #phoneviewstatus{position:fixed; z-index:100001; bottom:12px;
     left:50%; transform:translateX(-50%); max-width:90vw; padding:9px 14px;
     color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:7px;
     font:13px/1.4 system-ui}
-  body.phoneview-active > :not(#phoneview):not(#phoneviewstatus):not(script){visibility:hidden !important}
+  body.phoneview-active > :not(#phoneview):not(#phoneviewstatus):not(#appmovecover):not(script){visibility:hidden !important}
   /* regions absent from the ui_3 drawing stay dormant regardless of their
      own rule bodies */
   body.focus #wsl, body.focus #taskbox,
@@ -4119,6 +4124,10 @@
      and under the phone view, the startup curtain, the offline line and the
      onboarding */
   #setupcover{z-index:99999}
+  /* the move into the Mac app (appMoveView): over the board's own "not answering" line, which
+     has no layer of its own over it, and over the narrow view (#phoneview), whose phone page
+     has no cover for the move; under the startup curtain */
+  #appmovecover{z-index:100001}
   /* the bubble flying out of a send (.sentmorph, card-tokens.css) is a child of
      the body too, and stands at its own 10000 over the board's layers, menus and
      lists, as it always has. the board's covers over that number (the leave
@@ -4698,7 +4707,7 @@
     </div>
     <div class="setrow">
       <label class="setlabel" for="setusage"><span>Share daily usage counts</span>
-        <small class="sethelp">We collect basic usage counts, such as which device you used, whether you typed or spoke, and for how many minutes, along with daily token counts, to gauge the product's retention rate and its effect on token use. What you type or say, and personal data such as the contents of a card or project names, are <em>never</em> collected.</small></label>
+        <small class="sethelp">Each day this shares a few counts with us, like which device you used, whether you typed or talked and for how long, and how many tokens you used, so we can see how Facilitator is used. What you type or say, and personal data such as the contents of a card or project names, are <em>never</em> collected.</small></label>
       <input type="checkbox" role="switch" id="setusage" checked>
     </div>
     <div class="setrow">
@@ -4805,7 +4814,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.0</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.3</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -7376,7 +7385,9 @@ function fitTicketList(){
   const cs = getComputedStyle(pane), rows = pane.children, first = rows[0];
   let need = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
   if (first){
-    // the rows share one height, so one read stands for all of them
+    // the rows share one height, so one read stands for all of them. a question
+    // card's row stands in a wrapper (.qkid) exactly as tall as the row and is never
+    // the first, so the pane's children are one height each all the same
     need += rows.length * parseFloat(getComputedStyle(first).height) + (rows.length - 1) * (parseFloat(cs.rowGap) || 0);
   }
   const fit = Math.ceil(need) + "px";
@@ -13375,8 +13386,12 @@ function carouselRow(state){
 // (syncSpinner, SPIN_FRAMES, spinGlyph) are shared with the phone page in card-logic.js
 // one section of the sheet: its own rows, its own scroll kept across a rebuild,
 // and the row-glide of survivors. drawn only when its own group's signature
-// changes, so a change in one section never rebuilds the others.
+// changes, so a change in one section never rebuilds the others. in Doing a
+// question card's row stands in a .qkid (questionNode) that holds it stepped in
+// under the card it asks about, with the line (card-tokens.css); the wrapper is
+// the pane's child, with the card's data-id, so the glide below moves it whole
 function paintTicketPane(pane, pool, view, state, laneSig){
+  const shape = view === "todo" ? questionRows(pool) : null;
   const sig = view + "|" + laneSig + "|" +
               pool.map(b => b.id + b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.done ? "d" : "") + b.pending +
                       // the state the row's colour is drawn from: the board can
@@ -13391,7 +13406,9 @@ function paintTicketPane(pane, pool, view, state, laneSig){
                       // the age the row shows ("5m", "3h"), not the minute: with
                       // hundreds of rows some minute turns on nearly every poll,
                       // which rebuilt the whole section while nothing shown changed
-                      shortAge(ticketTs(b)) + (b.agent || "")).join(",") +
+                      shortAge(ticketTs(b)) + (b.agent || "") +
+                      // a question card's step-in, and whether it is the last under its card
+                      (shape?.get(b.id) ? (shape.get(b.id).last ? "K" : "k") : "")).join(",") +
               "|" + selectedTask;
   if (pane.dataset.sig === sig) return;
   pane.dataset.sig = sig;
@@ -13406,7 +13423,9 @@ function paintTicketPane(pane, pool, view, state, laneSig){
   // redraw has run, and the ticket dropped back down before it rose again
   const kept = [...pane.children];
   const inPlace = kept.some(r => r.style?.transition) && kept.length === pool.length &&
-                  pool.every((b, i) => kept[i].dataset?.id === b.id);
+                  pool.every((b, i) => kept[i].dataset?.id === b.id &&
+                    kept[i].classList.contains("qkid") === !!shape?.get(b.id) &&
+                    (!shape?.get(b.id) || kept[i].classList.contains("qlast") === shape.get(b.id).last));
   const oldPos = {};
   if (!inPlace){
     for (const prev of kept) if (prev.dataset && prev.dataset.id) oldPos[prev.dataset.id] = prev.getBoundingClientRect().top;
@@ -13453,12 +13472,15 @@ function paintTicketPane(pane, pool, view, state, laneSig){
     // where it is; anywhere else on the row opens the card. the fold is read
     // off the row, since a row kept below may have taken a new face
     r.addEventListener("click", e => { if (r.classList.contains("testc") && onFold(r, e)) unfoldTicket(b.id); else select(b.id); });
-    if (!inPlace){ pane.appendChild(r); continue; }
+    const node = questionNode(r, shape?.get(b.id) || null);
+    if (!inPlace){ pane.appendChild(node); continue; }
     const old = kept[i];
-    if (!old.style.transition){ pane.replaceChild(r, old); continue; }
-    old.className = r.className;
-    old.textContent = "";
-    for (const part of [...r.children]) old.appendChild(part);
+    if (!old.style.transition){ pane.replaceChild(node, old); continue; }
+    // a gliding row keeps its node and takes the new face in place: inside its wrapper, if it has one
+    const face = old.classList.contains("qkid") ? old.firstElementChild : old;
+    face.className = r.className;
+    face.textContent = "";
+    for (const part of [...r.children]) face.appendChild(part);
   }
   pane.ages = ages;
   if (!pool.length) pane.appendChild(h("div", "tempty", view === "done" ? "no done chats yet" : view === "docked" ? "no docked chats yet" : view === "deferred" ? "no deferred chats yet" : "no open chats here"));
@@ -14221,12 +14243,15 @@ async function deskCopy(reading, pause){
 // itself again once; the board answers that open with its own page saying to
 // open the board in the Facilitator app. The mark kept for this tab stops a page
 // that is refused again from opening itself over and over, and the next good
-// reading lets it go
+// reading lets it go. While the move into the Mac app covers the page and asks
+// the port itself (appMoveView), the app's board turning this window away is the
+// move's end, which the cover says on its last message: the page does not open
+// itself again over it
 const LOCK_RELOAD_MARK = "facilitator-lock-reload";
 const LOCK_REFUSED = "the board's lock refused this window";
 function lockRefused(){
   try {
-    if (!sessionStorage.getItem(LOCK_RELOAD_MARK)){
+    if (!sessionStorage.getItem(LOCK_RELOAD_MARK) && !appMoves.asksPort()){
       sessionStorage.setItem(LOCK_RELOAD_MARK, "1");
       location.reload();
     }
@@ -14326,7 +14351,7 @@ const restart = restartCover({
     return !!at && (at.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
   },
   held: () => !!window.macPhoneHost?.active() || fileNavUnsaved(),
-  back: () => updates.mode() === "work" || updates.mode() === "told" || updates.mode() === "note",
+  back: () => updates.mode() === "work" || updates.mode() === "told" || updates.mode() === "note" || appMoves.isOpen(),
   reload: () => location.reload(),
 });
 
@@ -14406,10 +14431,13 @@ async function poll(timed = false){
     try { setupWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
+    try { appMoveWatch(clock); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
     try { speechWatch(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
-    try { if (!setupCover.isOpen()) crashNotices(clock.crashes, updates.mode() === "note"); } catch (e) {
+    try { if (!setupCover.isOpen() && !appMoves.isOpen()) crashNotices(clock.crashes, updates.mode() === "note"); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
     // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
@@ -14438,6 +14466,10 @@ async function poll(timed = false){
   try { setupWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
+  // and whether this board's move into the Mac app covers it
+  try { appMoveWatch(state); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
   // and whether speech to text is armed, on its own try for the same reason
   try { speechWatch(state); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
@@ -14445,7 +14477,7 @@ async function poll(timed = false){
   // and whether an agent that stopped unexpectedly has a pop-up to show (crashNotices,
   // card-logic.js), on its own try for the same reason; while the downloads the
   // agents wait on cover the board it waits for them, one screen at a time
-  try { if (!setupCover.isOpen()) crashNotices(state.crashes, updates.mode() === "note"); } catch (e) {
+  try { if (!setupCover.isOpen() && !appMoves.isOpen()) crashNotices(state.crashes, updates.mode() === "note"); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
@@ -15650,7 +15682,7 @@ const updates = updateView(document.body, {
   ...(window.facilitatorApp ? { restart: () => window.facilitatorApp.restartForUpdate() } : {}),
 });
 function updateWatch(state){
-  updates.see(state.update, !!state.onboarding || !!onboard.frame || setupCover.isOpen());
+  updates.see(state.update, !!state.onboarding || !!onboard.frame || setupCover.isOpen() || appMoves.isOpen());
   // the update's progress coming up over a cover that was up puts the cover away:
   // one screen at a time
   restart.recheck();
@@ -15667,8 +15699,28 @@ const setupCover = setupView(document.body, {
   refresh: () => poll(),
 });
 function setupWatch(state){
-  setupCover.see(state.setup, !!state.onboarding || !!onboard.frame || updates.mode() !== "shut" ||
+  setupCover.see(state.setup, !!state.onboarding || !!onboard.frame || updates.mode() !== "shut" || appMoves.isOpen() ||
     document.body.classList.contains("phoneview-active"));
+}
+
+// ---- the move into the Mac app -------------------------------------------------
+// the cover over the whole board while this Chrome-version board moves into the Mac app
+// (appMoveView in card-logic.js), put up by the board's readings (appMove) from the moment the
+// update asks for it. it stands over every screen of the page, the board's own "not answering"
+// line and the restart cover included, which stay back while it shows, so the person sees the
+// move and its last message and not a board that went quiet; and it holds back the update's
+// pop-up and the downloads' cover, one screen at a time. only the Mac board's page has it: the
+// phone's page does not, so it stands over the Mac's narrow view too, which shows the phone's page.
+// its own watch asks the port (GET /app-move) once the app is opened, since the board these
+// readings come from is stopped for the app's
+const appMoves = appMoveView(document.body, {
+  ask: () => fetch("/app-move", { cache: "no-store", signal: AbortSignal.timeout(2000) })
+    .then(async r => ({ status: r.status, body: r.ok ? await r.json() : null })).catch(() => null),
+  again: () => fetch("/app-move/again", { method: "POST" }).then(r => r.status).catch(() => 0),
+  refresh: () => poll(),
+});
+function appMoveWatch(state){
+  appMoves.see(state.appMove, !!state.onboarding || !!onboard.frame);
 }
 
 // ---- speech to text --------------------------------------------------------

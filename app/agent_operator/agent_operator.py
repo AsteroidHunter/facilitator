@@ -981,14 +981,14 @@ def unsigned(answers, folder):
 def download_copy(name, entry, folder):
     """Facilitator's own copy of one agent, downloaded into the operator folder, in the words
     setup and Settings show: "X is ready." alone when the copy is there already, else
-    "Downloading X." and then "X is ready.". Returns 0, or 1 after printing the reason of a
+    "Downloading X" and then "X is ready.". Returns 0, or 1 after printing the reason of a
     download that failed, its first line after a warning sign and the rest indented."""
     import agents
     label = agents.copy_of(entry["label"])
     if agents.installed(name, entry, folder=folder) is not None:
         print("%s is ready." % label)
         return 0
-    print("Downloading %s." % label)
+    print("Downloading %s" % label)
     sys.stdout.flush()
     try:
         agents.install(name, entry, folder)
@@ -1112,7 +1112,7 @@ def sign_in_command(words):
       state, and nothing for an agent that is used already.
 
     --download NAME: downloads Facilitator's copy of that agent, used or not, as setup does,
-      printing "Downloading Facilitator's copy of X." and "Facilitator's copy of X is ready.";
+      printing "Downloading Facilitator's copy of X" and "Facilitator's copy of X is ready.";
       a failure prints its reason after a warning sign and exits 1."""
     import acp
     import agents

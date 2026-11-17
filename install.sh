@@ -288,7 +288,7 @@ move_steps() {
   printf '\n'
   ok "Found your board in $old."
   FACILITATOR_INTERNAL_INSTALL=1 "$PY" "$REPO/facilitator" _move-from "$old" --steps || exit 1
-  printf '\nStarting the board.\n'
+  printf '\nStarting the board\n'
   exit 0
 }
 
@@ -436,7 +436,7 @@ fi
 
 printf '\n%s✦%s Facilitator is ready!\n\n' "$GREEN" "$RESET"
 if [ "$APP_MODE" -eq 1 ]; then
-  printf 'Starting the board.\n'
+  printf 'Starting the board\n'
   exit 0
 fi
 printf '%sNext steps:%s\n\n' "$BOLD" "$RESET"

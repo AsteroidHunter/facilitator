@@ -257,17 +257,21 @@
   // card in the Bin or deleted. A waiting title is always drawn as typed.
   let cardTitles = null;
   const CARD_LINK = /\[\[([^\[\]\n]+)\]\]/y;
-  // The word and two colons that make a title a trajectory one: continues::, split from:: or
-  // merged into::, with any spaces after them, in any case, and not after a letter or a
-  // digit (server.py, cards named in messages). When the title behind it is drawn
+  // The word and two colons that make a title a trajectory one: continues::, split from::,
+  // merged into:: or asks for::, with any spaces after them, in any case, and not after a letter
+  // or a digit (server.py, cards named in messages). When the title behind it is drawn
   // as a card link, or as a waiting one, the word and the colons are not drawn as typed: the
   // title is drawn in one short line in parentheses saying what was done, "(Continued from
-  // Title.)", "(Split from Title.)" or "(Merged into Title.)", the title being the same link
-  // or the same faint title as anywhere else. When it is not (no refs, a title no card is named
-  // by, code), the characters stay as typed. new:: before a title, which marks a card still to
-  // be made, is read and left out: the title stands as any other does.
-  const CARD_FORM = /(continues|split[ \t]+from|merged[ \t]+into|new)::[ \t]*(?=\[\[)/iy;
-  const CARD_FORM_SAID = { c: "Continued from", s: "Split from", m: "Merged into" };
+  // Title.)", "(Split from Title.)" or "(Merged into Title.)", or in italics with no
+  // parentheses for asks for::, "Asks for Title.", the title being the same link or the
+  // same faint title as anywhere else. When it is not (no refs, a
+  // title no card is named by, code), the characters stay as typed. new:: before a title, which
+  // marks a card still to be made, is read and left out: the title stands as any other does.
+  const CARD_FORM = /(continues|split[ \t]+from|merged[ \t]+into|asks[ \t]+for|new)::[ \t]*(?=\[\[)/iy;
+  // what is drawn before and after the title, by the form's first letter
+  const CARD_FORM_SAID = {
+    a: ["<em>Asks for ", ".</em>"], c: ["(Continued from ", ".)"], s: ["(Split from ", ".)"], m: ["(Merged into ", ".)"],
+  };
   const WORD_BEFORE = /[\p{L}\p{N}]$/u;
 
   function plainAlt(label) {
@@ -309,10 +313,11 @@
 
       // a card named by its title: the title drawn as a link to the card the
       // board found for it, with the card's id on it for the page to open. a title
-      // written directly after continues::, split from:: or merged into:: is the same
-      // link, drawn in a short line in parentheses saying what was done; after new:: it is the
-      // same link, drawn without the word and the colons
-      if (cardRefs && (text[i] === "[" && text[i + 1] === "[" || /[cCsSmMnN]/.test(text[i]))) {
+      // written directly after continues::, split from::, merged into:: or asks for:: is the
+      // same link, drawn in a short line saying what was done (in parentheses, or in italics
+      // for asks for::); after new:: it is
+      // the same link, drawn without the word and the colons
+      if (cardRefs && (text[i] === "[" && text[i + 1] === "[" || /[aAcCsSmMnN]/.test(text[i]))) {
         let at = i;
         let opening = "";
         let closing = "";
@@ -322,10 +327,7 @@
           if (form) {
             at = i + form[0].length;
             const said = CARD_FORM_SAID[form[1][0].toLowerCase()];
-            if (said) {
-              opening = "(" + said + " ";
-              closing = ".)";
-            }
+            if (said) [opening, closing] = said;
           }
         }
         if (text[at] === "[" && text[at + 1] === "[") {

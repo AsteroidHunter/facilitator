@@ -66,10 +66,15 @@
   facilitator status
       one-line board state, saying when the Facilitator app runs it
   facilitator app install
-      build the Facilitator Mac app from this checkout's desktop/electron and
-      put it in ~/Applications; facilitator run opens it from then on. The app
-      owns the board: it keeps it running with its window closed and stops it
-      at Quit. Needs node and npm.
+      in a cloned folder that is not a developer's: download the Facilitator
+      Mac app for this Mac from GitHub, check its signature, put it in
+      /Applications (in ~/Applications when /Applications cannot be written)
+      and open it; the app moves this folder's board in, and facilitator run
+      opens it from then on. The app owns the board: it keeps it running with
+      its window closed and stops it at Quit. In a developer's folder (one set
+      up with tests or a built app): build the app from this checkout's
+      desktop/electron with node and npm and put it in ~/Applications, as
+      before.
   facilitator app restart [--dry-run]
       build the app again when its code here changed since your copy was
       built, close the running copy with the board left running, put the new
@@ -4308,10 +4313,13 @@ def cmd_install(args):
 APP_HELP = """usage: facilitator app install
        facilitator app restart [--dry-run]
 
-install: build the Facilitator Mac app from this checkout's desktop/electron and
-put it in ~/Applications as Facilitator, then note it in data/desktop-app.json so
-facilitator run opens it. Needs node and npm. Open it once while the board runs
-and it takes the board over; from then on Quit stops the board.
+install: download the Facilitator app for this Mac from GitHub, check its
+signature, put it in /Applications (in ~/Applications when /Applications cannot
+be written) and open it; the app moves this folder's board in. When
+Facilitator's own signed app is already in one of those folders, it is used and
+nothing is downloaded; another app named Facilitator there stops the install. In
+a developer's folder (one set up with tests or a built app), it builds the app
+from desktop/electron with node and npm and puts it in ~/Applications as before.
 
 restart: build the app again when its code here changed since your copy was
 built, close the running copy with the board left running, put the new copy in
@@ -4360,6 +4368,15 @@ def cmd_app(args):
         return
     if args[1:] != ["install"]:
         sys.exit(APP_HELP)
+    if not UNO_CHECKOUT:
+        if app_layout():
+            print(APP_OWN_BOARD)
+            return
+        # a cloned folder that is not a developer's moves into the app the update downloads, with
+        # no node; a developer's keeps building it here
+        if app_move_may():
+            state = run_app_move()
+            sys.exit(0 if state and state.get("state") == "moved" else 1)
     if UNO_CHECKOUT:
         npm, node, env = app_npm(), app_node(), app_tool_env()
     else:
@@ -5110,7 +5127,16 @@ older uv stops the update with one line. A board running on the old .venv is
 stopped before the rebuild and started again after. Otherwise restarts the
 board only when it is running and the pull changed the board's own code (a
 Python file in app/ or a requirements file) or update steps ran; when only
-pages changed, the board keeps running and a reload shows them."""
+pages changed, the board keeps running and a reload shows them.
+
+A cloned folder that is not a developer's moves into the Facilitator Mac app
+with its update: a numbered step asks for it, and the board, on its new code,
+downloads the app for this Mac, checks its signature, puts it in /Applications
+(~/Applications when /Applications cannot be written) and opens it, which moves
+the board in. Run in a terminal, the update shows those steps itself after the
+board's, or follows the board's run of them; a move that fails does not fail
+the update, and is tried again by itself the next time the board starts and
+with each daily look, or at once with facilitator app install."""
 
 
 def run_git(*args, env=None, given=None):
@@ -5387,13 +5413,29 @@ def release_base(commit, tag):
     return parent, None
 
 
+def release_team_at(commit):
+    """The team_id the release feed (app/release-feed.json) holds in that commit, or None when
+    the file is missing, unreadable or names none."""
+    shown = run_git("show", f"{commit}:app/release-feed.json")
+    if shown.returncode != 0:
+        return None
+    try:
+        feed = json.loads(shown.stdout)
+    except ValueError:
+        return None
+    return feed.get("team_id") if isinstance(feed, dict) else None
+
+
 def cmd_release_check(args):
     """The internal `_release-check <commit> [--tag <tag>]`, for the release job
     on GitHub: exit 0 and one JSON line only when that commit is one a release
     key signed, judged as `facilitator update` judges it (newest_signed) against
     the list the previous release tag holds, so a key added by an unsigned
     commit, or by the commit itself, signs nothing; and, with --tag, when the tag
-    is vMAJOR.MINOR.PATCH and equals the version label in that commit."""
+    is vMAJOR.MINOR.PATCH and equals the version label in that commit, and the
+    release feed in it holds the publisher's Team ID, which the app's downloads check every
+    app against (app_download.py). The practice path, with no --tag, never asks
+    for it."""
     words = args[1:]
     tag = None
     if "--tag" in words:
@@ -5416,6 +5458,13 @@ def cmd_release_check(args):
             refuse(f"{tag!r} is not a version tag (vMAJOR.MINOR.PATCH)")
         if label != tag:
             refuse(f"tag {tag} does not equal the version label {label} in {commit[:12]}")
+        # the app the release holds is checked by the Chrome-version board against the publisher's Team ID
+        # (app_download.py), which the release feed in this commit names; until it does, no
+        # release is made
+        team = release_team_at(commit)
+        if not isinstance(team, str) or not re.fullmatch(r"[A-Z0-9]{10}", team):
+            refuse(f"the release feed in {commit[:12]} holds no Team ID (ten capital letters or digits), "
+                   "so the app's downloads could not check the app")
     base, base_tag = release_base(commit, tag)
     if not base:
         refuse("the commit has no earlier commit whose signers list could judge it")
@@ -5716,22 +5765,36 @@ def cmd_move_from(args):
         installer_step(move_with_steps, args[1])
         return
     try:
-        app_move.move_from(args[1], CLONE, statusline=statusline_retire)
+        app_move.move_from(args[1], CLONE, statusline=statusline_retire, restart_old=restart_old_wanted(args[1]))
     except app_move.Refused as refused:
+        app_move.note_failed(CLONE, args[1], refused.headline)
         print(refused.headline, file=sys.stderr)
         if refused.raw:
             print("  " + refused.raw, file=sys.stderr)
         sys.exit(refused.code)
+    app_move.note_done(CLONE, args[1])
     print(MOVED_LINE)
+
+
+def restart_old_wanted(old):
+    """Whether a move of this folder that is refused after its board was stopped starts that board
+    again: only when the note the Chrome-version board left names this folder and says the board
+    was up. The download route, which leaves no note, never does."""
+    import app_move
+    note = app_move.note_naming(CLONE, old)
+    return bool(note and note.get("board_up") is True)
 
 
 def move_with_steps(old):
     import app_move
     try:
-        app_move.move_from(old, CLONE, say=say_move_step, statusline=statusline_retire)
+        app_move.move_from(old, CLONE, say=say_move_step, statusline=statusline_retire,
+                           restart_old=restart_old_wanted(old))
     except app_move.Refused as refused:
+        app_move.note_failed(CLONE, old, refused.headline)
         sys.stdout.flush()
         sys.exit(problem(refused.headline, *([code_block(refused.raw)] if refused.raw else [])))
+    app_move.note_done(CLONE, old)
     print()
     print(f"{style('38;2;0;114;0', '✦')} {MOVED_LINE}")
 
@@ -5747,9 +5810,159 @@ def cmd_old_board(args):
         sys.exit("facilitator _old-board runs only in the Facilitator app's board folder.")
     if len(args) != 1:
         sys.exit("usage: facilitator _old-board")
-    found = app_move.find_old_clone(CLONE)
+    # the note the Chrome-version board's update leaves names the folder to move in, and is
+    # looked at before the links
+    found = app_move.noted_old(CLONE) or app_move.find_old_clone(CLONE)
     if found is not None:
         print(found)
+
+
+# --- the move into the Mac app (app_download.py) -------------------------------------
+#
+# `facilitator _app-move` is one run of it for this cloned folder: the board starts it at
+# its start and with each daily update look, and `facilitator update` and
+# `facilitator app install` run it themselves (or follow the one the board started). The
+# causes' lines in APP_MOVE_WHY are the cover's words (card-logic.ts, a test keeps the two
+# the same), OK'd by the person; a failure's line goes with the cause's word
+# (app_download.WHYS). The other words below show only in the terminal and are final; a line
+# said while the work goes on ends with no full stop.
+APP_MOVE_WHY = {
+    "network": "The Facilitator app could not be downloaded. Check that the Mac is connected to the internet, then try again.",
+    "server": "The Facilitator app could not be downloaded, because the download site did not answer properly. Try again in a few minutes.",
+    "checksum": "The download of the Facilitator app did not match its fingerprint, so none of it was kept. Try again.",
+    "disk": "There is not enough free space on the Mac for the Facilitator app. Free up some space, then try again.",
+    "signature": "The downloaded app is not signed by Facilitator's developer, so none of it was kept. Try again.",
+    "install": "The Facilitator app could not be put in your Applications folder. Try again.",
+    "other-app": "Your Applications folder already holds a different app named Facilitator, so nothing was installed. Move it to the Trash, then try again.",
+    "holds-board": "The Facilitator app on this Mac already has a board of its own, so this board was not moved into it.",
+    "open": "Facilitator is in your Applications folder but did not open. Try again.",
+    "closed": "Facilitator closed before it moved your board in. Try again to open it.",
+    "move": "Facilitator could not move your board in. Its window says why and has its own Try again.",
+    "other": "The Facilitator app could not be set up. Try again.",
+}
+APP_MOVE_TITLE = "The Facilitator app"
+APP_MOVE_ABOUT = "Facilitator now runs as a Mac app. This installs it and moves your board into it."
+APP_MOVE_DOWNLOADING = "Downloading the Facilitator app"
+APP_MOVE_DOWNLOADED = "Downloaded the Facilitator app ({size})."
+APP_MOVE_SIGNED = "It is signed by Facilitator's developer and approved by Apple."
+APP_MOVE_PLACED = "Put Facilitator in {folder}."
+APP_MOVE_OPENING = "Opening Facilitator. It moves your cards and settings in"
+APP_MOVE_DONE = "Your board is in the Facilitator app now. Open Facilitator from your Applications folder from now on."
+APP_MOVE_LATER = "  Facilitator tries again the next time the board starts. To try again now, run: facilitator app install"
+# facilitator app install in the app's own board folder
+APP_OWN_BOARD = "This is the Facilitator app's own board, so there is nothing to install."
+
+
+class AppMoveNarrator:
+    """The move's lines on the terminal, told from the state file's states as the job writes them
+    (or as another job's are followed): the section's title and one sentence, a spinner while
+    the download goes, a tick for each step that is over, and, for a failure, its warning line
+    and when it is tried again. A step the job skipped (the app was already there) says nothing."""
+
+    def __init__(self, title=APP_MOVE_TITLE):
+        self.title, self.stage, self.began, self.spinner, self.told = title, None, False, None, set()
+
+    def stop_spinner(self):
+        if self.spinner is not None:
+            self.spinner.stop()
+            self.spinner = None
+
+    def update(self, state):
+        if not self.began:
+            self.began = True
+            if self.title:
+                section(self.title)
+            print(APP_MOVE_ABOUT)
+        kind, stage = state.get("state"), state.get("stage")
+        if kind == "running" and stage != self.stage:
+            if stage == "downloading":
+                self.spinner = Spinner(APP_MOVE_DOWNLOADING)
+                self.spinner.start()
+                self.told.add("downloading")
+            elif stage == "checking":
+                self.stop_spinner()
+                ok(APP_MOVE_DOWNLOADED.format(size=human_size(state.get("total") or state.get("done") or 0)))
+            elif stage == "installing":
+                ok(APP_MOVE_SIGNED)
+            elif stage == "opening":
+                if "downloading" in self.told:
+                    ok(APP_MOVE_PLACED.format(folder=os.path.dirname(state.get("bundle") or "")))
+                print(APP_MOVE_OPENING, flush=True)
+            self.stage = stage
+        elif kind == "moved":
+            ok(APP_MOVE_DONE)
+        elif kind == "failed":
+            self.stop_spinner()
+            import app_download
+            why = state.get("why") if state.get("why") in APP_MOVE_WHY else "other"
+            print(f"\N{WARNING SIGN} {APP_MOVE_WHY[why]}", file=sys.stderr, flush=True)
+            if why in app_download.AUTOMATIC:
+                print(APP_MOVE_LATER, file=sys.stderr, flush=True)
+
+
+def app_move_board_up():
+    """Whether this folder's board answers on its port right now, for the note the app reads."""
+    try:
+        return board_running(board_port())
+    except (SystemExit, Exception):
+        return False
+
+
+def app_move_may():
+    """Whether this folder's board may move into the Mac app: app_download.may_move, and False for a
+    copy of the program that has no app_download.py."""
+    try:
+        import app_download
+    except ImportError:
+        return False
+    return app_download.may_move(CLONE)
+
+
+def app_move_wanted():
+    """Whether the update, run in a terminal, has the move into the app to do: its state file says
+    wanted or failed, and this folder may move. Not for an update the board started (the board,
+    restarted onto the new code, starts the job itself), and not for a checkout whose copy of
+    the program has no app_download.py."""
+    if FROM_BOARD:
+        return False
+    try:
+        record = json.loads((DATA / "app-move.json").read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(record, dict) or record.get("state") not in ("wanted", "failed"):
+        return False
+    try:
+        import app_download
+    except ImportError:
+        return False
+    return app_download.may_move(CLONE)
+
+
+def run_app_move(title=APP_MOVE_TITLE):
+    """The job in this process, or the state of the one that holds the lock followed, with the
+    narrator's lines. Returns the state it ended in."""
+    import app_download
+    narrator = AppMoveNarrator(title)
+    try:
+        return app_download.run_or_follow(CLONE, observe=narrator.update, board_up=app_move_board_up)
+    finally:
+        narrator.stop_spinner()
+
+
+def cmd_app_move(args):
+    """The internal `_app-move`: one run of the move into the Mac app for this folder, on the
+    board's Python. Prints the section's lines only on a terminal; exits 0 for moved, 1 otherwise."""
+    if len(args) != 1:
+        sys.exit("usage: facilitator _app-move")
+    on_app_env()
+    import app_download
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    if sys.stdout.isatty():
+        state = run_app_move()
+    else:
+        state = app_download.run_or_follow(CLONE, board_up=app_move_board_up)
+    sys.exit(0 if state and state.get("state") == "moved" else 1)
 
 
 def cmd_move_check(args):
@@ -6078,6 +6291,14 @@ def cmd_update_steps(args):
         restarted = restart_board(pulled, stopped, needed=needed)
     finish_move(moved)
     app_brought_in = bring_in_app_after_pull(pulled)
+    # the move into the Mac app, when the update step asked for it and this update is run in a
+    # terminal: after the board's section, its own, closing the update on its last line. An
+    # update the board started leaves it to the board, which starts the job on the new code
+    app_moved = False
+    if app_move_wanted():
+        section(f"{number + 2}. {APP_MOVE_TITLE}")
+        run_app_move(title=None)
+        app_moved = True
 
     new_version = board_version()
     green = style("38;2;0;114;0", "✦")
@@ -6086,7 +6307,9 @@ def cmd_update_steps(args):
         print(f"{green} Facilitator updated.\n")
         print(f"Old version: {old_version or 'unknown'}")
         print(f"New version: {new_version}\n")
-        if reloaded_in_app:
+        if app_moved:
+            pass    # the section's last line has said what to do now
+        elif reloaded_in_app:
             print("The board has reloaded in the app. Reopen the phone app.\n")
         else:
             print("Reload the board in the app (Command + R) and reopen the phone app.\n")
@@ -6142,7 +6365,7 @@ class Spinner:
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()
         else:
-            print(self.label + ".", flush=True)
+            print(self.label, flush=True)
 
     def draw(self, n):
         sys.stdout.write("\r\033[2K" + SPINNER_FRAMES[n % len(SPINNER_FRAMES)] + " " + self.label)
@@ -6198,9 +6421,9 @@ def cmd_agents(args):
             if spinner is not None:
                 spinner.stop()
                 spinner = None
-            if line.startswith("Downloading ") and line.endswith("."):
+            if line.startswith("Downloading "):
                 # one line while it downloads, which the next line replaces
-                spinner = Spinner(line[:-1])
+                spinner = Spinner(line)
                 spinner.start()
                 continue
             if line.startswith("\N{WARNING SIGN} "):
@@ -6323,6 +6546,8 @@ def run_command(args):
         cmd_release_check(args)
     elif cmd == "_move-check":
         cmd_move_check(args)
+    elif cmd == "_app-move":
+        cmd_app_move(args)
     elif cmd == "_old-board":
         cmd_old_board(args)
     elif cmd == "_uno-program":
