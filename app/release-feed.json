@@ -7,6 +7,6 @@
   "zip": "Facilitator-darwin-{arch}.zip",
   "update_file": "Facilitator-darwin-{arch}.json",
   "update_address": "https://github.com/{repository}/releases/download/{update_tag}/{file}",
-  "team_id": null,
+  "team_id": "G5L8PW7U7P",
   "release_api": "https://api.github.com/repos/{repository}/releases/tags/{tag}"
 }

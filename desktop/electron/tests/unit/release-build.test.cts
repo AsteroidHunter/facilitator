@@ -133,7 +133,7 @@ test("a Developer ID build whose Team ID is not the feed's stops the build, and 
   // the stand-in, ad hoc or local, has no Team ID and is not held to the feed's
   for (const identity of ["", "Facilitator Local", "3A4612CC4B3DF46BA3D1B4EB097BD130C2E27D2B"])
     assert.equal(teamProblem({ identity, keychain: "" }, null, null), null, identity);
-  // the feed file itself carries the field, null until the publisher's Team ID is set
+  // the feed file itself carries the field, the publisher's Team ID
   assert.ok("team_id" in readFeed(), "release-feed.json has no team_id");
   // and the real verify step asks it of the signed app
   const release = fs.readFileSync(path.join(SCRIPTS, "release.mjs"), "utf8");

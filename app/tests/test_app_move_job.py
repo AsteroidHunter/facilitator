@@ -222,7 +222,7 @@ class Refusals(World):
             self.failed("signature")
 
     def test_no_team_id_and_no_stand_in_is_other(self):
-        with mock.patch.dict(os.environ):
+        with mock.patch.dict(os.environ), mock.patch.object(dl, "feed", return_value={**dl.feed(), "team_id": None}):
             os.environ.pop("FACILITATOR_APP_SOURCE")
             self.failed("other")
 
