@@ -9,15 +9,6 @@ interface StatuslineOlderInstall {
   record: string;
 }
 
-// node's http server, named so the probe server below can extend it
-type TestPortProbeHttpServer = import("node:http").Server;
-// the server a test's freePort binds to a tcp port before it reads its address
-// (startup-overlap, spotify-app-id and workspace-pages tests): bound to a port,
-// its address is the port's, never a pipe's name
-interface TestPortProbeServer extends TestPortProbeHttpServer {
-  address(): import("node:net").AddressInfo;
-}
-
 // what the settings-store test's request is asked for: the method, the headers
 // and the body
 interface SettingsStoreRequestInit {

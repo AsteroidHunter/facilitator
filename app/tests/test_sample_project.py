@@ -135,6 +135,9 @@ class SampleProject(unittest.TestCase):
         made = self.sample()
         self.assertEqual(made, {"ok": True, "path": str(self.folder), "made": True, "id": "facilitator-sample"})
         projects, board = self.projects()
+        # it keeps what its folder is, as any project of this Mac does, so a rename of it is followed
+        identity = projects["facilitator-sample"].pop("folder_id", None)
+        self.assertEqual(identity, S._folder_identity(str(self.folder)))
         self.assertEqual(projects, {"facilitator-sample": {"id": "facilitator-sample", "name": "facilitator-sample",
                                                            "dir": str(self.folder), "sample": True}})
         self.assertEqual(board["pwds"]["facilitator-sample"], str(self.folder))

@@ -381,6 +381,28 @@
     background:var(--card); border:var(--edge) solid var(--line); border-radius:7px;
   }
   body.home #remotenote{display:none}
+  /* ---- a project whose folder the board cannot find ----------------------- */
+  /* the one line on the open project when the board cannot find its folder
+     (folderTrouble on the state; showFolderTrouble in card-logic.js), with Find
+     folder and, for a folder another folder now stands in, Use it. It stands in
+     the card (main), just under the card's bar, across the card's words, and
+     the card's title and everything under it move down by its height while it
+     is up (--fn-h, which the line's code sets on the body), so it covers no
+     button of the bar and none of the card's words. home shows none */
+  #foldernote{
+    position:absolute; top:calc(var(--cardbar-h) + 1px); left:var(--pad-x); right:var(--pad-x); z-index:3;
+    padding:8px 14px;
+    font:13px/1.4 var(--sans); color:var(--ink); text-align:center;
+    background:var(--card); border:var(--edge) solid var(--line); border-radius:7px;
+  }
+  #foldernote[hidden], body.home #foldernote{display:none}
+  body.focus.foldertrouble:not(.home) main .box.sel .head{margin-top:calc(var(--fn-h) + 10px)}
+  #foldernote .fnbtns{display:flex; gap:8px; justify-content:center; margin-top:6px}
+  #foldernote button{
+    font:inherit; color:var(--ink); background:var(--paper); cursor:pointer;
+    padding:2px 12px; border:var(--edge) solid var(--line); border-radius:999px;
+  }
+  #foldernote button:hover{background:var(--line)}
 
   /* ---- the startup curtain: the phone's globe (m.html #loading) ----------- */
   /* over the whole window from the page's first paint until the board can be
@@ -805,9 +827,10 @@
   body.focus .box.sel .arcbtn{grid-area:moon}
   body.focus .box.sel :is(.arcbtn, .sunbtn, .dockbtn) svg{width:calc(var(--bar-mark) * var(--chip-scale)); height:calc(var(--bar-mark) * var(--chip-scale))}
   body.focus .box.sel .arcbtn:hover, body.focus .box.sel .sunbtn:hover, body.focus .box.sel .dockbtn:hover{background:color-mix(in srgb, #000 var(--press), var(--card))}
-  /* the working spinner takes the sun's place on a green card, and fades with
-     the sun's mark, by the shared sheet's rules (card-tokens.css): the bar's
-     grid above names the sun's cell they put it in */
+  /* the working spinner takes the sun's place on a green card in Doing, and
+     the seat of its own section's faded chip in Docked, Deferred or Done, and
+     fades with that chip's mark, by the shared sheet's rules (card-tokens.css):
+     the bar's grid above names the cells they put it in */
   /* the chip naming the section the card is already in: lighter, with no
      press and no pointer, and it outranks the half fade of a tap still waiting
      on the board, since off is the lasting word about it */
@@ -1736,6 +1759,7 @@
   #magicbox, #magicbox *{scrollbar-width:none}
   #magicbox::-webkit-scrollbar, #magicbox *::-webkit-scrollbar{display:none}
   #magicbox .mbbody{overflow-x:hidden}
+  #magicbox .mbbody.wide{overflow-x:auto}
   #magicbox .mbtext{padding:var(--mb-lead) var(--mb-inset, 16px) var(--mb-inset, 16px)}
   /* the box expanded by its green button (magicBig): nine tenths of the
      window's width and height, in the window's middle (MagicBox.grow), over
@@ -4095,6 +4119,27 @@
      and under the phone view, the startup curtain, the offline line and the
      onboarding */
   #setupcover{z-index:99999}
+  /* the bubble flying out of a send (.sentmorph, card-tokens.css) is a child of
+     the body too, and stands at its own 10000 over the board's layers, menus and
+     lists, as it always has. the board's covers over that number (the leave
+     question, the downloads' cover, the narrow view, the board restarting, the
+     startup curtain, the onboarding) are drawn over it as they are. under it
+     stand the dimmed backdrops and the full-screen picture: the project list's
+     shade (39), the zoomed picture (40), the search's shade (41), the expanded
+     box's shade (60, up with body.mbup), every veil (90 to 120: the settings
+     page, the feedback sheet, the report sheet, the update), the folder picker's
+     shade (8000) and a picture opened full screen (9000). while one of them is
+     up the flight stands at 37, over the board's own layers and under the lowest
+     of them: the stage as the expanded box raises it (38), whose shade is a
+     part of the stage, and then every shade and veil above it, so each is drawn
+     over the flight and not under it. it goes back to its own height .3s after
+     the last one went, once the fade out of a shade that fades has run, so it
+     is not drawn over a backdrop on its way out. which one is up is a class on
+     the body: its own for the project list, the search and the expanded box, and
+     overlayup for the others, which the body holds as children (markCovers in
+     card-logic.js, which says why it is not a :has() on the body) */
+  .sentmorph{transition:z-index 0s linear .3s}
+  body:is(.projopen, .searchopen, .mbup, .overlayup) > .sentmorph{z-index:37; transition:none}
   /* the New layout switch shows only in developer mode (MAC_DEVELOPER_KEY in
      the script) */
   body:not(.mac-developer-mode) #setlayoutrow{display:none}
@@ -4760,7 +4805,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.4.137</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.0</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -5956,6 +6001,19 @@ document.getElementById("homeico").addEventListener("click", () => {
 // the pill's list, from wherever it is. the picker gives the focus back to
 // where it was, or to the pill when the list it was opened from has shut
 const homePick = { picking: false }, menuPick = { picking: false };
+// what the line on a project whose folder the board cannot find asks of this page (showFolderTrouble,
+// card-logic.js): the last reading, a refusal said in the project note, the board read again, the
+// folder picker's panel opened from the pill, and the card, which the line stands in under its bar
+// (a function, so a reading drawn before this line has run finds it)
+function folderHost() {
+  return {
+    state: () => lastState,
+    say: words => projNote(words),
+    poll: () => poll(),
+    picker: () => ({ kind: "panel", back: projPill }),
+    place: () => document.querySelector("main"),
+  };
+}
 document.getElementById("npstart").addEventListener("click", () => pickFolder(draft));
 async function pickFolder(slot){
   if (!slot || slot.picking) return;   // one picker at a time
@@ -7821,7 +7879,7 @@ function makeBox(b, i, state){
       // a row at its foot, standing a padding above it
       if (ta.scrollHeight > ta.clientHeight + 1 && ta.selectionEnd === ta.value.length &&
           ComposeFormat.focused(ta)) ta.scrollTop = ta.scrollHeight;
-      pageStep("seatSquare", () => seatSquare(ta, send, stageScale || 1));
+      pageStep("seatSquare", () => seatSquare(ta, send));
       send.classList.toggle("show", ta.value.trim().length > 0 || traySendable(els[b.id]) || arrowAgainFor(b.id));
       pageStep("riseBand", () => riseBand(ta));
     };
@@ -8170,8 +8228,8 @@ function deskMessage(el, typed){
 }
 
 // whether speech to text still has words for a card's reply box that are not in it
-// (Dictation.wire's pending): the faint words heard so far, or the last words of a
-// listening that has just ended
+// (Dictation.wire's pending): the faint words heard so far, a listening still open,
+// which a send ends, or the last words of a listening that has just ended
 function speechHeard(id){
   const el = els[id];
   return !!dictation && !!el && dictation.pending({ box: id, ta: el.ta });
@@ -8403,6 +8461,8 @@ function* applyPass(state){
   // a project on a server whose link has been down for 30 seconds is faded,
   // on every reading and at once on a switch to it or away
   showRemoteFade(remoteFaded(state, activeProject));
+  // a project whose folder the board cannot find says so, with the way to find it
+  showFolderTrouble(state, activeProject, folderHost());
   // a selection carried over from another lane (a reload into an empty lane,
   // or the selected card's lane changing) never renders on this tab
   if (FOCUS && selectedId && activeProject !== DRAFT){
@@ -8639,7 +8699,7 @@ function drawListeners(state, gone = 0){
 // thousand cards written on every reading and every tick with the same words
 // cost a whole pass
 function writeAge(el, b){
-  const text = age(b.ts);
+  const text = shortAge(b.ts);
   if (el.tageText === text) return;
   el.tageText = text;
   el.tage.textContent = text;
@@ -9697,9 +9757,11 @@ function magicMeasure(){
   if (!MB.el || MB.measuring) return;
   const room = magicRoom();
   if (!room) return magicPrepare();
-  const width = room.most.width - 2 * (parseFloat(getComputedStyle(MB.el).borderLeftWidth) || 0);
+  const across = room.most.width - 2 * (parseFloat(getComputedStyle(MB.el).borderLeftWidth) || 0);
   for (const [id, have] of MB.bodies){
     const key = id + ":" + have.rev;
+    // a page with a design width is laid out at it, or the box's if wider (MagicBox.designLaid), as it is shown
+    const width = have.box && have.box.width >= MagicBox.DESIGN_MIN && have.box.width <= MagicBox.DESIGN_MAX ? MagicBox.designLaid(have.box.width, across) : across;
     if (!have.box || have.box.kind !== "html" || magicHeight(key, width) || have.tried === width) continue;
     have.tried = width;
     const frame = document.createElement("iframe"), word = "magic-" + Math.random().toString(36).slice(2);
@@ -9718,7 +9780,7 @@ function magicMeasure(){
       magicMeasure();
     };
     const m = MB.measuring = { frame, word, key, width, settle: 0, most: setTimeout(done, MEASURE_MOST), done };
-    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(have.box.html || "", word, true, false, !!have.box.widget));
+    frame.srcdoc = MagicBox.holderDoc(MagicBox.pageDoc(have.box.html || "", word, true, false, !!have.box.widget, { store: have.box.store }));
     document.body.appendChild(frame);
     return;
   }
@@ -10113,6 +10175,12 @@ if (MB.el) new MutationObserver(() => document.body.classList.toggle("mbheld",
 // window too narrow for it leaves the card as if it had none
 if (MB.el) new MutationObserver(() => document.body.classList.toggle("mbon",
   MB.el.classList.contains("on") && MB.el.style.visibility !== "hidden")).observe(MB.el, { attributeFilter: ["class", "style"] });
+// and when a full-screen overlay the body holds is up that stands under the sent
+// bubble's own height (body.overlayup, for the flight lowered under it in the sheet):
+// a picture zoomed in the player's panel, a veil, the folder picker's shade, a picture
+// opened full screen. the project list's, the search's and the expanded box's shades
+// mark the body themselves
+markCovers("#p3zoom.on, .qn-veil.open, .fp-veil, #picfull.on");
 // which of the two is being worked in, the card or its box. clicking or
 // focusing into the box hands it over; clicking anywhere else, or the focus
 // going into the card to type, hands it back, as magic box 2 takes and gives
@@ -13056,7 +13124,7 @@ function renderMiniCards(state){
       x.dataset.tip = SECTION_CHIP_TIPS.done;
       x.addEventListener("click", async e => {
         e.stopPropagation();
-        if (chipOff(x)) return;   // a green card stays in Doing: the board holds the close (askHeld)
+        if (chipOff(x)) return;   // the cross stands faded on a card already in Done
         await fetch(closeCardUrl(b.id), { method: "POST" }).catch(() => {});
         poll();
       });
@@ -13281,7 +13349,7 @@ function renderMiniCards(state){
 // ---- the carousel: the workspace's other chats as a queue -----------------
 // Front: chats the agent has addressed (yellow), newest first. Back: chats
 // answered and waiting on the agent (green), the just-answered one last.
-// cardState, queueState, awaitsYou, viewFilter, viewPool and poolOf are shared
+// cardState, queueState, awaitsYou, viewPool and poolOf are shared
 // with the phone page in card-logic.js. the desktop narrows the lane's pool to
 // the chosen workspace, and hands poolOf that test here
 poolScope = state => { const w = curWs(state); return w ? (b => b.ws === w.id) : null; };
@@ -13301,15 +13369,6 @@ function carouselRow(state){
     .sort((a, b) => (a.ts || 0) - (b.ts || 0));
   const done = pool.filter(b => b.done);
   return [...you, ...wait, ...done];
-}
-
-function relAge(ts){
-  if (!ts) return "no reply yet";
-  const sec = Date.now() / 1000 - ts;
-  if (sec < 60) return "replied just now";
-  if (sec < 3600) return "replied " + Math.floor(sec / 60) + "m ago";
-  if (sec < 86400) return "replied " + Math.floor(sec / 3600) + "h ago";
-  return "replied " + Math.floor(sec / 86400) + "d ago";
 }
 
 // shortAge, ticketTs (the stamp it counts from) and the list's spinner
@@ -13369,7 +13428,7 @@ function paintTicketPane(pane, pool, view, state, laneSig){
                 (s === "yours" && read >= (b.replies || 0) ? " seen" : "") +
                 (isYours ? " yours" : "") +
                 (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
-                (s === "done" ? " donec" : "") +
+                (s === "done" && !busy ? " donec" : "") +
                 (isMatch ? " match" : "") +
                 (isTest ? " testc" : ""));
     const inner = h("div", "trowin");
@@ -13617,15 +13676,6 @@ function binHide(state){
 
 function ord(n){ return n + ({1:"st",2:"nd",3:"rd"}[n % 10 > 3 || [11,12,13].includes(n % 100) ? 0 : n % 10] || "th"); }
 
-function age(ts){
-  if (!ts) return "";
-  const s = Date.now() / 1000 - ts;
-  if (s < 60) return "now";
-  if (s < 3600) return Math.floor(s / 60) + "m";
-  if (s < 86400) return Math.floor(s / 3600) + "h";
-  return Math.floor(s / 86400) + "d";
-}
-
 // ---- the reply chime ---------------------------------------------------------
 // One soft two-note bell when a card turns to the reader's turn. The board's
 // readings show that as a card's turnTs moving, the same event a phone is told
@@ -13636,9 +13686,18 @@ function age(ts){
 // window behind or hidden every project does. Chrome plays sound only after a
 // click or key press, and a chime that cannot play is dropped, never held for
 // later. The speaker on the bar mutes it. The choice is one of the board's
-// settings, kept in settings.json like the background colour
+// settings, kept in settings.json like the background colour.
+//
+// A sound the person asked for on a card (alertRings, card-logic.js) rings in place
+// of the chime for its reading: whatever window is in front and whichever project
+// is on screen, since they asked for it, and through the same speaker, the same
+// audio and the same output level. It counts as a ring for the two minutes after
+// the chime's, and the newest one a window of this browser played is kept
+// (ALERT_LAST_KEY) so two windows never both play it
 const CHIME_MUTED_KEY = "chimemuted";
 const CHIME_LAST_KEY = "chimelast";   // when a window of this browser last rang, so two windows do not both ring
+const ALERT_LAST_KEY = "alertlast";   // the newest sound's time a window of this browser played, in the board's seconds
+const ALERT_WAIT_MS = 2000;           // how long a sound waits for the audio to wake, as the dictation cues do
 const CHIME_GAP_MS = 2 * 60 * 1000;
 const CHIME_VOLUME = 0.6;
 let chimeCtx = null;
@@ -13646,6 +13705,7 @@ let chimeRang = 0;
 let chimeTurns = new Map();   // card id -> the newest turnTs read for it
 let chimeClock = 0;           // the board's clock at the newest reading
 let chimeFirst = true;        // the first reading only sets the baseline
+const alertSeen = { first: true, at: new Map(), clock: 0 };   // what alertRings has read
 
 // the chosen sound: C5 then G5, pure sine, a soft 45 ms start, 0.91 s in all
 function chimeBellRoundA(ctx, when, volume) {
@@ -13707,6 +13767,35 @@ function chimeRing(){
   try { localStorage.setItem(CHIME_LAST_KEY, String(t)); } catch (err) {}
 }
 
+// a sound the person asked for plays at once, or as soon as the audio wakes if that
+// comes within 2 s, and is dropped otherwise, as the chime is
+function alertPlay(level){
+  chimeEnsure();
+  const ctx = chimeCtx;
+  if (!ctx) return;
+  const go = () => { try { alertSound(ctx, ctx.currentTime + 0.03, level); } catch (err) {} };
+  if (ctx.state === "running"){ go(); return; }
+  const asked = Date.now();
+  try {
+    Promise.resolve(ctx.resume()).then(() => {
+      if (ctx.state === "running" && Date.now() - asked < ALERT_WAIT_MS) go();
+    }).catch(() => {});
+  } catch (err) {}
+}
+
+// the sounds a reading rang: the loudest plays, unless a window of this browser has
+// already played one as new as the newest
+function alertRing(rings){
+  const at = Math.max(...rings.map(r => r.at)), level = alertLoudest(rings);
+  let last = 0;
+  try { last = Number(localStorage.getItem(ALERT_LAST_KEY)) || 0; } catch (err) {}
+  if (!level || at <= last) return;
+  try { localStorage.setItem(ALERT_LAST_KEY, String(at)); } catch (err) {}
+  chimeRang = Date.now();
+  try { localStorage.setItem(CHIME_LAST_KEY, String(chimeRang)); } catch (err) {}
+  alertPlay(level);
+}
+
 // whether any of these replies is one to ring for
 function chimeWanted(turned){
   const front = document.visibilityState === "visible" && document.hasFocus();
@@ -13719,9 +13808,11 @@ function chimeWanted(turned){
 // every reading goes through here. A card seen before turned when its turnTs
 // rose; a card new to the page turned when its turnTs is later than the board's
 // clock at the reading before. The newest value is kept, so a reading that
-// arrives late with older numbers changes nothing
+// arrives late with older numbers changes nothing. A reading in which a sound the
+// person asked for rang plays that sound and not the chime
 function chimeWatch(state){
   chimeShowSpeaker();
+  const rings = alertRings(state.boxes, state.now, alertSeen);
   const turned = [], next = new Map();
   for (const b of state.boxes || []){
     const ts = Number(b.turnTs) || 0, was = chimeTurns.get(b.id);
@@ -13731,6 +13822,10 @@ function chimeWatch(state){
   chimeTurns = next;
   chimeClock = Math.max(chimeClock, Number(state.now) || 0);
   chimeFirst = false;
+  if (rings.length){
+    if (!chimeMuted()) alertRing(rings);
+    return;
+  }
   if (turned.length && !chimeMuted() && chimeWanted(turned)) chimeRing();
 }
 
@@ -14317,6 +14412,10 @@ async function poll(timed = false){
     try { if (!setupCover.isOpen()) crashNotices(clock.crashes, updates.mode() === "note"); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("error", e);
     }
+    // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
+    try { magicChecks(clock.checks); } catch (e) {
+      if (typeof reportProblem === "function") reportProblem("error", e);
+    }
     try { chimeWatch(clock); drawClock(clock); } catch (e) {
       if (typeof reportProblem === "function") reportProblem("render", e);
     }
@@ -14347,6 +14446,10 @@ async function poll(timed = false){
   // card-logic.js), on its own try for the same reason; while the downloads the
   // agents wait on cover the board it waits for them, one screen at a time
   try { if (!setupCover.isOpen()) crashNotices(state.crashes, updates.mode() === "note"); } catch (e) {
+    if (typeof reportProblem === "function") reportProblem("error", e);
+  }
+  // and the html pages waiting to be drawn and checked before they are posted (magicChecks, card-logic.js)
+  try { magicChecks(state.checks); } catch (e) {
     if (typeof reportProblem === "function") reportProblem("error", e);
   }
   noteDoing("render");
@@ -16759,11 +16862,14 @@ addEventListener("keydown", e => {
     // marker offset, the field's own scroll and the ascent are all untransformed
     // pixels (the mirror sits outside the stage), so the vertical scale is
     // applied the same way the horizontal terms above already take it, to land
-    // the baseline in the field's viewport space under a scaled stage
+    // the baseline in the field's viewport space under a scaled stage. the
+    // scroll is the one the field's words are drawn at, which while speech to
+    // text listens is the layer over the field and can run on past the field's
+    // own (ComposeFormat.drawnScroll)
     return { x: r.left + (kr.left - mr.left) * rangeScaleX
                      - el.scrollLeft * fieldScaleX,
              base: r.top + ((kr.top - mr.top) * rangeScaleX
-                     - el.scrollTop * fieldScaleX + m.asc * fieldScaleX),
+                     - ComposeFormat.drawnScroll(el) * fieldScaleX + m.asc * fieldScaleX),
              fs: parseFloat(cs.fontSize), fbA: m.fbA, fbD: m.fbD,
              width, scaleX: fieldScaleX, clip: r };
   }

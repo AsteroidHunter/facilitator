@@ -216,6 +216,24 @@ for (const where of SURFACES) {
   });
 }
 
+// a closed card is drawn faded, so it reads as put away; a closed card an agent
+// is still working on is green, shows its spinner, and is not faded, since the
+// row is the one place that says work is running
+for (const where of SURFACES) {
+  test(`${where}: a done row fades unless the card is green`, () => {
+    const faded = rowOf(PAINT[where]([closed()], "done"), "m1");
+    assert.ok(classes(faded).includes("donec"), "a closed card that is not green is not faded");
+    for (const working of [{ writing: true }, { bg: true }]) {
+      const green = rowOf(PAINT[where]([closed(working)], "done"), "m1");
+      assert.ok(classes(green).includes("working"), `the green done row is not drawn working (${Object.keys(working)})`);
+      assert.ok(!classes(green).includes("donec"), `the green done row is faded (${Object.keys(working)})`);
+    }
+    // the card leaves green: the fade comes back
+    const after = rowOf(PAINT[where]([closed({ writing: false, bg: false })], "done"), "m1");
+    assert.ok(classes(after).includes("donec"), "the row is not faded once the work ends");
+  });
+}
+
 // ---- a click on the folded corner, or control+u -----------------------------------
 const settle = () => new Promise(r => setImmediate(r));
 const asked = () => calls.filter(c => c[0] === "fetch").map(c => c[1] + " " + c[2]);

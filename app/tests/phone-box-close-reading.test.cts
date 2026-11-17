@@ -66,6 +66,12 @@ function page(): PhoneBoxCloseReadingPage{
     validateProjects(){}, holdFlags: s => s, apply(){}, renderTickets(){}, syncSelectedHistory(){},
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, wakeOps(){},
     phoneMagicOff(){},
+    // the cover over a board that is restarting or a page reloading onto new files (restartCover,
+    // phone-restart-cover.test.cts) and the one over the downloads the agents wait on (setupView,
+    // setup-view-unit.test.cts), never up here, and the pop-ups and page checks a reading can carry
+    restartCover: () => ({ away(){}, answered(){}, codeSeen(){}, listens(){}, waiting: () => false, listening: () => false }),
+    setupView: () => ({ see(){}, isOpen: () => false }), crashNotices(){}, magicChecks(){},
+    speechWatch(){},   // speech to text's own watch on a reading (speech-watch tests), off here
     reportProblem(kind, e){ throw e; },
     async fetch(url, opts = {}){
       const target = new URL(url, board.origin);

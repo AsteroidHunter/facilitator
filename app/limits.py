@@ -286,12 +286,6 @@ def read_codex(command: str, timeout: float = TIMEOUT) -> tuple[dict, str | None
             pass
 
 
-def ask_codex(command: str, timeout: float = TIMEOUT) -> dict:
-    """The windows `codex app-server` reports, or {} when it will not start,
-    answers with an error, has no limits or does not answer within timeout."""
-    return read_codex(command, timeout)[0]
-
-
 class Limits:
     """What the page's limits box shows. claude_file is where the operator
     writes Claude's windows, logged() answers with the newest limits found in Codex's

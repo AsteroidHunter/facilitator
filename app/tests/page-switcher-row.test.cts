@@ -9,12 +9,11 @@
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, beforeEach, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { copyFile, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const puppeteer: typeof import("puppeteer-core") = require("puppeteer-core");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
@@ -26,17 +25,6 @@ let child: BoardCopyChild;
 let fixtureDir: string;
 let origin: string;
 let port: number;
-
-async function freePort() {
-  const server = createServer() as BoardCopyPortProbe;
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const port = server.address().port;
-  await new Promise(resolve => server.close(resolve));
-  return port;
-}
 
 const settle = (ms = 200) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -162,7 +150,7 @@ async function startServer() {
 
 before(async () => {
   fixtureDir = appFolder("facilitator-row-");
-  port = await freePort();
+  port = await freePortPair();
   origin = `http://127.0.0.1:${port}`;
   const source = await readFile(path.join(ROOT, "server.py"), "utf8");
   const patched = source.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");

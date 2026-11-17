@@ -69,10 +69,10 @@ each package's `dist/` folder as published on npm.
 
 | Package | Version |
 | --- | --- |
-| d3-dispatch | 3.0.1 |
-| d3-quadtree | 3.0.1 |
-| d3-timer | 3.0.1 |
-| d3-force | 3.0.0 |
+| d3-dispatch | 3.0.2 |
+| d3-quadtree | 3.0.2 |
+| d3-timer | 3.0.2 |
+| d3-force | 3.0.1 |
 
 Source: `https://github.com/d3/d3-force` and the other three under
 `https://github.com/d3`. All four are distributed under the ISC License,
@@ -80,7 +80,7 @@ with the same text:
 
 ### ISC License (d3)
 
-Copyright 2010-2021 Mike Bostock
+Copyright 2010-2026 Mike Bostock
 
 Permission to use, copy, modify, and/or distribute this software for any purpose
 with or without fee is hereby granted, provided that the above copyright notice

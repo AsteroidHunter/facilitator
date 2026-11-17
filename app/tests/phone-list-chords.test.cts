@@ -4,7 +4,7 @@
 // Command + T, Control + Shift + up and down, Control + Shift + Enter, Control + R
 // and Control + U. Control + Enter alone is the system's and does nothing in the
 // list. The list's own keys, its plain keys and the settings drawer
-// are as they were. The page's real listeners run in a VM (hotkey-pages.cjs);
+// are as they were. The page's real listeners run in a VM (hotkey-pages.cts);
 // no browser.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");

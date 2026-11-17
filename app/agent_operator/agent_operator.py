@@ -81,7 +81,10 @@ layout a server's downloaded Node has); the app's own Node is never used. So a
 restart of the board, an update of the app and a crash of the app leave the
 agents running, and stop, which Quit runs, ends them with the operator: stop
 sends it SIGTERM, whose handler ends each agent and everything it started, and,
-when the operator has not ended after STOP_WAIT, KILL, and ends each recorded
+when the operator has not ended after STOP_WAIT, ends the own program of each
+recorded Claude Code agent (Claude Code, before the operator, which still holds
+the adapters' input open, is killed, so the workers it was running can carry on
+when the app opens again: acp.end_program), then KILL, and ends each recorded
 program itself. While the copy of Node is not there the lanes wait, with
 nothing posted, until it is (lanes.py).
 
@@ -146,7 +149,7 @@ sys.path.insert(0, str(HERE))
 
 from board import (BACKOFF, CHALLENGE_SHAPE, HOLD, KEY_FILE, SLACK, Unreachable, door_post,  # noqa: E402
                    read_secret, sealed_post)
-from folders import OPS, answer  # noqa: E402
+from folders import answer  # noqa: E402
 
 REMOTE_FILE = HERE / "remote.json"
 MAC_FILE = "mac.json"          # in the Mac's folder: {board, key}
@@ -158,7 +161,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "40"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "41"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
                                 # the app puts in its folder; one before it kept them in the app's agent host
@@ -664,6 +667,9 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
                 lanes.follow(said.get("model"))
             if "handoff" in said:
                 lanes.follow_handoff(said.get("handoff"))
+            # the folder of each of this Mac's lanes, in an answer that names them (an older board's does not): an
+            # agent whose project's folder was renamed is ended and brought back there. Before the lanes to start
+            lanes.follow_folders(said.get("folders"))
             # the projects whose agent is to start by itself, in an answer the board sealed alone
             lanes.want(said.get("wanted"))
     return 0
@@ -717,9 +723,10 @@ def at_work(rec, pid):
 
 
 def recorded_programs(rec):
-    """[(lane, pid, when it started)] of the programs the operator's record
-    (agents.json in its folder) names, as lanes.py keeps them: the pid of each
-    agent's program and when that process started (epoch seconds, or None)."""
+    """[(lane, pid, when it started, agent)] of the programs the operator's
+    record (agents.json in its folder) names, as lanes.py keeps them: the pid of
+    each agent's program and when that process started (epoch seconds, or None),
+    and the agent's name (claude, codex)."""
     folder = Path(rec["home"]) if rec.get("mac") else HERE
     try:
         data = json.loads((folder / "agents.json").read_text())
@@ -731,8 +738,15 @@ def recorded_programs(rec):
         started = entry.get("pid_start")
         if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 \
                 and isinstance(started, (int, float)) and not isinstance(started, bool):
-            found.append((entry.get("lane"), pid, started))
+            found.append((entry.get("lane"), pid, started, entry.get("agent")))
     return found
+
+
+def program_first(agent):
+    """Whether the agent's own program is ended before its adapter is
+    (agents.py, end_program_first)."""
+    import agents
+    return bool((agents.KNOWN.get(agent) or {}).get("end_program_first"))
 
 
 def end_recorded(rec):
@@ -741,11 +755,32 @@ def end_recorded(rec):
     backstop of a stop that had to kill the operator. How many were ended."""
     import acp
     ended = 0
-    for lane, pid, started in recorded_programs(rec):
-        if acp.end_leftover(pid, started):
+    for lane, pid, started, agent in recorded_programs(rec):
+        if acp.end_leftover(pid, started, program_first=program_first(agent)):
             ended += 1
             note(rec, "ended the program of an agent the operator left running (lane %s)" % lane)
     return ended
+
+
+def end_programs_first(rec):
+    """The own program of each recorded agent whose entry says end_program_first
+    (Claude Code) ended, before the operator that holds the adapters' input
+    open is killed, so a worker it was running can carry on later (acp.py,
+    end_program). How many were ended."""
+    import acp
+    ended = []
+
+    def one(pid, started):
+        if acp.end_program(pid, started, note=lambda words: note(rec, words)):
+            ended.append(pid)
+
+    threads = [threading.Thread(target=one, args=(pid, started)) for _, pid, started, agent in recorded_programs(rec)
+               if program_first(agent)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return len(ended)
 
 
 def end(rec, pid, which="lock", force=False):
@@ -762,6 +797,8 @@ def end(rec, pid, which="lock", force=False):
     if force and holder(rec, which):
         note(rec, "the operator (pid %d) did not end within %d seconds, so it is killed and its agents are ended"
              % (pid, STOP_WAIT))
+        if rec.get("mac") or which == "lock":
+            end_programs_first(rec)
         try:
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:

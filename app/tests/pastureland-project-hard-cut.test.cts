@@ -6,11 +6,10 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
 const PROJECT = "orchard";    // a project lane, given by run.config.json and a saved card
@@ -21,17 +20,6 @@ let fixtureDir: string;
 let serverDir: string;
 let markdownFile: string;
 let origin: string;
-
-async function freePort() {
-  const server = createServer() as FixtureAuthBoundServer;
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const port = server.address().port;
-  await new Promise(resolve => server.close(resolve));
-  return port;
-}
 
 async function api(route: string, options: RequestInit = {}): Promise<{ status: number; body: PasturelandProjectAnswer }> {
   const response = await fetch(origin + route, options);
@@ -50,7 +38,7 @@ before(async () => {
   markdownFile = path.join(internalDir, "fixture.md");
   await writeFile(markdownFile, "# Notes\n");
 
-  const port = await freePort();
+  const port = await freePortPair();
   const serverSource = await readFile(path.join(ROOT, "server.py"), "utf8");
   const ported = serverSource.replace("PORT = 8877", "PORT = int(os.environ['FACILITATOR_TEST_PORT'])");
   assert.notEqual(ported, serverSource, "test server port was not patched");

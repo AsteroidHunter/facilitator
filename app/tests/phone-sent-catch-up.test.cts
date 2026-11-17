@@ -96,6 +96,12 @@ function page(): PhoneSentCatchUpPage{
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){},
     cardsMoving: () => false, listMoving: () => false, remoteFaded: () => false, showRemoteFade(){}, speechWatch(){},
     sentTyping(){}, agentTypingOn: () => false,
+    // the cover over a board that is restarting or a page reloading onto new files (restartCover,
+    // phone-restart-cover.test.cts) and the one over the downloads the agents wait on (setupView,
+    // setup-view-unit.test.cts), never up here, and the pop-ups and page checks a reading can carry
+    restartCover: () => ({ away(){}, answered(){}, codeSeen(){}, listens(){}, waiting: () => false, listening: () => false }),
+    setupView: () => ({ see(){}, isOpen: () => false }), crashNotices(){}, magicChecks(){},
+    macHost: false,   // a phone, not the Mac's narrow view: a send names no device
     reportProblem(kind, e){ problems.push(`${kind}: ${e && e.message}`); },
     // the rest of the pass over a card
     TURN_WAIT: "wait", turnBegin: () => null, turnGo(){}, fmt: s => s, replyDraw(el: { reply: { innerHTML: string } }, _b: unknown, text: string){ el.reply.innerHTML = text; }, replyRefsFollow(){}, headOnSwap(){}, histExit(){},

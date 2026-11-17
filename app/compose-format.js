@@ -185,16 +185,6 @@
   // positions stay intact. The column is the marker plus one ch.
   const MARK_STEP = 1;
 
-  // How much of a line the angles of a top level quote take, for the arithmetic
-  // an item's column is worked out with: the item's own indent begins after
-  // them. Where the angles are DRAWN is a different question, and the parse
-  // answers that one, by its own QuoteMark nodes; see the walk below.
-  const QUOTE_ANGLES = /^[ \t]*(?:>[ \t]?)+/;
-  function quoteWidth(text) {
-    const angles = QUOTE_ANGLES.exec(text);
-    return angles ? angles[0].length : 0;
-  }
-
   // a run of the document's own characters given an exact width. the width is
   // written on the span because it is different on every line
   function box(D, cls, width) {
@@ -1112,7 +1102,7 @@
   // lone backtick in the row. Markup hidden at the edge goes with the words
   // here. A quote's angles stay: they are the quote, and not words in it. A
   // pick is the editor's to delete.
-  function deleteToRowEdge(C, view, forward) {
+  function deleteToRowEdge(view, forward) {
     const state = view.state, range = state.selection.main;
     if (state.selection.ranges.length > 1 || !range.empty) return false;
     const line = state.doc.lineAt(range.head), drawn = state.field(layerExtension).deco;
@@ -1557,8 +1547,8 @@
       { key: "Mod-b", run: view => markWords(view, "**") },
       { key: "Mod-i", run: view => markWords(view, "*") },
       { key: "Mod-k", run: linkWords },
-      { mac: "Mod-Backspace", run: view => deleteToRowEdge(C, view, false) },
-      { mac: "Mod-Delete", run: view => deleteToRowEdge(C, view, true) },
+      { mac: "Mod-Backspace", run: view => deleteToRowEdge(view, false) },
+      { mac: "Mod-Delete", run: view => deleteToRowEdge(view, true) },
       { key: "Alt-ArrowUp", run: view => paragraphEdge(view, false), shift: view => paragraphStep(view, false) },
       { key: "Alt-ArrowDown", run: view => paragraphEdge(view, true), shift: view => paragraphStep(view, true) },
       // The editor's stock return bindings are not among the two things that
@@ -2358,7 +2348,8 @@
   // and the text after them, measured as the field is, while the field's own
   // words go out of sight under it. The field's caret stays its own. The layer
   // follows the field's box, scroll and transform on every frame while it is
-  // up, and is gone with the words.
+  // up, scrolling on past the field's own scroll where the words need it
+  // (scrollShade), and is gone with the words.
   const SHADE_COPY = ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontStretch", "fontVariant",
     "fontKerning", "fontFeatureSettings", "fontVariationSettings", "lineHeight", "letterSpacing",
     "wordSpacing", "textTransform", "textIndent", "textAlign", "direction", "tabSize", "whiteSpace",
@@ -2375,7 +2366,8 @@
     el.style.cssText = "position:absolute;left:0;top:0;margin:0;overflow:hidden;pointer-events:none;" +
       "background:transparent;border-style:solid;border-color:transparent";
     const shade = { el, ta, words, fill: ta.style.getPropertyValue("-webkit-text-fill-color"),
-                                  frame: 0, drawn: "" };
+                                  caret: ta.style.getPropertyValue("caret-color"), frame: 0, drawn: "",
+                                  faint: null, apart: false };
     shades.set(ta, shade);
     ta.style.setProperty("-webkit-text-fill-color", "transparent");
     const follow = () => {
@@ -2414,11 +2406,50 @@
       faint.className = "cf-faint";
       faint.style.opacity = String(FAINT);
       faint.textContent = words;
+      shade.faint = faint;
       // a last empty line counts, as it does in the field
       el.replaceChildren(document.createTextNode(before), faint, document.createTextNode(after + "\u200b"));
     }
+    scrollShade(shade);
+  }
+  // The layer's scroll: the field's own, and further on past the field's reach.
+  // The field's scroll height leaves the heard words out, so once they run past
+  // the last line the field can scroll to, a layer that only followed the field
+  // cut them off at the box's foot, the newest line first, and with the field at
+  // its cap the words could go on under the foot out of sight. The layer then
+  // scrolls on by itself until the last line of the heard words, with the box's
+  // foot padding under it, is in view, where the field's own last line stands
+  // once the words land and the page brings the row's foot with it. While the
+  // layer stands scrolled past the field the field's caret is hidden: the field
+  // draws it at its own scroll, which is no longer the scroll its words show at
+  function scrollShade(shade) {
+    const ta = shade.ta, el = shade.el, faint = shade.faint;
     el.scrollTop = ta.scrollTop;
     el.scrollLeft = ta.scrollLeft;
+    const pieces = faint && faint.parentNode === el ? faint.getClientRects() : null;
+    const last = pieces && pieces.length ? pieces[pieces.length - 1] : null;
+    if (last) {
+      const cs = getComputedStyle(el), box = el.getBoundingClientRect();
+      const lh = parseFloat(cs.lineHeight) || 0;
+      const pt = parseFloat(cs.paddingTop) || 0, pb = parseFloat(cs.paddingBottom) || 0;
+      // the screen's pixels to the layer's own, where the page draws the row scaled
+      const scale = el.offsetHeight ? box.height / el.offsetHeight : 1;
+      // the middle of the words' last piece in the layer's scrolled pixels, and
+      // the foot of the line it stands on
+      const mid = ((last.top + last.bottom) / 2 - box.top) / scale - el.clientTop + el.scrollTop;
+      const foot = lh ? pt + (Math.floor((mid - pt) / lh) + 1) * lh : mid;
+      const want = foot + pb - el.clientHeight;
+      if (want > el.scrollTop + 0.5) el.scrollTop = want;
+    }
+    const apart = Math.abs(el.scrollTop - ta.scrollTop) > 0.5;
+    if (apart === shade.apart) return;
+    shade.apart = apart;
+    if (apart) ta.style.setProperty("caret-color", "transparent");
+    else caretBack(shade);
+  }
+  function caretBack(shade) {
+    if (shade.caret) shade.ta.style.setProperty("caret-color", shade.caret);
+    else shade.ta.style.removeProperty("caret-color");
   }
   function shadeOff(ta) {
     const shade = shades.get(ta);
@@ -2428,6 +2459,7 @@
     shade.el.remove();
     if (shade.fill) ta.style.setProperty("-webkit-text-fill-color", shade.fill);
     else ta.style.removeProperty("-webkit-text-fill-color");
+    if (shade.apart) caretBack(shade);
   }
 
   // ---- the words speech to text put in a row ----------------------------------
@@ -2597,7 +2629,20 @@
     shade.el.style.height = "auto";
     const want = shade.el.scrollHeight;
     shade.el.style.height = held;
+    // the layer let go of its scroll at its full height, and is given it back
+    scrollShade(shade);
     return want;
+  }
+
+  // The scroll the plain row's words are drawn at: while it listens, the
+  // layer's, which runs on past the field's own once the words heard so far go
+  // past the field's reach (scrollShade); any other time the field's own. For
+  // a page that draws a caret of its own over the field, so the caret stands
+  // where the words do
+  function drawnScroll(ta) {
+    const el = ta;
+    const shade = el ? shades.get(el) : null;
+    return shade ? shade.el.scrollTop : (el && el.scrollTop) || 0;
   }
 
   // The input event the plain field is told a change with when the browser has
@@ -2695,7 +2740,7 @@
 
   return {
     STORE_KEY, enabled, setEnabled, onChange, attach, focused, fieldOf, readerInput,
-    settled, available, outgoing, listening, shownText, heardHeight, insertWords, caretOf, withWords, unType, dictated,
+    settled, available, outgoing, listening, shownText, heardHeight, drawnScroll, insertWords, caretOf, withWords, unType, dictated,
     // the pages use this to start the fetch early, so the row is already
     // wearing the editor by the time anybody types in it
     preload: bundle,

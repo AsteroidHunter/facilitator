@@ -2,28 +2,16 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const { test }: typeof import("node:test") = require("node:test");
 const { execFile, spawn }: typeof import("node:child_process") = require("node:child_process");
 const { once }: typeof import("node:events") = require("node:events");
-const { createServer }: typeof import("node:http") = require("node:http");
 const { appendFile, mkdir, mkdtemp, readFile, rm, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { tmpdir }: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const { promisify }: typeof import("node:util") = require("node:util");
 const { copyBridgeFiles }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
-const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
+const { appFolder, dataOf, freePortPair }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 const LEGACY_COMMIT = "3e69e18e";
-
-async function freePort() {
-  const probe = createServer() as TestPortProbeServer;
-  await new Promise<void>((resolve, reject) => {
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", resolve);
-  });
-  const port = probe.address().port;
-  await new Promise(resolve => probe.close(resolve));
-  return port;
-}
 
 function withTestPort(source: string) {
   const patched = source.replace(
@@ -100,7 +88,7 @@ test("a startup that loses the port cannot migrate under the running legacy serv
   const outer = await mkdtemp(path.join(tmpdir(), "facilitator-startup-overlap-"));
   const fixture = path.join(outer, "app");
   await mkdir(fixture);
-  const port = await freePort();
+  const port = await freePortPair();
   const origin = `http://127.0.0.1:${port}`;
   const logs = path.join(outer, "logs");
   let legacyRun;
@@ -192,7 +180,7 @@ test("a truncated transcript tail stays separate from the durable schema boundar
   const outer = await mkdtemp(path.join(tmpdir(), "facilitator-truncated-boundary-"));
   const fixture = path.join(outer, "app");
   await mkdir(fixture);
-  const port = await freePort();
+  const port = await freePortPair();
   const origin = `http://127.0.0.1:${port}`;
   let run;
   try {

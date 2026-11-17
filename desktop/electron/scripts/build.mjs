@@ -62,8 +62,8 @@ const CHECKED_COPY = {
 const CARRIED = ["python", "board", "node"];
 const SHARED = path.join(WORKTREE, "desktop", "shared");
 const ICNS = path.join(SHARED, "build", "facilitator.icns");
-// the icon's source, as make_icns.py reads it: the phone app's icon, the squid at 90%
-const MARK = path.join(WORKTREE, "app", "assets", "m-icon-phone-512.png");
+// the icon's source, as make_icns.py reads it: the Mac icon, a rounded tile on a transparent 1024 px canvas
+const MARK = path.join(WORKTREE, "app", "assets", "m-icon-mac-1024.png");
 // the menu bar item's template images, made from the board's squid (make_tray.py)
 const SQUID = path.join(WORKTREE, "app", "assets", "m-splash-squid.png");
 const TRAY = ["trayTemplate.png", "trayTemplate@2x.png"].map(name => path.join(SHARED, "build", name));
