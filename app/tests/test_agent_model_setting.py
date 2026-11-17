@@ -25,8 +25,9 @@ Code and Codex; no real claude, codex or node is started.
             card picks its conversation up naming it; a model the agent refuses
             answers that card once, with the reason, and nothing more is tried
             until a newer message
-  page      the row is the first row of its own section, Agents, after Editor, on
-            the Mac and the phone, with the robot as the section's mark
+  page      the row follows each agent's sign-in row in its own section, Agents,
+            after Editor, on the Mac and the phone, with the robot as the
+            section's mark
   start     a picked model reaches the agent's start, and the card's ticket names it
   switch    a change takes hold from the next card in the same conversation; a
             turn open when it comes is not touched
@@ -221,7 +222,7 @@ class Page(unittest.TestCase):
              ("m.html", '<div id="setsrc">', '<div id="setfoot">',
               ["profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"]))
 
-    def test_the_model_row_is_the_first_row_of_agents_after_editor(self):
+    def test_the_model_row_follows_the_agents_sign_in_rows_in_agents_after_editor(self):
         for page, start, end, order in self.PAGES:
             text = (HERE.parent / page).read_text()
             source = text[text.index(start):text.index(end, text.index(start))]
@@ -231,8 +232,10 @@ class Page(unittest.TestCase):
             self.assertEqual([m.group(1) for m in found], order, page)
             label, html = groups["agents"]
             self.assertEqual(label, "Agents", page)
-            # Model, then Auto-handoff (auto-handoff-setting.test.cts)
-            self.assertEqual(len(re.findall(r'class="setrow', html)), 2, page)
+            # each agent's sign-in row (2345588e), then Model, then Auto-handoff (auto-handoff-setting.test.cts)
+            self.assertEqual(len(re.findall(r'class="setrow', html)), 4, page)
+            self.assertLess(html.index('id="setagent-claude"'), html.index('id="setagent-codex"'), page)
+            self.assertLess(html.index('id="setagent-codex"'), html.index('id="setmodel"'), page)
             self.assertLess(html.index('id="setmodel"'), html.index('id="sethandoff"'), page)
             self.assertIn('<div class="setlabel" id="setmodellabel"><span>Model</span></div>', html, page)
             self.assertIn('id="setmodel" class="setfield setpick"', html, page)
