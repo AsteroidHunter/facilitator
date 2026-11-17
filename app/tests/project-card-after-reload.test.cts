@@ -56,6 +56,7 @@ function load(kind: string, store: Map<string, string>, project = "alpha") {
   if (kind === "board") {
     Object.assign(context, {
       LOCKED: null, projectReady: true, draft: false, projLeft: "", validActiveProjectIds: new Set(projects),
+      projPill: null,   // where the folder question would stand (setTab's trustHold): no project here has a folder to ask about
       setHome(on: boolean) { context.homeOpen = on; },
       endDraft() {}, applySavedLayout() {}, panelPoll() {}, chatPoll() {}, fileNavPoll() {},
       boardFadeTake() { return null; }, boardFadeLand() {},
@@ -67,6 +68,7 @@ function load(kind: string, store: Map<string, string>, project = "alpha") {
   } else {
     Object.assign(context, {
       macHost: null, validProjects: new Set(projects), paneFadeGiven: undefined,
+      trustPlace: () => ({}),   // where the folder question would stand (setTab's trustHold): no project here has a folder to ask about
       paneFadeTake() { return null; }, paneFadeLand() {}, tracePhone() {}, endPhoneTrace() {},
       ensureCard: (id: string) => els[id], syncPhoneHistory() {}, wearEditor() {}, seatScroll() {}, reachLater() {},
     });
