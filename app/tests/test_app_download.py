@@ -128,18 +128,19 @@ class RequirementTexts(Case):
         self.assertEqual(dl.app_requirement(TEAM), APP_TEXT)
         self.assertEqual(dl.image_requirement(TEAM), IMAGE_TEXT)
 
-    def test_release_feed_keeps_the_team_id_null_and_names_the_release_address(self):
+    def test_release_feed_holds_the_team_id_and_names_the_release_address(self):
         feed = json.loads((APP / "release-feed.json").read_text())
-        self.assertIn("team_id", feed)
-        self.assertIsNone(feed["team_id"])
+        self.assertEqual(feed["team_id"], "G5L8PW7U7P")
+        self.assertEqual(dl.team_id(), "G5L8PW7U7P")
         self.assertEqual(feed["release_api"], "https://api.github.com/repos/{repository}/releases/tags/{tag}")
         self.assertEqual(dl.feed()["release_api"], feed["release_api"])
 
     def test_with_the_team_id_null_nothing_is_looked_up_outside_the_stand_in(self):
         def never(*args, **kwargs):
             raise AssertionError("looked up with no Team ID")
-        with self.assertRaises(dl.AppMoveError) as stopped:
-            dl.find_asset("0.5.0", "arm64", opener=never)
+        with mock.patch.object(dl, "feed", return_value={**dl.feed(), "team_id": None}):
+            with self.assertRaises(dl.AppMoveError) as stopped:
+                dl.find_asset("0.5.0", "arm64", opener=never)
         self.assertEqual(stopped.exception.why, "other")
 
     def test_a_team_id_must_be_ten_capital_letters_or_digits(self):
