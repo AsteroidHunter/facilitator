@@ -11180,7 +11180,7 @@ const REPORT_WAIT_S = 3;
 const REPORT_BUTTON = "Report to developer";
 const REPORT_WORDS = {
   title: "This report goes to the developer",
-  counting: (n: number) => `Sending in ${n} second${n === 1 ? "" : "s"}.`,
+  counting: (n: number) => `Sending in ${n} second${n === 1 ? "" : "s"}`,
   cancel: "Cancel",
   sending: "Sending…",
   ok: "OK",

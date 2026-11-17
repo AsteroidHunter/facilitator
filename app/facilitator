@@ -6054,7 +6054,7 @@ class Spinner:
             self.thread = threading.Thread(target=self.run, daemon=True)
             self.thread.start()
         else:
-            print(self.label + ".", flush=True)
+            print(self.label, flush=True)
 
     def draw(self, n):
         sys.stdout.write("\r\033[2K" + SPINNER_FRAMES[n % len(SPINNER_FRAMES)] + " " + self.label)
@@ -6110,9 +6110,9 @@ def cmd_agents(args):
             if spinner is not None:
                 spinner.stop()
                 spinner = None
-            if line.startswith("Downloading ") and line.endswith("."):
+            if line.startswith("Downloading "):
                 # one line while it downloads, which the next line replaces
-                spinner = Spinner(line[:-1])
+                spinner = Spinner(line)
                 spinner.start()
                 continue
             if line.startswith("\N{WARNING SIGN} "):
