@@ -13,6 +13,8 @@
 
   const COPY_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
   const COPIED_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12.5 10 18.5 20 6"/></svg>';
+  // the download button on a picture: an arrow down onto a line, drawn like the copy icon
+  const DOWNLOAD_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M5 20h14"/></svg>';
   const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
   const MAX_BLOCK_DEPTH = 32;
 
@@ -103,6 +105,22 @@
     }
   }
 
+  // The button that saves the picture before it. name: the file name it saves
+  // under, for a picture whose address has none (a box's picture).
+  function downloadButton(name?: string) {
+    return '<button type="button" class="dlbtn" aria-label="download image" data-tip="Download Image"' +
+      (name ? ' data-name="' + escapeAttribute(name.slice(0, 80)) + '"' : "") + ">" + DOWNLOAD_ICON + "</button>";
+  }
+
+  // A picture is drawn as itself in a wrapper that is exactly its box, with the
+  // button that saves it at the box's top right corner (the copy button of a code
+  // block, in the same style). A picture that is the label of a link is drawn
+  // bare: a press on a button inside a link would be the link's.
+  function pictureHTML(href: string, alt: string) {
+    const picture = '<img class="shot" src="' + href + '" alt="' + escapeAttribute(alt) + '">';
+    return inLink ? picture : '<span class="shotwrap">' + picture + downloadButton() + "</span>";
+  }
+
   function renderAttachment(raw: string, alt = "", imageSyntax = false) {
     const target = safeImageTarget(raw);
     if (!target) return escapeHTML(raw);
@@ -111,7 +129,7 @@
     catch (_) { name = target.split(/[?#]/)[0].split("/").pop()!; }
     const info = attachmentInfo(name);
     const href = escapeAttribute(target);
-    if (info?.kind === "image" || (!info && imageSyntax)) return '<img class="shot" src="' + href + '" alt="' + escapeAttribute(alt) + '">';
+    if (info?.kind === "image" || (!info && imageSyntax)) return pictureHTML(href, alt);
     const label = escapeHTML(name.replace(/^\d{13,19}-/, ""));
     if (!info) return '<a href="' + href + '" target="_blank" rel="noopener">' + label + '</a>';
     // No Open and Download links under the name: the person found them not
@@ -240,6 +258,8 @@
     return { ...trimmed, end: end - trimmed.trailing.length };
   }
 
+  // How many link labels deep the words being drawn are
+  let inLink = 0;
   // The cards a message or a reply names by [[title]]: {title: card id}, as the
   // board found them when the words were written (server.py, cards named in
   // messages). render() holds them for the one call it makes. A title with no
@@ -276,6 +296,11 @@
 
   function plainAlt(label: string) {
     return label.replace(/\\([\\`*_[\]{}()#+\-.!~|])/g, "$1").replace(/[`*_~]/g, "");
+  }
+
+  function linkLabel(label: string, depth: number) {
+    inLink++;
+    try { return renderInline(label, depth); } finally { inLink--; }
   }
 
   function renderInline(source: unknown, depth?: number) {
@@ -356,7 +381,7 @@
         const target = safeLinkTarget(link.target);
         html += target
           ? '<a href="' + escapeAttribute(target) + '" target="_blank" rel="noopener">' +
-            renderInline(link.label, (depth || 0) + 1) + "</a>"
+            linkLabel(link.label, (depth || 0) + 1) + "</a>"
           : escapeHTML(link.raw);
         i = link.end;
         continue;
@@ -585,9 +610,107 @@
     return navigator.clipboard.writeText(code ? code.textContent : "").then(shown, selected);
   }
 
+  // ---- saving a picture ----------------------------------------------------
+  // The name a picture is saved under: its own file name from its address, less
+  // the number the board put in front of it when it was uploaded, or the name
+  // its button was given (a box's picture has no file name of its own, so its
+  // button carries the box's title). A name with no picture extension gets the
+  // one its type has, and a name that comes to nothing is "picture".
+  function pictureName(src: string, given: string | undefined, type: string) {
+    let name = given || "";
+    if (!name) {
+      const last = src.split(/[?#]/)[0].split("/").pop() || "";
+      try { name = decodeURIComponent(last); } catch (_) { name = last; }
+      name = name.replace(/^\d{13,19}-/, "");
+    }
+    name = name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().replace(/^\.+/, "");
+    if (!name) name = "picture";
+    if (attachmentInfo(name)?.kind !== "image") {
+      const ext = Object.keys(ATTACHMENT_TYPES).find(e => ATTACHMENT_TYPES[e][0] === "image" && ATTACHMENT_TYPES[e][1] === type);
+      name += "." + (ext || "png");
+    }
+    return name;
+  }
+
+  // The picture a button saves is the one right before it. Its bytes are fetched
+  // once, from the board's own address, and kept for the last few pictures, so
+  // that a press (or the touch that comes just before it) finds them ready: the
+  // share sheet of a phone's installed app opens only inside the press.
+  const pictureEntries = new Map<string, PictureEntry>();
+  function pictureEntry(button: Element) {
+    const img = button.previousElementSibling as HTMLImageElement | null;
+    if (!img || img.tagName !== "IMG") return null;
+    const src = img.currentSrc || img.src;
+    let entry = pictureEntries.get(src);
+    if (!entry) {
+      const made = { file: null, src } as unknown as PictureEntry;
+      made.done = fetch(src).then(response => {
+        if (!response.ok) throw new Error("the picture did not come: " + response.status);
+        return response.blob();
+      }).then(blob => {
+        const name = pictureName(src, (button as HTMLElement).dataset.name, blob.type);
+        const type = blob.type || attachmentInfo(name)?.type || "image/png";
+        return (made.file = new File([blob], name, { type }));
+      });
+      made.done.catch(() => { if (pictureEntries.get(src) === made) pictureEntries.delete(src); });
+      pictureEntries.set(src, made);
+      while (pictureEntries.size > 3) pictureEntries.delete(pictureEntries.keys().next().value!);
+      entry = made;
+    }
+    return entry;
+  }
+  function warmPicture(button: Element) { pictureEntry(button); }
+
+  // A file saved as a download: a link of its own with the file's name, clicked
+  // past the board's link guard (clickDownload, card-logic.js) where there is one.
+  function saveFile(file: File | null, href: string, name: string) {
+    const url = file ? URL.createObjectURL(file) : href;
+    const link = document.createElement("a");
+    link.href = url; link.download = name; link.style.display = "none";
+    const guarded = (globalThis as { clickDownload?: (anchor: HTMLAnchorElement) => void }).clickDownload;
+    if (guarded) guarded(link);
+    else { document.body.appendChild(link); link.click(); link.remove(); }
+    if (file) setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  // A press on a picture's download button saves the picture under its own
+  // file name and shows a tick for a moment where the icon was. On the Mac, and
+  // in a phone's browser, that is a download. A phone's installed app cannot
+  // download (WebKit bug 290847: a download link there leaves the app on a
+  // page it cannot leave), so it opens the share sheet with the file, whose
+  // Save Image and Save to Files keep it.
+  function downloadPicture(button: Element): Promise<void> {
+    const entry = pictureEntry(button);
+    if (!entry) return Promise.resolve();
+    const shown = () => {
+      button.innerHTML = COPIED_ICON;
+      setTimeout(() => { button.innerHTML = DOWNLOAD_ICON; }, 1200);
+    };
+    const nav = navigator as Navigator & { standalone?: boolean };
+    const installed = nav.standalone === true;
+    const keep = (file: File) => {
+      if (installed && typeof nav.canShare === "function" && nav.canShare({ files: [file] }))
+        return nav.share({ files: [file] }).then(shown, (error: { name?: string }) => {
+          if (error && error.name !== "AbortError") throw error;
+        });
+      saveFile(file, "", file.name);
+      shown();
+      return Promise.resolve();
+    };
+    // the picture could not be fetched: the browser is asked for it by its address
+    const direct = () => {
+      if (installed) return;
+      saveFile(null, entry.src, pictureName(entry.src, (button as HTMLElement).dataset.name, ""));
+      shown();
+    };
+    // ready already: shared inside the press itself
+    if (entry.file) return keep(entry.file).catch(() => {});
+    return entry.done.then(keep, direct).catch(() => {});
+  }
+
   function imageGrid(lines: string[]) {
     const rendered = lines.map(line => renderInline(line, 0));
-    const image = /<img class="shot"[^>]*>/g;
+    const image = /<span class="shotwrap"><img class="shot"[^>]*><button[^>]*>.*?<\/button><\/span>|<img class="shot"[^>]*>/g;
     let total = 0;
     for (const line of rendered) {
       const matches = line.match(image) || [];
@@ -775,5 +898,5 @@
   }
 
   return { render, renderInline, escapeHTML, escapeAttribute, safeLinkTarget, safeImageTarget, copyCodeBlock,
-    renderAttachment, attachmentInfo, attachmentFile, ATTACHMENT_TYPES, ATTACHMENT_ACCEPT, MAX_ATTACHMENT_SIZE };
+    downloadPicture, warmPicture, downloadButton, pictureName, renderAttachment, attachmentInfo, attachmentFile, ATTACHMENT_TYPES, ATTACHMENT_ACCEPT, MAX_ATTACHMENT_SIZE };
 });

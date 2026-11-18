@@ -11792,6 +11792,34 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   // the page guard finds the view by its box, for a click on a picture in it (magicBoxPicture)
   el._view = view;
   const placed = () => { if (hooks.placed) hooks.placed(); };
+  // the button that saves a picture the body shows as its own (an image box's,
+  // and a picture of the words shown alone) stands right after the picture. It
+  // is set at the picture's own top right corner: the body's wherever the
+  // picture fills it, and where the box is expanded round a picture that does
+  // not (object-fit:scale-down, centred) the corner it is drawn with, found as
+  // the zoom finds its fit (zoomFit). The corner is read again as the box or
+  // the picture changes size
+  let saves: { img: HTMLImageElement; button: HTMLElement }[] = [];
+  const saveSet = () => {
+    for (const { img, button } of saves){
+      const W = img.offsetWidth, H = img.offsetHeight, w = img.naturalWidth || W, h = img.naturalHeight || H;
+      if (!W || !H){ button.style.top = ""; button.style.right = ""; continue; }
+      const s = Math.min(W / w, H / h, getComputedStyle(img).objectFit === "scale-down" ? 1 : Infinity);
+      const top = img.offsetTop + (H - h * s) / 2, right = view.body.clientWidth - img.offsetLeft - (W + w * s) / 2;
+      button.style.top = top > 0.5 ? "calc(" + top + "px + 6 * var(--u))" : "";
+      button.style.right = right > 0.5 ? "calc(" + right + "px + 8 * var(--u))" : "";
+    }
+  };
+  const saveAdd = (img: HTMLImageElement, name?: string) => {
+    img.insertAdjacentHTML("afterend", CardMarkdown.downloadButton(name));
+    saves.push({ img, button: img.nextElementSibling as HTMLElement });
+    img.addEventListener("load", saveSet);
+    saveSet();
+  };
+  const saveDrop = (img: HTMLImageElement) => {
+    const at = saves.findIndex(save => save.img === img);
+    if (at >= 0){ saves[at].button.remove(); saves.splice(at, 1); }
+  };
   const cross = el.querySelector(".mbclose");
   if (cross) cross.innerHTML = MAGIC_CROSS;
   const grow = el.querySelector(".mbgrow");
@@ -11819,7 +11847,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   };
   view.body.addEventListener("scroll", bands, { passive: true });
   // the box changing size lets go of a zoom (zoomResized, below)
-  const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => { bands(); zoomResized(); fitDesign(); }) : null;
+  const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => { bands(); zoomResized(); fitDesign(); saveSet(); }) : null;
   if (sized) sized.observe(view.body);
   // expanded, the picture the box shows (.mbimg: an image box's own, or one
   // from its words shown alone, view.solo) zooms and moves where it stands, as
@@ -12044,6 +12072,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   view.clear = () => {
     zoomOff(false);
     copyDone(false);
+    saves = [];
     if (view.page) keep(view.page);
     view.url = ""; view.page = null; view.natural = null; view.fade = null; view.lead = null; view.known = false;
     view.widget = null;
@@ -12175,6 +12204,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
       img.addEventListener("load", placed);
       img.src = seen && seen.src || box.src!;
       view.body.appendChild(img);
+      saveAdd(img, box.title || "picture");
       if (seen && seen.natural){ view.natural = seen.natural; view.known = true; return; }
       // the box takes the picture's own shape, read off a copy of it that is
       // never laid out: a drawing (SVG) on the page answers with the size it is
@@ -12731,6 +12761,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     view.big = on;
     zoomOff(!on);
     el.classList.toggle("big", on);
+    saveSet();
     if (grow){
       grow.innerHTML = on ? MAGIC_SHRINK : MAGIC_GROW;
       grow.setAttribute("aria-label", on ? "Reduce the magic box" : "Expand the magic box");
@@ -12756,13 +12787,15 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     const b = view.body, words = b.querySelector(".mbtext");
     zoomOff(false);
     if (img && words){
-      if (view.alone) view.alone.remove();
+      if (view.alone){ saveDrop(view.alone); view.alone.remove(); }
       else { view.wordsTop = b.scrollTop; b.classList.add("alone"); }
       const pic = view.alone = h("img", "mbimg");
       pic.alt = img.alt || ""; pic.draggable = false;
       pic.src = img.currentSrc || img.src;
       b.appendChild(pic);
+      saveAdd(pic);
     } else if (view.alone){
+      saveDrop(view.alone);
       view.alone.remove(); view.alone = null;
       b.classList.remove("alone");
       b.scrollTop = view.wordsTop || 0;

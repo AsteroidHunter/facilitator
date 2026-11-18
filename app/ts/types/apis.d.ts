@@ -32,6 +32,8 @@ type CardRefs = Record<string, string>;
 type CardResolver = (title: string) => string | null;
 // what answers the title a named card has now, by its id, or null to draw the title as typed
 type CardTitles = (id: string) => string | null;
+// a picture's bytes as a download button has fetched them: the file once it is in, the fetch itself, and its address
+interface PictureEntry { file: File | null; done: Promise<File>; src: string }
 interface CardMarkdownApi {
   render(source: unknown, refs?: CardRefs | CardResolver | null, titles?: CardTitles | null): string;
   renderInline(source: unknown, depth?: number): string;
@@ -40,6 +42,10 @@ interface CardMarkdownApi {
   safeLinkTarget(raw: unknown): string | null;
   safeImageTarget(raw: unknown): string | null;
   copyCodeBlock(button: Element): Promise<void>;
+  downloadPicture(button: Element): Promise<void>;
+  warmPicture(button: Element): void;
+  downloadButton(name?: string): string;
+  pictureName(src: string, given: string | undefined, type: string): string;
   renderAttachment(raw: string, alt?: string, imageSyntax?: boolean): string;
   attachmentInfo(name: unknown): AttachmentInfo | null;
   attachmentFile(file: { name?: string; type?: string; size: number }): AttachmentChecked;

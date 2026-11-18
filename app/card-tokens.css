@@ -466,6 +466,30 @@
   .cardmd .codeblockwrap:hover .copybtn{opacity:0; pointer-events:none}
   .cardmd .codeblockwrap.copyshown .copybtn{opacity:1; pointer-events:auto}
 }
+/* a picture's download button: the code block's copy button, in the same style
+   and at the same distance from the corner, at the picture's top right. A
+   picture in a card's words is wrapped in a box of exactly its own size, as
+   wide as the picture and set at the middle as it is (its up and down margins
+   are the picture's own, which run out through the wrapper), and the button is
+   placed from that box's corner. A box's own picture (.mbimg) is no card words:
+   its button is a child of the box's body, set at the picture's corner by the
+   box (card-logic.js, magicView). Like the copy button it is hidden until the
+   pointer is over the picture, and a touch screen, where a tap on the picture
+   opens it and so cannot also bring a button up, shows it always, at the same
+   32 real pixels */
+.cardmd .shotwrap{position:relative; isolation:isolate; display:block; width:fit-content; max-width:100%;
+  margin-left:auto; margin-right:auto}
+.cardmd .shotgrid .shotwrap{margin:0 auto}
+.cardmd .shotwrap .dlbtn, .magicbox .dlbtn{position:absolute; top:calc(6 * var(--u)); right:calc(8 * var(--u)); padding:calc(4 * var(--u)) calc(6 * var(--u));
+  display:flex; align-items:center; color:var(--sub); background:#fff; z-index:1;
+  box-shadow:0 1px 4px rgba(33,29,23,.18); border:0; border-radius:calc(5 * var(--u));
+  cursor:pointer; user-select:none; -webkit-user-select:none; opacity:0;
+  pointer-events:none; transition:opacity .15s}
+.cardmd .shotwrap:hover .dlbtn, .magicbox .mbbody:hover > .dlbtn{opacity:1; pointer-events:auto}
+.cardmd .shotwrap .dlbtn:hover, .magicbox .dlbtn:hover{color:var(--ink)}
+@media (hover: none){
+  .cardmd .shotwrap .dlbtn, .magicbox .dlbtn{width:32px; height:32px; padding:0; justify-content:center; opacity:1; pointer-events:auto}
+}
 .cardmd blockquote{margin:0 0 calc(9 * var(--u)) calc(2 * var(--u)); padding:calc(2 * var(--u)) 0 calc(2 * var(--u)) calc(12 * var(--u));
   border-left:calc(3 * var(--u)) solid var(--line); color:var(--sub)}
 .cardmd .tablewrap{max-width:100%; overflow-x:auto; margin:0 0 calc(9 * var(--u))}
