@@ -2654,42 +2654,82 @@
     el.dispatchEvent(event);
   }
 
+  // Where the row's caret is, and the row's own words before it (never the faint
+  // words, which are not part of them), whichever face the row is wearing: a place
+  // a phrase can be put at later (insertWords), which is still that place only
+  // while the words before it are as they were. null for a row with no words to
+  // read
+  function placeOf(ta: unknown): ComposePlace | null {
+    const field = fieldOf(ta);
+    if (field && field.view) {
+      const state = field.view.state, at = state.selection.main.to;
+      return { at, before: state.doc.sliceString(0, at) };
+    }
+    const el = (field ? field.ta : ta) as HTMLTextAreaElement | null;
+    if (!el || typeof el.value !== "string") return null;
+    const at = el.selectionEnd == null ? el.value.length : Math.min(el.selectionEnd, el.value.length);
+    return { at, before: el.value.slice(0, at) };
+  }
+
   // A phrase heard, put into the row at its caret, or where the caret last
   // stood in it, and set a space apart from a word before it. It goes in as the
   // reader's own change: undo takes it back, and the page hears it as typing,
   // so the draft keeps it and the card is held back from the agents. Nothing
   // is focused, so no keyboard comes up for it.
-  function insertWords(ta: unknown, text: string) {
+  // Given a place (placeOf, or what a phrase put in before answered), the phrase goes
+  // in there while the row's words before it are still the words the place was made
+  // from, and at the caret when they are not: a phrase heard after the reader typed
+  // after the words before it still lands right after them. A phrase put in away
+  // from the caret leaves the caret where the reader has it, and the plain field's
+  // undo does not take it back (its text is written, not typed).
+  // Answers the place at the end of the phrase (its end and the words before it), or false
+  // when nothing was put in.
+  function insertWords(ta: unknown, text: string, place?: ComposePlace | null): false | ComposePlace {
     const words = String(text == null ? "" : text).trim();
     const field = fieldOf(ta);
     if (!words) return false;
     if (field && field.view) {
-      const view = field.view, at = view.state.selection.main.to;
-      const insert = spaced(view.state.doc.sliceString(Math.max(0, at - 1), at), words);
-      const spans = spokenBefore(field.ta, view.state.doc.toString(), view.state.selection.main.head);
+      const view = field.view, doc = view.state.doc.toString(), caret = view.state.selection.main.to;
+      const at = place && place.at <= doc.length && doc.slice(0, place.at) === place.before ? place.at : caret;
+      const insert = spaced(doc.slice(Math.max(0, at - 1), at), words);
+      const spans = spokenBefore(field.ta, doc, view.state.selection.main.head);
       // no scroll of its own: the page brings the caret's line into view on the
       // input the change sends it, as it does for typed words
-      view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length },
-                      userEvent: "input.dictate" });
-      spokenPut(field.ta, spans, at, insert, words.length, view.state.doc.toString());
-      return true;
+      if (at === caret)
+        view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length },
+                        userEvent: "input.dictate" });
+      // elsewhere: no selection is given, so the editor carries the caret through the change
+      else view.dispatch({ changes: { from: at, insert }, userEvent: "input.dictate" });
+      const now = view.state.doc.toString();
+      spokenPut(field.ta, spans, at, insert, words.length, now);
+      return { at: at + insert.length, before: now.slice(0, at + insert.length) };
     }
     const el = (field ? field.ta : ta) as HTMLTextAreaElement | null;
     if (!el || typeof el.value !== "string" || typeof el.setRangeText !== "function") return false;
-    const at = el.selectionEnd == null ? el.value.length : el.selectionEnd;
+    const caret = el.selectionEnd == null ? el.value.length : el.selectionEnd;
+    const at = place && place.at <= el.value.length && el.value.slice(0, place.at) === place.before ? place.at : caret;
     const insert = spaced(el.value.slice(0, at), words);
-    const spans = spokenBefore(el, el.value, at);
+    const spans = spokenBefore(el, el.value, caret);
+    const after = (): ComposePlace => ({ at: at + insert.length, before: el.value.slice(0, at + insert.length) });
+    if (at !== caret) {
+      // away from the caret: written into the words, the caret and the selection carried
+      // through the change (the field's typing, execCommand, can only insert at the selection)
+      el.setRangeText(insert, at, at, "preserve");
+      spokenPut(el, spans, at, insert, words.length, el.value);
+      readerChange(el);
+      return after();
+    }
     if (document.activeElement === el) {
       // with the caret in it, the field's own typing: its undo and its input
       el.setSelectionRange(at, at);
       let done = false;
       try { done = document.execCommand("insertText", false, insert); } catch (error) {}
-      if (done) { spokenPut(el, spans, at, insert, words.length, el.value); return true; }
+      if (done) { spokenPut(el, spans, at, insert, words.length, el.value); return after(); }
     }
     el.setRangeText(insert, at, at, "end");
     spokenPut(el, spans, at, insert, words.length, el.value);
     readerChange(el);
-    return true;
+    return after();
   }
 
   // Where insertWords would put a phrase in the row now: its caret, in the
@@ -2741,7 +2781,7 @@
 
   return {
     STORE_KEY, enabled, setEnabled, onChange, attach, focused, fieldOf, readerInput,
-    settled, available, outgoing, listening, shownText, heardHeight, drawnScroll, insertWords, caretOf, withWords, unType, dictated,
+    settled, available, outgoing, listening, shownText, heardHeight, drawnScroll, insertWords, placeOf, caretOf, withWords, unType, dictated,
     // the pages use this to start the fetch early, so the row is already
     // wearing the editor by the time anybody types in it
     preload: bundle,

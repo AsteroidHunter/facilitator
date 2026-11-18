@@ -1108,16 +1108,24 @@ Endpoints:
                                no-key} when none is kept for it, and 400 for
                                any other body or a provider that is not one.
                                The reading's speech field names it at once
-  POST /speech/start?box=B  -> {session, resend: true}: listening starts for
-                               card B, its connection to the provider made
-                               in the background (a failure comes back on the
-                               next answer). resend says this board holds late
-                               pieces, waits for the pieces before an end and
-                               answers an end sent again, so a page may send an
-                               end at once and a piece again until it is
-                               answered; a board without it (an older one) is
-                               not sent that. 409 {kind: no-key} with no key
-                               kept, 429 {kind: busy} with two sessions open
+  POST /speech/start?box=B&hold=1 -> {session, resend: true, hold: 120}:
+                               listening starts for card B, its connection to
+                               the provider made in the background (a failure
+                               comes back on the next answer). resend says this
+                               board holds late pieces, waits for the pieces
+                               before an end and answers an end sent again, so a
+                               piece may be sent again until it is answered; a
+                               board without it (an older one) is not sent that.
+                               hold=1 says the page keeps every piece until it
+                               is answered and sends them in order, two at a
+                               time, the end last; the answer then carries hold,
+                               the seconds this session waits for audio (120),
+                               for the pieces before an end, and keeps its words
+                               (see below). Without hold=1 (an older page) the
+                               answer has no hold, and the waits are the shorter
+                               ones below; an older board ignores hold=1. 409
+                               {kind: no-key} with no key kept, 429 {kind: busy}
+                               with two sessions open
   POST /speech/audio?session=S&seq=N&got=G -> body = the next piece of audio,
                                16 kHz 16-bit mono PCM, at most 64 KiB, numbered
                                from 0: {events: [{kind: update or final, text,
@@ -1136,10 +1144,13 @@ Endpoints:
                                answered: one already taken is ignored, a piece
                                ahead of one still on its way is held (30 s of
                                audio at most, past that the missing one is given
-                               up on); a session open 5 min 10 s is ended; one
-                               with no audio for 30 s is ended as the end ends
-                               it (below) and its provider's last words are kept
-                               30 s in memory; 410 {kind: ended} for a session
+                               up on); a session open 5 min 10 s is ended, and
+                               a holding one (hold=1), which may take longer to
+                               arrive than it took to say, when it has taken 5
+                               min 10 s of audio; one with no audio for 30 s
+                               (120 s for a holding one) is ended as the end
+                               ends it (below) and its provider's last words are
+                               kept 30 s (120 s) in memory; 410 {kind: ended} for a session
                                that is gone, and while the board keeps words for
                                the page, with them: for a page that says got
                                {events}, the events above its got; for one that
@@ -1150,17 +1161,25 @@ Endpoints:
                                post on that session, piece or end, and to each
                                after it until the 30 s are up). The kinds:
                                refused, no-credit, unreachable, failed
-  POST /speech/end?session=S&seq=N&got=G -> body = the last piece, or nothing:
-                               the pieces before it are waited for, up to 8 s,
-                               the provider is told no more audio comes and its
-                               last words are waited for, up to 3 s: {events,
-                               error, done: true}; for a session the board ended
-                               for want of audio, the 410 above. For a page that
-                               says got, the events of the answer are kept 30 s
-                               in memory, and an end sent again (its answer was
-                               lost) is answered 410 {kind: ended, events,
-                               done: true} with the events above its got, after
-                               the first end has finished if it still runs.
+  POST /speech/end?session=S&seq=N&got=G&skip=1 -> body = the last piece, or
+                               nothing: the pieces before it are waited for, up
+                               to 8 s (a holding session's, for as long as
+                               audio keeps coming, and until none has come for
+                               120 s), the provider is told no more audio comes
+                               and its last words are waited for, up to 3 s (30
+                               s for a holding session, which may have been
+                               handed a backlog all at once and have a provider
+                               catching up): {events, error, done: true}; for a
+                               session the board ended for want of audio, the
+                               410 above. skip=1, which a page sends when it
+                               has given up, says nothing more comes: the
+                               pieces before it are not waited for. For a page
+                               that says got, the events of the answer are kept
+                               30 s (120 s for a holding session) in memory, and
+                               an end sent again (its answer was lost) is
+                               answered 410 {kind: ended, events, done: true}
+                               with the events above its got, after the first
+                               end has finished if it still runs.
                                Nothing heard is written down: the log lines say
                                the provider, the card, how long, how many bytes
                                and how the session ended
@@ -17709,23 +17728,32 @@ async def _post_speech_provider(q: Query, body: bytes):
 
 async def _post_speech_start(q: Query, _):
     """A session opened on the provider in use, for the card named box:
-    {session, resend: true}; its connection is made in the background, and a
-    failure comes back on the next piece's answer. 409 {kind: no-key} with none
-    kept, 429 {kind: busy} with MOST_SESSIONS open."""
+    {session, resend: true}, and hold: 120 (the seconds it waits for audio) when
+    the page asked with hold=1, which says it keeps every piece until it is
+    answered; its connection is made in the background, and a failure comes back
+    on the next piece's answer. 409 {kind: no-key} with none kept, 429 {kind:
+    busy} with MOST_SESSIONS open."""
     if not speech_to_text.ws_client.available():
         return 503, {"error": "speech to text is off: wsproto is not installed"}
     kept = await run_in_threadpool(_speech_store)
     if not kept or kept["provider"] not in kept["keys"]:
         return 409, {"kind": "no-key"}
     box = q.one("box")
+    hold = q.one("hold") == "1"
     sid, kind = _speech.start(speech_to_text.PROVIDERS[kept["provider"]], kept["keys"][kept["provider"]],
-                              box if _incident_box(box) else "")
+                              box if _incident_box(box) else "", hold=hold)
     if sid is None:
         return 429, {"kind": kind}
     # resend: this board holds late pieces, waits for the pieces before an end and
-    # answers an end sent again, so a page may send an end at once and send a
-    # piece again until it is answered (an older board does none of it)
-    return 200, {"session": sid, "resend": True}
+    # answers an end sent again, so a page may send a piece again until it is answered
+    # (an older board does none of it). hold, only for a page that asked for it: the
+    # session waits that many seconds for audio, for the pieces before an end, and keeps
+    # its words as long, and the page keeps every piece and gives up inside that (an
+    # older board ignores the ask and answers without it, and an older page does not ask)
+    answer: dict = {"session": sid, "resend": True}
+    if hold:
+        answer["hold"] = int(speech_to_text.HOLD_END)
+    return 200, answer
 
 
 async def _post_speech_audio(q: Query, body: bytes):
@@ -17744,14 +17772,15 @@ async def _post_speech_audio(q: Query, body: bytes):
 
 async def _post_speech_end(q: Query, body: bytes):
     """The last piece (or none), then the last words: {events, done: true}; an end
-    sent again is answered from what is kept, 410 {kind: ended, events, done: true}."""
+    sent again is answered from what is kept, 410 {kind: ended, events, done: true}.
+    skip=1 says nothing more comes: the pieces before it are not waited for."""
     piece = _speech_piece(q)
     if piece is None:
         return 400, {"error": "bad session or piece"}
     if len(body) % 2:
         return 400, {"error": "audio comes in whole 16-bit samples"}
     sid, seq, got = piece
-    return await _speech.end(sid, seq, body, got)
+    return await _speech.end(sid, seq, body, got, skip=q.one("skip") == "1")
 
 
 # ---- the daily usage counts -------------------------------------------------------

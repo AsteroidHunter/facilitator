@@ -94,6 +94,11 @@ async function passing(clock: any, ms: number, step = 500) {
   for (let at = 0; at < ms; at += step) { clock.advance(step); await settle(); }
 }
 
+// the same, for exactly ms: the last step is as short as it needs to be
+async function passingExactly(clock: any, ms: number, step = 500) {
+  for (let left = ms; left > 0; left -= step) { clock.advance(Math.min(step, left)); await settle(); }
+}
+
 function deferred() {
   let resolve: (value: any) => void = () => {};
   let reject: (error: any) => void = () => {};
@@ -143,25 +148,42 @@ function clickEvent(target: any) {
 
 // the board's speech routes: each request written down, and answered by `reply`
 // (or by default: a session, no words, and an end with nothing more to come). an
-// answer is {status, data}, "network" for a request that never got one, or a
-// promise of either, which a test settles when it likes
-function fakeBoard(reply?: (url: string, entry: any) => any) {
+// answer is {status, data}, "network" for a request that never got one, "hang" for one
+// that is never answered, {status, data, hangBody: true} for one whose body never
+// arrives, or a promise of any of them, which a test settles when it likes. a request
+// whose signal aborts fails with an AbortError, as a fetch does: whatever it was
+// waiting for, the answer, its body or the test's promise, is let go of
+// (now, the test's clock, says when each request began and was aborted; live is how many are
+// waiting for an answer, and peak the most that were at once)
+function fakeBoard(reply?: (url: string, entry: any) => any, now: () => number = () => 0) {
   const asked: any[] = [];
-  const fetch = async (url: string, init?: any) => {
-    const entry = { url, body: init && init.body };
+  const board: any = { asked, live: 0, peak: 0 };
+  board.fetch = async (url: string, init?: any) => {
+    const entry: any = { url, body: init && init.body, signal: init && init.signal, aborted: false, at: now(), abortedAt: -1 };
     asked.push(entry);
-    let out = reply ? reply(url, entry) : undefined;
-    if (out === undefined) {
-      if (url.startsWith("/speech/start")) out = { status: 200, data: { session: "s1" } };
-      else if (url.startsWith("/speech/end")) out = { status: 200, data: { events: [], done: true } };
-      else out = { status: 200, data: { events: [] } };
-    }
-    out = await out;
-    if (out === "network") throw new TypeError("Failed to fetch");
-    return { ok: out.status >= 200 && out.status < 300, status: out.status, json: async () => out.data } as any;
+    const aborted = new Promise<never>((resolve, reject) => {
+      if (!entry.signal) return;
+      const fail = () => { entry.aborted = true; entry.abortedAt = now(); reject(Object.assign(new Error("The operation was aborted."), { name: "AbortError" })); };
+      if (entry.signal.aborted) fail();
+      else entry.signal.addEventListener("abort", fail);
+    });
+    aborted.catch(() => {});
+    board.peak = Math.max(board.peak, ++board.live);
+    try {
+      let out = reply ? reply(url, entry) : undefined;
+      if (out === undefined) {
+        if (url.startsWith("/speech/start")) out = { status: 200, data: { session: "s1" } };
+        else if (url.startsWith("/speech/end")) out = { status: 200, data: { events: [], done: true } };
+        else out = { status: 200, data: { events: [] } };
+      }
+      out = await Promise.race([out === "hang" ? new Promise(() => {}) : out, aborted]);
+      if (out === "network") throw new TypeError("Failed to fetch");
+      return { ok: out.status >= 200 && out.status < 300, status: out.status,
+        json: () => (out.hangBody ? Promise.race([new Promise(() => {}), aborted]) : Promise.resolve(out.data)) } as any;
+    } finally { board.live--; }
   };
-  const urls = () => asked.map(entry => entry.url);
-  return { asked, fetch, urls };
+  board.urls = () => asked.map(entry => entry.url);
+  return board as { asked: any[]; fetch: (url: string, init?: any) => Promise<any>; urls: () => string[]; live: number; peak: number };
 }
 
 // whether a url is the audio post numbered seq (which also says how many words the page has: got)
@@ -235,7 +257,7 @@ function fakeMic() {
 
 // one listening without a page, on the stand-ins
 function oneSession(over: any = {}) {
-  const clock = fakeClock(), board = fakeBoard(over.reply), compose = fakeCompose();
+  const clock = fakeClock(), board = fakeBoard(over.reply, clock.now), compose = over.compose || fakeCompose();
   const { mic, push } = fakeMic();
   const notes: string[] = [], steps: string[] = [], cues: string[] = [], looks: (string | null)[] = [];
   let shown = "b1";
@@ -257,7 +279,7 @@ function oneSession(over: any = {}) {
 // them, a card with its reply box and paperclip, the browser's audio stand-ins,
 // and the board
 function fakePage(over: any = {}) {
-  const clock = fakeClock(), board = fakeBoard(over.reply), compose = over.compose || fakeCompose();
+  const clock = fakeClock(), board = fakeBoard(over.reply, clock.now), compose = over.compose || fakeCompose();
   const notes: string[] = [], audio: any = { contexts: [], nodes: [], tracks: [], opened: 0, startedAs: [] };
   // the sounds every context of the page is asked for
   const heard = soundRecorder();
@@ -659,7 +681,7 @@ test("a held space takes back its space and listens; the words land; letting go 
   page.clock.advance(1);
   assert.deepEqual(page.compose.calls[0], ["untype", " "], "the space the hold typed is taken back first");
   await settle();
-  assert.deepEqual(page.board.urls(), ["/speech/start?box=b1"]);
+  assert.deepEqual(page.board.urls(), ["/speech/start?box=b1&hold=1"]);
   assert.equal(page.audio.opened, 1, "the microphone opens at the hold");
   page.frame();
   page.frame();
@@ -731,7 +753,7 @@ test("on the phone a finger held on the reply box listens, shows the record butt
   assert.deepEqual(page.holds, [true], "the page keeps the box from the press");
   assert.ok(!page.clip.classList.contains("rec"), "no record button before the microphone is open");
   await settle();
-  assert.deepEqual(page.board.urls(), ["/speech/start?box=b1"]);
+  assert.deepEqual(page.board.urls(), ["/speech/start?box=b1&hold=1"]);
   assert.ok(page.clip.classList.contains("rec"), "the paperclip is the record button");
   assert.equal(page.clip.getAttribute("aria-label"), D.RECORD_LABEL);
   assert.equal(page.clip.getAttribute("title"), null, "no tooltip names the paperclip");
@@ -853,7 +875,7 @@ test("a paperclip hold listens through the page, and its click is held back from
   assert.equal(page.audio.contexts[0].state, "running");
   page.clock.advance(D.HOLD_MS);
   await settle();
-  assert.deepEqual(page.board.urls(), ["/speech/start?box=b1"]);
+  assert.deepEqual(page.board.urls(), ["/speech/start?box=b1&hold=1"]);
   assert.ok(page.clip.classList.contains("rec"), "the paperclip under the pointer is the record button");
   page.doc.fire("pointerup", point());
   const click = page.doc.fire("click", clickEvent(page.clip));
@@ -965,7 +987,7 @@ test("on the Mac a small card's reply box arms the space hold as a large card's 
   run.keydown(key(" "));
   run.clock.advance(D.HOLD_MS);
   await settle();
-  assert.deepEqual(run.board.urls(), ["/speech/start?box=f1"]);
+  assert.deepEqual(run.board.urls(), ["/speech/start?box=f1&hold=1"]);
   assert.deepEqual(run.compose.calls[0], ["untype", " "]);
   // the large card changing leaves the small card's hold alone; the small card walking ends it
   context.shownId = "b2";
@@ -1115,7 +1137,7 @@ test("the phone page shown in the Mac's narrow window (mac=1) keeps the Mac's ho
   run.doc.fire("pointerdown", { ...point({ pointerType: "mouse" }), target: run.clip });
   run.clock.advance(D.HOLD_MS);
   await settle();
-  assert.deepEqual(run.board.urls(), ["/speech/start?box=a1"], "the paperclip held with the mouse listens");
+  assert.deepEqual(run.board.urls(), ["/speech/start?box=a1&hold=1"], "the paperclip held with the mouse listens");
   assert.ok(run.clip.classList.contains("rec"), "and is the record button");
   // the Settings line is the Mac page's own words
   const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
@@ -1497,8 +1519,8 @@ test("the faint words already in the box when the board's last words come are no
     await settle();
     s.talk.end("release");
     await settle();
-    s.clock.advance(D.END_MS);
-    await settle();
+    // the posts are given up on at POST_MS and sent again, so it is the second try that the answers come to
+    await passingExactly(s.clock, D.END_MS);
     assert.equal(s.talk.state(), "idle", name);
     assert.deepEqual(s.compose.words(), ["let's ship the globe"], name + ": the faint words went in when the wait ran out");
     audio.resolve({ status: 410, data: { kind: "ended", words } });
@@ -1509,7 +1531,10 @@ test("the faint words already in the box when the board's last words come are no
 });
 
 test("the board's last words that come after the listening are not put in once the board has let them go, or into another listening", async () => {
-  const late = async () => {
+  // given up on while listening, the page's closing sends the end, which has no time limit and
+  // is answered whenever the link lets it be; or the hold ended and its end's answer did not come
+  // within END_MS (the posts are given up on and sent again, so the answer comes to the second try)
+  const late = async (gaveUp = false) => {
     const end = deferred();
     const s = oneSession({ reply: (url: string) => {
       if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "let's ship the globe", n: 1 }] } };
@@ -1521,19 +1546,22 @@ test("the board's last words that come after the listening are not put in once t
     s.push(3200);
     s.clock.advance(D.PIECE_MS);
     await settle();
-    s.talk.end("release");
-    await settle();
-    s.clock.advance(D.END_MS);
+    if (gaveUp) s.talk.end("offline");
+    else {
+      s.talk.end("release");
+      await settle();
+      await passingExactly(s.clock, D.END_MS);
+    }
     await settle();
     assert.deepEqual(s.compose.words(), ["let's ship the globe"]);
     return { s, end };
   };
-  const kept = await late();
+  const kept = await late(true);
   kept.s.clock.advance(D.KEEP_MS);
   kept.end.resolve({ status: 410, data: { kind: "ended", words: STALL_WORDS } });
   await settle();
   assert.deepEqual(kept.s.compose.words(), ["let's ship the globe", "today."], "within the keep: put in");
-  const gone = await late();
+  const gone = await late(true);
   gone.s.clock.advance(D.KEEP_MS + 1);
   gone.end.resolve({ status: 410, data: { kind: "ended", words: STALL_WORDS } });
   await settle();
@@ -1667,7 +1695,7 @@ test("the words heard so far land however a listening ends with no finished phra
   await settle();
   stalled.talk.end("release");
   await settle();
-  stalled.clock.advance(D.END_MS - 1);
+  await passingExactly(stalled.clock, D.END_MS - 1);
   assert.deepEqual(stalled.compose.words(), [], "nothing lands while the end's answer may still bring the phrase");
   stalled.clock.advance(1);
   assert.deepEqual(stalled.compose.words(), ["the plan"]);
@@ -1866,7 +1894,8 @@ test("5:22:44 PM: the end's answer comes 7 seconds after the release and its wor
     s.clock.advance(D.PIECE_MS);
     await settle();
     s.talk.end("release");
-    s.clock.advance(wait);
+    // the end is given up on at POST_MS and sent again: its answer, whenever it comes, is the second try's
+    await passingExactly(s.clock, wait);
     assert.equal(s.talk.state(), "ending", wait + ": still waiting");
     end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The plan works.", n: 2 }], done: true } });
     await settle();
@@ -1893,9 +1922,10 @@ test("an end answered after the page stopped waiting puts what its words add int
   const late = { status: 200, data: { events: [{ kind: "update", text: "the plan works", n: 2 }, { kind: "final", text: "The plan works.", n: 3 },
     { kind: "update", text: "and then", n: 4 }], done: true } };
   // past END_MS: the faint words land when the wait ends, and what the answer adds after them lands once
+  // (the end is given up on at POST_MS and sent again, so it is the second try that the answer comes to)
   const a = await run();
   a.s.talk.end("release");
-  a.s.clock.advance(D.END_MS + 1000);
+  await passingExactly(a.s.clock, D.END_MS + 1000);
   assert.deepEqual(a.s.compose.words(), ["the plan"]);
   a.end.resolve(late);
   await settle();
@@ -1908,15 +1938,15 @@ test("an end answered after the page stopped waiting puts what its words add int
   // a box changed since is left alone
   const b = await run();
   b.s.talk.end("release");
-  b.s.clock.advance(D.END_MS + 1000);
+  await passingExactly(b.s.clock, D.END_MS + 1000);
   b.s.compose.set("typed since");
   b.end.resolve(late);
   await settle();
   assert.deepEqual(b.s.compose.words(), ["the plan"]);
-  // past the board's keep
+  // past the board's keep (the end the page sent as it gave up is answered that late)
   const c = await run();
-  c.s.talk.end("release");
-  c.s.clock.advance(D.END_MS + D.KEEP_MS + 1);
+  c.s.talk.end("offline");
+  c.s.clock.advance(D.KEEP_MS + 1);
   c.end.resolve(late);
   await settle();
   assert.deepEqual(c.s.compose.words(), ["the plan"]);
@@ -1924,7 +1954,7 @@ test("an end answered after the page stopped waiting puts what its words add int
   const d = await run();
   const sent: string[] = [];
   assert.equal(d.s.talk.takeWords(d.s.ta, w => sent.push(w)), true);
-  d.s.clock.advance(D.END_MS + 1000);
+  await passingExactly(d.s.clock, D.END_MS + 1000);
   assert.deepEqual(sent, ["the plan"]);
   d.end.resolve(late);
   await settle();
@@ -1932,7 +1962,7 @@ test("an end answered after the page stopped waiting puts what its words add int
   // a number the listening has applied is not words it lacks
   const e = await run();
   e.s.talk.end("release");
-  e.s.clock.advance(D.END_MS + 1000);
+  await passingExactly(e.s.clock, D.END_MS + 1000);
   e.end.resolve({ status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }], done: true } });
   await settle();
   assert.deepEqual(e.s.compose.words(), ["the plan"]);
@@ -1970,45 +2000,511 @@ test("a stall's 410 for a page that says got brings the events above it, once, a
   assert.deepEqual(t.notes, [], "no line: nothing dropped");
 });
 
-test("the end goes at once with a board that holds late pieces, and in today's order with one that does not", async () => {
-  for (const resend of [true, false]) {
+// ---- a connection that drops for a while: words arrive late, not never --------------
+// every piece is kept until the board has answered it: each post has a time limit and is sent
+// again, the pieces go in order two at a time with the end last, and a board that says it holds
+// (hold, in its start answer: the seconds it waits for audio) is waited for far longer than
+// one that does not
+
+// a board that holds, as its start answer says; `reply` answers the rest
+const holding = (reply?: (url: string, entry: any) => any) => (url: string, entry: any) =>
+  (url.startsWith("/speech/start") ? { status: 200, data: { session: "s1", resend: true, hold: 120 } } : reply ? reply(url, entry) : undefined);
+
+test("the start asks for hold=1, and a post the board leaves hanging is aborted after POST_MS and sent again, the same piece with the same number", async () => {
+  const s = oneSession({ reply: (url: string) => (url.startsWith("/speech/audio") ? "hang" : undefined) });
+  s.start();
+  await settle();
+  assert.equal(s.board.urls()[0], "/speech/start?box=b1&hold=1", "the page says it keeps every piece until it is answered");
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(audioPosts(s).length, 1);
+  assert.ok(s.board.asked[1].signal, "the post can be aborted");
+  await passingExactly(s.clock, D.POST_MS - 1);
+  assert.equal(s.board.asked[1].aborted, false, "not before its time");
+  await passingExactly(s.clock, 1);
+  assert.equal(s.board.asked[1].aborted, true, "aborted at POST_MS");
+  await passingExactly(s.clock, D.RETRY_MS);
+  const tries = audioPosts(s);
+  assert.equal(tries.length, 2, "sent again");
+  assert.deepEqual(tries.map((t: any) => t.seq), [0, 0], "the same number");
+  assert.equal(tries[1].body, tries[0].body, "and the same piece");
+});
+
+test("each try of the same piece is given a longer time, up to POST_MAX_MS", async () => {
+  // a board that answers after 15 seconds: aborted at 10, answered on the second try
+  let tries = 0;
+  const slow: any = oneSession({ reply: holding((url: string) => {
+    if (!audioSeq(url, 0)) return undefined;
+    tries++;
+    return new Promise(resolve => slow.clock.wait(15000, () => resolve({ status: 200, data: { events: [{ kind: "final", text: "Slow.", n: 1 }] } })));
+  }) });
+  slow.start();
+  await settle();
+  slow.push(3200);
+  slow.clock.advance(D.PIECE_MS);
+  await settle();
+  await passingExactly(slow.clock, 30000);
+  assert.equal(tries, 2, "aborted at 10 seconds, answered on the second try");
+  assert.deepEqual(slow.compose.words(), ["Slow."]);
+  assert.equal(slow.talk.state(), "listening");
+  // a board that never answers: 10, 20, then 30 seconds for each try after
+  const dead = oneSession({ reply: holding((url: string) => (url.startsWith("/speech/audio") ? "hang" : undefined)) });
+  dead.start();
+  await settle();
+  dead.push(3200);
+  dead.clock.advance(D.PIECE_MS);
+  await settle();
+  await passingExactly(dead.clock, 100000);
+  const given = dead.board.asked.filter((e: any) => e.url.startsWith("/speech/audio") && e.aborted).map((e: any) => e.abortedAt - e.at);
+  assert.deepEqual(given.slice(0, 4), [D.POST_MS, D.POST_MS * 2, D.POST_MAX_MS, D.POST_MAX_MS]);
+});
+
+test("an answer whose body hangs is aborted by the same limit and sent again", async () => {
+  let tries = 0;
+  const s = oneSession({ reply: (url: string) => {
+    if (!audioSeq(url, 0)) return undefined;
+    return ++tries === 1 ? { status: 200, data: { events: [] }, hangBody: true } : { status: 200, data: { events: [{ kind: "final", text: "Got it.", n: 1 }] } };
+  } });
+  s.start();
+  await settle();
+  s.push(3200);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  await passingExactly(s.clock, D.POST_MS + D.RETRY_MS + 500);
+  assert.equal(audioPosts(s).length, 2, "the answer's body is not waited for past the limit");
+  assert.equal(s.board.asked[1].aborted, true);
+  assert.deepEqual(s.compose.words(), ["Got it."], "and the second try's words land");
+});
+
+test("a stuck piece holds back no audio for good: after a minute of hanging posts with the microphone still sending, every byte is posted once, in an unbroken run", async () => {
+  let sent = 0;
+  const s: any = oneSession({ reply: holding((url: string) => {
+    if (url.startsWith("/speech/audio") && s.clock.now() < 60000) return "hang";
+    return undefined;
+  }) });
+  s.start();
+  await settle();
+  for (let at = 0; at < 60000; at += D.PIECE_MS) {
+    s.push(3200);
+    sent += 6400;
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+  }
+  assert.ok(s.board.peak <= D.IN_FLIGHT, "never more than IN_FLIGHT out at once");
+  await passingExactly(s.clock, 60000);
+  const posts = audioPosts(s), seqs: number[] = [...new Set<number>(posts.map((t: any) => t.seq))];
+  assert.deepEqual(seqs, seqs.map((_, i) => i), "numbered in an unbroken run");
+  const bodies = new Map<number, number>(posts.map((t: any) => [t.seq, t.body.byteLength]));
+  assert.equal([...bodies.values()].reduce((a, b) => a + b, 0), sent, "every byte pushed was posted, once");
+  assert.ok(s.board.peak <= D.IN_FLIGHT, "never more than IN_FLIGHT out at once, after it too");
+  assert.equal(s.talk.state(), "listening");
+});
+
+test("no piece goes further than IN_FLIGHT numbers past the oldest one the board has not answered", async () => {
+  const { s, held } = await heldPosts(2);
+  assert.deepEqual(Object.keys(held), ["0", "1"]);
+  held["1"].resolve({ status: 200, data: { events: [] } });
+  await settle();
+  for (let piece = 0; piece < 5; piece++) {
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+  }
+  assert.deepEqual(Object.keys(held), ["0", "1"], "the piece after the answered one waits behind the stuck one, in the page's queue");
+  held["0"].resolve({ status: 200, data: { events: [] } });
+  await settle();
+  assert.ok(held["2"], "once it is through the audio goes");
+});
+
+test("with a board that holds, failed posts for longer than OFFLINE_MS do not end the listening; the board's 90 seconds do, and say so", async () => {
+  const s = oneSession({ platform: "phone", reply: holding((url: string) => {
+    if (audioSeq(url, 0)) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+    return url.startsWith("/speech/audio") ? "network" : undefined;
+  }) });
+  s.start();
+  await settle();
+  for (let piece = 0; piece < 2; piece++) {
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+  }
+  await passingExactly(s.clock, D.OFFLINE_MS * 3);
+  assert.equal(s.talk.state(), "listening", "a link down for three times OFFLINE_MS loses nothing");
+  assert.deepEqual(s.notes, []);
+  await passingExactly(s.clock, 90000 - D.OFFLINE_MS * 3 - 1);
+  assert.equal(s.talk.state(), "listening", "still, a second before the board's wait less POST_MAX_MS");
+  s.clock.advance(1);
+  assert.equal(s.talk.state(), "idle");
+  assert.deepEqual(s.notes, [DRAFTS.offlinePhone], "Can't reach your Mac.");
+  assert.deepEqual(s.compose.words(), ["the plan"], "the words as they stand");
+});
+
+test("a board without hold gets today's 15 seconds of failed posts and 20 seconds for the end", async () => {
+  for (const start of [{ session: "s1" }, { session: "s1", resend: true }]) {
+    const startAnswer = (url: string) => (url.startsWith("/speech/start") ? { status: 200, data: start } : undefined);
+    const down = oneSession({ platform: "phone", reply: (url: string) => (url.startsWith("/speech/audio") ? "network" : startAnswer(url)) });
+    down.start();
+    await settle();
+    down.push(3200);
+    down.clock.advance(D.PIECE_MS);
+    await settle();
+    await passingExactly(down.clock, D.OFFLINE_MS - 1);
+    assert.equal(down.talk.state(), "listening", JSON.stringify(start) + ": not before OFFLINE_MS");
+    await passingExactly(down.clock, 1);
+    assert.equal(down.talk.state(), "idle", JSON.stringify(start) + ": at OFFLINE_MS");
+    assert.deepEqual(down.notes, [DRAFTS.offlinePhone]);
+    // the hold ends and the end's answer never comes: END_MS
+    const end = oneSession({ reply: (url: string) => (url.startsWith("/speech/end") ? "hang" : startAnswer(url)) });
+    end.start();
+    await settle();
+    end.push(3200);
+    end.clock.advance(D.PIECE_MS);
+    await settle();
+    end.talk.end("release");
+    await passingExactly(end.clock, D.END_MS - 1);
+    assert.equal(end.talk.state(), "ending", JSON.stringify(start) + ": still waiting just before END_MS");
+    assert.ok(end.board.asked.filter((e: any) => e.url.startsWith("/speech/end")).length >= 2, "the end was given up on at POST_MS and sent again");
+    await passingExactly(end.clock, 1);
+    assert.equal(end.talk.state(), "idle", JSON.stringify(start) + ": at END_MS");
+  }
+});
+
+test("with a board that holds, the window going offline leaves the microphone open and the audio kept, and a release after it still ends the listening", async () => {
+  for (const platform of ["phone", "mac"]) {
+    const page = await listeningPage({ platform, reply: holding() });
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    page.win.fire("offline", {});
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => !t.stopped), platform + ": the microphone stays open");
+    assert.deepEqual(page.notes, [], platform);
+    page.frame();
+    page.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.ok(audioPosts(page).length >= 2, platform + ": the audio goes on being kept and sent");
+    page.keyup(key(" "));
+    await settle();
+    assert.ok(page.audio.tracks.every((t: any) => t.stopped), platform + ": the release closes the microphone");
+    assert.deepEqual(page.notes, [], platform + ": and nothing is said");
+    assert.ok(page.board.urls().some((u: string) => u.startsWith("/speech/end")), platform + ": the end went");
+  }
+  // a board that does not hold is stopped by it, as it was
+  const old = await listeningPage({ platform: "phone" });
+  old.win.fire("offline", {});
+  await settle();
+  assert.ok(old.audio.tracks.every((t: any) => t.stopped));
+  assert.deepEqual(old.notes, [DRAFTS.offlinePhone]);
+});
+
+test("with a board that holds, a release with pieces still held keeps the listening open past END_MS while they go: in order, then the end, then the last words land", async () => {
+  let down = true;
+  const s: any = oneSession({ reply: holding((url: string) => {
+    if (down && (url.startsWith("/speech/audio") || url.startsWith("/speech/end"))) return "hang";
+    if (url.startsWith("/speech/end")) return { status: 200, data: { events: [{ kind: "final", text: "Last words.", n: 1 }], done: true } };
+    return undefined;
+  }) });
+  s.start();
+  await settle();
+  for (let piece = 0; piece < 3; piece++) {
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+  }
+  s.push(160000);                  // 10 seconds more, not yet posted: the two slots are taken
+  s.talk.end("release");
+  await settle();
+  assert.deepEqual(s.looks.filter((l: any) => l), ["coming"], "the ring turns");
+  await passingExactly(s.clock, D.END_MS + 6000);
+  assert.equal(s.talk.state(), "ending", "past END_MS the listening waits on");
+  assert.deepEqual(s.notes, []);
+  down = false;
+  await passingExactly(s.clock, 40000);
+  assert.equal(s.talk.state(), "idle", "closed once the end was answered");
+  assert.deepEqual(s.compose.words(), ["Last words."]);
+  const posts = s.board.asked.filter((e: any) => e.url.startsWith("/speech/audio") || e.url.startsWith("/speech/end"));
+  const first: string[] = [];
+  for (const e of posts) {
+    const name = e.url.split("?")[0].replace("/speech/", "") + e.url.split("seq=")[1];
+    if (!first.includes(name)) first.push(name);
+  }
+  assert.deepEqual(first, ["audio0", "audio1", "audio2", "audio3", "audio4", "audio5", "end6"], "in order, the end last");
+  assert.ok(s.board.peak <= D.IN_FLIGHT, "never more than IN_FLIGHT at once");
+  assert.ok(!s.board.urls().some((u: string) => u.includes("skip=1")), "an end the page sends itself carries no skip");
+});
+
+test("the end goes behind the pieces, never more than IN_FLIGHT posts at once, with every board", async () => {
+  for (const start of [{ session: "s1" }, { session: "s1", resend: true }, { session: "s1", resend: true, hold: 120 }]) {
+    const held: Record<string, any> = {};
+    const s: any = oneSession({ reply: (url: string) => {
+      if (url.startsWith("/speech/start")) return { status: 200, data: start };
+      if (!url.startsWith("/speech/audio") && !url.startsWith("/speech/end")) return undefined;
+      held[url.split("?")[0].replace("/speech/", "") + url.split("seq=")[1]] = deferred();
+      return held[url.split("?")[0].replace("/speech/", "") + url.split("seq=")[1]].promise;
+    } });
+    s.start();
+    await settle();
+    s.push(160000);                  // 10 seconds of audio gathered and not yet posted
+    s.talk.end("release");
+    await settle();
+    const name = JSON.stringify(start);
+    assert.deepEqual(Object.keys(held), ["audio0", "audio1"], name + ": two at a time, the end not yet");
+    const ok = { status: 200, data: { events: [] } };
+    held.audio0.resolve(ok);
+    await settle();
+    assert.deepEqual(Object.keys(held), ["audio0", "audio1", "audio2"], name);
+    held.audio1.resolve(ok);
+    await settle();
+    assert.deepEqual(Object.keys(held), ["audio0", "audio1", "audio2", "audio3"], name);
+    held.audio2.resolve(ok);
+    await settle();
+    assert.deepEqual(Object.keys(held), ["audio0", "audio1", "audio2", "audio3", "end4"], name + ": the end last");
+    assert.ok(s.board.peak <= D.IN_FLIGHT, name + ": never more than IN_FLIGHT out");
+    const sizes = s.board.asked.filter((e: any) => !e.url.startsWith("/speech/start")).map((e: any) => e.body.byteLength);
+    assert.ok(sizes.every((size: number) => size <= D.PIECE_MAX));
+    assert.equal(sizes.reduce((a: number, b: number) => a + b, 0), 320000, name + ": every byte went");
+    held.audio3.resolve(ok);
+    held.end4.resolve({ status: 200, data: { events: [], done: true } });
+    await settle();
+    assert.equal(s.talk.state(), "idle", name);
+  }
+});
+
+test("a page that gives up sends its end with skip=1, on every board", async () => {
+  for (const start of [{ session: "s1" }, { session: "s1", resend: true, hold: 120 }]) {
+    const s = oneSession({ platform: "phone", reply: (url: string) => {
+      if (url.startsWith("/speech/start")) return { status: 200, data: start };
+      return url.startsWith("/speech/audio") ? "network" : undefined;
+    } });
+    s.start();
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    await passingExactly(s.clock, 100000);
+    assert.equal(s.talk.state(), "idle", JSON.stringify(start));
+    const ends = s.board.urls().filter((u: string) => u.startsWith("/speech/end"));
+    assert.equal(ends.length, 1, "the one end");
+    assert.ok(ends[0].endsWith("&skip=1"), JSON.stringify(start) + ": nothing more comes, so the board does not wait for pieces");
+  }
+});
+
+test("with a board that holds, words from an answer that comes 60 seconds after the close still go in; with one that does not, the keep is 30", async () => {
+  for (const [name, start, want] of [
+    ["holds", { session: "s1", resend: true, hold: 120 }, ["the plan", "works."]],
+    ["does not", { session: "s1", resend: true }, ["the plan"]],
+  ] as [string, any, string[]][]) {
+    const end = deferred();
     const s = oneSession({ reply: (url: string) => {
-      if (url.startsWith("/speech/start")) return { status: 200, data: { session: "s1", ...(resend ? { resend: true } : {}) } };
-      if (url.startsWith("/speech/audio")) return deferred().promise;       // every answer is slow
+      if (url.startsWith("/speech/start")) return { status: 200, data: start };
+      if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [{ kind: "update", text: "the plan", n: 1 }] } };
+      if (url.startsWith("/speech/end")) return end.promise;
       return undefined;
     } });
     s.start();
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    s.talk.end("offline");           // the page gave up: closing sends the end
+    await settle();
+    assert.deepEqual(s.compose.words(), ["the plan"], name);
+    s.clock.advance(60000);
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "The plan works.", n: 2 }], done: true } });
+    await settle();
+    assert.deepEqual(s.compose.words(), want, name);
+  }
+});
+
+// ---- the words land one after another ---------------------------------------------------
+// a phrase heard after the hold ended lands right after the one before it, whatever the reader
+// typed after those: the first where the caret stood as the listening began
+
+// a plain reply box as the page holds it: a value and a caret, a write that keeps or moves the
+// caret as setRangeText does, and the reader's typing
+function textField(value = "") {
+  const el: any = { value, selectionStart: value.length, selectionEnd: value.length, heard: [] as Event[],
+    setRangeText(text: string, from: number, to: number, mode = "preserve") {
+      const shift = (at: number) => (at > to ? at + text.length - (to - from) : at > from ? from : at);
+      const [a, b] = [el.selectionStart, el.selectionEnd];
+      el.value = el.value.slice(0, from) + text + el.value.slice(to);
+      if (mode === "end") el.selectionStart = el.selectionEnd = from + text.length;
+      else { el.selectionStart = shift(a); el.selectionEnd = shift(b); }
+    },
+    dispatchEvent(event: Event) { el.heard.push(event); return true; },
+    // the reader types at the caret
+    type(text: string) {
+      el.value = el.value.slice(0, el.selectionEnd) + text + el.value.slice(el.selectionEnd);
+      el.selectionStart = el.selectionEnd = el.selectionEnd + text.length;
+    },
+  };
+  return el;
+}
+function withPlainBox(run: (box: any) => Promise<void>) {
+  const saved = (globalThis as any).document;
+  (globalThis as any).document = { activeElement: null };
+  return run(textField()).finally(() => { (globalThis as any).document = saved; });
+}
+const placeCompose = () => {
+  const fake = fakeCompose();
+  return { ...fake, shownText: CF.shownText,
+    insertWords: (ta: any, text: string, place?: any) => { fake.calls.push(["insert", text]); return CF.insertWords(ta, text, place); },
+    placeOf: CF.placeOf };
+};
+
+test("a phrase that lands after the release goes right after the listening's last phrase when the reader typed after it, and the reader's caret stays after what the reader typed", async () => {
+  await withPlainBox(async box => {
+    const end = deferred();
+    const s = oneSession({ compose: placeCompose(), reply: (url: string) => {
+      if (audioSeq(url, 0)) return { status: 200, data: { events: [{ kind: "final", text: "One.", n: 1 }] } };
+      if (url.startsWith("/speech/end")) return end.promise;
+      return undefined;
+    } });
+    s.talk.start({ box: "b1", ta: box });
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.equal(box.value, "One.");
+    s.talk.end("release");
+    await settle();
+    box.type(" hi");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Two.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(box.value, "One. Two. hi", "right after the phrase before it, not after what was typed");
+    assert.equal(box.selectionEnd, box.value.length, "the caret stays after what the reader typed");
+  });
+  // typing before the dictated words changes the place: the phrase goes at the caret, as it did
+  await withPlainBox(async box => {
+    const end = deferred();
+    const s = oneSession({ compose: placeCompose(), reply: (url: string) => {
+      if (audioSeq(url, 0)) return { status: 200, data: { events: [{ kind: "final", text: "One.", n: 1 }] } };
+      if (url.startsWith("/speech/end")) return end.promise;
+      return undefined;
+    } });
+    s.talk.start({ box: "b1", ta: box });
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    s.talk.end("release");
+    await settle();
+    box.selectionStart = box.selectionEnd = 0;
+    box.type("Intro: ");
+    box.selectionStart = box.selectionEnd = box.value.length;
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Two.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(box.value, "Intro: One. Two.", "at the caret");
+  });
+  // no phrase had landed when the reader let go: the first goes where the caret stood as the listening began
+  await withPlainBox(async box => {
+    box.type("Dear team,");
+    const end = deferred();
+    const s = oneSession({ compose: placeCompose(), reply: (url: string) => (url.startsWith("/speech/end") ? end.promise : undefined) });
+    s.talk.start({ box: "b1", ta: box });
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    s.talk.end("release");
+    await settle();
+    box.type(" ship it");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "I think so.", n: 1 }], done: true } });
+    await settle();
+    assert.equal(box.value, "Dear team, I think so. ship it");
+  });
+});
+
+test("last words that come after the page stopped waiting land after the listening's own words, whatever the reader typed after them", async () => {
+  await withPlainBox(async box => {
+    const end = deferred();
+    const s = oneSession({ compose: placeCompose(), reply: (url: string) => {
+      if (audioSeq(url, 0)) return { status: 200, data: { events: [{ kind: "final", text: "One.", n: 1 }] } };
+      if (url.startsWith("/speech/end")) return end.promise;
+      return undefined;
+    } });
+    s.talk.start({ box: "b1", ta: box });
+    await settle();
+    s.push(3200);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    s.talk.end("release");
+    await passingExactly(s.clock, D.END_MS + 1000);
+    assert.equal(s.talk.state(), "idle");
+    box.type(" hi");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "Two.", n: 2 }], done: true } });
+    await settle();
+    assert.equal(box.value, "One. Two. hi");
+    assert.equal(box.selectionEnd, box.value.length);
+  });
+});
+
+test("in the editor a phrase put in right after the one before it leaves the reader's caret where it is, and a place whose words changed is the caret", () => {
+  const vm: typeof import("node:vm") = require("node:vm");
+  const context = vm.createContext({ navigator: { platform: "MacIntel", vendor: "", userAgent: "Macintosh", maxTouchPoints: 0 },
+    console, localStorage: { getItem: () => "0", setItem() {} } });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "cm-markdown.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, "compose-format.js"), "utf8"), context);
+  const C: any = vm.runInContext("CM6", context), api: ComposeFormatApi = vm.runInContext("ComposeFormat", context);
+  const ta: any = { spellcheck: false, getAttribute: () => null };
+  const field: any = api.attach(ta);
+  let state = api.freshState(C, field, "", 0);
+  const view: any = { get state() { return state; }, dispatch(spec: any) { state = state.update(spec).state; } };
+  field.view = view;
+  const one = api.insertWords(ta, "One.") as ComposePlace;
+  assert.deepEqual({ ...one }, { at: 4, before: "One." });
+  // typed after it
+  view.dispatch({ changes: { from: 4, insert: " hi" }, selection: { anchor: 7 } });
+  const two = api.insertWords(ta, "Two.", one) as ComposePlace;
+  assert.equal(state.doc.toString(), "One. Two. hi");
+  assert.equal(state.selection.main.head, state.doc.length, "the reader's caret is carried through the change, after what the reader typed");
+  assert.deepEqual({ ...two }, { at: 9, before: "One. Two." });
+  // the reader's caret before the place: it stays where it is
+  view.dispatch({ selection: { anchor: 2 } });
+  const three = api.insertWords(ta, "Three.", two) as ComposePlace;
+  assert.equal(state.doc.toString(), "One. Two. Three. hi");
+  assert.equal(state.selection.main.head, 2, "a caret before the phrase stays");
+  assert.deepEqual({ ...three }, { at: 16, before: "One. Two. Three." });
+  // the words before the place changed: at the caret, as before
+  view.dispatch({ changes: { from: 0, to: 3, insert: "Won" }, selection: { anchor: state.doc.length } });
+  api.insertWords(ta, "Four.", three);
+  assert.equal(state.doc.toString(), "Won. Two. Three. hi Four.");
+  assert.deepEqual({ ...api.placeOf(ta)! }, { at: state.doc.length, before: state.doc.toString() });
+  // undo still takes back a phrase put at the caret
+  const undo = C.historyKeymap.find((binding: any) => binding.key === "Mod-z");
+  assert.equal(undo.run(view), true);
+  field.view = null;
+  field.detach();
+});
+
+test("the faint words after the release stand only while the caret is where the words will land", async () => {
+  await withPlainBox(async box => {
+    const compose = placeCompose();
+    const end = deferred();
+    const s = oneSession({ compose, reply: (url: string) => {
+      if (audioSeq(url, 0)) return { status: 200, data: { events: [{ kind: "final", text: "One.", n: 1 }, { kind: "update", text: "tw", n: 2 }] } };
+      if (audioSeq(url, 1)) return { status: 200, data: { events: [{ kind: "update", text: "two", n: 3 }] } };
+      if (audioSeq(url, 2)) return { status: 200, data: { events: [{ kind: "update", text: "two three", n: 4 }] } };
+      if (url.startsWith("/speech/end")) return end.promise;
+      return undefined;
+    } });
+    s.talk.start({ box: "b1", ta: box });
     await settle();
     for (let piece = 0; piece < 2; piece++) {
       s.push(3200);
       s.clock.advance(D.PIECE_MS);
       await settle();
     }
-    assert.equal(audioPosts(s).length, 2, "two posts on their way");
+    assert.equal(compose.faint().at(-1), "two", "standing while the reader holds");
     s.talk.end("release");
     await settle();
-    const ends = s.board.urls().filter((u: string) => u.startsWith("/speech/end"));
-    assert.equal(ends.length, resend ? 1 : 0, resend ? "the end is posted at the release" : "the end waits for a slot, as it did");
-  }
-});
-
-test("a backlog at the release goes as pieces of at most PIECE_MAX and the end, all at once and in order, with a board that says resend", async () => {
-  const s = oneSession({ reply: (url: string) => {
-    if (url.startsWith("/speech/start")) return { status: 200, data: { session: "s1", resend: true } };
-    if (url.startsWith("/speech/audio")) return deferred().promise;
-    return undefined;
-  } });
-  s.start();
-  await settle();
-  s.push(160000);                  // 10 seconds of audio gathered and not yet posted
-  s.talk.end("release");
-  await settle();
-  const posts = s.board.asked.filter((e: any) => e.url.startsWith("/speech/audio") || e.url.startsWith("/speech/end"));
-  assert.deepEqual(posts.map((e: any) => e.url.split("seq=")[1]), ["0", "1", "2", "3", "4"], "in order");
-  assert.deepEqual(posts.map((e: any) => e.url.split("?")[0].replace("/speech/", "")), ["audio", "audio", "audio", "audio", "end"]);
-  const sizes = posts.map((e: any) => e.body.byteLength);
-  assert.ok(sizes.every((size: number) => size <= D.PIECE_MAX));
-  assert.equal(sizes.reduce((a: number, b: number) => a + b, 0), 320000, "every byte went");
+    box.type(" hi");                // the caret is no longer where the words land
+    s.push(3200);                   // (the microphone is closed: nothing more is posted)
+    end.resolve({ status: 200, data: { events: [{ kind: "update", text: "two three", n: 4 }, { kind: "final", text: "Two three.", n: 5 }], done: true } });
+    await settle();
+    assert.equal(box.value, "One. Two three. hi");
+  });
 });
 
 test("the faint words standing in a reply box are the page's to take at the press, and only for that box", async () => {
@@ -2254,7 +2750,7 @@ test("the phrase goes in a space apart from a word before it, through the field,
       return { el, heard };
     };
     const after = field("Look at");
-    assert.equal(CF.insertWords(after.el, "the board."), true);
+    assert.ok(CF.insertWords(after.el, "the board."));
     assert.equal(after.el.value, "Look at the board.");
     assert.equal(after.el.selectionEnd, after.el.value.length, "the caret stands after the words");
     assert.equal(after.heard.length, 1);
@@ -2307,7 +2803,7 @@ test("in the editor the faint words stand at the caret, and a phrase lands as th
   api.listening(ta, { words: "the board" });
   assert.deepEqual(faint(), [[7, " the board"]], "at the caret, a space apart from the word before it");
   assert.equal(state.doc.toString(), "Look at", "and never in the row's text");
-  assert.equal(api.insertWords(ta, "the board."), true);
+  assert.ok(api.insertWords(ta, "the board."));
   assert.equal(state.doc.toString(), "Look at the board.");
   assert.equal(state.selection.main.head, state.doc.length, "the caret stands after the words");
   assert.deepEqual(faint(), [[18, " the board"]], "the faint words follow the caret");
@@ -2522,7 +3018,7 @@ test("in the editor the words speech to text put in are carried through each cha
     } };
   field.view = view;
   assert.equal(api.dictated(ta), false);
-  assert.equal(api.insertWords(ta, "the board."), true);
+  assert.ok(api.insertWords(ta, "the board."));
   assert.equal(api.dictated(ta), true);
   // one change in two pieces: the first word typed over, and words typed at the end
   view.dispatch({ changes: [{ from: 0, to: 4, insert: "Peek" }, { from: state.doc.length, insert: " Typed." }] });
@@ -2534,7 +3030,7 @@ test("in the editor the words speech to text put in are carried through each cha
   assert.equal(state.doc.toString(), "Peek at the board. Typed.");
   assert.equal(api.dictated(ta), false, "words typed over the phrase still count as dictated");
   // undo of a phrase takes it back with its mark
-  assert.equal(api.insertWords(ta, "More."), true);
+  assert.ok(api.insertWords(ta, "More."));
   assert.equal(api.dictated(ta), true);
   const undo = C.historyKeymap.find((binding: any) => binding.key === "Mod-z");
   assert.equal(undo.run(view), true);
@@ -3544,7 +4040,8 @@ async function plainBox(run: (box: any) => Promise<void>) {
 function realCompose() {
   const fake = fakeCompose();
   return { ...fake, outgoing: CF.outgoing, dictated: CF.dictated, caretOf: CF.caretOf, withWords: CF.withWords,
-    shownText: CF.shownText, insertWords: (ta: any, text: string) => { fake.calls.push(["insert", text]); return CF.insertWords(ta, text); } };
+    shownText: CF.shownText, insertWords: (ta: any, text: string, place?: any) => { fake.calls.push(["insert", text]); return CF.insertWords(ta, text, place); },
+    placeOf: CF.placeOf };
 }
 
 // a reply box listening on a page of the real wiring: the board answers the audio with
@@ -4452,7 +4949,7 @@ test("on plays once, the moment the microphone listens: not at the hold, and not
   const s = oneSession({ mic: () => gate.promise });
   s.start();
   await settle();
-  assert.deepEqual(s.board.urls(), ["/speech/start?box=b1"], "the board's session is open, the microphone is not");
+  assert.deepEqual(s.board.urls(), ["/speech/start?box=b1&hold=1"], "the board's session is open, the microphone is not");
   assert.deepEqual(s.cues, [], "nothing at the hold");
   gate.resolve(s.mic);
   await settle();

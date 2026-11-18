@@ -26,7 +26,9 @@
  * which take the place of what its bubble shows, with every one of them in it
  * and none left to land in the box afterwards. Last words that come after the
  * page stopped waiting for them (END_MS) go into the box once, unless a send
- * took them (late).
+ * took them (late). Each phrase lands right after the one before it, so words
+ * typed after the dictated ones, which a hold's end is often followed by, never
+ * come between them (ComposeFormat.placeOf, insertWords).
  *
  * It is armed only while the board's reading says a speech to text key is
  * kept (speech, on /state and /m/state). Until then not one listener of this
@@ -42,6 +44,13 @@
  * carries the words heard since the post before it. The board names a problem
  * by its kind, and this file turns each kind into one line for the person
  * (LINES).
+ *
+ * The page keeps every piece until the board has answered it, so a connection
+ * that drops for a while makes the words arrive late, not never: each post has
+ * a time limit and is sent again (POST_MS), the pieces go in order, two at a
+ * time, the end last, and a board that says it holds (hold, in its start
+ * answer) is waited for up to two minutes, where an older one is given up on
+ * after 15 and 20 seconds (OFFLINE_MS, END_MS).
  *
  * A soft sound plays when the microphone turns on, the moment it listens, and
  * another when it turns off, however the listening ends (cues, playCue). The
@@ -65,24 +74,38 @@
   // a listening ends by itself after five minutes, so a key whose release never
   // arrives cannot keep the provider's meter running
   const CAP_MS = 5 * 60 * 1000;
-  // once a hold ends, the board's answer to the end, which carries the last
-  // words, is waited for this long. The board itself waits up to 8 seconds for
-  // the pieces before the end and then up to 3 for the provider's last words
-  // (GAP_WAIT and END_WAIT in speech_to_text.py), so this runs out only on an
-  // answer that a frozen link holds back for most of that, or loses; words
-  // arriving after it are put in the box by late, within KEEP_MS
+  // once a hold ends, with a board that does not hold (an older one), the board's
+  // answer to the end, which carries the last words, is waited for this long. That
+  // board itself waits up to 8 seconds for the pieces before the end and then up to
+  // 3 for the provider's last words (GAP_WAIT and END_WAIT in speech_to_text.py), so
+  // this runs out only on an answer that a frozen link holds back for most of that,
+  // or loses; words arriving after it are put in the box by late, within KEEP_MS.
+  // A board that holds is waited for with no clock of its own: the listening closes
+  // when the end is answered, or when the give-up clock (OFFLINE_MS, below) runs out
   const END_MS = 20000;
   // the board keeps the words a page may not have (the last words of a listening
   // it ended for want of audio, and the words of an end whose answer may have
   // been lost) this long (STALL_KEEP in speech_to_text.py), and answers each
-  // post on that session with them: words that come after it are dropped
+  // post on that session with them: words that come after it are dropped. A board
+  // that holds keeps them for the seconds it said (hold, in its start answer), and
+  // late waits as long
   const KEEP_MS = 30 * 1000;
   // a post that got no answer, or one a gateway answered 408, 502, 503 or 504 for the
   // board, is sent again, the same piece with the same number, after this long
   const RETRY_MS = 1000;
-  // posts that failed without a break for this long end the listening as the device
-  // being offline does: a link that froze for a few seconds loses nothing, one that
-  // is gone says so
+  // a post the board has not answered, its words included, within POST_MS is given up
+  // on and sent again; each try of the same piece is given twice the last one's time,
+  // up to POST_MAX_MS, the board's own limit for a body to arrive (BODY_READ_TIMEOUT in
+  // server.py). A 64 KiB piece at the slowest upload measured, 9 KB a second, needs about
+  // 7 seconds, so a link that is slow but moving gets through, and one that is dead is
+  // let go of in POST_MS
+  const POST_MS = 10000;
+  const POST_MAX_MS = 30000;
+  // posts that failed without a break for this long end the listening as the device being
+  // offline does: a link that froze for a few seconds loses nothing, one that is gone says
+  // so. A board that holds (it says so in its start answer) has a longer clock of its own:
+  // the seconds it waits for audio, less POST_MAX_MS, so the page gives up inside the
+  // board's wait
   const OFFLINE_MS = 15000;
   // a piece the board has not answered for this long is stuck: the record button
   // shows it (loading)
@@ -475,43 +498,69 @@
   // them, and two posts on their way may be answered in either order, so the
   // words are applied by their numbers, never by the order their answers came
   // in: an update replaces the faint words, a final goes into the box. At the
-  // end the microphone is closed at once and the rest of the audio goes with
-  // the end: when the board's start answer said resend, at once, in pieces of at
-  // most PIECE_MAX, without waiting for the answers to the posts on their way (the
-  // board puts the pieces in order and waits for a late one); for a board that did
-  // not, as before, behind them. A post is kept until the board has answered it and
-  // is sent again, with the same number and the same piece, after RETRY_MS when it
-  // got no answer or a gateway's 408, 502, 503 or 504, so a link that freezes
-  // for a few seconds loses no words; posts that fail without a break for
-  // OFFLINE_MS end the listening as the network dropping does. Each post carries
+  // end the microphone is closed at once and the rest of the audio goes on as it
+  // did, in pieces of at most PIECE_MAX, two at a time, the end last. No piece goes
+  // out further than IN_FLIGHT numbers past the oldest one the board has not answered,
+  // so the board is never handed audio far ahead of a piece still on its way. A post is
+  // kept until the board has answered it and is sent again, with the same number and
+  // the same piece, after RETRY_MS when it got no answer or a gateway's 408, 502, 503
+  // or 504, or when it got none within its time limit (POST_MS: a post that hangs is
+  // aborted and counted as no answer), so a link that freezes for a while loses no
+  // words. Posts that fail without a break for OFFLINE_MS end the listening as the
+  // network dropping does; a board that said it holds (hold, in its start answer: it
+  // waits that many seconds for audio) is given that long less POST_MAX_MS, and the
+  // window going offline stops nothing then: the microphone stays on and the pieces are
+  // kept (holds). Each post carries
   // the highest word number applied in unbroken order (got), and the board hands
   // every word again until it is acknowledged, so an answer lost on the way loses
   // none either. The listening lasts until the board has answered the end and
-  // every post before it, or END_MS has passed; from the end of a hold until it
-  // closes the record button shows its ring (loading). Every way out goes through
+  // every post before it, or, with a board that does not hold, END_MS has passed; from
+  // the end of a hold until it closes the record button shows its ring (loading).
+  // Every way out goes through
   // close, once, which puts in every final that has come, and then the words
   // heard so far in a phrase the provider did not finish, so no way of ending
   // takes away words that stood faint. The page is told a listening is open
   // (listens) from its start until close has put its words in.
-  // When the audio stopped reaching the board for 30 seconds and it ended the
-  // session, it asked the provider for its last words and answers the next post on
-  // that session with them (410 ended, words, or the word events above got): the
+  // When the audio stopped reaching the board for 30 seconds (for a board that holds,
+  // the seconds it said) and it ended the session, it asked the provider for its last
+  // words and answers the next post on that session with them (410 ended, words, or
+  // the word events above got): the
   // whole phrase, which stands in place of the faint words (finished), so what was
   // heard is in the box once. Where an answer comes after the listening is over (an
   // end answered after END_MS, or the board's kept words for a page whose answer was
   // lost), the faint words have already gone into the box (landed), and what the
   // words it carries add to them is put in after them (late), never the same words
   // again, and never for a listening a send took.
+  // The words land after one another: the first phrase of a listening where its caret
+  // stood as it began, each phrase after it right after the one before it while the
+  // words before that place are as they were (place). Typing after the dictated words,
+  // as is usual once a hold ends, does not move where the last words land; a phrase
+  // that finds the words before its place changed lands at the caret.
   function session(o) {
     let cur = null;
 
-    async function ask(path, body) {
-      let response;
-      try { response = await o.fetch(path, { method: "POST", body }); }
-      catch (error) { return null; }
-      let data = null;
-      try { data = await response.json(); } catch (error) { data = null; }
-      return { ok: response.ok, status: response.status, data };
+    // a POST, answered or not: null for a request that got no answer, whether the
+    // link failed, or the limit (when one is given) passed with the answer, its body
+    // included, not in. Aborting the request is what stops it, and the answer is not
+    // waited for past the limit whether or not the page's fetch honours the abort
+    async function ask(path, body, limit = 0) {
+      const control = limit > 0 && typeof AbortController === "function" ? new AbortController() : null;
+      let timer = 0;
+      const answer = (async () => {
+        let response;
+        try { response = await o.fetch(path, control ? { method: "POST", body, signal: control.signal } : { method: "POST", body }); }
+        catch (error) { return null; }
+        let data = null;
+        try { data = await response.json(); } catch (error) { data = null; }
+        if (control && control.signal.aborted) return null;
+        return { ok: response.ok, status: response.status, data };
+      })();
+      if (!control) return answer;
+      const given = new Promise(resolve => {
+        timer = o.clock.wait(limit, () => { timer = 0; control.abort(); resolve(null); });
+      });
+      try { return await Promise.race([answer, given]); }
+      finally { if (timer) o.clock.cancel(timer); }
     }
     // the kind a refusal names; one that names none is a listening the board
     // ended for a reason it did not give
@@ -537,18 +586,36 @@
       look(r, old ? "stuck" : null);
     }
 
+    // whether the box's caret is still where this listening's last words went in (or
+    // where it began, before any did): the faint words are drawn at the caret, and the
+    // words that land after the hold ended land at that place, so they are drawn only
+    // while the two are the same. A box that cannot say where its caret is has it there
+    function atPlace(r) {
+      if (!r.place || !o.compose.placeOf) return true;
+      const now = o.compose.placeOf(r.target.ta);
+      return !now || now.at === r.place.at;
+    }
     function show(r) {
       // the words of a listening a send has taken are no longer the box's to draw
-      if (cur === r && !r.claim) o.compose.listening(r.target.ta, { words: r.words, level: r.level });
+      if (cur !== r || r.claim) return;
+      // once the hold has ended, the person may have put the caret elsewhere, or typed: the
+      // words coming land at the place they were heard for, not where the caret now is
+      const drawn = r.state === "ending" && !atPlace(r) ? null : { words: r.words, level: r.level };
+      o.compose.listening(r.target.ta, drawn);
+    }
+    // the place a phrase landed or is to land at, for the next one: the box's answer
+    // to insertWords, which says where the phrase ended and the words before it
+    function placed(r, put) {
+      if (put && typeof put === "object") r.place = put;
     }
     // a finished phrase, put where it belongs: into the box as the reader's own
-    // words, or, once a send has taken the listening's words, among the words
-    // that send is waiting for
+    // words, after the phrase before it, or, once a send has taken the listening's
+    // words, among the words that send is waiting for
     function land(r, text) {
       if (r.claim) {
         const words = String(text || "").trim();
         if (words) r.taken.push(words);
-      } else o.compose.insertWords(r.target.ta, String(text || ""));
+      } else placed(r, o.compose.insertWords(r.target.ta, String(text || ""), r.place));
     }
     // a sound for the microphone: the page's, which never breaks a listening
     function cue(kind) {
@@ -620,12 +687,16 @@
       r.words = "";
       cur = null;
       clear(r);
+      if (r.alive) o.clock.cancel(r.alive);
+      r.alive = 0;
       for (const sent of r.sent.values()) if (sent.timer) o.clock.cancel(sent.timer);
       look(r, null);
       closeMic(r);
+      // nothing more comes: the end says so (skip), so the board does not wait for the pieces
+      // this page no longer holds
       if (r.id && !r.endSent && kind !== "ended") {
         r.endSent = true;
-        ask(route(r, "end", r.seq), null).then(answer => late(r, answer));
+        ask(route(r, "end", r.seq) + "&skip=1", null).then(answer => late(r, answer));
       }
       o.compose.listening(r.target.ta, null);
       // the box as this listening left it: an answer that comes later adds to it
@@ -677,13 +748,18 @@
     // since leave the words out) and the board still keeps the words
     function late(r, answer) {
       if (cur || r.landed === null || !answer) return;
-      if (o.clock.now() - r.closedAt > KEEP_MS) return;
+      // as long as the board keeps the words: the seconds it said it holds, else KEEP_MS
+      if (o.clock.now() - r.closedAt > (r.hold ? r.hold * 1000 : KEEP_MS)) return;
       const words = lateWords(r, answer);
       if (!words) return;
-      if (o.compose.shownText(r.target.ta) !== r.left) { r.landed = null; return; }
+      // the box still reads as the listening left it: the words before the place the
+      // listening's last words went in are as they were, whatever was typed after them
+      // (the whole box, for a listening that had no place)
+      const text = o.compose.shownText(r.target.ta);
+      if (r.place ? text.slice(0, r.place.at) !== r.place.before : text !== r.left) { r.landed = null; return; }
       const rest = after(words, r.landed);
       if (!rest) return;
-      o.compose.insertWords(r.target.ta, rest);
+      placed(r, o.compose.insertWords(r.target.ta, rest, r.place));
       r.landed = r.landed ? r.landed + " " + rest : rest;
       r.left = o.compose.shownText(r.target.ta);
     }
@@ -696,7 +772,7 @@
         queue: [], queued: 0, seq: 0, inFlight: 0, next: 1, ahead: new Map(), over: null,
         words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false, rec: false,
         spoke: false, claim: null, taken: [], finished: "", landed: null, closedAt: 0, left: "",
-        resend: false, sent: new Map(), failing: null, look: null, seen: 0,
+        hold: 0, sent: new Map(), alive: 0, look: null, seen: 0, place: null,
       };
       cur = r;
       if (o.listens) o.listens(true);
@@ -705,7 +781,9 @@
     }
 
     async function open(r) {
-      const opened = ask("/speech/start?box=" + encodeURIComponent(r.target.box), null);
+      // hold=1 says this page keeps every piece until the board has answered it and sends
+      // them in order, which a board that holds (a newer one) answers by waiting for them
+      const opened = ask("/speech/start?box=" + encodeURIComponent(r.target.box) + "&hold=1", null);
       let heard = null, refusal = "";
       try { heard = await o.mic(); r.micReady = true; }
       catch (error) {
@@ -730,7 +808,9 @@
       }
       r.mic = heard;
       r.id = id;
-      r.resend = !!(answer && answer.data && answer.data.resend === true);
+      // the seconds the board waits for audio, when it holds; none from an older board
+      const held = answer && answer.data ? answer.data.hold : 0;
+      r.hold = typeof held === "number" && Number.isFinite(held) && held > 0 ? held : 0;
       if (refusal) { close(r, refusal); return; }
       // the hold ended while the microphone and the session opened, the
       // question about the microphone having ended it or not: nothing was
@@ -741,6 +821,10 @@
       clear(r);
       r.state = "listening";
       r.spoke = true;
+      // the first phrase goes in where the caret stands as the listening begins, and so
+      // does every one after it, each after the one before: typing after the hold ends
+      // does not send the last words behind what was typed
+      if (o.compose.placeOf) r.place = o.compose.placeOf(r.target.ta);
       show(r);
       r.rec = true;
       if (o.recording) o.recording(r.target, true);
@@ -780,24 +864,24 @@
       return out.buffer;
     }
 
+    // whether another post may go: fewer than IN_FLIGHT are out, and none of them is
+    // IN_FLIGHT numbers behind it or more (r.sent holds them in the order they were
+    // numbered, so its first is the oldest the board has not answered). The board is then
+    // never more than one piece ahead of one still on its way, and a piece that is stuck
+    // holds the audio after it here, in order, until it is through
+    function room(r) {
+      if (r.inFlight >= IN_FLIGHT) return false;
+      for (const seq of r.sent.keys()) return r.seq - seq < IN_FLIGHT;
+      return true;
+    }
     // posts what there is room for: audio while listening, and once the hold
-    // has ended the rest of the audio with the end itself; nothing once the
-    // board has said the listening is over. Once the hold has ended, a board that
-    // said it holds late pieces (resend) is sent everything at once, the pieces and
-    // the end, without waiting for answers to the posts on their way: it puts them in
-    // order and waits for a piece that is late
+    // has ended the rest of the audio, in pieces of at most PIECE_MAX, and then the
+    // end itself, last; nothing once the board has said the listening is over
     function send(r) {
       if (r.over !== null) return;
-      if (cur === r && r.state === "ending" && r.resend) {
-        if (!r.endSent) {
-          while (r.queued > PIECE_MAX) post(r, "audio", piece(r));
-          post(r, "end", r.queued ? piece(r) : null);
-        }
-        return;
-      }
-      while (cur === r && r.inFlight < IN_FLIGHT && r.queued > 0 &&
+      while (cur === r && room(r) && r.queued > 0 &&
              (r.state === "listening" || r.queued > PIECE_MAX)) post(r, "audio", piece(r));
-      if (cur === r && r.state === "ending" && !r.endSent && r.inFlight < IN_FLIGHT && r.queued <= PIECE_MAX)
+      if (cur === r && r.state === "ending" && !r.endSent && room(r) && r.queued <= PIECE_MAX)
         post(r, "end", r.queued ? piece(r) : null);
     }
     // a post is kept until the board has answered it, so that a link that froze can be
@@ -805,7 +889,7 @@
     // same piece (the board ignores a piece it has taken)
     function post(r, name, body) {
       const seq = r.seq++;
-      const sent = { name, seq, body, at: o.clock.now(), timer: 0 };
+      const sent = { name, seq, body, at: o.clock.now(), timer: 0, tries: 0 };
       r.sent.set(seq, sent);
       r.inFlight++;
       if (name === "end") r.endSent = true;
@@ -813,22 +897,33 @@
       if (name === "audio" && o.talked) o.talked();
       go(r, sent);
     }
+    // each try of a post is given a time of its own, longer on each try of the same
+    // piece: POST_MS, twice that, and so on up to POST_MAX_MS
     function go(r, sent) {
-      ask(route(r, sent.name, sent.seq), sent.body).then(answer => answered(r, sent, answer));
+      sent.tries++;
+      const limit = Math.min(POST_MS * 2 ** (sent.tries - 1), POST_MAX_MS);
+      ask(route(r, sent.name, sent.seq), sent.body, limit).then(answer => answered(r, sent, answer));
+    }
+    // the give-up clock: posts that fail without a break for this long end the listening
+    // as the device being offline does. OFFLINE_MS; for a board that holds, the seconds it
+    // waits for audio less POST_MAX_MS, so that the page gives up inside the board's wait,
+    // which runs from the last piece it took, and that came before the first failure that
+    // starts this clock. An answer of any other kind stops it (a post that hangs fails when
+    // its time limit passes). It is not stopped when the hold ends, and is cancelled by close
+    function giveUp(r) {
+      return r.hold ? Math.max(r.hold * 1000 - POST_MAX_MS, OFFLINE_MS) : OFFLINE_MS;
     }
     // a post that got no answer, or a gateway's 408, 502, 503 or 504, is sent again
-    // after RETRY_MS, until posts have failed for OFFLINE_MS without a break, which ends
-    // the listening as the device being offline does
+    // after RETRY_MS, until the give-up clock runs out
     function answered(r, sent, answer) {
       if (cur !== r) { late(r, answer); return; }
       if (!answer || RETRY_STATUS.has(answer.status)) {
-        const now = o.clock.now();
-        if (r.failing === null) r.failing = now;
-        if (now - r.failing >= OFFLINE_MS) { close(r, "offline"); return; }
+        if (!r.alive) r.alive = o.clock.wait(giveUp(r), () => { r.alive = 0; close(r, "offline"); });
         sent.timer = o.clock.wait(RETRY_MS, () => { sent.timer = 0; if (cur === r) go(r, sent); });
         return;
       }
-      r.failing = null;
+      if (r.alive) o.clock.cancel(r.alive);
+      r.alive = 0;
       r.sent.delete(sent.seq);
       r.inFlight--;
       take(r, answer);
@@ -890,7 +985,8 @@
       closeMic(r);
       // the last words are coming: the record button says so until they land
       look(r, "coming");
-      r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
+      // a board that holds is waited for until it answers the end or the give-up clock runs out
+      if (!r.hold) r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
       if (why === "cap") o.note(r.target, line("cap", o.platform));
       send(r);
     }
@@ -951,10 +1047,11 @@
     // box at once, a listening still open ends as a letting go does, and from
     // now on none of its words go into the box. fn is called once, with every
     // word the listening has, joined, when its last words are in: when the
-    // board has answered the end (the board waits up to 3 seconds for the last
-    // words), or END_MS has passed or the page has gone out of sight, with the
-    // words as they stand, faint ones included. False, and nothing taken, where
-    // nothing is pending
+    // board has answered the end (the board waits for the pieces before it and then
+    // for the provider's last words), or the page has given up on the board (END_MS
+    // after the hold ended for a board that does not hold, or the give-up clock for one
+    // that does) or has gone out of sight, with the words as they stand, faint ones
+    // included. False, and nothing taken, where nothing is pending
     function takeWords(ta, fn) {
       const r = cur;
       if (!r || !pending(ta)) return false;
@@ -967,6 +1064,8 @@
     return {
       state: () => (cur ? cur.state : "idle"),
       start, end, pending, takeWords,
+      // whether the open listening's board holds: it waits for the audio this page keeps
+      holds: () => !!cur && cur.hold > 0,
       // the faint words standing in a reply box now, which a send takes at its press
       faintWords: (ta) => {
         const r = cur;
@@ -1271,7 +1370,8 @@
       sound: loud => { heardRms = loud; heardAt = clock.now(); },
       compose: {
         listening: (ta, state) => compose().listening(ta, state),
-        insertWords: (ta, text) => compose().insertWords(ta, text),
+        insertWords: (ta, text, place) => compose().insertWords(ta, text, place),
+        placeOf: ta => { const c = compose(); return typeof c.placeOf === "function" ? c.placeOf(ta) : null; },
         shownText: ta => compose().shownText(ta),
       },
       note: (to, text, report) => page.note(to, text, report),
@@ -1543,7 +1643,11 @@
     };
     const hidden = () => { if (doc.hidden) stopAll("hidden"); };
     const pagehide = () => stopAll("hidden");
-    const offline = () => stopAll("offline");
+    // the window says it is offline: with a board that holds, the pieces are kept and sent
+    // when the link is back, so the microphone stays on and the give-up clock decides. This
+    // is looked at before stopAll, which also stops the space, paperclip and reply box
+    // holds: one stopped while the listening goes on would never see the person let go
+    const offline = () => { if (!talk.holds()) stopAll("offline"); };
 
     // each listener with where it goes and whether it is in the capture pass
     const hooks = [
@@ -1729,7 +1833,7 @@
   }
 
   return {
-    HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, RETRY_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, PIECE_MS, PIECE_MAX,
+    HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, RETRY_MS, POST_MS, POST_MAX_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, PIECE_MS, PIECE_MAX,
     WAKE_MS, IN_FLIGHT, RATE, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
     line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, session, wire, settings,
   };
