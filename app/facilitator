@@ -5920,7 +5920,8 @@ def app_move_may():
 
 def app_move_wanted():
     """Whether the update, run in a terminal, has the move into the app to do: its state file says
-    wanted or failed, or running or opened because the board it just restarted has started the
+    wanted or failed, and a download is on offer (app_download.why_not_offered), or running or
+    opened because the board it just restarted has started the
     job (run_app_move then follows that job's state), and this folder may move. Not for an update
     the board started (the board, restarted onto the new code, starts the job itself), and not
     for a checkout whose copy of the program has no app_download.py."""
@@ -5936,7 +5937,14 @@ def app_move_wanted():
         import app_download
     except ImportError:
         return False
-    return app_download.may_move(CLONE)
+    if not app_download.may_move(CLONE):
+        return False
+    # a move not yet started is asked for only when the release for this version has a disk image
+    # for this Mac's chip (or the app is already installed); with none, or GitHub not reachable,
+    # the update says nothing of it and the next update asks again
+    if record.get("state") in ("wanted", "failed") and app_download.why_not_offered(CLONE) is not None:
+        return False
+    return True
 
 
 def run_app_move(title=APP_MOVE_TITLE):

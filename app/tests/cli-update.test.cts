@@ -1514,6 +1514,8 @@ const FAKE_DOWNLOAD = `import json, os
 AUTOMATIC = ("network", "server", "checksum", "disk", "signature", "install", "other")
 def may_move(folder):
     return True
+def why_not_offered(folder, opener=None):
+    return os.environ.get("FAKE_NOT_OFFERED") or None
 def run_or_follow(folder, observe=None, board_up=lambda: False, **options):
     states = json.loads(os.environ["FAKE_MOVE_STATES"])
     for state in states:
@@ -1555,6 +1557,20 @@ test("a terminal update with the move wanted runs it after the board, prints its
     assert.ok(lines.includes(line), `${line}\n${done.stdout}`);
   assert.ok(done.stdout.indexOf("Old version:") > 0, "the update's own report is still printed");
   assert.ok(!done.stdout.includes(RELOAD_LINE), "the reload line is left out when this section ran:\n" + done.stdout);
+});
+
+test("a terminal update with the move wanted and no download for this version and chip says nothing of it and still ends well", async () => {
+  for (const state of ["wanted", "failed"]) {
+    const world = await movingWorld();
+    await writeFile(moveState(world), JSON.stringify({ version: 1, run: 1, state, why: "network" }));
+    const done = await world.update({ FAKE_MOVE_STATES: MOVED_STATES, FAKE_NOT_OFFERED: "release v0.2.2 has no Facilitator-0.2.2.dmg" });
+    assert.equal(done.code, 0, done.stdout + done.stderr);
+    assert.deepEqual(sectionTitles(done.stdout), ["1. Checkout", "2. Update steps", "3. Board"], state);
+    assert.ok(!(done.stdout + done.stderr).includes("Facilitator app"), `${state}\n${done.stdout}${done.stderr}`);
+    assert.ok(!(done.stdout + done.stderr).includes("0.2.2 has no"), "the reason is for the log, not the terminal");
+    assert.match(done.stdout, /Facilitator updated\./);
+    assert.equal((await readMove(world)).state, state, "the state is left as it is, so the next update asks again");
+  }
 });
 
 test("a move that fails in a terminal update says why and when it is tried again, and the update still ends well", async () => {

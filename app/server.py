@@ -19047,6 +19047,11 @@ def _post_setup_again(q: Query, _):
 # session of its own with its output in data/app-move-output.txt, so stopping this board
 # for the move never ends it; it keeps data/.app-move.lock while it runs.
 #
+# The job is started only when the release for this board's version has a disk image for this
+# Mac's chip (app_download.why_not_offered, the download's own lookup), or the app is already
+# installed; with none, or with GitHub not reachable, nothing starts and nothing is shown (a
+# wanted state with no job running is no reading), and the next start or daily look asks again.
+#
 # Every reading carries appMove, {run, state, stage, done, total, why}, for the Mac page's
 # cover (appMoveView in card-logic.js), only while the folder may move (app_download.
 # may_move) and the job has a state. GET /app-move answers the same with the run of this
@@ -19066,6 +19071,10 @@ def _app_move_reading() -> dict | None:
     try:
         state = app_download.read_state(CLONE)
         if state is None or not app_download.may_move(CLONE):
+            return None
+        # wanted with no job running is a move not on offer (no download for this version and
+        # chip, or the look at GitHub not done yet): nothing covers the board for it
+        if state.get("state") == "wanted" and not _app_move_running():
             return None
     except Exception:
         return None
@@ -19109,7 +19118,10 @@ def _app_move_ended(proc) -> None:
 
 
 def _app_move_maybe(why: str) -> bool:
-    """Start the job when the state is wanted, or failed for a cause that may pass by itself."""
+    """Start the job when the state is wanted, or failed for a cause that may pass by itself, and
+    the release for this board's version has a disk image for this Mac's chip (or the app is
+    already installed): without one nothing starts, nothing is shown and the state is left as it
+    is, so the next start or daily look asks again."""
     if app_download is None:
         return False
     try:
@@ -19119,6 +19131,12 @@ def _app_move_maybe(why: str) -> bool:
     except Exception:
         return False
     if state.get("state") == "wanted" or (state.get("state") == "failed" and state.get("why") in app_download.AUTOMATIC):
+        if _app_move_running():
+            return False
+        gap = app_download.why_not_offered(CLONE)
+        if gap is not None:
+            _info("appmove", outcome="notoffered", why=why, reason=gap[:200])
+            return False
         return _app_move_start(why)
     return False
 

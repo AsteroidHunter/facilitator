@@ -21,6 +21,10 @@
             a link in place of the app refused, and the image always detached
   place     /Applications or, when it cannot be written, ~/Applications; an app
             already there is never replaced; a failure leaves nothing staged
+  offered   the move is on offer only when the release for the board's version has
+            an image for this chip (or the app is already installed); no release,
+            no image, an answer that cannot be used or GitHub not reachable is no
+            offer and raises nothing
 
 Nothing reaches GitHub or any other machine: the stand-in is a server on
 127.0.0.1 in this test. Nothing is opened. Every folder is made here and
@@ -677,6 +681,94 @@ class Placing(Case):
         shutil.rmtree(self.second / "Facilitator.app")
         (self.second / "Facilitator.app").symlink_to(self.app)
         self.assertEqual(dl.existing_app([self.second], self.requirement)[0], "other")
+
+
+# ---- the move is offered only when there is a download for this version and chip -----
+
+class Offered(Case):
+    """why_not_offered: None when the move is on offer, else a line for the log. The same lookup
+    the download makes (find_asset), against the stand-in; never the real GitHub."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = Path(os.path.realpath(tempfile.mkdtemp(prefix="app offered ")))
+        cls.app = fixtures.make_app(cls.base)
+        cls.requirement = fixtures.pinned(cls.app)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.base, ignore_errors=True)
+
+    def setUp(self):
+        super().setUp()
+        self.clone = self.dir / "Clone"
+        (self.clone / "app").mkdir(parents=True)
+        (self.clone / "app" / "index.html").write_text('<span id="npversion">v0.5.0</span>')
+        self.site = StandIn()
+        self.addCleanup(self.site.close)
+        self.apps = self.dir / "Applications"
+        self.apps.mkdir()
+        env = {"FACILITATOR_APP_SOURCE": self.site.source, "FACILITATOR_APP_TEST_REQUIREMENT": self.requirement,
+               "FACILITATOR_APP_FOLDER": str(self.apps), "FACILITATOR_APP_PROFILE": str(self.dir / "Profile")}
+        guard = mock.patch.dict(os.environ, env)
+        guard.start()
+        self.addCleanup(guard.stop)
+
+    def on(self, chip):
+        patch = mock.patch.object(dl, "chip", return_value=chip)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_release_with_this_chips_image_is_on_offer(self):
+        self.site.release("0.5.0", {"Facilitator-0.5.0.dmg": b"x", "Facilitator-0.5.0-intel.dmg": b"y"})
+        for chip in ("arm64", "x64"):
+            with mock.patch.object(dl, "chip", return_value=chip):
+                self.assertIsNone(dl.why_not_offered(self.clone), chip)
+        self.assertEqual(self.site.asked, ["/releases/tags/v0.5.0"] * 2, "the download's own request, nothing else")
+
+    def test_a_release_without_this_chips_image_is_not(self):
+        self.site.release("0.5.0", {"Facilitator-0.5.0.dmg": b"x"})
+        with mock.patch.object(dl, "chip", return_value="x64"):
+            said = dl.why_not_offered(self.clone)
+        self.assertIn("Facilitator-0.5.0-intel.dmg", said)
+        self.site.routes.clear()
+        self.site.release("0.5.0", {"Facilitator-0.5.0-intel.dmg": b"x"})
+        with mock.patch.object(dl, "chip", return_value="arm64"):
+            self.assertIn("Facilitator-0.5.0.dmg", dl.why_not_offered(self.clone))
+
+    def test_no_release_or_one_for_another_version_is_not(self):
+        self.on("arm64")
+        self.assertIn("404", dl.why_not_offered(self.clone))
+        self.site.release("0.4.9", {"Facilitator-0.4.9.dmg": b"x"})
+        self.assertIsNotNone(dl.why_not_offered(self.clone))
+
+    def test_an_answer_that_cannot_be_used_is_not(self):
+        self.on("arm64")
+        self.site.release("0.5.0", {"Facilitator-0.5.0.dmg": b"x"}, digests=False)
+        self.assertIsNotNone(dl.why_not_offered(self.clone))
+        self.site.routes["/releases/tags/v0.5.0"] = (200, {}, b"<html>")
+        self.assertIsNotNone(dl.why_not_offered(self.clone))
+
+    def test_github_not_reachable_is_not_on_offer_and_raises_nothing(self):
+        self.on("arm64")
+        self.site.close()
+        self.assertIn("could not be reached", dl.why_not_offered(self.clone))
+
+    def test_a_board_whose_version_cannot_be_read_is_not_on_offer(self):
+        self.on("arm64")
+        (self.clone / "app" / "index.html").unlink()
+        self.assertIn("version label", dl.why_not_offered(self.clone))
+
+    def test_the_app_already_in_applications_is_on_offer_with_no_release_at_all(self):
+        self.on("arm64")
+        shutil.copytree(self.app, self.apps / "Facilitator.app", symlinks=True)
+        self.assertIsNone(dl.why_not_offered(self.clone))
+        self.assertEqual(self.site.asked, [], "nothing is downloaded, so nothing is asked")
+
+    def test_another_app_of_that_name_does_not_make_an_offer_by_itself(self):
+        self.on("arm64")
+        (self.apps / "Facilitator.app").mkdir()
+        self.assertIsNotNone(dl.why_not_offered(self.clone))
 
 
 if __name__ == "__main__":
