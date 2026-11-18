@@ -2,7 +2,8 @@
 // two calls compose-format.js gained for it): the space hold, the Mac's
 // paperclip hold, the phone's reply box hold, the record button and every way
 // a listening stops, the microphone's audio
-// turned into the board's format, the posts and the order their answers land
+// turned into the board's format (and, on a phone with the browser's Opus encoder, into Opus
+// when the board agrees), the posts and the order their answers land
 // in, how the words land, the line for each kind the board or the microphone
 // answers, the Settings item, and that with no speech flag not one listener
 // is on the page. A made-up page, clock, microphone and board stand in for
@@ -261,6 +262,8 @@ function oneSession(over: any = {}) {
   const { mic, push } = fakeMic();
   const notes: string[] = [], steps: string[] = [], cues: string[] = [], looks: (string | null)[] = [];
   let shown = "b1";
+  // over.opus: the browser's Opus encoder (fakeOpus), which the page checks with s.opus.check()
+  const opus = over.opus ? D.opusEncoder({ AudioEncoder: over.opus.AudioEncoder, AudioData: over.opus.AudioData } as any, clock) : undefined;
   const talk = D.session({
     fetch: board.fetch, clock, platform: over.platform || "mac",
     mic: over.mic || (async () => mic),
@@ -269,9 +272,10 @@ function oneSession(over: any = {}) {
     cue: over.cue || (kind => cues.push(kind)),
     loading: (to, look) => looks.push(look),
     provider: over.provider === undefined ? undefined : () => over.provider,
+    opus,
   });
   const ta = {};
-  return { clock, board, compose, mic, push, notes, steps, cues, looks, talk, ta,
+  return { clock, board, compose, mic, push, notes, steps, cues, looks, talk, ta, opus,
     start: () => talk.start({ box: "b1", ta: ta as any }), show: (id: string) => { shown = id; } };
 }
 
@@ -363,6 +367,8 @@ function fakePage(over: any = {}) {
     clearTimeout: (id: number) => clock.cancel(id),
     fetch: board.fetch,
     AudioContext: Context, AudioWorkletNode: Node, ComposeFormat: compose,
+    // over.opus: the browser's Opus encoder (fakeOpus)
+    ...(over.opus ? { AudioEncoder: over.opus.AudioEncoder, AudioData: over.opus.AudioData } : {}),
     navigator: {
       permissions: { query: async () => ({ state: over.permission || "granted" }) },
       mediaDevices: { getUserMedia: over.getUserMedia || (async () => {
@@ -5990,4 +5996,376 @@ test("a held bubble takes its finished words in place, and one no longer in the 
   assert.deepEqual([el.sentItems.length, el.sendsOut], [0, 0], "taken away, and no longer out");
   ctx.sentAway(el, item);
   assert.equal(el.sendsOut, 0, "taken away again is nothing");
+});
+
+// ---- the audio as Opus ----------------------------------------------------------------
+
+// the browser's Opus encoder, as a test hands it to a window (AudioEncoder and AudioData): it gives
+// one packet for every 320 samples (20 ms at 16 kHz) it is fed, each of made-up bytes that tell it
+// from the others, and keeps the last over.lag of them back until it is flushed. over.supported
+// false says the configuration is not supported, over.throwsSupport that asking throws, over.silent
+// gives no packet at all (the self-test fails), over.broken makes configure throw, and over.flush
+// (encoder) is the promise flush answers, in place of one that resolves at once (the packets held
+// back come once it has; the encoder's index is its place in made, 0 for the self-test's). What it was asked is written down: made (each encoder, the self-test's
+// first), fed (each AudioData), configs and log.supports
+function fakeOpus(over: any = {}) {
+  const made: any[] = [], fed: any[] = [], configs: any[] = [];
+  const log = { supports: 0 };
+  let counter = 0;
+  class AudioData {
+    format = ""; sampleRate = 0; numberOfFrames = 0; numberOfChannels = 0; timestamp = 0; data: any = null; closed = false;
+    constructor(init: any) { Object.assign(this, init); fed.push(this); }
+    close() { this.closed = true; }
+  }
+  class AudioEncoder {
+    static isConfigSupported(config: any) {
+      log.supports++;
+      if (over.throwsSupport) return Promise.reject(new Error("not asked"));
+      return Promise.resolve({ supported: over.supported !== false, config });
+    }
+    state = "unconfigured"; queue: any[] = []; emitted: Uint8Array[] = []; pending = 0; flushes = 0; closes = 0;
+    init: any; index: number;
+    constructor(init: any) { this.init = init; this.index = made.length; made.push(this); }
+    configure(config: any) {
+      if (over.broken) throw new Error("not configurable");
+      configs.push(config);
+      this.state = "configured";
+    }
+    encode(data: any) {
+      if (this.state === "closed") throw new Error("InvalidStateError");
+      this.pending += data.numberOfFrames;
+      while (this.pending >= 320) {
+        this.pending -= 320;
+        if (over.silent) continue;
+        const n = counter++;
+        const bytes = Uint8Array.from({ length: 10 + (n % 7) }, (_, i) => (n * 7 + i) & 255);
+        this.queue.push({ byteLength: bytes.length, duration: 20000, timestamp: n * 20000, bytes,
+          copyTo: (target: Uint8Array) => target.set(bytes) });
+      }
+      this.drain(over.lag || 0);
+    }
+    drain(keep: number) {
+      while (this.queue.length > keep) {
+        const chunk = this.queue.shift();
+        this.emitted.push(chunk.bytes);
+        this.init.output(chunk);
+      }
+    }
+    flush() {
+      this.flushes++;
+      return (over.flush ? over.flush(this) : Promise.resolve()).then(() => this.drain(0));
+    }
+    close() { this.state = "closed"; this.closes++; }
+  }
+  return { AudioEncoder, AudioData, made, fed, configs, log };
+}
+
+// the packets of a post's body, each led by its length in two bytes, little-endian
+function packetsOf(body: ArrayBuffer): number[][] {
+  const bytes = new Uint8Array(body), out: number[][] = [];
+  for (let at = 0; at < bytes.length;) {
+    const size = bytes[at] | (bytes[at + 1] << 8);
+    out.push([...bytes.subarray(at + 2, at + 2 + size)]);
+    at += 2 + size;
+  }
+  return out;
+}
+const packetList = (made: Uint8Array[]) => made.map(bytes => [...bytes]);
+// the posts that carry audio, and the audio posts and the end together, in the order they were made
+const opusAudioPosts = (board: any) => board.asked.filter((e: any) => e.url.startsWith("/speech/audio?"));
+const opusBodyPosts = (board: any) => board.asked.filter((e: any) => /^\/speech\/(audio|end)\?/.test(e.url));
+const startUrls = (board: any) => board.urls().filter((u: string) => u.startsWith("/speech/start"));
+// a board that takes Opus: its start answer says so
+const opusStart = (url: string) => (url.startsWith("/speech/start") ? { status: 200, data: { session: "s1", hold: 120, audio: "opus" } } : undefined);
+
+test("a page with no Opus encoder asks for no Opus and sends 16-bit audio, whatever the board answers", async () => {
+  const s: any = oneSession({ reply: opusStart });
+  s.start();
+  await settle();
+  assert.equal(s.board.urls()[0], "/speech/start?box=b1&hold=1");
+  s.push(1600);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(s.board.asked[1].url, "/speech/audio?session=s1&got=0&seq=0");
+  assert.equal(s.board.asked[1].body.byteLength, 1600 * 2, "16-bit samples");
+  // a page whose window has none either
+  const page = fakePage({ reply: opusStart });
+  page.wiring.setOn(true);
+  await settle();
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.equal(page.board.urls()[0], "/speech/start?box=b1&hold=1");
+});
+
+test("the start asks for Opus only on a page whose encoder passed its self-test, looked at once when the page is first armed", async () => {
+  assert.deepEqual(D.OPUS, { codec: "opus", sampleRate: 16000, numberOfChannels: 1, bitrate: 24000 });
+  const cases: [string, any, boolean][] = [
+    ["an encoder that passes", {}, true],
+    ["a configuration it does not support", { supported: false }, false],
+    ["a check that throws", { throwsSupport: true }, false],
+    ["an encoder that gives no packet", { silent: true }, false],
+    ["an encoder that cannot be configured", { broken: true }, false],
+  ];
+  for (const [name, over, asks] of cases) {
+    const fake = fakeOpus(over);
+    const page = fakePage({ opus: fake });
+    assert.deepEqual([fake.log.supports, fake.made.length], [0, 0], name + ": nothing is looked at as the page loads");
+    page.wiring.setOn(true);
+    await settle();
+    assert.equal(fake.log.supports, 1, name);
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    assert.equal(page.board.urls()[0], "/speech/start?box=b1&hold=1" + (asks ? "&audio=opus" : ""), name);
+    // looked at once: off and on again is no second check
+    page.keyup(key(" "));
+    await settle();
+    page.wiring.setOn(false);
+    page.wiring.setOn(true);
+    await settle();
+    assert.equal(fake.log.supports, 1, name + ": once for the page");
+    if (!asks) continue;
+    // 60 ms of silence, through a configured encoder of the page's own, flushed and put away
+    assert.deepEqual(fake.configs[0], D.OPUS);
+    assert.deepEqual([fake.fed[0].format, fake.fed[0].sampleRate, fake.fed[0].numberOfChannels, fake.fed[0].numberOfFrames, fake.fed[0].timestamp],
+      ["s16", 16000, 1, 960, 0]);
+    assert.equal(fake.fed[0].closed, true);
+    assert.deepEqual([fake.made[0].flushes, fake.made[0].closes], [1, 1], "the self-test's encoder is closed");
+  }
+  // a hold that comes before the check has an answer asks for none, and the next one does
+  const fake = fakeOpus();
+  const early = fakePage({ opus: fake });
+  early.wiring.setOn(true);
+  early.keydown(key(" "));
+  early.clock.advance(D.HOLD_MS);
+  assert.equal(early.board.urls()[0], "/speech/start?box=b1&hold=1", "the check has not answered yet");
+  await settle();
+  early.keyup(key(" "));
+  await settle();
+  early.keydown(key(" "));
+  early.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.deepEqual(startUrls(early.board), ["/speech/start?box=b1&hold=1", "/speech/start?box=b1&hold=1&audio=opus"]);
+  // ok says what the check found, false until it has
+  const clock = fakeClock();
+  const probe = D.opusEncoder({ AudioEncoder: fakeOpus().AudioEncoder, AudioData: fakeOpus().AudioData } as any, clock);
+  assert.equal(probe.ok(), false);
+  assert.equal(await probe.check(), true);
+  assert.equal(probe.ok(), true);
+});
+
+test("a board that answers audio: opus is sent length-led packets, oldest first, at most PIECE_MAX of audio a piece, from the encoder fed the 16 kHz audio", async () => {
+  const fake = fakeOpus();
+  const s: any = oneSession({ opus: fake, reply: opusStart });
+  assert.equal(await s.opus.check(), true);
+  s.start();
+  await settle();
+  assert.equal(s.board.urls()[0], "/speech/start?box=b1&hold=1&audio=opus");
+  assert.equal(fake.made.length, 2, "the self-test's encoder and the listening's own");
+  const encoder = fake.made[1];
+  assert.deepEqual(fake.configs[1], D.OPUS);
+  s.push(1600);
+  s.push(1600);
+  s.push(800);                      // 200 ms and a half: 12 whole packets and 160 samples
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  let posts = opusAudioPosts(s.board);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].url, "/speech/audio?session=s1&got=0&seq=0");
+  assert.ok(posts[0].body instanceof ArrayBuffer);
+  assert.equal(encoder.emitted.length, 12);
+  assert.deepEqual(packetsOf(posts[0].body), packetList(encoder.emitted), "every packet, oldest first, each led by its length");
+  // the encoder was fed 16 kHz 16-bit mono, each piece stamped in microseconds from the samples before it, and each put away
+  const data = fake.fed.slice(1);
+  assert.deepEqual(data.map((d: any) => [d.format, d.sampleRate, d.numberOfChannels, d.numberOfFrames, d.timestamp, d.closed]),
+    [["s16", 16000, 1, 1600, 0, true], ["s16", 16000, 1, 1600, 100000, true], ["s16", 16000, 1, 800, 200000, true]]);
+  s.push(1600);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  posts = opusAudioPosts(s.board);
+  assert.deepEqual(posts.flatMap((p: any) => packetsOf(p.body)), packetList(encoder.emitted), "the next piece goes on where the last stopped");
+  // a backlog gathered before a post goes in pieces of at most PIECE_MAX of audio (640 bytes a packet), in order
+  const more: any = oneSession({ opus: fake, reply: opusStart });
+  await more.opus.check();
+  more.start();
+  await settle();
+  more.push(40000);                 // 125 packets, 2.5 s
+  more.clock.advance(D.PIECE_MS);
+  await settle();
+  const sizes = opusAudioPosts(more.board).map((p: any) => packetsOf(p.body).length);
+  assert.deepEqual(sizes, [Math.floor(D.PIECE_MAX / 640), 125 - Math.floor(D.PIECE_MAX / 640)]);
+  assert.deepEqual(opusAudioPosts(more.board).flatMap((p: any) => packetsOf(p.body)), packetList(fake.made.at(-1).emitted));
+});
+
+test("a board that answers without audio is sent 16-bit audio, although the page asked", async () => {
+  const fake = fakeOpus();
+  const s: any = oneSession({ opus: fake, reply: (url: string) => (url.startsWith("/speech/start") ? { status: 200, data: { session: "s1", hold: 120 } } : undefined) });
+  await s.opus.check();
+  s.start();
+  await settle();
+  assert.equal(s.board.urls()[0], "/speech/start?box=b1&hold=1&audio=opus", "it asked");
+  s.push(1600);
+  s.push(1600);
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(opusAudioPosts(s.board)[0].body.byteLength, 3200 * 2, "the samples, as they always were");
+  assert.equal(fake.made.length, 1, "no encoder but the self-test's was made");
+  s.talk.end("release");
+  await settle();
+  assert.equal(s.talk.state(), "idle");
+});
+
+test("at the release the encoder is flushed and the packets it gives are in the end post, which goes last", async () => {
+  const fake = fakeOpus({ lag: 1 });
+  const s: any = oneSession({ opus: fake, reply: (url: string) => {
+    if (url.startsWith("/speech/start")) return opusStart(url);
+    if (url.startsWith("/speech/end")) return { status: 200, data: { events: [{ kind: "final", text: "Ship it." }], done: true } };
+    return undefined;
+  } });
+  await s.opus.check();
+  s.start();
+  await settle();
+  const encoder = fake.made[1];
+  s.push(1600);                     // 5 packets, the last held back by the encoder
+  s.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(encoder.emitted.length, 4);
+  assert.equal(packetsOf(opusAudioPosts(s.board)[0].body).length, 4);
+  s.push(1600);
+  assert.equal(encoder.emitted.length, 9);
+  s.talk.end("release");
+  await settle();
+  assert.equal(encoder.flushes, 1);
+  assert.equal(encoder.emitted.length, 10, "the flush gave the last packet");
+  const posts = opusBodyPosts(s.board);
+  assert.deepEqual(posts.map((p: any) => p.url), ["/speech/audio?session=s1&got=0&seq=0", "/speech/end?session=s1&got=0&seq=1"]);
+  assert.deepEqual(posts.flatMap((p: any) => packetsOf(p.body)), packetList(encoder.emitted), "every packet went, once, in order");
+  assert.deepEqual(packetsOf(posts[1].body).at(-1), [...encoder.emitted.at(-1)!], "the flushed packet is in the end post");
+  assert.equal(encoder.closes, 1);
+  assert.deepEqual(s.compose.words(), ["Ship it."]);
+  assert.equal(s.talk.state(), "idle");
+  assert.deepEqual(s.notes, []);
+});
+
+test("a flush that never answers lets the end go after FLUSH_MS, and an answer that comes while the encoder is flushed does not send the end first", async () => {
+  // a flush that never answers
+  const never = fakeOpus({ lag: 1, flush: (e: any) => (e.index === 0 ? Promise.resolve() : new Promise(() => {})) });
+  const s: any = oneSession({ opus: never, reply: opusStart });
+  await s.opus.check();
+  s.start();
+  await settle();
+  s.push(1600);
+  s.talk.end("release");
+  s.clock.advance(D.FLUSH_MS - 1);
+  await settle();
+  assert.deepEqual(opusBodyPosts(s.board).map((p: any) => p.url), [], "the end waits for the encoder");
+  s.clock.advance(1);
+  await settle();
+  assert.deepEqual(opusBodyPosts(s.board).map((p: any) => p.url), ["/speech/end?session=s1&got=0&seq=0"]);
+  assert.equal(packetsOf(opusBodyPosts(s.board)[0].body).length, 4, "what it had given");
+  assert.equal(s.talk.state(), "idle");
+  // a flush that answers late: an audio post answered meanwhile does not send the end
+  const flush = deferred(), held = deferred();
+  const slow = fakeOpus({ lag: 1, flush: (e: any) => (e.index === 0 ? Promise.resolve() : flush.promise) });
+  const t: any = oneSession({ opus: slow, reply: (url: string) => (url.startsWith("/speech/audio") ? held.promise : opusStart(url)) });
+  await t.opus.check();
+  t.start();
+  await settle();
+  t.push(1600);
+  t.clock.advance(D.PIECE_MS);      // the first piece is posted and waits for its answer
+  await settle();
+  t.push(1600);
+  t.talk.end("release");
+  held.resolve({ status: 200, data: { events: [] } });
+  await settle();
+  assert.deepEqual(opusBodyPosts(t.board).map((p: any) => p.url), ["/speech/audio?session=s1&got=0&seq=0"], "answered, and still no end");
+  flush.resolve(undefined);
+  await settle();
+  assert.deepEqual(opusBodyPosts(t.board).map((p: any) => p.url),
+    ["/speech/audio?session=s1&got=0&seq=0", "/speech/end?session=s1&got=0&seq=1"]);
+  assert.deepEqual(opusBodyPosts(t.board).flatMap((p: any) => packetsOf(p.body)), packetList(slow.made[1].emitted));
+});
+
+test("an encoder that fails mid-hold ends the listening as a dropped connection does and keeps the words, and the next hold asks for no Opus", async () => {
+  const words = (url: string) => (url.startsWith("/speech/audio") ? { status: 200, data: { events: [{ kind: "update", text: "so the", n: 1 }] } } : opusStart(url));
+  for (const how of ["error", "throw"]) {
+    const fake = fakeOpus();
+    const s: any = oneSession({ opus: fake, reply: words });
+    await s.opus.check();
+    s.start();
+    await settle();
+    s.push(1600);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.deepEqual(s.compose.faint().slice(-1), ["so the"], how);
+    if (how === "error") fake.made[1].init.error(new Error("encoding failed"));
+    else { fake.made[1].encode = () => { throw new Error("encoding failed"); }; s.push(1600); }
+    await settle();
+    assert.equal(s.talk.state(), "idle", how + ": the listening is over");
+    assert.deepEqual(s.compose.words(), ["so the"], how + ": the words that came stay");
+    assert.deepEqual(s.notes, [DRAFTS.dropped], how);
+    assert.equal(fake.made[1].closes, 1, how + ": the encoder is put away");
+    assert.ok(s.board.urls().some((u: string) => u.startsWith("/speech/end?") && u.endsWith("&skip=1")), how + ": the board is told");
+    s.start();
+    await settle();
+    assert.deepEqual(startUrls(s.board), ["/speech/start?box=b1&hold=1&audio=opus", "/speech/start?box=b1&hold=1"], how + ": the next hold is 16-bit");
+    s.push(1600);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.equal(opusAudioPosts(s.board).at(-1).body.byteLength, 3200, how);
+    assert.equal(fake.made.length, 2, how + ": no encoder made for it");
+  }
+});
+
+test("the board saying it could not decode (kind audio), or refusing a piece of packets, ends the listening as dropped, and the next hold asks for no Opus; a provider's failure does not", async () => {
+  const cases: [string, any, boolean][] = [
+    ["kind audio", { status: 200, data: { events: [{ kind: "update", text: "so the", n: 1 }], error: "audio" } }, true],
+    ["a refused piece", { status: 400, data: { error: "audio comes in whole Opus packets" } }, true],
+    ["a provider's failure", { status: 200, data: { events: [], error: "failed" } }, false],
+  ];
+  for (const [name, answer, off] of cases) {
+    const fake = fakeOpus();
+    const s: any = oneSession({ opus: fake, reply: (url: string) => (url.startsWith("/speech/audio") ? answer : opusStart(url)) });
+    await s.opus.check();
+    s.start();
+    await settle();
+    s.push(1600);
+    s.clock.advance(D.PIECE_MS);
+    await settle();
+    assert.equal(s.talk.state(), "idle", name);
+    assert.equal(s.notes.length, 1, name);
+    assert.equal(s.notes[0], name === "a provider's failure" ? DRAFTS.failed : DRAFTS.dropped, name);
+    if (name === "kind audio") assert.deepEqual(s.compose.words(), ["so the"], "the words that came stay");
+    s.start();
+    await settle();
+    assert.equal(startUrls(s.board)[1], "/speech/start?box=b1&hold=1" + (off ? "" : "&audio=opus"), name);
+  }
+});
+
+test("loudness and the record button's red behave with Opus audio as with 16-bit audio", async () => {
+  const LOUD = 2 * Math.pow(10, D.LOUD_DB / 20);
+  const reds = async (opus: boolean) => {
+    const fake = opus ? fakeOpus() : undefined;
+    const page = fakePage({ platform: "phone", frames: true, reduced: false, opus: fake, reply: opus ? opusStart : undefined });
+    page.wiring.setOn(true);
+    await settle();
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    assert.equal(page.board.urls()[0], "/speech/start?box=b1&hold=1" + (opus ? "&audio=opus" : ""));
+    const out: string[] = [];
+    for (const loud of [LOUD, LOUD / 100, 0]) {
+      const data = new Float32Array(4800);
+      for (let i = 0; i < data.length; i++) data[i] = i % 2 ? -loud : loud;
+      for (const node of page.audio.nodes) if (node.port.onmessage) node.port.onmessage({ data });
+      for (let i = 0; i < 12; i++) { page.win.paint(); out.push(page.clip.style.props["--fill"]); }
+    }
+    assert.ok(page.clip.classList.contains("rec"));
+    if (fake) assert.ok(fake.fed.length > 1 && fake.made.length === 2, "the encoder was fed");
+    return out;
+  };
+  const raw = await reds(false), compressed = await reds(true);
+  assert.deepEqual(compressed, raw);
+  assert.ok(Number(raw[11]) > 0.3, "and it does move");
 });

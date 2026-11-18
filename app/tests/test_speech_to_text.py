@@ -45,6 +45,15 @@ real services, and each key is an obviously fake one made for the run.
              keeps everything else; an old one without it reads as no key
   missing    a board without wsproto starts as before, with speech to text off
              and one warning line
+  opus       a phone that asks for its audio as Opus (audio=opus at the start) is
+             answered audio: "opus" when it comes through the phone's door, and a
+             page on this Mac, or one that does not ask, is not; the pieces are
+             length-led Opus packets, turned back into the same PCM, in order and
+             once each, before Cartesia or AssemblyAI gets them; a body that is not
+             whole packets is refused; a time held ahead of a missing piece is
+             counted in audio, not bytes; 1 s of packets that give no sound ends
+             the session with the error kind audio; the end's log line says audio,
+             wire and bytes, and a PCM session's line says nothing new
   provider   AssemblyAI beside Cartesia: its key checked with a temporary
              token and kept beside Cartesia's, the provider in use chosen by
              name, Cartesia the default; its socket opened with the key,
@@ -81,6 +90,9 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "fixtures"))
 sys.path.insert(0, str(APP))
 
+import bridge_auth  # noqa: E402
+import opus_audio  # noqa: E402
+import opus_packets  # noqa: E402
 import speech_to_text  # noqa: E402
 from fake_assemblyai import FakeAssemblyAI  # noqa: E402
 from fake_cartesia import FakeCartesia  # noqa: E402
@@ -162,6 +174,22 @@ class Board:
             return status, json.loads(said)
         except ValueError:
             return status, said
+
+    def sign_in_the_phone(self):
+        """The cookie of a phone signed in to this board's gate."""
+        auth = self.board.data / "bridge-auth.json"
+        with mock.patch.object(bridge_auth, "AUTH_FILE", auth), \
+                mock.patch.object(bridge_auth, "LOCK_FILE", auth.with_suffix(".lock")):
+            bridge_auth.set_password("Fixture-Bridge-7")
+            verdict, token = bridge_auth.login("Fixture-Bridge-7")
+        assert verdict == "ok", verdict
+        return "%s=%s" % (bridge_auth.COOKIE, token)
+
+    def phone(self, method, route, body=b"", cookie=""):
+        """A call through the phone's door, signed in as cookie says."""
+        base = f"http://127.0.0.1:{self.board.port + 1}"
+        return self.call(method, route, body, port=self.board.port + 1,
+                         headers={"Origin": base, "Sec-Fetch-Site": "same-origin", "Cookie": cookie})
 
     def add_key(self, key=KEY, provider="cartesia"):
         return self.call("POST", "/speech/key", json.dumps({"provider": provider, "key": key}))
@@ -1057,6 +1085,320 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.assertEqual(self.b.call("POST", "/speech/start?box=m3"), (429, {"kind": "busy"}))
         for sid in (first, second):
             self.assertEqual(self.end(sid, 0)[0], 200)
+
+
+def framed_pieces(packets, per):
+    """packets as the bodies of pieces of per packets each, every packet led by its length."""
+    return [opus_packets.framed(packets[i:i + per]) for i in range(0, len(packets), per)]
+
+
+def decoded(packets):
+    """What the board's own decoder makes of packets, all at once."""
+    decoder = opus_audio.Decoder()
+    try:
+        return decoder.decode(packets)
+    finally:
+        decoder.close()
+
+
+class CompressedAudio(Helpers, unittest.TestCase):
+    """A phone that sends its audio as Opus (audio=opus at the start, answered audio: "opus"),
+    on the scratch board and its stand-ins: what the providers get is the same PCM a page that
+    sent PCM would have sent."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.b = Board({"FACILITATOR_SPEECH_IDLE_END": IDLE})
+        cls.b.start()
+        cls.cookie = cls.b.sign_in_the_phone()
+        cls.packets = opus_packets.packets(2)           # 2 s of made-up voice, 100 packets
+        cls.pcm = decoded(cls.packets)
+
+    @classmethod
+    def tearDownClass(cls):
+        said = cls.b.stop()
+        log = cls.b.log()
+        cls.b.remove()
+        for key in (KEY, ASSEMBLY_KEY):
+            assert key.encode() not in said, "the board wrote a key to stderr"
+            assert key not in log, "the board wrote a key to its log"
+
+    def setUp(self):
+        self.b.fake.reset()
+        self.b.fake.key = KEY
+        self.b.assembly.reset()
+        self.b.assembly.key = ASSEMBLY_KEY
+        for provider in ("cartesia", "assemblyai"):
+            self.assertEqual(self.b.remove_key(provider), (200, {"ok": True}))
+        self.assertEqual(self.b.add_key(), (200, {"ok": True}))
+
+    def phone_start(self, box="m1", query="&hold=1&audio=opus"):
+        status, said = self.b.phone("POST", f"/speech/start?box={box}{query}", cookie=self.cookie)
+        self.assertEqual(status, 200, said)
+        return said
+
+    def phone_piece(self, sid, seq, body=b""):
+        return self.b.phone("POST", f"/speech/audio?session={sid}&seq={seq}", body, cookie=self.cookie)
+
+    def phone_end(self, sid, seq, body=b""):
+        return self.b.phone("POST", f"/speech/end?session={sid}&seq={seq}", body, cookie=self.cookie)
+
+    # -- who is answered Opus --------------------------------------------------------
+
+    def test_the_phones_door_is_answered_opus_and_a_page_on_this_mac_or_one_that_does_not_ask_is_not(self):
+        phone = self.phone_start("m1")
+        self.assertEqual((phone["audio"], phone["hold"], phone["resend"]), ("opus", 120, True))
+        mac = self.b.call("POST", "/speech/start?box=m2&hold=1&audio=opus")[1]
+        self.assertEqual(mac["hold"], 120)
+        self.assertNotIn("audio", mac)
+        for sid in (phone["session"], mac["session"]):
+            self.assertEqual(self.end(sid, 0)[0], 200)
+        # the phone that does not ask, or asks for something else, is on PCM as it always was
+        for query in ("&hold=1", "", "&hold=1&audio=pcm", "&hold=1&audio=opus%20", "&hold=1&audio=OPUS"):
+            with self.subTest(query=query):
+                said = self.phone_start("m1", query)
+                self.assertNotIn("audio", said)
+                self.assertEqual(self.end(said["session"], 0)[0], 200)
+        # the log says which sessions are Opus
+        starts = self.b.lines("speechstart")
+        self.assertEqual([s.get("audio") for s in starts[-7:]], ["opus", None, None, None, None, None, None])
+
+    # -- the providers get the audio they always got --------------------------------
+
+    def test_an_opus_sessions_pieces_reach_cartesia_as_the_pcm_they_stand_for_and_the_words_come_back(self):
+        self.b.fake.script = [(3000, {"type": "turn.update", "transcript": "so the quokka"}),
+                              (30000, {"type": "turn.end", "transcript": "So the quokka sings."})]
+        self.b.fake.on_close = [{"type": "turn.end", "transcript": "And the last marmot."}]
+        sid = self.phone_start()["session"]
+        pieces = framed_pieces(self.packets, 20)
+        self.assertEqual(len(pieces), 5)
+        events = []
+        for seq, body in enumerate(pieces[:4]):
+            status, said = self.phone_piece(sid, seq, body)
+            self.assertEqual(status, 200, said)
+            events += said["events"]
+        self.assertTrue(self.heard(len(decoded(self.packets[:80]))))
+        # words come back in the answers to the empty pieces that follow, as with PCM
+        seq = 4
+        for _ in range(100):
+            status, said = self.phone_piece(sid, seq)
+            seq += 1
+            self.assertEqual(status, 200, said)
+            events += said["events"]
+            if any(e["kind"] == "final" for e in events):
+                break
+            time.sleep(0.1)
+        self.assertEqual([(e["kind"], e["text"]) for e in events][-1], ("final", "So the quokka sings."))
+        status, said = self.phone_end(sid, seq, pieces[4])
+        self.assertEqual(status, 200, said)
+        self.assertTrue(said["done"])
+        self.assertEqual([(e["kind"], e["text"]) for e in said["events"]], [("final", "And the last marmot.")])
+        record = self.b.fake.sessions[-1]
+        # the format Cartesia was opened for is the one it always is, and what it was sent is PCM
+        self.assertEqual(record["query"], {"model": ["ink-2"], "encoding": ["pcm_s16le"], "sample_rate": ["16000"],
+                                           "cartesia_version": ["2026-08-14"], "turn_end_timeout_ms": ["2000"]})
+        self.assertEqual(bytes(record["audio"]), self.pcm)
+        self.assertAlmostEqual(len(record["audio"]) / 32000, 2.0, delta=0.01)
+        self.assertTrue(record["close_command"])
+        self.assertNotIn("quokka", self.b.log())
+
+    def test_the_same_for_assemblyai_whose_100_ms_chunks_are_cut_from_the_decoded_audio(self):
+        self.assertEqual(self.b.add_key(ASSEMBLY_KEY, "assemblyai"), (200, {"ok": True}))
+        sid = self.phone_start()["session"]
+        pieces = framed_pieces(self.packets, 25)
+        for seq, body in enumerate(pieces[:-1]):
+            self.assertEqual(self.phone_piece(sid, seq, body)[0], 200)
+        status, said = self.phone_end(sid, len(pieces) - 1, pieces[-1])
+        self.assertEqual((status, said["done"]), (200, True))
+        record = self.b.assembly.sessions[-1]
+        self.assertEqual(record["query"], {"speech_model": ["universal-3-6-pro"], "encoding": ["pcm_s16le"],
+                                           "sample_rate": ["16000"]})
+        self.assertEqual(bytes(record["audio"]), self.pcm)
+        self.assertEqual(record["chunks"][:-1], [PIECE] * (len(self.pcm) // PIECE))
+        self.assertEqual(sum(record["chunks"]), len(self.pcm))
+        self.assertEqual(record["texts"], [{"type": "ForceEndpoint"}, {"type": "Terminate"}])
+
+    def test_pieces_that_come_late_or_twice_are_decoded_in_order_and_once(self):
+        sid = self.phone_start()["session"]
+        pieces = framed_pieces(self.packets, 25)
+        self.assertEqual(self.phone_piece(sid, 1, pieces[1])[0], 200)       # ahead of 0: held
+        time.sleep(0.2)
+        self.assertEqual(len(self.b.fake.sessions[-1]["audio"]) if self.b.fake.sessions else 0, 0)
+        self.assertEqual(self.phone_piece(sid, 0, pieces[0])[0], 200)
+        self.assertEqual(self.phone_piece(sid, 1, pieces[1])[0], 200)       # sent again: taken once
+        self.assertEqual(self.phone_piece(sid, 0, pieces[0])[0], 200)
+        self.assertEqual(self.phone_piece(sid, 3, pieces[3])[0], 200)
+        self.assertEqual(self.phone_piece(sid, 2, pieces[2])[0], 200)
+        self.assertEqual(self.phone_end(sid, 4)[0], 200)
+        self.assertEqual(self.phone_end(sid, 4)[0], 410)                    # an end sent again: answered from what is kept
+        self.assertEqual(bytes(self.b.fake.sessions[-1]["audio"]), self.pcm)
+
+    # -- whole packets ---------------------------------------------------------------
+
+    def test_a_body_of_whole_packets_is_taken_whatever_its_length_and_one_that_is_not_is_refused(self):
+        sid = self.phone_start()["session"]
+        body = next(opus_packets.framed(self.packets[:n]) for n in range(1, 30)
+                    if len(opus_packets.framed(self.packets[:n])) % 2)
+        self.assertEqual(len(body) % 2, 1)
+        self.assertEqual(self.phone_piece(sid, 0, body)[0], 200)             # odd: the packets' own lengths
+        whole = "audio comes in whole Opus packets"
+        for name, bad in (("a length past the end", b"\x09\x00abc"), ("a zero length", b"\x00\x00"),
+                          ("a stray last byte", opus_packets.framed(self.packets[:2]) + b"\x07"),
+                          ("a packet over 1,275 bytes", b"\xfc\x04" + b"q" * 1276),
+                          ("PCM", tone(0))):
+            with self.subTest(name):
+                self.assertEqual(self.phone_piece(sid, 1, bad), (400, {"error": whole}))
+                self.assertEqual(self.phone_end(sid, 1, bad), (400, {"error": whole}))
+        self.assertEqual(self.phone_piece(sid, 1, opus_packets.framed(self.packets[:2]))[0], 200)
+        self.assertEqual(self.phone_end(sid, 2)[0], 200)
+
+    def test_a_session_on_pcm_keeps_its_rule_of_whole_samples(self):
+        sid = self.start()
+        whole = "audio comes in whole 16-bit samples"
+        self.assertEqual(self.piece(sid, 0, b"\x00\x01\x02"), (400, {"error": whole}))
+        self.assertEqual(self.end(sid, 0, b"\x00"), (400, {"error": whole}))
+        self.assertEqual(self.piece(sid, 0, tone(0))[0], 200)
+        # a phone that asked for no Opus is on PCM with the same rule
+        other = self.phone_start("m2", "&hold=1")["session"]
+        self.assertEqual(self.phone_piece(other, 0, b"\x01"), (400, {"error": whole}))
+        self.assertEqual(self.phone_piece(other, 0, tone(1))[0], 200)
+        for sid in (sid, other):
+            self.assertEqual(self.end(sid, 1)[0], 200)
+
+    # -- logs ------------------------------------------------------------------------
+
+    def test_speechend_for_an_opus_session_says_audio_wire_and_the_decoded_bytes_and_a_pcm_sessions_line_says_nothing_new(self):
+        sid = self.phone_start()["session"]
+        pieces = framed_pieces(self.packets, 50)
+        self.assertEqual(self.phone_piece(sid, 0, pieces[0])[0], 200)
+        self.assertEqual(self.phone_end(sid, 1, pieces[1])[0], 200)
+        line = self.b.lines("speechend")[-1]
+        self.assertEqual((line["audio"], line["bytes"], line["wire"], line["why"]),
+                         ("opus", len(self.pcm), sum(map(len, pieces)), "released"))
+        self.assertNotIn("undecoded", line)
+        self.assertLess(line["wire"], line["bytes"] / 10)
+        # the study divides bytes by 32,000 for the seconds the provider got
+        self.assertAlmostEqual(line["bytes"] / 32000, 2.0, delta=0.01)
+        raw = self.start(hold=True)
+        self.assertEqual(self.piece(raw, 0, tone(0))[0], 200)
+        self.assertEqual(self.end(raw, 1, tone(1))[0], 200)
+        line = self.b.lines("speechend")[-1]
+        self.assertEqual(line["bytes"], 2 * PIECE)
+        for field in ("audio", "wire", "undecoded"):
+            self.assertNotIn(field, line)
+        self.assertNotIn("audio", self.b.lines("speechstart")[-1])
+
+    def test_one_second_of_packets_that_give_no_sound_is_answered_as_the_error_audio_and_ends_the_session(self):
+        sid = self.phone_start()["session"]
+        bad = b"\x06\x00\x49" + b"\x00" * 5            # code 1 with an odd length: no two equal frames
+        status, said = self.phone_piece(sid, 0, bad * 49)
+        self.assertEqual((status, said.get("error")), (200, None))       # 0.98 s: not yet
+        status, said = self.phone_piece(sid, 1, bad)
+        self.assertEqual((status, said["error"]), (200, "audio"))
+        self.assertEqual(self.phone_piece(sid, 2, bad)[0], 410)           # the session is over
+        self.assertTrue(until(lambda: (self.b.lines("speechend") or [{}])[-1].get("why") == "audio", 10))
+        line = self.b.lines("speechend")[-1]
+        self.assertEqual((line["audio"], line["undecoded"], line["bytes"]), ("opus", 50, 0))
+        self.assertEqual(self.b.fake.sessions[-1]["audio"], b"")
+
+    def test_packets_that_gave_no_sound_in_a_row_are_counted_from_the_last_one_that_did(self):
+        sid = self.phone_start()["session"]
+        bad = b"\x06\x00\x49" + b"\x00" * 5
+        good = opus_packets.framed(self.packets[:1])
+        for seq, body in enumerate([bad * 49, good, bad * 49, good, bad * 49]):
+            status, said = self.phone_piece(sid, seq, body)
+            self.assertEqual((status, said.get("error")), (200, None), seq)
+        self.assertEqual(self.phone_end(sid, 5)[0], 200)
+        line = self.b.lines("speechend")[-1]
+        self.assertEqual((line["why"], line["undecoded"]), ("released", 147))
+
+
+class OpusSessions(unittest.TestCase):
+    """The sessions' Opus side with no network: the provider a stand-in, the clock made-up."""
+
+    def run_session(self, body, last=(), delay=0.0, audio="opus", **options):
+        """body(sessions, provider, sid, advance, notes) runs on a session just started (holding, taking
+        Opus unless audio says otherwise). Answers body's result and the notes."""
+        notes = Notes()
+
+        async def go():
+            now = [0.0]
+            sessions = speech_to_text.Sessions(notes.note, notes.refused, reap_every=0.01, clock=lambda: now[0],
+                                               **options)
+            provider = StandIn(last, delay)
+            sid, _ = sessions.start(provider, KEY, "m1", hold=True, audio=audio)
+
+            async def advance(seconds):
+                now[0] += seconds
+                await asyncio.sleep(0.1)
+            try:
+                return await body(sessions, provider, sid, advance, notes)
+            finally:
+                await sessions.close_all()
+        return asyncio.run(asyncio.wait_for(go(), 30)), notes
+
+    def second(self):
+        """One second of made-up voice as a piece: 50 packets, led by their lengths."""
+        packets = opus_packets.packets(1)
+        return packets, opus_packets.framed(packets)
+
+    def test_the_time_held_ahead_of_a_missing_piece_counts_audio_not_bytes(self):
+        packets, piece = self.second()
+        self.assertLess(len(piece), speech_to_text.HELD_AHEAD // 100)       # 30 s of it is a few KB in bytes
+
+        def run(last_seq):
+            async def body(sessions, provider, sid, advance, notes):
+                await sessions.audio(sid, 0, piece)
+                for seq in range(2, last_seq + 1):
+                    self.assertEqual((await sessions.audio(sid, seq, piece))[0], 200)
+                await asyncio.sleep(0.05)
+                held = bytes(provider.streams[0].heard)
+                await sessions.audio(sid, 1, piece)                            # sent again: it comes
+                await asyncio.sleep(0.05)
+                return held, bytes(provider.streams[0].heard)
+            return self.run_session(body)[0]
+        # 29 s ahead of the missing 1 (pieces 2 to 30): held, and all of it goes in order when 1 comes
+        held, filled = run(30)
+        self.assertEqual(held, decoded(packets))
+        self.assertEqual(filled, decoded(packets * 31))
+        # 31 s ahead (2 to 32): the missing piece is given up on, and what came after it went on in order
+        held, filled = run(32)
+        self.assertEqual(held, decoded(packets * 32))
+        self.assertEqual(filled, held)                          # 1 came too late and is ignored
+
+    def test_pieces_are_decoded_once_in_order_and_a_missing_one_is_skipped(self):
+        packets, piece = self.second()
+
+        async def body(sessions, provider, sid, advance, notes):
+            session = sessions.open[sid]
+            for seq in (0, 2, 2, 1, 3, 0):
+                await sessions.audio(sid, seq, piece)
+            await asyncio.sleep(0.05)
+            ended = await sessions.end(sid, 4, b"")
+            return bytes(provider.streams[0].heard), session, ended
+        (heard, session, ended), notes = self.run_session(body)
+        self.assertEqual(ended[0], 200)
+        self.assertEqual(heard, decoded(packets * 4))
+        self.assertIsNone(session.decoder._ref.value or None)           # the decoder was disposed with the session
+        [line] = [f for _, kind, _, f in notes.lines if kind == "speechend"]
+        self.assertEqual((line["audio"], line["bytes"], line["wire"]), ("opus", len(heard), 4 * len(piece)))
+
+    def test_a_session_whose_decoder_cannot_be_made_is_on_pcm(self):
+        async def body(sessions, provider, sid, advance, notes):
+            self.assertEqual(sessions.open[sid].audio, "pcm")
+            self.assertTrue(sessions.fits(sid, b"\x00\x00"))
+            self.assertFalse(sessions.fits(sid, b"\x00"))
+            await sessions.audio(sid, 0, tone(0))
+            await asyncio.sleep(0.05)
+            return bytes(provider.streams[0].heard)
+        with mock.patch.object(speech_to_text.opus_audio, "Decoder", side_effect=OSError("no decoder")):
+            heard, notes = self.run_session(body)
+        self.assertEqual(heard, tone(0))
+        self.assertNotIn("audio", [f for _, kind, _, f in notes.lines if kind == "speechstart"][0])
+
+    def test_the_numbers(self):
+        self.assertEqual(speech_to_text.UNDECODED_END, 50)          # 50 packets of 20 ms: 1 s
+        self.assertEqual(opus_audio.PACKET_MAX, 1275)
 
 
 class AgentDoor(unittest.TestCase):

@@ -13,7 +13,12 @@ whose answer may have been lost), for STALL_KEEP seconds (HOLD_END for a page
 that keeps every piece, below), then gone.
 
 Audio is always 16 kHz, 16-bit little-endian, mono PCM (AUDIO_RATE), which
-every provider takes, so the pages make one format whatever the provider.
+every provider takes, so the pages make one format whatever the provider. The
+providers are sent exactly that. A phone may send its audio as Opus, about a
+tenth the size, when the board agrees at the start (audio=opus, answered
+audio: "opus"); the board then turns each piece back into PCM before it goes on
+(opus_audio.py, with the decoder macOS already has), in order, once, so the
+provider gets what it would get from a page that sent PCM.
 
 A provider is one entry in PROVIDERS, with
 
@@ -56,6 +61,11 @@ import urllib.request
 
 import ws_client
 
+try:
+    import opus_audio
+except ImportError:
+    opus_audio = None
+
 AUDIO_RATE = 16000                  # samples a second, 16-bit, one channel
 TOTAL_END = 310.0                   # seconds of a session: the pages stop at five minutes (the sessions, below)
 HELD_AHEAD = 30 * AUDIO_RATE * 2    # bytes of audio a session holds ahead of a piece still on its way (the sessions, below)
@@ -67,6 +77,8 @@ CONNECT_TIMEOUT = 10.0              # seconds to open the provider's connection
 CHECK_TIMEOUT = 10.0                # seconds to check a key
 ERROR_CODE = re.compile(r"[a-z0-9_]{1,64}")
 FINISH = object()                   # the mark, in a stream's outgoing queue, that no more audio comes
+UNDECODED_END = 50                  # Opus packets in a row that give no sound (1 s of audio) before the session is
+                                    # ended as an audio error: the page then sends PCM from its next hold
 
 
 def _error_code(body) -> str | None:
@@ -562,6 +574,15 @@ PROVIDERS = {"cartesia": Cartesia(), "assemblyai": AssemblyAI()}
 # inside that wait, and it is told the seconds. A session without it is
 # handled as it always was.
 #
+# A page that asks for it (audio=opus at the start) and is answered audio: "opus" sends
+# each piece as Opus packets, every packet led by its length in two bytes, in place of
+# PCM. The pieces keep their numbers and their order, and are decoded in that order, once,
+# when they are taken in order (_flush): the audio a piece stands for is counted in the
+# PCM it makes, so HELD_AHEAD, the cap and the log's bytes mean seconds of audio whatever
+# the format. A piece that cannot be decoded gives nothing and the packets after it
+# decode as they do; UNDECODED_END of them in a row end the session with the error kind
+# audio.
+#
 # A page that says which words it has (got, the highest word number it has
 # applied in unbroken order) is handed every word above it in each answer, so an
 # answer lost on the way loses no words: the page applies them by number and
@@ -598,15 +619,20 @@ REAP_EVERY = 1.0         # seconds between the reaper's looks
 
 
 class Session:
-    def __init__(self, sid: str, provider, box: str, stream: Stream, mark: str, now: float, hold: bool = False) -> None:
+    def __init__(self, sid: str, provider, box: str, stream: Stream, mark: str, now: float, hold: bool = False,
+                 decoder=None) -> None:
         self.id, self.provider, self.box, self.stream, self.mark = sid, provider, box, stream, mark
         self.hold = hold                 # the page keeps every piece until it is answered (see above)
+        self.decoder = decoder           # turns Opus pieces into PCM, for a session that takes Opus
+        self.audio = "opus" if decoder is not None else "pcm"      # the format of the pieces the page sends
+        self.wire = 0                    # bytes of Opus taken, for a session that takes it
         self.next = 0                    # the seq of the piece wanted next
         self.skipped = 0                 # pieces never received, given up on
         self.gap_ms = 0                  # how long the end waited for the pieces before it
         self.end_seq: int | None = None  # the seq of the end, once it has come
         self.gave_up = False             # a holding end gave up waiting for the pieces before it
         self.held: dict[int, bytes] = {}
+        self.span: dict[int, int] = {}   # the bytes of PCM each held piece stands for
         self.started = self.heard = now
         self.bytes = 0
         self.count = 0                   # events handed out, which numbers them
@@ -676,23 +702,52 @@ class Sessions:
         self._reaper: asyncio.Task | None = None
         self._closing: set = set()
 
-    def start(self, provider, key: str, box: str, hold: bool = False) -> tuple[str | None, str | None]:
+    def start(self, provider, key: str, box: str, hold: bool = False,
+              audio: str = "pcm") -> tuple[str | None, str | None]:
         """(the new session's id, None), or (None, busy) with MOST_SESSIONS open.
-        hold: the page keeps every piece until it is answered (see above)."""
+        hold: the page keeps every piece until it is answered (see above).
+        audio: "opus" when the page sends Opus packets; the session takes them
+        only if a decoder can be made, and otherwise takes PCM, which the page
+        is told (the session's audio)."""
         if len(self.open) >= self.most:
             return None, "busy"
+        decoder = None
+        if audio == "opus" and opus_audio is not None:
+            try:
+                decoder = opus_audio.Decoder()
+            except Exception:
+                decoder = None
         sid = secrets.token_hex(16)
-        stream = provider.open(key)
-        session = Session(sid, provider.name, box, stream, key_mark(key), self.clock(), hold)
+        try:
+            stream = provider.open(key)
+        except BaseException:
+            if decoder is not None:
+                decoder.close()
+            raise
+        session = Session(sid, provider.name, box, stream, key_mark(key), self.clock(), hold, decoder)
         stream.on_fail = lambda kind, fields, s=session: self._failed(s, kind, fields)
         self.open[sid] = session
-        self.note("info", "speechstart", box, provider=provider.name)
+        self.note("info", "speechstart", box, provider=provider.name,
+                  **({"audio": "opus"} if decoder is not None else {}))
         if self._reaper is None or self._reaper.done():
             self._reaper = asyncio.ensure_future(self._reap())
         return sid, None
 
+    def fits(self, sid: str, body: bytes) -> bool:
+        """Whether a body is whole audio for the session it is sent to: 16-bit
+        samples (an even length) for one that takes PCM, whole length-led
+        packets for one that takes Opus. A session that is not open is answered
+        as it always is (410), whatever the body."""
+        session = self.open.get(sid)
+        if session is None:
+            return True
+        if session.decoder is not None:
+            return opus_audio.split(body) is not None
+        return len(body) % 2 == 0
+
     async def audio(self, sid: str, seq: int, pcm: bytes, got: int | None = None) -> tuple[int, dict]:
-        """One piece of audio, and the words heard since the last answer (got:
+        """One piece of audio (PCM, or Opus packets for a session that takes
+        them), and the words heard since the last answer (got:
         the highest word number the page has applied in unbroken order, when it
         says; the answer then carries every word above it). For a session that is
         gone: 410 {kind: ended}, with what is kept for the page (_gone)."""
@@ -814,14 +869,24 @@ class Sessions:
         if seq < session.next or seq in session.held:
             return      # a piece already taken, sent again
         session.held[seq] = pcm
+        session.span[seq] = self._span(session, pcm)
         if seq > session.next:
-            if sum(len(held) for held in session.held.values()) <= self.held_ahead:
+            if sum(session.span.values()) <= self.held_ahead:
                 return
             # more audio is held ahead of the missing piece than is kept: it
             # is not coming, and the session goes on without it
             session.skipped += min(session.held) - session.next
             session.next = min(session.held)
         self._flush(session)
+
+    @staticmethod
+    def _span(session: Session, piece: bytes) -> int:
+        """The bytes of PCM a piece stands for: its own length, or for Opus the
+        16-bit samples its packets hold, so a time held ahead is counted in
+        audio whatever the format."""
+        if session.decoder is None:
+            return len(piece)
+        return 2 * sum(opus_audio.samples(packet) for packet in opus_audio.split(piece) or ())
 
     def _flush_held(self, session: Session) -> None:
         """Every piece held behind one that never came goes on to the provider."""
@@ -906,7 +971,14 @@ class Sessions:
     def _flush(self, session: Session) -> None:
         while session.next in session.held:
             piece = session.held.pop(session.next)
+            session.span.pop(session.next, None)
             session.next += 1
+            if piece and session.decoder is not None:
+                # Opus carries state from packet to packet: each piece is decoded once, here, in order
+                session.wire += len(piece)
+                piece = session.decoder.decode(opus_audio.split(piece) or [])
+                if session.decoder.streak >= UNDECODED_END:
+                    session.error = session.error or "audio"
             if piece:
                 session.stream.send(piece)
                 session.bytes += len(piece)
@@ -965,6 +1037,9 @@ class Sessions:
         task.add_done_callback(self._closing.discard)
 
     async def _close(self, session: Session, why: str, **extra) -> None:
+        if session.decoder is not None:
+            extra = {"audio": "opus", "wire": session.wire, "undecoded": session.decoder.bad or None, **extra}
+            session.decoder.close()
         await session.stream.close()
         if session.hold:
             # how long the end waited for the pieces before it, and how many never came:

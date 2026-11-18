@@ -45,6 +45,18 @@
  * by its kind, and this file turns each kind into one line for the person
  * (LINES).
  *
+ * The phone's audio may go as Opus, about a tenth the size, so that the rest of
+ * what it sends is not left waiting behind it. A page whose browser has an Opus
+ * encoder that passed its self-test (opusEncoder, checked once, when the page
+ * is first armed) asks for it at the start (audio=opus), and the board answers
+ * audio: "opus" when it agrees and can decode it: it is the phone's door that
+ * is answered yes, so the Mac's own pages, on the same computer as the board,
+ * keep sending 16-bit audio, as does any page the board does not answer. The
+ * pieces then carry packets, each led by its length in two bytes, in place of
+ * samples, with every rule of the pieces below unchanged: kept until answered,
+ * sent again with the same bytes, in order, two at a time, the end last, after
+ * the encoder's last packets (FLUSH_MS).
+ *
  * The page keeps every piece until the board has answered it, so a connection
  * that drops for a while makes the words arrive late, not never: each post has
  * a time limit and is sent again (POST_MS), the pieces go in order, two at a
@@ -124,8 +136,17 @@
   const PIECE_MS = 200;
   const PIECE_MAX = 64 * 1024;
   const IN_FLIGHT = 2;
-  // the one audio format every provider takes: 16 kHz, 16-bit, one channel
+  // the one audio format every provider takes: 16 kHz, 16-bit, one channel, which is also what the
+  // Opus encoder is fed
   const RATE = 16000;
+  // the phone's audio as Opus (opusEncoder): 24 kbit/s at 16 kHz, packets of the encoder's own 20 ms,
+  // at most 3,000 bytes of audio a second and 100 of lengths. PACKET_MAX is the largest packet Opus
+  // has (RFC 6716), and FLUSH_MS how long the end waits for the encoder's last packets
+  const OPUS = { codec: "opus", sampleRate: RATE, numberOfChannels: 1, bitrate: 24000 };
+  const PACKET_MAX = 1275;
+  const FLUSH_MS = 100;
+  // the encoder's self-test is given this long to give its first packet
+  const CHECK_MS = 2000;
   // the audio thread's half (dictation-worklet.js), and the name it registers
   const WORKLET_URL = "/dictation-worklet.js";
   const WORKLET_NAME = "dictation-capture";
@@ -536,8 +557,18 @@
   // words before that place are as they were (place). Typing after the dictated words,
   // as is usual once a hold ends, does not move where the last words land; a phrase
   // that finds the words before its place changed lands at the caret.
+  // A listening the board agreed to take as Opus (audio: "opus" in its start answer, to a page
+  // that asked, o.opus) is fed to the encoder, and its pieces are whole packets, oldest first, as
+  // many as stand for at most PIECE_MAX bytes of 16-bit audio (r.queued counts that size in both
+  // formats, so every rule above is the same): at the end the encoder is flushed, for at most
+  // FLUSH_MS, before the end is posted, so the end still goes last with every packet. An encoder
+  // that fails ends the listening as a dropped connection does (the words that came stay), and
+  // so does the board saying it could not decode (kind audio); from then on this page asks for
+  // no more Opus (opusOff).
   function session(o) {
     let cur = null;
+    // set when an encoder failed or the board could not decode: the rest of the page's life is 16-bit audio
+    let opusOff = false;
 
     // a POST, answered or not: null for a request that got no answer, whether the
     // link failed, or the limit (when one is given) passed with the answer, its body
@@ -643,6 +674,12 @@
       for (const timer of [r.pump, r.cap, r.tail]) if (timer) o.clock.cancel(timer);
       r.pump = r.cap = r.tail = 0;
     }
+    // the encoder of an Opus listening, closed once, wherever the listening ends
+    function closeEnc(r) {
+      const enc = r.enc;
+      r.enc = null;
+      if (enc) enc.close();
+    }
     // one of the words the board heard, applied: an update stands faint, a
     // final goes into the box
     function put(r, event) {
@@ -692,6 +729,7 @@
       for (const sent of r.sent.values()) if (sent.timer) o.clock.cancel(sent.timer);
       look(r, null);
       closeMic(r);
+      closeEnc(r);
       // nothing more comes: the end says so (skip), so the board does not wait for the pieces
       // this page no longer holds
       if (r.id && !r.endSent && kind !== "ended") {
@@ -773,6 +811,7 @@
         words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false, rec: false,
         spoke: false, claim: null, taken: [], finished: "", landed: null, closedAt: 0, left: "",
         hold: 0, sent: new Map(), alive: 0, look: null, seen: 0, place: null,
+        opus: false, enc: null, packets: [], flushing: false,
       };
       cur = r;
       if (o.listens) o.listens(true);
@@ -783,7 +822,9 @@
     async function open(r) {
       // hold=1 says this page keeps every piece until the board has answered it and sends
       // them in order, which a board that holds (a newer one) answers by waiting for them
-      const opened = ask("/speech/start?box=" + encodeURIComponent(r.target.box) + "&hold=1", null);
+      // audio=opus says this page can send its audio as Opus (the board answers it, or not)
+      const asked = !!(o.opus && o.opus.ok() && !opusOff);
+      const opened = ask("/speech/start?box=" + encodeURIComponent(r.target.box) + "&hold=1" + (asked ? "&audio=opus" : ""), null);
       let heard = null, refusal = "";
       try { heard = await o.mic(); r.micReady = true; }
       catch (error) {
@@ -817,6 +858,27 @@
       // listened for, the microphone closes now, and there is nothing to say
       if (r.state !== "opening") { close(r, ""); return; }
       if (!id) { close(r, answer ? kindOf(answer) : "offline"); return; }
+      // the board takes Opus: the audio goes through an encoder. One that cannot be made ends
+      // the listening, the board having agreed to what this page cannot send
+      if (asked && answer.data.audio === "opus") {
+        try {
+          r.enc = o.opus.make(
+            (bytes, pcm) => {
+              if (cur !== r || r.endSent) return;
+              r.packets.push({ bytes, pcm });
+              r.queued += pcm;
+            },
+            () => {
+              opusOff = true;
+              if (cur === r) close(r, "dropped");
+            });
+          r.opus = true;
+        } catch (error) {
+          opusOff = true;
+          close(r, "dropped");
+          return;
+        }
+      }
       // still held: this listens
       clear(r);
       r.state = "listening";
@@ -833,6 +895,7 @@
         if (cur !== r || r.state !== "listening") return;
         r.level = loud;
         if (o.sound) o.sound(loud);
+        if (r.enc) { r.enc.encode(pcm); return; }
         r.queue.push(pcm);
         r.queued += pcm.byteLength;
       });
@@ -850,8 +913,11 @@
       r.pump = o.clock.wait(PIECE_MS, () => tick(r));
     }
 
-    // up to PIECE_MAX bytes of the audio gathered, oldest first
+    // up to PIECE_MAX bytes of the audio gathered, oldest first. An Opus listening's piece is
+    // whole packets, oldest first, as many as stand for at most PIECE_MAX bytes of 16-bit audio
+    // (one at least), their bytes joined
     function piece(r) {
+      if (r.opus) return opusPiece(r);
       const size = Math.min(r.queued, PIECE_MAX);
       const out = new Int16Array(size / 2);
       let at = 0;
@@ -861,6 +927,20 @@
         else { out.set(head.subarray(0, room), at); r.queue[0] = head.subarray(room); at += room; }
       }
       r.queued -= size;
+      return out.buffer;
+    }
+
+    function opusPiece(r) {
+      let count = 0, audio = 0, size = 0;
+      while (count < r.packets.length && (count === 0 || audio + r.packets[count].pcm <= PIECE_MAX)) {
+        audio += r.packets[count].pcm;
+        size += r.packets[count].bytes.length;
+        count++;
+      }
+      const out = new Uint8Array(size);
+      let at = 0;
+      for (const packet of r.packets.splice(0, count)) { out.set(packet.bytes, at); at += packet.bytes.length; }
+      r.queued -= audio;
       return out.buffer;
     }
 
@@ -881,7 +961,8 @@
       if (r.over !== null) return;
       while (cur === r && room(r) && r.queued > 0 &&
              (r.state === "listening" || r.queued > PIECE_MAX)) post(r, "audio", piece(r));
-      if (cur === r && r.state === "ending" && !r.endSent && room(r) && r.queued <= PIECE_MAX)
+      // the end goes last, and for an Opus listening after the encoder's last packets (finish)
+      if (cur === r && r.state === "ending" && !r.endSent && !r.flushing && room(r) && r.queued <= PIECE_MAX)
         post(r, "end", r.queued ? piece(r) : null);
     }
     // a post is kept until the board has answered it, so that a link that froze can be
@@ -958,10 +1039,14 @@
       const over = answer.status === 410 && !data.done ? "ended" : !answer.ok && answer.status !== 410 ? kindOf(answer)
         : data.error ? data.error : data.done ? "" : null;
       if (over !== null && overRank(over) > overRank(r.over)) r.over = over;
+      // the board could not decode the packets (kind audio), or refused a piece of them as not
+      // whole: from the next hold this page sends 16-bit audio
+      if (over === "audio" || (r.opus && answer.status === 400)) opusOff = true;
       if (r.over !== null && r.state === "listening") {
         r.state = "ending";
         clear(r);
         closeMic(r);
+        closeEnc(r);
         r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
       }
       // the words in the board's order, as far as they run unbroken
@@ -988,6 +1073,17 @@
       // a board that holds is waited for until it answers the end or the give-up clock runs out
       if (!r.hold) r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
       if (why === "cap") o.note(r.target, line("cap", o.platform));
+      // an Opus listening's last packets come from the encoder, which is flushed before the
+      // end is posted (send holds it back until then): the end must carry them
+      if (r.enc) {
+        r.flushing = true;
+        r.enc.flush().then(() => {
+          r.flushing = false;
+          closeEnc(r);
+          send(r);
+        });
+        return;
+      }
       send(r);
     }
 
@@ -1197,6 +1293,100 @@
     }
   }
 
+  // ---- the audio as Opus ---------------------------------------------------------
+  // The browser's own Opus encoder (WebCodecs AudioEncoder: Safari 26 and later, Chrome), fed the
+  // 16 kHz audio the page makes anyway. It answers packets of its own 20 ms, each as bytes led by
+  // its length in two bytes, little-endian, with the size in bytes of the 16-bit audio it stands for
+  // (640 for 20 ms), which the pieces and their limit are counted in (session). The encoding runs
+  // in the browser's own code, not in this page's script.
+  //
+  // check, run once for the page and by the page's wiring when it is first armed (never at load),
+  // says whether the browser has the encoder, takes the configuration and passes a self-test: 60 ms
+  // of silence encoded and flushed must give at least one packet of 1 to PACKET_MAX bytes and no
+  // error. ok is its answer, false until it has one, so a hold that comes first asks for no Opus.
+  // Whatever throws is no.
+  function opusEncoder(win, clock) {
+    let checked = null, good = false;
+    function make(onPacket, onError) {
+      let fed = 0, closed = false;
+      const fail = (error) => { if (!closed) onError(error); };
+      const encoder = new win.AudioEncoder({
+        output: chunk => {
+          if (closed) return;
+          let bytes;
+          try {
+            const size = chunk.byteLength;
+            if (size < 1 || size > PACKET_MAX) throw new RangeError("an Opus packet of " + size + " bytes");
+            bytes = new Uint8Array(2 + size);
+            bytes[0] = size & 255;
+            bytes[1] = size >> 8;
+            chunk.copyTo(bytes.subarray(2));
+          } catch (error) { fail(error); return; }
+          // the 16-bit audio the packet stands for: its length in microseconds at 2 bytes a sample
+          const span = typeof chunk.duration === "number" && chunk.duration > 0 ? chunk.duration : 20000;
+          onPacket(bytes, Math.round(span * RATE * 2 / 1e6));
+        },
+        error: error => fail(error),
+      });
+      encoder.configure(OPUS);
+      return {
+        encode(pcm) {
+          if (closed || !pcm.length) return;
+          try {
+            const data = new win.AudioData({
+              format: "s16", sampleRate: RATE, numberOfFrames: pcm.length, numberOfChannels: 1,
+              timestamp: Math.round(fed * 1e6 / RATE), data: pcm,
+            });
+            fed += pcm.length;
+            try { encoder.encode(data); } finally { data.close(); }
+          } catch (error) { fail(error); }
+        },
+        // resolves once the encoder has given every packet for what it was fed, or after ms (a
+        // flush that never answers, or an encoder already closed or failed, never holds the end back)
+        flush(ms = FLUSH_MS) {
+          return new Promise(resolve => {
+            let timer = 0, done = false;
+            const end = () => {
+              if (done) return;
+              done = true;
+              if (timer) clock.cancel(timer);
+              timer = 0;
+              resolve();
+            };
+            timer = clock.wait(ms, () => { timer = 0; end(); });
+            if (closed) { end(); return; }
+            try { encoder.flush().then(end, end); } catch (error) { end(); }
+          });
+        },
+        close() {
+          if (closed) return;
+          closed = true;
+          try { if (encoder.state !== "closed") encoder.close(); } catch (error) {}
+        },
+      };
+    }
+    function check() {
+      if (checked) return checked;
+      checked = (async () => {
+        try {
+          if (typeof win.AudioEncoder !== "function" || typeof win.AudioData !== "function") return false;
+          const support = await win.AudioEncoder.isConfigSupported(OPUS);
+          if (!support || !support.supported) return false;
+          const sizes = [];
+          let failed = false;
+          const probe = make(bytes => { sizes.push(bytes.length - 2); }, () => { failed = true; });
+          probe.encode(new Int16Array(RATE * 60 / 1000));
+          await probe.flush(CHECK_MS);
+          probe.close();
+          good = !failed && sizes.length > 0 && sizes.every(n => n >= 1 && n <= PACKET_MAX);
+        } catch (error) { good = false; }
+        return good;
+      })();
+      return checked;
+    }
+    return { ok: () => good, check, make };
+  }
+
   // ---- the microphone's two sounds ---------------------------------------------
   // A soft sound when the microphone turns on and another when it turns off:
   // three sine tones each, a breath apart, each in the reply chime's shape, a
@@ -1361,11 +1551,14 @@
     let using = "";
     const audio = audioPrime(win);
     const sounds = cues(win, clock, page);
+    // the browser's Opus encoder, looked at once, when the page is first armed (setOn)
+    const opus = opusEncoder(win, clock);
     const talk = session({
       fetch: (url, init) => win.fetch(url, init),
       clock,
       platform: page.platform,
       mic: () => openMic(win, audio, clock),
+      opus,
       // the newest piece's loudness, for the record button's red (record)
       sound: loud => { heardRms = loud; heardAt = clock.now(); },
       compose: {
@@ -1676,6 +1869,7 @@
       // the page's own rules that hold only while it is armed (the phone's
       // reply box keeps its long press to itself while the keyboard is down)
       if (doc.body) doc.body.classList.toggle("speechon", want);
+      if (want) opus.check();
       if (!want) stopAll("off");
     }
 
@@ -1834,7 +2028,7 @@
 
   return {
     HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, RETRY_MS, POST_MS, POST_MAX_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, PIECE_MS, PIECE_MAX,
-    WAKE_MS, IN_FLIGHT, RATE, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
-    line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, session, wire, settings,
+    WAKE_MS, IN_FLIGHT, RATE, OPUS, FLUSH_MS, CHECK_MS, PACKET_MAX, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
+    line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, opusEncoder, session, wire, settings,
   };
 });

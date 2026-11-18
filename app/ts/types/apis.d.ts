@@ -730,7 +730,9 @@ interface SpeechEvent {
 // the body of a speech route's answer: a session (and hold, when the page asked for it with
 // hold=1 and the board holds, the seconds it waits for audio: a board that holds keeps
 // every piece's place, waits for the pieces before an end and answers an end sent again;
-// resend, which says the same of an older board, is no longer read), the
+// resend, which says the same of an older board, is no longer read; and audio: "opus", when
+// the page asked with audio=opus and the board takes its pieces as Opus packets: no audio
+// says they are 16-bit samples), the
 // words heard, an error's kind, and whether the session is over; and, in the 410 for a
 // session the board no longer has, the last words its provider had (words), the whole
 // phrase in place of the faint ones, or for a page that says got the events above it, and
@@ -739,6 +741,7 @@ interface SpeechReply {
   session?: string;
   resend?: boolean;
   hold?: number;
+  audio?: string;
   events?: SpeechEvent[];
   error?: string;
   kind?: string;
@@ -760,6 +763,28 @@ interface DictationPost {
   timer: number;
   tries: number;
 }
+// the browser's Opus encoder as a listening uses it (opusEncoder): its packets come to onPacket
+// as bytes led by their length in two bytes with the size in bytes of the 16-bit audio each
+// stands for, a failure to onError; encode takes 16 kHz 16-bit audio, flush resolves once every
+// packet for what was encoded has come (or after ms), and close ends it, once
+interface DictationOpusRun {
+  encode(pcm: Int16Array): void;
+  flush(ms?: number): Promise<void>;
+  close(): void;
+}
+// the page's Opus encoder: ok says whether this browser's passed its self-test (false until
+// check, which runs once and answers it, has), and make an encoder for one listening
+interface DictationOpus {
+  ok(): boolean;
+  check(): Promise<boolean>;
+  make(onPacket: (bytes: Uint8Array, pcm: number) => void, onError: (error: unknown) => void): DictationOpusRun;
+}
+// one Opus packet of a listening waiting to be posted: its bytes, led by its length, and the
+// size in bytes of the 16-bit audio it stands for
+interface DictationPacket {
+  bytes: Uint8Array;
+  pcm: number;
+}
 // what a listening is handed (session): the page's fetch and clock, where it runs, how
 // to open the microphone, the reply box's two calls, where a line for a reply box
 // goes, which card is on screen where that reply box is, the page's own steps
@@ -771,6 +796,9 @@ interface DictationSessionOptions {
   clock: DictationClock;
   platform: DictationPlatform;
   mic(): Promise<DictationMic>;
+  // the browser's Opus encoder, when the page has one: a page that has one that works asks the
+  // board for Opus (audio=opus) and sends its pieces as Opus when the board says it takes them
+  opus?: Pick<DictationOpus, "ok" | "make">;
   // how loud each piece of the microphone's audio heard while listening is (its root
   // mean square, 0 to 1), which the record button's red follows
   sound?(level: number): void;
@@ -827,7 +855,10 @@ interface DictationSession {
 // audio (hold: 0 for a board that does not hold), the posts not yet answered by their
 // numbers (sent), the give-up clock's timer (alive: 0 while no post is failing), the look the record
 // button shows (look), the highest word number the listening applied when it closed (seen) and
-// the place its last words went in, or where it began before any did (place)
+// the place its last words went in, or where it began before any did (place), whether the board
+// takes its pieces as Opus (opus), its encoder while it has one (enc), the packets made and not
+// yet posted (packets, whose sizes queued counts in 16-bit audio, as it counts samples) and whether
+// the encoder's last packets are being waited for before the end goes (flushing)
 interface DictationRun {
   state: SessionState;
   why: string;
@@ -865,6 +896,10 @@ interface DictationRun {
   look: DictationLook;
   seen: number;
   place: ComposePlace | null;
+  opus: boolean;
+  enc: DictationOpusRun | null;
+  packets: DictationPacket[];
+  flushing: boolean;
 }
 // the page's audio processing, made at the first press and kept (audioPrime): started
 // at a press, put to rest after a tap or a listening, the context itself, and the
@@ -967,6 +1002,10 @@ interface DictationApi {
   PIECE_MAX: number;
   IN_FLIGHT: number;
   RATE: number;
+  OPUS: { codec: string; sampleRate: number; numberOfChannels: number; bitrate: number };
+  FLUSH_MS: number;
+  CHECK_MS: number;
+  PACKET_MAX: number;
   LINES: Record<string, string>;
   SETTINGS_WORDS: Record<string, string>;
   RECORD_LABEL: string;
@@ -990,6 +1029,7 @@ interface DictationApi {
   fillLevel(voice: number): number;
   spaceHold(options: SpaceHoldOptions): SpaceHold;
   pressHold(options: PressHoldOptions): PressHold;
+  opusEncoder(win: Window & typeof globalThis, clock: DictationClock): DictationOpus;
   session(options: DictationSessionOptions): DictationSession;
   wire(page: DictationPage, env?: DictationEnv): DictationWiring;
   settings(parts: SpeechSettingsParts, options?: SpeechSettingsOptions): { read(): Promise<void> };

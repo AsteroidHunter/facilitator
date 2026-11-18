@@ -1115,7 +1115,7 @@ Endpoints:
                                no-key} when none is kept for it, and 400 for
                                any other body or a provider that is not one.
                                The reading's speech field names it at once
-  POST /speech/start?box=B&hold=1 -> {session, resend: true, hold: 120}:
+  POST /speech/start?box=B&hold=1&audio=opus -> {session, resend: true, hold: 120, audio: "opus"}:
                                listening starts for card B, its connection to
                                the provider made in the background (a failure
                                comes back on the next answer). resend says this
@@ -1130,13 +1130,23 @@ Endpoints:
                                for the pieces before an end, and keeps its words
                                (see below). Without hold=1 (an older page) the
                                answer has no hold, and the waits are the shorter
-                               ones below; an older board ignores hold=1. 409
+                               ones below; an older board ignores hold=1.
+                               audio=opus says the page can send its audio as
+                               Opus; it is answered audio: "opus" only to the
+                               phone's door (the pages on this Mac send PCM, the
+                               size costing nothing on the same computer) and
+                               when this board can decode Opus (opus_audio.py,
+                               macOS's own decoder), and the pieces are then
+                               Opus packets (below); without the answer, and
+                               from an older board or page, they are PCM. 409
                                {kind: no-key} with no key kept, 429 {kind: busy}
                                with two sessions open
   POST /speech/audio?session=S&seq=N&got=G -> body = the next piece of audio,
                                16 kHz 16-bit mono PCM, at most 64 KiB, numbered
-                               from 0: {events: [{kind: update or final, text,
-                               n}], error: kind when the provider failed}. An
+                               from 0 (for a session that answered audio:
+                               "opus", see below): {events: [{kind: update or
+                               final, text, n}], error: kind when the provider
+                               failed}. An
                                update is the phrase heard so far, replacing the
                                one before; a final is a finished phrase; n
                                numbers them in the order heard. got is optional:
@@ -1167,7 +1177,22 @@ Endpoints:
                                words not yet handed out (answered to the next
                                post on that session, piece or end, and to each
                                after it until the 30 s are up). The kinds:
-                               refused, no-credit, unreachable, failed
+                               refused, no-credit, unreachable, failed, and
+                               audio (below). A session that answered audio:
+                               "opus" takes, for the body of a piece and of the
+                               end, Opus packets in place of PCM, each led by
+                               its length in two bytes, little-endian (1 to
+                               1,275 bytes, 20 ms of audio as the phone makes
+                               them), at most 64 KiB and 2 s of audio a piece.
+                               The board turns them back into the same PCM, in
+                               order and once each, before the provider gets
+                               them; the audio a piece stands for, not its size,
+                               is what the 30 s held ahead, the cap and the log's
+                               bytes count. A body that is not whole samples
+                               (PCM) or whole packets (Opus) is a 400. A session
+                               whose packets give no sound for 1 s in a row is
+                               ended with the kind audio, and the page sends PCM
+                               from its next hold
   POST /speech/end?session=S&seq=N&got=G&skip=1 -> body = the last piece, or
                                nothing: the pieces before it are waited for, up
                                to 8 s (a holding session's, for as long as
@@ -2068,6 +2093,12 @@ try:
     import speech_to_text
 except ImportError:
     speech_to_text = None
+# the Opus decoder the phone's compressed dictation audio is turned back into PCM with
+# (opus_audio.py, macOS's own): without the file, or off a Mac, every session takes PCM
+try:
+    import opus_audio
+except ImportError:
+    opus_audio = None
 # Facilitator Uno's shared names (uno.py): a Uno board never looks for an update. A
 # copy of the board without the file, as the tests' fixtures make, is no Uno board
 try:
@@ -17873,9 +17904,11 @@ async def _post_speech_start(q: Query, _):
     """A session opened on the provider in use, for the card named box:
     {session, resend: true}, and hold: 120 (the seconds it waits for audio) when
     the page asked with hold=1, which says it keeps every piece until it is
-    answered; its connection is made in the background, and a failure comes back
-    on the next piece's answer. 409 {kind: no-key} with none kept, 429 {kind:
-    busy} with MOST_SESSIONS open."""
+    answered, and audio: "opus" when the phone asked with audio=opus and this
+    board can decode it (its pieces are then Opus packets); its connection is
+    made in the background, and a failure comes back on the next piece's answer.
+    409 {kind: no-key} with none kept, 429 {kind: busy} with MOST_SESSIONS
+    open."""
     if not speech_to_text.ws_client.available():
         return 503, {"error": "speech to text is off: wsproto is not installed"}
     kept = await run_in_threadpool(_speech_store)
@@ -17883,8 +17916,12 @@ async def _post_speech_start(q: Query, _):
         return 409, {"kind": "no-key"}
     box = q.one("box")
     hold = q.one("hold") == "1"
+    # audio=opus: the page sends Opus, which only the phone's door is answered yes (a page on this
+    # Mac is on the board's own computer, where the size costs nothing) and only when this board
+    # can decode it; every other page, and an older board, is on PCM
+    opus = q.one("audio") == "opus" and q.gated and opus_audio is not None and opus_audio.available()
     sid, kind = _speech.start(speech_to_text.PROVIDERS[kept["provider"]], kept["keys"][kept["provider"]],
-                              box if _incident_box(box) else "", hold=hold)
+                              box if _incident_box(box) else "", hold=hold, audio="opus" if opus else "pcm")
     if sid is None:
         return 429, {"kind": kind}
     # resend: this board holds late pieces, waits for the pieces before an end and
@@ -17896,20 +17933,36 @@ async def _post_speech_start(q: Query, _):
     answer: dict = {"session": sid, "resend": True}
     if hold:
         answer["hold"] = int(speech_to_text.HOLD_END)
+    # audio: only when the session takes Opus (a decoder was made); no field says PCM
+    if _speech.open[sid].audio == "opus":
+        answer["audio"] = "opus"
     return 200, answer
 
 
+def _speech_whole(sid: str, body: bytes) -> dict | None:
+    """The refusal for a body that is not whole audio for the session it is sent
+    to, or None: 16-bit samples for a session on PCM, whole length-led packets for
+    one on Opus."""
+    if _speech.fits(sid, body):
+        return None
+    session = _speech.open.get(sid)
+    return {"error": "audio comes in whole Opus packets" if session is not None and session.audio == "opus"
+            else "audio comes in whole 16-bit samples"}
+
+
 async def _post_speech_audio(q: Query, body: bytes):
-    """One piece of audio, 16 kHz 16-bit mono PCM: {events: [{kind: update
+    """One piece of audio, 16 kHz 16-bit mono PCM (or Opus packets, for a session
+    that answered audio: "opus"): {events: [{kind: update
     or final, text, n}], error: kind when the provider failed}, with every
     event above got when the page says it; 410 {kind: ended} for a session
     that is gone (with the words kept for the page)."""
     piece = _speech_piece(q)
     if piece is None:
         return 400, {"error": "bad session or piece"}
-    if len(body) % 2:
-        return 400, {"error": "audio comes in whole 16-bit samples"}
     sid, seq, got = piece
+    refused = _speech_whole(sid, body)
+    if refused:
+        return 400, refused
     return await _speech.audio(sid, seq, body, got)
 
 
@@ -17920,9 +17973,10 @@ async def _post_speech_end(q: Query, body: bytes):
     piece = _speech_piece(q)
     if piece is None:
         return 400, {"error": "bad session or piece"}
-    if len(body) % 2:
-        return 400, {"error": "audio comes in whole 16-bit samples"}
     sid, seq, got = piece
+    refused = _speech_whole(sid, body)
+    if refused:
+        return 400, refused
     return await _speech.end(sid, seq, body, got, skip=q.one("skip") == "1")
 
 
