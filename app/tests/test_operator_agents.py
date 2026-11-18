@@ -502,12 +502,12 @@ class SignIn(Scratch):
     def test_an_api_key_is_refused(self):
         self.assertEqual(agents.read_sign_in(self.claude(API_KEY), self.env),
                          'Claude Code is signed in with "api_key", not a Claude plan, and Facilitator never uses '
-                         "API keys. Sign in with a Claude plan: run claude auth login.")
+                         "API keys. Sign in with a Claude plan in Settings, under Default orchestrator.")
 
     def test_signed_out_is_refused(self):
         self.assertEqual(agents.read_sign_in(self.claude(SIGNED_OUT), self.env),
-                         "Claude Code is not signed in on this machine. Sign in with a Claude plan: "
-                         "run claude auth login.")
+                         "Claude Code is not signed in on this machine. Sign in with a Claude plan "
+                         "in Settings, under Default orchestrator.")
         # exit 1 is signed out, whatever it printed
         self.assertTrue(agents.read_sign_in(self.claude({"out": "", "code": 1}), self.env)
                         .startswith("Claude Code is not signed in on this machine."))
@@ -597,15 +597,17 @@ class CodexSignIn(Scratch):
 
     def test_an_api_key_is_refused_though_it_exits_0(self):
         self.assertEqual(self.read(CODEX_API_KEY), "Codex is signed in with an API key, not ChatGPT, and Facilitator "
-                                                   "never uses API keys. Sign in with ChatGPT: run codex login.")
+                                                   "never uses API keys. Sign in with ChatGPT in Settings, under "
+                                                   "Default orchestrator.")
 
     def test_another_way_of_signing_in_is_refused(self):
         self.assertEqual(self.read({"err": "Logged in using access token\n", "code": 0}),
-                         'Codex is signed in another way ("access token"), not with ChatGPT. Sign in with ChatGPT: '
-                         "run codex login.")
+                         'Codex is signed in another way ("access token"), not with ChatGPT. Sign in with ChatGPT '
+                         "in Settings, under Default orchestrator.")
 
     def test_signed_out_and_a_chatgpt_line_with_a_failing_exit_are_refused(self):
-        signed_out = "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login."
+        signed_out = ("Codex is not signed in on this machine. Sign in with ChatGPT in Settings, under "
+                      "Default orchestrator.")
         self.assertEqual(self.read(CODEX_SIGNED_OUT), signed_out)
         self.assertEqual(self.read({"err": "Logged in using ChatGPT\n", "code": 1}), signed_out)
         self.assertEqual(self.read({"err": "", "code": 1}), signed_out)
@@ -737,10 +739,10 @@ class Choice(Scratch):
             self.choose()
         self.assertEqual(str(refused.exception),
                          "Neither Claude Code nor Codex can start on this machine. One of them is enough:\n"
-                         "- Claude Code is not signed in on this machine. Sign in with a Claude plan: run claude auth "
-                         "login.\n"
+                         "- Claude Code is not signed in on this machine. Sign in with a Claude plan in Settings, under "
+                         "Default orchestrator.\n"
                          "- Codex is signed in with an API key, not ChatGPT, and Facilitator never uses API keys. Sign in "
-                         "with ChatGPT: run codex login.")
+                         "with ChatGPT in Settings, under Default orchestrator.")
         self.assertEqual(refused.exception.kind, "sign-in")
 
     def test_no_node_for_either_is_one_reason_naming_both(self):
@@ -817,7 +819,8 @@ class Chosen(Scratch):
         with self.assertRaises(agents.AgentUnavailable) as refused:
             self.choose()
         self.assertEqual(str(refused.exception),
-                         "Claude Code is not signed in on this machine. Sign in with a Claude plan: run claude auth login.")
+                         "Claude Code is not signed in on this machine. Sign in with a Claude plan in Settings, "
+                         "under Default orchestrator.")
         self.assertEqual(self.codex_runs(), [])
         self.assertEqual(len(self.install_calls()), 1)      # Claude Code's, none for Codex
 
@@ -996,7 +999,7 @@ class Command(Scratch):
         self.assertEqual(seen, [("claude", both, 2, True), ("codex", both, 2, True)])
 
     def test_a_yes_that_is_not_signed_in_is_told_after_its_copy_is_downloaded_and_exits_3(self):
-        self.signed_in["codex"] = (True, "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login.")
+        self.signed_in["codex"] = (True, "Codex is not signed in on this machine. " + agents.CODEX_FIX)
         code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
         self.assertEqual(code, 3)
         self.assertEqual(lines[-1], "\N{WARNING SIGN} Codex is not signed in on this machine. Sign in with ChatGPT: "
@@ -1018,7 +1021,7 @@ class Command(Scratch):
 
     def test_in_the_apps_setup_window_a_yes_that_is_not_signed_in_prints_nothing_and_exits_3(self):
         self.signed_in = {"claude": (False, None),
-                          "codex": (True, "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login.")}
+                          "codex": (True, "Codex is not signed in on this machine. " + agents.CODEX_FIX)}
         with mock.patch.dict(os.environ, {"FACILITATOR_INSTALL_FROM_APP": "1"}):
             code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
         # only the downloads are said; the app signs the person in itself
@@ -1036,7 +1039,7 @@ class Command(Scratch):
         self.assertEqual(code, 0)
 
     def test_only_the_agents_answered_yes_are_checked(self):
-        self.signed_in["codex"] = (True, "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login.")
+        self.signed_in["codex"] = (True, "Codex is not signed in on this machine. " + agents.CODEX_FIX)
         code, lines = self.run_command("--claude", "y", "--codex", "n", "--folder", str(self.operator))
         self.assertEqual(code, 0)
         self.assertEqual([name for name, _ in self.asked], ["claude"])
@@ -1712,7 +1715,8 @@ class Operator(Scratch):
         self.assertEqual(self.install_calls()[0]["cwd"], str(self.pin_folder()))
         notes = "\n".join(self.notes)
         self.assertIn('did not start an agent (lane work): Claude Code is signed in with "api_key", not a Claude plan, '
-                      "and Facilitator never uses API keys. Sign in with a Claude plan: run claude auth login.", notes)
+                      "and Facilitator never uses API keys. Sign in with a Claude plan in Settings, under Default orchestrator.",
+                      notes)
         # the card it would answer is on a board that is not there here
         self.assertIn("could not answer a card with why the agent did not start (lane work)", notes)
         self.assertIsNone(self.lanes.record.get("work"))

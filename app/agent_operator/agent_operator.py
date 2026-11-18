@@ -163,7 +163,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "47"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "48"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
                                 # the app puts in its folder; one before it kept them in the app's agent host
@@ -975,6 +975,9 @@ def unsigned(answers, folder):
         if there and why is None:
             continue
         label = entry["label"]
+        if why:
+            # in Terminal there is no Settings to sign in from: the command is the fix
+            why = why.replace(agents.CLAUDE_FIX, agents.CLAUDE_FIX_TERMINAL).replace(agents.CODEX_FIX, agents.CODEX_FIX_TERMINAL)
         lines.append(why + " Then run setup again." if there else
                      "%s is not signed in on this machine. Sign in to %s, then run setup again." % (label, label))
     return lines

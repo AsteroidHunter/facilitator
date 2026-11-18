@@ -140,7 +140,7 @@ next conversation starts a fresh worker from it.
 When the agent the operator starts by itself for a project cannot start, the
 operator answers the project's next card itself (start_failed_texts): the
 reason, as the refusal words it (agents.py's sentences for Node, the install
-and the sign-in each name the command that fixes them), and, for a failure the
+and the sign-in each say what fixes them), and, for a failure the
 next try may get past, a line saying when that is. These are the only words of
 the operator's own that reach a card besides MANUAL_LINE, the request text and
 the blocked-step lines.
