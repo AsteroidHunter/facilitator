@@ -104,6 +104,7 @@ interface AnsweredPanelElement {
   appendChild<N extends AnsweredPanelNode>(node: N): N;
   append(...added: AnsweredPanelNode[]): void;
   prepend(...added: AnsweredPanelNode[]): void;
+  replaceChildren(...added: AnsweredPanelNode[]): void;
   insertBefore<N extends AnsweredPanelNode>(node: N, ref: AnsweredPanelNode | null): N;
   remove(): void;
   textContent: string;

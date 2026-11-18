@@ -164,6 +164,12 @@ function element(tag: string) {
         node.parentNode = el;
       }
     },
+    // a row's words drawn again and its own nodes given back (sentTyped)
+    replaceChildren(...added) {
+      clear();
+      html = "";
+      for (const node of added) el.appendChild(node);
+    },
     insertBefore(node, ref) {
       if (!ref) return el.appendChild(node);
       node.remove();
@@ -3560,6 +3566,44 @@ test("a send the board saves with other words keeps its flight and its bubble, a
     assert.equal(bubble.style.opacity, "", why);
     assert.equal(bubble.classList.contains("sentflight"), false, why);
     assert.deepEqual([...context.sentRows(bubble)].map(row => row.dataset.text), [ops ? saved : typed], why);
+  }
+});
+
+// a dictated send whose saved words the page works out at the press flies from
+// a copy of its bubble laid out with the typed words (sentTyped) to the bubble
+// with the saved ones, and both copies wear the microphone before the first
+// word, as the bubble does. the typed copy drawn without it stood its first
+// line a microphone's width to the left, so on a dictated send with a curse
+// word in it the words of that line started on top of the bubble's microphone
+// and slid over off it, and a word pushed off the line rolled down
+test("a dictated send whose saved words differ flies from the typed words with the microphone before them", () => {
+  const typed = "Invented words, damn it.", saved = "Invented words, [expletive] it.";
+  const s = motionScene(), { context, el, run } = s;
+  run(`SENT_CURSES.on = true; SENT_CURSES.words = curseWords({ anywhere: [], alone: ["damn"], never: [],
+    endings: [], infixes: [], tag: "[expletive]", linkTag: "[expletive]" })`);
+  try {
+    const motion = context.armSentMotion(el);
+    const item = context.sentLaunch(el, typed, "/invented", true);
+    assert.equal(item.saved, saved, "the page did not work out the saved words at the press");
+    rect(el.sent!, 150, 210, 170, 45);
+    el.sent!.isConnected = true;
+    for (const row of el.sent!.querySelectorAll(".answmsg")) { row.isConnected = true; rect(row, 160, 220, 150, 21); }
+    rect(el.sent!.querySelector(".answclip")!, 160, 220, 150, 21);
+    const row = el.sent!.querySelector(".answmsg")!;
+    assert.ok(row.classList.contains("dictated") && row.querySelector(".answvia"), "the bubble does not wear the microphone");
+    motion.play();
+    const copies = s.shell()!.querySelector(".sentmorph-target")!.children;
+    assert.equal(copies.length, 2, "the flight does not start on a copy of the typed words");
+    const words = (copy: AnsweredPanelElement) => textsOf(copy.querySelector(".answmsg")!).map(one => one.textContent).join("");
+    assert.match(words(copies[0]), /damn/, "the first copy is not the typed words");
+    assert.match(words(copies[1]), /\[expletive\]/, "the second copy is not the saved words");
+    assert.ok(copies[0].querySelector(".answmsg .answvia"), "the typed words' copy lost the microphone, so its first line stands over it");
+    assert.ok(copies[1].querySelector(".answmsg .answvia"), "the saved words' copy lost the microphone");
+    // the bubble itself has its own row back, microphone and all
+    assert.equal(row.querySelectorAll(".answvia").length, 1);
+    assert.ok(row.parentNode, "the bubble's row was taken out");
+  } finally {
+    run(`Object.assign(SENT_CURSES, { on: false, words: null, switch: null })`);
   }
 });
 

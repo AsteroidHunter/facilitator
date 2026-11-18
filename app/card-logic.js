@@ -5250,7 +5250,11 @@ function sentInkClock(runs, clock, ms, held){
 // the page worked out for them (sentCurseFree), for its flight to start on:
 // its rows laid out with the typed words for as long as it takes to read its
 // box and copy it, and then given their own nodes back, all before anything
-// is drawn. {rect, copy}, or null for a bubble that shows the words typed
+// is drawn. a dictated row keeps its microphone (answeredVia), as the bubble
+// does: drawn without it, the copy's first line stood a microphone's width to
+// the left, so its words started on top of the bubble's microphone and slid
+// over off it, and a word pushed off that line rolled down to the next.
+// {rect, copy}, or null for a bubble that shows the words typed
 function sentTyped(panel){
   const swaps = [];
   for (const row of sentRows(panel)){
@@ -5264,6 +5268,7 @@ function sentTyped(panel){
   for (const { row, typed } of swaps){
     row.replaceChildren();
     answeredFill(row, typed, panel.classList.contains("sent"));
+    answeredVia(row, row.classList.contains("dictated"));
   }
   const rect = panel.getBoundingClientRect(), copy = sentSnapshot(panel);
   for (const { row, kept } of swaps) row.replaceChildren(...kept);
