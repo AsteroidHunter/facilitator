@@ -1724,7 +1724,8 @@ Endpoints:
                                covers them and nothing is delivered twice.
                                Answers {box, messages, message_via, message_by,
                                message_agent, filed}, with filed as /wait has
-                               it, only while the card stands in a section, and
+                               it, only while the card stands in a section,
+                               named_by_board as /wait has it, and
                                message_via in the same shape /wait uses: one
                                entry per handed-over message in the same order,
                                "mini" for a small card message, "voice" for a
@@ -1779,13 +1780,17 @@ Endpoints:
                                received. A claim no /wait names is taken back
                                after 15 minutes with no reply. A claim answers
                                {box, title, messages, message_via, message_by,
-                               message_agent, message_ts, queued_after, ack, filed}:
+                               message_agent, message_ts, queued_after, ack, filed,
+                               named_by_board}:
                                filed (only when the card stands in a section)
                                names it, done, docked or deferred: the person put
                                the card there, after writing to it or while the
                                agent worked, and it stays there while the agent
                                answers, which the agent decides whether it
-                               needs the person to see (/doing); messages stays
+                               needs the person to see (/doing); named_by_board
+                               (true, only while the title is one of the board's
+                               own made-up names) has the operator say so on the
+                               card's first line; messages stays
                                a list of plain strings and
                                message_via runs beside it, one entry per message
                                in the same order, "mini" for a small card message,
@@ -3590,6 +3595,17 @@ FAIRY_NAMES = (
     "Starlit Selkie Crossing", "Buttercup Ogre Nap", "Silverfern Faun Prank",
     "Mushroom Hobgoblin Tea", "Cobweb Banshee Lullaby", "Riverbed Undine Chorus",
 )
+
+
+def _named_by_board(box: dict) -> dict:
+    """{"named_by_board": True} while the card's title is one of the board's own
+    made-up names (FAIRY_NAMES), else {}: spread into what /wait and /fresh hand
+    an agent, so the operator marks the card's first line and the agent names the
+    card in its first answer. Whoever renames the card takes the mark with the
+    made-up name, since the next hand-over reads the title as it is then."""
+    return {"named_by_board": True} if box.get("title") in FAIRY_NAMES else {}
+
+
 # The canonical Omni title and the typed words that ask for one. Both are kept
 # character for character with card-logic.js (omniTicket, omniEntry), so the
 # page and the board can never read one title two ways: ASCII digits with no
@@ -8851,7 +8867,7 @@ def _get_fresh(q: Query, _):
         # the section the card stands in, when the person put it there, since
         # the claim or before it (filed, as /wait has it)
         filed = _section_of(fbox)
-        return 200, *_snapshot({"box": fbid, "messages": [m["text"] for m in fresh],
+        return 200, *_snapshot({"box": fbid, **_named_by_board(fbox), "messages": [m["text"] for m in fresh],
                                 "message_via": [m.get("via") for m in fresh],
                                 "message_by": [_sender(m).get("by") for m in fresh],
                                 "message_agent": [_sender(m).get("agent") for m in fresh],
@@ -10112,7 +10128,7 @@ def _wait_poll(project: str):
                 _debug("claim", bid, project=_lane_word(project), token=bool(token))
                 _save()
                 payload = {
-                    "box": bid, "title": box["title"],
+                    "box": bid, "title": box["title"], **_named_by_board(box),
                     "messages": [m["text"] for m in box["pending"]],
                     # where each message was typed, one entry per
                     # message in the same order: "mini" for the small
