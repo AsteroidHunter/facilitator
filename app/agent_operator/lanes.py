@@ -202,9 +202,10 @@ id and when that process started (pid, pid_start: epoch seconds), by which an
 operator that starts finds the program a dead operator left running and ends it
 (Lanes.end_leftovers), the cards it has been handed (ids only), the cards whose
 turns are open now (working, ids only), when it started (epoch seconds), the
-model (by its name), the effort (None when the model's own default stays), the
-mode, the agent model setting it was set up by (follows), the workers running
-now (workers: each one's card, name and ID, below), the workers a quit cut off that
+model (by its name), and its id in the agent's list (model_id), by which a
+pick-up finds it when its name is gone, the effort (None when the model's own
+default stays), the mode, the agent model setting it was set up by (follows),
+the workers running now (workers: each one's card, name and ID, below), the workers a quit cut off that
 the agent has not been told of in a turn that ended (cut_off_workers, below), the last token use,
 whether it was told what it is (introduced), the
 code name and day it was last told (told), every code name the project has had
@@ -958,8 +959,8 @@ PAST_KEPT = 500                 # past conversation ids a record keeps
 AWAIT_COPIES_STEP = 0.5         # seconds between a waiting start's looks at the run of the downloads ahead
 # a conversation's own record fields, which a conversation started from a handoff keeps apart until it
 # answers (Orchestrator._keep_back, _answered), and which its mark holds a copy of (fresh's entry)
-OWN_FIELDS = ("name", "agent", "session", "program_folder", "started", "model", "effort", "mode", "follows", "usage",
-              "introduced", "told", "handoff", "workers", "cut_off_workers")
+OWN_FIELDS = ("name", "agent", "session", "program_folder", "started", "model", "model_id", "effort", "mode", "follows",
+              "usage", "introduced", "told", "handoff", "workers", "cut_off_workers")
 HANDOFF_GOES_AHEAD = True       # whether a handoff goes ahead at its safe moment (Lanes.hand_off). While it does
                                 # not, a due lane's listen calls wait as long as any (Orchestrator._listen_wait), so
                                 # it takes and answers its cards exactly as before (a test turns it off)
@@ -1320,6 +1321,7 @@ class Orchestrator:
         self.lane, self.agent, self.name, self.model = lane, agent, name, model
         self.folder, self.project = folder, project
         self.word = None                # its model's class, for the checks on the model (opus, sonnet, astra, ...)
+        self.model_id = None            # the id the agent lists the model under (its row's value), or None (_set_up)
         self._follows = None            # the agent model setting the session was set up by ("" for Default)
         self._named = None              # the id of the model the session was opened naming (_meta), or None
         self.notice = cards.Notice()    # a line the next reply posted carries
@@ -1432,9 +1434,10 @@ class Orchestrator:
             fresh = {
                 "name": self.name, "agent": self.agent, "session": self.client.session_id, "lane": self.lane,
                 "folder": self.folder, "program_folder": self.program_folder, "cards": [], "working": [],
-                "workers": [], "started": started, "model": model, "effort": effort, "mode": mode, "follows": self._follows,
-                "usage": None, "asking": None, "introduced": False, "told": None, "state": "running", "reason": None,
-                "names": _names_with(before, self.name), **self._program}
+                "workers": [], "started": started, "model": model, "model_id": self.model_id, "effort": effort,
+                "mode": mode, "follows": self._follows, "usage": None, "asking": None, "introduced": False,
+                "told": None, "state": "running", "reason": None, "names": _names_with(before, self.name),
+                **self._program}
             # the failures counted on a card go on into the new conversation, so a card the agent keeps
             # failing on is let go after FAILS_PER_CARD however often its conversation was lost
             failures = before.get("failures")
@@ -1699,8 +1702,13 @@ class Orchestrator:
                     continue
                 if due is None:
                     effort = entry["effort"] if "effort" in entry else known.get("effort")
-                    model, effort, mode = self._set_up(known, self.model, effort, entry.get("mode"))
-                    self._record_own(model=model, effort=effort, mode=mode)
+                    recorded = entry.get("model_id")
+                    if not (isinstance(recorded, str) and recorded and len(recorded) <= MODEL_MAX
+                            and not _control(recorded)):
+                        recorded = None     # a record from before the id, or a bad one: found by its name alone
+                    model, effort, mode = self._set_up(known, self.model, effort, entry.get("mode"),
+                                                       model_id=recorded)
+                    self._record_own(model=model, model_id=self.model_id, effort=effort, mode=mode)
                 else:
                     # set up by the setting now, as a switch would be after it, so a model the agent
                     # does not offer fails the pick-up, whose refusal answers the card
@@ -1711,20 +1719,26 @@ class Orchestrator:
                 return Refusal(cards.START_STOPPED % (self._label(table), _short(problem)), "stopped")
             return None
 
-    def _set_up(self, entry, model, effort, was, pick=None):
+    def _set_up(self, entry, model, effort, was, pick=None, model_id=None):
         """Set the session up: the model (the one asked for, else the one the
         agent model setting picks, pick, an agent_names.MODELS entry, else the
         entry's default), then the mode, then the effort, as the top of this
         file says. was is the mode recorded before a reload (None at a start).
-        Returns the model's name, the effort set (None when the model's own
-        stays) and the mode. Raises AcpError when the model asked for, or the
-        one picked, is not offered or the agent takes neither mode."""
+        model_id is the id the model asked for was listed under when it was
+        recorded, by which it is found after its name and before any word
+        inside (acp.choose_model); the id of the model the session is set to is
+        kept in self.model_id. Returns the model's name, the effort set (None
+        when the model's own stays) and the mode. Raises AcpError when the
+        model asked for, or the one picked, is not offered or the agent takes
+        neither mode."""
         if model:
-            self.client.set_model(model)
+            self.client.set_model(model, model_id)
         else:
             self._ask_model(entry, pick)
         item = acp.current_item(self.client.config_options, "model") or {}
         self.word = model_class(item)
+        listed = item.get("value")
+        self.model_id = listed if isinstance(listed, str) and listed else None
         mode = self._mode(entry, was)
         if effort is not None and effort not in self.client.offers("thought_level"):
             self.owner.note("the model offers no %s effort, so its own default stays (lane %s)" % (effort, self.lane))
@@ -2213,7 +2227,8 @@ class Orchestrator:
         if renamed is not None and renamed != self.name:
             self.name = renamed
             self._give()
-        self._record_own(name=self.name, model=model, effort=effort, mode=mode, follows=setting)
+        self._record_own(name=self.name, model=model, model_id=self.model_id, effort=effort, mode=mode,
+                         follows=setting)
         self.owner.note("switched an agent to %s, as the agent model setting asks (lane %s, as %s)"
                         % (model, self.lane, self.name))
 

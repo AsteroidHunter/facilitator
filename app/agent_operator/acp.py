@@ -674,29 +674,37 @@ def options_of(config_options, category):
             and isinstance(o.get("options"), list)]
 
 
-def choose_model(config_options, wanted):
+def choose_model(config_options, wanted, value=None):
     """(option id, value, name) of the model whose id or name holds the wanted
     word: an exact id first, then an exact name (which is how a recorded model,
-    kept by its name, is found again), then a word inside either. Raises
-    AcpError when the agent offers no model option or no such model."""
+    kept by its name, is found again), then, when a value is given (the id the
+    agent listed the model under when it was recorded), the row whose value is
+    that exactly, then a word inside either id or name. With no value, or one the
+    agent does not list, it is as if none were given. Raises AcpError when the
+    agent offers no model option or no such model."""
     options = model_options(config_options)
     if not options:
         raise AcpError("the agent offers no model option, so the model cannot be chosen")
     word = wanted.strip().lower()
     if not word:
         raise AcpError("no model was asked for")
-    for how in ("id", "name", "inside"):
+    saved = value if isinstance(value, str) and value else None
+    for how in ("id", "name", "saved", "inside"):
+        if how == "saved" and saved is None:
+            continue
         for option in options:
-            for value, name in _values(option):
+            for row, name in _values(option):
                 if how == "id":
-                    found = value.lower() == word
+                    found = row.lower() == word
                 elif how == "name":
                     found = name.lower() == word
+                elif how == "saved":
+                    found = row == saved
                 else:
-                    found = word in value.lower() or word in name.lower()
+                    found = word in row.lower() or word in name.lower()
                 if found:
-                    return option.get("id"), value, name
-    offered = ", ".join(value for option in options for value, _ in _values(option))
+                    return option.get("id"), row, name
+    offered = ", ".join(row for option in options for row, _ in _values(option))
     raise AcpError("the agent offers no model with %r in its id or name (it offers: %s)" % (wanted, offered))
 
 
@@ -2091,14 +2099,16 @@ class Client:
         """(value, name) of the model the session is set to, or None."""
         return current_model(self.config_options)
 
-    def set_model(self, wanted):
-        """Set the session to the model whose id or name holds the wanted word.
-        Raises AcpError, and nothing is set, when there is none; and when the
-        agent's answer does not show the choice as the current one."""
-        option_id, value, _ = choose_model(self.config_options, wanted)
-        self._set_config(option_id, value)
+    def set_model(self, wanted, value=None):
+        """Set the session to the model whose id or name holds the wanted word,
+        found by the value it was listed under when it is given, before any
+        word inside (choose_model). Raises AcpError, and nothing is set, when
+        there is none; and when the agent's answer does not show the choice as
+        the current one."""
+        option_id, chosen, _ = choose_model(self.config_options, wanted, value)
+        self._set_config(option_id, chosen)
         now = self.model()
-        if now is None or now[0] != value:
+        if now is None or now[0] != chosen:
             raise AcpError("the agent did not switch to the %s model" % wanted)
         return now
 
