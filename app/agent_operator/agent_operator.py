@@ -163,7 +163,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "46"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "47"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
                                 # the app puts in its folder; one before it kept them in the app's agent host
@@ -663,10 +663,10 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
         if lanes is not None:
             if mac and said.get("setup") == "again":
                 lanes.finish_installs()     # the person asked for the downloads that failed to be tried again
-            # the agent model setting first, so the starts below take it (lanes.py), and the
-            # auto-handoff threshold with it
+            # the agent model setting first (the model, and the harness and effort an answer of a newer
+            # board carries), so the starts below take it (lanes.py), and the auto-handoff threshold with it
             if "model" in said:
-                lanes.follow(said.get("model"))
+                lanes.follow(said.get("model"), said.get("harness"), said.get("effort"))
             if "handoff" in said:
                 lanes.follow_handoff(said.get("handoff"))
             # the folder of each of this Mac's lanes, in an answer that names them (an older board's does not): an

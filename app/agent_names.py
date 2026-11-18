@@ -1,11 +1,12 @@
 """Which agent a name belongs to, in one place for the board (server.py, when a
 reply is stored) and the daily usage counts (usage_counts.py, when they are
 counted), so the two cannot drift apart. The models a person may pick for the
-board's agents are here too (MODELS), for the board's Settings and the operator
-(app/agent_operator/lanes.py), which reads this file, and so is the rule for
-the auto-handoff threshold the person picks (handoff_percent) and the one for
-an agent's code name (code_name: its model's class and the date code of the
-day, opus-irm15)."""
+board's agents are here too (MODELS), with the harnesses (HARNESSES) and the
+efforts each model accepts (EFFORT_LEVELS), for the board's Settings and the
+operator (app/agent_operator/lanes.py), which reads this file, and so is the
+rule for the auto-handoff threshold the person picks (handoff_percent) and the
+one for an agent's code name (code_name: its model's class and the date code
+of the day, opus-irm15)."""
 
 from __future__ import annotations
 
@@ -58,7 +59,7 @@ def agent_class(name) -> str:
 
 
 # the models a person may pick for the agents the board starts (the agentmodel
-# setting, Settings > Agents > Model), in the order the list shows them after
+# setting, Settings > Default orchestrator > Model), in the order the list shows them after
 # Default: (the value saved, the agent, the name shown, the agent's own short id
 # for it, the first version of the agent's program that knows it). The operator
 # asks the agent for the model by that name or short id (or, for Codex, its id),
@@ -142,12 +143,133 @@ def picked(value, pins=None):
 
 def model_choices(agents, pins=None) -> list:
     """The list Settings shows, [{value, name}], Default first ("" its value),
-    then the models offered of the agents in agents (claude, codex) in MODELS order."""
-    return [{"value": "", "name": DEFAULT_NAME}] + [{"value": m[0], "name": m[2]} for m in MODELS
+    then the models offered of the agents in agents (claude, codex) in MODELS order,
+    each with the harness it runs on (harness)."""
+    return [{"value": "", "name": DEFAULT_NAME}] + [{"value": m[0], "name": m[2], "harness": m[1]} for m in MODELS
                                                     if m[1] in agents and offered(m, pins)]
 
 
-# the auto-handoff threshold (the autohandoff setting, Settings > Agents >
+# the harnesses a person may pick (the agentharness setting, Settings > Default
+# orchestrator > Harness): the agent the board's projects run on, in the order
+# the list shows them after Default, which is agents.CHOICE's. Default, no value
+# saved, is the first the person said yes to at setup (Claude Code when both).
+# One is board-wide, as the model is: there is no harness of a project's own. A
+# pick the person said no to at setup is Default, and a model of the other
+# harness (picked) is Default when a harness is picked (setting_parts, and the
+# operator's Lanes.wanted); with no harness saved a model's own harness is the
+# one that runs, as it was before the setting existed
+HARNESSES = (("claude", "Claude Code"), ("codex", "Codex"))
+# the model each harness runs on when none is picked (agents.py, KNOWN)
+DEFAULT_MODELS = {"claude": "claude-opus-5-5", "codex": "gpt-6-astra"}
+
+
+def harness_choices(agents) -> list:
+    """The list Settings shows for the harness, [{value, name}], Default first
+    ("" its value), then the harnesses in agents (claude, codex) in HARNESSES order."""
+    return [{"value": "", "name": DEFAULT_NAME}] + [{"value": v, "name": n} for v, n in HARNESSES if v in agents]
+
+
+# the efforts a person may pick (the agenteffort setting, Settings > Default
+# orchestrator > Effort), from the least thinking to the most, and the levels each
+# model accepts (EFFORT_LEVELS), which is what the Effort list shows after Default.
+# Default, no value saved, is Facilitator's own choice, xhigh (EFFORT_DEFAULT; agents.py,
+# KNOWN, says the same). The levels are said here and nowhere else, from the harnesses'
+# own documentation:
+#   Claude Code, https://code.claude.com/docs/en/model-config ("Adjust effort level"):
+#     Fable models, Opus 5.5, Sonnet 5.5 and Haiku 5.5 take low, medium, high, xhigh and max.
+#   Codex, https://learn.chatgpt.com/docs/models (developers.openai.com/codex/models goes
+#     there): the levels are Light (low in the CLI), Medium, High, Extra High and Max, and
+#     Ultra, which is not a level of one agent but running subagents; "GPT-6 Luna supports
+#     reasoning efforts up to Max, but not Ultra". The page names Max for no other of these
+#     models, and says the CLI shows each model's Max or Ultra under "More reasoning", so
+#     Max is left out for the others and Ultra for every model (the config reference,
+#     https://learn.chatgpt.com/docs/config-file/config-reference, says "Available levels
+#     depend on the model and client"). The page lists no model's lower levels apart, so
+#     low to xhigh are those it gives the Codex models together
+# An agent that does not offer a level the session is set to keeps its own default and says
+# so in the operator's log (lanes.py), so this table is never what refuses a start
+EFFORT_DEFAULT = "xhigh"
+EFFORTS = (("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "Extra high"), ("max", "Max"))
+_UP_TO_XHIGH = ("low", "medium", "high", "xhigh")
+_UP_TO_MAX = _UP_TO_XHIGH + ("max",)
+EFFORT_LEVELS = {
+    "claude-fable-5-2": _UP_TO_MAX,
+    "claude-opus-5-5": _UP_TO_MAX,
+    "claude-sonnet-5-5": _UP_TO_MAX,
+    "claude-haiku-5-5": _UP_TO_MAX,
+    "gpt-6-astra": _UP_TO_XHIGH,
+    "gpt-6.1-sol": _UP_TO_XHIGH,
+    "gpt-6.1-terra": _UP_TO_XHIGH,
+    "gpt-6-luna": _UP_TO_MAX,
+}
+
+
+def effort_levels(agent, model=None) -> tuple:
+    """The levels of EFFORTS the model accepts, from the least to the most: model is
+    a MODELS value, or None or empty for the harness's own default model
+    (DEFAULT_MODELS). Empty for a model or harness this file does not know."""
+    return EFFORT_LEVELS.get(model or DEFAULT_MODELS.get(agent), ())
+
+
+def effort_choices(agent, model=None) -> list:
+    """The list Settings shows for the effort, [{value, name}], Default first
+    ("" its value), then effort_levels of the model in EFFORTS order."""
+    levels = effort_levels(agent, model)
+    return [{"value": "", "name": DEFAULT_NAME}] + [{"value": v, "name": n} for v, n in EFFORTS if v in levels]
+
+
+def effort_picked(value, agent, model=None):
+    """The effort a saved agenteffort value asks for, or None for Default: no value,
+    one that is not a level, or one the model does not accept (effort_levels)."""
+    return value if isinstance(value, str) and value in effort_levels(agent, model) else None
+
+
+def choices(agents, pins=None) -> dict:
+    """What GET /agent-models answers, for the agents in agents (claude, codex):
+    harnesses and models, Default first in each (harness_choices, model_choices),
+    first, the harness Default is, and efforts, the Effort list for each harness's
+    default model, by the harness's name, and for each model offered, by its value
+    (effort_choices)."""
+    models = model_choices(agents, pins)
+    efforts = {v: effort_choices(v) for v, _ in HARNESSES if v in agents}
+    efforts.update({m["value"]: effort_choices(m["harness"], m["value"]) for m in models[1:]})
+    return {"harnesses": harness_choices(agents), "first": next((v for v, _ in HARNESSES if v in agents), ""),
+            "models": models, "efforts": efforts}
+
+
+# the three picks as one text, the agent model setting the operator keeps and a session
+# is recorded as set up by (lanes.py: setting, follows): the model's value alone while
+# no harness and no effort is picked, so a setting kept before the other two existed, and
+# the record of a session set up by it, are the same text as before, and
+# "model|harness|effort" (each of them empty for Default) otherwise
+SETTING_JOIN = "|"
+
+
+def _known(model, harness, effort) -> tuple:
+    """(model, harness, effort), each "" when it is not one of picked, HARNESSES or EFFORTS."""
+    return (model if picked(model) is not None else "",
+            harness if any(harness == v for v, _ in HARNESSES) else "",
+            effort if any(effort == v for v, _ in EFFORTS) else "")
+
+
+def setting_text(model, harness="", effort="") -> str:
+    """The text of the three picks, each Default ("") when it is not one of its kind
+    (a model the pin does not know included)."""
+    model, harness, effort = _known(model, harness, effort)
+    return SETTING_JOIN.join((model, harness, effort)) if harness or effort else model
+
+
+def setting_parts(text) -> tuple:
+    """(model, harness, effort) of a text setting_text made, each "" for Default; a
+    text that is none (None, a value that is not a string) is all Default, and a part
+    that is not one of its kind is Default as setting_text takes it."""
+    if not isinstance(text, str):
+        return "", "", ""
+    model, harness, effort = (text.split(SETTING_JOIN, 2) + ["", ""])[:3]
+    return _known(model, harness, effort)
+
+
+# the auto-handoff threshold (the autohandoff setting, Settings > Default orchestrator >
 # Auto-handoff): the percent of a conversation's context window, as its agent
 # reports it (used of size), at or above which the operator hands the
 # conversation off to a new one (lanes.py). Settings takes a whole number from

@@ -1,4 +1,4 @@
-// Settings, Agents: the rows that say whether Claude Code and Codex are signed in and, in the Mac app, open the
+// Settings, Default orchestrator: the rows that say whether Claude Code and Codex are signed in and, in the Mac app, open the
 // app's sign-in box in the row (agentSignInRows, card-logic.js). the function is card-logic.js's own, run in a vm
 // over stand-ins for the page's rows, the app's bridge and the shared box, and a clock the test moves; the pages'
 // own wiring is checked in their sources. no browser, no app, no server, no sign-in
@@ -23,7 +23,7 @@ const MAC = readFileSync(path.join(ROOT, "index.html"), "utf8");
 const PHONE = readFileSync(path.join(ROOT, "m.html"), "utf8");
 const CSS = readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
 const BLOCK = (() => {
-  const from = LOGIC.indexOf("// ---- Settings, Agents: where each agent's sign-in stands");
+  const from = LOGIC.indexOf("// ---- Settings, Default orchestrator: where each agent's sign-in stands");
   const to = LOGIC.indexOf("// ---- end of the agents' sign-in rows");
   assert.ok(from >= 0 && to > from, "the rows' code is not in card-logic.js");
   return LOGIC.slice(from, to);
@@ -563,7 +563,7 @@ test("a message when no sign-in is open is dropped, and the test channel's hooks
   assert.equal(s.said("stop").length, 1);
 });
 
-test("the pages are wired: Mac reads on opening on Agents and on a press on Agents, ends a sign-in as Settings closes, and takes the bridge only where the app has one; the phone has no bridge", () => {
+test("the pages are wired: Mac reads on opening on Default orchestrator and on a press on it, ends a sign-in as Settings closes, and takes the bridge only where the app has one; the phone has no bridge", () => {
   const mac = readFileSync(path.join(ROOT, "ts", "pages", "board", "5-board.ts"), "utf8");
   assert.match(mac, /const signIns = agentSignInRows\(\{\s*read: \(\) => fetch\("\/agent-sign-ins"\)/);
   assert.match(mac, /bridge: \(window\.facilitatorApp && window\.facilitatorApp\.signIn\) \|\| null/);
@@ -578,14 +578,14 @@ test("the pages are wired: Mac reads on opening on Agents and on a press on Agen
   assert.ok(MAC.includes('fetch("/agent-sign-ins")') && PHONE.includes('fetch("/agent-sign-ins")'));
 });
 
-test("both pages hold the two agents' rows above Model in Agents, with the parts the rows' code finds, and the sheet gives them their look and the black outline", () => {
+test("both pages hold the two agents' rows above Harness in Default orchestrator, with the parts the rows' code finds, and the sheet gives them their look and the black outline", () => {
   for (const [page, name] of [[MAC, "Mac"], [PHONE, "phone"]] as const) {
     const from = page.indexOf('<div data-section="agents"');
     const section = page.slice(from, page.indexOf('<div data-section="', from + 10));
     for (const agent of ["claude", "codex"]) {
       assert.match(section, new RegExp(`<div class="setrow agentrow" id="setagent-${agent}" data-agent="${agent}">\\s*<div class="agenttop">\\s*<div class="setlabel"><span>${agent === "claude" ? "Claude Code" : "Codex"}</span>\\s*<small class="agentstate" role="status" aria-live="polite"></small>\\s*<small class="agentnote" hidden></small></div>\\s*<button type="button" class="sp-btn agentsignin" hidden></button>\\s*</div>\\s*<div class="agentslot" hidden><div class="agentslotin"></div></div>\\s*</div>`), `${name} ${agent}`);
     }
-    assert.ok(section.indexOf("setagent-claude") < section.indexOf("setagent-codex") && section.indexOf("setagent-codex") < section.indexOf('id="setmodel"'), name);
+    assert.ok(section.indexOf("setagent-claude") < section.indexOf("setagent-codex") && section.indexOf("setagent-codex") < section.indexOf('id="setharness"'), name);
   }
   assert.match(CSS, /\.sp-pane \.setrow\.agentrow\{display:block\}/);
   assert.match(CSS, /\.agentsignin:focus-visible\{outline:2px solid var\(--ink\); outline-offset:2px\}/);
@@ -593,7 +593,7 @@ test("both pages hold the two agents' rows above Model in Agents, with the parts
   assert.match(CSS, /\.agentstate \.tick\{color:var\(--green\)\}/);
   assert.doesNotMatch(CSS.slice(CSS.indexOf(".sp-pane .setrow.agentrow"), CSS.indexOf(".sp-btn:disabled{opacity:.6")), /#432BFF/i);
   // the row's words live in card-logic.js, none in the pages' markup
-  assert.doesNotMatch(MAC.slice(MAC.indexOf('id="setagent-claude"'), MAC.indexOf('id="setmodel"')), />Sign in<|Not signed in|Signed in/);
+  assert.doesNotMatch(MAC.slice(MAC.indexOf('id="setagent-claude"'), MAC.indexOf('id="setharness"')), />Sign in<|Not signed in|Signed in/);
 });
 
 test("the board's block caret is never given to the hidden field the box's terminal types through, which draws its own cursor", () => {

@@ -23,8 +23,8 @@ on a thread of its own:
     and conversation for the next try;
   - otherwise chooses the agent (agents.choose: Claude Code when it is signed
     in with a Claude plan, else Codex when it is signed in with ChatGPT) and
-    starts it on the entry's defaults, or the agent and model the person
-    picked in Settings (below).
+    starts it on the entry's defaults, or the harness, model and effort the
+    person picked in Settings, Default orchestrator (below).
 
 A start that fails answers the card itself: the operator takes the lane's next
 card (a listen call and its confirmation, naming no agent, so the reply is
@@ -119,9 +119,10 @@ edits when the model has no auto mode), is put in Manual mode (the entry's
 manual_mode: Claude's default, Codex's workspace-write), never one that
 accepts edits or skips the asking, and the first reply it posts says so in one
 line of the operator's own (cards.MANUAL_LINE); an agent that takes neither is
-not started. The effort is the one recorded, or the entry's default (xhigh),
-when the model offers it; when it does not, the model's own default stays,
-with a line in the log.
+not started. The effort is the one recorded, or the one the agent model
+setting picks (below), or else the entry's default (xhigh), when the model
+offers it; when it does not, the model's own default stays, with a line in
+the log.
 
 The agent's name is its code name: its model's class (opus, sonnet, haiku,
 fable, astra, ...; model_class) and the date code of the local day its
@@ -150,18 +151,28 @@ the start of the call's description, which is what the operator keeps for the
 worker (below), so its wind-down, crash and late-work messages name workers by
 their code names.
 
-The agent model setting. The board's answer to each poll carries the model the
-person picked in Settings (model: a value of agent_names.MODELS, or "" for
-Default, Facilitator's own choice), which the operator keeps (Lanes.follow).
-A pick names its agent; one of an agent the person did not say yes to at setup
-(agents/chosen.json), one not in the list, or one this operator's pinned agent
-does not know (agent_names.offered), counts as Default, whose agent is
-the first said yes to (Claude Code when both). A new conversation starts on the
-picked agent and model. A conversation set up before the setting changed (the
-record's follows is the setting it was set up by; Default for a record that has
-none) takes the new setting at the top of its next listen call once no turn of
-it is open and no request for the person's OK waits: a pick of its own agent,
-or Default with its own agent, switches the model of the conversation in place,
+The agent model setting. The board's answer to each poll carries what the person
+picked in Settings, Default orchestrator: the model (model: a value of
+agent_names.MODELS, or "" for Default, Facilitator's own choice), the harness
+(harness: claude or codex, "" for Default) and the effort (effort: a level of
+agent_names.EFFORTS, "" for Default, which is xhigh), which the operator keeps
+as one text (Lanes.follow; agent_names.setting_text, which is the model's value
+alone while no harness and no effort is picked). They are the board's, the same
+for every project: there is no harness of a project's own. A harness the person
+said yes to at setup (agents/chosen.json) names the agent; a model of another
+harness is then Default. With no harness picked, a model names its agent; one of
+an agent the person did not say yes to, one not in the list, or one this
+operator's pinned agent does not know (agent_names.offered), counts as Default,
+whose agent is the first said yes to (Claude Code when both). A harness picked
+with Default for its model is that agent on its own default model, and no other
+agent is tried for it. An effort is the one the model accepts
+(agent_names.EFFORT_LEVELS; one it does not is Default). A new conversation
+starts on the picked agent, model and effort. A conversation set up before the setting changed (the
+record's follows is the setting it was set up by, the text above; Default for a
+record that has none) takes the new setting at the top of its next listen call
+once no turn of it is open and no request for the person's OK waits: a pick of
+its own agent, or Default with its own agent, switches the model of the
+conversation in place (a change of the effort alone sets it again),
 model, mode and effort set again as above, and the next listen call names the
 new code name, with the model's class changed, so the card's ticket follows it.
 A turn open when the setting changes ends on the model it began on, and a card
@@ -1426,7 +1437,7 @@ class Orchestrator:
             self._record_program()
             self.client.initialize()
             self.client.new_session(self.folder, meta=self._meta(entry, pick), directories=self._directories())
-            model, effort, mode = self._set_up(entry, self.model, entry.get("effort"), None, pick)
+            model, effort, mode = self._set_up(entry, self.model, self._effort(entry, self._follows, pick), None, pick)
             started = int(now())
             before = self.owner.record.get(self.lane) or {}
             # the code name: its model's class and the date code of the day it starts, one the project has not had
@@ -1712,12 +1723,22 @@ class Orchestrator:
                 else:
                     # set up by the setting now, as a switch would be after it, so a model the agent
                     # does not offer fails the pick-up, whose refusal answers the card
-                    model, effort, mode = self._set_up(known, "", known.get("effort"), entry.get("mode"), due[1])
+                    model, effort, mode = self._set_up(known, "", self._effort(known, due[0], due[1]), entry.get("mode"),
+                                                       due[1])
                     self._took(due[0], model, effort, mode)
                 self.reloaded_by = how
             except acp.AcpError as problem:
                 return Refusal(cards.START_STOPPED % (self._label(table), _short(problem)), "stopped")
             return None
+
+    def _effort(self, entry, setting, pick):
+        """The effort a session is set to by the agent model setting (setting,
+        the text agent_names.setting_text made; pick, the model it picks, as
+        Lanes.wanted gives it): the effort it picks when the model, the pick or
+        this agent's default, accepts it (agent_names.EFFORT_LEVELS), else the
+        entry's default."""
+        _, _, effort = agent_names.setting_parts(setting)
+        return agent_names.effort_picked(effort, self.agent, pick[0] if pick else None) or entry.get("effort")
 
     def _set_up(self, entry, model, effort, was, pick=None, model_id=None):
         """Set the session up: the model (the one asked for, else the one the
@@ -2197,7 +2218,7 @@ class Orchestrator:
         entry = self.table.get(self.agent) or {}
         before = self._own()
         try:
-            model, effort, mode = self._set_up(entry, "", entry.get("effort"), before.get("mode"), pick)
+            model, effort, mode = self._set_up(entry, "", self._effort(entry, setting, pick), before.get("mode"), pick)
         except acp.AcpError as problem:
             self._fail("switching the model failed: %s" % problem)
             return False
@@ -4852,7 +4873,7 @@ class _Helper(Orchestrator):
         pick = self.owner.pick_for(self.agent, self._follows)
         self.client.new_session(self.folder, meta=self._meta(entry, pick), directories=self._directories())
         self._count_session()
-        self._set_up(entry, "", entry.get("effort"), None, pick)
+        self._set_up(entry, "", self._effort(entry, self._follows, pick), None, pick)
         handoffs, skill, why = self._handoff_places()
         if why is not None:
             return "failed", why
@@ -5882,13 +5903,16 @@ class Lanes:
         self._reload_one(self.record.get(lane))
 
     # -- the agent model setting
-    def follow(self, value):
-        """The agent model setting from the board's sealed answer to a poll: a
-        value of agent_names.MODELS, anything else being Default (""). Kept for
-        the starts and the agents (see the top of this file); when it changed,
-        each agent with no turn open has its listen call cut, so it takes the
-        setting before its next card (Orchestrator.nudge)."""
-        setting = value if agent_names.picked(value) is not None else ""
+    def follow(self, value, harness="", effort=""):
+        """The agent model setting from the board's sealed answer to a poll: the
+        model, a value of agent_names.MODELS, the harness, claude or codex, and the
+        effort, a level of agent_names.EFFORTS, anything else being Default ("");
+        an answer with no harness or effort (an older board's) leaves them Default.
+        Kept as one text (agent_names.setting_text) for the starts and the agents
+        (see the top of this file); when it changed, each agent with no turn open
+        has its listen call cut, so it takes the setting before its next card
+        (Orchestrator.nudge)."""
+        setting = agent_names.setting_text(value, harness, effort)
         with self._lock:
             changed, self.setting = setting != self.setting, setting
             mine = list(self._running.values())
@@ -6012,16 +6036,28 @@ class Lanes:
     def wanted(self, setting=None):
         """(agent, pick) for the agent model setting (setting, else the one the
         board sent last): pick is the agent_names.MODELS entry it names, or None
-        for Default; agent is the agent the pick runs on, or for Default the
-        first the person said yes to at setup (agents.wanted_names: Claude Code
-        when both), or None when the table holds neither. A pick of an agent the
+        for Default; agent is the harness the setting picks when the person said
+        yes to it at setup (agents.wanted_names), and then pick is None for a
+        model of the other harness; else the agent the pick runs on, or for
+        Default the first the person said yes to at setup (Claude Code when
+        both), or None when the table holds neither. A pick of an agent the
         person did not say yes to, one the table does not hold, or one its
         pinned version does not know (agent_names.picked), is Default."""
-        pick = agent_names.picked(self.setting if setting is None else setting)
+        model, harness, _ = agent_names.setting_parts(self.setting if setting is None else setting)
+        pick = agent_names.picked(model)
         names = agents.wanted_names(self.table, self.folder)
+        if harness in names:
+            return harness, (pick if pick is not None and pick[1] == harness else None)
         if pick is not None and pick[1] in names:
             return pick[1], pick
         return (names[0] if names else None), None
+
+    def harness_of(self, setting=None):
+        """The agent a harness the setting picks names, when the person said yes
+        to it at setup (agents.wanted_names), else None: Default, whose agent is
+        the one agents.choose finds that can start, or a model's."""
+        _, harness, _ = agent_names.setting_parts(self.setting if setting is None else setting)
+        return harness if harness in agents.wanted_names(self.table, self.folder) else None
 
     def pick_for(self, agent, setting=None):
         """The MODELS entry the setting picks for an agent of this kind, or None."""
@@ -6950,6 +6986,8 @@ class Lanes:
             _, pick = self.wanted()
             if pick is not None:
                 agent = pick[1]     # the agent model setting picks it: no other is tried
+            elif (harness := self.harness_of()) is not None:
+                agent = harness     # so does a harness it picks, on that agent's own model
             else:
                 try:
                     agent = agents.choose(self.table, environ=self.environ, folder=self.folder,

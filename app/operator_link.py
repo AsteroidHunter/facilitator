@@ -27,8 +27,9 @@ From AGENTS_VERSION on, a server's operator also starts the agents of that
 server's projects by itself, as this Mac's operator does: the answer to its
 poll names the server's wanted lanes (server.py, agents started by
 themselves) and carries the Mac's agent model setting (model, when the board
-offers agent_model) and its auto-handoff threshold (handoff, when the board
-offers handoff_percent), and never to an operator of an earlier version, which has no
+offers agent_model, with the harness and the effort picked with it, harness and
+effort, when it offers agent_harness and agent_effort) and its auto-handoff
+threshold (handoff, when the board offers handoff_percent), and never to an operator of an earlier version, which has no
 agents to start (runs_agents), nor to a poll that does not prove itself (see
 "a paired server's operator: proofs" below); the board shows such a server as
 one to pair again instead (outdated). The operator joins each wanted lane
@@ -1945,6 +1946,11 @@ class RemoteGate:
                 model = getattr(self.board, "agent_model", None)
                 if model is not None:
                     found["model"] = model()
+                    # with the harness and the effort picked beside it, which an operator that does not know them leaves be
+                    for key in ("harness", "effort"):
+                        more = getattr(self.board, "agent_" + key, None)
+                        if more is not None:
+                            found[key] = more()
                 # and its auto-handoff threshold, likewise
                 handoff = getattr(self.board, "handoff_percent", None)
                 percent = handoff() if handoff is not None else None
