@@ -3170,7 +3170,7 @@ async function poll(){
     if (++pollFails >= 3){   // the server itself, distinct from listener-offline
       document.body.classList.add("offline");
       document.getElementById("offline").textContent =
-        "The facilitator server is unreachable. Nothing sent now will arrive; ask in the terminal to restart it.";
+        "Your board isn't answering. Until it does, a message you send will not go through; its words stay on the card to send again.";
     }
     return;
   }

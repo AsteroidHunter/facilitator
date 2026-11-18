@@ -9467,6 +9467,7 @@ async function readState(same = false, pause: (() => Promise<unknown>) | null = 
 const BOARD_RELOAD_MARK = "facilitator-board-reload";
 const restart = restartCover({
   root: document.body,
+  device: "Mac",
   kept: BOARD_RELOAD_MARK,
   typing: () => {
     let at = document.activeElement as PageElement | null;
@@ -9527,7 +9528,7 @@ async function poll(timed = false){
     if (++pollFails >= 3){   // the server itself, distinct from listener-offline
       document.body.classList.add("offline");
       document.getElementById("offline")!.textContent =
-        "The facilitator server is unreachable. Nothing sent now will arrive; ask in the terminal to restart it.";
+        "Your board isn't answering. Until it does, a message you send will not go through; its words stay on the card to send again.";
     }
     return;
   }

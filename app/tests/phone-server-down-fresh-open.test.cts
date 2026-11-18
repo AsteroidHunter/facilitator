@@ -1,6 +1,6 @@
 // The phone app opened fresh while the board is down. The page itself cannot
 // load then, so the phone's service worker answers the page open with the same
-// plain white "Is the Facilitator server down?" screen the page draws when it
+// plain white "Your board isn't answering" screen the page draws when it
 // opens and its first reading of the board is not answered. Three layers: the worker's decision run
 // on its own, the worker's copy of the screen compared with m.html's, and the
 // whole thing driven headless at an iPhone size against its own fixture server
@@ -22,9 +22,9 @@ const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PHONE = { width: 375, height: 812, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
-const WORDS = "Is the Facilitator server down?";
+const WORDS = "Your board isn't answering";
 // the words and the count under them; the count's words are there, faded or not
-const SAID = /^Is the Facilitator server down\?\nRetrying in (3 seconds|2 seconds|1 second)$/;
+const SAID = /^Your board isn't answering\nTrying again in (3 seconds|2 seconds|1 second)$/;
 
 const settle: (ms: number) => Promise<unknown> = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -107,7 +107,7 @@ test("the worker's screen is a copy of m.html's: markup, rules, tokens, font she
   const markup = need(html.match(/<div id="serverdown"[\s\S]*?<\/div><\/div>/), "server down markup");
   assert.ok(page.includes(markup), "the markup, the icon and the words differ from the page's");
   assert.ok(markup.includes(WORDS));
-  assert.ok(markup.includes("Retrying"), "the count under the words is missing");
+  assert.ok(markup.includes("Trying again"), "the count under the words is missing");
 
   const rules = need(html.match(/ {2}#serverdown\{[\s\S]*?#serverdown \.in, #serverdown \.spin\{transition:none\}\n {2}\}\n/), "server down rules");
   assert.ok(page.includes(rules), "the rules for the screen differ from the page's");
@@ -308,8 +308,8 @@ test("a fresh open with the server stopped, then behind a 502, shows the white s
   assert.deepEqual(a.children, ["DIV"]);
   assert.equal(a.extras, 0, "no buttons, no links, no images");
   assert.match(await page.evaluate(() => document.body.innerText.trim()), SAID);
-  assert.deepEqual(a.letters.map(letter => letter.letter), ["I", "R"]);
-  assert.equal(a.letters[0].left, a.letters[1].left, "the R of Retrying does not stand under the I of Is");
+  assert.deepEqual(a.letters.map(letter => letter.letter), ["Y", "T"]);
+  assert.equal(a.letters[0].left, a.letters[1].left, "the T of Trying does not stand under the Y of Your");
 
   // (b) a proxy in front answers 502 in plain text: the same screen, not the proxy's words
   await startProxy(502, "Bad Gateway");

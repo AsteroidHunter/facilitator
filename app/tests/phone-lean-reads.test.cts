@@ -163,7 +163,9 @@ function page({ legacy = false, patches = [] }: { legacy?: boolean; patches?: [s
   } satisfies PhoneLeanReadsSandbox);
   vm.runInContext(
     `let lastState = null, pollFails = 0, wantBox = null, validProjects = new Set(), activeProject = "facilitator",` +
-    ` selectedId = null, opsStarted = true;\n${block}\n` +
+    ` selectedId = null, opsStarted = true;\n` +
+    // what the guard block at the top of the page makes: the white screen's cause and its words, no Mac narrow view, no board drawn
+    `let downWhy = null; const macHost = null; const boardDrawn = () => false; function downFace(){}\n${block}\n` +
     `globalThis.probe = { poll, settle: async () => { while (pollRun) await pollRun; },` +
     ` get lastState(){ return lastState; }, get lastRev(){ return lastRev; }, get pollFails(){ return pollFails; } };`,
     ctx);

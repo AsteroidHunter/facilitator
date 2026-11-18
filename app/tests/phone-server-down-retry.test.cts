@@ -1,14 +1,18 @@
-// The server-down screen for a Mac that says nothing at all, and the count under
+// The white screen for a board that says nothing at all, and the count under
 // its words. A page open that has had no answer within 8 seconds gets the
 // screen from the phone's worker (Tailscale off, the Mac's Wi-Fi off, the Mac
-// asleep), and an answer that has started is never cut. Under the words the
-// screen reads "Retrying in 3 seconds", 2, then 1; just before zero the count
-// fades out and the card spinner fades in to the left of "Retrying" while the
-// try runs; a failed try counts again and an answered one opens the app. The
-// R of "Retrying" stands under the I of "Is": one box, no indent, the face and
-// the spinner hung outside the text. Both copies of the screen are held to
-// this: the worker's own (m-sw.js) and m.html's. Everything runs in node:vm on
-// a fake clock against fake pages; no browser and no server.
+// asleep), and an answer that has started is never cut. The screen says "Your
+// board isn't answering", and under it "Trying again in 3 seconds", 2, then 1;
+// just before zero the count fades out and the card spinner fades in to the left
+// of "Trying again" while the try runs; a failed try counts again and an answered
+// one opens the app. A phone with no connection says "Your phone is offline" and
+// "Waiting for a connection …" instead, with no count, and the board's words come
+// back with the connection; a page the board turned away says so, and a page whose
+// script threw says it did not start (downWords). The T of "Trying" stands under
+// the Y of "Your": one box, no indent, the face and the spinner hung outside the
+// text. Both copies of the screen are held to this: the worker's own (m-sw.js)
+// and m.html's. Everything runs in node:vm on a fake clock against fake pages; no
+// browser and no server.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const vm: typeof import("node:vm") = require("node:vm");
@@ -16,7 +20,7 @@ const { readFile }: typeof import("node:fs/promises") = require("node:fs/promise
 const path: typeof import("node:path") = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
-const WORDS = "Is the Facilitator server down?";
+const WORDS = "Your board isn't answering";
 const read: (name: string) => Promise<string> = name => readFile(path.join(ROOT, name), "utf8");
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -131,6 +135,20 @@ function fakeLine(words = " in 3 seconds"): PhoneServerDownRetryLine {
   };
 }
 
+// the white screen's two lines and class list as downWords sets them: the text after the face
+// and the text before the count
+function fakeScreen(): PhoneDownScreenFake {
+  const first = { textContent: "Your board isn't answering" }, second = { textContent: "Trying again" };
+  const classes = new Set<string>();
+  return {
+    classes,
+    said: () => [first.textContent, second.textContent],
+    querySelector: selector => (selector === "p" ? { lastChild: first }
+      : selector === ".retry" ? { childNodes: [{ textContent: "" }, second, { textContent: " in 3 seconds" }] } : null),
+    classList: { toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); return !!on; } },
+  };
+}
+
 // ---- the 8 second limit on the page open's first answer ------------------------------------
 
 test("a page open with no answer at all for 8 seconds gets the server-down screen", async () => {
@@ -148,7 +166,7 @@ test("a page open with no answer at all for 8 seconds gets the server-down scree
   assert.equal(seen.value!.headers.get("cache-control"), "no-store");
   const page = await seen.value!.text();
   assert.ok(page.includes('<div id="serverdown"') && page.includes(WORDS), "the answer is not the server-down screen");
-  assert.ok(page.includes("Retrying"), "the screen has no count under its words");
+  assert.ok(page.includes("Trying again"), "the screen has no count under its words");
   assert.equal(page, await downPageText(), "the screen for silence is not the one for a failed request");
   assert.equal(asked.length, 1, "the page open was asked of the Mac more than once");
   assert.equal(asked[0].mode, "navigate", "the navigation was not passed on as it came");
@@ -332,15 +350,15 @@ async function screens() {
   ];
 }
 
-test("the R of Retrying and the I of Is share one left edge: one box, no indent, marks outside the text", async () => {
+test("the T of Trying and the Y of Your share one left edge: one box, no indent, marks outside the text", async () => {
   for (const [name, css, markup] of await screens()) {
     // markup: the words and the count are the two lines of one box, each line's
     // own words its first text, nothing but an out-of-line mark before them
     const lines = markup.match(/^<div id="serverdown" role="alert"><div class="say">(<p>[\s\S]*?<\/p>)(<p class="retry"[\s\S]*?<\/p>)<\/div><\/div>$/);
     assert.ok(lines, `${name}: the words and the count are not two lines of one box`);
-    assert.match(lines[1], /^<p><svg [^>]*>[\s\S]*<\/svg>Is the Facilitator server down\?<\/p>$/, `${name}: the I is not the first letter of its line`);
-    assert.match(lines[2], /^<p class="retry" aria-live="off"><span class="spin" aria-hidden="true"><\/span>Retrying<span class="in"> in 3 seconds<\/span><\/p>$/,
-      `${name}: the R is not the first letter of its line`);
+    assert.match(lines[1], /^<p><svg [^>]*>[\s\S]*<\/svg>Your board isn't answering<\/p>$/, `${name}: the Y is not the first letter of its line`);
+    assert.match(lines[2], /^<p class="retry" aria-live="off"><span class="spin" aria-hidden="true"><\/span>Trying again<span class="in"> in 3 seconds<\/span><\/p>$/,
+      `${name}: the T is not the first letter of its line`);
 
     const rules = rulesOf(css);
     const rule = (selector: string, within: string | null = null) => {
@@ -422,15 +440,19 @@ test("just before zero the count fades and the card spinner fades in, held still
 // ---- recovery --------------------------------------------------------------------------------
 
 // the worker's screen with its own script running, on the clock given
-async function runDownPage(clock: PhoneServerDownRetryClock, fetchImpl: PhoneServerDownRetryPageFetch) {
+async function runDownPage(clock: PhoneServerDownRetryClock, fetchImpl: PhoneServerDownRetryPageFetch, navigatorState: { onLine?: boolean } = {}) {
   const script = (await downPageText()).match(/<script>([\s\S]*?)<\/script>/)![1];
   const line = fakeLine();
+  const screen = fakeScreen();
+  const nav = { standalone: false, onLine: true, ...navigatorState };
   const on: PhoneServerDownRetryListeners = {}, onDocument: PhoneServerDownRetryListeners = {};
-  const page = { reloads: 0, line, on, onDocument };
+  // every listener the screen adds to an event runs when it fires, as in a browser
+  const added: Record<string, ((event?: unknown) => void)[]> = {};
+  const page = { reloads: 0, line, screen, nav, on, onDocument };
   const context: PhoneServerDownRetryPageContext = {
-    ...timerGlobals(clock), Promise, AbortController, DOMException,
-    navigator: { standalone: false }, screen: { height: 812 },
-    location: { href: "https://board.test/m?box=1.1", reload: () => { page.reloads++; } },
+    ...timerGlobals(clock), Promise, AbortController, DOMException, URLSearchParams,
+    navigator: nav, screen: { height: 812 },
+    location: { href: "https://board.test/m?box=1.1", search: "", reload: () => { page.reloads++; } },
     fetch: fetchImpl,
     document: {
       hidden: false,
@@ -438,9 +460,13 @@ async function runDownPage(clock: PhoneServerDownRetryClock, fetchImpl: PhoneSer
       head: { appendChild() {} },
       createElement: () => ({ addEventListener() {} }),
       querySelector: selector => (selector === "#serverdown .retry" ? line : null),
+      getElementById: id => (id === "serverdown" ? screen : null),
       addEventListener: (type: string, fn: (event?: unknown) => void) => { onDocument[type] = fn; },
     },
-    addEventListener: (type: string, fn: (event?: unknown) => void) => { on[type] = fn; },
+    addEventListener: (type: string, fn: (event?: unknown) => void) => {
+      (added[type] ||= []).push(fn);
+      on[type] = event => { for (const each of added[type]) each(event); };
+    },
   };
   vm.runInNewContext(script, context, { filename: "down screen" });
   return page;
@@ -494,7 +520,7 @@ test("the worker's screen tries the app page itself and reloads into the app onl
   page.on.online();
   assert.equal(tries.length, before + 2, "coming back online did not try at once");
 
-  // the Mac answers with the page: the screen reloads into the app, still saying Retrying
+  // the Mac answers with the page: the screen reloads into the app, still saying Trying again
   tries.at(-1)!.resolve({ ok: true, status: 200 });
   await clock.advance(0);
   assert.equal(page.reloads, 1, "an answered try did not open the app");
@@ -503,6 +529,55 @@ test("the worker's screen tries the app page itself and reloads into the app onl
   const after = tries.length;
   await clock.advance(60000);
   assert.equal(tries.length, after, "the screen went on trying after the app was opened");
+});
+
+test("the screen's words are one function in both copies, and say what each state knows", async () => {
+  const mine = functionText(await read("m.html"), "function downWords(screen, mode, device){", "m.html");
+  const theirs = functionText(await downPageText(), "function downWords(screen, mode, device){", "worker screen");
+  assert.equal(mine, theirs, "the two copies of the screen's words differ");
+  assert.equal(functionText(await read("m-sw.js"), "function downWords(screen, mode, device){", "m-sw.js"), mine);
+  const words = vm.runInNewContext(mine + "\n;downWords", {}) as (screen: PhoneDownScreenFake, mode: string, device: string) => void;
+  const cases: [string, string, string[], boolean][] = [
+    ["board", "phone", ["Your board isn't answering", "Trying again"], false],
+    ["page", "phone", ["This page didn't start", "Trying again"], false],
+    ["phone", "phone", ["Your phone is offline", "Waiting for a connection …"], true],
+    ["phone", "Mac", ["Your Mac is offline", "Waiting for a connection …"], true],
+    ["signin", "phone", ["This phone needs to sign in again", "Close the app and open it again"], true],
+    ["refused", "phone", ["The board refused this phone", "Close the app and open it again"], true],
+    ["anything else", "phone", ["Your board isn't answering", "Trying again"], false],
+  ];
+  for (const [mode, device, said, still] of cases) {
+    const screen = fakeScreen();
+    words(screen, mode, device);
+    assert.deepEqual(screen.said(), said, `${mode} on a ${device}`);
+    assert.equal(screen.classes.has("still"), still, `${mode}: the count and spinner`);
+    // a line that waits ends with an ellipsis and no full stop; none ends with a full stop at all
+    for (const line of said) assert.doesNotMatch(line, /\.$/, `${mode}: a full stop on "${line}"`);
+  }
+  // the same screen goes from one state to the next and back, leaving nothing of the last
+  const screen = fakeScreen();
+  words(screen, "phone", "phone");
+  words(screen, "board", "phone");
+  assert.deepEqual(screen.said(), ["Your board isn't answering", "Trying again"]);
+  assert.equal(screen.classes.has("still"), false);
+});
+
+test("the worker's screen says the phone is offline while it has no connection, and the board's words come back with it", async () => {
+  const clock = fakeClock();
+  const page = await runDownPage(clock, () => new Promise(() => {}));
+  assert.deepEqual(page.screen.said(), ["Your board isn't answering", "Trying again"]);
+  page.nav.onLine = false;
+  page.on.offline();
+  assert.deepEqual(page.screen.said(), ["Your phone is offline", "Waiting for a connection …"]);
+  assert.equal(page.screen.classes.has("still"), true);
+  page.nav.onLine = true;
+  page.on.online();
+  assert.deepEqual(page.screen.said(), ["Your board isn't answering", "Trying again"], "the board's words did not come back");
+  assert.equal(page.screen.classes.has("still"), false);
+  // a screen opened while the phone has no connection says so from its first moment
+  const offline = fakeClock();
+  const first = await runDownPage(offline, () => new Promise(() => {}), { onLine: false });
+  assert.deepEqual(first.screen.said(), ["Your phone is offline", "Waiting for a connection …"]);
 });
 
 // m.html's own: the link rules, the count and the reading schedule taken out of the page and run
@@ -514,18 +589,24 @@ async function runPageLink(clock: PhoneServerDownRetryClock) {
   const source = [
     "let pollTimer = null, pollGap = 1200; const POLL_MS = 1200;",
     "const poll = () => __page.poll(); const wakeOps = () => {}; const cardsMoving = () => false;",
+    // what the guard block at the top of the page makes: the white screen's cause and its words, the Mac's
+    // narrow view (none here) and whether a board has been drawn
+    "let downWhy = null; const macHost = null; const boardDrawn = () => __page.drawn;",
+    functionText(html, "function downFace(){", "m.html"),
     functionText(html, "function schedulePoll(ms){", "m.html"),
     html.slice(from, to),
     functionText(html, "function resume(){", "m.html"),
-    "__page.link = { linkOpened, linkDown, linkUp, schedulePoll, resume, get openedAt(){ return openedAt; }, get pollTimer(){ return pollTimer; } };",
+    "__page.link = { linkOpened, linkDown, linkUp, schedulePoll, resume, get openedAt(){ return openedAt; }, get pollTimer(){ return pollTimer; }, get downWhy(){ return downWhy; } };",
   ].join("\n");
   const classes = new Set<string>();
   const line = fakeLine();
-  const page: PhoneServerDownRetryLinkPage = { line, polls: [], reloads: 0, kept: new Map(), down: () => classes.has("down") };
+  const screen = fakeScreen();
+  const nav = { onLine: true };
+  const page: PhoneServerDownRetryLinkPage = { line, screen, nav, drawn: false, polls: [], reloads: 0, kept: new Map(), down: () => classes.has("down") };
   page.poll = () => new Promise(resolve => page.polls.push({ at: clock.now, resolve }));
   const context: PhoneServerDownRetryLinkContext = {
-    ...timerGlobals(clock), Promise, __page: page,
-    location: { reload: () => { page.reloads++; } },
+    ...timerGlobals(clock), Promise, URLSearchParams, __page: page, navigator: nav,
+    location: { search: "", reload: () => { page.reloads++; } },
     sessionStorage: {
       getItem: key => (page.kept.has(key) ? page.kept.get(key)! : null),
       setItem: (key, value) => { page.kept.set(key, String(value)); },
@@ -535,6 +616,7 @@ async function runPageLink(clock: PhoneServerDownRetryClock) {
       hidden: false,
       body: { classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) } },
       querySelector: selector => (selector === "#serverdown .retry" ? line : null),
+      getElementById: id => (id === "serverdown" ? screen : null),
     },
   };
   vm.runInNewContext(source, context, { filename: "m.html link" });
@@ -589,10 +671,66 @@ test("m.html: the white screen's count runs the readings, and an answered one op
   assert.notEqual(link.pollTimer, null, "readings did not go back to their own schedule");
 });
 
+test("m.html: a page the board turns away again before its first board says so on the white screen, and it goes when a reading is taken", async () => {
+  const clock = fakeClock();
+  const page = await runPageLink(clock);
+  const { link } = page;
+  // the first 401 opens the page again, as it always did, and brings no screen
+  link.linkDown(link.openedAt, { status: 401 });
+  assert.equal(page.reloads, 1);
+  assert.equal(page.down(), false, "the first 401 brought the white screen up over the page's own reload");
+  // refused again with no board drawn: the screen says the sign-in is not taken, and says how, with no count
+  link.linkDown(link.openedAt, { status: 401 });
+  assert.equal(page.reloads, 1, "a page refused again opened itself again");
+  assert.equal(page.down(), true, "a page refused twice was left on the globe with no words");
+  assert.deepEqual(page.screen.said(), ["This phone needs to sign in again", "Close the app and open it again"]);
+  assert.equal(page.screen.classes.has("still"), true, "a refusal that waits on the person kept its count");
+  // the count goes on reading in the background, and a refusal keeps the screen
+  await clock.advance(3000);
+  assert.equal(page.polls.length, 1, "the screen stopped reading");
+  link.linkDown(clock.now, { status: 401 });
+  page.polls[0].resolve();
+  await clock.advance(800);
+  assert.equal(page.down(), true, "a refused reading took the screen away");
+  // a 403 is the board refusing this phone
+  link.linkDown(clock.now, { status: 403 });
+  assert.deepEqual(page.screen.said(), ["The board refused this phone", "Close the app and open it again"]);
+  // the board not answering at all is the board's own words again, with the count back
+  link.linkDown(clock.now, null);
+  assert.deepEqual(page.screen.said(), ["Your board isn't answering", "Trying again"]);
+  assert.equal(page.screen.classes.has("still"), false);
+  // and the screen goes when a reading is taken
+  link.linkUp(clock.now);
+  assert.equal(page.down(), false);
+  assert.equal(link.downWhy, null);
+  // a 403 on a fresh open says it at once
+  link.linkOpened();
+  link.linkDown(link.openedAt, { status: 403 });
+  assert.equal(page.down(), true);
+  assert.deepEqual(page.screen.said(), ["The board refused this phone", "Close the app and open it again"]);
+});
+
+test("m.html: the white screen says the phone is offline while it has no connection, and the board's words come back with it", async () => {
+  const clock = fakeClock();
+  const page = await runPageLink(clock);
+  const { link } = page;
+  page.nav.onLine = false;
+  link.linkDown(link.openedAt, null);
+  assert.equal(page.down(), true);
+  assert.deepEqual(page.screen.said(), ["Your phone is offline", "Waiting for a connection …"]);
+  assert.equal(page.screen.classes.has("still"), true, "a screen that waits for a connection kept its count");
+  page.nav.onLine = true;
+  link.linkDown(clock.now, null);
+  assert.deepEqual(page.screen.said(), ["Your board isn't answering", "Trying again"]);
+  assert.equal(page.screen.classes.has("still"), false);
+});
+
 test("m.html: a 401 is a sign-in that has ended and opens the page again, once, and a 403 is the board answering", async () => {
   const clock = fakeClock();
   const page = await runPageLink(clock);
   const { link } = page;
+  // an app in use: a board is drawn, so a refusal brings no white screen
+  page.drawn = true;
   // the board's door answers the open with the password page
   link.linkDown(link.openedAt, { status: 401 });
   assert.equal(page.reloads, 1, "a 401 did not open the page again");

@@ -20,6 +20,7 @@ const ROOT = path.resolve(__dirname, "..");
 const BOARD = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const AWAY = ["Your board isn't answering", "Trying again …"];
+const OFFLINE = ["Your Mac is offline", "Waiting for a connection …"];
 const RESTART = ["Your board is restarting …", "Back in a moment"];
 const UPDATED = ["Facilitator was updated.", "Reloading …"];
 
@@ -93,6 +94,9 @@ function board(){
   const body = node();
   const listeners: Record<string, (() => void)[]> = {};
   const kept = new Map<string, string>();
+  // the Mac's connection, which the browser says is gone only when it is, and the events it fires
+  const nav = { onLine: true };
+  const windowListeners: Record<string, (() => void)[]> = {};
   const answers: ({ fail: Error } | { run: string; code: string; same?: boolean; update?: { running: boolean } })[] = [];
   const state = { reloads: 0, narrow: false, unsaved: false, offline: false, update: "shut" };
   const offlineLine = { textContent: "" };
@@ -110,7 +114,8 @@ function board(){
     // the update's pop-up and progress (updateView): a reading saying an update runs puts the progress up
     updates: { mode: () => state.update, see(update: { running?: boolean } | undefined){ if (update?.running) state.update = "work"; } },
     onboard: { frame: null },
-    window: { macPhoneHost: { active: () => state.narrow } },
+    navigator: nav,
+    window: { macPhoneHost: { active: () => state.narrow }, addEventListener(type: string, fn: () => void){ (windowListeners[type] ||= []).push(fn); } },
     fileNavUnsaved: () => state.unsaved,
     h: (_tag: string, cls?: string | null, text?: string) => node(cls || "", text ?? ""),
     makeCardSpinner: () => node("cardspin"),
@@ -142,7 +147,8 @@ function board(){
   const p = ctx.probe as { restart: CoverApi; poll(): Promise<void>; BOARD_RELOAD_MARK: string; refused(): Error };
   const cover = () => body.kids.find(k => k.id === "restarting")!;
   return {
-    c, p, state, kept, document, watched, frame: () => new HTMLIFrameElement(),
+    c, p, state, kept, document, watched, nav, frame: () => new HTMLIFrameElement(),
+    windowFire: (type: string) => { for (const fn of windowListeners[type] || []) fn(); },
     on: () => cover().classList.contains("on"),
     lines: () => cover().firstElementChild!.kids.map(k => k.text),
     fire: (type: string) => { for (const fn of listeners[type] || []) fn(); },
@@ -198,6 +204,29 @@ test("readings the board did not answer never say it is restarting: the page doe
   assert.deepEqual(b.lines(), AWAY);
   await b.read({ run: "E2", code: "A" });
   assert.deepEqual(b.lines(), RESTART);
+});
+
+test("a Mac with no connection says so, never that the board is restarting, and the board's words come back with the connection", async () => {
+  const b = board();
+  await b.read({ run: "E1", code: "A" });
+  b.nav.onLine = false;
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  assert.equal(b.on(), true);
+  assert.deepEqual(b.lines(), OFFLINE);
+  // the connection is back and the board still does not answer: the board's words
+  b.nav.onLine = true;
+  b.windowFire("online");
+  assert.deepEqual(b.lines(), AWAY);
+  b.nav.onLine = false;
+  b.windowFire("offline");
+  assert.deepEqual(b.lines(), OFFLINE);
+  // the board answers as the connection returns: the cover goes on its second, never held up by the words changing
+  b.c.advance(5000);
+  b.nav.onLine = true;
+  await b.read({ run: "E1", code: "A", same: true });
+  b.windowFire("online");
+  assert.equal(b.on(), false, "the connection returning kept the cover up");
 });
 
 test("a new mark of the board page's files reloads it once, after the lines, under a key of its own", async () => {

@@ -80,9 +80,9 @@ const PUSH_LOG_DEADLINE_MS = 4000;
    the app, so a broken page is never reloaded into over and over. */
 const DOWN_STATUS = [502, 503, 504];
 const FIRST_ANSWER_MS = 8000;
-const DOWN_WORDS = "Is the Facilitator server down?";
+const DOWN_WORDS = "Your board isn't answering";
 const DOWN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m6.5 8 3.5 3.5m0-3.5-3.5 3.5m7.5-3.5 3.5 3.5m0-3.5-3.5 3.5"/><path d="M8.5 17c1-1.2 2.2-1.8 3.5-1.8s2.5.6 3.5 1.8"/></svg>';
-const DOWN_RETRY = '<p class="retry" aria-live="off"><span class="spin" aria-hidden="true"></span>Retrying<span class="in"> in 3 seconds</span></p>';
+const DOWN_RETRY = '<p class="retry" aria-live="off"><span class="spin" aria-hidden="true"></span>Trying again<span class="in"> in 3 seconds</span></p>';
 const DOWN_MARKUP = '<div id="serverdown" role="alert"><div class="say"><p>' + DOWN_ICON + DOWN_WORDS + '</p>' + DOWN_RETRY + '</div></div>';
 /* the page's first web font sheet, the one m.html asks for, so the words are in
    the same face; the worker answers it from the copy it keeps (FONTS) */
@@ -113,8 +113,8 @@ const DOWN_PAGE = `<!doctype html>
   }
   body.down #serverdown{display:flex}
   /* the words and the count under them are two lines of one box, both starting
-     at its left edge with no indent, so the R of "Retrying" stands under the I
-     of "Is". the face and the spinner hang to the left of that edge, out of the
+     at its left edge with no indent, so the T of "Trying" stands under the Y
+     of "Your". the face and the spinner hang to the left of that edge, out of the
      lines, so neither moves a letter by being there or not. the box's margin is
      the face's width and its gap, so the words stand where they always stood */
   #serverdown .say{position:relative; padding-left:1.4em; text-align:left}
@@ -132,6 +132,8 @@ const DOWN_PAGE = `<!doctype html>
   #serverdown .in, #serverdown .spin{transition:opacity .26s cubic-bezier(.42,.06,.38,1)}
   #serverdown .trying .in{opacity:0}
   #serverdown .trying .spin{opacity:1}
+  /* a screen that waits on the person or the connection, not on a count: no count, no spinner */
+  #serverdown.still .in, #serverdown.still .spin{display:none}
   @media (prefers-reduced-motion: reduce){
     #serverdown .spin::before{animation:none}
     #serverdown .in, #serverdown .spin{transition:none}
@@ -157,9 +159,17 @@ ${DOWN_MARKUP}
   // the count to each try, and at once when the phone wakes or comes back
   // online. a try asks for this same page, as the reload would, with the same
   // time for its answer to start; only a page that comes back is the app, so
-  // only then does the screen reload into it, still saying Retrying. the
+  // only then does the screen reload into it, still saying Trying again. the
   // page's own words are not waited for: the reload asks for them again
 ${downRetry}
+${downWords}
+  // what the screen says follows the connection: the phone's own words while it has none
+  const screen = document.getElementById("serverdown");
+  const face = () => downWords(screen, navigator.onLine === false ? "phone" : "board",
+    new URLSearchParams(location.search).get("mac") === "1" ? "Mac" : "phone");
+  face();
+  addEventListener("online", face);
+  addEventListener("offline", face);
   const retry = downRetry(document.querySelector("#serverdown .retry"), async () => {
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(), ${FIRST_ANSWER_MS});
@@ -216,9 +226,9 @@ async function openPage(request: Request) {
    screen above carries its source, and m.html runs a copy of it, which
    tests/phone-server-down-retry.test.cjs holds to being the same text.
 
-   Under the words the line reads "Retrying in 3 seconds", then 2, then
+   Under the words the line reads "Trying again in 3 seconds", then 2, then
    "1 second", a second apart. Just before zero the "in N seconds" fades out and
-   the spinner fades in to the left of "Retrying" (the CSS fade is FADE_MS), and
+   the spinner fades in to the left of "Trying again" (the CSS fade is FADE_MS), and
    at zero ask() makes the try. A try that is answered resolves true and the
    screen goes; one that is not resolves false and the count starts again, once
    the spinner has made at least one whole turn, so a try refused at once is
@@ -254,6 +264,34 @@ function downRetry(line: DownRetryLine, ask: () => Promise<boolean>){
     stop(){ if (on){ on = false; trying = null; clear(); line.classList.remove("trying"); } },
     now(){ if (on && !trying) run(); },
   };
+}
+
+/* THE WHITE SCREEN'S WORDS. Never run in the worker: the down screen above carries
+   its source, and m.html runs a copy of it, which
+   tests/phone-server-down-retry.test.cjs holds to being the same text.
+
+   The screen says what its page knows and nothing more. mode is "board" (the board
+   did not answer, whatever the cause), "phone" (the device has no connection:
+   navigator.onLine is false, which says so for certain), "page" (the page's own
+   script threw before its first board, the board having sent it), "signin" or
+   "refused" (the board answered and turned the page away). device is the word for
+   what the page runs on, phone or Mac. A screen that waits on the person or the
+   connection, and not on a count, has no count and no spinner (.still). Lines that
+   wait end with "…" and no full stop. */
+function downWords(screen: DownScreen, mode: string, device: string){
+  const again = "Trying again", leave = "Close the app and open it again";
+  const words: Record<string, string[]> = {
+    board: ["Your board isn't answering", again],
+    phone: ["Your " + device + " is offline", "Waiting for a connection …"],
+    page: ["This page didn't start", again],
+    signin: ["This " + device + " needs to sign in again", leave],
+    refused: ["The board refused this " + device, leave],
+  };
+  const says = words[mode] || words.board;
+  const first = screen.querySelector("p")!.lastChild!, second = screen.querySelector(".retry")!.childNodes[1];
+  first.textContent = says[0];
+  second.textContent = says[1];
+  screen.classList.toggle("still", mode === "phone" || mode === "signin" || mode === "refused");
 }
 
 function bounded(request: Request, ms: number) {

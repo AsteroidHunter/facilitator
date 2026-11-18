@@ -32,6 +32,7 @@ const BOARD = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const SHEET = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
 const AWAY = ["Your board isn't answering", "Trying again …"];
+const OFFLINE = ["Your phone is offline", "Waiting for a connection …"];
 const RESTART = ["Your board is restarting …", "Back in a moment"];
 const UPDATED = ["Facilitator was updated.", "Reloading …"];
 
@@ -133,6 +134,9 @@ function fakes(kept = new Map<string, string>()){
   const c = clock();
   const body = node("body");
   const listeners: Record<string, Listener[]> = {};
+  // the device's connection, which the browser says is gone only when it is, and the events it fires
+  const navigator = { onLine: true };
+  const windowListeners: Record<string, Listener[]> = {};
   const history = { state: null as Record<string, unknown> | null, replaced: 0,
     replaceState(state: Record<string, unknown>){ this.state = state; this.replaced++; } };
   // the heading's version and mark (#homeversion, #homemark), and what the phone keeps for it
@@ -142,7 +146,9 @@ function fakes(kept = new Map<string, string>()){
   const say = () => cover().firstElementChild!;
   const spinner = () => say().kids.flatMap(p => p.kids).find(k => k.className === "cardspin") ?? null;
   const page = {
-    clock: c, kept, history, reloads: 0, body, cover, heading, brand,
+    clock: c, kept, history, reloads: 0, body, cover, heading, brand, navigator,
+    window: { addEventListener(type: string, fn: Listener){ (windowListeners[type] ||= []).push(fn); } },
+    fireWindow(type: string){ for (const fn of windowListeners[type] || []) fn(event(type)); },
     on: () => cover().classList.contains("on"),
     said: () => cover().classList.contains("said"),
     // each line's words, the drawing beside the first, and the spinner: the line it
@@ -171,6 +177,7 @@ const FRAMES = ["|", "/", "-", "\\"];
 function sandbox(page: ReturnType<typeof fakes>, macHost: unknown = null){
   return {
     macHost,
+    navigator: page.navigator, window: page.window,
     markCovers(){},   // the body's mark for a full-screen overlay (markCovers, card-logic.js), which no test here reads
     h: (tag: string, cls?: string | null, text?: string) => node(tag, cls || "", text ?? ""),
     makeCardSpinner: () => { const spin = node("span", "cardspin"); spin.dataset.f = FRAMES[0]; return spin; },
@@ -318,11 +325,69 @@ test("readings not answered say only that the board isn't answering, whatever el
 test("the cover is made of the same unanswered words on every page, and only the epoch names a restart", () => {
   const away = /away\(\)\{[^}]*\}/.exec(coverBlock());
   assert.ok(away, "the cover has no away()");
-  assert.match(away![0], /show\(AWAY_WORDS\)/);
+  assert.match(away![0], /show\(offline\(\) \? offlineWords : AWAY_WORDS\)/);
   assert.doesNotMatch(away![0], /RESTART_WORDS/, "unanswered readings name a restart");
   const names = [...coverBlock().matchAll(/show\(RESTART_WORDS\)/g)];
   assert.equal(names.length, 1, "the restart words are shown where more than a run changed");
   assert.match(coverBlock(), /named !== run[^\n]*show\(RESTART_WORDS\)/);
+});
+
+test("a device with no connection says so, and the board's words come back with the connection", () => {
+  const { page, p, answered } = pageParts();
+  answered("E1");
+  p.boardAway(null);
+  page.navigator.onLine = false;
+  p.boardAway(null);
+  assert.equal(page.on(), true);
+  assert.deepEqual(page.lines(), OFFLINE);
+  assert.doesNotMatch(page.lines().join(" "), /restart/i);
+  // the connection comes back and the board still does not answer
+  page.navigator.onLine = true;
+  page.fireWindow("online");
+  assert.deepEqual(page.lines(), AWAY);
+  assert.equal(page.spinLine(), 1, "the words lost their spinner line in the change");
+  // and goes again
+  page.navigator.onLine = false;
+  page.fireWindow("offline");
+  assert.deepEqual(page.lines(), OFFLINE);
+  // a cover that comes up while the connection is out says it from the start
+  const second = pageParts();
+  second.page.navigator.onLine = false;
+  second.p.boardAway(null); second.p.boardAway(null);
+  assert.deepEqual(second.page.lines(), OFFLINE);
+  // in the Mac's narrow view the device that is offline is the Mac
+  const narrow = pageParts(undefined, { listen(){} });
+  narrow.page.navigator.onLine = false;
+  narrow.p.boardAway(null); narrow.p.boardAway(null);
+  assert.deepEqual(narrow.page.lines(), ["Your Mac is offline", "Waiting for a connection …"]);
+});
+
+test("the words changing with the connection never hold a cover up, and the other words are left alone", () => {
+  const { page, p, answered } = pageParts();
+  answered("E1");
+  page.navigator.onLine = false;
+  p.boardAway(null); p.boardAway(null);
+  page.clock.advance(300);
+  // the board answers as the connection returns: the cover has its second to stand, and goes on it
+  answered("E1");
+  page.navigator.onLine = true;
+  page.fireWindow("online");
+  assert.equal(page.on(), true);
+  page.clock.advance(699);
+  assert.equal(page.on(), true);
+  page.clock.advance(1);
+  assert.equal(page.on(), false, "the connection returning kept a cover that had its answer");
+  // words that are not about the board away are not rewritten by the connection
+  answered("E2");
+  assert.deepEqual(page.lines(), RESTART);
+  page.navigator.onLine = false;
+  page.fireWindow("offline");
+  assert.deepEqual(page.lines(), RESTART, "a restart the page heard of was called an offline phone");
+  // no connection, no word of one: the cover for a page with no navigator at all is the board's
+  const bare = pageParts();
+  delete (bare.page.navigator as { onLine?: boolean }).onLine;
+  bare.p.boardAway(null); bare.p.boardAway(null);
+  assert.deepEqual(bare.page.lines(), AWAY);
 });
 
 test("the cover is the page's own child of the body, takes the touches on it and moves no focus", () => {
@@ -570,13 +635,18 @@ test("the page's readings bring the cover up and down and reload it onto new fil
   const page = fakes();
   const flags = { add(){}, remove(){}, toggle(){}, contains: () => false };
   const answers: (Record<string, unknown> | null)[] = [];
+  const whiteScreen = { querySelector: () => ({ lastChild: { textContent: "" }, childNodes: [{ textContent: "" }, { textContent: "" }] }),
+                        classList: { toggle(){} } };
   const reading = (epoch: string, mark: string) => ({ rev: 7, changed: false, now: 1, incidentSchema: 8, version: "v0.4.1",
     epoch, page: mark, live: {} });
   const ctx = vm.createContext({
     ...sandbox(page),
     console, TextDecoder, AbortController, AbortSignal, Response,
     document: { ...page.document, body: Object.assign(page.body, { classList: { ...page.body.classList, ...flags } }),
-                querySelector: () => ({ textContent: "", classList: flags, querySelector: () => ({ textContent: "" }) }) },
+                querySelector: () => ({ textContent: "", classList: flags, querySelector: () => ({ textContent: "" }) }),
+                // the white screen's words (downWords), which a reading not answered at the opening sets
+                getElementById: (id: string) => (id === "serverdown" ? whiteScreen : page.document.getElementById(id)) },
+    URLSearchParams,
     window: {}, phoneDeveloperMode: false,
     tracePhone: () => ({}), endPhoneTrace(){}, noteDoing(){}, askIds: () => [], reconcileOps(){},
     validateProjects(){}, holdFlags: (state: unknown) => state, apply(){}, renderTickets(){}, syncSelectedHistory(){},
@@ -595,7 +665,12 @@ test("the page's readings bring the cover up and down and reload it onto new fil
   });
   vm.runInContext(coverBlock() + "\n" + BRAND_BLOCK() + "\n" +
     "let lastState = null, pollFails = 0, wantBox = null, validProjects = new Set(), activeProject = \"facilitator\"," +
-    " selectedId = null, opsStarted = true;\n" + between(HTML, "// ---- reading the board", "// waking up: the phone was locked") +
+    " selectedId = null, opsStarted = true;\n" +
+    // what the guard block at the top of the page makes: the white screen's cause and words, no narrow view, no board drawn
+    "let downWhy = null; const macHost = null; const boardDrawn = () => false;\n" +
+    between(HTML, "function downFace(){", "\n}\n") + "\n}\n" +
+    between(HTML, "function downWords(screen, mode, device){", "\n}\n") + "\n}\n" +
+    between(HTML, "// ---- reading the board", "// waking up: the phone was locked") +
     "\nglobalThis.probe = { poll };", ctx, { filename: "m.html" });
   const poll = (ctx.probe as { poll(): Promise<void> }).poll;
   const read = async (answer: Record<string, unknown> | null) => { answers.push(answer); await poll(); };

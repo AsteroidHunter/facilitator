@@ -124,6 +124,6 @@
       if (!response.ok) { face.classList.add('bad'); note.textContent = answer.error || 'Could not sign in.'; return; }
       face.classList.add('good'); note.textContent = 'Connected';
       setTimeout(() => location.replace('/m'), 250);
-    } catch (_) { note.textContent = 'The bridge is not answering. Try again.'; }
+    } catch (_) { note.textContent = "Your board isn't answering. Try again."; }
     finally { button.disabled = false; }
   });

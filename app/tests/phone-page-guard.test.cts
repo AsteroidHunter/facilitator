@@ -1,7 +1,8 @@
 // The phone page does not start without its code, and does not sit on the
 // globe: when a shared file did not load, or the page throws before its first
-// board is drawn, the white "server down" screen takes over, counts to its next
-// try, and reloads into the app once the Mac answers.
+// board is drawn, the white screen takes over, counts to its next
+// try, and reloads into the app once the Mac answers. It says what the page knows: the board is not
+// answering, or the phone is offline, or, when the page's own script threw, that the page did not start.
 //
 // The page's own guard (the first lines of m.html's main script) and its
 // downRetry count are taken out of the page and run in node:vm, on a clock this
@@ -57,6 +58,20 @@ function functionText(source: string, head: string) {
   return source.slice(start, end + 2);
 }
 
+// the white screen's two lines and class list as downWords sets them: the text after the face
+// and the text before the count
+function fakeScreen(): PhoneDownScreenFake {
+  const first = { textContent: "Your board isn't answering" }, second = { textContent: "Trying again" };
+  const classes = new Set<string>();
+  return {
+    classes,
+    said: () => [first.textContent, second.textContent],
+    querySelector: selector => (selector === "p" ? { lastChild: first }
+      : selector === ".retry" ? { childNodes: [{ textContent: "" }, second, { textContent: " in 3 seconds" }] } : null),
+    classList: { toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); return !!on; } },
+  };
+}
+
 // the count's line: its class list and its "in N seconds" words
 function fakeLine(): PhonePageGuardLine {
   const classes = new Set<string>();
@@ -81,14 +96,18 @@ async function startPage({ loaded = ALL, hidden = false }: { loaded?: Record<str
   const clock = fakeClock();
   const classes = new Set<string>();
   const line = fakeLine();
+  const screen = fakeScreen();
+  const navigator = { onLine: true };
   const listeners: { window: PhonePageGuardListeners; document: PhonePageGuardListeners } = { window: {}, document: {} };
+  // every listener a page adds to an event runs when it fires, as in a browser
+  const added: Record<string, ((event?: unknown) => void)[]> = {};
   const page: PhonePageGuardPage = {
-    clock, classes, line, listeners, tries: [], reloads: 0, error: null,
+    clock, classes, line, screen, navigator, listeners, tries: [], reloads: 0, error: null,
     down: () => classes.has("down"),
     fire: (type, event) => listeners.window[type](event),
   };
   const context: PhonePageGuardContext = {
-    Promise, Error, RegExp, ...loaded,
+    Promise, Error, RegExp, URLSearchParams, ...loaded,
     setTimeout: (...args: Parameters<typeof clock.setTimeout>) => clock.setTimeout(...args),
     clearTimeout: id => clock.clearTimeout(id),
     Date: class extends Date { static override now() { return clock.now; } },
@@ -96,15 +115,21 @@ async function startPage({ loaded = ALL, hidden = false }: { loaded?: Record<str
       hidden,
       body: { classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c) } },
       querySelector: selector => (selector === "#serverdown .retry" ? line : null),
+      getElementById: id => (id === "serverdown" ? screen : null),
       addEventListener: (type, fn) => { listeners.document[type] = fn; },
     },
-    addEventListener: (type, fn) => { listeners.window[type] = fn; },
-    location: { href: "https://board.test/m?box=1.1", reload: () => { page.reloads += 1; } },
+    navigator,
+    addEventListener: (type, fn) => {
+      (added[type] ||= []).push(fn);
+      listeners.window[type] = event => { for (const each of added[type]) each(event); };
+    },
+    location: { href: "https://board.test/m?box=1.1", search: "", reload: () => { page.reloads += 1; } },
     fetch: (url, init) => new Promise((resolve, reject) => { page.tries.push({ url, init, resolve, reject }); }),
   };
   page.context = context;
   const script = [
     functionText(html, "function downRetry(line, ask){"),
+    functionText(html, "function downWords(screen, mode, device){"),
     html.slice(from, to),
     "let drewBoard = false;",
   ].join("\n");
@@ -205,6 +230,42 @@ test("an error before the first board is drawn brings up the same screen, and it
   again.fire("error", { message: "second" });
   await again.clock.advance(3000);
   assert.equal(again.tries.length, 1, "two errors made two counts");
+});
+
+test("the white screen says what the page knows: the board, the page, or a phone with no connection", async () => {
+  // a shared file that did not load is the board not answering (or the phone, offline)
+  const lost = await startPage({ loaded: { CardMarkdown: {}, ComposeFormat: {} } });
+  assert.deepEqual(lost.screen.said(), ["Your board isn't answering", "Trying again"], "a file that did not load blamed something else");
+  assert.equal(lost.screen.classes.has("still"), false, "the count was taken from a screen that counts");
+  // a script that threw is not the board: the board sent the page, and its scripts
+  const threw = await startPage();
+  threw.fire("error", { message: "Uncaught ReferenceError: Can't find variable: settingsPage" });
+  assert.deepEqual(threw.screen.said(), ["This page didn't start", "Trying again"]);
+  assert.equal(threw.screen.classes.has("still"), false);
+  // the phone with no connection comes first, whatever else is guessed, and goes when the connection is back
+  threw.navigator.onLine = false;
+  threw.fire("offline", {});
+  assert.deepEqual(threw.screen.said(), ["Your phone is offline", "Waiting for a connection …"]);
+  assert.equal(threw.screen.classes.has("still"), true, "a screen that waits for a connection kept its count");
+  threw.navigator.onLine = true;
+  threw.fire("online", {});
+  assert.deepEqual(threw.screen.said(), ["This page didn't start", "Trying again"], "the page's words did not come back");
+  // and the board's own words when nothing more is known of the page
+  const files = await startPage({ loaded: { CardMarkdown: {}, ComposeFormat: {} } });
+  files.navigator.onLine = false;
+  files.fire("offline", {});
+  assert.deepEqual(files.screen.said(), ["Your phone is offline", "Waiting for a connection …"]);
+  files.navigator.onLine = true;
+  files.fire("online", {});
+  assert.deepEqual(files.screen.said(), ["Your board isn't answering", "Trying again"]);
+});
+
+test("a page offline when its script throws says so at once", async () => {
+  const page = await startPage();
+  page.navigator.onLine = false;
+  page.fire("error", { message: "Uncaught TypeError: early" });
+  assert.equal(page.down(), true);
+  assert.deepEqual(page.screen.said(), ["Your phone is offline", "Waiting for a connection …"]);
 });
 
 test("routine browser noise and failed loads are not the page breaking", async () => {

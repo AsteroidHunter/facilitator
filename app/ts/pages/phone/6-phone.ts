@@ -6,12 +6,13 @@
 // long it takes and nothing keeps an older copy, so one missing here failed: the line
 // dropped part of the way through it, or the bridge answered with an error.
 // Starting without it only breaks, with the globe still turning over a page
-// nothing can take it down from, so the white "server down" screen takes the
-// page instead and counts to its next try. A try asks for the files that failed
+// nothing can take it down from, so the white screen (the board is not answering,
+// as its words say) takes the page instead and counts to its next try. A try asks for the files that failed
 // (or, when none did, for the page), and when the Mac answers it reloads, which
 // asks for every file again. An error thrown anywhere before the first board is
-// drawn puts up the same screen; once a board has been drawn the page works and
-// the screen goes. A picture or script that failed to load carries no message,
+// drawn puts up the same screen, saying the page did not start, since the board
+// that sent it answered; once a board has been drawn the page works and the screen
+// goes. A picture or script that failed to load carries no message,
 // and the browser's own ResizeObserver complaint is routine (card-report.js
 // lists it): neither is the page breaking. Rejected promises are not counted
 // either, since a call to the Mac that fails on a bad line is not an error in
@@ -22,6 +23,15 @@ const lostFiles = [
   ["/compose-format.js", typeof ComposeFormat],
 ].filter(([, kind]) => kind === "undefined").map(([file]) => file);
 let pageRetry: DownRetry | null = null;
+// what the page knows beyond the board not answering, for the white screen's words:
+// "page" (its own script threw before the first board), "signin" or "refused" (the
+// board answered and turned it away). null is the board not answering. the device
+// having no connection comes before them all (downFace), since nothing else can be told then
+let downWhy: string | null = null;
+function downFace(){
+  downWords(document.getElementById("serverdown")!, navigator.onLine === false ? "phone" : downWhy || "board",
+    new URLSearchParams(location.search).get("mac") === "1" ? "Mac" : "phone");
+}
 // drewBoard is declared further down; until the script has got there it cannot
 // be read, and no board has been drawn
 function boardDrawn(){
@@ -45,6 +55,8 @@ function pageBroken(){
     document.addEventListener("visibilitychange", () => { if (!document.hidden) pageRetry!.now(); });
     addEventListener("online", () => pageRetry!.now());
   }
+  if (!lostFiles.length) downWhy = "page";
+  downFace();
   document.body.classList.add("down");
   pageRetry.start();
 }
@@ -52,11 +64,15 @@ function pageBroken(){
 function pageMended(){
   if (!pageRetry) return;
   pageRetry.stop();
+  downWhy = null;
   document.body.classList.remove("down");
 }
 addEventListener("error", event => {
   if (event.message && !/^ResizeObserver loop/.test(event.message)) pageBroken();
 });
+// the screen's words follow the connection while it is up
+addEventListener("online", downFace);
+addEventListener("offline", downFace);
 if (lostFiles.length){
   pageBroken();
   throw new Error("the page's shared files did not load: " + lostFiles.join(", "));
@@ -4285,9 +4301,9 @@ let opening = true, openedAt = Date.now();
    that the worker's own down screen runs, kept as the same text
    (tests/phone-server-down-retry.test.cjs): change both.
 
-   Under the words the line reads "Retrying in 3 seconds", then 2, then
+   Under the words the line reads "Trying again in 3 seconds", then 2, then
    "1 second", a second apart. Just before zero the "in N seconds" fades out and
-   the spinner fades in to the left of "Retrying" (the CSS fade is FADE_MS), and
+   the spinner fades in to the left of "Trying again" (the CSS fade is FADE_MS), and
    at zero ask() makes the try. A try that is answered resolves true and the
    screen goes; one that is not resolves false and the count starts again, once
    the spinner has made at least one whole turn, so a try refused at once is
@@ -4324,6 +4340,33 @@ function downRetry(line: Element, ask: () => Promise<boolean>): DownRetry{
     now(){ if (on && !trying) run(); },
   };
 }
+/* THE WHITE SCREEN'S WORDS. A copy of the function in m-sw.js that the worker's own
+   down screen runs, kept as the same text (tests/phone-server-down-retry.test.cjs):
+   change both.
+
+   The screen says what its page knows and nothing more. mode is "board" (the board
+   did not answer, whatever the cause), "phone" (the device has no connection:
+   navigator.onLine is false, which says so for certain), "page" (the page's own
+   script threw before its first board, the board having sent it), "signin" or
+   "refused" (the board answered and turned the page away). device is the word for
+   what the page runs on, phone or Mac. A screen that waits on the person or the
+   connection, and not on a count, has no count and no spinner (.still). Lines that
+   wait end with "…" and no full stop. */
+function downWords(screen: Element, mode: string, device: string){
+  const again = "Trying again", leave = "Close the app and open it again";
+  const words: Record<string, string[]> = {
+    board: ["Your board isn't answering", again],
+    phone: ["Your " + device + " is offline", "Waiting for a connection …"],
+    page: ["This page didn't start", again],
+    signin: ["This " + device + " needs to sign in again", leave],
+    refused: ["The board refused this " + device, leave],
+  };
+  const says = words[mode] || words.board;
+  const first = screen.querySelector("p")!.lastChild!, second = screen.querySelector(".retry")!.childNodes[1];
+  first.textContent = says[0];
+  second.textContent = says[1];
+  screen.classList.toggle("still", mode === "phone" || mode === "signin" || mode === "refused");
+}
 // a try is one reading, answered when the screen has gone with it
 const downCount = downRetry(document.querySelector("#serverdown .retry")!,
   () => document.hidden ? Promise.resolve(false) : poll().then(() => !document.body.classList.contains("down")));
@@ -4350,15 +4393,35 @@ function signinEnded(){
 }
 function linkDown(asked: number, response: Response | null){
   if (response && response.status === 401 && signinEnded()) return;
-  // an answer that refuses is still an answer: the board is there
-  if (response && (response.status === 401 || response.status === 403)){ linkUp(asked); return; }
-  if (opening && asked >= openedAt && !document.body.classList.contains("down")){
-    document.body.classList.add("down");
-    downCount.start();
+  // an answer that refuses is still an answer: the board is there. but with no board drawn yet,
+  // a page the board turns away again (a sign-in it no longer takes after the page has opened
+  // itself once more, or a refusal) has nothing to show, so the white screen says which, and
+  // goes when a reading is taken
+  if (response && (response.status === 401 || response.status === 403)){
+    if (opening && asked >= openedAt && !macHost && !boardDrawn()){
+      downWhy = response.status === 401 ? "signin" : "refused";
+      downFace();
+      if (!document.body.classList.contains("down")){
+        document.body.classList.add("down");
+        downCount.start();
+      }
+      return;
+    }
+    linkUp(asked);
+    return;
+  }
+  if (downWhy === "signin" || downWhy === "refused") downWhy = null;
+  if (opening && asked >= openedAt){
+    downFace();
+    if (!document.body.classList.contains("down")){
+      document.body.classList.add("down");
+      downCount.start();
+    }
   }
 }
 function linkUp(asked: number){
   if (asked >= openedAt) opening = false;
+  if (downWhy !== "page") downWhy = null;
   document.body.classList.remove("down");
   downCount.stop();
 }
@@ -4477,6 +4540,7 @@ function versionSeen(version: string){
 const PAGE_RELOAD_MARK = "facilitator-page-reload";
 const restart = restartCover({
   root: document.body,
+  device: macHost ? "Mac" : "phone",
   kept: PAGE_RELOAD_MARK,
   typing: typingHere,
   leaving(){

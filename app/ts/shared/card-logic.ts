@@ -14473,7 +14473,11 @@ function appMoveView(host: HTMLElement, opts: AppMoveViewOptions): AppMoveViewAp
 // never on one alone, and says "Your board isn't answering" with "Trying again …"
 // under it (AWAY_WORDS): a board that is restarting, a phone on a poor road and a
 // Mac that is asleep all look the same to the page, and nothing tells a page before
-// a restart. It says "Your board is restarting …" with "Back in a moment" under it
+// a restart. The one thing it can tell is that its own device has no connection
+// (navigator.onLine is false): then it says "Your phone is offline" (or Mac, as o.device
+// names it) with "Waiting for a connection …" under it, and goes back to the
+// board's words when the connection is back, while the board still does not answer.
+// It says "Your board is restarting …" with "Back in a moment" under it
 // (RESTART_WORDS) only when an answered reading names another run of the board
 // (epoch) than the last one did: the board has restarted, quicker than those
 // readings. It goes when a reading is answered, and
@@ -14542,6 +14546,10 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
   cover.appendChild(say);
   o.root.appendChild(cover);
   const spin = makeCardSpinner();
+  // the words for a device with no connection, and whether it has none: false is the one
+  // answer the browser can be trusted with
+  const offlineWords = ["Your " + (o.device || "phone") + " is offline", "Waiting for a connection …"];
+  const offline = () => typeof navigator !== "undefined" && navigator.onLine === false;
   let awayReads = 0, run: string | null = null;
   let shown: string[] | null = null, at = 0, timer: number | null = null, turn: number | null = null, faded: number | null = null;
   let mark: string | null = null, wanted: string | null = null, reloading = false, composing = false, listening = false;
@@ -14597,6 +14605,16 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
   const hold = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
   for (const type of ["touchstart", "mousedown", "click"]) cover.addEventListener(type, hold, { passive: false });
   cover.addEventListener("pointerdown", e => e.stopPropagation());
+  // the words follow the connection while the board does not answer: the device has none, or has it
+  // again. the cover's own timers are left as they are, so a cover that is going stays going
+  const connection = () => {
+    const now = offline() ? offlineWords : AWAY_WORDS;
+    if ((shown === AWAY_WORDS || shown === offlineWords) && shown !== now){ shown = now; write(now); }
+  };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function"){
+    window.addEventListener("online", connection);
+    window.addEventListener("offline", connection);
+  }
   document.addEventListener("compositionstart", () => { composing = true; }, true);
   document.addEventListener("compositionend", () => { composing = false; setTimeout(reloadNow, 0); }, true);
   document.addEventListener("focusout", () => setTimeout(reloadNow, 0));
@@ -14606,7 +14624,7 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
       awayReads++;
       if (awayReads < AWAY_READS || reloading) return;
       if (o.back?.()) hide();
-      else show(AWAY_WORDS);
+      else show(offline() ? offlineWords : AWAY_WORDS);
     },
     // a reading the board answered, and the run of the board it names
     answered(named){

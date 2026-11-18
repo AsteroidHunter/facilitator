@@ -1463,9 +1463,11 @@ interface CrashNotice {
 // what a page's cover for the board restarting is made with (restartCover's o): the
 // element it goes in, the tab's key for the mark the page last reloaded for, what holds
 // the page's reload onto new files back, whether another screen of the page's own stands
-// for the restart now, what it does just before, and the reload
+// for the restart now, what it does just before, and the reload; device names what the page
+// runs on when it has no connection ("phone" when it is not told, or "Mac")
 interface RestartCoverOptions {
   root: HTMLElement;
+  device?: string;
   kept: string;
   typing: () => boolean;
   held?: () => boolean;

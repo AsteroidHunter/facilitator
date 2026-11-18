@@ -203,6 +203,14 @@ interface PhonePageGuardLine {
   classList: { add(name: string): unknown; remove(name: string): unknown; contains(name: string): boolean };
   querySelector(selector: string): { textContent: string } | null;
 }
+// the white screen's two lines and class list as downWords sets them in the tests' fakes (the
+// text after the face, the text before the count): what each says, and the classes it wears
+interface PhoneDownScreenFake {
+  classes: Set<string>;
+  said(): string[];
+  querySelector(selector: string): { lastChild?: { textContent: string }; childNodes?: { textContent: string }[] } | null;
+  classList: { toggle(name: string, on?: boolean): boolean };
+}
 // the listeners m.html's guard adds in phone-page-guard.test.cts, by event name: the
 // page's own functions, handed the test's event or none
 type PhonePageGuardListeners = Record<string, (event?: unknown) => void>;
@@ -224,10 +232,11 @@ interface PhonePageGuardContext {
     hidden: boolean;
     body: { classList: { add(c: string): unknown; remove(c: string): unknown; contains(c: string): boolean } };
     querySelector(selector: string): PhonePageGuardLine | null;
+    getElementById(id: string): PhoneDownScreenFake | null;
     addEventListener(type: string, fn: (event?: unknown) => void): void;
   };
   addEventListener(type: string, fn: (event?: unknown) => void): void;
-  location: { href: string; reload(): void };
+  location: { href: string; search: string; reload(): void };
   fetch(url: string, init: RequestInit): Promise<unknown>;
 }
 // the page phone-page-guard.test.cts's startPage() hands each test: the clock, the body's
@@ -238,6 +247,8 @@ interface PhonePageGuardPage {
   clock: PhonePageGuardClock;
   classes: Set<string>;
   line: PhonePageGuardLine;
+  screen: PhoneDownScreenFake;
+  navigator: { onLine: boolean };
   listeners: { window: PhonePageGuardListeners; document: PhonePageGuardListeners };
   tries: PhonePageGuardTry[];
   reloads: number;
@@ -699,6 +710,7 @@ interface PhoneServerDownRetryPageContext {
     head: { appendChild(): void };
     createElement: () => { addEventListener(): void };
     querySelector(selector: string): PhoneServerDownRetryLine | null;
+    getElementById(id: string): PhoneDownScreenFake | null;
     addEventListener(type: string, fn: (event?: unknown) => void): void;
   };
 }
@@ -713,6 +725,7 @@ interface PhoneServerDownRetryLink {
   resume(): void;
   readonly openedAt: number;
   readonly pollTimer: unknown;
+  readonly downWhy: unknown;
 }
 // the page phone-server-down-retry.test.cts's runPageLink() hands each test: the count's
 // line, the readings asked for with the hands that answer them, the reloads, the tab's
@@ -721,6 +734,9 @@ interface PhoneServerDownRetryLink {
 // link rules; runPageLink() hands it on with both set
 interface PhoneServerDownRetryLinkPage {
   line: PhoneServerDownRetryLine;
+  screen: PhoneDownScreenFake;
+  nav: { onLine: boolean };
+  drawn: boolean;
   polls: { at: number; resolve: (value?: unknown) => void }[];
   reloads: number;
   kept: Map<string, string>;
@@ -737,6 +753,7 @@ interface PhoneServerDownRetryLinkContext {
     hidden: boolean;
     body: { classList: { add(c: string): unknown; remove(c: string): unknown; contains(c: string): boolean } };
     querySelector(selector: string): PhoneServerDownRetryLine | null;
+    getElementById(id: string): PhoneDownScreenFake | null;
   };
 }
 // ---- members the shared dom.d.ts lacks, for p4's page callbacks (kept here while

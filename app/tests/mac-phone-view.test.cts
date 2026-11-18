@@ -198,7 +198,7 @@ test('frame load failure keeps the Mac and its drafts accessible', () => {
   assert.equal(f.host.active(), false);
   assert.equal(f.stage.inert, false);
   assert.equal(f.desktop.state.drafts.a.value, 'unsent');
-  assert.match(f.status()!.textContent!, /Restart.*server/);
+  assert.equal(f.status()!.textContent!, 'Phone view could not load. Reload to try again.');
 });
 
 test('a phone document closing recovers its current drafts into the Mac', () => {
@@ -240,7 +240,7 @@ test('a phone page that reloads itself and does not come back gives the Mac back
   assert.equal(f.frame()!.hidden, true);
   assert.equal(f.stage.inert, false);
   assert.equal(f.desktop.state.drafts.a.value, 'kept on the Mac');
-  assert.match(f.status()!.textContent!, /Restart.*server/);
+  assert.equal(f.status()!.textContent!, 'Phone view could not load. Reload to try again.');
   // and turned off while it reloads, the view gives the Mac back at once
   const g = fixture(); g.host.request(true); g.connect();
   g.host.lost(g.source, true);

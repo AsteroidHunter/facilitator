@@ -406,13 +406,13 @@ test("the page view and the phone page, in Chrome, say chrome and carry an id", 
 
 // ---- the banner and the render ------------------------------------------------
 // One try used to wrap the fetch and the render together, so three throws from
-// anywhere in the render path painted "the server is unreachable" over a server
+// anywhere in the render path painted "your board isn't answering" over a server
 // that was answering perfectly, and the person was sent to restart a healthy
 // process. The banner keeps its wording and its three strikes; what changes is
 // when it is right.
 
 const UNREACHABLE =
-  "The facilitator server is unreachable. Nothing sent now will arrive; ask in the terminal to restart it.";
+  "Your board isn't answering. Until it does, a message you send will not go through; its words stay on the card to send again.";
 
 // the poll's fetch, refused at the browser: the same thing the page sees when
 // the server is down, without taking the server away from the other tests
@@ -470,7 +470,7 @@ for (const [name, route, viewport, readRoute, saidWhenGone] of [
       await new Promise(resolve => setTimeout(resolve, 4200));   // three polls and a margin
       const shown = await banner(page);
       assert.equal(shown.shown, false, "a card that would not draw painted the unreachable banner");
-      assert.ok(!shown.said.includes("unreachable"), shown.said);
+      assert.ok(!shown.said.includes("isn't answering"), shown.said);
 
       await hide(page);
       const fresh = await newReports(report => report.kind === "render");
