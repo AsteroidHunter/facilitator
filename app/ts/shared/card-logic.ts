@@ -14467,12 +14467,16 @@ function appMoveView(host: HTMLElement, opts: AppMoveViewOptions): AppMoveViewAp
 // its readings say.
 //
 // While the board is away, a white screen over the whole page, or the whole window
-// on the Mac, buttons and all (#restarting, card-tokens.css), says "Your board is
-// restarting …" with "Back in a moment" under it, so a page that has stopped
-// working is seen to be waiting and not broken. It comes up after AWAY_READS
-// readings in a row have not been answered, never on one alone, and when an
-// answered reading names another run of the board (epoch) than the last one did:
-// a restart quicker than those readings. It goes when a reading is answered, and
+// on the Mac, buttons and all (#restarting, card-tokens.css), so a page that has
+// stopped working is seen to be waiting and not broken. It says only what the page
+// knows. It comes up after AWAY_READS readings in a row have not been answered,
+// never on one alone, and says "Your board isn't answering" with "Trying again …"
+// under it (AWAY_WORDS): a board that is restarting, a phone on a poor road and a
+// Mac that is asleep all look the same to the page, and nothing tells a page before
+// a restart. It says "Your board is restarting …" with "Back in a moment" under it
+// (RESTART_WORDS) only when an answered reading names another run of the board
+// (epoch) than the last one did: the board has restarted, quicker than those
+// readings. It goes when a reading is answered, and
 // once up it stays at least COVER_MIN_MS, so it is never a flicker. A refusal is
 // the board answering, and each page hands it on as an answer. The cover takes
 // every touch while it is up and no focus, so a reply box that has the caret
@@ -14509,6 +14513,7 @@ const AWAY_READS = 2;
 const COVER_MIN_MS = 1000;
 const COVER_FADE_MS = 300;
 const RELOAD_SAY_MS = 1000;
+const AWAY_WORDS = ["Your board isn't answering", "Trying again …"];
 const RESTART_WORDS = ["Your board is restarting …", "Back in a moment"];
 const UPDATED_WORDS = ["Facilitator was updated.", "Reloading …"];
 // the two line drawings, each on a 24 grid with a 2 stroke, round caps and joins,
@@ -14601,7 +14606,7 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
       awayReads++;
       if (awayReads < AWAY_READS || reloading) return;
       if (o.back?.()) hide();
-      else show(RESTART_WORDS);
+      else show(AWAY_WORDS);
     },
     // a reading the board answered, and the run of the board it names
     answered(named){

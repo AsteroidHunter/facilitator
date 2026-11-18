@@ -19,6 +19,7 @@ const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 const BOARD = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
+const AWAY = ["Your board isn't answering", "Trying again …"];
 const RESTART = ["Your board is restarting …", "Back in a moment"];
 const UPDATED = ["Facilitator was updated.", "Reloading …"];
 
@@ -159,7 +160,7 @@ test("the board's readings bring the cover up after two not answered, and a lock
   assert.equal(b.on(), false, "the lock's refusal was counted as the board away");
   await b.read({ fail: new TypeError("Failed to fetch") });
   assert.equal(b.on(), true);
-  assert.deepEqual(b.lines(), RESTART);
+  assert.deepEqual(b.lines(), AWAY);
   // the board's own line about it is unchanged: three in a row
   assert.equal(b.state.offline, true);
   b.c.advance(5000);
@@ -168,10 +169,35 @@ test("the board's readings bring the cover up after two not answered, and a lock
   // a restart quicker than two readings: an answer from another run
   await b.read({ run: "E2", code: "A" });
   assert.equal(b.on(), true, "a new run of the board went unseen");
+  assert.deepEqual(b.lines(), RESTART, "a run the page heard change was not named a restart");
   b.c.advance(1000);
   await b.read({ run: "E2", code: "A", same: true });
   assert.equal(b.on(), false);
   assert.equal(b.state.reloads, 0);
+});
+
+test("readings the board did not answer never say it is restarting: the page does not know why", async () => {
+  const b = board();
+  await b.read({ run: "E1", code: "A" });
+  for (let i = 0; i < 6; i++){
+    await b.read({ fail: new TypeError("Failed to fetch") });
+    if (i >= 1){
+      assert.equal(b.on(), true);
+      assert.deepEqual(b.lines(), AWAY);
+      assert.doesNotMatch(b.lines().join(" "), /restart/i, "a reason the page cannot know was given");
+    }
+  }
+  // the same run answers again: the cover fades on the words it had
+  b.c.advance(5000);
+  await b.read({ run: "E1", code: "A", same: true });
+  assert.equal(b.on(), false);
+  assert.deepEqual(b.lines(), AWAY, "the words changed as the cover went");
+  // the board's own page names a restart only where it knows of one: a reading that names another run
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  assert.deepEqual(b.lines(), AWAY);
+  await b.read({ run: "E2", code: "A" });
+  assert.deepEqual(b.lines(), RESTART);
 });
 
 test("a new mark of the board page's files reloads it once, after the lines, under a key of its own", async () => {
