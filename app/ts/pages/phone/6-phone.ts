@@ -1718,8 +1718,12 @@ function createCard(e?: Event){
 // older replies: histList, histExit and histStep are shared with the desktop in
 // card-logic.js
 
-// Older servers omit olderReplies from the phone state. Ask for the selected
-// card's actual history once per revision of its replies, including notes.
+// The selected card's history is asked for as soon as the card is selected and
+// again whenever its replies change, including notes, the way the desktop does
+// (syncDesktopHistoryAvailability), so a press steps through a list the page
+// already holds rather than waiting on the board. The marks come from the
+// olderReplies count the board sends; older servers omit it, and then the list
+// itself is the count.
 function syncPhoneHistory(b: PhoneBox | undefined){
   const el = b && els[b.id];
   if (!el) return;
@@ -1732,13 +1736,13 @@ function syncPhoneHistory(b: PhoneBox | undefined){
   }
   if (Number.isFinite(b.olderReplies)) el.historyCount = b.olderReplies;
   el.box.classList.toggle("hashist", (el.historyCount || 0) > 0);
-  if (el.historyCount !== null || el.historyRequest || b.id !== selectedId) return;
+  if (el.historyCount === 0 || b.id in histCache || el.historyRequest || b.id !== selectedId) return;
   const request = histList(b.id);
   el.historyRequest = request;
   request.then(list => {
     if (els[b.id] !== el || el.historyRequest !== request) return;
     el.historyRequest = null;
-    if (list === HIST_UNKNOWN) return; // An unchanged successful poll can retry.
+    if (list === HIST_UNKNOWN || el.historyCount !== null) return; // A failed read is asked again on the next poll.
     el.historyCount = list.length;
     el.box.classList.toggle("hashist", list.length > 0);
   });
