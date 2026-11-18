@@ -1557,7 +1557,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     const files = trayMessage(el, "");
     const held = wordsHeldTake(el.ta, typed => [files, typed].filter(Boolean).join("\n\n"));
     const grey = phoneDictation.heard(to);   // before wait, which takes the faint words
-    const press = wordsHeldMessage(held, grey);
+    const press = wordsHeldMessage(held, grey, phoneDictation.pending(to));
     // where the card stands at the press: the message goes where the card is put during the wait
     const place = sectionShown(id);
     const saved = sentCurseFree(press.text);

@@ -3630,6 +3630,59 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
     doSend: (id: string, opts?: any) => ctx.doSend(id, opts) as any };
 }
 
+// a listening let go of with nothing faint in the box and its last words still on their
+// way: the box holds typed words only, so nothing dictated is in it at the press. The
+// message is drawn dictated from the press all the same, since the words it waits for
+// are dictated: drawn plain, its bubble took the microphone on when they came, in the
+// air, and the first line's words slid over it
+async function finishingPage(box: any, platform: string) {
+  const end = deferred();
+  const compose = realCompose();
+  const page = fakePage({ platform, compose, ta: box, reply: (url: string) => {
+    if (url.startsWith("/speech/audio")) return { status: 200, data: { events: [] } };
+    if (url.startsWith("/speech/end")) return end.promise;
+    return undefined;
+  } });
+  page.wiring.setOn(true);
+  page.keydown(key(" "));
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  page.keyup(key(" "));
+  await settle();
+  const to = { box: "b1", ta: box };
+  assert.equal(page.wiring.heard(to), "", "nothing stands faint");
+  assert.equal(page.wiring.pending(to), true, "the last words are still on their way");
+  assert.equal(compose.dictated(box), false, "nothing dictated is in the box");
+  return { page, compose, end };
+}
+test("a send pressed while the last words are on their way, with nothing dictated in the box, is dictated from the press", async () => {
+  await plainBox(async box => {
+    box.type("typed first ");
+    const { page, compose, end } = await finishingPage(box, "phone");
+    const phone = phoneSender(box, page, compose);
+    const op = phone.doSend("b1", { advance: false });
+    assert.equal(op && op.hold, true, "the message waits for its last words");
+    assert.equal(op && op.via, "dictation", "the phone's message is drawn plain at the press and takes the microphone on in the air");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the rest.", n: 1 }], done: true } });
+    await settle();
+    assert.deepEqual(phone.posted.map(p => [p.text, p.via]), [["typed first And the rest.", "dictation"]]);
+  });
+  await plainBox(async box => {
+    box.type("typed first ");
+    const { page, compose, end } = await finishingPage(box, "mac");
+    const desk = deskSender(box, page, compose);
+    await desk.doSend("b1", { advance: false });
+    assert.deepEqual(desk.sent.map(m => [m.text, m.held, m.via]), [["typed first", true, "dictation"]],
+      "the Mac's message is drawn plain at the press and takes the microphone on in the air");
+    end.resolve({ status: 200, data: { events: [{ kind: "final", text: "And the rest.", n: 1 }], done: true } });
+    await settle();
+    assert.deepEqual(desk.tried.map(m => [m.text, m.route, m.dictated]), [["typed first And the rest.", "/send?box=b1&via=dictation", true]]);
+  });
+});
+
 test("letting go and sending a second later, with the last words still faint, goes as one message and leaves the box empty", async () => {
   await plainBox(async box => {
     box.type("here are my pictures and the first part ");

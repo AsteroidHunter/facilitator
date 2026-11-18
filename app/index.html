@@ -8279,7 +8279,7 @@ async function doSend(id, opts){
     const urls = el.trayItems.filter(it => it.state === "done").map(it => it.url);
     const held = wordsHeldTake(el.ta, typed => [typed, ...urls].filter(Boolean).join("\n"));
     const grey = dictation.heard(to);   // before wait, which takes the faint words
-    const press = wordsHeldMessage(held, grey);
+    const press = wordsHeldMessage(held, grey, dictation.pending(to));
     // where the card stands at the press: the message goes where the card is put during the wait
     const place = sectionShown(id);
     const followView = captureSentView(id);
@@ -13190,7 +13190,7 @@ function renderMiniCards(state){
         if (!late && dictation && dictation.waits(to)){
           const held = wordsHeldTake(ta, typed => typed);
           const grey = dictation.heard(to);   // before wait, which takes the faint words
-          const press = wordsHeldMessage(held, grey);
+          const press = wordsHeldMessage(held, grey, dictation.pending(to));
           // the section the card stands in at the press, to tell if it was moved while the send waited
           const place = sectionShown(b.id);
           const stands = miniEls[b.id];

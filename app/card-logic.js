@@ -4031,9 +4031,14 @@ function trayForget(it){
 function wordsHeldTake(ta, build){
   return { row: ta.value, at: ComposeFormat.caretOf(ta), dictated: ComposeFormat.dictated(ta), build };
 }
-function wordsHeldMessage(held, words){
+// coming: at the press, speech to text still has words on their way for the
+// box (Dictation.wire's pending), so the message is drawn dictated from the
+// press, as it will be once they are in. drawn plain until they came, its
+// bubble took the microphone on in the air and the first line's words slid
+// over it
+function wordsHeldMessage(held, words, coming = false){
   const typed = ComposeFormat.outgoing(ComposeFormat.withWords(held.row, held.at, words));
-  return { text: held.build(typed), dictated: held.dictated || /\S/.test(words) };
+  return { text: held.build(typed), dictated: held.dictated || /\S/.test(words) || coming };
 }
 
 // a send pressed while files were still on their way: the words stay in the
