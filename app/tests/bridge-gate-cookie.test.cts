@@ -165,6 +165,30 @@ test("a signed-in /m open sends the same session again as Lax; polls and other r
   assert.deepEqual((await request(fixture.bridge, "/m")).cookies, []);
 });
 
+test("a signed-in /m the phone already holds, answered 304, sends the same session again as a whole page does", async () => {
+  const before = sessions();
+  const whole = await request(fixture.bridge, "/m", "GET", null, fixture.cookie);
+  assert.equal(whole.status, 200);
+  assert.ok(whole.headers.etag, "the page carries no mark for the phone to hold it by");
+  const lax = `${NAME}=${fixture.value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=315360000`;
+  assert.deepEqual(whole.cookies, [lax]);
+  for (const route of ["/m", "/m?box=x"]) {
+    const held = await request(fixture.bridge, route, "GET", null, { ...fixture.cookie, "If-None-Match": whole.headers.etag as string });
+    assert.equal(held.status, 304, route);
+    assert.equal(held.text, "", route);
+    assert.deepEqual(held.cookies, [lax], `${route}: a page open answered 304 did not send the session again`);
+  }
+  // the renewal is for the page open only: a 304 of anything else does not carry one, and a turned-away open is given none
+  const worker = await request(fixture.bridge, "/m-sw.js", "GET", null, { ...fixture.cookie, "If-None-Match": (await request(fixture.bridge, "/m-sw.js", "GET", null, fixture.cookie)).headers.etag as string });
+  assert.equal(worker.status, 304);
+  assert.deepEqual(worker.cookies, [], "the worker's 304 sent a cookie");
+  const turnedAway = await request(fixture.bridge, "/m", "GET", null,
+    { Cookie: `${NAME}=${"0".repeat(64)}`, "If-None-Match": whole.headers.etag as string });
+  assert.equal(turnedAway.status, 200, "a phone with no session was told its page was current");
+  assert.deepEqual(turnedAway.cookies, []);
+  assert.equal(sessions(), before, "a page open made or removed a session");
+});
+
 test("a cross-origin write is refused with the Lax cookie present, and changes nothing", async () => {
   const boxes = async () => JSON.parse((await request(fixture.bridge, "/state", "GET", null, fixture.cookie)).text).boxes.length;
   const start = await boxes();

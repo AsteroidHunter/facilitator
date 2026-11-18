@@ -390,15 +390,18 @@ test("signed in, /m carries the shared card sheet's own text in place of its lin
   assert.equal((await request(port + 1, "/card-tokens.css", { Cookie: cookie })).text, sheet);
   assert.ok((await request(port, "/")).text.includes(SHEET_LINK), "the desktop page stopped linking the sheet");
   const worker = await readFile(path.join(ROOT, "m-sw.js"), "utf8");
-  assert.doesNotMatch(worker, /const SHELL\b|"\/card-tokens\.css"/, "the phone's worker keeps or asks for the sheet itself");
-  // a page open is asked of the server every time; the worker keeps no copy of
-  // it and only stands the server-down screen in when the server cannot answer,
-  // or has not answered within its first silence
-  assert.match(worker, /if \(request\.mode === "navigate"\) \{\s*if \(url\.pathname === "\/m"\) event\.respondWith\(openPage\(request\)\);\s*return;\s*\}/,
+  assert.doesNotMatch(worker, /const SHELL\b/, "the phone's worker keeps a shell of the page");
+  // the sheet is also a file of its own that the worker keeps by mark, like the other shared files, and is
+  // answered from the kept copy only while the board lists the mark the copy carries
+  const kept = /const KEPT_FILES = \[([^\]]*)\];/.exec(worker);
+  assert.ok(kept && kept[1].includes('"/card-tokens.css"'), "the worker no longer keeps the sheet by its mark");
+  // a page open is asked of the server every time; the kept page is the answer only to the server's own 304,
+  // and the server-down screen stands in when the server cannot answer, or has not answered within its first silence
+  assert.match(worker, /if \(request\.mode === "navigate"\) \{\s*if \(url\.pathname === "\/m"\) \{\s*const box = cardAsked\(url\);\s*event\.respondWith\(box \? cardOrPage\(event, box\) : openPage\(event\)\);\s*\}\s*return;\s*\}/,
     "the worker does something other than ask the server for a page open");
-  const openPage = worker.slice(worker.indexOf("async function openPage"), worker.indexOf("function bounded"));
-  assert.ok(openPage.includes("answer = await Promise.race([fetch(request), silence]);") && !/caches/.test(openPage),
-    "the worker answers a page open from a kept copy");
+  const openPage = worker.slice(worker.indexOf("async function openPage"), worker.indexOf("async function keptFile"));
+  assert.ok(openPage.includes("Promise.race([fetch(asked), silence])") && openPage.includes("answer.status === 304 && held"),
+    "the worker answers a page open from a kept copy without the server's 304");
   // the served page's scripts still parse
   for (const code of inlineScripts(served.text)) new vm.Script(code, { filename: "m.html" });
 });
