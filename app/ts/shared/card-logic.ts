@@ -13662,6 +13662,38 @@ function updateView(host: HTMLElement, opts: UpdateViewOptions): UpdateViewApi{
   };
 }
 
+// ---- Settings, Improvements: Check for Updates ---------------------------------------
+// a row with a Check for Updates button, and under its name the one line a check came to: the Facilitator app's
+// own words, from facilitatorApp.checkForUpdates, which runs the very check the app menu's Check for Updates…
+// runs (desktop/electron/ts/app-update.ts, checkNow). a newer version it finds goes the way any other does: the
+// app downloads it and the "Update ready" box (updateView) comes up when it is there. the row is there only where
+// the app's bridge has that call; in a browser, with no app to download anything, it stays out, and the phone's
+// page has none. while the check runs the button is off and the line reads "Checking for updates", with no full
+// stop, like the app's other lines of work; an answer that never came says the check could not be made, in the
+// app's words (kept equal by a test). Settings takes the last line away whenever it opens
+const UPDATE_CHECK_RUNNING = "Checking for updates";
+const UPDATE_CHECK_FAILED = "Facilitator could not check for updates. Try again later.";
+function updateCheckRow(opts: UpdateCheckRowOptions): UpdateCheckRowApi{
+  const { row, button, note, check } = opts;
+  row.hidden = !check;
+  let running = false;
+  button.addEventListener("click", async () => {
+    if (running || !check) return;
+    running = true;
+    button.disabled = true;
+    note.textContent = UPDATE_CHECK_RUNNING;
+    let line = UPDATE_CHECK_FAILED;
+    try {
+      const answer = await check();
+      if (answer && typeof answer.line === "string" && answer.line) line = answer.line;
+    } catch (e) { /* the failed line stands */ }
+    running = false;
+    button.disabled = false;
+    note.textContent = line;
+  });
+  return { reset(){ if (!running) note.textContent = ""; }, running: () => running };
+}
+
 // ---- the downloads the agents wait on -----------------------------------------------
 // while the board's operator downloads a copy of an agent the person uses that is
 // missing (server.py, the downloads the agents wait on), its readings carry setup,

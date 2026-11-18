@@ -1254,6 +1254,19 @@ interface UpdateViewApi {
   mode(): string;
   root: HTMLElement;
 }
+// what the Check for Updates row of Settings is made with (updateCheckRow's opts): its row, its button and the
+// line under its name, and the app's check (null where the page has no app), which answers with the line to show
+interface UpdateCheckRowOptions {
+  row: HTMLElement;
+  button: HTMLButtonElement;
+  note: HTMLElement;
+  check: (() => Promise<{ line?: string } | null>) | null;
+}
+// the row for its page: the last line taken away, and whether a check runs
+interface UpdateCheckRowApi {
+  reset(): void;
+  running(): boolean;
+}
 // what the cover over the downloads the agents wait on is made with (setupView's opts):
 // the ask to try a failed run again, with the status the board answered (0 when none
 // did), and a fresh reading of the board

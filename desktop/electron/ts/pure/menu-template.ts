@@ -9,9 +9,11 @@
 // the Shell menu but not registered: the terminal takes them before the page or the
 // menu sees them (terminal-panel.js), and on the board they stay the board's. View >
 // Show Terminal is Command+J, which the board leaves alone. Open at Login carries no
-// key (pure/login.js says what it shows). the click handlers come from main.js, so
-// this file stays free of electron
-function buildMenuTemplate({ appName, fullScreen, terminalShown = false, login = null, on }: MenuOptions): MenuSection[] {
+// key (pure/login.js says what it shows). Check for Updates… sits under About, where Mac
+// apps keep it, with no key, and reads "Checking for Updates…" and is off while a check
+// runs (main.js, checkForUpdates). the click handlers come from main.js, so this file
+// stays free of electron
+function buildMenuTemplate({ appName, fullScreen, terminalShown = false, updateChecking = false, login = null, on }: MenuOptions): MenuSection[] {
   const shellItem = (id: string, label: string, accelerator: string, name: string, enabled = terminalShown): MenuItem =>
     ({ id, label, accelerator, registerAccelerator: false, enabled, click: () => on.terminal(name) });
   const loginItem = login || { label: "Open at Login", checked: false, action: "skip" };
@@ -20,6 +22,8 @@ function buildMenuTemplate({ appName, fullScreen, terminalShown = false, login =
       label: appName,
       submenu: [
         { role: "about", label: `About ${appName}` },
+        { id: "check-for-updates", label: updateChecking ? "Checking for Updates…" : "Check for Updates…", enabled: !updateChecking,
+          click: () => on.checkForUpdates() },
         { type: "separator" },
         { id: "open-at-login", label: loginItem.label, type: loginItem.action === "settings" ? "normal" : "checkbox",
           checked: loginItem.checked, click: () => on.login() },

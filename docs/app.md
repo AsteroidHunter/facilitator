@@ -20,13 +20,13 @@ The first time the board's folder picker opens your Desktop, Documents or Downlo
 
 ## Getting the app
 
-Download the file for your kind of Mac, open it and drag Facilitator to your Applications folder. The first time it opens, a setup screen does the rest. See [Installing Facilitator](install.md). New versions arrive by themselves, with an "Update ready" box when one is downloaded (see [Updating Facilitator](updating.md)). To remove the app and what it leaves behind, see [Uninstalling](install.md#uninstalling).
+Download the file for your kind of Mac, open it and drag Facilitator to your Applications folder. The first time it opens, a setup screen does the rest. See [Installing Facilitator](install.md). New versions arrive by themselves, with an "Update ready" box when one is downloaded, and Check for Updates… in the Facilitator menu looks for one at once (see [Updating Facilitator](updating.md)). To remove the app and what it leaves behind, see [Uninstalling](install.md#uninstalling).
 
 On a new install, the app's first window opens full screen (`"app_fullscreen": true` in `run.config.json`); after that it opens where you left it.
 
 ## The facilitator command
 
-Setup adds a `facilitator` command to your Mac, for Terminal (see [What setup puts on your Mac](install.md#what-setup-puts-on-your-mac)). `facilitator update` looks for a new version at once (see [Updating Facilitator](updating.md#looking-right-now)), and `facilitator cleanup` removes what the app leaves behind after you drag it to the Trash (see [Uninstalling](install.md#uninstalling)). The `facilitator bridge` commands set up and switch the phone link (see [The phone page and the bridge](phone.md)), and `facilitator remote` pairs your own servers (see [Agents on your own servers](servers.md)).
+Setup adds a `facilitator` command to your Mac, for Terminal (see [What setup puts on your Mac](install.md#what-setup-puts-on-your-mac)). `facilitator cleanup` removes what the app leaves behind after you drag it to the Trash (see [Uninstalling](install.md#uninstalling)). The `facilitator bridge` commands set up and switch the phone link (see [The phone page and the bridge](phone.md)), and `facilitator remote` pairs your own servers (see [Agents on your own servers](servers.md)).
 
 ## If it will not start
 

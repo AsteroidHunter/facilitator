@@ -99,6 +99,7 @@ function run() {
   const { ProvenBoard, readState } = require("./pure/agent-key");
   const { WindowPass, lockRefusal, MISS_WINDOW_MS } = require("./window-pass");
   const { UpdateRestart } = require("./update-restart");
+  const { CHECK_LINES } = require("./pure/app-update");
   const { SettingsSignIn } = require("./settings-sign-in");
   const { Shells } = require("./shells");
 
@@ -176,6 +177,7 @@ function run() {
   let guard = null;
   let appUpdate = null;   // a release build's own update (app-update.js)
   let updateRestart = null;   // the person's Restart now on the "Update ready" pop-up (update-restart.js)
+  let updateCheck = null;   // the person's Check for Updates, while one runs (checkForUpdates)
   let settingsSignIn = null; // the person's Sign in on an agent's row in Settings (settings-sign-in.js)
   let windowPass = null;   // the app's way through the board's lock (window-pass.js)
   let loadSeq = 0;                  // each loadBoard, so that a later one leaves an earlier one's load undone
@@ -236,14 +238,44 @@ function run() {
     }));
   }
 
+  // Check for Updates…, from the app menu and from Settings (the page's facilitatorApp.checkForUpdates): the
+  // downloaded app's update looks at once and answers in one line (app-update.js, checkNow). a build that is not
+  // the downloaded app has no update to look with, and says so. one check at a time: a press while one runs
+  // gets that check's answer, and the menu item reads "Checking for Updates…" meanwhile
+  function checkForUpdates() {
+    if (!updateCheck) {
+      const failed = { kind: "failed", line: CHECK_LINES.failed };
+      const none = { kind: "none", line: CHECK_LINES.notTheApp };
+      const run = appUpdate ? appUpdate.checkNow().catch(() => failed) : Promise.resolve(none);
+      updateCheck = run.finally(() => { updateCheck = null; setMenu(lastFullScreen); });
+      setMenu(lastFullScreen);
+    }
+    return updateCheck;
+  }
+
+  // what the menu's check came to, as a sheet on the board's window while it is shown, or a box of its own. a
+  // test run puts none up: it only logs that it would have
+  async function showUpdateCheck(result) {
+    if (testRun) {
+      log({ kind: "update", event: "shown", found: result.kind });
+      return;
+    }
+    const { dialog } = require("electron");
+    const options = { type: "info", message: result.line, buttons: ["OK"], defaultId: 0, noLink: true };
+    if (boardWindow && boardWindow.alive() && win().isVisible()) await dialog.showMessageBox(win(), options);
+    else await dialog.showMessageBox(options);
+  }
+
   function setMenu(fullScreen) {
     lastFullScreen = fullScreen;
     Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate({
       appName: app.name,
       fullScreen,
       terminalShown,
+      updateChecking: updateCheck !== null,
       login: loginItem(loginSettingsNow(), profile.kind),
       on: {
+        checkForUpdates: () => { checkForUpdates().then(showUpdateCheck).catch(() => {}); },
         login: toggleLogin,
         terminal: name => { if (terminal) terminal.command(name); },
         zoom: direction => boardWindow && boardWindow.zoom(direction),
@@ -983,6 +1015,8 @@ function run() {
     const { ipcMain } = require("electron");
     ipcMain.handle("facilitator-update-restart", event =>
       (share.fromBoard(event) && updateRestart ? updateRestart.request() : "none"));
+    // Settings' Check for Updates: the same check as the app menu's, answered with its line, for the board's own page alone
+    ipcMain.handle("facilitator-update-check", event => (share.fromBoard(event) ? checkForUpdates() : null));
     // signing in again from Settings, in the agent's row (board/board-preload.js, settings-sign-in.js): the
     // program runs here, in shells of its own, and only the board's own page is answered. it ends when the
     // page leaves (a load of another address or a reload, the page's process ending) and when the app quits

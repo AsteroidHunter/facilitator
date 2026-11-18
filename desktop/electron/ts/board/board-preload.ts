@@ -10,7 +10,9 @@
 // (below), and gives the page the one call of the downloaded update's "Update ready"
 // pop-up: facilitatorApp.restartForUpdate(), Restart now, which the app answers only
 // for the board's own page (update-restart.js) and which tells the page that the app
-// is the Facilitator app. facilitatorApp.signIn is Settings' way to signing in again in the
+// is the Facilitator app. facilitatorApp.checkForUpdates is Settings' Check for Updates,
+// the app menu's check, answered with its one line for the board's own page alone.
+// facilitatorApp.signIn is Settings' way to signing in again in the
 // agent's row (settings-sign-in.js), answered for the board's own page alone. keys pressed in the terminal's page are said to this one as an event
 const { contextBridge, ipcRenderer }: typeof import("electron/renderer") = require("electron");
 
@@ -62,6 +64,7 @@ function terminalGlass(at: TerminalGlass | null) {
 const cells = (size: { cols: number; rows: number }) => ({ cols: Number(size && size.cols), rows: Number(size && size.rows) });
 contextBridge.exposeInMainWorld("facilitatorApp", {
   restartForUpdate: () => ipcRenderer.invoke("facilitator-update-restart"),
+  checkForUpdates: () => ipcRenderer.invoke("facilitator-update-check"),
   signIn: {
     assets: () => ipcRenderer.invoke("facilitator-settings-signin-assets"),
     begin: name => ipcRenderer.invoke("facilitator-settings-signin-begin", String(name)),

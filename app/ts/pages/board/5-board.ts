@@ -10938,6 +10938,14 @@ activityStart();
   // server.py): the board's updatecheck setting, on unless it says "0"
   const updateCheck = document.getElementById<HTMLInputElement>("setupdates")!;
   const checking = () => settingsStore.getItem("updatecheck") !== "0";
+  // and the Check for Updates button under it, in the Facilitator app only: the app's own check, the one its
+  // menu's Check for Updates… runs, with its line shown under the row's name (updateCheckRow in card-logic.js)
+  const updateNow = updateCheckRow({
+    row: document.getElementById("setcheckrow")!,
+    button: document.getElementById<HTMLButtonElement>("setcheck")!,
+    note: document.getElementById("setchecknote")!,
+    check: window.facilitatorApp && window.facilitatorApp.checkForUpdates ? () => window.facilitatorApp!.checkForUpdates!() : null,
+  });
   // the order of the cards waiting on the reader: the board's waitnewest
   // setting, "1" for newest first and absent for oldest first. the switch is on
   // for newest first, and the line under the name says which is chosen
@@ -11154,6 +11162,7 @@ activityStart();
       format.checked = ComposeFormat.enabled();
       usage.checked = sharing();
       updateCheck.checked = checking();
+      updateNow.reset();
       showWait();
       layout.checked = layoutOn();
       curses.checked = masking();
