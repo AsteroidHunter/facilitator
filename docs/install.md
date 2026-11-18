@@ -5,7 +5,7 @@ Facilitator is a Mac app. You download one file for your kind of Mac, open it, a
 ## What you need
 
 - A Mac with macOS 13 (Ventura) or later. It can have an Apple silicon chip or an Intel processor.
-- An account for Claude Code, Codex or both. Claude Code needs a paid Claude plan, Pro or higher. Codex needs a ChatGPT account. Setup asks which of the two you use and signs you in.
+- An account for Claude Code, Codex or both. Claude Code needs a paid Claude plan, Pro or higher. Codex needs a ChatGPT account. Setup asks which of the two plans you have and signs you in.
 - An internet connection during setup. Setup downloads Facilitator's own copy of each agent you use.
 
 ## Choose your file
