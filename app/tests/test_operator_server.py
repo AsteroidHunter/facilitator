@@ -606,13 +606,15 @@ class Operator(unittest.TestCase):
         claude = self.folder / "agents" / "claude" / "0123456789abcdef" / "node_modules" / "claude"
         with mock.patch.dict(os.environ, {"HOME": str(self.dir)}):
             signed = mine._on_server(lanes.Refusal("Claude Code is not signed in on this machine. Sign in with a "
-                                                   "Claude plan: run claude auth login.", "sign-in",
+                                                   "Claude plan in Settings, under Default orchestrator.", "sign-in",
                                                    programs={"claude": str(claude)}))
-            codex = mine._on_server(lanes.Refusal("Codex is not signed in on this machine. Sign in with ChatGPT: run "
-                                                  "codex login.", "sign-in", programs={"codex": "/opt/my tools/codex"}))
+            codex = mine._on_server(lanes.Refusal("Codex is not signed in on this machine. Sign in with ChatGPT in "
+                                                  "Settings, under Default orchestrator.", "sign-in",
+                                                  programs={"codex": "/opt/my tools/codex"}))
         self.assertEqual(str(signed), "Claude Code is not signed in on lab. Log in to lab and sign in there with a "
                                       "Claude plan: run ~/.facilitator/operator/agents/claude/0123456789abcdef/"
                                       "node_modules/claude auth login.")
+        self.assertNotIn("Settings", str(signed) + str(codex))      # a server has no Settings to sign in from
         self.assertFalse(getattr(signed, "again", False))
         self.assertEqual(str(codex), "Codex is not signed in on lab. Log in to lab and sign in there with ChatGPT: run "
                                      "'/opt/my tools/codex' login.")
