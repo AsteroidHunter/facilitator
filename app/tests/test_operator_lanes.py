@@ -769,9 +769,11 @@ class Lanes(unittest.TestCase):
             self.assertNotIn(secret, raw)
         entry = self.entry(lane)
         self.assertEqual(sorted(entry), ["agent", "asking", "cards", "effort", "folder", "follows", "introduced", "lane",
-                                        "mode", "model", "name", "names", "node_folder", "pid", "pid_start",
-                                        "program_folder", "reason", "session", "started", "state", "told", "usage",
-                                        "workers", "working"])
+                                        "mode", "model", "model_id", "name", "names", "node_folder", "pid",
+                                        "pid_start", "program_folder", "reason", "session", "started", "state", "told",
+                                        "usage", "workers", "working"])
+        # the id of the row the agent was set to, besides its name, by which a pick-up finds the model again
+        self.assertEqual((entry["model"], entry["model_id"]), ("Haiku", "haiku"))
         self.assertIsNone(entry["program_folder"])      # the fake agent is not an installed package
         self.assertIsNone(entry["node_folder"])         # and it runs on no copy of Node the app made
         self.assertTrue(isinstance(entry["pid"], int) and entry["pid"] > 1)    # its program's process, by which a
