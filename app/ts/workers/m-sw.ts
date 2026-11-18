@@ -250,7 +250,11 @@ function parseKeptList(header: string | null) {
 // beside the code too, because the browser may stop an idle worker between the
 // open and the files the page then asks for. Taken from the board with every
 // open, so one start's list never outlives it: a list that could not be stored
-// is taken out of the store, not left there for the next start to read.
+// is taken out of the store, not left there for the next start to read, and an
+// open that brings no list at all takes the held one and the stored one away
+// (dropKeptList), so nothing is served from the kept copies until a list comes.
+// The list is held before it is written, so a write that never finishes cannot
+// leave the files without it.
 let keptList: Map<string, string> | null = null;
 let keptListRead: Promise<Map<string, string> | null> | null = null;
 async function holdKeptList(list: Map<string, string>) {
@@ -261,6 +265,14 @@ async function holdKeptList(list: Map<string, string>) {
   } catch (error) {
     try { await (await caches.open(CODE_CACHE)).delete(KEPT_LIST); } catch (again) {}
   }
+}
+
+// An open that came back with no list (the sign-in page, a board that sends none,
+// a proxy that drops the header): the files are asked of the board, as with a list
+// of no marks, and a later life of this worker finds nothing stored to believe.
+async function dropKeptList() {
+  keptList = new Map();
+  try { await (await caches.open(CODE_CACHE)).delete(KEPT_LIST); } catch (error) {}
 }
 
 // The list in force: the one held, or else the one stored by an earlier life of
@@ -288,6 +300,20 @@ async function keepPage(answer: Response) {
   try { await (await caches.open(CODE_CACHE)).put(KEPT_PAGE, answer); } catch (error) {}
 }
 
+// What an open's answer says about the files kept: the list it brought is held
+// (and the page kept, when it is a page that came whole), and an answer with no
+// list takes the list away. Never decides what the open answers.
+async function keepAnswer(event: FetchEvent, answer: Response, held: Response | undefined) {
+  let list: Map<string, string> | null = null;
+  try {
+    const page = answer.status === 304 ? !!held : answer.status === 200 && !!answer.headers.get("etag");
+    list = page ? parseKeptList(answer.headers.get("x-phone-files")) : null;
+  } catch (error) {}
+  if (!list) return dropKeptList();
+  await holdKeptList(list);
+  try { if (answer.status === 200) event.waitUntil(keepPage(answer.clone())); } catch (error) {}
+}
+
 // The page open, asked of the server every time. A failed request, a proxy's
 // 502, 503 or 504, or no answer at all within FIRST_ANSWER_MS gets the down
 // screen; every other answer is passed on as it came. The limit is on the answer
@@ -303,45 +329,45 @@ async function keepPage(answer: Response) {
 // what keptFile reads next. A 200 that carries a mark is a page that changed: it
 // is the answer, loaded on this same start, and kept in place of the old one.
 // A 200 with no mark (the sign-in page) or any other answer is passed on and
-// keeps nothing. The kept page is shown only on a 304: no answer, a failed
-// request or a 502, 503 or 504 is the down screen, so an app that is signed out
-// or cannot reach its board is told so, as it always was. A Mac's own address
-// (LOOPBACK_HOST) keeps nothing and asks as the navigation did.
+// keeps nothing, and as it brings no list it takes the list away (keepAnswer):
+// the kept copies are not served again until an open brings one. The kept page
+// is shown only on a 304: no answer, a failed request or a 502, 503 or 504 is the
+// down screen, so an app that is signed out or cannot reach its board is told so,
+// as it always was. A Mac's own address (LOOPBACK_HOST) keeps nothing and asks as
+// the navigation did.
+//
+// The one limit covers the Cache Storage calls of the open as well: a read of the
+// kept page that never finishes is the down screen at the limit, and a write of
+// the list that never finishes lets the answer through at the limit. The kept page
+// is written on the side (waitUntil), where nothing waits for it.
 async function openPage(event: FetchEvent) {
   const request = event.request;
   const keeping = !LOOPBACK_HOST.test(new URL(request.url).hostname);
-  // the limit starts with the open, so it covers the look at the kept page as well
   let timer: number | null = null;
   const silence = new Promise<null>(resolve => { timer = setTimeout(resolve, FIRST_ANSWER_MS, null); });
-  let held: Response | undefined;
-  let answer;
   try {
-    held = keeping ? await keptPage() : undefined;
-    const mark = held?.headers.get("etag");
-    const asked = held && mark
-      ? new Request(request.url, { headers: { "If-None-Match": mark }, cache: "no-store", credentials: "same-origin", redirect: "manual" })
-      : request;
-    answer = await Promise.race([fetch(asked), silence]);
-  } catch (error) {
-    return downPage();
+    let held: Response | undefined;
+    let answer;
+    try {
+      const read = keeping ? await Promise.race([keptPage(), silence]) : undefined;
+      if (read === null) return downPage();
+      held = read;
+      const mark = held?.headers.get("etag");
+      const asked = held && mark
+        ? new Request(request.url, { headers: { "If-None-Match": mark }, cache: "no-store", credentials: "same-origin", redirect: "manual" })
+        : request;
+      answer = await Promise.race([fetch(asked), silence]);
+    } catch (error) {
+      return downPage();
+    }
+    if (answer === null || DOWN_STATUS.includes(answer.status)) return downPage();
+    if (!keeping) return answer;
+    // what is kept never decides what the page open answers: a failure in it leaves the answer as it came
+    try { await Promise.race([keepAnswer(event, answer, held), silence]); } catch (error) {}
+    return answer.status === 304 && held ? held : answer;
   } finally {
     clearTimeout(timer!);
   }
-  if (answer === null || DOWN_STATUS.includes(answer.status)) return downPage();
-  if (!keeping) return answer;
-  // what is kept never decides what the page open answers: a failure in it leaves the answer as it came
-  if (answer.status === 304 && held) {
-    try { await holdKeptList(parseKeptList(answer.headers.get("x-phone-files")) || new Map()); } catch (error) {}
-    return held;
-  }
-  try {
-    const list = answer.status === 200 && answer.headers.get("etag") ? parseKeptList(answer.headers.get("x-phone-files")) : null;
-    if (list) {
-      await holdKeptList(list);
-      event.waitUntil(keepPage(answer.clone()));
-    }
-  } catch (error) {}
-  return answer;
 }
 
 // A kept file: from the copy when its mark is the one the board listed with this

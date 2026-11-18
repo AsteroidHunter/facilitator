@@ -74,6 +74,8 @@ function fakeBoard(files: string[]) {
     page: { etag: '"aaaaaaaaaaaa"', body: "<html>page one</html>" },
     files: new Map(files.map((file, i) => [file, { mark: mark(i + 1), body: `// ${file} one` }])),
     signedIn: true,
+    // false: the page open comes back without X-Phone-Files (an older board, a proxy that drops the header)
+    sendList: true,
     answered: [] as number[],
     list: () => [...board.files].map(([file, held]) => `${file}=${held.mark}`).join(", "),
     change(file: string, text: string) {
@@ -87,7 +89,7 @@ function fakeBoard(files: string[]) {
         if (!board.signedIn) {
           answer = new Response("<html>sign in</html>", { status: 200, headers: { "content-type": "text/html" } });
         } else {
-          const head = { "content-type": "text/html", etag: board.page.etag, "x-phone-files": board.list() };
+          const head = { "content-type": "text/html", etag: board.page.etag, ...(board.sendList ? { "x-phone-files": board.list() } : {}) };
           answer = inm === board.page.etag
             ? new Response(null, { status: 304, headers: head })
             : new Response(board.page.body, { status: 200, headers: head });
@@ -106,7 +108,7 @@ function fakeBoard(files: string[]) {
 }
 
 type Board = ReturnType<typeof fakeBoard>;
-type Control = { mode: "board" | "manual" | "fail" | "502"; failPutsFor: Set<string>; deleted: string[]; broken: boolean };
+type Control = { mode: "board" | "manual" | "fail" | "502"; failPutsFor: Set<string>; hangPutsFor: Set<string>; deleted: string[]; broken: boolean; hangOpen: boolean; hangMatch: boolean };
 
 // one life of the worker; storage outlives it, as the browser's caches do
 async function loadWorker(board: Board, { storage = new Map() as Storage, origin = ORIGIN }: { storage?: Storage; origin?: string } = {}) {
@@ -114,7 +116,7 @@ async function loadWorker(board: Board, { storage = new Map() as Storage, origin
   const handlers: Record<string, (event: any) => void> = {};
   const fetches: Fetched[] = [];
   const pending: Pending[] = [];
-  const control: Control = { mode: "board", failPutsFor: new Set(), deleted: [], broken: false };
+  const control: Control = { mode: "board", failPutsFor: new Set(), hangPutsFor: new Set(), deleted: [], broken: false, hangOpen: false, hangMatch: false };
   const claimed = { n: 0 };
   const keyOf = (key: string | { url: string }) => new URL(typeof key === "string" ? key : key.url, origin + "/m-sw.js").pathname;
   const build = ({ status, headers, body }: Stored) => new Response(status === 304 ? null : body, { status, headers });
@@ -140,14 +142,20 @@ async function loadWorker(board: Board, { storage = new Map() as Storage, origin
         return undefined;
       },
       open: async (name: string) => {
+        if (control.hangOpen) return new Promise<never>(() => {});   // a Cache Storage call that never finishes
         if (control.broken) throw new DOMException("storage is unavailable", "QuotaExceededError");
         if (!storage.has(name)) storage.set(name, new Map());
         const entries = storage.get(name)!;
         return {
           add: async (key: string) => { entries.set(keyOf(key), { status: 200, headers: {}, body: new TextEncoder().encode("added").buffer as ArrayBuffer }); },
-          match: async (key: string | { url: string }) => { const held = entries.get(keyOf(key)); return held ? build(held) : undefined; },
+          match: async (key: string | { url: string }) => {
+            if (control.hangMatch) await new Promise<never>(() => {});
+            const held = entries.get(keyOf(key));
+            return held ? build(held) : undefined;
+          },
           put: async (key: string | { url: string }, response: Response) => {
             if (name === CODE && control.failPutsFor.has(keyOf(key))) throw new Error("the store is full");
+            if (name === CODE && control.hangPutsFor.has(keyOf(key))) await new Promise<never>(() => {});
             entries.set(keyOf(key), { status: response.status, headers: Object.fromEntries(response.headers), body: await response.arrayBuffer() });
           },
           delete: async (key: string | { url: string }) => entries.delete(keyOf(key)),
@@ -389,6 +397,81 @@ test("a file with a query, and anything that is not a kept file, is left to the 
   }
 });
 
+const settled = (promise: Promise<unknown>) => {
+  const box = { done: false };
+  promise.then(() => { box.done = true; }, () => { box.done = true; });
+  return box;
+};
+
+test("an open that brings no list (the sign-in page, an older board, a proxy that drops the header) takes the list away: nothing is served from the kept copies until one comes again", async () => {
+  const files = await keptFiles();
+  const board = fakeBoard(files);
+  const worker = await loadWorker(board);
+  await start(worker, files);
+  const cases: [string, () => void][] = [
+    ["the sign-in page", () => { board.signedIn = false; }],
+    ["an older board", () => { board.sendList = false; board.page = { etag: '"cccccccccccc"', body: "<html>older page</html>" }; }],
+    ["a proxy that drops the header on a 304", () => { board.sendList = false; }],
+  ];
+  for (const [why, arrange] of cases) {
+    board.signedIn = true; board.sendList = true; board.page = { etag: '"aaaaaaaaaaaa"', body: "<html>page one</html>" };
+    await worker.open();   // a start that brings the list again
+    arrange();
+    board.change("/m-splash.js", `// /m-splash.js ${why}`);
+    await worker.open();
+    assert.equal(keptKeys(worker).includes("/m-sw-kept/files"), false, `${why}: the stored list was left`);
+    const before = worker.fetches.length;
+    const splash = await worker.file("/m-splash.js");
+    assert.equal(splash!.text, `// /m-splash.js ${why}`, `${why}: the page ran the old code from the kept copy`);
+    assert.deepEqual(worker.fetches.slice(before).map(asked => asked.path), ["/m-splash.js"], `${why}: the file was not asked of the board`);
+    // nor does a later life of the worker believe a list that is gone
+    const later = await loadWorker(board, { storage: worker.storage });
+    assert.equal((await later.file("/m-splash.js"))!.text, `// /m-splash.js ${why}`);
+    assert.deepEqual(later.fetches.map(asked => asked.path), ["/m-splash.js"], `${why}: a later life served from the kept copy`);
+    // a list again, and the kept copies are served as they should be
+    board.signedIn = true; board.sendList = true; board.page = { etag: '"aaaaaaaaaaaa"', body: "<html>page one</html>" };
+    await worker.open();
+    const back = await start(worker, files);
+    assert.deepEqual(back.fetched, ["/m"], `${why}: a list that came back did not bring the kept copies back`);
+  }
+});
+
+test("a kept-page read or a list write that never finishes is inside the open's 8 seconds: the white screen, or the answer, never a hang", async () => {
+  const files = await keptFiles();
+  for (const hang of ["hangOpen", "hangMatch"] as const) {
+    const worker = await loadWorker(fakeBoard(files));
+    await start(worker, files);
+    worker.control[hang] = true;
+    const event = worker.fire(worker.navigation());
+    const done = settled(event.answered!);
+    await worker.clock.advance(7999);
+    assert.equal(done.done, false, `${hang}: the screen came before the limit`);
+    await worker.clock.advance(1);
+    assert.equal(done.done, true, `${hang}: an open waited for a store that never answered`);
+    const answer = await event.answered!;
+    assert.equal(answer.status, 503, hang);
+    assert.ok((await answer.text()).includes("Your board isn't answering"), `${hang}: not the white screen`);
+    assert.equal(worker.clock.pending(), 0, `${hang}: the limit was left running`);
+  }
+  // the board answered, but the list cannot be written: the answer is passed on at the limit, and the list in hand serves the files
+  const worker = await loadWorker(fakeBoard(files));
+  await start(worker, files);
+  worker.control.hangPutsFor.add("/m-sw-kept/files");
+  const event = worker.fire(worker.navigation());
+  const done = settled(event.answered!);
+  await worker.clock.advance(7999);
+  assert.equal(done.done, false);
+  await worker.clock.advance(1);
+  assert.equal(done.done, true, "an open waited for a list that was never stored");
+  const answer = await event.answered!;
+  assert.equal(answer.status, 200);
+  assert.equal(await answer.text(), "<html>page one</html>");
+  const before = worker.fetches.length;
+  assert.equal((await worker.file("/card-logic.js"))!.text, "// /card-logic.js one");
+  assert.equal(worker.fetches.length, before, "the list in hand was not used while its write hung");
+  assert.equal(worker.clock.pending(), 0);
+});
+
 // ---- guards: these held before the worker kept anything, and still must ----
 
 test("a sign-in page (a 200 with no marks) is passed on and nothing is stored, with or without a kept page", async () => {
@@ -408,7 +491,8 @@ test("a sign-in page (a 200 with no marks) is passed on and nothing is stored, w
   const out = await worker.open();
   assert.equal(out.text, "<html>sign in</html>", "a signed-out app was shown its kept page");
   assert.equal(worker.fetches[worker.fetches.length - 1].inm, '"aaaaaaaaaaaa"');
-  assert.deepEqual([...keptKeys(worker)].sort(), kept, "the sign-in page changed what is kept");
+  assert.deepEqual([...keptKeys(worker)].sort(), kept.filter(key => key !== "/m-sw-kept/files"),
+    "the sign-in page changed what is kept, but for the list, which an open with none takes away");
   assert.equal(new TextDecoder().decode(worker.storage.get(CODE)!.get("/m")!.body), "<html>page one</html>");
 });
 
