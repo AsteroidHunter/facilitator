@@ -322,15 +322,18 @@ class AcpClosed(AcpError):
 
 # What tells that an agent's own plan has run out, read from the pinned adapters' installed code. Both
 # answer a failed session/prompt with a plain JSON-RPC error, since the operator declares no AIR
-# sessionFailure capability. Claude Code's (claude-agent-acp 0.102.0): code -32603 and the message
+# sessionFailure capability. Claude Code's (claude-agent-acp 0.106.0): code -32603 and the message
 # "Internal error: " followed by Claude Code's own words, which for a usage limit start with one of the
-# SDK's USAGE_LIMIT_ERROR_PREFIXES (sdk.d.ts line 10419 of claude-agent-sdk 0.3.321), copied exactly below;
-# a pin change that alters that list is a one-line update here. Its errorKind "rate_limit" alone is not
+# SDK's USAGE_LIMIT_ERROR_PREFIXES (sdk.d.ts line 10419 of claude-agent-sdk 0.3.322), copied exactly below;
+# a pin change that alters that list is a one-line update here, and test_operator_acp.py fails whenever the
+# pinned SDK is not the one named in CLAUDE_LIMIT_PREFIXES_CHECKED_SDK, so no pin moves without a re-check
+# of the list. Its errorKind "rate_limit" alone is not
 # definite, since a passing 429 gives it too. Codex's (codex-acp 2.5.0): code -32603 and, in the error's
 # data, codexErrorInfo "usageLimitExceeded"; "rateLimitExceeded" is a separate, passing category. A full
 # bar on the home page is no sign either: with usage credits an agent keeps working past it.
 INTERNAL_ERROR = -32603
 INTERNAL_ERROR_WORDS = "Internal error: "       # before the words of Claude Code's own in the Claude agent's error
+CLAUDE_LIMIT_PREFIXES_CHECKED_SDK = "0.3.322"   # the claude-agent-sdk version the list below was last checked against
 CLAUDE_LIMIT_PREFIXES = (
     "You've hit your",
     "You've reached your",
@@ -674,29 +677,37 @@ def options_of(config_options, category):
             and isinstance(o.get("options"), list)]
 
 
-def choose_model(config_options, wanted):
+def choose_model(config_options, wanted, value=None):
     """(option id, value, name) of the model whose id or name holds the wanted
     word: an exact id first, then an exact name (which is how a recorded model,
-    kept by its name, is found again), then a word inside either. Raises
-    AcpError when the agent offers no model option or no such model."""
+    kept by its name, is found again), then, when a value is given (the id the
+    agent listed the model under when it was recorded), the row whose value is
+    that exactly, then a word inside either id or name. With no value, or one the
+    agent does not list, it is as if none were given. Raises AcpError when the
+    agent offers no model option or no such model."""
     options = model_options(config_options)
     if not options:
         raise AcpError("the agent offers no model option, so the model cannot be chosen")
     word = wanted.strip().lower()
     if not word:
         raise AcpError("no model was asked for")
-    for how in ("id", "name", "inside"):
+    saved = value if isinstance(value, str) and value else None
+    for how in ("id", "name", "saved", "inside"):
+        if how == "saved" and saved is None:
+            continue
         for option in options:
-            for value, name in _values(option):
+            for row, name in _values(option):
                 if how == "id":
-                    found = value.lower() == word
+                    found = row.lower() == word
                 elif how == "name":
                     found = name.lower() == word
+                elif how == "saved":
+                    found = row == saved
                 else:
-                    found = word in value.lower() or word in name.lower()
+                    found = word in row.lower() or word in name.lower()
                 if found:
-                    return option.get("id"), value, name
-    offered = ", ".join(value for option in options for value, _ in _values(option))
+                    return option.get("id"), row, name
+    offered = ", ".join(row for option in options for row, _ in _values(option))
     raise AcpError("the agent offers no model with %r in its id or name (it offers: %s)" % (wanted, offered))
 
 
@@ -2091,14 +2102,16 @@ class Client:
         """(value, name) of the model the session is set to, or None."""
         return current_model(self.config_options)
 
-    def set_model(self, wanted):
-        """Set the session to the model whose id or name holds the wanted word.
-        Raises AcpError, and nothing is set, when there is none; and when the
-        agent's answer does not show the choice as the current one."""
-        option_id, value, _ = choose_model(self.config_options, wanted)
-        self._set_config(option_id, value)
+    def set_model(self, wanted, value=None):
+        """Set the session to the model whose id or name holds the wanted word,
+        found by the value it was listed under when it is given, before any
+        word inside (choose_model). Raises AcpError, and nothing is set, when
+        there is none; and when the agent's answer does not show the choice as
+        the current one."""
+        option_id, chosen, _ = choose_model(self.config_options, wanted, value)
+        self._set_config(option_id, chosen)
         now = self.model()
-        if now is None or now[0] != value:
+        if now is None or now[0] != chosen:
             raise AcpError("the agent did not switch to the %s model" % wanted)
         return now
 

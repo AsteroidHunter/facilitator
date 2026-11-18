@@ -417,7 +417,7 @@ class Client:
                                 "options": [dict(m) for m in models]}]
         self.efforts, self.turns, self.sets, self._mode = list(efforts), turns, [], "default"
 
-    def set_model(self, wanted):
+    def set_model(self, wanted, value=None):
         self.sets.append(("model", wanted))
         self.config_options[0]["currentValue"] = wanted
 
@@ -639,10 +639,19 @@ class SetUp(unittest.TestCase):
         # the code name's model part follows the switch, its date part stays, and the new name is kept in the names
         self.assertEqual((entry["model"], entry["follows"], entry["name"], entry["effort"]),
                          ("Sonnet 5.5", "claude-sonnet-5-5", "sonnet-irm15", None))
+        self.assertEqual((entry["model_id"], mine.model_id), ("sonnet", "sonnet"))   # the row's id, kept with its name
         self.assertEqual((mine.name, entry["names"]), ("sonnet-irm15", ["sonnet-irm15"]))
         self.assertEqual(mine.word, "sonnet")
         self.assertTrue(mine._follow())                              # taken: nothing more to do
         self.assertEqual(len(mine.client.sets), 1)
+
+    def test_a_switch_records_the_new_rows_id_beside_its_name(self):
+        owner, mine = self.orchestrator("claude", "claude-fable-5-2",
+                                        Client(FAKE_AGENT.CATALOG, "opus", efforts=("low", "high", "xhigh", "max")))
+        with knows_fable():
+            self.assertTrue(mine._follow())
+        entry = owner.record.get("demo")
+        self.assertEqual((entry["model"], entry["model_id"], mine.model_id), ("Fable 5.2", "fable", "fable"))
 
     def test_default_after_a_pick_switches_back_to_facilitators_default(self):
         owner, mine = self.orchestrator("claude", "", Client(CLAUDE_LIST, "haiku"), follows="claude-haiku-5-5")

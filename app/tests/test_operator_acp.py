@@ -53,7 +53,8 @@ of the board on a free port in a /tmp folder, never 8877.
             (AcpError.data, .said); only the plan's own usage-limit error is a
             used-up plan (plan_used_up): Claude Code's, code -32603 whose message
             starts "Internal error: " and one of the SDK's twelve usage-limit
-            phrases, and Codex's, code -32603 with usageLimitExceeded in the
+            phrases (a pin of another SDK than the one the phrases were checked
+            against fails until they are re-checked), and Codex's, code -32603 with usageLimitExceeded in the
             error's data; a rate limit, a near-miss sentence, another code, a
             closed program and an unknown agent are not, through the stand-ins'
             real answers too
@@ -896,7 +897,8 @@ def _gone(pid):
 
 
 # the twelve phrases the Claude SDK's usage-limit errors start with (USAGE_LIMIT_ERROR_PREFIXES, sdk.d.ts line
-# 10419 of claude-agent-sdk 0.3.321), as the pinned adapter passes them after "Internal error: "
+# 10419 of claude-agent-sdk 0.3.322), as the pinned adapter (claude-agent-acp 0.106.0) passes them after
+# "Internal error: "
 CLAUDE_PREFIXES = ("You've hit your", "You've reached your", "You're out of usage credits",
                    "Your org is out of usage \u00b7 add funds to continue",
                    "Your org is out of usage \u00b7 contact your admin",
@@ -964,6 +966,17 @@ class PlanLimit(FakeAgent):
     def test_the_twelve_phrases_are_the_sdks_exactly(self):
         self.assertEqual(tuple(acp.CLAUDE_LIMIT_PREFIXES), CLAUDE_PREFIXES)
         self.assertEqual(len(set(CLAUDE_PREFIXES)), 12)
+
+    def test_the_phrases_were_last_checked_against_the_sdk_the_lockfile_pins(self):
+        lock = json.loads((HERE.parent / "agent_operator" / "agents" / "claude" / "package-lock.json").read_text())
+        pinned = lock["packages"]["node_modules/@anthropic-ai/claude-agent-sdk"]["version"]
+        self.assertEqual(pinned, acp.CLAUDE_LIMIT_PREFIXES_CHECKED_SDK, (
+            "The pinned @anthropic-ai/claude-agent-sdk is now %s, but the plan-ran-out phrases were last checked "
+            "against %s. Open the new SDK's sdk.d.ts (node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts), find "
+            "USAGE_LIMIT_ERROR_PREFIXES, and re-copy its list exactly into CLAUDE_LIMIT_PREFIXES in "
+            "app/agent_operator/acp.py and into CLAUDE_PREFIXES in this test. Then set "
+            "CLAUDE_LIMIT_PREFIXES_CHECKED_SDK in acp.py to %s."
+            % (pinned, acp.CLAUDE_LIMIT_PREFIXES_CHECKED_SDK, pinned)))
 
     def test_each_of_the_twelve_phrases_after_internal_error_is_a_used_up_claude_plan(self):
         for phrase in CLAUDE_PREFIXES:
