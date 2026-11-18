@@ -8670,7 +8670,14 @@ if (!macHost && "serviceWorker" in navigator){
     .then(reg => { swReg = reg; identifyWorker(); })
     .catch(() => {});   // plain http off localhost has no worker, and the page works without one
   navigator.serviceWorker.addEventListener("controllerchange", identifyWorker);
-  navigator.serviceWorker.addEventListener("message", e => { if (e.data?.box) tapArrived(e.data.box, e.data.tap, "message"); });
+  // a card from a tap. when the worker is holding the tap's navigation for it, it
+  // hands a port too, and is answered once the card is taken, so the navigation
+  // is not loaded
+  navigator.serviceWorker.addEventListener("message", e => {
+    if (!e.data?.box) return;
+    tapArrived(e.data.box, e.data.tap, "message");
+    e.ports?.[0]?.postMessage(true);
+  });
 }
 // a page a notification opened by its address: the card is held in wantBox until
 // the first reading is drawn, and the log is told it arrived
