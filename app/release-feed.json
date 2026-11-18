@@ -4,6 +4,8 @@
   "update_tag": "updates",
   "suffixes": {"arm64": "", "x64": "-intel"},
   "disk_image": "Facilitator-{version}{suffix}.dmg",
+  "fixed_disk_image": "Facilitator{suffix}.dmg",
+  "disk_image_chips": ["arm64", "x64"],
   "zip": "Facilitator-darwin-{arch}.zip",
   "update_file": "Facilitator-darwin-{arch}.json",
   "update_address": "https://github.com/{repository}/releases/download/{update_tag}/{file}",
