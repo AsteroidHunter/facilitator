@@ -147,6 +147,8 @@ function fakes(kept = new Map<string, string>()){
   const spinner = () => say().kids.flatMap(p => p.kids).find(k => k.className === "cardspin") ?? null;
   const page = {
     clock: c, kept, history, reloads: 0, body, cover, heading, brand, navigator,
+    // the address the page is on: a phone reaches the board over the network, by a tailnet name
+    place: { hostname: "board.tail1234.ts.net", reload(){ page.reloads++; } },
     window: { addEventListener(type: string, fn: Listener){ (windowListeners[type] ||= []).push(fn); } },
     fireWindow(type: string){ for (const fn of windowListeners[type] || []) fn(event(type)); },
     on: () => cover().classList.contains("on"),
@@ -189,7 +191,7 @@ function sandbox(page: ReturnType<typeof fakes>, macHost: unknown = null){
     localStorage: { getItem: (k: string) => page.brand.get(k) ?? null, setItem: (k: string, v: string) => { page.brand.set(k, String(v)); },
                     removeItem: (k: string) => { page.brand.delete(k); } },
     history: page.history,
-    location: { reload: () => { page.reloads++; } },
+    location: page.place,
     setTimeout: page.clock.setTimeout, clearTimeout: page.clock.clearTimeout,
     Date: { now: page.clock.now },
   };
@@ -325,7 +327,7 @@ test("readings not answered say only that the board isn't answering, whatever el
 test("the cover is made of the same unanswered words on every page, and only the epoch names a restart", () => {
   const away = /away\(\)\{[^}]*\}/.exec(coverBlock());
   assert.ok(away, "the cover has no away()");
-  assert.match(away![0], /show\(offline\(\) \? offlineWords : AWAY_WORDS\)/);
+  assert.match(away![0], /show\(offline\(\) \? OFFLINE_WORDS : AWAY_WORDS\)/);
   assert.doesNotMatch(away![0], /RESTART_WORDS/, "unanswered readings name a restart");
   const names = [...coverBlock().matchAll(/show\(RESTART_WORDS\)/g)];
   assert.equal(names.length, 1, "the restart words are shown where more than a run changed");
@@ -355,11 +357,17 @@ test("a device with no connection says so, and the board's words come back with 
   second.page.navigator.onLine = false;
   second.p.boardAway(null); second.p.boardAway(null);
   assert.deepEqual(second.page.lines(), OFFLINE);
-  // in the Mac's narrow view the device that is offline is the Mac
-  const narrow = pageParts(undefined, { listen(){} });
-  narrow.page.navigator.onLine = false;
-  narrow.p.boardAway(null); narrow.p.boardAway(null);
-  assert.deepEqual(narrow.page.lines(), ["Your Mac is offline", "Waiting for a connection …"]);
+  // the phone page in the Mac's narrow view is on the Mac's own address, which reaches the board with no
+  // network: the Mac having no Wi-Fi says nothing of the board, so the board's words stand
+  for (const hostname of ["127.0.0.1", "localhost", "[::1]"]) {
+    const narrow = pageParts(undefined, { listen(){} });
+    narrow.page.place.hostname = hostname;
+    narrow.page.navigator.onLine = false;
+    narrow.p.boardAway(null); narrow.p.boardAway(null);
+    assert.deepEqual(narrow.page.lines(), AWAY, `${hostname} said the device was offline`);
+    narrow.page.fireWindow("offline");
+    assert.deepEqual(narrow.page.lines(), AWAY, `${hostname} said the device was offline when it went`);
+  }
 });
 
 test("the words changing with the connection never hold a cover up, and the other words are left alone", () => {
@@ -668,8 +676,9 @@ test("the page's readings bring the cover up and down and reload it onto new fil
     " selectedId = null, opsStarted = true;\n" +
     // what the guard block at the top of the page makes: the white screen's cause and words, no narrow view, no board drawn
     "let downWhy = null; const macHost = null; const boardDrawn = () => false;\n" +
+    between(HTML, "function downOffline(){", "\n}\n") + "\n}\n" +
     between(HTML, "function downFace(){", "\n}\n") + "\n}\n" +
-    between(HTML, "function downWords(screen, mode, device){", "\n}\n") + "\n}\n" +
+    between(HTML, "function downWords(screen, mode){", "\n}\n") + "\n}\n" +
     between(HTML, "// ---- reading the board", "// waking up: the phone was locked") +
     "\nglobalThis.probe = { poll };", ctx, { filename: "m.html" });
   const poll = (ctx.probe as { poll(): Promise<void> }).poll;

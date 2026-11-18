@@ -20,7 +20,6 @@ const ROOT = path.resolve(__dirname, "..");
 const BOARD = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const AWAY = ["Your board isn't answering", "Trying again …"];
-const OFFLINE = ["Your Mac is offline", "Waiting for a connection …"];
 const RESTART = ["Your board is restarting …", "Back in a moment"];
 const UPDATED = ["Facilitator was updated.", "Reloading …"];
 
@@ -121,7 +120,8 @@ function board(){
     makeCardSpinner: () => node("cardspin"),
     SPIN_FRAMES: ["|", "/", "-", "\\"], SPIN_STEP_MS: 180,
     sessionStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, String(v)); } },
-    location: { reload: () => { state.reloads++; } },
+    // the Mac board is on the Mac's own address, which reaches the board with no network
+    location: { hostname: "127.0.0.1", reload: () => { state.reloads++; } },
     setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, setInterval: c.setInterval, clearInterval: c.clearInterval,
     Date: { now: c.now },
     noteDoing(){}, curtainTrouble(){}, curtainDrawn(){}, curtain: null, els: {}, miniEls: {}, sentAskHeld(){},
@@ -206,24 +206,21 @@ test("readings the board did not answer never say it is restarting: the page doe
   assert.deepEqual(b.lines(), RESTART);
 });
 
-test("a Mac with no connection says so, never that the board is restarting, and the board's words come back with the connection", async () => {
+test("a Mac with no Wi-Fi keeps the board's words: its page reaches the board on its own address, with no network", async () => {
   const b = board();
   await b.read({ run: "E1", code: "A" });
   b.nav.onLine = false;
   await b.read({ fail: new TypeError("Failed to fetch") });
   await b.read({ fail: new TypeError("Failed to fetch") });
   assert.equal(b.on(), true);
-  assert.deepEqual(b.lines(), OFFLINE);
-  // the connection is back and the board still does not answer: the board's words
+  assert.deepEqual(b.lines(), AWAY, "the board's page said the Mac was offline when it is the board that did not answer");
+  b.windowFire("offline");
+  assert.deepEqual(b.lines(), AWAY);
   b.nav.onLine = true;
   b.windowFire("online");
   assert.deepEqual(b.lines(), AWAY);
-  b.nav.onLine = false;
-  b.windowFire("offline");
-  assert.deepEqual(b.lines(), OFFLINE);
-  // the board answers as the connection returns: the cover goes on its second, never held up by the words changing
+  // the board answers: the cover goes on its second, the connection coming and going changing nothing
   b.c.advance(5000);
-  b.nav.onLine = true;
   await b.read({ run: "E1", code: "A", same: true });
   b.windowFire("online");
   assert.equal(b.on(), false, "the connection returning kept the cover up");

@@ -120,9 +120,11 @@ const DOWN_PAGE = `<!doctype html>
   #serverdown .say{position:relative; padding-left:1.4em; text-align:left}
   #serverdown p{margin:0; position:relative}
   #serverdown svg, #serverdown .spin{position:absolute; right:100%; top:.225em; width:1em; height:1em; margin-right:.4em}
-  /* the count is out of the flow where it stands, under the words, so the box
-     is one line tall and the words stay at the middle of the screen */
-  #serverdown .retry{position:absolute; white-space:nowrap}
+  /* the count is a line of no height where it stands, under the words, its
+     words drawn past that edge: the box is one line tall, so the words stay at
+     the middle of the screen, and as wide as the wider of the two lines, so the
+     pair of them stand in the middle of it however long the second is */
+  #serverdown .retry{height:0; overflow:visible; white-space:nowrap}
   /* the card spinner's mark, turn and fade (card-tokens.css .cardspin, and
      Home's refresh marker), written out because this screen has no sheet */
   #serverdown .spin{opacity:0}
@@ -163,10 +165,12 @@ ${DOWN_MARKUP}
   // page's own words are not waited for: the reload asks for them again
 ${downRetry}
 ${downWords}
-  // what the screen says follows the connection: the phone's own words while it has none
-  const screen = document.getElementById("serverdown");
-  const face = () => downWords(screen, navigator.onLine === false ? "phone" : "board",
-    new URLSearchParams(location.search).get("mac") === "1" ? "Mac" : "phone");
+${downOffline}
+  // what the screen says follows the connection: the phone's own words while it has none. the
+  // element is not named screen: a const of that name in this script stands in the way of the
+  // page's global, which the installed app's line above reads (screen.height)
+  const downScreen = document.getElementById("serverdown");
+  const face = () => downWords(downScreen, downOffline() ? "phone" : "board");
   face();
   addEventListener("online", face);
   addEventListener("offline", face);
@@ -272,26 +276,36 @@ function downRetry(line, ask){
 
    The screen says what its page knows and nothing more. mode is "board" (the board
    did not answer, whatever the cause), "phone" (the device has no connection:
-   navigator.onLine is false, which says so for certain), "page" (the page's own
-   script threw before its first board, the board having sent it), "signin" or
-   "refused" (the board answered and turned the page away). device is the word for
-   what the page runs on, phone or Mac. A screen that waits on the person or the
+   navigator.onLine is false, which says so for certain, on a page that reaches the
+   board over the network), "page" (the page's own script threw before its first
+   board, the board having sent it), "signin" (the board answered that the sign-in
+   is not taken, and a reopened app signs in again) or "refused" (a reading was
+   answered with a 403, which no route of the board gives a reading: what refused
+   it is not known, and nothing the person can do is known to help, so it says
+   only that, and goes on trying). A screen that waits on the person or the
    connection, and not on a count, has no count and no spinner (.still). Lines that
    wait end with "…" and no full stop. */
-function downWords(screen, mode, device){
-  const again = "Trying again", leave = "Close the app and open it again";
+function downWords(screen, mode){
+  const again = "Trying again";
   const words = {
     board: ["Your board isn't answering", again],
-    phone: ["Your " + device + " is offline", "Waiting for a connection …"],
+    phone: ["Your phone is offline", "Waiting for a connection …"],
     page: ["This page didn't start", again],
-    signin: ["This " + device + " needs to sign in again", leave],
-    refused: ["The board refused this " + device, leave],
+    signin: ["This phone needs to sign in again", "Close the app and open it again"],
+    refused: ["This phone's request was refused", again],
   };
   const says = words[mode] || words.board;
   const first = screen.querySelector("p").lastChild, second = screen.querySelector(".retry").childNodes[1];
   first.textContent = says[0];
   second.textContent = says[1];
-  screen.classList.toggle("still", mode === "phone" || mode === "signin" || mode === "refused");
+  screen.classList.toggle("still", mode === "phone" || mode === "signin");
+}
+/* WHETHER THE PAGE HAS NO CONNECTION AND NEEDS ONE. Never run in the worker, as
+   downWords. The Mac's own address (the Mac board's window, and the phone page in
+   its narrow view) reaches the board with no network, so Wi-Fi being off says
+   nothing of it. */
+function downOffline(){
+  return navigator.onLine === false && !/^(localhost|127\.[\d.]+|\[::1\])$/.test(location.hostname);
 }
 
 function bounded(request, ms) {

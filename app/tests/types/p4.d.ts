@@ -236,7 +236,7 @@ interface PhonePageGuardContext {
     addEventListener(type: string, fn: (event?: unknown) => void): void;
   };
   addEventListener(type: string, fn: (event?: unknown) => void): void;
-  location: { href: string; search: string; reload(): void };
+  location: { href: string; search: string; hostname: string; reload(): void };
   fetch(url: string, init: RequestInit): Promise<unknown>;
 }
 // the page phone-page-guard.test.cts's startPage() hands each test: the clock, the body's
@@ -249,6 +249,7 @@ interface PhonePageGuardPage {
   line: PhonePageGuardLine;
   screen: PhoneDownScreenFake;
   navigator: { onLine: boolean };
+  place: { hostname: string };
   listeners: { window: PhonePageGuardListeners; document: PhonePageGuardListeners };
   tries: PhonePageGuardTry[];
   reloads: number;
@@ -706,7 +707,7 @@ interface PhoneServerDownRetryPageContext {
   [global: string]: any;
   document: {
     hidden: boolean;
-    documentElement: { style: { setProperty(): void } };
+    documentElement: { style: { setProperty(name: string, value: string): void } };
     head: { appendChild(): void };
     createElement: () => { addEventListener(): void };
     querySelector(selector: string): PhoneServerDownRetryLine | null;
@@ -736,6 +737,7 @@ interface PhoneServerDownRetryLinkPage {
   line: PhoneServerDownRetryLine;
   screen: PhoneDownScreenFake;
   nav: { onLine: boolean };
+  place: { hostname: string };
   drawn: boolean;
   polls: { at: number; resolve: (value?: unknown) => void }[];
   reloads: number;

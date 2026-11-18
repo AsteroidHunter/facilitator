@@ -25,12 +25,16 @@ const lostFiles = [
 let pageRetry: DownRetry | null = null;
 // what the page knows beyond the board not answering, for the white screen's words:
 // "page" (its own script threw before the first board), "signin" or "refused" (the
-// board answered and turned it away). null is the board not answering. the device
-// having no connection comes before them all (downFace), since nothing else can be told then
+// board answered and turned it away). null is the board not answering. the phone having
+// no connection comes before them all (downFace), since nothing else can be told then
 let downWhy: string | null = null;
+// whether the page has no connection and needs one to reach the board: the Mac's own address
+// (the Mac board's window, and the phone page in its narrow view) is reached with no network
+function downOffline(){
+  return navigator.onLine === false && !/^(localhost|127\.[\d.]+|\[::1\])$/.test(location.hostname);
+}
 function downFace(){
-  downWords(document.getElementById("serverdown")!, navigator.onLine === false ? "phone" : downWhy || "board",
-    new URLSearchParams(location.search).get("mac") === "1" ? "Mac" : "phone");
+  downWords(document.getElementById("serverdown")!, downOffline() ? "phone" : downWhy || "board");
 }
 // drewBoard is declared further down; until the script has got there it cannot
 // be read, and no board has been drawn
@@ -4346,26 +4350,29 @@ function downRetry(line: Element, ask: () => Promise<boolean>): DownRetry{
 
    The screen says what its page knows and nothing more. mode is "board" (the board
    did not answer, whatever the cause), "phone" (the device has no connection:
-   navigator.onLine is false, which says so for certain), "page" (the page's own
-   script threw before its first board, the board having sent it), "signin" or
-   "refused" (the board answered and turned the page away). device is the word for
-   what the page runs on, phone or Mac. A screen that waits on the person or the
+   navigator.onLine is false, which says so for certain, on a page that reaches the
+   board over the network), "page" (the page's own script threw before its first
+   board, the board having sent it), "signin" (the board answered that the sign-in
+   is not taken, and a reopened app signs in again) or "refused" (a reading was
+   answered with a 403, which no route of the board gives a reading: what refused
+   it is not known, and nothing the person can do is known to help, so it says
+   only that, and goes on trying). A screen that waits on the person or the
    connection, and not on a count, has no count and no spinner (.still). Lines that
    wait end with "…" and no full stop. */
-function downWords(screen: Element, mode: string, device: string){
-  const again = "Trying again", leave = "Close the app and open it again";
+function downWords(screen: Element, mode: string){
+  const again = "Trying again";
   const words: Record<string, string[]> = {
     board: ["Your board isn't answering", again],
-    phone: ["Your " + device + " is offline", "Waiting for a connection …"],
+    phone: ["Your phone is offline", "Waiting for a connection …"],
     page: ["This page didn't start", again],
-    signin: ["This " + device + " needs to sign in again", leave],
-    refused: ["The board refused this " + device, leave],
+    signin: ["This phone needs to sign in again", "Close the app and open it again"],
+    refused: ["This phone's request was refused", again],
   };
   const says = words[mode] || words.board;
   const first = screen.querySelector("p")!.lastChild!, second = screen.querySelector(".retry")!.childNodes[1];
   first.textContent = says[0];
   second.textContent = says[1];
-  screen.classList.toggle("still", mode === "phone" || mode === "signin" || mode === "refused");
+  screen.classList.toggle("still", mode === "phone" || mode === "signin");
 }
 // a try is one reading, answered when the screen has gone with it
 const downCount = downRetry(document.querySelector("#serverdown .retry")!,
@@ -4540,7 +4547,6 @@ function versionSeen(version: string){
 const PAGE_RELOAD_MARK = "facilitator-page-reload";
 const restart = restartCover({
   root: document.body,
-  device: macHost ? "Mac" : "phone",
   kept: PAGE_RELOAD_MARK,
   typing: typingHere,
   leaving(){

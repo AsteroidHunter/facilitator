@@ -98,11 +98,12 @@ async function startPage({ loaded = ALL, hidden = false }: { loaded?: Record<str
   const line = fakeLine();
   const screen = fakeScreen();
   const navigator = { onLine: true };
+  const place = { href: "https://board.test/m?box=1.1", search: "", hostname: "board.tail1234.ts.net" };
   const listeners: { window: PhonePageGuardListeners; document: PhonePageGuardListeners } = { window: {}, document: {} };
   // every listener a page adds to an event runs when it fires, as in a browser
   const added: Record<string, ((event?: unknown) => void)[]> = {};
   const page: PhonePageGuardPage = {
-    clock, classes, line, screen, navigator, listeners, tries: [], reloads: 0, error: null,
+    clock, classes, line, screen, navigator, place, listeners, tries: [], reloads: 0, error: null,
     down: () => classes.has("down"),
     fire: (type, event) => listeners.window[type](event),
   };
@@ -123,13 +124,13 @@ async function startPage({ loaded = ALL, hidden = false }: { loaded?: Record<str
       (added[type] ||= []).push(fn);
       listeners.window[type] = event => { for (const each of added[type]) each(event); };
     },
-    location: { href: "https://board.test/m?box=1.1", search: "", reload: () => { page.reloads += 1; } },
+    location: Object.assign(place, { reload: () => { page.reloads += 1; } }),
     fetch: (url, init) => new Promise((resolve, reject) => { page.tries.push({ url, init, resolve, reject }); }),
   };
   page.context = context;
   const script = [
     functionText(html, "function downRetry(line, ask){"),
-    functionText(html, "function downWords(screen, mode, device){"),
+    functionText(html, "function downWords(screen, mode){"),
     html.slice(from, to),
     "let drewBoard = false;",
   ].join("\n");
@@ -258,6 +259,19 @@ test("the white screen says what the page knows: the board, the page, or a phone
   files.navigator.onLine = true;
   files.fire("online", {});
   assert.deepEqual(files.screen.said(), ["Your board isn't answering", "Trying again"]);
+});
+
+test("a page on the Mac's own address says nothing of the connection: the board is reached with no network", async () => {
+  for (const hostname of ["127.0.0.1", "localhost"]) {
+    const page = await startPage();
+    page.place.hostname = hostname;
+    page.navigator.onLine = false;
+    page.fire("error", { message: "Uncaught TypeError: early" });
+    assert.deepEqual(page.screen.said(), ["This page didn't start", "Trying again"], `${hostname}: Wi-Fi being off was called a lost connection`);
+    page.fire("offline", {});
+    assert.deepEqual(page.screen.said(), ["This page didn't start", "Trying again"]);
+    assert.equal(page.screen.classes.has("still"), false);
+  }
 });
 
 test("a page offline when its script throws says so at once", async () => {

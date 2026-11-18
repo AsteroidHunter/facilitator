@@ -9467,7 +9467,6 @@ async function readState(same = false, pause: (() => Promise<unknown>) | null = 
 const BOARD_RELOAD_MARK = "facilitator-board-reload";
 const restart = restartCover({
   root: document.body,
-  device: "Mac",
   kept: BOARD_RELOAD_MARK,
   typing: () => {
     let at = document.activeElement as PageElement | null;

@@ -14474,9 +14474,11 @@ function appMoveView(host: HTMLElement, opts: AppMoveViewOptions): AppMoveViewAp
 // under it (AWAY_WORDS): a board that is restarting, a phone on a poor road and a
 // Mac that is asleep all look the same to the page, and nothing tells a page before
 // a restart. The one thing it can tell is that its own device has no connection
-// (navigator.onLine is false): then it says "Your phone is offline" (or Mac, as o.device
-// names it) with "Waiting for a connection …" under it, and goes back to the
-// board's words when the connection is back, while the board still does not answer.
+// (navigator.onLine is false) and reaches the board over the network, as the phone does:
+// then it says "Your phone is offline" with "Waiting for a connection …" under it, and
+// goes back to the board's words when the connection is back, while the board still
+// does not answer. A page on the Mac's own address (127.0.0.1, localhost) reaches the
+// board with no network, so it never says so: the Mac having no Wi-Fi is no word on the board.
 // It says "Your board is restarting …" with "Back in a moment" under it
 // (RESTART_WORDS) only when an answered reading names another run of the board
 // (epoch) than the last one did: the board has restarted, quicker than those
@@ -14518,6 +14520,9 @@ const COVER_MIN_MS = 1000;
 const COVER_FADE_MS = 300;
 const RELOAD_SAY_MS = 1000;
 const AWAY_WORDS = ["Your board isn't answering", "Trying again …"];
+const OFFLINE_WORDS = ["Your phone is offline", "Waiting for a connection …"];
+// the addresses a page reaches the board on with no network at all
+const LOOPBACK_HOST = /^(localhost|127\.[\d.]+|\[::1\])$/;
 const RESTART_WORDS = ["Your board is restarting …", "Back in a moment"];
 const UPDATED_WORDS = ["Facilitator was updated.", "Reloading …"];
 // the two line drawings, each on a 24 grid with a 2 stroke, round caps and joins,
@@ -14546,10 +14551,10 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
   cover.appendChild(say);
   o.root.appendChild(cover);
   const spin = makeCardSpinner();
-  // the words for a device with no connection, and whether it has none: false is the one
-  // answer the browser can be trusted with
-  const offlineWords = ["Your " + (o.device || "phone") + " is offline", "Waiting for a connection …"];
-  const offline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+  // whether the device has no connection: false is the one answer the browser can be trusted
+  // with, and it means nothing to a page that reaches the board on the Mac's own address
+  const offline = () => typeof navigator !== "undefined" && navigator.onLine === false &&
+    !(typeof location !== "undefined" && LOOPBACK_HOST.test(location.hostname));
   let awayReads = 0, run: string | null = null;
   let shown: string[] | null = null, at = 0, timer: number | null = null, turn: number | null = null, faded: number | null = null;
   let mark: string | null = null, wanted: string | null = null, reloading = false, composing = false, listening = false;
@@ -14608,8 +14613,8 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
   // the words follow the connection while the board does not answer: the device has none, or has it
   // again. the cover's own timers are left as they are, so a cover that is going stays going
   const connection = () => {
-    const now = offline() ? offlineWords : AWAY_WORDS;
-    if ((shown === AWAY_WORDS || shown === offlineWords) && shown !== now){ shown = now; write(now); }
+    const now = offline() ? OFFLINE_WORDS : AWAY_WORDS;
+    if ((shown === AWAY_WORDS || shown === OFFLINE_WORDS) && shown !== now){ shown = now; write(now); }
   };
   if (typeof window !== "undefined" && typeof window.addEventListener === "function"){
     window.addEventListener("online", connection);
@@ -14624,7 +14629,7 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
       awayReads++;
       if (awayReads < AWAY_READS || reloading) return;
       if (o.back?.()) hide();
-      else show(offline() ? offlineWords : AWAY_WORDS);
+      else show(offline() ? OFFLINE_WORDS : AWAY_WORDS);
     },
     // a reading the board answered, and the run of the board it names
     answered(named){
