@@ -12850,9 +12850,12 @@ const trustAsking = new Set<string>();
 // holds the opening of a project's board until its folder is trusted. answers
 // true when the opening waits: go runs once the question is said yes to, and no,
 // if given, runs when it is said no to, the cross or Escape. answers false when
-// the board may open at once
+// the board may open at once. a lane the reading names as trusted (trustedLanes,
+// the board's own record) opens at once: asking the board about it would only
+// put a round trip, seconds on a slow phone connection, before the switch
 function trustHold(state: HostState | null, lane: string, go: () => void, no?: (() => void) | null, opts?: FolderPickerOptions){
   if (trustedProjects.has(lane)) return false;
+  if (state && Array.isArray(state.trustedLanes) && state.trustedLanes.includes(lane)) return false;
   const folder = projectFolder(state, lane);
   if (!folder) return false;
   if (trustAsking.has(lane)) return true;
