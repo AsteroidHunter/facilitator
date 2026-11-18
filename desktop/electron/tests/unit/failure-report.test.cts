@@ -111,7 +111,7 @@ test("the Mac's version reads as the board reads it", () => {
   assert.equal(macosVersion(""), "");
 });
 
-const RUN = "\x1b[1m1. Claude Code or Codex\x1b[0m\n───────────────────────\n\nDo you use Claude Code? (y / n) y\n" +
+const RUN = "\x1b[1m1. Your plan\x1b[0m\n────────────\n\nDo you have a paid Claude plan? (y / n) y\n" +
   "\x1b[1m2. Python\x1b[0m\n─────────\n\nSetup installs what Facilitator needs.\nprogress 10%\rprogress 90%\r\n" +
   "⚠ uv could not install Python.\n  Last lines from uv:\n    error: timed out\n  See the output above, then try again.\n";
 

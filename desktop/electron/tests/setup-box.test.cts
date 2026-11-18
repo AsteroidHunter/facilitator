@@ -28,10 +28,10 @@ after(() => owner.check());
 if (!fs.existsSync(h.RELEASE_APP))
   throw new Error(`no release build at ${h.RELEASE_APP}; run: npm --prefix desktop/electron run build:release`);
 
-const USE_CLAUDE = "Do you use Claude Code? (y / n)";
-const USE_CODEX = "Do you use Codex? (y / n)";
-const NEEDS = "Facilitator needs Claude Code or Codex. Press Check again once you use one of them.";
-const INSTALL_PAGES = "Claude Code: code.claude.com/docs/en/setup Codex: learn.chatgpt.com/docs/codex/cli";
+const USE_CLAUDE = "Do you have a paid Claude plan? (y / n)";
+const USE_CODEX = "Do you have a ChatGPT plan? (y / n)";
+const NEEDS = "Facilitator needs a paid Claude plan or a ChatGPT plan. Press Check again once you have one.";
+const INSTALL_PAGES = "Claude plans: claude.com/pricing ChatGPT plans: chatgpt.com/pricing";
 const PHONE = "Would you like to use the phone client? (y / n)";
 const BOTH = "Is Tailscale installed on both your devices? (y / n)";
 const SHOTS = process.env.SETUP_SHOTS || "";
@@ -315,7 +315,7 @@ test("a board set up earlier is moved in with the move's steps in the setup box,
         assert.ok(next > at, `${step} is missing or out of order: ${all}`);
         at = next;
       }
-      assert.doesNotMatch(all, /Claude Code or Codex|█|Python|Mobile app/);
+      assert.doesNotMatch(all, /Your plan|█|Python|Mobile app/);
       await shot(info, "moved.png");
       await h.waitFor(() => send(info, { do: "window" }, 5000), f => f.url.startsWith(info.origin + "/"), 120000, 250);
       const marker = JSON.parse(fs.readFileSync(path.join(info.board, "data", ".facilitator-app-setup.json"), "utf8"));

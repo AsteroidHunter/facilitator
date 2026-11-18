@@ -47,18 +47,20 @@ function assertSections(text: string, titles: string[]) {
   assert.doesNotMatch(text, /\n\n\n/, "two blank lines in a row");
 }
 
-const INTRO = "Facilitator currently works with Claude Code and Codex.\n\n";
-const USE_CLAUDE = "Do you use Claude Code? (y / n) ";
-const USE_CODEX = "Do you use Codex? (y / n) ";
-const NEEDS = "⚠ Facilitator needs Claude Code or Codex. Run setup again once you use one of them.\n";
+const INTRO = "Facilitator works with a paid Claude plan or a ChatGPT plan.\n\n";
+const USE_CLAUDE = "Do you have a paid Claude plan? (y / n) ";
+const USE_CODEX = "Do you have a ChatGPT plan? (y / n) ";
+const NEEDS = "⚠ Facilitator needs a paid Claude plan or a ChatGPT plan. Run setup again once you have one.\n\n"
+  + "Claude plans: https://claude.com/pricing\nChatGPT plans: https://chatgpt.com/pricing\n";
 
-test("no to both stops with the line that says an agent is needed, changes nothing, and downloads nothing", async () => {
+test("no to both stops with the line that says a plan is needed, the two plan pages, changes nothing, and downloads nothing", async () => {
   await using({}, async f => {
     const { code, text } = await f.terminal([[USE_CLAUDE, "n"], [USE_CODEX, "n"]], [], { answers: "" });
     assert.equal(code, 1, text);
-    assert.ok(text.includes("1. Claude Code or Codex\n───────────────────────\n\n" + INTRO
+    assert.ok(text.includes("1. Your plan\n────────────\n\n" + INTRO
       + `${USE_CLAUDE}n\n${USE_CODEX}n\n\n${NEEDS}`), text);
-    assert.ok(text.endsWith(NEEDS), "nothing follows the needs line:\n" + text);
+    assert.ok(text.endsWith(NEEDS), "nothing follows the plan pages:\n" + text);
+    assert.doesNotMatch(text, /terminal|install Claude|install Codex|docs\/en\/setup|codex\/cli/i, "no Terminal and no CLI install pages");
     assert.doesNotMatch(text, /2\. Python/);
     assert.deepEqual(await f.calls(), [], "nothing was looked up, run or downloaded");
     await assertNothingChanged(f);
@@ -75,7 +77,7 @@ test("the four answers: yes and no, no and yes, both yes each go on and name the
       const { code, text, unsent } = await f.terminal([[PHONE, "n"]], [], { answers });
       assert.equal(code, 0, `${answers}: ${text}`);
       assert.deepEqual(unsent, []);
-      assert.ok(text.includes("1. Claude Code or Codex\n───────────────────────\n\n" + INTRO
+      assert.ok(text.includes("1. Your plan\n────────────\n\n" + INTRO
         + `${USE_CLAUDE}${answers[0]}\n${USE_CODEX}${answers[1]}\n\n`), text);
       assert.deepEqual((await f.calls()).filter(line => line.startsWith("agents ")), [call]);
       for (const name of ["Claude Code", "Codex"]) {
@@ -175,7 +177,7 @@ test("a full run with no phone client makes the private environment and the comm
     const { code, text, unsent } = await f.terminal([[PHONE, "n"]]);
     assert.equal(code, 0, text);
     assert.deepEqual(unsent, []);
-    assertSections(text, ["1. Claude Code or Codex", "2. Python", "3. Mobile app"]);
+    assertSections(text, ["1. Your plan", "2. Python", "3. Mobile app"]);
     assert.ok(text.includes("2. Python\n─────────\n\n"
       + "Setup installs what Facilitator needs when it is missing.\n\n"
       + "✓ uv found.\n"), text);
@@ -274,7 +276,7 @@ test("a run with no terminal asks nothing, treats the phone client as no, and sa
   await using({}, async f => {
     const { code, text } = await f.piped();
     assert.equal(code, 0, text);
-    assertSections(text, ["1. Claude Code or Codex", "2. Python", "3. Mobile app"]);
+    assertSections(text, ["1. Your plan", "2. Python", "3. Mobile app"]);
     assert.ok(text.includes("3. Mobile app\n─────────────\n\n⊘ Skipped the phone client: there is no interactive terminal.\n\n"
       + "✓ facilitator command and agent skill installed\n"), text);
     assert.doesNotMatch(text, /Would you like|Is Tailscale|3\.1 Tailscale|3\.2 App password|App password|Tailscale/);
@@ -580,7 +582,7 @@ test("a file already on the facilitator command's name stops the run in plain li
     await fs.writeFile(bin, "something else\n");
     const { code, text } = await f.piped();
     assert.equal(code, 1, text);
-    assert.ok(text.includes("Do you use Codex? (y / n) n\n\n"
+    assert.ok(text.includes("Do you have a ChatGPT plan? (y / n) n\n\n"
       + `⚠ The facilitator command could not be set up: a file already exists at ${bin}.\n\n`
       + "Move or remove that file, then run ./install.sh again. Nothing was changed.\n"), text);
     assert.doesNotMatch(text, /Leaving it untouched|\n {2}\S/, "an indented line was printed");
@@ -724,8 +726,8 @@ test("in the app: no banner, the box begins with the two paragraphs, step 2 says
     assert.equal(code, 0, text);
     assert.deepEqual(unsent, []);
     // each paragraph is one line, which the app's window breaks by word at the width of its box
-    assert.ok(text.startsWith("Facilitator is an opinionated and minimalist interface for interacting with claude or codex on the terminal.\n\n"
-      + "Facilitator's UI is designed to help you ship more by atomizing your builds and orchestrating several subagents.\n\n1. Claude Code or Codex\n"), text);
+    assert.ok(text.startsWith("Facilitator is an opinionated and minimalist interface for interacting with Claude Code or Codex.\n\n"
+      + "Facilitator's UI is designed to help you ship more by atomizing your builds and orchestrating several subagents.\n\n1. Your plan\n"), text);
     assert.doesNotMatch(text, /█|installer\n|uv |Next steps/);
     assert.ok(text.includes("2. Python\n─────────\n\nSetup installs what Facilitator needs when it is missing.\n\n"
       + "✓ Python 3.14 is inside the app.\n"), text);
@@ -753,21 +755,21 @@ test("in the app, the two questions are read from the keys the box passes on, wi
   }
 });
 
-// in the app, a person who uses neither: the line names the window's Check again, and the
-// official install pages follow it, each shown without its https:// so it fits one line of
-// the box, and each a link (OSC 8) to the whole address, which the box opens in the browser
+// in the app, a person who has neither plan: the line names the window's Check again, and the
+// plan pages follow it, each shown without its https:// so it fits one line of the box, and
+// each a link (OSC 8) to the whole address, which the box opens in the browser
 const link = (url: string) => `\x1b]8;;${url}\x07${url.replace(/^https:\/\//, "")}\x1b]8;;\x07`;
-const NEEDS_APP = "⚠ Facilitator needs Claude Code or Codex. Press Check again once you use one of them.\n\n"
-  + `Claude Code: ${link("https://code.claude.com/docs/en/setup")}\n`
-  + `Codex: ${link("https://learn.chatgpt.com/docs/codex/cli")}\n\n`;
+const NEEDS_APP = "⚠ Facilitator needs a paid Claude plan or a ChatGPT plan. Press Check again once you have one.\n\n"
+  + `Claude plans: ${link("https://claude.com/pricing")}\n`
+  + `ChatGPT plans: ${link("https://chatgpt.com/pricing")}\n\n`;
 
-test("in the app, no to both stops with the line that says an agent is needed, the two install pages and status 3, which the window answers with Check again; the next run asks both again", async () => {
+test("in the app, no to both stops with the line that says a plan is needed, the two plan pages and status 3, which the window answers with Check again; the next run asks both again", async () => {
   await using({}, async f => {
     await inApp(f);
     const { code, text } = await f.terminal(asked("n", "n"), [], { answers: "" });
     assert.equal(code, 3, text);
     assert.ok(text.endsWith(`${USE_CLAUDE_APP}n\n${USE_CODEX_APP}n\n\n${NEEDS_APP}`), JSON.stringify(text));
-    assert.doesNotMatch(text, /2\. Python|install\.sh|Run setup again/);
+    assert.doesNotMatch(text, /2\. Python|install\.sh|Run setup again|terminal|docs\/en\/setup|codex\/cli/i);
     assert.deepEqual(await f.calls(), [], "nothing was run or downloaded");
     assert.equal(await f.has(path.join(f.data, "run.config.json")), false, "nothing was made");
     // Check again runs the script again from its start: both questions, then it goes through
@@ -913,7 +915,7 @@ test("the app-mode switch is not in the help text", async () => {
 // a person who already has a board, in an older cloned Facilitator this Mac's links lead to,
 // gets the same box: the two paragraphs, then the steps that move that board into the app in
 // place of the setup's own, each shown as it runs, and the run ends with the board starting
-const APP_ABOUT = "Facilitator is an opinionated and minimalist interface for interacting with claude or codex on the terminal.\n\n"
+const APP_ABOUT = "Facilitator is an opinionated and minimalist interface for interacting with Claude Code or Codex.\n\n"
   + "Facilitator's UI is designed to help you ship more by atomizing your builds and orchestrating several subagents.\n";
 const rule = (title: string) => `\n${title}\n${"─".repeat(title.length)}\n\n`;
 const MOVED = "\n✦ Your cards and settings are now in the Facilitator app!\n\nStarting the board\n";
@@ -948,7 +950,7 @@ test("in the app, a board set up earlier is moved in with the move's steps in pl
       + "✓ Your agents now use the Facilitator skill from the app.\n"
       + MOVED);
     // none of the setup's steps ran: no question, no download, no Python step
-    assert.doesNotMatch(text, /Claude Code or Codex|\(y.\/.n\)|Python|Mobile app|Facilitator is ready/);
+    assert.doesNotMatch(text, /Your plan|\(y.\/.n\)|Python|Mobile app|Facilitator is ready/);
     assert.deepEqual(await f.calls(), [], "nothing was run or downloaded");
     // the board is in the app, with the setup's marker the move wrote, naming where it came from
     assert.equal(await fs.readFile(path.join(f.data, "state.json"), "utf8"), JSON.stringify({ cards: [] }));
@@ -973,7 +975,7 @@ test("in the app, a move step that cannot finish stops with its reason and statu
     assert.equal(stopped.code, 1, stopped.text);
     assert.ok(stopped.text.endsWith(`✓ Found your board in ${old}.\n` + rule("2. Stopping your board")
       + `⚠ The old board in ${old} could not be stopped: the old board would not stop\n`), stopped.text);
-    assert.doesNotMatch(stopped.text, /3\. Copying|Claude Code or Codex|Starting the board/);
+    assert.doesNotMatch(stopped.text, /3\. Copying|Your plan|Starting the board/);
     for (const file of ["state.json", ".facilitator-app-setup.json", ".moved-from.json"]) assert.equal(await f.has(path.join(f.data, file)), false, file);
     assert.equal(await f.has(path.join(old, "data", ".moved-to-app.json")), false);
     // Try again runs the script again from its start: the look finds the board again and moves it

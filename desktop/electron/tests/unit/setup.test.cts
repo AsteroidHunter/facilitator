@@ -2,7 +2,7 @@
 // means, and when a release build moves itself into Applications; the board's first
 // page after the setup moved in a board set up earlier, which is asked to open on home
 // (main.js's own setupDone, boardPage and commit, run in a vm); and, in a vm too, the
-// setup page that could not start, the install pages its box opens, the Python the
+// setup page that could not start, the plan pages its box opens, the Python the
 // installer is handed, and the raw line of a step that failed without saying why, in the
 // status view
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -86,7 +86,7 @@ test("only https addresses on the four sign-in hosts, with no user name or port,
                      "https://claude.com@example.org/x", "https://user@claude.com/x", "https://user:pw@claude.com/x", "https://claude.com:8443/x",
                      "https://claude.com:443@evil.example/x", "https://sub.claude.com/x", "https://auth.openai.com.evil.test/x", "https://claude.com./x",
                      "file:///etc/passwd", "javascript:alert(1)", "claude.com", "", "https://", "ftp://claude.com/x",
-                     "https://code.claude.com/docs/en/setup", LINKS[0]]) assert.equal(isSignInAddress(url), false, url);
+                     "https://code.claude.com/docs/en/setup", LINKS[1]]) assert.equal(isSignInAddress(url), false, url);
   for (const value of [undefined, null, 42, {}, ["https://claude.com/"]]) assert.equal(isSignInAddress(value), false, String(value));
 });
 
@@ -290,17 +290,18 @@ test("the setup view loads its page again for that page alone and never while th
   assert.deepEqual(reloads, ["reload"], "the page was loaded again under a running installer");
 });
 
-test("the box opens the two official install pages outside the app and nothing else", () => {
+test("the box opens the two plan pages outside the app and nothing else", () => {
   const { handlers, page, opened } = setupView();
   const open = handlers.get("facilitator-setup-open")!;
   for (const url of LINKS) open({ sender: page }, url);
   for (const url of ["https://example.com/", "file:///etc/passwd", LINKS[0] + "?x", 42]) open({ sender: page }, url);
   open({ sender: {} }, LINKS[0]);
   assert.deepEqual(opened, LINKS.map(url => `${url} setup-link`));
-  assert.deepEqual(LINKS, ["https://code.claude.com/docs/en/setup", "https://learn.chatgpt.com/docs/codex/cli"]);
-  // the installer prints the same two addresses (keep in step)
+  assert.deepEqual(LINKS, ["https://claude.com/pricing", "https://chatgpt.com/pricing"]);
+  // the installer prints the same two addresses (keep in step), and no page to install a program
   const install = fs.readFileSync(path.join(__dirname, "..", "..", "..", "..", "install.sh"), "utf8");
-  assert.ok(install.includes(`CLAUDE_CODE_URL='${LINKS[0]}'`) && install.includes(`CODEX_URL='${LINKS[1]}'`));
+  assert.ok(install.includes(`CLAUDE_PLANS_URL='${LINKS[0]}'`) && install.includes(`CHATGPT_PLANS_URL='${LINKS[1]}'`));
+  assert.doesNotMatch(install, /docs\/en\/setup|docs\/codex\/cli|CLAUDE_CODE_URL|CODEX_URL/);
   // the box hands a link it is clicked on to the page that made it, which hands it to the app, which opens it outside
   assert.match(fs.readFileSync(path.join(SRC, "setup", "sign-in-box.js"), "utf8"), /linkHandler: \{ activate: \(event, uri\) => tell\.open\(uri\) \}/);
   assert.match(fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8"), /open: uri => bridge\.open\(uri\)/);

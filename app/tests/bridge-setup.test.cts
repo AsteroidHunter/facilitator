@@ -22,7 +22,7 @@ const BANNER_LINES = 6; // five rows of letters and the line under them
 const ABOUT = [
   "",
   "Facilitator is an opinionated and minimalist interface for",
-  "interacting with claude or codex on the terminal.",
+  "interacting with Claude Code or Codex.",
   "",
   "Facilitator's UI is designed to help you ship more by atomizing your",
   "builds and orchestrating several subagents.",
