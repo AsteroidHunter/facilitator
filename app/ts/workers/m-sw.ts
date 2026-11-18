@@ -1,7 +1,7 @@
 /* The phone page's service worker: what lets /m be added to a home screen and
    what shows a notification when a browser hands it the board's push (iOS 18.4
    and later shows the board's notifications itself and never runs this; see the
-   push listener).
+   push listener, and cardOrPage for what its tap does).
 
    The page navigation must reach the server, because the server may return
    either the board or the sign-in page. It is never kept and never answered
@@ -422,7 +422,10 @@ self.addEventListener("fetch", event => {
   // server is asked every time, and the down screen stands in only when it
   // cannot answer.
   if (request.mode === "navigate") {
-    if (url.pathname === "/m") event.respondWith(openPage(request));
+    if (url.pathname === "/m") {
+      const box = cardAsked(url);
+      event.respondWith(box ? cardOrPage(event, box) : openPage(request));
+    }
     return;
   }
   /* The only things read from the copy before the server is asked. The squid
@@ -522,9 +525,9 @@ function tapWindows(windows: readonly WindowClient[]) {
 // What one tap did, kept and sent like a push's record. It is written after the
 // tap has been acted on and never throws. The notification's own time is the
 // one the push handler gave it, or the browser's if an older worker showed it.
-async function tapNote(notification: Notification, tap: string, box: unknown, began: number, seen: TapSeen) {
+async function tapNote(notification: Notification | null, tap: string, box: unknown, began: number, seen: TapSeen) {
   try {
-    const shownAt = Number(notification.data && notification.data.shown) || Number(notification.timestamp) || 0;
+    const shownAt = Number(notification?.data && notification.data.shown) || Number(notification?.timestamp) || 0;
     const record: PushLogRecord = {
       kind: "notifytap", at: began, tap,
       box: typeof box === "string" && box.length <= 32 && TAP_BOX.test(box) ? box : "",
@@ -555,6 +558,86 @@ async function tapReadyNote(tap: string, box: unknown, began: number, windows?: 
     }
     await pushLogNote(record, true);
   } catch (error) {}
+}
+
+/* A tap on a notification the phone shows itself (iOS 18.4 and later, see the
+   push listener) never runs notificationclick. It loads the address the board
+   sent, /m?box=<card>, in the window the app is already in, which leaves a page
+   behind the board, and the phone then takes a swipe from the left edge as "go
+   back" and no longer opens the drawer. So a navigation to that address, with
+   the page already open, is not loaded: the card is handed to the open page, as
+   a tap handed it above, and the navigation is answered with 204, which the
+   browser takes as "stay where you are".
+
+   The 204 is given only once the page says over a port that it has the card. A
+   page that cannot take it (the white screen, a page still loading, an older
+   page that never replies) leaves the navigation to load as it always did, and
+   so does an app with no page open. A page asleep in the background is handed
+   the card all the same and answers when it wakes; the navigation waits for
+   that, at most TAKE_MS.
+
+   A page asked for the address it is already at is reloading, or being sent
+   where it is, and the browser makes that load replace the page in its place
+   with nothing added behind it, so it is left to load: the page's own reloads
+   and the white screen's all go to the address the page is on. An address with
+   a tap id is the worker's own openWindow below and is never handed over. */
+const TAKE_MS = 4000;
+
+// the card an address asks for, or null when it is not a notification's
+function cardAsked(url: URL) {
+  const box = url.searchParams.get("box");
+  if (!box || url.searchParams.has("tap") || box.length > 32 || !TAP_BOX.test(box)) return null;
+  return box;
+}
+
+// two addresses of the page, the same but for what follows the #
+function sameAddress(a: string, b: string) {
+  try {
+    const first = new URL(a), second = new URL(b);
+    return first.origin === second.origin && first.pathname === second.pathname && first.search === second.search;
+  } catch (error) { return false; }
+}
+
+// Ask one page to take the card. True once it says it has, false when it says
+// it will not or says nothing within TAKE_MS.
+function handCard(client: WindowClient, box: string, tap: string) {
+  return new Promise<boolean>(resolve => {
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => done(false), TAKE_MS);
+    function done(taken: boolean) {
+      clearTimeout(timer);
+      channel.port1.close();
+      resolve(taken);
+    }
+    channel.port1.onmessage = answer => done(answer.data === true);
+    try { client.postMessage({ box, tap }, [channel.port2]); } catch (error) { done(false); }
+  });
+}
+
+// The pages of the phone this worker controls are asked in turn, the one the
+// browser says the navigation comes from first where it says, then the one in
+// front and in focus, and the first to take the card ends it.
+async function cardOrPage(event: FetchEvent, box: string) {
+  const began = Date.now();
+  let windows: readonly WindowClient[] = [];
+  try { windows = await self.clients.matchAll({ type: "window" }); } catch (error) {}
+  const open = windows.filter(client => { try { return new URL(client.url).pathname === "/m"; } catch (error) { return false; } });
+  const from = event.clientId ? open.find(client => client.id === event.clientId) : undefined;
+  if (from && sameAddress(from.url, event.request.url)) return openPage(event.request);
+  const standing = (client: WindowClient) =>
+    (client === from ? 4 : 0) + (client.focused ? 2 : 0) + (client.visibilityState === "visible" ? 1 : 0);
+  const asked = open.filter(client => !sameAddress(client.url, event.request.url)).sort((a, b) => standing(b) - standing(a));
+  if (!asked.length) return openPage(event.request);
+  const tap = tapId();
+  const seen: TapSeen = { windows: tapWindows(windows), route: "failed", focus: "none", opened: "rejected", ms: null };
+  for (const client of asked) {
+    if (!(await handCard(client, box, tap))) continue;
+    seen.route = "message";
+    event.waitUntil(tapNote(null, tap, box, began, seen));
+    return new Response(null, { status: 204 });
+  }
+  event.waitUntil(tapNote(null, tap, box, began, seen));
+  return openPage(event.request);
 }
 
 self.addEventListener("notificationclick", event => {
