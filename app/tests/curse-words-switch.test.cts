@@ -83,6 +83,7 @@ function macPage(stored: Record<string, string> = {}) {
     feedbackBox: () => ({ setReady() {} }),
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),
     settingsPick: () => ({ show() {}, close() {} }),
+    orchestratorPicks: () => ({ show() {}, close() {} }),   // the harness, model and effort picks, tested in orchestrator-picks.test.cts
     handoffField: () => ({ show() {} }),     // the auto-handoff field, tested in auto-handoff-setting.test.cts
     // the agents' sign-in rows, tested in settings-sign-in-rows.test.cts; no Mac app is behind this window
     window: {},
@@ -154,7 +155,7 @@ function phonePage({ values = {}, refuse = false }: { values?: Record<string, st
       return { ok: true, json: async () => ({ rev: 1, values: { ...board.values } }) };
     },
   });
-  vm.runInContext(between(PHONE, "// whether the reader's curse words are saved as [expletive]", "// Agents, Model:"), context);
+  vm.runInContext(between(PHONE, "// whether the reader's curse words are saved as [expletive]", "// Default orchestrator, Harness, Model and Effort:"), context);
   return {
     board, curses, sendsMask: () => context.SENT_CURSES.on,
     comeBack() { shown.visibilityState = "visible"; shown.events.visibilitychange(); },

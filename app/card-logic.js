@@ -10563,8 +10563,8 @@ function settingsOverlay(host, source, opts){
   return { open: openOverlay, close, isOpen: () => open, page, root: veil };
 }
 
-// ---- Settings, Agents: where each agent's sign-in stands, and signing in again -----------
-// Agents holds a row for Claude Code and one for Codex, above Model, saying whether the agent is
+// ---- Settings, Default orchestrator: where each agent's sign-in stands, and signing in again -----------
+// Default orchestrator holds a row for Claude Code and one for Codex, above Harness, saying whether the agent is
 // signed in: the board's reading (GET /agent-sign-ins, which asks the operator's own check), the
 // same on the Mac board, in a browser and on the phone. a row that is not signed in has a Sign in
 // button in the Mac app only (the app has the terminal the sign-in runs in, and hands the page
@@ -11055,7 +11055,8 @@ function textSizeStart(control, win = window){
 }
 
 // ---- a pick from a list -----------------------------------------------------
-// Settings, Agents holds the Model row, the same on the Mac board and the phone:
+// Settings, Default orchestrator holds the Harness, Model and Effort rows (below), the
+// same on the Mac board and the phone, each one of these:
 // button is a field like the profile's that shows the name of the entry chosen, with the
 // settings page's own chevron turned down, and a press on it opens the list of entries
 // under it in the board's menu shape, the chosen one in the press shade held, as the
@@ -11221,8 +11222,76 @@ function settingsPick(button, opts){
   };
 }
 
+// ---- the default orchestrator's harness, model and effort -----------------------
+// Settings, Default orchestrator holds the Harness, Model and Effort rows under the agents'
+// sign-in rows, the same on the Mac board and the phone: three picks from a list
+// (settingsPick) of the board's agentharness, agentmodel and agenteffort settings, which
+// the operators follow for every project (there is no harness of a project's own). Each
+// has Default first, no value saved. The Model list holds the models of the harness
+// shown (the harness Default is, first, while Default is shown), and the Effort list the
+// levels the harness's own default model, or the model picked, accepts; both come from the
+// board (GET /agent-models, agent_names.choices). A harness shown for a saved model of
+// another harness than Default's, with no harness saved, is that model's: a model saved
+// before the harness was runs on its own. A choice that leaves the model or the effort
+// shown one the new list has no entry for puts it back to Default, and every choice saves
+// all three together (opts.save) so the operators never read a half of it
+function orchestratorView(choices, saved){
+  const kept = (list, value) => (value && list.some(e => e.value === value) ? value : "");
+  if (!choices) return { harnesses: null, models: null, efforts: null, harness: "", model: "", effort: "" };
+  const own = (choices.models.find(m => m.value && m.value === saved.model) || { harness: "" }).harness || "";
+  let harness = kept(choices.harnesses, saved.harness);
+  if (!harness && !saved.harness && own && own !== choices.first) harness = kept(choices.harnesses, own);
+  const runs = harness || choices.first;
+  const models = choices.models.filter(m => !m.value || m.harness === runs);
+  const model = kept(models, saved.model);
+  const efforts = choices.efforts[model || runs] || [{ value: "", name: "Default" }];
+  return { harnesses: choices.harnesses, models, efforts, harness, model, effort: kept(efforts, saved.effort) };
+}
+function orchestratorPicks(buttons,
+                           opts){
+  let choices = null, saved = { harness: "", model: "", effort: "" };
+  const picks = {
+    harness: settingsPick(buttons.harness, { choose: value => choose("harness", value) }),
+    model: settingsPick(buttons.model, { choose: value => choose("model", value) }),
+    effort: settingsPick(buttons.effort, { choose: value => choose("effort", value) }),
+  };
+  function paint(){
+    const now = orchestratorView(choices, saved);
+    picks.harness.show(now.harnesses, now.harness);
+    picks.model.show(now.models, now.model);
+    picks.effort.show(now.efforts, now.effort);
+  }
+  function choose(which, value){
+    const now = orchestratorView(choices, saved);
+    const to = { harness: now.harness, model: now.model, effort: now.effort };
+    to[which] = value;
+    // a harness chosen takes a model of another harness back to Default here, before the view
+    // would take the model's own harness for the one shown
+    if (which === "harness" && choices){
+      const own = choices.models.find(m => m.value && m.value === to.model);
+      if (!own || own.harness !== (value || choices.first)) to.model = "";
+    }
+    const next = orchestratorView(choices, to);
+    saved = { harness: next.harness, model: next.model, effort: next.effort };
+    paint();
+    opts.save(saved);
+  }
+  return {
+    show(next, kept){
+      if (next) choices = next;
+      saved = { harness: kept.harness || "", model: kept.model || "", effort: kept.effort || "" };
+      paint();
+    },
+    close(){
+      picks.harness.close();
+      picks.model.close();
+      picks.effort.close();
+    },
+  };
+}
+
 // ---- the auto-handoff threshold ---------------------------------------------
-// Settings, Agents holds the Auto-handoff row under Model, the same on the Mac board and
+// Settings, Default orchestrator holds the Auto-handoff row under Effort, the same on the Mac board and
 // the phone: how full a conversation's context window is, in percent, when the operator
 // hands the project's conversation off to a new one. It is a field for a whole number
 // from HANDOFF_LOWEST to HANDOFF_HIGHEST with a % after it (.setnum in card-tokens.css),

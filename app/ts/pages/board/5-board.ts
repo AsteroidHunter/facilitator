@@ -10975,25 +10975,36 @@ activityStart();
     help: document.querySelector<HTMLElement>(".setspeech .sethelp")!,
     pick: choose => settingsPick(document.getElementById<HTMLButtonElement>("setspeechprov")!, { choose }),
   }, { changed: () => poll() }) : null;
-  // Agents, Model: the model the agents the board starts run on (the agentmodel setting, which
-  // the operators follow): a value of the board's list, absent for Default. the
-  // list is the board's (GET /agent-models), read when the page loads and again
-  // each time it opens, since it holds the models of the agents chosen at setup
-  const model = settingsPick(document.getElementById<HTMLButtonElement>("setmodel")!, {
-    choose: value => {
-      if (value) settingsStore.setItem("agentmodel", value);
-      else settingsStore.removeItem("agentmodel");
+  // Default orchestrator, Harness, Model and Effort: what the agents the board starts run on, for every
+  // project (the agentharness, agentmodel and agenteffort settings, which the operators follow), each a
+  // value of the board's lists, absent for Default (orchestratorPicks in card-logic.js). the lists are the
+  // board's (GET /agent-models), read when the page loads and again each time it opens, since they hold
+  // the harnesses and models chosen at setup
+  const orchestrator = orchestratorPicks({
+    harness: document.getElementById<HTMLButtonElement>("setharness")!,
+    model: document.getElementById<HTMLButtonElement>("setmodel")!,
+    effort: document.getElementById<HTMLButtonElement>("seteffort")!,
+  }, {
+    save: picks => {
+      for (const [key, value] of [["agentharness", picks.harness], ["agentmodel", picks.model], ["agenteffort", picks.effort]]){
+        if (value) settingsStore.setItem(key, value);
+        else settingsStore.removeItem(key);
+      }
     },
   });
-  let models: PickEntry[] | null = null;
-  const showModel = () => model.show(models, settingsStore.getItem("agentmodel"));
+  let orchestratorChoices: AgentChoices | null = null;
+  const showOrchestrator = () => orchestrator.show(orchestratorChoices, {
+    harness: settingsStore.getItem("agentharness") || "", model: settingsStore.getItem("agentmodel") || "",
+    effort: settingsStore.getItem("agenteffort") || "" });
   const readModels = () => fetch("/agent-models").then(r => (r.ok ? r.json() : null))
-    .then((answer: { models?: PickEntry[] } | null) => {
-      if (answer && Array.isArray(answer.models)) models = answer.models;
-      showModel();
+    .then((answer: AgentChoices | null) => {
+      if (answer && Array.isArray(answer.models) && Array.isArray(answer.harnesses) && answer.efforts) orchestratorChoices = answer;
+      showOrchestrator();
     }, () => {});
-  if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("agentmodel")) showModel(); });
-  // Agents, Auto-handoff: how full a conversation's context is when the operators hand it
+  if (settingsStore.onChange) settingsStore.onChange(keys => {
+    if (keys.some(key => key === "agentharness" || key === "agentmodel" || key === "agenteffort")) showOrchestrator();
+  });
+  // Default orchestrator, Auto-handoff: how full a conversation's context is when the operators hand it
   // off (the autohandoff setting, which they follow): the number's digits, absent for the
   // default (handoffField in card-logic.js)
   const handoff = handoffField(document.getElementById<HTMLInputElement>("sethandoff")!, {
@@ -11005,9 +11016,9 @@ activityStart();
   const showHandoff = () => handoff.show(settingsStore.getItem("autohandoff"));
   showHandoff();
   if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("autohandoff")) showHandoff(); });
-  // Agents, one row for each agent above Model saying whether it is signed in (agentSignInRows in
+  // Default orchestrator, one row for each agent above Harness saying whether it is signed in (agentSignInRows in
   // card-logic.js; GET /agent-sign-ins asks the operator's own check). read when Settings opens on
-  // Agents and when Agents is chosen, and again after a sign-in; never on a timer. in the Mac app a row
+  // Default orchestrator and when it is chosen, and again after a sign-in; never on a timer. in the Mac app a row
   // that is not signed in has Sign in, which opens the app's sign-in box in the row (the app hands the
   // page facilitatorApp.signIn); in a browser the row says to sign in from the app. Settings closing
   // ends a sign-in under way
@@ -11146,7 +11157,7 @@ activityStart();
       showWait();
       layout.checked = layoutOn();
       curses.checked = masking();
-      showModel();
+      showOrchestrator();
       readModels();
       showHandoff();
       if (view.page.shows("agents")) signIns.read();
@@ -11157,7 +11168,7 @@ activityStart();
     onSection(id){ if (id === "agents") signIns.read(); },
     onClose(){
       signIns.close();
-      model.close();
+      orchestrator.close();
       setOpen = false;
       document.body.classList.remove("setopen");
       btn.setAttribute("aria-expanded", "false");

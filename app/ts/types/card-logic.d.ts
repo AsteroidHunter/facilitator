@@ -1094,6 +1094,36 @@ interface SettingsPickApi {
   show(entries: PickEntry[] | null, value: string | null | undefined): void;
   close(): void;
 }
+// what GET /agent-models answers (agent_names.choices): the harnesses and the models, Default
+// first in each, each model with its harness, first, the harness Default is, and the Effort
+// lists, by a harness's name (its default model's) and a model's value
+interface AgentModelEntry extends PickEntry {
+  harness?: string;
+}
+interface AgentChoices {
+  harnesses: PickEntry[];
+  first: string;
+  models: AgentModelEntry[];
+  efforts: Record<string, PickEntry[]>;
+}
+// the three picks as the board keeps them (agentharness, agentmodel, agenteffort), "" for Default
+interface OrchestratorPicks {
+  harness: string;
+  model: string;
+  effort: string;
+}
+// the three picks as shown (orchestratorView): the lists and the value shown of each
+interface OrchestratorView extends OrchestratorPicks {
+  harnesses: PickEntry[] | null;
+  models: PickEntry[] | null;
+  efforts: PickEntry[] | null;
+}
+// the three picks' moves for their page (orchestratorPicks): the board's lists, when they came,
+// and the picks it keeps, shown again, and the lists put away
+interface OrchestratorApi {
+  show(choices: AgentChoices | null, kept: Partial<OrchestratorPicks>): void;
+  close(): void;
+}
 // the auto-handoff field's move for its page (handoffField): the board's autohandoff value
 // shown again (none for the default)
 interface HandoffFieldApi {

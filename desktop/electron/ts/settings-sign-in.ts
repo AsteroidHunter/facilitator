@@ -1,5 +1,5 @@
 // signing in to Claude Code or Codex again from Settings, in the agent's row on the board's page
-// (Settings, Agents). the page has no terminal and the board's server cannot serve one, so the
+// (Settings, Default orchestrator). the page has no terminal and the board's server cannot serve one, so the
 // sign-in runs here, in the app's main process, exactly as the first-open screen's does: the
 // setup's runner (setup-sign-in.ts) asks the operator's own `sign-in --agent NAME` command what to
 // run, runs Facilitator's own copy of the agent's sign-in in a pseudo terminal through shells of

@@ -663,10 +663,10 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
         if lanes is not None:
             if mac and said.get("setup") == "again":
                 lanes.finish_installs()     # the person asked for the downloads that failed to be tried again
-            # the agent model setting first, so the starts below take it (lanes.py), and the
-            # auto-handoff threshold with it
+            # the agent model setting first (the model, and the harness and effort an answer of a newer
+            # board carries), so the starts below take it (lanes.py), and the auto-handoff threshold with it
             if "model" in said:
-                lanes.follow(said.get("model"))
+                lanes.follow(said.get("model"), said.get("harness"), said.get("effort"))
             if "handoff" in said:
                 lanes.follow_handoff(said.get("handoff"))
             # the folder of each of this Mac's lanes, in an answer that names them (an older board's does not): an

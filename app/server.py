@@ -905,7 +905,11 @@ Endpoints:
                                as [expletive] (expletives, "1" when so), the
                                model the operators' agents run on (agentmodel,
                                a value of agent_names.MODELS, none for
-                               Default; see /agent-models), the auto-handoff
+                               Default; see /agent-models), the harness they
+                               run on (agentharness, claude or codex, none for
+                               Default) and the effort they are set to
+                               (agenteffort, a level of agent_names.EFFORTS,
+                               none for Default), the auto-handoff
                                threshold (autohandoff, the digits of a whole
                                percent from 10 to 80, agent_names.handoff_percent,
                                none for the default), the home chart,
@@ -935,26 +939,33 @@ Endpoints:
                                value over SETTINGS_VALUE_MAX characters or a
                                store past SETTINGS_KEYS_MAX keys is a 400 with
                                nothing stored, and an agent's call that names
-                               agentmodel or autohandoff is a 403 with nothing
+                               agentmodel, agentharness, agenteffort or autohandoff is a 403 with nothing
                                stored: only the board's own pages and the
-                               signed-in phone choose the agent model and the
-                               auto-handoff threshold. seed=1 is a browser's one-time
+                               signed-in phone choose the agent model, harness
+                               and effort and the auto-handoff threshold. seed=1 is a browser's one-time
                                copy of what it already held: applied only
                                while the store is empty, and seeded says
                                whether it was. Answers {ok, rev, values}.
                                Never moves the board's revision, so a box
                                dragged on the desktop sends no phone a new board
-  GET  /agent-models        -> {models: [{value, name}]}: the list Settings
-                               shows for the agent model, Default first (value
-                               ""), then agent_names.MODELS of the agents the
-                               person said yes to at setup (both when setup
-                               never asked) that their pinned versions know
-                               (agent_names.offered). A change of agentmodel goes to the
-                               operators with their next poll's answer (model),
-                               at once, and so does one of autohandoff (handoff)
+  GET  /agent-models        -> {harnesses, first, models, efforts}: the lists
+                               Settings shows, Default first in each (value ""):
+                               harnesses [{value, name}], agent_names.HARNESSES
+                               the person said yes to at setup (both when setup
+                               never asked); first, the harness Default is;
+                               models [{value, name, harness}], agent_names.MODELS
+                               of those agents that their pinned versions know
+                               (agent_names.offered); and efforts {key: [{value,
+                               name}]}, the levels each harness's own default
+                               model (key the harness's name) and each model (key
+                               its value) accepts (agent_names.EFFORT_LEVELS). A
+                               change of agentmodel, agentharness or agenteffort
+                               goes to the operators with their next poll's answer
+                               (model, harness, effort), at once, and so does one
+                               of autohandoff (handoff)
   GET  /agent-sign-ins      -> {agents: [{name, label, state, used}]}: where
                                the sign-in of every agent stands, Claude Code
-                               first, for Settings, Agents: state is ok,
+                               first, for Settings, Default orchestrator: state is ok,
                                signed-out, api-key, other-way or unread, and
                                used says whether the board uses the agent (the
                                person said yes at setup, or was never asked).
@@ -1595,11 +1606,13 @@ Endpoints:
                                over the last challenge the board handed it, and
                                the answer is sealed with that key:
                                {answers, version, setup} in, {asks, wanted,
-                               model, handoff, setup, challenge} out, wanted
+                               model, harness, effort, handoff, setup, challenge} out, wanted
                                being the lanes whose agent the operator starts
                                by itself (see agents started by themselves):
                                [{lane, folder, project, since}], model the
                                agent model setting (agentmodel, "" for
+                               Default), harness and effort the ones picked
+                               with it (agentharness, agenteffort, "" for
                                Default), handoff the auto-handoff threshold, a
                                whole percent (autohandoff,
                                agent_names.handoff_percent), and setup, in: how
@@ -16338,6 +16351,14 @@ class _RemoteBoard:
         return _agent_model_now()
 
     @staticmethod
+    def agent_harness():
+        return _agent_harness_now()
+
+    @staticmethod
+    def agent_effort():
+        return _agent_effort_now()
+
+    @staticmethod
     def handoff_percent():
         return _handoff_now()
 
@@ -16406,13 +16427,15 @@ def _wanted_folders() -> dict:
 async def _wanted_answer() -> dict:
     """What a proven poll of this Mac's operator is answered with besides its
     questions: the lanes it is to start an agent for (_wanted_lanes), the agent
-    model setting (_agent_model_now), the auto-handoff threshold (_handoff_now,
+    model setting (_agent_model_now) with the harness and the effort picked beside it
+    (_agent_harness_now, _agent_effort_now), the auto-handoff threshold (_handoff_now,
     left out by a copy of the board without agent_names.py), the folder of each
     of its lanes (_wanted_folders, read after the wanted lanes, whose look at
     their folders may have followed a rename), and setup: "again" once after
     the person asked for the downloads that failed to be tried again (the
     downloads the agents wait on, below)."""
-    answer = {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now()}
+    answer = {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now(),
+              "harness": _agent_harness_now(), "effort": _agent_effort_now()}
     answer["folders"] = await run_in_threadpool(_wanted_folders)
     handoff = _handoff_now()
     if handoff is not None:
@@ -16423,15 +16446,21 @@ async def _wanted_answer() -> dict:
 
 
 # ---- the agent model setting ------------------------------------------------------
-# Settings > Agents > Model: the model the agents the operators start run on.
-# The choices are agent_names.MODELS that the agents' pinned versions know, of
-# the agents the person said yes to at setup (data/operator/agents/chosen.json;
-# both when setup never asked), after Default, Facilitator's own choice, which
-# is no value saved. The value is kept as a board setting (AGENT_MODEL_SETTING)
-# and sent with every answer to an operator's poll, this Mac's and each paired
-# server's, as model; a change wakes their held polls, so it reaches them at
-# once (lanes.py takes it from there).
+# Settings > Default orchestrator > Harness, Model, Effort: what the agents the
+# operators start run on, the same for every project (there is no harness of a
+# project's own). The harness choices are agent_names.HARNESSES the person said yes
+# to at setup (data/operator/agents/chosen.json; both when setup never asked); the
+# model choices are agent_names.MODELS that the agents' pinned versions know, of those
+# agents, and the effort choices the levels each model accepts
+# (agent_names.EFFORT_LEVELS), each after Default, Facilitator's own choice, which is no
+# value saved. Each value is kept as a board setting (AGENT_HARNESS_SETTING,
+# AGENT_MODEL_SETTING, AGENT_EFFORT_SETTING) and sent with every answer to an
+# operator's poll, this Mac's and each paired server's, as harness, model and
+# effort; a change wakes their held polls, so it reaches them at once (lanes.py takes
+# it from there). A model saved before the harness was is its own harness's, as it was.
 AGENT_MODEL_SETTING = "agentmodel"
+AGENT_HARNESS_SETTING = "agentharness"
+AGENT_EFFORT_SETTING = "agenteffort"
 
 
 def _agent_model_now() -> str:
@@ -16448,20 +16477,50 @@ def _agent_model_now() -> str:
     return value if agent_names.picked(value) is not None else ""
 
 
-def _get_agent_models(q: Query, _):
-    """GET /agent-models: the list Settings shows for the agent model, Default
-    first, then the models of the agents the person said yes to at setup that
-    their pinned versions know."""
+def _agent_harness_now() -> str:
+    """The harness setting as the operators are sent it: claude or codex, or ""
+    for Default (none saved, one that is not a harness, or a copy of the board
+    without agent_names.py)."""
+    with _settings_lock:
+        value = _settings_file()["values"].get(AGENT_HARNESS_SETTING)
     try:
         import agent_names
     except ImportError:
-        return 200, {"models": [{"value": "", "name": "Default"}]}
+        return ""
+    return agent_names.setting_parts(agent_names.setting_text("", value))[1]
+
+
+def _agent_effort_now() -> str:
+    """The effort setting as the operators are sent it: a level of
+    agent_names.EFFORTS, or "" for Default (none saved, one that is not a level,
+    or a copy of the board without agent_names.py)."""
+    with _settings_lock:
+        value = _settings_file()["values"].get(AGENT_EFFORT_SETTING)
+    try:
+        import agent_names
+    except ImportError:
+        return ""
+    return agent_names.setting_parts(agent_names.setting_text("", "", value))[2]
+
+
+def _get_agent_models(q: Query, _):
+    """GET /agent-models: the lists Settings shows for the harness, model and
+    effort of the agents (agent_names.choices): harnesses and models, Default
+    first in each, the models of the agents the person said yes to at setup that
+    their pinned versions know, each with its harness; first, the harness Default
+    is; and efforts, the levels each harness's default model and each model
+    accepts, by the harness's name and the model's value, Default first."""
+    try:
+        import agent_names
+    except ImportError:
+        default = [{"value": "", "name": "Default"}]
+        return 200, {"harnesses": default, "first": "", "models": default, "efforts": {}}
     said = operator_link.chosen_agents(DATA)
     agents = [name for name in ("claude", "codex") if said is None or said[name]]
-    return 200, {"models": agent_names.model_choices(agents)}
+    return 200, agent_names.choices(agents)
 
 
-# Settings > Agents, the rows that say whether each agent is signed in, and whether the board
+# Settings > Default orchestrator, the rows that say whether each agent is signed in, and whether the board
 # uses it (GET /agent-sign-ins). The board never reads a sign-in itself: it asks the operator's
 # own sign-in command, which reads each agent as the operator does when it starts one
 # (app/agent_operator/agent_operator.py, sign-in --states), run on the board's Python
@@ -16560,7 +16619,7 @@ def _get_agent_sign_ins(q: Query, _):
     return 200, {"agents": _agent_sign_ins()}
 
 
-# Settings > Agents > Auto-handoff: the percent of a conversation's context
+# Settings > Default orchestrator > Auto-handoff: the percent of a conversation's context
 # window at or above which the operators hand a project's conversation off to
 # a new one (agent_names.handoff_percent: a whole percent from 10 to 80, kept as
 # its digits, none saved for the default). Kept as a board setting
@@ -17186,7 +17245,7 @@ SETTINGS_KEY = re.compile(
     r"(?:(?:layoutbak\.)?(?:pos|size)|hide|show)\.[^\x00-\x1f\x7f]{1,200}\.[A-Za-z0-9_-]{1,64}"
     r"|doc\.tasks\.[^\x00-\x1f\x7f]{1,200}"
     r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|newlayout|expletives|agentmodel"
-    r"|autohandoff|home\.chart|folderview"
+    r"|agentharness|agenteffort|autohandoff|home\.chart|folderview"
     r"|magicrename\.1|layoutsync\.1|hideseed\.1|layoutvisibility\.[12]|navrestore\.1")
 SPOTIFY_FIELDS = frozenset({"access", "refresh", "expires", "scopes"})
 SPOTIFY_VALUE_MAX = 4096
@@ -17298,9 +17357,9 @@ def _post_settings(q: Query, text: str):
         changes = None
     if not isinstance(changes, dict) or not changes:
         return 400, {"error": "bad settings"}
-    # the agent model and the auto-handoff threshold are chosen on the board's
+    # the agent model, harness and effort and the auto-handoff threshold are chosen on the board's
     # own pages and the signed-in phone, never by an agent's call
-    if q.agent and AGENT_MODEL_SETTING in changes:
+    if q.agent and any(key in changes for key in (AGENT_MODEL_SETTING, AGENT_HARNESS_SETTING, AGENT_EFFORT_SETTING)):
         return 403, {"error": "the board's pages choose the agent model, not an agent"}
     if q.agent and HANDOFF_SETTING in changes:
         return 403, {"error": "the board's pages choose the auto-handoff threshold, not an agent"}
@@ -17333,9 +17392,10 @@ def _post_settings(q: Query, text: str):
         if (store["values"].get(USAGE_SETTING) == "0" and values.get(USAGE_SETTING) != "0"
                 and _usage_sender is not None):
             _usage_sender.switched_on()
-        # the two settings the operators follow: a change goes to them at once
+        # the settings the operators follow: a change goes to them at once
         operators_follow = any(store["values"].get(key) != values.get(key)
-                               for key in (AGENT_MODEL_SETTING, HANDOFF_SETTING))
+                               for key in (AGENT_MODEL_SETTING, AGENT_HARNESS_SETTING, AGENT_EFFORT_SETTING,
+                                           HANDOFF_SETTING))
         answer = {"ok": True, **({"seeded": True} if seed else {}), **_settings_answer(new)}
     if operators_follow:
         _agent_model_changed()

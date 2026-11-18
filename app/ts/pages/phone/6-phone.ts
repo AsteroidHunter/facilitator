@@ -6339,7 +6339,7 @@ function alertWatch(state: PhoneBoardRaw){
 // starts and again when its section is opened; a key added or taken away arms or
 // disarms the holds at the board's next reading, which is asked for at once. The
 // choice of provider above the key's field is settingsPick's (card-logic.js), as
-// the Agents section's model is
+// the Default orchestrator section's harness, model and effort are
 if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
   "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
 {
@@ -6460,41 +6460,50 @@ ComposeFormat.preload();
   sentCursesRead();
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sentCursesRead(); });
 }
-// Agents, Model: the model the agents the board starts run on, the board's agentmodel
-// setting, a value of the board's list (GET /agent-models) and absent for Default, so
-// the Mac and this phone show the same choice. Like the switches it is read from the
-// board when the page starts and again when its section is opened, and a choice goes
-// straight back to the board; one the board does not take goes back
+// Default orchestrator, Harness, Model and Effort: what the agents the board starts run on, for every
+// project, the board's agentharness, agentmodel and agenteffort settings, values of the board's
+// lists (GET /agent-models) and absent for Default (orchestratorPicks in card-logic.js), so the Mac
+// and this phone show the same choice. Like the switches they are read from the board when the page
+// starts and again when the section is opened, and a choice goes straight back to the board, the
+// three together; one the board does not take goes back
 {
-  const model = settingsPick(document.getElementById<HTMLButtonElement>("setmodel")!, {
-    choose: value => {
+  const picks = orchestratorPicks({
+    harness: document.getElementById<HTMLButtonElement>("setharness")!,
+    model: document.getElementById<HTMLButtonElement>("setmodel")!,
+    effort: document.getElementById<HTMLButtonElement>("seteffort")!,
+  }, {
+    save: change => {
       const mine = ++asked;
-      fetch("/settings", { method: "POST", body: JSON.stringify({ agentmodel: value || null }) })
+      fetch("/settings", { method: "POST", body: JSON.stringify({
+        agentharness: change.harness || null, agentmodel: change.model || null, agenteffort: change.effort || null }) })
         .then(r => r.ok ? r.json() : Promise.reject(r.status))
-        .then(answer => { if (mine === asked) shown(answer); }, () => { if (mine === asked) model.show(models, kept); });
+        .then(answer => { if (mine === asked) shown(answer); }, () => { if (mine === asked) picks.show(choices, kept); });
     },
   });
-  let models: PickEntry[] | null = null, kept = "", asked = 0;
+  let choices: AgentChoices | null = null, kept: OrchestratorPicks = { harness: "", model: "", effort: "" }, asked = 0;
+  const keep = (values: Record<string, string>) => {
+    kept = { harness: values.agentharness || "", model: values.agentmodel || "", effort: values.agenteffort || "" };
+  };
   const shown: (answer: SettingsAnswer | null) => void = answer => {
     if (!answer || !answer.values) return;
-    kept = answer.values.agentmodel || "";
-    model.show(models, kept);
+    keep(answer.values);
+    picks.show(choices, kept);
   };
   const read = () => {
     const mine = ++asked;
     Promise.all([fetch("/agent-models").then(r => r.ok ? r.json() : null).catch(() => null),
                  fetch("/settings").then(r => r.ok ? r.json() : null).catch(() => null)])
-      .then(([list, answer]: [{ models?: PickEntry[] } | null, SettingsAnswer | null]) => {
+      .then(([list, answer]: [AgentChoices | null, SettingsAnswer | null]) => {
         if (mine !== asked) return;
-        if (list && Array.isArray(list.models)) models = list.models;
-        if (answer && answer.values) kept = answer.values.agentmodel || "";
-        model.show(models, kept);
+        if (list && Array.isArray(list.models) && Array.isArray(list.harnesses) && list.efforts) choices = list;
+        if (answer && answer.values) keep(answer.values);
+        picks.show(choices, kept);
       });
   };
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
   read();
 }
-// Agents, the rows saying whether each agent is signed in (agentSignInRows in card-logic.js; GET
+// Default orchestrator, the rows saying whether each agent is signed in (agentSignInRows in card-logic.js; GET
 // /agent-sign-ins asks the operator's own check), read from the board when the page starts and again
 // when the section is opened. the phone has no terminal to sign in in, so a row that is not signed in says
 // to sign in from the Facilitator app on the Mac and has no button
@@ -6503,7 +6512,7 @@ ComposeFormat.preload();
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", () => { signIns.read(); });
   signIns.read();
 }
-// Agents, Auto-handoff: how full a conversation's context is when the operators hand it
+// Default orchestrator, Auto-handoff: how full a conversation's context is when the operators hand it
 // off, the board's autohandoff setting (handoffField in card-logic.js), so the Mac and this
 // phone show the same number. Read from the board when the page starts and again when
 // its section is opened, and a number saved goes straight back to the board; one the

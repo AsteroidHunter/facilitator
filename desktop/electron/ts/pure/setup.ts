@@ -38,7 +38,7 @@ const SIGN_IN_LAYOUT = {
   BAR_PX: 60,                              // the bar at its top that holds the title (and the x, in Settings)
   BOX_PAD: { top: 6, side: 18, foot: 16 }, // the text block's room under the bar: above it, at the least at each side, below it
   FADE_UNDER_BAR_PX: 12,                   // the white fade under the bar, once the output has scrolled
-  // the box in Settings' row (the Agents section, settings-sign-in.ts hands these over with the box's files)
+  // the box in Settings' row (the Default orchestrator section, settings-sign-in.ts hands these over with the box's files)
   ROW_GAP_PX: 16,                          // the space between the agent's line and the box
   ROW_BOX_SHARE: 0.52,                     // the box's height as a share of the section's height
   ROW_MIN_BOX_PX: 186,                     // the box is never shorter: the bar, 6 px, four rows of text and 16 px
