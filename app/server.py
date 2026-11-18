@@ -1486,7 +1486,11 @@ Endpoints:
                                the board's record or Claude Code's own record
                                (read only) says so; a folder on server M when
                                the board's record does. P is read as /project
-                               reads its body, and refused (400) the same way
+                               reads its body, and refused (400) the same way.
+                               /state and /m/state name the lanes of this Mac
+                               whose folder the board's record trusts
+                               (trustedLanes), and a page opens those projects
+                               without asking this
   POST /trust[?machine=M]   -> body = a folder, as /project's: the person said
                                yes to that question, so the board records the
                                folder as trusted (data/state.json,
@@ -7821,6 +7825,8 @@ def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
             "title": _state.get("title", "facilitator"),
             "tabs": _state.get("tabs", {"order": [], "closed": []}),
             "pwds": _lane_pwds(), "projects": _state.get("projects", []),
+            # the lanes whose folder the board trusts: opening one asks the board nothing
+            "trustedLanes": _trusted_lanes(),
             **({"folderTrouble": trouble} if (trouble := _folder_trouble_reading()) else {}),
         })
         if base is None:
@@ -8073,6 +8079,9 @@ def _ui_state() -> dict:
         "pwd": str(CLONE),
         "pwds": _lane_pwds(),
         "projects": st.get("projects", []),
+        # the lanes whose folder the board's record trusts (_trusted_lanes): the
+        # pages open those projects at once and ask GET /trust only of the rest
+        "trustedLanes": _trusted_lanes(),
         # the lanes whose folder is in question, while there are any: the pages
         # say so on the project, with a way to find its folder (the folder watch)
         **({"folderTrouble": trouble} if (trouble := _folder_trouble_reading()) else {}),
@@ -15588,6 +15597,21 @@ def _trusted_by_board(server: str, folder: str) -> bool:
     want = _trust_dir(server, folder)
     return any(isinstance(e, dict) and e.get("dir") == want and (e.get("server") or "") == (server or "")
                for e in _state.get("trusted_folders") or ())
+
+
+def _trusted_lanes() -> list:
+    """The lanes of this Mac whose folder the board's own record trusts, as
+    _trusted_by_board reads it, in the board's reading and the phone's. A page
+    opens such a project's board at once, as GET /trust would have let it, so
+    no round trip to the board stands between a tap and the switch; it asks
+    /trust only of a lane not named here: a folder not trusted, one only Claude
+    Code's record trusts (read outside the lock, by /trust) and a server's,
+    which /trust asks that server about. Callers hold _lock."""
+    kept = {e.get("dir") for e in _state.get("trusted_folders") or ()
+            if isinstance(e, dict) and not (e.get("server") or "")}
+    servers = {p.get("id") for p in _state.get("projects", []) if isinstance(p, dict) and p.get("server")}
+    return [lane for lane, folder in _lane_pwds().items()
+            if lane not in servers and isinstance(folder, str) and folder and _trust_dir("", folder) in kept]
 
 
 def _trust(server: str, folder: str, source: str) -> bool:

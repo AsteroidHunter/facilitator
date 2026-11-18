@@ -290,6 +290,7 @@ interface BoardState {
   pwd: string;
   pwds: Record<string, string>;
   projects: BoardProject[];
+  trustedLanes?: string[];
   folderTrouble?: Record<string, FolderTrouble>;
   remote: RemoteReading;
   phoneOff?: unknown;
@@ -447,6 +448,7 @@ interface PhoneState {
   tabs?: BoardTabs;
   pwds?: Record<string, string>;
   projects?: BoardProject[];
+  trustedLanes?: string[];
   folderTrouble?: Record<string, FolderTrouble>;
   epoch?: string;
   page?: string;

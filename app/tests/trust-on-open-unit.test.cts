@@ -112,6 +112,26 @@ test("a trusted project opens with no box", async () => {
   assert.deepEqual(w.posted, []);
 });
 
+test("a project whose folder the reading names as trusted opens at once, and the board is not asked", async () => {
+  const w = world(["/Users/robin/projects/garden"]);
+  // the board's reading names the lanes whose folder its record trusts (trustedLanes)
+  const read = { ...state, trustedLanes: ["notes"] };
+  let opened = 0;
+  assert.equal(w.sandbox.trustHold(read, "notes", () => opened++, null, {}), false, "the opening waited on the board");
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(w.got, [], "the board was asked about a folder its reading names as trusted");
+  assert.equal(opened, 0, "the caller opens the board itself when nothing is held");
+  // a folder the reading does not name is asked about as before, and its box shows
+  assert.equal(w.sandbox.trustHold(read, "garden", () => opened++, null, {}), true);
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(w.got, ["/Users/robin/projects/garden"]);
+  assert.equal(w.boxes.length, 1);
+  // a reading from a board that does not name them asks as it always did
+  assert.equal(w.sandbox.trustHold(state, "notes", () => opened++, null, {}), true);
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(w.got.at(-1), "/Users/robin/notes");
+});
+
 test("a server's project is asked with its machine, and a lane with no folder is never asked", async () => {
   const w = world(["/home/robin/far"]);
   w.say("no");

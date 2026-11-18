@@ -77,8 +77,8 @@ WIDGET_PAGE = b"<!doctype html><p>a widget</p><script>facilitator.ready()</scrip
 #   frame   the lean reading's own framing, worked out from the revision the
 #           page names
 DESK = {
-    "saved": {"boxes", "rev", "pwds", "projects", "folderTrouble", "busy", "queued", "title", "tabs", "everListened",
-              "workspaces", "pages", "quicknotes"},
+    "saved": {"boxes", "rev", "pwds", "projects", "trustedLanes", "folderTrouble", "busy", "queued", "title", "tabs",
+              "everListened", "workspaces", "pages", "quicknotes"},
     "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "setup", "agentTyping",
                "speech", "crashes", "checks", "code", "appMove"},
     "clock": {"now", "listenerGap"},
@@ -94,7 +94,7 @@ DESK_CARD = {
     "swept": {"bg"},
 }
 PHONE_READING = {
-    "saved": {"rev", "title", "tabs", "pwds", "projects", "folderTrouble", "boxes", "ops"},
+    "saved": {"rev", "title", "tabs", "pwds", "projects", "trustedLanes", "folderTrouble", "boxes", "ops"},
     "marked": {"version", "page", "live", "speech"},
     "clock": {"now"},
     "run": {"incidentSchema"},
