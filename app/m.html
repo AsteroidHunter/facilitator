@@ -1223,6 +1223,7 @@
   /* a picture in a sent message is capped on the phone, so one photo does not
      take the whole panel */
   .sentwrap .cardmd .shot, .answwrap .cardmd .shot{max-height:calc(180 * var(--u)); width:auto; margin-left:0}
+  .sentwrap .cardmd .shotwrap, .answwrap .cardmd .shotwrap{margin-left:0}
 
   /* the marks the page draws, sized in --u like everything else. their markup
      carries real-pixel sizes, which these rules override */
@@ -1238,7 +1239,7 @@
   .answchev{width:calc(11 * var(--u)); height:calc(7 * var(--u))}
   .answretry svg{width:calc(11 * var(--u)); height:calc(11 * var(--u))}
   .answcross svg{width:calc(8 * var(--u)); height:calc(8 * var(--u))}
-  .copybtn svg{width:calc(12 * var(--u)); height:calc(12 * var(--u))}
+  .copybtn svg, .dlbtn svg{width:calc(12 * var(--u)); height:calc(12 * var(--u))}
 
   /* ---- the card list above the card, the settings off the right edge ------ */
   /* the shade over the page while the settings are out, and the tap that shuts
@@ -8588,6 +8589,17 @@ document.addEventListener("click", e => {
   const button = e.target.closest?.(".copybtn");
   if (button) CardMarkdown.copyCodeBlock(button);
 });
+
+// the download button on a picture, in a card's words or a box: a tap saves the
+// picture, which the touch that comes just before the tap has already fetched
+document.addEventListener("click", e => {
+  const button = e.target.closest?.(".dlbtn");
+  if (button) CardMarkdown.downloadPicture(button);
+});
+document.addEventListener("touchstart", e => {
+  const button = e.target.closest?.(".dlbtn");
+  if (button) CardMarkdown.warmPicture(button);
+}, { capture: true, passive: true });
 
 // the copy button shows on a fenced block only while the block is scrolled
 // sideways or tapped, and goes about 2 seconds after the last of either; a

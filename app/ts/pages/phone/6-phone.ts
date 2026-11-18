@@ -6018,6 +6018,17 @@ document.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click"
   if (button) CardMarkdown.copyCodeBlock(button);
 });
 
+// the download button on a picture, in a card's words or a box: a tap saves the
+// picture, which the touch that comes just before the tap has already fetched
+document.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
+  const button = e.target.closest?.(".dlbtn");
+  if (button) CardMarkdown.downloadPicture(button);
+});
+document.addEventListener<"touchstart", Targeted<TouchEvent, MaybeElement>>("touchstart", e => {
+  const button = e.target.closest?.(".dlbtn");
+  if (button) CardMarkdown.warmPicture(button);
+}, { capture: true, passive: true });
+
 // the copy button shows on a fenced block only while the block is scrolled
 // sideways or tapped, and goes about 2 seconds after the last of either; a
 // finger on a shown block holds it, and a tick on the button is waited out. The

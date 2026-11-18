@@ -1030,6 +1030,18 @@
   .cardmd .codeblockwrap[data-language] .copybtn{top:22px; transform:translateY(-50%)}
   .cardmd .codeblockwrap:hover .copybtn{opacity:1; pointer-events:auto}
   .cardmd .codeblockwrap .copybtn:hover{color:var(--ink)}
+  /* a picture's download button, as card-tokens.css has it: the copy button's
+     style at the picture's top right corner, hidden until the pointer is over it */
+  .cardmd .shotwrap{position:relative; isolation:isolate; display:block; width:fit-content; max-width:100%;
+    margin-left:auto; margin-right:auto}
+  .cardmd .shotgrid .shotwrap{margin:0 auto}
+  .cardmd .shotwrap .dlbtn{position:absolute; top:6px; right:8px; padding:4px 6px;
+    display:flex; align-items:center; color:var(--sub); background:#fff; z-index:1;
+    box-shadow:0 1px 4px rgba(33,29,23,.18); border:0; border-radius:5px;
+    cursor:pointer; user-select:none; -webkit-user-select:none; opacity:0;
+    pointer-events:none; transition:opacity .15s}
+  .cardmd .shotwrap:hover .dlbtn{opacity:1; pointer-events:auto}
+  .cardmd .shotwrap .dlbtn:hover{color:var(--ink)}
   .cardmd blockquote{margin:0 0 9px 2px; padding:2px 0 2px 12px;
     border-left:3px solid var(--line); color:var(--sub)}
   .cardmd .tablewrap{max-width:100%; overflow-x:auto; margin:0 0 9px}
@@ -3338,6 +3350,13 @@ document.addEventListener("click", e => {
     b.innerHTML = COPIED_ICON;
     setTimeout(() => { b.innerHTML = COPY_ICON; }, 1200);
   }).catch(() => {});
+});
+// the download button on a picture: one click saves the picture
+document.addEventListener("click", e => {
+  const b = e.target.closest?.(".dlbtn");
+  if (!b) return;
+  e.stopPropagation();
+  CardMarkdown.downloadPicture(b);
 });
 fitStage();
 

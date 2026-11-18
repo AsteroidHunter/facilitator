@@ -1868,6 +1868,13 @@ document.addEventListener<"click", Targeted<PointerEvent>>("click", e => {
     setTimeout(() => { b.innerHTML = COPY_ICON; }, 1200);
   }).catch(() => {});
 });
+// the download button on a picture: one click saves the picture
+document.addEventListener<"click", Targeted<PointerEvent>>("click", e => {
+  const b = e.target.closest?.(".dlbtn");
+  if (!b) return;
+  e.stopPropagation();
+  CardMarkdown.downloadPicture(b);
+});
 fitStage();
 
 {

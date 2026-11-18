@@ -26,6 +26,7 @@ const vm: typeof import("node:vm") = require("node:vm");
 
 const ROOT = process.env.MAGIC_BOX_SOURCE_ROOT || path.join(__dirname, "..");
 const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
+const markdown: CardMarkdownApi = require(path.join(ROOT, "card-markdown.js"));
 function api(): MagicBoxUnitApi {
   const scope = vm.createContext({});
   vm.runInContext(read("magic-box.js"), scope);
@@ -2777,6 +2778,13 @@ function zoomBox({ kind = "image", scale = 1, hooks = {} }: MagicBoxUnitZoomBoxO
         contains: c => classes.has(c), toggle: (c, on) => ((on ?? !classes.has(c)) ? classes.add(c) : classes.delete(c)) },
       appendChild(c) { c.parent = n; n.children.push(c); return c; },
       remove() { if (n.parent) n.parent.children = n.parent.children.filter(x => x !== n); n.parent = null; },
+      addEventListener() {},
+      // the button a picture's download is put after it as markup, as the page does
+      insertAdjacentHTML(where: string, html: string) {
+        const b = make("button", /class="([^"]*)"/.exec(html)![1]);
+        b.html = html;
+        if (where === "afterend" && n.parent) { b.parent = n.parent; n.parent.children.splice(n.parent.children.indexOf(n) + 1, 0, b); }
+      },
       querySelector(sel) {
         if (sel.startsWith(":scope > .")) return n.children.find(k => k.classList.contains(sel.slice(10))) || null;
         const walk: (k: MagicBoxUnitZoomBoxNode) => MagicBoxUnitZoomBoxNode | null = k => { for (const x of k.children) { if (x.classList.contains(sel.slice(1))) return x; const f = walk(x); if (f) return f; } return null; };
@@ -2787,13 +2795,14 @@ function zoomBox({ kind = "image", scale = 1, hooks = {} }: MagicBoxUnitZoomBoxO
       setPointerCapture() { n.captured = true; } };
     Object.defineProperty(n, "className", { get: () => [...classes].join(" "), set: v => { classes.clear(); v.split(" ").filter(Boolean).forEach(x => classes.add(x)); } } satisfies { get: () => string; set: (v: string) => void });
     Object.defineProperty(n, "textContent", { get: () => "", set: () => { n.children = []; } });
+    Object.defineProperty(n, "nextElementSibling", { get: () => (n.parent && n.parent.children[n.parent.children.indexOf(n) + 1]) || null });
     if (parent) parent.children.push(n);
     return n;
   };
   const el = make("section", "magicbox"), bar = make("div", "mbbar", el), body = make("div", "mbbody", el);
   Object.assign(el, { lastElementChild: body, offsetWidth: 1002, clientWidth: 1000 });
   bar.offsetHeight = 30;
-  Object.assign(body, { offsetWidth: 1000, clientLeft: 0, clientTop: 0, style: { setProperty() {} },
+  Object.assign(body, { offsetWidth: 1000, clientWidth: 1000, clientLeft: 0, clientTop: 0, style: { setProperty() {} },
     getBoundingClientRect: () => ({ left: 100, top: 50, width: 1000 * scale, height: 600 * scale }),
     addEventListener(type: string, fn: (e: object) => void) { (listeners[type] = listeners[type] || []).push(fn); } });
   body.dataset.kind = kind;
@@ -2809,12 +2818,13 @@ function zoomBox({ kind = "image", scale = 1, hooks = {} }: MagicBoxUnitZoomBoxO
   }
   let now = 0;
   const flags = { still: false, moving: false }, observers: (() => void)[] = [];
-  const ctx = vm.createContext({ MagicBox: {}, window: {}, innerHeight: 800,
+  const ctx = vm.createContext({ MagicBox: {}, CardMarkdown: markdown, window: {}, innerHeight: 800,
     ResizeObserver: class { constructor(fn: () => void) { observers.push(fn); } observe() {} },
     Date: class extends Date { static override now() { return now; } },
     cardPictureStill: () => flags.still,
     getComputedStyle: n => ({ getPropertyValue: () => "0", paddingTop: "0px", paddingBottom: "0px",
-      marginTop: body.classList.contains("alone") ? "0px" : "8px", marginBottom: "0px", transform: n.style.transform || "none" }),
+      marginTop: body.classList.contains("alone") ? "0px" : "8px", marginBottom: "0px", transform: n.style.transform || "none",
+      objectFit: el.classList.contains("big") ? "scale-down" : "contain" }),
     document: { createElement: tag => make(tag) },
     h: (tag, cls) => make(tag, cls), addEventListener() {} } satisfies MagicBoxUnitSandbox);
   vm.runInContext(src, ctx);
@@ -3099,6 +3109,65 @@ test("a picture in a markdown box is shown alone in the expanded box, and the wo
   assert.match(css, /\.magicbox \.mbimg\{transform-origin:0 0\}/);
   assert.match(css, /\.magicbox\.big \.mbimg\{cursor:default; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-user-drag:none\}/);
   assert.match(css, /\.magicbox\.big \.mbimg\.zoomed\{cursor:grab\}/);
+});
+
+// the button that saves a box's own picture: right after the picture it saves,
+// named for the box's title (the picture has no file name of its own), set at the
+// picture's own top right corner, and gone with the picture
+test("an image box's picture has the download button after it, named for the box, and a new box takes it away", () => {
+  const { view, body } = zoomBox();
+  view.draw({ kind: "image", title: "Drawing", src: "/magic/img?box=p1&rev=3" }, { src: "/magic/img?box=p1&rev=3", natural: [400, 200] });
+  assert.equal(body.children.length, 2, "the picture and its button, and nothing else");
+  const [picture, button] = body.children;
+  assert.ok(picture.classList.contains("mbimg"));
+  assert.ok(button.classList.contains("dlbtn"), "the button comes right after the picture, which it saves");
+  assert.match(button.html, /^<button type="button" class="dlbtn" aria-label="download image" data-tip="Download Image" data-name="Drawing">/);
+  assert.equal(picture.nextElementSibling, button);
+  // a picture that fills the body (the box takes the picture's own shape) keeps the corner the sheet gives the button
+  Object.assign(picture, { offsetWidth: 1000, offsetHeight: 600, offsetLeft: 0, offsetTop: 0, naturalWidth: 1000, naturalHeight: 600 });
+  view.expand(true); view.expand(false);
+  assert.equal(button.style.top, "");
+  assert.equal(button.style.right, "");
+  // expanded round a picture that does not fill it (as large as fits, never past its own size, centred),
+  // the button is at the picture's own corner: 300 in from the right and 200 down in the body
+  Object.assign(picture, { naturalWidth: 400, naturalHeight: 200 });
+  view.expand(true);
+  assert.equal(button.style.top, "calc(200px + 6 * var(--u))");
+  assert.equal(button.style.right, "calc(300px + 8 * var(--u))");
+  // back at its own size the picture is drawn as large as fits (object-fit:contain), 1000 across and 500 tall,
+  // 50 down in the body and out to its right edge
+  view.expand(false);
+  assert.equal(button.style.top, "calc(50px + 6 * var(--u))");
+  assert.equal(button.style.right, "");
+  // a box with no title still saves under a name
+  const bare = zoomBox();
+  bare.view.draw({ kind: "image", src: "/magic/img?box=p1&rev=4" }, { src: "/magic/img?box=p1&rev=4", natural: [400, 200] });
+  assert.match(bare.body.children[1].html, /data-name="picture"/);
+  // another box in its place takes the picture and its button away together
+  view.clear();
+  assert.equal(body.children.length, 0);
+});
+
+test("a picture of a markdown box shown alone has the download button, and the words' own pictures stay as they are", () => {
+  const { view, body, shot } = zoomBox({ kind: "markdown" });
+  assert.equal(body.children.length, 1, "the words alone: their own pictures are the renderer's");
+  view.solo(shot);
+  const alone = view.alone!;
+  assert.equal(body.children.length, 3, "the words, the picture alone and its button");
+  assert.ok(alone.nextElementSibling && alone.nextElementSibling.classList.contains("dlbtn"));
+  assert.doesNotMatch(alone.nextElementSibling.html, /data-name/, "named by the picture's own address, which has a file name");
+  // another picture in its place takes the first one's button with it
+  view.solo(shot);
+  assert.equal(body.children.filter(k => k.classList.contains("dlbtn")).length, 1);
+  assert.equal(body.children.length, 3);
+  // gone, the picture's button is gone with it
+  view.solo(null);
+  assert.equal(body.children.length, 1);
+  assert.equal(view.alone, null);
+  // the sheet: hidden until the pointer is over the box's body, like the copy button, and shown always on a touch screen
+  const css = read("card-tokens.css");
+  assert.match(css, /\.magicbox \.mbbody:hover > \.dlbtn\{opacity:1; pointer-events:auto\}/);
+  assert.match(css, /@media \(hover: none\)\{\n  \.cardmd \.shotwrap \.dlbtn, \.magicbox \.dlbtn\{width:32px; height:32px; padding:0; justify-content:center; opacity:1; pointer-events:auto\}\n\}/);
 });
 
 test("a picture clicked open in the box expands it through the page, a picture in the words shown alone; expanded it only shows it", () => {
