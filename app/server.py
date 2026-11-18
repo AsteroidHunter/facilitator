@@ -731,7 +731,12 @@ Endpoints:
                                m.html goes out with card-tokens.css's and
                                home-widgets.css's text in place of their links,
                                so the startup curtain's first frame needs no
-                               second file
+                               second file. It carries an ETag, the mark of the
+                               page as sent, and X-Phone-Files, the current
+                               mark of each file the installed phone app keeps
+                               (PHONE_KEPT_FILES); sent that ETag as If-None-Match it
+                               answers 304 with no body. The sign-in page
+                               carries neither
   GET  /auth/check          -> bridge session status and password setup status
   POST /auth/login          -> JSON {password}; sets a persistent HttpOnly cookie
   POST /auth/app-login      -> JSON {password}, from the native phone app (phone/)
@@ -748,8 +753,10 @@ Endpoints:
                                shape of what the app reads) and the board title
   GET  /m-manifest.json, /m-sw.js, /m-icon-<size>.png, /m-splash-squid.png, /m-splash.js
                             -> what makes the phone page installable: its web
-                               app manifest, its service worker (network
-                               first, shows the push notifications), its
+                               app manifest, its service worker (keeps the
+                               app's own code between starts by mark, shows
+                               the push notifications; answered no-cache with
+                               its ETag, and 304 to a caller that holds it), its
                                home screen icons, cut from the board's own mark,
                                the mark on its own with no background, which
                                the page paints this phone's home screen launch
@@ -7115,7 +7122,8 @@ PHONE_FILES = {
     "/m-icon-phone-192.png": (HERE / "assets" / "m-icon-phone-192.png", "image/png"),
     "/m-icon-phone-512.png": (HERE / "assets" / "m-icon-phone-512.png", "image/png"),
     # the squid on its own, no background: the phone paints its own home-screen
-    # launch image from it, sized to whichever iPhone is asking
+    # launch image from it, sized to whichever iPhone is asking. The installed
+    # app keeps it by mark with the page's files (PHONE_KEPT_FILES)
     "/m-splash-squid.png": (HERE / "assets" / "m-splash-squid.png", "image/png"),
     # and the painter, shared by the phone page and the sign-in page in front
     # of it, which is the page every new icon is added from
@@ -7626,6 +7634,22 @@ BOARD_CODE = (
     "graph.js", "graph.css",
 )
 _board_code_seen: tuple = (None, None)   # as _phone_code_seen, for BOARD_CODE
+# The files the installed phone app keeps between starts, by URL path: PHONE_CODE
+# without the page (m.html, which the open of /m answers for, _get_phone_page)
+# and the worker (m-sw.js, which the browser itself asks again on every open),
+# and with the squid its launch image is painted from. Each answers with the
+# mark of the bytes it sends (an ETag), and every answer to the page's open
+# lists the current mark of each (X-Phone-Files), so the worker serves a kept
+# copy whose mark is the listed one and downloads only a file whose mark has
+# moved. The list is kept in step with the worker's own (m-sw.ts KEPT_FILES) by
+# tests/test_phone_code_list.py. Every one of these stays no-store, because
+# the Mac's pages load the same routes and never keep any of them
+PHONE_KEPT_FILES = (
+    "/card-tokens.css", "/home-widgets.css", "/card-markdown.js", "/card-logic.js", "/magic-box.js",
+    "/card-report.js", "/compose-format.js", "/dictation.js", "/dictation-worklet.js", "/home-widgets.js",
+    "/m-splash.js", "/board-line.js", "/folder-picker.js", "/folder-picker.css", "/m-splash-squid.png",
+)
+_kept_seen: dict = {}   # path -> (the file's stamp, the mark worked out from it)
 
 
 def _code_mark(names: tuple, seen: tuple) -> tuple:
@@ -7673,6 +7697,53 @@ def _board_code_mark() -> str:
         return _board_code_seen[1]
     _board_code_seen = _code_mark(BOARD_CODE, _board_code_seen)
     return _board_code_seen[1]
+
+
+def _kept_file(path: str) -> Path:
+    """The file a PHONE_KEPT_FILES path is answered from."""
+    return PHONE_FILES[path][0] if path in PHONE_FILES else HERE / path.lstrip("/")
+
+
+def _kept_bytes(path: str) -> bytes | None:
+    """The bytes the route of a PHONE_KEPT_FILES path sends, whole and as they are
+    before any gzip: the file, with the composer's default written in front of
+    it for the one file the board does that to (_get_compose_format). None for
+    a file that cannot be read."""
+    try:
+        data = _kept_file(path).read_bytes()
+    except OSError:
+        return None
+    return _compose_format_lead() + data if path == "/compose-format.js" else data
+
+
+def _kept_marks() -> dict:
+    """Each PHONE_KEPT_FILES file's current mark, by path, the same 12 hex characters
+    its route's ETag carries. A file is read and hashed again only when its
+    stamp (modification time, size and inode) has moved from the one the mark
+    was worked out at, as _code_mark does; a file that cannot be read is left
+    out, and the phone fetches it from the board."""
+    marks = {}
+    for path in PHONE_KEPT_FILES:
+        try:
+            info = _kept_file(path).stat()
+        except OSError:
+            _kept_seen.pop(path, None)
+            continue
+        stamp = (info.st_mtime_ns, info.st_size, info.st_ino)
+        seen = _kept_seen.get(path)
+        if seen is None or seen[0] != stamp:
+            data = _kept_bytes(path)
+            if data is None:
+                continue
+            seen = _kept_seen[path] = (stamp, _etag_of(data).strip('"'))
+        marks[path] = seen[1]
+    return marks
+
+
+def _kept_extra(path: str, body: bytes) -> dict | None:
+    """The ETag a PHONE_KEPT_FILES path's answer carries, worked out from the bytes it
+    sends; any other path is answered as it always was."""
+    return {"ETag": _etag_of(body)} if path in PHONE_KEPT_FILES else None
 
 
 def _phone_box(b: dict) -> dict:
@@ -7928,12 +7999,15 @@ def _takes_gzip(accept: str) -> bool:
     return star
 
 
-def _phone_answer(body: bytes, gzip_ok: bool, ctype: str = "application/json") -> Response:
+def _phone_answer(body: bytes, gzip_ok: bool, ctype: str = "application/json",
+                  extra: dict | None = None) -> Response:
     """The phone's reading (or a page or file, by its ctype), gzip compressed
     when the phone takes it and it is long enough to be worth it. Vary says the
     bytes depend on what was accepted, so nothing between the board and the
-    phone keeps one for another."""
-    headers = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
+    phone keeps one for another. extra is a page's or a file's own headers (its
+    ETag, and the few that say what the phone may keep), which may also change
+    the Cache-Control."""
+    headers = {"Cache-Control": "no-store", "Vary": "Accept-Encoding", **(extra or {})}
     if gzip_ok and len(body) >= PHONE_GZIP_MIN:
         body = gzip.compress(body, compresslevel=6, mtime=0)
         headers["Content-Encoding"] = "gzip"
@@ -7945,13 +8019,43 @@ def _phone_answer(body: bytes, gzip_ok: bool, ctype: str = "application/json") -
 PACKED_TYPES = ("text/", "application/javascript")
 
 
-def _packed(q: Query, body: bytes, ctype: str):
+def _packed(q: Query, body: bytes, ctype: str, extra: dict | None = None):
     """A page, script or sheet of the board's, as the answer route takes it: the
     plain (200, body, ctype), or the same gzip compressed (as a reading is) when
-    the browser takes gzip, on the board's port and the phone's alike."""
+    the browser takes gzip, on the board's port and the phone's alike. extra is
+    the file's own headers (_phone_answer); a file that has some is answered as
+    a whole answer, since the plain form carries none."""
     if ctype.startswith(PACKED_TYPES):
-        return _phone_answer(body, _takes_gzip(q.accept_encoding), ctype)
+        return _phone_answer(body, _takes_gzip(q.accept_encoding), ctype, extra)
+    if extra:
+        return Response(body, status_code=200, media_type=ctype, headers={"Cache-Control": "no-store", **extra})
     return 200, body, ctype
+
+
+def _etag_of(data: bytes) -> str:
+    """The mark a page or a file is kept under: the first 12 hex characters of
+    a SHA-256 over its bytes (as they are before any gzip), in quotes as an
+    ETag is written."""
+    return '"' + hashlib.sha256(data).hexdigest()[:12] + '"'
+
+
+def _etag_matches(held: str, etag: str) -> bool:
+    """Whether an If-None-Match names etag: any of its comma separated marks,
+    a weak one (W/) read as the mark it wraps. A * names nothing here, since
+    no caller that holds nothing has any use for an answer with no body."""
+    for part in held.split(","):
+        part = part.strip()
+        if part[:2] in ("W/", "w/"):
+            part = part[2:]
+        if part == etag:
+            return True
+    return False
+
+
+def _not_modified(headers: dict) -> Response:
+    """The 304 of a page or a file the caller holds: no body, and the headers
+    the whole answer would have carried that say what the copy is worth."""
+    return Response(status_code=304, headers=headers)
 
 
 def _ui_state() -> dict:
@@ -8280,7 +8384,8 @@ class Query(dict):
     """The query string parsed the way it always was, plus the raw string for
     the routes that have to tell a blank value from an absent one, the
     request path for the routes that read a name out of it, the encodings
-    the caller takes, for the one route whose answer is compressed,
+    the caller takes, for the one route whose answer is compressed, the marks
+    of the copies it holds (If-None-Match), for the routes that answer 304,
     whether the request is a local page's and names its own origin, for the
     routes only a page on this Mac may use (_local_request), whether an
     agent sent it rather than a page (_agent_request), and the lane of a
@@ -8288,6 +8393,7 @@ class Query(dict):
     raw: str = ""
     path: str = ""
     accept_encoding: str = ""
+    if_none_match: str = ""
     local: bool = False
     same_origin: bool = False
     gated: bool = False
@@ -8309,7 +8415,8 @@ def _snapshot(payload: dict) -> tuple[bytes, str]:
 
 def _file(q: Query, p: Path, ctype: str):
     if p.is_file():
-        return _packed(q, p.read_bytes(), ctype)
+        body = p.read_bytes()
+        return _packed(q, body, ctype, _kept_extra(q.path, body))
     return 404, {"error": "not found"}
 
 
@@ -8339,8 +8446,11 @@ FONT_TYPES = {".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}
 def _get_font(q: Query, _):
     """One of the board's web font files under fonts/: a sheet of @font-face
     rules (.css, answered as every sheet is) or a font file (.woff2, kept by the
-    browser for FONT_MAX_AGE; private keeps shared caches out). One plain file
-    name of those two kinds; anything else, a path, or a file not there is 404."""
+    browser for FONT_MAX_AGE; private keeps shared caches out). A font file
+    carries the mark of its bytes, so once its time is up the browser asks
+    whether it has changed and is answered 304, not sent the file again. One
+    plain file name of those two kinds; anything else, a path, or a file not
+    there is 404."""
     name = q.path[len("/fonts/"):]
     ctype = FONT_TYPES.get(Path(name).suffix)
     p = HERE / "fonts" / name
@@ -8349,8 +8459,12 @@ def _get_font(q: Query, _):
         return 404, {"error": "not found"}
     if ctype.startswith("text/"):
         return _packed(q, p.read_bytes(), ctype)
-    return Response(p.read_bytes(), status_code=200, media_type=ctype,
-                    headers={"Cache-Control": f"private, max-age={FONT_MAX_AGE}"})
+    data = p.read_bytes()
+    etag = _etag_of(data)
+    headers = {"Cache-Control": f"private, max-age={FONT_MAX_AGE}", "ETag": etag}
+    if _etag_matches(q.if_none_match, etag):
+        return _not_modified(headers)
+    return Response(data, status_code=200, media_type=ctype, headers=headers)
 
 
 def _get_root(q: Query, _):
@@ -8370,8 +8484,12 @@ def _get_compose_format(q: Query, _):
     p = HERE / "compose-format.js"
     if not p.is_file():
         return 404, {"error": "not found"}
-    lead = b"globalThis.COMPOSE_FORMAT_DEFAULT=" + (b"true" if COMPOSE_FORMAT_DEFAULT else b"false") + b";"
-    return _packed(q, lead + p.read_bytes(), "application/javascript; charset=utf-8")
+    body = _compose_format_lead() + p.read_bytes()
+    return _packed(q, body, "application/javascript; charset=utf-8", _kept_extra(q.path, body))
+
+
+def _compose_format_lead() -> bytes:
+    return b"globalThis.COMPOSE_FORMAT_DEFAULT=" + (b"true" if COMPOSE_FORMAT_DEFAULT else b"false") + b";"
 
 
 def _steal_back() -> None:
@@ -9575,7 +9693,32 @@ def _get_phone_page(q: Query, _):
         if b"</style" in sheet.lower():
             continue   # it would close the element it is put in
         page = page.replace(link, tag + b"\n" + sheet + b"</style>", 1)
-    return _packed(q, page, ctype)
+    # the mark of the page as built, and the current mark of every file the app
+    # keeps: the worker holds the page by the first and the files by the second
+    # (m-sw.ts), so an open it already holds a page for is answered with no
+    # body when nothing in the page changed, and a changed script moves only
+    # its own entry. The sign-in page is not this one and carries neither
+    headers = {"ETag": _etag_of(page),
+               "X-Phone-Files": ", ".join(f"{path}={mark}" for path, mark in _kept_marks().items())}
+    if _etag_matches(q.if_none_match, headers["ETag"]):
+        return _not_modified({"Cache-Control": "no-store", "Vary": "Accept-Encoding", **headers})
+    return _packed(q, page, ctype, headers)
+
+
+def _get_phone_worker(q: Query, _):
+    """The phone's service worker. The browser asks for it on every open to see
+    whether it changed, so it is answered no-cache (kept, and asked about every
+    time) with the mark of its bytes, and 304 to a caller that holds that mark:
+    a changed worker is still taken up on the next open, and an unchanged one
+    costs a 304 instead of the whole script."""
+    p, ctype = PHONE_FILES["/m-sw.js"]
+    if not p.is_file():
+        return 404, {"error": "not found"}
+    body = p.read_bytes()
+    headers = {"Cache-Control": "no-cache", "ETag": _etag_of(body)}
+    if _etag_matches(q.if_none_match, headers["ETag"]):
+        return _not_modified({"Vary": "Accept-Encoding", **headers})
+    return _packed(q, body, ctype, headers)
 
 
 def _app_name(title: str) -> str:
@@ -19370,6 +19513,8 @@ def _query(scope: dict) -> Query:
     q.path = scope.get("path", "")
     q.accept_encoding = next((v.decode("latin-1") for k, v in scope.get("headers") or ()
                               if k == b"accept-encoding"), "")
+    q.if_none_match = next((v.decode("latin-1") for k, v in scope.get("headers") or ()
+                            if k == b"if-none-match"), "")
     q.local, q.same_origin = _local_request(scope)
     q.gated = _via_gate(scope)
     q.agent = _agent_request(scope)
@@ -20297,7 +20442,9 @@ ROUTES = [
     # every answer carries, so a changed page or worker is picked up on the
     # next open rather than a cache later
     *[Route(path, _endpoint(lambda q, _, p=p, c=c: _file(q, p, c)), methods=["GET"])
-      for path, (p, c) in PHONE_FILES.items() if path not in ("/m", "/m-manifest.json")],
+      for path, (p, c) in PHONE_FILES.items() if path not in ("/m", "/m-manifest.json", "/m-sw.js")],
+    # the worker is the one of them that is not no-store: no-cache, with its mark
+    Route("/m-sw.js", _endpoint(_get_phone_worker), methods=["GET"]),
     # the Omni ticket artwork is the one picture the browser may keep (see
     # _omni_art), so these three do not take the no-store above
     *[Route(path, _endpoint(lambda q, _, p=p, c=c: _omni_art(p, c)), methods=["GET"])

@@ -174,9 +174,11 @@ def _refused_route(path):
 
 
 def _renewing(send, token):
-    """Send the session cookie again, same value, on a page open that succeeds."""
+    """Send the session cookie again, same value, on a page open that succeeds: a
+    page answered whole (200), or a page the phone already holds that has not
+    changed (304), which is how the installed app opens on most starts."""
     async def renewed(message):
-        if message["type"] == "http.response.start" and message.get("status") == 200:
+        if message["type"] == "http.response.start" and message.get("status") in (200, 304):
             message = {**message, "headers": [*message.get("headers", []),
                                               (b"set-cookie", bridge_auth.session_cookie(token).encode())]}
         await send(message)

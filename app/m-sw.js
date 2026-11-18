@@ -4,20 +4,26 @@
    push listener, and cardOrPage for what its tap does).
 
    The page navigation must reach the server, because the server may return
-   either the board or the sign-in page. It is never kept and never answered
-   from a copy; only when the server cannot answer it is the white "server
-   down" screen (below) put in its place. Readings and commands always go
-   straight to the server. The page open's wait is on its first answer only: a
-   Mac that has said nothing at all for 8 seconds gets the down screen, and one
-   that has started answering is waited for however slow the rest of the page
-   is, since a slow page is still a page.
+   either the board or the sign-in page. It is answered from a kept copy of the
+   page only when the server itself says that copy is current: the open asks
+   with the mark the copy is held by, and a 304 is the server saying so (see
+   openPage). Without that answer, and only when the server cannot give one, the
+   white "server down" screen (below) is put in its place, never the kept page.
+   Readings and commands always go straight to the server. The page open's wait
+   is on its first answer only: a Mac that has said nothing at all for 8 seconds
+   gets the down screen, and one that has started answering is waited for however
+   slow the rest of the page is, since a slow page is still a page.
 
-   The page's own code (the shared scripts and the sheet) is not asked for here
-   at all: the browser asks the server for each file itself and waits for it
-   however long it takes, and there is no kept copy of it to fall back to, so
-   the page runs on the latest files or does not start (m.html then shows the
-   down screen). Only the squid, the editor bundle and the white screen's font
-   files below are kept.
+   The app's own code (the page and the shared scripts, sheets and the squid in
+   KEPT_FILES) is kept between starts, each under the mark of its bytes, in the
+   cache CODE_CACHE. Every answer to the page's open lists the mark the server
+   holds each file under now, and a file is answered from its kept copy exactly
+   when the copy carries that mark. A file whose mark has moved, or that was
+   never kept, is asked of the server on that same start and waited for however
+   long it takes, and an older copy is never served in its place: the page runs
+   on the latest files or does not start (m.html then shows the down screen).
+   The editor bundle and the white screen's font files below are kept too, as
+   they always were, by the cache name.
 
    No board data is kept anywhere here. The page's startup screen waits for a
    live reading before it shows the board, so a stored copy could not shorten a
@@ -25,9 +31,27 @@
 
 /* New cache name drops previously kept authenticated pages and manifests. */
 const CACHE = "facilitator-m-14";
-/* The squid the page paints the phone's own launch image from. It is kept
-   so a page already open through a short interruption can still paint it. */
-const SPLASH = "/m-splash-squid.png";
+/* The app's own code, kept by mark (see the top of this file). The name never
+   needs a new number: every entry is checked against the board's list before it
+   is used. It begins with facilitator-m- so that signing out (m.html signOut)
+   clears it with the rest. */
+const CODE_CACHE = "facilitator-m-code";
+/* where the kept page and the last list the board sent are held in CODE_CACHE;
+   the second is an address the board never serves */
+const KEPT_PAGE = "/m";
+const KEPT_LIST = "/m-sw-kept/files";
+/* The files kept by mark: the shared scripts and sheets the page loads at start
+   or on first use, and the squid it paints the phone's own launch image from.
+   It is the board's PHONE_KEPT_FILES (server.py), held equal by
+   tests/test_phone_code_list.py. A file with a query is not one of them. */
+const KEPT_FILES = [
+  "/card-tokens.css", "/home-widgets.css", "/card-markdown.js", "/card-logic.js", "/magic-box.js",
+  "/card-report.js", "/compose-format.js", "/dictation.js", "/dictation-worklet.js", "/home-widgets.js",
+  "/m-splash.js", "/board-line.js", "/folder-picker.js", "/folder-picker.css", "/m-splash-squid.png",
+];
+/* The Mac's own address (a Mac browser that opened /m itself) reaches the board with
+   no network, reads every file fresh and keeps nothing here. */
+const LOOPBACK_HOST = /^(localhost|127\.[\d.]+|\[::1\])$/;
 /* The vendored editor the composer's typed formatting is drawn with, kept on
    the same terms as the squid and for the same two reasons. It is one prebuilt
    file of about 1.6 MB that never changes between rebuilds, so asking the board
@@ -43,7 +67,6 @@ const VENDORED = "/cm-markdown.js";
    and a sheet asked of the Mac then would leave the words in the fallback face.
    A changed font arrives with the cache name above. */
 const FONTS = ["/fonts/board.css", "/fonts/ibm-plex-sans-latin.woff2", "/fonts/ibm-plex-mono-500-latin.woff2"];
-const SPLASH_DEADLINE_MS = 8000;   // the squid waits this long before the kept copy
 
 /* A record of each push, and of each tap on a notification, kept in the
    worker's own database because the board may be out of reach when one happens
@@ -52,7 +75,8 @@ const SPLASH_DEADLINE_MS = 8000;   // the squid waits this long before the kept 
    id. The records go to the client log when a request to the board has just
    worked, or when the page opens, and are removed once the board has taken
    them. The oldest are dropped past the cap. A cache would not do: the
-   activate step above deletes every cache that is not CACHE. A record with no
+   activate step below deletes every cache that is neither CACHE nor
+   CODE_CACHE. A record with no
    kind is a push; a tap's is "notifytapready" or "notifytap". */
 const PUSH_LOG_DB = "facilitator-m-push-log";
 const PUSH_LOG_STORE = "pushes";
@@ -204,6 +228,66 @@ function downPage() {
   });
 }
 
+// The mark an ETag carries, whatever way it is written ("abc", W/"abc").
+function etagMark(etag) {
+  return etag ? etag.replace(/^W\//, "").replace(/^"(.*)"$/, "$1") : "";
+}
+
+// The board's list of the marks it holds each kept file under, as it sends it
+// ("/card-logic.js=0123456789ab, ..."). null when the answer carries none, which
+// is any answer but the board page's own.
+function parseKeptList(header) {
+  if (header === null) return null;
+  const list = new Map();
+  for (const part of header.split(",")) {
+    const [path, mark] = part.trim().split("=");
+    if (KEPT_FILES.includes(path) && /^[0-9a-f]{12}$/.test(mark || "")) list.set(path, mark);
+  }
+  return list;
+}
+
+// The list the board sent with the open of this start: held here, and stored
+// beside the code too, because the browser may stop an idle worker between the
+// open and the files the page then asks for. Taken from the board with every
+// open, so one start's list never outlives it: a list that could not be stored
+// is taken out of the store, not left there for the next start to read.
+let keptList = null;
+let keptListRead = null;
+async function holdKeptList(list) {
+  keptList = list;
+  try {
+    const cache = await caches.open(CODE_CACHE);
+    await cache.put(KEPT_LIST, new Response(JSON.stringify([...list]), { headers: { "content-type": "application/json" } }));
+  } catch (error) {
+    try { await (await caches.open(CODE_CACHE)).delete(KEPT_LIST); } catch (again) {}
+  }
+}
+
+// The list in force: the one held, or else the one stored by an earlier life of
+// this worker; null when there is none (the board is then asked for every file).
+function currentKeptList() {
+  if (keptList) return Promise.resolve(keptList);
+  return keptListRead ||= (async () => {
+    try {
+      const stored = await (await caches.open(CODE_CACHE)).match(KEPT_LIST);
+      const pairs = stored ? await stored.json() : null;
+      if (!Array.isArray(pairs)) return null;
+      return keptList ||= new Map(pairs.filter((pair) => Array.isArray(pair)
+        && KEPT_FILES.includes(pair[0]) && typeof pair[1] === "string"));
+    } catch (error) {
+      return null;
+    }
+  })();
+}
+
+async function keptPage() {
+  try { return await (await caches.open(CODE_CACHE)).match(KEPT_PAGE); } catch (error) { return undefined; }
+}
+
+async function keepPage(answer) {
+  try { await (await caches.open(CODE_CACHE)).put(KEPT_PAGE, answer); } catch (error) {}
+}
+
 // The page open, asked of the server every time. A failed request, a proxy's
 // 502, 503 or 504, or no answer at all within FIRST_ANSWER_MS gets the down
 // screen; every other answer is passed on as it came. The limit is on the answer
@@ -211,19 +295,71 @@ function downPage() {
 // read, however slowly it comes. The request is passed on exactly as the
 // navigation made it (a signal would make it a script's fetch, which the board
 // tells apart), so a request cut off here is left to settle on its own.
-async function openPage(request) {
+//
+// With a kept page the open asks with the mark the copy is held by (the same
+// address, query and all, as one fetch of its own, never from the HTTP cache). The
+// board answers 304 when nothing in the page has changed, and then the kept page
+// is the answer, as a 200; the same answer lists the marks of the files, which is
+// what keptFile reads next. A 200 that carries a mark is a page that changed: it
+// is the answer, loaded on this same start, and kept in place of the old one.
+// A 200 with no mark (the sign-in page) or any other answer is passed on and
+// keeps nothing. The kept page is shown only on a 304: no answer, a failed
+// request or a 502, 503 or 504 is the down screen, so an app that is signed out
+// or cannot reach its board is told so, as it always was. A Mac's own address
+// (LOOPBACK_HOST) keeps nothing and asks as the navigation did.
+async function openPage(event) {
+  const request = event.request;
+  const keeping = !LOOPBACK_HOST.test(new URL(request.url).hostname);
+  // the limit starts with the open, so it covers the look at the kept page as well
   let timer = null;
   const silence = new Promise(resolve => { timer = setTimeout(resolve, FIRST_ANSWER_MS, null); });
+  let held;
   let answer;
   try {
-    answer = await Promise.race([fetch(request), silence]);
+    held = keeping ? await keptPage() : undefined;
+    const mark = held?.headers.get("etag");
+    const asked = held && mark
+      ? new Request(request.url, { headers: { "If-None-Match": mark }, cache: "no-store", credentials: "same-origin", redirect: "manual" })
+      : request;
+    answer = await Promise.race([fetch(asked), silence]);
   } catch (error) {
     return downPage();
   } finally {
     clearTimeout(timer);
   }
-  if (answer === null) return downPage();
-  return DOWN_STATUS.includes(answer.status) ? downPage() : answer;
+  if (answer === null || DOWN_STATUS.includes(answer.status)) return downPage();
+  if (!keeping) return answer;
+  // what is kept never decides what the page open answers: a failure in it leaves the answer as it came
+  if (answer.status === 304 && held) {
+    try { await holdKeptList(parseKeptList(answer.headers.get("x-phone-files")) || new Map()); } catch (error) {}
+    return held;
+  }
+  try {
+    const list = answer.status === 200 && answer.headers.get("etag") ? parseKeptList(answer.headers.get("x-phone-files")) : null;
+    if (list) {
+      await holdKeptList(list);
+      event.waitUntil(keepPage(answer.clone()));
+    }
+  } catch (error) {}
+  return answer;
+}
+
+// A kept file: from the copy when its mark is the one the board listed with this
+// start's open, otherwise from the board, however long that takes, and kept. An
+// older copy is never the answer, not even when the download fails, which is the
+// browser's failure to report as if the worker were not here. No list at all (a
+// page loaded before this worker took over) is every file asked of the board.
+async function keptFile(event, path) {
+  let cache = null;
+  try {
+    cache = await caches.open(CODE_CACHE);
+    const mark = (await currentKeptList())?.get(path);
+    const have = mark ? await cache.match(path) : undefined;
+    if (have && mark && etagMark(have.headers.get("etag")) === mark) return have;
+  } catch (error) {}
+  const fresh = await fetch(event.request);
+  if (cache && fresh.status === 200 && fresh.headers.get("etag")) event.waitUntil(cache.put(path, fresh.clone()).catch(() => {}));
+  return fresh;
 }
 
 /* THE WHITE SCREEN'S COUNT TO ITS NEXT TRY. Never run in the worker: the down
@@ -306,10 +442,6 @@ function downWords(screen, mode){
    nothing of it. */
 function downOffline(){
   return navigator.onLine === false && !/^(localhost|127\.[\d.]+|\[::1\])$/.test(location.hostname);
-}
-
-function bounded(request, ms) {
-  return fetch(request, { signal: AbortSignal.timeout(ms) });
 }
 
 // One transaction on the push record store; work gets the store and a setter
@@ -441,7 +573,6 @@ self.addEventListener("install", event => {
   event.waitUntil((async () => {
     try {
       const cache = await caches.open(CACHE);
-      await cache.add(SPLASH).catch(() => {});
       await cache.add(VENDORED).catch(() => {});
       for (const font of FONTS) await cache.add(font).catch(() => {});
     } catch (error) {}
@@ -450,7 +581,7 @@ self.addEventListener("install", event => {
 
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
-    for (const name of await caches.keys()) if (name !== CACHE) await caches.delete(name);
+    for (const name of await caches.keys()) if (name !== CACHE && name !== CODE_CACHE) await caches.delete(name);
     await self.clients.claim();
   })());
 });
@@ -471,18 +602,19 @@ self.addEventListener("fetch", event => {
   if (url.origin !== self.location.origin) return;
   // The navigation is an authentication decision. Never serve a kept board
   // shell in place of the server's sign-in page after a session has ended: the
-  // server is asked every time, and the down screen stands in only when it
+  // server is asked every time, and the kept page is the answer only when the
+  // server says it is current (openPage); the down screen stands in when it
   // cannot answer.
   if (request.mode === "navigate") {
     if (url.pathname === "/m") {
       const box = cardAsked(url);
-      event.respondWith(box ? cardOrPage(event, box) : openPage(request));
+      event.respondWith(box ? cardOrPage(event, box) : openPage(event));
     }
     return;
   }
-  /* The only things read from the copy before the server is asked. The squid
-     below is network first, because it can change under an installed app and
-     a stale copy of it would be wrong. These cannot: the editor is a vendored
+  /* The things read from the copy by the cache's name, before the server is
+     asked. The files of the app's own code are kept by mark instead (keptFile),
+     because they change with a merge. These cannot: the editor is a vendored
      build that arrives with a new cache name or not at all, and reading it from
      the copy is what keeps the composer's formatting from costing 1.6 MB of the
      phone's connection on every open; the font files (FONTS) change the same
@@ -501,21 +633,10 @@ self.addEventListener("fetch", event => {
     })());
     return;
   }
-  if (url.pathname !== SPLASH) return;   // the page's code and live data: never intercepted
-  event.respondWith((async () => {
-    try {
-      const fresh = await bounded(request, SPLASH_DEADLINE_MS);
-      if (fresh.ok) {
-        const cache = await caches.open(CACHE);
-        cache.put(request, fresh.clone()).catch(() => {});
-      }
-      return fresh;
-    } catch (error) {
-      const kept = await caches.match(request);
-      if (kept) return kept;
-      throw error;
-    }
-  })());
+  // a file kept by mark; the live data and any other file are never intercepted
+  if (KEPT_FILES.includes(url.pathname) && !url.search && !LOOPBACK_HOST.test(url.hostname)) {
+    event.respondWith(keptFile(event, url.pathname));
+  }
 });
 
 // The board's push is a declarative message (web_push 8030): browsers that
@@ -675,11 +796,11 @@ async function cardOrPage(event, box) {
   try { windows = await self.clients.matchAll({ type: "window" }); } catch (error) {}
   const open = windows.filter(client => { try { return new URL(client.url).pathname === "/m"; } catch (error) { return false; } });
   const from = event.clientId ? open.find(client => client.id === event.clientId) : undefined;
-  if (from && sameAddress(from.url, event.request.url)) return openPage(event.request);
+  if (from && sameAddress(from.url, event.request.url)) return openPage(event);
   const standing = (client) =>
     (client === from ? 4 : 0) + (client.focused ? 2 : 0) + (client.visibilityState === "visible" ? 1 : 0);
   const asked = open.filter(client => !sameAddress(client.url, event.request.url)).sort((a, b) => standing(b) - standing(a));
-  if (!asked.length) return openPage(event.request);
+  if (!asked.length) return openPage(event);
   const tap = tapId();
   const seen = { windows: tapWindows(windows), route: "failed", focus: "none", opened: "rejected", ms: null };
   for (const client of asked) {
@@ -689,7 +810,7 @@ async function cardOrPage(event, box) {
     return new Response(null, { status: 204 });
   }
   event.waitUntil(tapNote(null, tap, box, began, seen));
-  return openPage(event.request);
+  return openPage(event);
 }
 
 self.addEventListener("notificationclick", event => {

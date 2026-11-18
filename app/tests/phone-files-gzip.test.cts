@@ -131,7 +131,9 @@ test("a browser that takes gzip gets each shared file compressed, on both ports,
       assert.equal(packed.status, 200, `${door} ${route}`);
       assert.equal(packed.headers["content-encoding"], "gzip", `${door} ${route} was not compressed`);
       assert.match(packed.headers["vary"]!, /Accept-Encoding/i, `${door} ${route} says nothing of what it varies on`);
-      assert.equal(packed.headers["cache-control"], "no-store", `${door} ${route} lost its no-store`);
+      // the phone's worker is asked about on every open: no-cache with its mark, and 304 to a caller that holds it
+      // (phone-code-kept-server.test.cts); every other shared file stays no-store
+      assert.equal(packed.headers["cache-control"], route === "/m-sw.js" ? "no-cache" : "no-store", `${door} ${route} lost its no-store`);
       assert.equal(whole.headers["content-type"], typeOf(route), `${door} ${route} type`);
       assert.equal(packed.headers["content-type"], whole.headers["content-type"], `${door} ${route} changed type`);
       assert.equal(Number(packed.headers["content-length"]), packed.bytes.length, `${door} ${route} length`);

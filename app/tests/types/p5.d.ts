@@ -90,6 +90,14 @@ interface PhoneSwipeLandingWorld {
   flush(): void;
 }
 
+// the board's answer to one request of phone-code-kept-server.test.cts: its status, its
+// headers, and its body's bytes exactly as they came
+interface PhoneCodeKeptAnswer {
+  status: number | undefined;
+  headers: import("node:http").IncomingHttpHeaders;
+  bytes: Buffer;
+}
+
 // a timer on the hand-moved clock of phone-worker-page-code.test.cts
 interface PhoneWorkerPageCodeTimer {
   at: number;
@@ -122,7 +130,7 @@ interface PhoneWorkerPageCodeRequest {
 // events the test fires on the three it calls
 interface PhoneWorkerPageCodeHandlers {
   [type: string]: (e: any) => void;
-  fetch(e: { request: { url: string; mode: string; method: string }; respondWith(promise: Promise<Response>): void }): void;
+  fetch(e: { request: { url: string; mode: string; method: string }; respondWith(promise: Promise<Response>): void; waitUntil(promise: Promise<unknown>): void }): void;
   install(e: { waitUntil(promise: Promise<unknown>): void }): void;
   message(e: { data: { kind: string }; ports: { postMessage(message: unknown): void }[]; waitUntil(promise: Promise<unknown>): void }): void;
 }
@@ -144,7 +152,8 @@ interface PhoneWorkerPageCodeSandbox {
     open(): Promise<{
       add(path: string): Promise<void>;
       addAll(): Promise<void>;
-      put(request: PhoneWorkerPageCodeRequest, response: Response): Promise<void>;
+      put(request: string | PhoneWorkerPageCodeRequest, response: Response): Promise<void>;
+      match(request: string | PhoneWorkerPageCodeRequest): Promise<Response | undefined>;
     }>;
   };
   self: {
