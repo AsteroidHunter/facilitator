@@ -5255,6 +5255,63 @@ test("a phone with no reply chime plays them on a context of its own, started in
   assert.equal(page.audio.contexts.length, 2, "and the same context serves each press");
 });
 
+// a start of the phone's own context that comes when the test says (land), as a phone's can come
+// late when its audio has to be woken first. The browser takes a start and a rest in the order
+// they were asked, so a start asked before a rest ends at rest
+function slowStart(own: any) {
+  const starts: (() => void)[] = [];
+  own.resume = function () {
+    this.resumes++;
+    const rests = this.suspends;
+    return new Promise<void>(done => { starts.push(() => { this.state = this.suspends > rests ? "suspended" : "running"; done(); }); });
+  };
+  return { land() { for (const start of starts.splice(0)) start(); } };
+}
+
+test("a tap whose start has not come as the finger lifts still leaves the phone's own context at rest", async () => {
+  const page = fakePage({ platform: "phone" });
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(100);
+  page.doc.fire("pointerup", touch());
+  await settle();
+  const own = page.audio.contexts[1];
+  assert.equal(own.state, "suspended");
+  const slow = slowStart(own);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(100);
+  page.doc.fire("pointerup", touch());
+  assert.equal(own.state, "suspended", "the start has not come as the finger lifts");
+  slow.land();
+  await settle();
+  // one left running would be started again by the phone as the app comes back to the front
+  assert.equal(own.state, "suspended", "the tap left the sounds' context running");
+  assert.deepEqual(page.audio.heard.tones, [], "and a tap plays nothing");
+});
+
+test("an off sound still waiting for the phone's own context to start plays before the context is put to rest", async () => {
+  const page = fakePage({ platform: "phone" });
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on"]);
+  // long past the on sound, so nothing it left holds the rest back
+  page.clock.advance(1000);
+  await settle();
+  const own = page.audio.contexts[1];
+  // the context stopped while it listened, and its start again is slow
+  own.state = "suspended";
+  const slow = slowStart(own);
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(100);
+  await settle();
+  slow.land();
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off"], "the rest dropped the off sound");
+});
+
 test("a listening that never opened leaves the phone's own context at rest too", async () => {
   const page = fakePage({ platform: "phone", reply: (u: string) => (u.startsWith("/speech/start") ? { status: 409, data: { kind: "no-key" } } : undefined) });
   page.wiring.setOn(true);

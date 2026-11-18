@@ -1451,7 +1451,7 @@
   // context merely started inside a press takes nothing. A sound made while the
   // microphone is open plays in the recording's session, which is left as it is.
   function cues(win: Window & typeof globalThis, clock: DictationClock, page: DictationPage): DictationCues {
-    let own: AudioContext | null = null, restTimer = 0, busyUntil = 0, backTimer = 0, took = false;
+    let own: AudioContext | null = null, restTimer = 0, busyUntil = 0, backTimer = 0, took = false, starting = 0;
     const muted = () => {
       try { return !!(page.muted && page.muted()); } catch (error) { return false; }
     };
@@ -1490,9 +1490,15 @@
         if (session && session.type === "playback") session.type = "auto";
       } catch (error) {}
     }
+    // the own context is put to rest whatever its state reads, as the microphone's is (audioPrime):
+    // a start the press asked for may still be on its way, and the browser takes the two in the
+    // order asked. One left running is started again by the phone itself the moment the app comes
+    // back to the front (WebKit, MediaSessionManagerInterface.cpp, applicationWillEnterForeground),
+    // which takes the phone's audio from other apps' music as the app opens. A sound still waiting
+    // for its context to start is let play first
     function settle() {
       unrest();
-      if (!own || own.state !== "running") return;
+      if (!own || own.state === "closed" || starting) return;
       const rest = busyUntil - clock.now();
       if (rest > 0) { restTimer = clock.wait(rest, () => { restTimer = 0; settle(); }); return; }
       try { own.suspend().catch(() => {}); } catch (error) {}
@@ -1519,11 +1525,12 @@
         };
         if (c.state === "running") { go(); return; }
         const asked = clock.now();
+        starting++;
         try {
           Promise.resolve(c.resume()).then(() => {
             if (c.state === "running" && clock.now() - asked < CUE_WAIT_MS) go();
-          }).catch(() => {});
-        } catch (error) {}
+          }).catch(() => {}).then(() => { starting--; });
+        } catch (error) { starting--; }
       },
       settle,
     };
