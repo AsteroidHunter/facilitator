@@ -611,12 +611,12 @@ test("run in a developer's folder with no app points at Facilitator Uno, not at 
       "    cli.cmd_run(['run'])",
     ].join("\n")));
     assert.equal(lastJson(got.out).exit, 0, got.out + got.err);
-    assert.match(got.out, /^To see the board on your Mac, build Facilitator Uno from this folder; desktop\/electron\/README\.md says how\.$/m);
+    assert.match(got.out, /^To see the board on your Mac, set up Facilitator Uno from this folder, as desktop\/electron\/README\.md says\.$/m);
     assert.doesNotMatch(got.out, /facilitator app install/);
     // and macOS not opening a recorded app gets the same pointer
     await writeFile(path.join(clone, "data", "desktop-app.json"), JSON.stringify({ engine: "electron", bundle, node: "/usr/bin/node" }));
     const failed = await py(command("cli.APP_WAIT = 1.0\n    cli.open_desktop_app = lambda bundle, dry, background=False: (print('could not open the Facilitator app (stand-in)'), False)[1]\n    cli.cmd_run(['run'])"));
-    assert.equal(lastJson(failed.out).exit, "Build Facilitator Uno from this folder instead; desktop/electron/README.md says how.", failed.out + failed.err);
+    assert.equal(lastJson(failed.out).exit, "Set up Facilitator Uno from this folder instead, as desktop/electron/README.md says.", failed.out + failed.err);
   } finally {
     await rm(path.join(clone, "data", ".facilitator-install.json"), { force: true });
     await rm(path.join(clone, "data", "desktop-app.json"), { force: true });

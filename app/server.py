@@ -1036,8 +1036,8 @@ Endpoints:
   GET  /update              -> {epoch, version, state}: this run's epoch, the
                                version the board shows now, and the update
                                this server started: idle (none), running with
-                               stage (downloading, setting-up, updating-app or
-                               restarting, the last its output named), done, or
+                               stage (downloading, setting-up or restarting,
+                               the last its output named), done, or
                                failed with message, the update's own one-line
                                reason, and command when that line ends in the
                                command to try again. Answered only to a page
@@ -18807,7 +18807,7 @@ def _post_startup_sound(q: Query, text: str):
 # restart it makes does not take it down, with its output going to
 # update-output.txt beside state.json and never to a pipe back here.
 # Started this way, the update writes the stage it has reached on lines of
-# their own (@stage downloading, setting-up, updating-app, restarting),
+# their own (@stage downloading, setting-up, restarting),
 # restarts the board only when the board's own code changed, and opens one
 # window only when no open tab could be reached and no window key is kept.
 # GET /update
@@ -18859,7 +18859,7 @@ UPDATE_RETRY = 60 * 60           # the wait after a look that failed, doubled ea
 UPDATE_TICK = 60                 # seconds between the thread's glances at the clock
 UPDATE_TIMEOUT = 20
 UPDATE_READ_MAX = 4 * 1024 * 1024   # bytes read looking for the label before giving up
-UPDATE_STAGES = ("downloading", "setting-up", "updating-app", "restarting")
+UPDATE_STAGES = ("downloading", "setting-up", "restarting")
 # a refusal's command to try again: a line of two spaces and a facilitator command,
 # right under a first line that ends in a colon
 UPDATE_COMMAND = re.compile(r"^  (facilitator(?: [a-z][a-z-]*)*)\s*$")

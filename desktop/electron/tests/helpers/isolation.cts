@@ -2,7 +2,7 @@
 // and spawn by the launch helper, scripts/dev.mjs and the hook's launch: a fixture
 // port, a fixture board in the system temporary folder, every fixture variable set
 // and pointing inside the fixture, the fixture's fake home, and an executable inside
-// this worktree that is neither under /Applications nor the personal build
+// this worktree that is not under /Applications
 const fs: typeof import("node:fs") = require("node:fs");
 const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
@@ -69,7 +69,7 @@ function checkLaunch({ env, executable, allowNoProfile = false }) {
   if (!env.HOME || !within(real(env.HOME), fixture)) fail("HOME must be the fixture's fake home");
   const exe = real(executable);
   if (!within(exe, real(WORKTREE))) fail("the executable must lie inside this worktree");
-  if (exe.startsWith("/Applications/") || exe.includes("/out/owner/")) fail("never /Applications, never the personal build");
+  if (exe.startsWith("/Applications/")) fail("never /Applications");
   return fixture;
 }
 

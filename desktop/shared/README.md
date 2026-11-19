@@ -252,8 +252,9 @@ background server owns it.
   parent), and `"board_pid"` once the board is ready; written once the command has
   loaded, after a move and at each `ready`; only `{"engine", "bundle"}` after `bye`,
   when detached and when orphaned. The tools `facilitator app install` recorded in
-  it (`"node"`, `"npm"` and, when set, `"sign_identity"`) are kept by every rewrite,
-  so an update the board starts, with no node on its PATH, can build the app again. A guard killed outright leaves
+  it on a Facilitator Uno board (`"node"`, `"npm"` and, when set, `"sign_identity"`)
+  are kept by every rewrite, so a restart with no node on its PATH can build Uno
+  again. A guard killed outright leaves
   the dead pids in it, so a reader checks each pid's command line and start time
   before believing it. One `record` line each time.
 

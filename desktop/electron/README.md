@@ -172,12 +172,45 @@ old. `node desktop/electron/scripts/build.mjs stage|switch <folder>` runs the tw
 apart, as `facilitator restart` does with the running copy closed between them; the kind
 is Uno's, and `--kind uno` says so.
 
+### Setting up Facilitator Uno
+
+Facilitator Uno is the app a developer runs on their own Mac: it is laid out as a
+downloaded copy is, under its own name, app ID and folder
+(`~/Library/Application Support/Facilitator Uno`), and its board's program is copied in
+from a cloned folder after each merge. An account has one Uno board. A cloned folder
+set up with `./install.sh --dev` builds no app of its own: there `facilitator app
+install` does nothing, and `facilitator run` says to set up Uno. To set it up once, from
+the cloned folder, after quitting any Facilitator app that shows its board:
+
+1. With the packages and Electron in place (the first two lines under Building),
+   `npm --prefix desktop/electron run build:uno -- --install /Applications` builds Uno and
+   puts it in `/Applications`. Do not open it yet: until its board is set up it shows
+   "Facilitator Uno isn't set up yet." and starts no board.
+2. `./facilitator _uno-program --first` lays out Uno's board folder,
+   `~/Library/Application Support/Facilitator Uno/board`, writes its `uno.json` (which
+   names this folder) and copies the program in.
+3. `"$HOME/Library/Application Support/Facilitator Uno/board/facilitator-command" _move-from "$PWD"`
+   stops this folder's board, copies its cards and settings into Uno's board and checks
+   every file, and points the `facilitator` command and the agent skill links at Uno's
+   board. This folder's `data/` stays where it is as a second copy, with a marker that
+   says the board moved; nothing writes to it again.
+4. So that each merge, commit and checkout copies the program in, add `post-merge`,
+   `post-commit` and `post-checkout` hooks to this folder's `.git/hooks` (they are not
+   tracked, so they stay on this Mac) that run `"$top/facilitator" _uno-program` when
+   `git rev-parse --show-toplevel` is this folder, and do nothing in a worktree. The
+   command does nothing anywhere but the folder `uno.json` names.
+5. Open `/Applications/Facilitator Uno.app`.
+
+From then on `facilitator restart` and `facilitator app restart` on Uno's board build
+Uno again from this folder when its code changed, and `facilitator update` there says it
+has nothing to update.
+
 The earlier "owner" build, which baked a cloned folder into the app and installed it in
-the person's own Applications folder, no longer exists. In a cloned folder that is a
-developer's install, `facilitator app install` prints nothing, builds nothing and changes
-nothing; in any other cloned folder it downloads the release app and moves the board in.
-An app that build left behind keeps running its own code until it is removed, and
-`facilitator uninstall` still removes it, with the build files it made in this folder
+the person's own Applications folder, no longer exists. In a cloned folder that is a developer's install,
+`facilitator app install` prints nothing, builds nothing and changes nothing; in any
+other cloned folder it downloads the release app and moves the board in. An app that
+build left behind keeps running its own code until it is removed, and `facilitator
+uninstall` in that cloned folder still removes it, with the build files it made there
 (`node_modules`, `.cache`, `out`).
 
 ### Releasing

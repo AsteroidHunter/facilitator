@@ -569,7 +569,7 @@ test("a dry run says it would detach, when it would close the app, and does noth
     assert.deepEqual(await restartLogs(), []);
   });
 
-test("restart, app restart and the update's step for the app each detach before they close the app, once",
+test("restart and app restart each detach before they close the app, once",
   { skip: !DARWIN }, async () => {
     const calls = [
       "CALLS = []",
@@ -599,5 +599,4 @@ test("restart, app restart and the update's step for the app each detach before 
     const replaced = ["stage", "detach", "close", "switch", "open"];
     assert.deepEqual(await run("cli.cmd_restart(['restart'])"), [...replaced, "board"]);
     assert.deepEqual(await run("cli.cmd_app(['app', 'restart'])"), replaced);
-    assert.deepEqual(await run("cli.bring_in_app_after_pull(True)"), replaced);
   });
