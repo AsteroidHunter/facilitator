@@ -196,6 +196,18 @@ class BoardSide(E.Board):
             self.assertEqual(await self.name("m2", agent=NAME), (200, {"ok": True, "box": "m2"}))
         self.run_(go())
 
+    def test_a_lanes_agent_named_in_the_form_before_the_number_is_taken_whole(self):
+        async def go():
+            old = "opus-irm18.2"
+            status, _ = await self.agent("GET", "/wait", "project=facilitator&timeout=0.2&agent=" + old)
+            self.assertEqual(status, 200)
+            self.assertEqual(S._lane_agent("facilitator"), old)
+            self.assertEqual(await self.name("m2", agent=old), (200, {"ok": True, "box": "m2"}))
+            # the form now is another agent's name for that lane, and is refused
+            self.assertEqual((await self.name("m1", agent="opus-irm-18-2"))[0], 403)
+            self.assertEqual(await self.take(old), (200, {"ok": True, "box": "m2"}))
+        self.run_(go())
+
     def test_a_call_missing_its_project_card_or_name_is_refused(self):
         async def go():
             self.assertEqual(await self.name(project=None), (400, {"error": "name your project with project=YOURLANE"}))
