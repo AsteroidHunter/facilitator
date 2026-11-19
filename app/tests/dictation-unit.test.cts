@@ -3298,8 +3298,46 @@ test("the microphone allowed while the space, the paperclip or the reply box is 
   }
 });
 
-// the phone's question about the microphone takes the window's focus as it comes up,
-// which ends the hold there, and the finger comes off the reply box to answer it
+// The fault on the phone: the first hold after the microphone had been off a while lost
+// the window's focus for a moment as the microphone opened (a blur and its focus 0.02 to
+// 3 seconds apart, the finger still on the reply box and lifted by a touchend after it),
+// and the blur ended the hold, which heard nothing. A finger on the reply box is let go of
+// by its own touch: a blur while it opens or listens leaves it listening
+test("on the phone a window blur under a finger held on the reply box keeps the hold listening until the finger lifts", async () => {
+  const page = askingPage({ platform: "phone", permission: "granted" });
+  page.wiring.setOn(true);
+  page.hold("box");
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  // the microphone is still opening when the window loses its focus and gets it back
+  page.win.fire("blur", {});
+  page.win.fire("focus", {});
+  page.clock.advance(1500);
+  page.allow();
+  await settle();
+  assert.equal(page.compose.faint().at(-1), "", "the hold listens once the microphone is open");
+  assert.ok(page.clip.classList.contains("rec"), "the paperclip is the record button");
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.ok(page.board.urls().includes("/speech/audio?session=s1&got=0&seq=0"), "the audio goes to the board");
+  // a blur while it listens leaves it listening too
+  page.win.fire("blur", {});
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length, 0, "the blur ends nothing");
+  assert.ok(page.audio.tracks.every((t: any) => !t.stopped), "the microphone stays open");
+  assert.ok(page.board.urls().includes("/speech/audio?session=s1&got=0&seq=1"), "and its audio still goes");
+  page.letGo("box");
+  await settle();
+  assert.ok(page.audio.tracks.every((t: any) => t.stopped), "the finger's lift closes the microphone");
+  assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length, 1, "and tells the board");
+  assert.deepEqual(page.notes, []);
+});
+
+// the phone's question about the microphone comes up over the page, and the finger comes
+// off the reply box to answer it, which the phone may hand the page as a cancelled touch
 function questionEndsTheHold(page: any, by: string) {
   page.hold(by);
   page.clock.advance(D.HOLD_MS);
