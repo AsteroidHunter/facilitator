@@ -81,7 +81,7 @@ async function keyboardDown(page: Page, id: string, screen = PHONE.height) {
   await settle(900);
 }
 
-// the two agents' rows as the owner's phone shows them: signed in, a line of words under each
+// the two agents' rows as a phone signed in to both shows them: a line of words under each
 // name, which wrap in the drawer's width. The fixture board has no agents to ask, so they are
 // written here; they are what put Auto-handoff low enough to be under the keyboard
 function signedIn(page: Page) {
