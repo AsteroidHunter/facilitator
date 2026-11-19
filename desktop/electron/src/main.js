@@ -218,6 +218,25 @@ function run() {
     }
     setMenu(lastFullScreen);
     updateTray();
+    tellBoardLogin();
+  }
+
+  // the board's page is told the setting changed (the preload turns it into an event), for Settings' Open at
+  // Login to read it again: a press on either menu's item reaches the page's switch this way
+  function tellBoardLogin() {
+    const w = win();
+    if (w && !w.isDestroyed() && !w.webContents.isDestroyed()) w.webContents.send("facilitator-login");
+  }
+
+  // Settings' Open at Login (the page's facilitatorApp.login): the item as the menus show it, and the switch's
+  // press. a press wanting it on or off does what the menus' item does, when that is a change, so both
+  // places always show one setting; while macOS waits for approval, wanting it on opens the Login Items pane
+  // as the menus' item does. the answer is the item as it stands afterwards
+  function loginForBoard(want) {
+    const item = loginItem(loginSettingsNow(), profile.kind);
+    if (typeof want === "boolean" &&
+        ((item.action === "toggle" && item.checked !== want) || (item.action === "settings" && want))) toggleLogin();
+    return loginItem(loginSettingsNow(), profile.kind);
   }
 
   // the menu bar item's menu, built again from the board's state and the login setting
@@ -1017,6 +1036,9 @@ function run() {
       (share.fromBoard(event) && updateRestart ? updateRestart.request() : "none"));
     // Settings' Check for Updates: the same check as the app menu's, answered with its line, for the board's own page alone
     ipcMain.handle("facilitator-update-check", event => (share.fromBoard(event) ? checkForUpdates() : null));
+    // Settings' Open at Login: the item the menus show, read and set for the board's own page alone
+    ipcMain.handle("facilitator-login-get", event => (share.fromBoard(event) ? loginForBoard(null) : null));
+    ipcMain.handle("facilitator-login-set", (event, want) => (share.fromBoard(event) ? loginForBoard(want) : null));
     // signing in again from Settings, in the agent's row (board/board-preload.js, settings-sign-in.js): the
     // program runs here, in shells of its own, and only the board's own page is answered. it ends when the
     // page leaves (a load of another address or a reload, the page's process ending) and when the app quits

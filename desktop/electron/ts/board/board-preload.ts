@@ -12,6 +12,10 @@
 // for the board's own page (update-restart.js) and which tells the page that the app
 // is the Facilitator app. facilitatorApp.checkForUpdates is Settings' Check for Updates,
 // the app menu's check, answered with its one line for the board's own page alone.
+// facilitatorApp.login is Settings' Open at Login: login.get() answers the item the app menu and the menu bar
+// item show, login.set(on) does what a press on their item does and answers the item after it, and a press on
+// either menu's item reaches the page as the event facilitator-login-changed, for the switch to read it again,
+// all for the board's own page alone.
 // facilitatorApp.signIn is Settings' way to signing in again in the
 // agent's row (settings-sign-in.js), answered for the board's own page alone. keys pressed in the terminal's page are said to this one as an event
 const { contextBridge, ipcRenderer }: typeof import("electron/renderer") = require("electron");
@@ -65,6 +69,10 @@ const cells = (size: { cols: number; rows: number }) => ({ cols: Number(size && 
 contextBridge.exposeInMainWorld("facilitatorApp", {
   restartForUpdate: () => ipcRenderer.invoke("facilitator-update-restart"),
   checkForUpdates: () => ipcRenderer.invoke("facilitator-update-check"),
+  login: {
+    get: () => ipcRenderer.invoke("facilitator-login-get"),
+    set: (on: unknown) => ipcRenderer.invoke("facilitator-login-set", on === true),
+  },
   signIn: {
     assets: () => ipcRenderer.invoke("facilitator-settings-signin-assets"),
     begin: name => ipcRenderer.invoke("facilitator-settings-signin-begin", String(name)),
@@ -82,6 +90,10 @@ contextBridge.exposeInMainWorld("facilitatorApp", {
 // "Update ready" pop-up to wait for the person's hands to be still (the page, 5-board.js)
 ipcRenderer.on("facilitator-terminal-key", () => {
   document.dispatchEvent(new Event("facilitator-terminal-key"));
+});
+// the Open at Login item was pressed in one of the menus: said to the page as an event, with no data in it
+ipcRenderer.on("facilitator-login", () => {
+  window.dispatchEvent(new Event("facilitator-login-changed"));
 });
 ipcRenderer.on("facilitator-terminal-glass", (event, at) => {
   if (document.documentElement) terminalGlass(at);

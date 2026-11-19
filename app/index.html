@@ -4594,6 +4594,25 @@
      full-screen settings page from these and moves each group into its pane,
      so every control keeps its id and its wiring below -->
 <div id="setsrc" hidden>
+  <div data-section="general" data-label="General">
+    <div class="setrow setloginrow" id="setloginrow" hidden>
+      <label class="setlabel" for="setlogin"><span>Open at Login</span>
+        <small id="setloginnote" class="sethelp" role="status" aria-live="polite"></small></label>
+      <input type="checkbox" role="switch" id="setlogin" aria-describedby="setloginnote">
+      <button type="button" id="setloginallow" class="sp-btn" hidden>Allow Facilitator in System Settings</button>
+    </div>
+    <div class="setrow">
+      <label class="setlabel" for="setupdates"><span>Check for updates</span>
+        <small class="sethelp">When the board starts and once a day, it looks on GitHub for a newer version of Facilitator and asks before updating.</small></label>
+      <input type="checkbox" role="switch" id="setupdates" checked>
+    </div>
+    <div class="setrow setcheckrow" id="setcheckrow" hidden>
+      <div class="setlabel"><span>Updates</span>
+        <small id="setversion" class="sethelp"></small>
+        <small id="setchecknote" class="sethelp" role="status" aria-live="polite"></small></div>
+      <button type="button" id="setcheck" class="sp-btn" aria-describedby="setchecknote">Check for Updates</button>
+    </div>
+  </div>
   <div data-section="profile" data-label="Profile">
     <div class="setprofile">
       <div class="setpic" id="setpic" aria-hidden="true"></div>
@@ -4717,16 +4736,6 @@
       <label class="setlabel" for="setusage"><span>Share daily usage counts</span>
         <small class="sethelp">Each day this shares a few counts with us, like which device you used, whether you typed or talked and for how long, and how many tokens you used, so we can see how Facilitator is used. What you type or say, and personal data such as the contents of a card or project names, are <em>never</em> collected.</small></label>
       <input type="checkbox" role="switch" id="setusage" checked>
-    </div>
-    <div class="setrow">
-      <label class="setlabel" for="setupdates"><span>Check for updates</span>
-        <small class="sethelp">When the board starts and once a day, it looks on GitHub for a newer version of Facilitator and asks before updating.</small></label>
-      <input type="checkbox" role="switch" id="setupdates" checked>
-    </div>
-    <div class="setrow setcheckrow" id="setcheckrow" hidden>
-      <div class="setlabel"><span>Updates</span>
-        <small id="setchecknote" class="sethelp" role="status" aria-live="polite"></small></div>
-      <button type="button" id="setcheck" class="sp-btn" aria-describedby="setchecknote">Check for Updates</button>
     </div>
   </div>
   <div data-section="bin" data-label="Bin">
@@ -15829,14 +15838,29 @@ activityStart();
   // server.py): the board's updatecheck setting, on unless it says "0"
   const updateCheck = document.getElementById("setupdates");
   const checking = () => settingsStore.getItem("updatecheck") !== "0";
-  // and the Check for Updates button under it, in the Facilitator app only: the app's own check, the one its
-  // menu's Check for Updates… runs, with its line shown under the row's name (updateCheckRow in card-logic.js)
+  // and, under it, the Updates row, in the Facilitator app only: the version this copy is, as the home page's
+  // label has it, and the Check for Updates button, the app's own check, the one its menu's Check for Updates…
+  // runs, with its line shown under the version (updateCheckRow in card-logic.js)
+  const versionLabel = String(document.getElementById("npversion").textContent || "").trim();
+  if (versionLabel) document.getElementById("setversion").textContent = "You are on " + versionLabel;
   const updateNow = updateCheckRow({
     row: document.getElementById("setcheckrow"),
     button: document.getElementById("setcheck"),
     note: document.getElementById("setchecknote"),
     check: window.facilitatorApp && window.facilitatorApp.checkForUpdates ? () => window.facilitatorApp.checkForUpdates() : null,
   });
+  // Open at Login, the first row of General, in the Facilitator app only: the setting the app's Facilitator menu and
+  // its menu bar item carry, read from the app whenever Settings opens or this window comes to the front, and
+  // whenever one of those two items is pressed (loginRow in card-logic.js)
+  const appLogin = loginRow({
+    row: document.getElementById("setloginrow"),
+    input: document.getElementById("setlogin"),
+    allow: document.getElementById("setloginallow"),
+    note: document.getElementById("setloginnote"),
+    login: window.facilitatorApp && window.facilitatorApp.login ? window.facilitatorApp.login : null,
+  });
+  window.addEventListener("facilitator-login-changed", () => { appLogin.read(); });
+  window.addEventListener("facilitator-window-focus", () => { if (setOpen) appLogin.read(); });
   // the order of the cards waiting on the reader: the board's waitnewest
   // setting, "1" for newest first and absent for oldest first. the switch is on
   // for newest first, and the line under the name says which is chosen
@@ -16054,6 +16078,7 @@ activityStart();
       usage.checked = sharing();
       updateCheck.checked = checking();
       updateNow.reset();
+      appLogin.read();
       showWait();
       layout.checked = layoutOn();
       curses.checked = masking();
