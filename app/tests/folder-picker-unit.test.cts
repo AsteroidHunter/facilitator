@@ -475,6 +475,31 @@ test("declining adds nothing: No, exit, the cross and Escape close the picker wi
   assert.match(CODE, /const no = panel\.querySelector\("\[data-a=untrust\]"\);\n\s+if \(no\)\{ no\.focus/);
 });
 
+// the frame fits the question: only the question gets a frame sized by its words,
+// the picker's own sizes (the panel's share of the board, the drop's height) stay
+test("the question's frame fits its words: compact on the panel and the drop, the picker's own sizes untouched", () => {
+  const rules = SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
+  const ask = [...rules.matchAll(/([^{}]*\.fp-ask[^{}]*)\{([^}]*)\}/g)].map(m => [m[1].trim(), m[2].replace(/\s+/g, " ").trim()]);
+  assert.ok(ask.length >= 4, "the question's rules were not found");
+  for (const [sel] of ask) assert.match(sel, /^\.fp-(a|c)\.fp-ask\b/, "a rule for the question that is not scoped to one frame: " + sel);
+  const on = (sel: string) => (ask.find(([s]) => s === sel) || ["", ""])[1];
+  // the panel: centred over the page, no wider than its words and 560px, as tall as them, never past the window
+  assert.match(on(".fp-a.fp-ask"), /top:0;/);
+  assert.match(on(".fp-a.fp-ask"), /width:fit-content;/);
+  assert.match(on(".fp-a.fp-ask"), /max-width:min\(560px, calc\(100vw - 32px\)\)/);
+  assert.match(on(".fp-a.fp-ask"), /height:fit-content;/);
+  assert.match(on(".fp-a.fp-ask"), /max-height:calc\(100vh - 32px\)/);
+  // the drop: no height of its own, its top taken away by the script
+  assert.match(on(".fp-c.fp-ask"), /height:auto/);
+  assert.match(CODE, /top: asking \? "auto" : "max\(calc\(env\(safe-area-inset-top, 0px\) \+ 12px\), "/);
+  assert.match(CODE, /maxHeight: asking \? "calc\(" \+ \(top - DROP_AIR\) \+ "px - env\(safe-area-inset-top, 0px\) - 12px\)" : ""/);
+  // the class is the question's alone: set while it is shown and taken off when it goes, and the drop placed again
+  assert.match(CODE, /const asking = !!p\.trust, wasAsking = panel\.classList\.contains\("fp-ask"\);\n\s+panel\.classList\.toggle\("fp-ask", asking\);\n\s+if \(asking !== wasAsking && p\.kind === "drop"\) placeDrop\(L\);/);
+  // the picker's own sizes: nothing but the question's selectors touch them
+  assert.match(rules, /\.fp-a\{left:0; right:0; top:41px; bottom:0; margin:auto;\s+width:clamp\(600px, 55vw/);
+  assert.doesNotMatch(rules.replace(/[^{}]*\.fp-ask[^{}]*\{[^}]*\}/g, ""), /fit-content/, "a size that fits its content outside the question");
+});
+
 test("a refused yes is said under the question, and a page's words after a yes over the folders", async () => {
   for (const kind of ["panel", "drop"] satisfies FolderPickerOptions["kind"][]) {
     const refused = await picker({ kind }, { untrusted: [HOME + "/notes"], trustRefused: true });

@@ -778,8 +778,12 @@
     const w = Math.min(DROP_W, hi - lo);
     const centre = a ? a.left + a.width / 2 : wide / 2, top = a ? a.top : high - 8;
     const left = Math.max(lo, Math.min(centre - w / 2, hi - w));
+    // the question on a folder is a compact card: it keeps the drop's foot and
+    // width but stands only as tall as its words, never past the drop's top
+    const asking = !!L.picker.trust, room = top - DROP_AIR - DROP_H;
     Object.assign(L.panel.style, { left: left + "px", width: w + "px", bottom: (high - top + DROP_AIR) + "px",
-      top: "max(calc(env(safe-area-inset-top, 0px) + 12px), " + (top - DROP_AIR - DROP_H) + "px)" });
+      top: asking ? "auto" : "max(calc(env(safe-area-inset-top, 0px) + 12px), " + room + "px)",
+      maxHeight: asking ? "calc(" + (top - DROP_AIR) + "px - env(safe-area-inset-top, 0px) - 12px)" : "" });
   }
 
   function bind(L: FolderPickerLive<Picker>){
@@ -856,6 +860,11 @@
     const keepButton = inside && !keepField && active.dataset && /^(up|fwd|view|new|edit|menu|go|trust|untrust)$/.test(active.dataset.a || "")
       ? '[data-a="' + active.dataset.a + '"]' + (active.dataset.v ? '[data-v="' + active.dataset.v + '"]' : "") : null;
     const list = panel.querySelector(".fp-ls"), top = list && !p.fresh ? list.scrollTop : 0;
+    // the question on a folder has a frame that fits its words (.fp-ask); the
+    // drop is placed again when the question comes or goes
+    const asking = !!p.trust, wasAsking = panel.classList.contains("fp-ask");
+    panel.classList.toggle("fp-ask", asking);
+    if (asking !== wasAsking && p.kind === "drop") placeDrop(L);
     L.drawing = true;
     panel.innerHTML = p.kind === "drop" ? p.drawDrop() : p.drawPanel();
     L.drawing = false;
