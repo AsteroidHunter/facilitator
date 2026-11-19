@@ -10,6 +10,8 @@ own application with the lane's clock in the test's hands.
             a ping and a move the person makes to another section change nothing
   again     a card that drops out of green and turns green again is dated again
             from there, and one whose lane went quiet loses its date
+  journal   a phone that names the reading it holds (held=) is sent the card
+            whose date moved since, and only it
   saved     the date is in the saved board, comes back after a restart, and goes
             with a card put in the Bin
 
@@ -258,14 +260,67 @@ class GreenTime(unittest.TestCase):
         self.assertAlmostEqual(stamp, time.time(), delta=5)
         self.assertEqual(self.saved("m2")["green_ts"], stamp, "the sweep dated the card and did not save it")
 
+    def test_a_phone_holding_an_older_reading_is_sent_the_cards_whose_date_moved(self):
+        """The change journal (held=) brings a phone the card the green was dated or cleared on, and only it."""
+        def read(held=None):
+            query = "" if held is None else f"held={held['rev']}&delta={held['epoch']}"
+            status, board = asyncio.run(ask(self.app, "GET", "/m/state", query, headers=PAGE_READ, server=PHONE))
+            self.assertEqual(status, 200)
+            return board
+        # this run's journal, not the one an earlier test's board left behind
+        journal = mock.patch.object(S, "_phone_journal", S.PhoneJournal())
+        journal.start()
+        self.addCleanup(journal.stop)
+        held = read()
+        self.raise_flag()
+        got = read(held)
+        self.assertEqual(got["delta"], held["rev"], "the phone was not answered from the journal")
+        self.assertEqual([b["id"] for b in got["boxes"]], ["m1"])
+        self.assertAlmostEqual(got["boxes"][0]["greenTs"], time.time(), delta=5)
+        # the date alone moving is enough
+        with S._lock:
+            S._box("m1")["green_ts"] = time.time() - 600
+            S._save()
+        dated = read(got)
+        self.assertEqual([(b["id"], round(b["greenTs"])) for b in dated["boxes"]], [("m1", round(time.time() - 600))])
+        got = dated
+        self.drop_flag()
+        again = read(got)
+        self.assertEqual(again["delta"], got["rev"])
+        self.assertEqual([(b["id"], b["greenTs"]) for b in again["boxes"]], [("m1", 0)])
+
     # -- saved
     def test_the_date_is_saved_and_comes_back_after_a_restart(self):
         self.raise_flag()
         self.backdate(65 * 60)
         stamp = self.saved()["green_ts"]
         self.assertAlmostEqual(stamp, time.time() - 65 * 60, delta=5)
-        S._load()
+        self.restart()
         self.assertEqual(self.stamps(), stamp, "a restart lost or moved the date")
+
+    def test_a_restart_ends_a_claim_and_with_it_the_date_of_a_card_green_by_its_claim_alone(self):
+        """A restart never resumes mid-claim (main), so a card the claim alone kept green turns
+        grey with its messages queued again, and is dated again once it is claimed again."""
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"Please do more.")[0], 200)
+        claim = self.wait()
+        self.assertEqual(self.agent("POST", "/ack", f"project=facilitator&token={claim['ack']}")[0], 200)
+        self.backdate(30 * 60)
+        self.restart()
+        self.assertEqual(self.desk()["state"], "queued")
+        self.assertEqual(self.stamps(), 0)
+
+    def restart(self):
+        """What the board does to its state when it starts again (main): the saved board read
+        back, every claim let go, and saved."""
+        S._load()
+        with S._lock:
+            S._state["busy"] = {lane: None for lane in S.LANES}
+            S._state["claimed"] = {lane: [] for lane in S.LANES}
+            S._state["ack"] = {lane: None for lane in S.LANES}
+            for b in S._state["boxes"]:
+                if S._waiting(b) and b["id"] not in S._state["inbox"]:
+                    S._state["inbox"].append(b["id"])
+            S._save()
 
     def test_a_card_put_in_the_bin_loses_its_date(self):
         self.raise_flag()

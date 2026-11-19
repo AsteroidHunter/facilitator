@@ -9926,7 +9926,9 @@ function spinCardId(el: Element){
 // each one that does. a card the board still reports green counts as working
 // even while no row or card on the page shows it. this walks every card the
 // board holds, so it runs when the page draws (syncSpinner), which is the only
-// time a card can stop working; the timer's step stamps alone (spinStamp)
+// time a card can stop working; the timer's step stamps alone (spinStamp). each
+// green card's reading is noted here too, so a row the page did not draw again
+// still counts from the date the board gives now
 function spinRefresh(){
   const rows = document.querySelectorAll("#tiklist .trow.working");
   const cards = document.querySelectorAll(".cardspin.on");
@@ -9934,7 +9936,7 @@ function spinRefresh(){
   for (const r of rows) live.add(r.dataset.id!);
   for (const c of cards) live.add(spinCardId(c));
   if (typeof lastState !== "undefined" && lastState && lastState.boxes){
-    for (const b of lastState.boxes) if (ticketGreen(b)) live.add(b.id);
+    for (const b of lastState.boxes) if (ticketGreen(b)){ live.add(b.id); spinNote(b); }
   }
   for (const id of [...spinStarts.keys()]) if (!live.has(id)) spinStarts.delete(id);
   for (const id of [...spinTs.keys()]) if (!live.has(id)) spinTs.delete(id);

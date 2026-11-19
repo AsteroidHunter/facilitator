@@ -320,6 +320,28 @@ test("the interval moves a row and a card from the spinner to the time and on, w
   assert.equal(ticker, null);
 });
 
+test("a row the page does not draw again counts from the date the board gives now", () => {
+  // the page keeps its reading in lastState, a name of its own script that card-logic.js reads
+  vm.runInContext("var lastState = null", sandbox);
+  rows = [row("u1")]; cards = [];
+  at(0);
+  // drawn while the card counted from half an hour ago
+  const before = working("u1", { greenTs: START - 30 * MIN });
+  spinGlyph("u1", before);
+  syncSpinner();
+  assert.equal(rows[0].age.textContent, "30m");
+  // the card went out of green and back between two readings (a restart ends a claim and the
+  // lane claims the card again), and nothing the row is drawn from changed, so it is not drawn
+  // again: the next draw still reads the new date
+  sandbox.lastState = { boxes: [working("u1", { greenTs: START - 5 * MIN })] };
+  syncSpinner();
+  assert.equal(rows[0].age.textContent, "5m");
+  sandbox.lastState = null;
+  rows = [];
+  syncSpinner();
+  assert.equal(ticker, null);
+});
+
 // ---- both pages share it ---------------------------------------------------------------
 test("the Mac board and the phone both draw it from the shared files", () => {
   for (const [name, html] of Object.entries(HTML)) {
