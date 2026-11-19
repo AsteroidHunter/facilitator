@@ -10938,6 +10938,32 @@ activityStart();
   // server.py): the board's updatecheck setting, on unless it says "0"
   const updateCheck = document.getElementById<HTMLInputElement>("setupdates")!;
   const checking = () => settingsStore.getItem("updatecheck") !== "0";
+  // and, under it, the Updates row, in the Facilitator app only: the version this copy is, as the home page's
+  // label has it, and the Check for Updates button, the app's own check, the one its menu's Check for Updates…
+  // runs, with its line shown under the version (updateCheckRow in card-logic.js)
+  const versionLabel = String(document.getElementById("npversion")!.textContent || "").trim();
+  if (versionLabel) document.getElementById("setversion")!.textContent = "You are on " + versionLabel;
+  const updateNow = updateCheckRow({
+    row: document.getElementById("setcheckrow")!,
+    button: document.getElementById<HTMLButtonElement>("setcheck")!,
+    note: document.getElementById("setchecknote")!,
+    check: window.facilitatorApp && window.facilitatorApp.checkForUpdates ? () => window.facilitatorApp!.checkForUpdates!() : null,
+  });
+  // Open at Login, the first row of General, in the Facilitator app only: the setting the app's Facilitator menu and
+  // its menu bar item carry, read from the app whenever Settings opens or this window comes to the front, and
+  // whenever one of those two items is pressed (loginRow in card-logic.js)
+  const appLogin = loginRow({
+    row: document.getElementById("setloginrow")!,
+    input: document.getElementById<HTMLInputElement>("setlogin")!,
+    allow: document.getElementById<HTMLButtonElement>("setloginallow")!,
+    note: document.getElementById("setloginnote")!,
+    login: window.facilitatorApp && window.facilitatorApp.login ? window.facilitatorApp.login : null,
+  });
+  window.addEventListener("facilitator-login-changed", () => { appLogin.read(); });
+  window.addEventListener("facilitator-window-focus", () => { if (setOpen) appLogin.read(); });
+  // and once now, so the switch and its line already stand as the app has them the first time Settings opens,
+  // with no slide from off as the veil fades in
+  appLogin.read();
   // the order of the cards waiting on the reader: the board's waitnewest
   // setting, "1" for newest first and absent for oldest first. the switch is on
   // for newest first, and the line under the name says which is chosen
@@ -11154,6 +11180,8 @@ activityStart();
       format.checked = ComposeFormat.enabled();
       usage.checked = sharing();
       updateCheck.checked = checking();
+      updateNow.reset();
+      appLogin.read();
       showWait();
       layout.checked = layoutOn();
       curses.checked = masking();

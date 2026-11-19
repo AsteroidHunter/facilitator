@@ -97,5 +97,36 @@ function restartPlan(state: UpdaterState): { go: boolean } {
   return { go: state.state === "downloaded" };
 }
 
-module.exports = { versionKey, newerThan, feedAddress, loopback, feedToUse, nextStep, reportDue, restartPlan } satisfies Api;
-export type Api = { versionKey: typeof versionKey; newerThan: typeof newerThan; feedAddress: typeof feedAddress; loopback: typeof loopback; feedToUse: typeof feedToUse; nextStep: typeof nextStep; reportDue: typeof reportDue; restartPlan: typeof restartPlan };
+// the lines the person's Check for Updates answers with, in the app menu and in Settings alike. the failed line
+// names no cause, since the look that failed (the board's, GitHub's, the update file's) is not told apart. the
+// page's own copy of it (UPDATE_CHECK_FAILED in card-logic.js, for an answer that never came) is kept equal by a test
+const CHECK_LINES = {
+  failed: "Facilitator could not check for updates. Try again later.",
+  current: (version: string | null) => (version ? `Facilitator is up to date. You have ${version}.` : "Facilitator is up to date."),
+  downloading: (latest: string) => `Facilitator ${latest} was found. It is downloading now, and Facilitator will tell you when it is ready.`,
+  downloaded: (latest: string) => `Facilitator ${latest} is downloaded. Restart Facilitator to start using it.`,
+  notStarted: (latest: string) => `Facilitator ${latest} was found. The download has not started yet.`,
+  downloadFailed: (latest: string) => `Facilitator ${latest} was found, but it could not be downloaded. Facilitator will try again tomorrow.`,
+  notTheApp: "This copy of Facilitator is not the downloaded app, so it does not update itself.",
+};
+
+// what one answer of the board's look at once (POST /update/look) came to, and its line. the updater's state is read
+// after it was asked about the version the look found (app-update.js, checkNow), and counts only when it is about that
+// version. an answer that never came, or a look that failed or was not made, is the failed line; a look that found
+// nothing newer than the app's own is the current line, with the version the board shows
+function checkResult(answer: UncheckedJson | null, state: UpdaterState, appVersion: string): CheckResult {
+  if (!answer || answer.ok !== true || answer.outcome !== "ok") return { kind: "failed", line: CHECK_LINES.failed };
+  const latest = typeof answer.latest === "string" && newerThan(answer.latest, appVersion) ? answer.latest : null;
+  if (!latest) {
+    const shown = typeof answer.version === "string" && versionKey(answer.version) ? answer.version : "v" + appVersion;
+    return { kind: "current", line: CHECK_LINES.current(shown) };
+  }
+  const word = state.version === latest ? state.state : null;
+  if (word === "downloaded") return { kind: "downloaded", latest, line: CHECK_LINES.downloaded(latest) };
+  if (word === "checking" || word === "downloading") return { kind: "downloading", latest, line: CHECK_LINES.downloading(latest) };
+  if (word === "failed") return { kind: "download-failed", latest, line: CHECK_LINES.downloadFailed(latest) };
+  return { kind: "found", latest, line: CHECK_LINES.notStarted(latest) };
+}
+
+module.exports = { versionKey, newerThan, feedAddress, loopback, feedToUse, nextStep, reportDue, restartPlan, CHECK_LINES, checkResult } satisfies Api;
+export type Api = { versionKey: typeof versionKey; newerThan: typeof newerThan; feedAddress: typeof feedAddress; loopback: typeof loopback; feedToUse: typeof feedToUse; nextStep: typeof nextStep; reportDue: typeof reportDue; restartPlan: typeof restartPlan; CHECK_LINES: typeof CHECK_LINES; checkResult: typeof checkResult };

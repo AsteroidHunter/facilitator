@@ -10331,6 +10331,7 @@ const SETTINGS_MARKS = {
 // the Mac page's little mark to the left of each section's name: one line
 // drawing to a section, on the same 24 grid and round ends as the marks above
 const SETTINGS_ICONS = {
+  general: '<path d="M4 7h9.5M18.5 7H20M4 17h1.5M10.5 17H20"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>',
   profile: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.2 18.4c1.4-2.3 3.4-3.4 5.8-3.4s4.4 1.1 5.8 3.4"/>',
   appearance: '<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.9-.8 1.9-1.7 0-.5-.2-.9-.5-1.3-.3-.4-.4-.8-.4-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.2-4-8-9-8z"/><path d="M7.5 11h.01M10 7.5h.01M14.5 7.5h.01"/>',
   editor: '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/><path d="M14.5 6.5l3 3"/>',
@@ -13716,6 +13717,77 @@ function updateView(host, opts){
     mode: () => mode,
     root: veil,
   };
+}
+
+// ---- Settings, General: the Updates row, Check for Updates ---------------------------
+// a row with a Check for Updates button, and under its name the one line a check came to: the Facilitator app's
+// own words, from facilitatorApp.checkForUpdates, which runs the very check the app menu's Check for Updates…
+// runs (desktop/electron/ts/app-update.ts, checkNow). a newer version it finds goes the way any other does: the
+// app downloads it and the "Update ready" box (updateView) comes up when it is there. the row is there only where
+// the app's bridge has that call; in a browser, with no app to download anything, it stays out, and the phone's
+// page has none. while the check runs the button is off and the line reads "Checking for updates", with no full
+// stop, like the app's other lines of work; an answer that never came says the check could not be made, in the
+// app's words (kept equal by a test). Settings takes the last line away whenever it opens
+const UPDATE_CHECK_RUNNING = "Checking for updates";
+const UPDATE_CHECK_FAILED = "Facilitator could not check for updates. Try again later.";
+function updateCheckRow(opts){
+  const { row, button, note, check } = opts;
+  row.hidden = !check;
+  let running = false;
+  button.addEventListener("click", async () => {
+    if (running || !check) return;
+    running = true;
+    button.disabled = true;
+    note.textContent = UPDATE_CHECK_RUNNING;
+    let line = UPDATE_CHECK_FAILED;
+    try {
+      const answer = await check();
+      if (answer && typeof answer.line === "string" && answer.line) line = answer.line;
+    } catch (e) { /* the failed line stands */ }
+    running = false;
+    button.disabled = false;
+    note.textContent = line;
+  });
+  return { reset(){ if (!running) note.textContent = ""; }, running: () => running };
+}
+
+// ---- Settings, General: Open at Login --------------------------------------------------
+// the setting the Facilitator app's menu and its menu bar item carry (desktop/electron/ts/pure/login.ts), shown as a
+// switch in the first row of General and kept equal to them both ways: a press on the switch asks the app
+// for the setting wanted and shows the answer, and a press on either menu's item reaches the page as an event
+// that reads the setting again (as does Settings opening and the window coming to the front, since macOS
+// can change it out of the app's sight). while macOS waits for the person's approval the switch gives
+// way to a button that opens the Login Items pane, as the menus' item does; a copy that never registers
+// (a test or scratch run) shows the switch greyed out. the row is there only where the app's bridge
+// has the call: a browser has no app to log in. a late answer never puts back what a later one has shown
+const LOGIN_HELP = "Starts Facilitator when you log in to your Mac.";
+const LOGIN_WAITING = "macOS is waiting for you to allow Facilitator.";
+function loginRow(opts){
+  const { row, input, allow, note, login } = opts;
+  row.hidden = !login;
+  let latest = 0;
+  let shown = null;
+  function paint(item){
+    shown = item;
+    const waiting = item.action === "settings";
+    input.checked = item.checked;
+    input.disabled = item.action === "skip";
+    input.hidden = waiting;
+    allow.hidden = !waiting;
+    note.textContent = waiting ? LOGIN_WAITING : LOGIN_HELP;
+  }
+  async function ask(call){
+    if (!login) return;
+    const mine = ++latest;
+    let item = null;
+    try { item = await call(login); } catch (e) { /* the page keeps what it shows */ }
+    if (mine !== latest) return;
+    if (item) paint(item);
+    else if (shown) paint(shown);
+  }
+  input.addEventListener("change", () => { const on = input.checked; return ask(bridge => bridge.set(on)); });
+  allow.addEventListener("click", () => ask(bridge => bridge.set(true)));
+  return { read: () => ask(bridge => bridge.get()) };
 }
 
 // ---- the downloads the agents wait on -----------------------------------------------

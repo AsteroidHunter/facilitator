@@ -1,3 +1,6 @@
+// the person's Check for Updates (checkNow, checkResult) is here too: the board's look at once, the
+// updater asked about what it found without the wait for the next minute, and the one line each
+// answer comes to, the same for the app menu and for Settings.
 // the downloaded app's own update (src/app-update.js, src/pure/app-update.js) under plain
 // node, with a stand-in for electron's updater and for the board: the update file's
 // address for each chip, made from app/release-feed.json as the board makes it; the
@@ -13,7 +16,7 @@ const { EventEmitter }: typeof import("node:events") = require("node:events");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const { test }: typeof import("node:test") = require("node:test");
-const { versionKey, newerThan, feedAddress, loopback, feedToUse, nextStep, reportDue }: import("../../ts/pure/app-update").Api =
+const { versionKey, newerThan, feedAddress, loopback, feedToUse, nextStep, reportDue, checkResult, CHECK_LINES }: import("../../ts/pure/app-update").Api =
   require("../../src/pure/app-update");
 const { AppUpdate }: import("../../ts/app-update").Api = require("../../src/app-update");
 
@@ -254,4 +257,113 @@ test("a board that does not answer, or answers for a cloned folder, asks nothing
   await nowhere.update.poll();
   assert.deepEqual(updater.calls, []);
   assert.deepEqual(board.told, []);
+});
+
+// Check for Updates: the board stands in with POST /update/look (what the look came to, and the newer version it
+// found) and GET /update (what the app polls); each request is written down with its method and headers
+function lookBoard(look: UncheckedJson | "down" | "refused", feedAnswer: UncheckedJson | null = null) {
+  const board = { requests: [] as { method: string; path: string; headers: unknown }[], told: [] as string[] };
+  const fetcher = (async (url: string, init?: RequestInit) => {
+    const path = new URL(url).pathname;
+    board.requests.push({ method: (init && init.method) || "GET", path, headers: init && init.headers });
+    if (path === "/update/look") {
+      if (look === "down") throw new TypeError("fetch failed");
+      if (look === "refused") return { ok: false, status: 500, json: async () => ({ error: "no" }) };
+      return { ok: true, json: async () => look };
+    }
+    if (path === "/update") return { ok: !!feedAnswer, json: async () => feedAnswer };
+    board.told.push(new URL(url).searchParams.get("state") + " " + new URL(url).searchParams.get("version"));
+    return { ok: true, json: async () => ({ ok: true }) };
+  }) as unknown as typeof fetch;
+  return { board, fetcher };
+}
+
+const FOUND = { ok: true, outcome: "ok", version: "v0.4.102", latest: "v0.5.0", app: true, download: null };
+const FOUND_FEED = { app: true, feed: ARM, latest: "v0.5.0", checked: 100, download: null };
+
+test("each answer of the look is one line: up to date with the version, found and where its download stands, or failed with no cause named", () => {
+  const idle = IDLE;
+  const current = checkResult({ ok: true, outcome: "ok", version: "v0.4.102", latest: null, app: true }, idle, "0.4.102");
+  assert.deepEqual(current, { kind: "current", line: "Facilitator is up to date. You have v0.4.102." });
+  assert.equal(checkResult({ ok: true, outcome: "ok", version: null, latest: null }, idle, "0.4.102").line,
+               "Facilitator is up to date. You have v0.4.102.", "the app's own version when the board gives none");
+  assert.equal(checkResult({ ok: true, outcome: "ok", version: "v0.4.102", latest: "v0.4.100" }, idle, "0.4.102").kind, "current",
+               "nothing newer than the app's own");
+  const at = (state: UpdaterState["state"], version: string | null = "v0.5.0"): UpdaterState => ({ state, version, tried: "v0.5.0@100" });
+  assert.deepEqual(checkResult(FOUND, at("checking"), "0.4.102"),
+                   { kind: "downloading", latest: "v0.5.0",
+                     line: "Facilitator v0.5.0 was found. It is downloading now, and Facilitator will tell you when it is ready." });
+  assert.equal(checkResult(FOUND, at("downloading"), "0.4.102").kind, "downloading");
+  assert.deepEqual(checkResult(FOUND, at("downloaded"), "0.4.102"),
+                   { kind: "downloaded", latest: "v0.5.0", line: "Facilitator v0.5.0 is downloaded. Restart Facilitator to start using it." });
+  assert.equal(checkResult(FOUND, at("failed"), "0.4.102").kind, "download-failed");
+  assert.equal(checkResult(FOUND, IDLE, "0.4.102").line, "Facilitator v0.5.0 was found. The download has not started yet.");
+  assert.equal(checkResult(FOUND, at("downloaded", "v0.4.200"), "0.4.102").kind, "found", "a state about another version is not read");
+  // nothing came, or the look did not go through: the one failed line, which names no cause (no GitHub, no network)
+  for (const bad of [null, { ok: true, outcome: "failed", version: "v0.4.102", latest: null }, { ok: true, outcome: "skipped" }, { error: "x" }])
+    assert.deepEqual(checkResult(bad, idle, "0.4.102"), { kind: "failed", line: "Facilitator could not check for updates. Try again later." }, JSON.stringify(bad));
+  assert.doesNotMatch(CHECK_LINES.failed, /github|network|internet|offline|connect/i);
+  for (const line of [CHECK_LINES.failed, CHECK_LINES.notTheApp, CHECK_LINES.current("v0.5.0"), CHECK_LINES.downloading("v0.5.0"),
+                      CHECK_LINES.downloaded("v0.5.0"), CHECK_LINES.notStarted("v0.5.0"), CHECK_LINES.downloadFailed("v0.5.0")])
+    assert.doesNotMatch(line, /\u2014|\u2013|\.\.\./, line);
+});
+
+test("Check for Updates asks the board to look, asks the updater about a newer version at once, and says how far the download stands", async () => {
+  const updater = fakeUpdater();
+  const { board, fetcher } = lookBoard(FOUND, FOUND_FEED);
+  const { update, lines } = made({ updater, fetch: fetcher });
+  const got = await update.checkNow();
+  assert.deepEqual(board.requests.map(r => `${r.method} ${r.path}`), ["POST /update/look", "GET /update", "POST /update/app"]);
+  assert.ok(board.requests.every(r => JSON.stringify(r.headers) === JSON.stringify(KEY)), "a request without the agent key");
+  assert.deepEqual(updater.calls, ["setFeedURL", "checkForUpdates"], "the updater waited for the next minute");
+  assert.deepEqual(board.told, ["checking v0.5.0"]);
+  assert.equal(got.kind, "downloading");
+  assert.equal(got.line, CHECK_LINES.downloading("v0.5.0"));
+  assert.deepEqual(lines.map(l => l.event), ["check", "look"]);
+  assert.deepEqual(lines.at(-1), { kind: "update", event: "look", found: "downloading", version: "v0.5.0" });
+  // the download ends (the updater's event, which start() listens for): the same press now says it is
+  // downloaded, and asks the updater nothing more
+  update.moved("downloaded");
+  await settle();
+  const again = await update.checkNow();
+  assert.equal(again.kind, "downloaded");
+  assert.equal(again.line, CHECK_LINES.downloaded("v0.5.0"));
+  assert.equal(updater.calls.filter(c => c === "checkForUpdates").length, 1);
+  assert.ok(!updater.calls.includes("quitAndInstall"), "a check restarted the app");
+});
+
+test("Check for Updates with nothing newer says the app is up to date with its version and leaves the updater alone", async () => {
+  const updater = fakeUpdater();
+  const { board, fetcher } = lookBoard({ ok: true, outcome: "ok", version: "v0.4.102", latest: null, app: true, download: null });
+  const { update } = made({ updater, fetch: fetcher });
+  const got = await update.checkNow();
+  assert.deepEqual(got, { kind: "current", line: "Facilitator is up to date. You have v0.4.102." });
+  assert.deepEqual(board.requests.map(r => `${r.method} ${r.path}`), ["POST /update/look"], "a find was asked about that is not there");
+  assert.deepEqual(updater.calls, []);
+});
+
+test("a check that could not be made says so in the one failed line: no board, a board that refuses, a look that failed", async () => {
+  const failed = { kind: "failed", line: "Facilitator could not check for updates. Try again later." };
+  for (const [name, look] of [["down", "down"], ["refused", "refused"], ["failed look", { ok: true, outcome: "failed", version: "v0.4.102", latest: null }]] as const) {
+    const updater = fakeUpdater();
+    const { board, fetcher } = lookBoard(look);
+    const { update, lines } = made({ updater, fetch: fetcher });
+    assert.deepEqual(await update.checkNow(), failed, name);
+    assert.deepEqual(updater.calls, [], name);
+    assert.deepEqual(board.requests.map(r => r.path), ["/update/look"], name);
+    assert.deepEqual(lines, [{ kind: "update", event: "look", found: "failed", version: undefined }], name);
+  }
+  const updater = fakeUpdater();
+  const { board, fetcher } = lookBoard(FOUND);
+  assert.deepEqual(await made({ updater, fetch: fetcher, origin: () => null }).update.checkNow(), failed, "no board address yet");
+  assert.deepEqual(board.requests, []);
+});
+
+test("a download that cannot be started after a find is said as found and failed, not as a failed look", async () => {
+  const updater = fakeUpdater({ throws: true });
+  const { fetcher } = lookBoard(FOUND, FOUND_FEED);
+  const { update } = made({ updater, fetch: fetcher });
+  const got = await update.checkNow();
+  assert.equal(got.kind, "download-failed");
+  assert.equal(got.line, CHECK_LINES.downloadFailed("v0.5.0"));
 });
