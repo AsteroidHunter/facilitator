@@ -413,6 +413,9 @@ type ComposeCdpPage = BrowserFixturePage & { __targetId?: string | null };
 interface ComposeCdpOpenOptions {
   setting?: string | null;
   fakeViewport?: boolean;
+  // the tab is made on a blank page and silenced before the board's page loads into it: the page's audio
+  // (media elements and the audio graph's output) does nothing, and the board's chime is muted
+  quiet?: boolean;
 }
 // a background tab on the board (open): its page, and the board's own console errors
 // and the page errors seen on it

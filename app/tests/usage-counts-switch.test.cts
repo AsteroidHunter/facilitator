@@ -43,7 +43,7 @@ const VIEWS = {
   mac: { source: MAC, setsrc: () => between(MAC, '<div id="setsrc"', '<div id="appframe"'),
          sections: ["general", "profile", "appearance", "editor", "agents", "improvements", "bin"] },
   phone: { source: PHONE, setsrc: () => between(PHONE, '<div id="setsrc">', '<div id="setfoot">'),
-           sections: ["profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"] },
+           sections: ["general", "profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"] },
 };
 
 for (const [name, view] of Object.entries(VIEWS)) {
