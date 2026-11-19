@@ -263,17 +263,15 @@ test("the page hands the box the workspace's own edges, the fit's clearance and 
   const start = html.indexOf("function magicPlace(){"), fn = html.slice(start, html.indexOf("\n}\n", start));
   const roomAt = html.indexOf("function magicRoom(){"), room = html.slice(roomAt, html.indexOf("\n}\n", roomAt));
   assert.match(room, /const fit = \{ scale: S, tx: stageTx, right: lim\.right \+ FRAME_CLEAR, clear: FRAME_CLEAR \};/);
-  // right of the card, and left of it in the new layout, where the room on the
-  // right is the ticket list's and the typing box's
-  assert.match(room, /const side = document\.body\.classList\.contains\("newlayout"\) \? "left" : undefined;\n  if \(side\) fit\.left = lim\.left - FRAME_CLEAR;/);
-  assert.match(room, /return \{ S, sr, rect, fit, side, most: MagicBox\.place\(rect, fit, undefined, side\) \};/);
+  assert.match(room, /return \{ S, sr, rect, fit, most: MagicBox\.place\(rect, fit\) \};/);
+  assert.ok(!html.includes("newlayout"), "the page still holds the new layout");
   // no room beside the card: hidden where it is, before anything is sized
   // or asked of what it shows, and nothing else is done with it
   assert.match(fn, /const room = magicRoom\(\);\n  if \(!room\)\{ MB\.el\.style\.visibility = "hidden"; return; \}\n  const \{ S, rect, fit, most \} = room;\n  if \(!most\.shown\)\{ MB\.el\.style\.visibility = "hidden"; return; \}\n/);
-  assert.match(fn, /MagicBox\.place\(rect, fit, MB\.view\.want\(most, S\), room\.side\)/);
+  assert.match(fn, /MagicBox\.place\(rect, fit, MB\.view\.want\(most, S\)\)/);
   // shown, it draws the line to the card from the card's and the box's own
   // rectangles, with no workspace edge to keep it under
-  assert.match(fn, /magicLine\(rect, at\);\n  boxRise\(MB\);\n  if \(room\.side === "left"\) magicLineLeft\(rect, at\);/);
+  assert.match(fn, /magicLine\(rect, at\);\n  boxRise\(MB\);/);
   assert.match(fn, /visibility: MB\.view\.waiting\(\) \? "hidden" : ""/);
   assert.ok(!/floating|--cardbar-h/.test(fn), "a float is left in the placing");
   // still open: hiding it closes nothing and takes nothing off the page, and
@@ -784,15 +782,6 @@ test("the line is the pick from views.html (view 5): one solid line at exactly t
   const first = MB.line.innerHTML;
   ctx.magicLine(card, box);
   assert.equal(MB.line.innerHTML, first);
-  // a box left of the card, in the new layout: the same line turned over, from
-  // the card's left edge to the box's right edge, at the box's middle
-  const left = { ...box, left: card.left - 52 - box.width };
-  const turned = lined();
-  turned.ctx.magicLineLeft(card, left);
-  const [[lx1, ly1, lx2, ly2]] = paths(turned.MB.line);
-  assert.ok(near(lx1, card.left) && near(lx2, left.left + left.width), "the left line runs elsewhere: " + [lx1, lx2]);
-  assert.ok(near(ly1, mid.y) && near(ly2, mid.y));
-  assert.equal(paths(turned.MB.line).length, 1, turned.MB.line.innerHTML);
 });
 
 test("the line sits at the middle of the box's height on a box of any size, at any scale, and that middle is always beside the card", () => {
