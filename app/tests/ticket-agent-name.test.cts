@@ -286,6 +286,21 @@ test("the agent a card names survives a restart", async () => {
   assert.equal((await mstate()).boxes!.find(b => b.id === id)!.agent, "astra-irm-15-1");
 });
 
+test("the name the person sees is made for a string alone: a stored name that is no string shows as nothing", async () => {
+  // a hand-edited file may hold a number, a list or a map where a name goes: the board's own function must not raise
+  const code = [
+    "import importlib.util, json, os, sys, tempfile",
+    "os.environ['FACILITATOR_LOG_DIR'] = tempfile.mkdtemp(prefix='agent-shown-logs-')",
+    "sys.path.insert(0, sys.argv[1])",
+    "spec = importlib.util.spec_from_file_location('facilitator_server_agent_shown', sys.argv[1] + '/server.py')",
+    "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)",
+    "names = [5, None, ['a'], {'a': 1}, True, '', 'claude-opus-5-5-xhigh-irm-19-1', 'opus-irm-19-1', 'opus']",
+    "print(json.dumps([m._agent_shown(n) for n in names]))",
+  ].join("\n");
+  const { stdout } = await execFileAsync(PYTHON, ["-c", code, ROOT]);
+  assert.deepEqual(JSON.parse(stdout), ["", "", "", "", "", "", "opus-19-1", "opus-irm-19-1", "opus"]);
+});
+
 test("class names: opus, sonnet, astra, haiku and codex are found in the name; the rest stay", async () => {
   const code = [
     "import json, sys; sys.path.insert(0, sys.argv[1]); import agent_names as a",

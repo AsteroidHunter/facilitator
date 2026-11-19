@@ -1022,6 +1022,12 @@ INTRO = """You are the Facilitator orchestrator for the project "{project}" (boa
 
 The first card for you follows. Answer it by these rules."""
 
+# the rule for the number in a worker's name, in every text that gives the rule (NAMING, TOLD_RENAMED, TOLD_DAY).
+# agent-facing. A conversation that started workers before today's names (or earlier in the day) has numbers in use
+# that it must not take again
+WORKER_COUNT = ("count from 1, never reuse a number, and carry on from the highest number used that day "
+                "(a worker you started earlier today counts, in whatever form its name has)")
+
 # the lines of INTRO that give an agent its code name (agent_names.py: the full id of its model, its effort, the date
 # code of the day and a number, claude-opus-5-5-xhigh-irm-19-1), the shorter form the person is shown for it
 # (agent_names.shown_name, opus-19-1), and the rule for the names of the workers it starts. Also what a conversation
@@ -1029,7 +1035,7 @@ The first card for you follows. Answer it by these rules."""
 # name as the rule makes it, and {worker_shown} and {file} that name as the person sees it and as a file is named
 NAMING = """- Your code name is {name}: your model's full id, then your effort, then the date code of the day (the months since year 0 in base 36, a hyphen, then the day), then a number, which counts the conversations of your model's class (opus, sonnet, ...) on this project that day from 1. Today's date code is {day}. Use your code name wherever you name yourself on the board's calls, such as agent= on them.
 - The person is shown a shorter form of a code name: the model's class, the day and the number. It is {shown} for you and {worker_shown} for the worker below; a name from before this form, with no model id in it, is shown as it is. In words the person reads, such as a reply or a note, name yourself and your workers by that shown form. The code name is for the board's calls, your briefs and file names.
-- A worker you start is named with your code name, a slash, then its own name in the same form: its model's full id, its effort, the date code of the day it starts and its number among the workers you started, counting from 1 and never reusing one: {worker}. Put its code name on the first line of its brief ("Your code name is ...") and at the start of the call's short description (Claude Code's Agent call; for Codex the brief's first line is what the operator sees). A worker that starts workers names them the same way, one level down.
+- A worker you start is named with your code name, a slash, then its own name in the same form: its model's full id, its effort, the date code of the day it starts and its number among the workers you started, """ + WORKER_COUNT + """: {worker}. Put its code name on the first line of its brief ("Your code name is ...") and at the start of the call's short description (Claude Code's Agent call; for Codex the brief's first line is what the operator sees). A worker that starts workers names them the same way, one level down.
 - In a file or folder name, write each slash of a code name as an underscore: {file}."""
 # the model and effort a worker's name is shown as an example with, in NAMING
 EXAMPLE_WORKER = ("claude-sonnet-5-5", "xhigh")
@@ -1037,9 +1043,12 @@ EXAMPLE_WORKER = ("claude-sonnet-5-5", "xhigh")
 # above a later card of a conversation, from what its record's told says it was told last ({name, day}); agent-facing
 TOLD_NAMES = "Facilitator's operator now gives each conversation a code name.\n" + NAMING
 TOLD_RENAMED = ("Your code name is now {name} (shown to the person as {shown}), since this conversation's model or "
-                "effort changed: it runs on {model} now.")
-TOLD_DAY = ("Today's date code is {day}: use it in the names of workers you start today, written as {worker}, the "
-            "number counting from 1 among the workers you started.")
+                "effort changed: it runs on {model} now. A worker you start now is named {worker} ({worker_shown} "
+                "to the person), its number among the workers you started: " + WORKER_COUNT + ".")
+TOLD_DAY = ("Today's date code is {day}: use it in the names of workers you start today, written as {worker} "
+            "({worker_shown} to the person), the number among the workers you started: " + WORKER_COUNT + ". In "
+            "words the person reads, such as a reply or a note, name yourself and your workers by the shown form "
+            "({shown} for you); the code name is for the board's calls, your briefs and file names.")
 
 # between INTRO and the handoff text on the first card of a conversation started from the previous one's
 # handoff (Lanes.start_fresh); agent-facing. previous_line puts the previous conversation's code name in

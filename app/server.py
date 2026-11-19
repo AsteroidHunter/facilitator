@@ -4122,13 +4122,12 @@ def _lane_agent(lane: str) -> str:
     """The name the lane's listener last said it was, whole (_agent_cut), or
     empty when none has said. This is the name a card's ticket shows for the
     agent that answered it, stored on the card: the operator's listen call
-    names the agent by its code name (opus-irm-15-1), and an older operator, or a
+    names the agent by its code name (claude-opus-5-5-xhigh-irm-15-1), and an older operator, or a
     listener the person started by hand, names its model's class (opus) or
     whatever it likes, which is stored as it said it."""
     return _agent_cut(_agent_names.get(lane))
 
 
-@functools.lru_cache(maxsize=4096)
 def _agent_shown(name) -> str:
     """The name the person sees for an agent's real name (agent_names.shown_name):
     the model's class, the day and the number, opus-19-1 for
@@ -4137,11 +4136,18 @@ def _agent_shown(name) -> str:
     beside the real name, which is what the board stores and what an agent names
     itself by on the board's calls, in a field named for the real one's with Shown
     after it (agentShown, nameShown; data.d.ts). A copy of the board without
-    agent_names.py, as the tests' fixtures make, shows the name as it is."""
+    agent_names.py, as the tests' fixtures make, shows the name as it is. A stored
+    name that is not a string (a hand-edited file) is shown as an empty string."""
+    return _agent_shown_of(name) if isinstance(name, str) else ""
+
+
+@functools.lru_cache(maxsize=4096)
+def _agent_shown_of(name: str) -> str:
+    """_agent_shown of a string, kept: it is made for every card of every reading."""
     try:
         import agent_names
     except ImportError:
-        return name if isinstance(name, str) else ""
+        return name
     return agent_names.shown_name(name)
 
 

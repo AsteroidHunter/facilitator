@@ -316,7 +316,8 @@ def handoff_percent(value) -> int:
 # (opus-19-1, opus-19-2) stay different too. A subagent is its orchestrator's name, a
 # slash, then its own name in the same form, made with its own model, effort and the date
 # code of the day it starts, its number being among the workers that orchestrator started,
-# counting from 1: claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-xhigh-irm-19-3, shown
+# counting from 1, never reusing a number and carrying on from the highest one used that
+# day: claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-xhigh-irm-19-3, shown
 # opus-19-1/sonnet-19-3 (the operator does not make subagent names; the orchestrator gives
 # them). Names use lower-case letters, digits and hyphens, and the slash only between an
 # orchestrator and its subagents; in a file or folder name each slash is written as an

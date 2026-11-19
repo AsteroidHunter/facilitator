@@ -4,7 +4,8 @@
 //
 // an agent's name comes in two fields wherever the server sends one: the real name, which
 // the board stores, the agents give on the board's calls (agent=) and the files and records
-// use (claude-opus-5-5-xhigh-irm-19-1, a worker's opus path then a slash and its own name),
+// use (claude-opus-5-5-xhigh-irm-19-1: model id, effort, month code, day, number; a worker's is
+// its orchestrator's name, a slash, then its own name in the same form),
 // and beside it, in a field named for the real one's with Shown after it, the name the
 // person sees (opus-19-1, a worker's opus-19-1/sonnet-19-3; server.py _agent_shown, which is
 // agent_names.shown_name). A page shows the shown one and never the real one; a name in an
