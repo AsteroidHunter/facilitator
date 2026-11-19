@@ -5,7 +5,7 @@ const assert: typeof import("node:assert/strict") = require("node:assert/strict"
 const path: typeof import("node:path") = require("node:path");
 const { test }: typeof import("node:test") = require("node:test");
 const { triggerFor }: import("../../ts/pure/clock").Api = require("../../src/pure/clock");
-const { chooseProfile, bakedCheckoutOf, layoutOf }: import("../../ts/pure/profile").Api = require("../../src/pure/profile");
+const { chooseProfile, layoutOf }: import("../../ts/pure/profile").Api = require("../../src/pure/profile");
 const { resolveConfig, appBoardFolder, unoBoardFolder, readRunConfig, configuredPort, firstFullScreen, checkFiles, originOf, originFromReady, guardFlags, reloadsAtReady,
         NO_FOLDER, NEEDED }: import("../../ts/pure/config").Api = require("../../src/pure/config");
 const { parseCommand }: import("../../ts/pure/commands").Api = require("../../src/pure/commands");
@@ -40,42 +40,35 @@ test("the usable clock's triggers", () => {
   assert.equal(triggerFor({ type: "shown", wasClosed: false }, {}, O), null);
 });
 
-test("the profile choice's four cases", () => {
-  assert.deepEqual(chooseProfile({ envProfile: "/tmp/x/profile", isPackaged: false, bakedCheckout: null }),
+test("the profile choice's cases: a test profile, a refusal, and a throwaway profile for a test build with no variables", () => {
+  assert.deepEqual(chooseProfile({ envProfile: "/tmp/x/profile", isPackaged: false }),
                    { kind: "test", dir: "/tmp/x/profile" });
-  assert.deepEqual(chooseProfile({ envProfile: "/tmp/x/profile", isPackaged: true, bakedCheckout: "/b" }),
+  assert.deepEqual(chooseProfile({ envProfile: "/tmp/x/profile", isPackaged: true }),
                    { kind: "test", dir: "/tmp/x/profile" });
-  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: false, bakedCheckout: null }), { kind: "refuse" });
-  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: true, bakedCheckout: null }), { kind: "scratch" });
-  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: true, bakedCheckout: "/Users/o/facilitator" }),
-                   { kind: "default" });
-  assert.equal(bakedCheckoutOf('{"checkout": null}'), null);
-  assert.equal(bakedCheckoutOf('{"checkout": null, "port": 8877}'), null);
-  assert.equal(bakedCheckoutOf('{"checkout": "/Users/o/f"}'), "/Users/o/f");
-  assert.equal(bakedCheckoutOf(null), null);
-  assert.equal(bakedCheckoutOf("broken"), null);
+  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: false }), { kind: "refuse" });
+  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: true }), { kind: "scratch" });
 });
 
 test("a release build's layout: its own profile, whatever the environment names but a test profile", () => {
   assert.equal(layoutOf('{"layout": "app", "source": "s", "packages": null}'), "app");
   assert.equal(layoutOf('{"layout": "app"}'), "app");
-  assert.equal(layoutOf('{"checkout": "/Users/o/f"}'), "checkout");
+  // a baked folder path names no layout: no build bakes one any more, and a test build's is null
+  assert.equal(layoutOf('{"checkout": "/Users/o/f"}'), null);
   assert.equal(layoutOf('{"checkout": null}'), null);
-  assert.equal(layoutOf('{"layout": "other", "checkout": "/b"}'), "checkout");
+  assert.equal(layoutOf('{"layout": "other", "checkout": "/b"}'), null);
   assert.equal(layoutOf('{"layout": "other"}'), null);
   assert.equal(layoutOf("[]"), null);
   assert.equal(layoutOf("null"), null);
   assert.equal(layoutOf("broken"), null);
   assert.equal(layoutOf(null), null);
   // a release build bakes no checkout and still gets electron's own profile
-  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: true, bakedCheckout: null, layout: "app" }), { kind: "default" });
-  // the others are as they were with or without a layout
-  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: true, bakedCheckout: null, layout: null }), { kind: "scratch" });
-  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: true, bakedCheckout: "/b", layout: "checkout" }), { kind: "default" });
+  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: true, layout: "app" }), { kind: "default" });
+  // a build with no layout, a test build, gets the throwaway profile
+  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: true, layout: null }), { kind: "scratch" });
   // a test run's profile and the development refusal come first
-  assert.deepEqual(chooseProfile({ envProfile: "/tmp/p", isPackaged: true, bakedCheckout: null, layout: "app" }),
+  assert.deepEqual(chooseProfile({ envProfile: "/tmp/p", isPackaged: true, layout: "app" }),
                    { kind: "test", dir: "/tmp/p" });
-  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: false, bakedCheckout: null, layout: "app" }), { kind: "refuse" });
+  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: false, layout: "app" }), { kind: "refuse" });
 });
 
 test("a release build's board folder: the app's own folder, another one only in a test run", () => {
@@ -96,10 +89,8 @@ test("a release build's board folder: the app's own folder, another one only in 
   // a port named by a test run wins, as for every build; a relative folder is refused
   assert.equal(resolveConfig({ FACILITATOR_APP_PORT: "38170" }, baked, same, read, home).port, 38170);
   assert.equal(resolveConfig({ FACILITATOR_APP_BOARD: "rel", FACILITATOR_APP_PROFILE: "/tmp/p" }, baked, same, read, home).error, NO_FOLDER);
-  // the bundle's own environment names pass as they do for a personal build
+  // the bundle's own environment names pass
   assert.deepEqual(resolveConfig({}, { layout: "app", env: { CODEX_HOME: "/x", BAD: 3 } }, same, read, home).env, { CODEX_HOME: "/x" });
-  // a personal build is as it was
-  assert.equal(resolveConfig({}, { checkout: "/Users/o/f" }, same, read, home).source, "file");
 });
 
 test("Facilitator Uno's layout: the person's own profile, its board in Uno's own folder, another one only in a test run", () => {
@@ -107,12 +98,11 @@ test("Facilitator Uno's layout: the person's own profile, its board in Uno's own
   assert.equal(layoutOf('{"layout": "uno"}'), "uno");
   // Uno bakes no checkout, and still gets the person's own profile (the folder its start
   // steps name), never the throwaway one a test build started without its variables gets
-  assert.equal(bakedCheckoutOf('{"layout": "uno", "source": "s", "packages": null}'), null);
-  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: true, bakedCheckout: null, layout: "uno" }), { kind: "default" });
+  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: true, layout: "uno" }), { kind: "default" });
   // a test run's profile and the development refusal come first, as for every build
-  assert.deepEqual(chooseProfile({ envProfile: "/tmp/p", isPackaged: true, bakedCheckout: null, layout: "uno" }),
+  assert.deepEqual(chooseProfile({ envProfile: "/tmp/p", isPackaged: true, layout: "uno" }),
                    { kind: "test", dir: "/tmp/p" });
-  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: false, bakedCheckout: null, layout: "uno" }), { kind: "refuse" });
+  assert.deepEqual(chooseProfile({ envProfile: "", isPackaged: false, layout: "uno" }), { kind: "refuse" });
 
   const same: (p: string) => string = p => p;
   const home = "/Users/o";
@@ -137,14 +127,18 @@ test("Facilitator Uno's layout: the person's own profile, its board in Uno's own
   assert.equal(resolveConfig({}, { layout: "app" }, same, read, home).folder, "/Users/o/Library/Application Support/Facilitator/board");
 });
 
-test("the configuration: the environment before the file, then nothing", () => {
+test("the configuration: the environment's folder, else nothing; a folder baked into the bundle is no longer read", () => {
   const same: (p: string) => string = p => p;
   const read = configs({ "/tmp/a/board": '{"port": 8879}', "/Users/o/f": '{"port": 8881, "lanes": []}' });
+  // the test build bakes {"checkout": null}, and a test run names its folder in the environment
   const fromEnv = resolveConfig({ FACILITATOR_APP_CHECKOUT: "/tmp/a/board", FACILITATOR_APP_PORT: "38167" },
-                                { checkout: "/Users/o/f", env: { CODEX_HOME: "/x" } }, same, read);
+                                { checkout: null, env: { CODEX_HOME: "/x" } }, same, read);
   assert.deepEqual(fromEnv, { folder: "/tmp/a/board", port: 38167, source: "env", env: {} });
-  const fromFile = resolveConfig({}, { checkout: "/Users/o/f", env: { CODEX_HOME: "/x", BAD: 3 } }, same, read);
-  assert.deepEqual(fromFile, { folder: "/Users/o/f", port: 8881, source: "file", env: { CODEX_HOME: "/x" } });
+  // an older owner build baked a folder path in; nothing builds one now, and a path there
+  // names no board folder (the bundle's own code is what ran, so none of these runs this)
+  const oldBake = (checkout: unknown) => ({ checkout, env: { CODEX_HOME: "/x" } }) as unknown as BakedApp;
+  assert.deepEqual(resolveConfig({}, oldBake("/Users/o/f"), same, read), { error: NO_FOLDER, source: "file" });
+  assert.deepEqual(resolveConfig({}, oldBake("relative"), same, read), { error: NO_FOLDER, source: "file" });
   assert.deepEqual(resolveConfig({}, { checkout: null }, same, read), { error: NO_FOLDER, source: "file" });
   assert.deepEqual(resolveConfig({}, null, same, read), { error: NO_FOLDER, source: "none" });
   assert.equal(NO_FOLDER, "No board folder is set for this app.");
@@ -155,9 +149,8 @@ test("the configuration: the environment before the file, then nothing", () => {
   assert.ok(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/b", FACILITATOR_APP_PORT: "80" }, null, same, read).error);
   assert.ok(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/b", FACILITATOR_APP_PORT: "12x" }, null, same, read).error);
   assert.equal(resolveConfig({ FACILITATOR_APP_CHECKOUT: "relative/board" }, null, same, read).error, NO_FOLDER);
-  assert.equal(resolveConfig({}, { checkout: "relative" }, same, read).error, NO_FOLDER);
   // a bundle built before the port moved into the config still carries one; the config wins
-  assert.equal(resolveConfig({}, { checkout: "/Users/o/f", port: 8877 } as BakedApp, same, read).port, 8881);
+  assert.equal(resolveConfig({ FACILITATOR_APP_CHECKOUT: "/Users/o/f" }, { checkout: null, port: 8877 } as BakedApp, same, read).port, 8881);
   assert.equal(originOf(8877), "http://127.0.0.1:8877");
 });
 

@@ -33,7 +33,7 @@ written.
   app        install runs build:uno with --install /Applications from the
              cloned folder and records Facilitator Uno.app with the recorded
              tools, with no .venv asked for; app restart builds, stages,
-             switches and opens; never build:test or build:owner
+             switches and opens; never build:test (the owner build is gone)
   uninstall  the cloned folder is byte for byte as it was; the Uno app built
              for the board goes; the data stays; its lines name Facilitator
              Uno, and on a release board the Facilitator app as before
@@ -95,7 +95,7 @@ def wrote(*words):
     with open(os.environ["UNO_TEST_LOG"], "a") as log:
         log.write(json.dumps(["driver", *words]) + "\n")
 if not os.environ.get("UNO_TEST_KEEP_APPS"):
-    cli.SYSTEM_APPS = cli.APP_FOLDER = Path(os.environ["UNO_TEST_APPS"])
+    cli.SYSTEM_APPS = cli.USER_APPS = Path(os.environ["UNO_TEST_APPS"])
 cli.find_tailscale = lambda: None
 cli.server_process = lambda port: (None, None)
 cli.board_elsewhere = lambda port: None
@@ -533,14 +533,14 @@ class UnoCommand(unittest.TestCase):
         cli = load_command(f.board, f.home)
         self.assertEqual(cli.UNO_CHECKOUT, f.checkout)
         self.assertEqual(cli.APP_PROJECT, f.checkout / "desktop" / "electron")
-        self.assertEqual(cli.APP_FOLDER, Path("/Applications"))
+        self.assertEqual(cli.SYSTEM_APPS, Path("/Applications"))
         self.assertEqual((cli.APP_TITLE, cli.APP_BUNDLE), ("Facilitator Uno", "Facilitator Uno.app"))
         self.assertEqual(cli.APP_PROFILE, f.home / "Library" / "Application Support" / "Facilitator Uno")
         self.assertEqual(cli.APP_HELP, cli.UNO_APP_HELP)
         self.assertIsNone(cli.app_library())
         # an app in /Applications named Facilitator is not Uno's, and leaves Uno's folder alone
         with mock.patch.object(cli, "SYSTEM_APPS", f.root / "Other Applications"), \
-                mock.patch.object(cli, "APP_FOLDER", f.root / "Other Applications"):
+                mock.patch.object(cli, "USER_APPS", f.root / "Other Applications"):
             f.make_bundle(f.root / "Other Applications" / "Facilitator.app")
             self.assertFalse(cli.app_left_in_place(None))
             f.make_bundle(f.root / "Other Applications" / "Facilitator Uno.app")
@@ -556,11 +556,14 @@ class UnoCommand(unittest.TestCase):
             other = load_command(folder, f.home)
             self.assertIsNone(other.UNO_CHECKOUT, folder)
             self.assertEqual(other.APP_PROJECT, folder / "desktop" / "electron")
-            self.assertEqual(other.APP_FOLDER, f.home / "Applications")
+            self.assertEqual(other.USER_APPS, f.home / "Applications")
             self.assertEqual((other.APP_TITLE, other.APP_BUNDLE), ("Facilitator", "Facilitator.app"))
             self.assertEqual(other.APP_PROFILE, f.home / "Library" / "Application Support" / "Facilitator")
             self.assertTrue(other.APP_HELP.startswith("usage: facilitator app install"))
-            self.assertIn("puts it in ~/Applications as before", other.APP_HELP)
+            # in a developer's folder it does nothing, and nothing is said of building or of ~/Applications as the build's folder
+            self.assertIn("it does nothing: it\nprints nothing, builds nothing and changes nothing", other.APP_HELP)
+            self.assertNotIn("build:owner", other.APP_HELP)
+            self.assertNotIn("puts it in ~/Applications as before", other.APP_HELP)
         self.assertEqual(load_command(release, f.home).app_library(), release.parent)
         # a board whose uno.json names no folder is no Uno board
         (f.board / uno.RECORD).write_text('{"version": 1}\n')

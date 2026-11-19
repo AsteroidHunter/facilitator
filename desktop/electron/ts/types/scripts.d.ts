@@ -7,7 +7,7 @@
 interface IsolationHelpers {
   checkLaunch(options: { env: Record<string, string | undefined>; executable: string; allowNoProfile?: boolean }): string;
   ownerProfileExists(): boolean;
-  OWNER_PROFILE: string;
+  ACCOUNT_PROFILE: string;
   PROJECT: string;
   WORKTREE: string;
   real(p: string): string;
@@ -181,8 +181,8 @@ interface ProgramManifest {
 // one kind of build (kinds.mjs): its product name, its app ID, how it is signed (plain:
 // one signature over the whole bundle, no hardened runtime; hardened: inside out with
 // the hardened runtime), the node inspect fuse, and whether facilitator-app.json names
-// a checkout, the layout of an installed app, or the Facilitator Uno layout
-type BuildKindName = "test" | "owner" | "release" | "uno";
+// a checkout (null, the test build's), the layout of an installed app, or the Facilitator Uno layout
+type BuildKindName = "test" | "release" | "uno";
 interface BuildKind {
   kind: BuildKindName;
   name: string;

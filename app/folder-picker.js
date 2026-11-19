@@ -506,9 +506,10 @@
     }
 
     // the question about a chosen folder, in the picker's own frame:
-    // the drop's title bar with its title and the cross, the folder and its
-    // line where the folders stand (the panel's white well, the drop's glass),
-    // and its two options where Cancel and Choose stand, the cancel first
+    // the drop's title bar with its title and the cross, the folder alone in
+    // its box (the panel's white well, the drop's field) with the line under
+    // it, outside the box, as plain words of the question, and its two
+    // options where Cancel and Choose stand, the cancel first
     drawTrust(){
       this.targets = [];
       const t = this.trust, off = this.busy || t.sending;

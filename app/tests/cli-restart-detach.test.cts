@@ -174,7 +174,7 @@ function loadCli() {
     "cli.bridge_set_up = lambda: False",
     "cli.bridge_note = lambda port: None",
     "OPENED = []",
-    `cli.APP_FOLDER = pathlib.Path(${JSON.stringify(nest)}) / "Applications"`,
+    `cli.USER_APPS = pathlib.Path(${JSON.stringify(nest)}) / "Applications"`,
     "_kernel_argv = cli.process_argv",
     "def _standin_argv(pid):",
     "    read = _kernel_argv(pid)",
@@ -185,7 +185,9 @@ function loadCli() {
   ].join("\n");
 }
 
-// what stands in for building, placing and opening the app. The steps and what the new
+// what stands in for building, placing and opening the app (on a Uno board, the only one
+// that builds an app; the cloned folder here stands in for it, with app_change saying the
+// code changed, since in any other cloned folder app_change says nothing did). The steps and what the new
 // copy does are written to files as they happen, so a command that is killed still shows
 // how far it got. The new copy is an app (/bin/sleep) and a guard that takes the running
 // board over, started in sessions of their own and noted in spawned.txt for the cleanup
@@ -567,7 +569,7 @@ test("a dry run says it would detach, when it would close the app, and does noth
     assert.deepEqual(await restartLogs(), []);
   });
 
-test("restart, app restart and the update's step for the app each detach before they close the app, once",
+test("restart and app restart each detach before they close the app, once",
   { skip: !DARWIN }, async () => {
     const calls = [
       "CALLS = []",
@@ -597,5 +599,4 @@ test("restart, app restart and the update's step for the app each detach before 
     const replaced = ["stage", "detach", "close", "switch", "open"];
     assert.deepEqual(await run("cli.cmd_restart(['restart'])"), [...replaced, "board"]);
     assert.deepEqual(await run("cli.cmd_app(['app', 'restart'])"), replaced);
-    assert.deepEqual(await run("cli.bring_in_app_after_pull(True)"), replaced);
   });
