@@ -13716,7 +13716,7 @@ function updateView(host: HTMLElement, opts: UpdateViewOptions): UpdateViewApi{
   };
 }
 
-// ---- Settings, Improvements: Check for Updates ---------------------------------------
+// ---- Settings, General: the Updates row, Check for Updates ---------------------------
 // a row with a Check for Updates button, and under its name the one line a check came to: the Facilitator app's
 // own words, from facilitatorApp.checkForUpdates, which runs the very check the app menu's Check for Updates…
 // runs (desktop/electron/ts/app-update.ts, checkNow). a newer version it finds goes the way any other does: the

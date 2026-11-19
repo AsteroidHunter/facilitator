@@ -92,16 +92,18 @@ test("reset leaves a check that is still running alone", async () => {
   assert.equal(page.note.textContent, "done");
 });
 
-test("the Mac board's Improvements section holds the row, after the automatic check's switch, with the button's words; the phone has none", () => {
+test("the Mac board's General section holds the row, after the automatic check's switch, with the button's words; Improvements and the phone have none", () => {
+  const general = BOARD.slice(BOARD.indexOf('<div data-section="general"'), BOARD.indexOf('<div data-section="profile"'));
+  assert.ok(general.includes('id="setcheckrow"'), "the row is in General");
+  assert.ok(general.indexOf('id="setupdates"') < general.indexOf('id="setcheckrow"'));
+  assert.match(general, /<button type="button" id="setcheck" class="sp-btn"[^>]*>Check for Updates<\/button>/);
+  assert.ok(!/Check for Updates…|Check for Updates\.\.\./.test(general), "an ellipsis on the button");
+  assert.match(general, /id="setcheckrow" hidden/, "shown only once the page finds the app's bridge");
   const improvements = BOARD.slice(BOARD.indexOf('<div data-section="improvements"'), BOARD.indexOf('<div data-section="bin"'));
-  assert.ok(improvements.includes('id="setcheckrow"'), "the row is in Improvements");
-  assert.ok(improvements.indexOf('id="setupdates"') < improvements.indexOf('id="setcheckrow"'));
-  assert.match(improvements, /<button type="button" id="setcheck" class="sp-btn"[^>]*>Check for Updates<\/button>/);
-  assert.ok(!/Check for Updates…|Check for Updates\.\.\./.test(improvements), "an ellipsis on the button");
-  assert.match(improvements, /id="setcheckrow" hidden/, "shown only once the page finds the app's bridge");
+  assert.ok(!/setcheck|setupdates|Check for Updates/.test(improvements), "Improvements still has the moved rows");
   assert.ok(!/setcheck|Check for Updates/.test(PHONE), "the phone has the button");
   // the colours are the Settings page's own: its button class, and nothing purple in the row
-  assert.ok(!/432bff/i.test(improvements));
+  assert.ok(!/432bff/i.test(general));
 });
 
 test("the app's bridge gives the page the check, and the page's call is that one", () => {
