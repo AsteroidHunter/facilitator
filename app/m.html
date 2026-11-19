@@ -8916,10 +8916,15 @@ activityStart();
 // has started once may be woken again later with no tap (WebKit, AudioContext.cpp,
 // willBeginPlayback), so the audio is made inside the page's first tap, press or key,
 // with a one-sample silent buffer started in that same event for older iPhones, and put
-// to sleep at once. A sound asked for wakes it with no tap, so a tap at any time since the
-// page opened is enough, the one that asked for the sound included; a tap while a sound
-// waits wakes it too. It is put to sleep as soon as no sound waits and the last one has
-// ended, so the page holds no audio open the rest of the time. The
+// to sleep at once. A ring wakes it with no tap, so a tap at any time since the page
+// opened is enough, the one that asked for the sound included; until the audio has run
+// once, a tap while a sound waits wakes it too. It sleeps the rest of the time, while a
+// sound waits as well, and goes back to sleep as soon as the last sound has ended, so the
+// page holds no audio open: the phone itself starts again any audio left awake the moment
+// the app comes back to the front (WebKit, MediaSessionManagerInterface.cpp,
+// applicationWillEnterForeground, and AudioContext.cpp, mayResumePlayback, which leaves
+// alone audio the page put to sleep), and that start took the phone's audio and stopped
+// the person's music as the app opened. The
 // phone's audio is left to the browser ("auto"): the sound follows the silent switch,
 // plays beside the person's music and takes nothing from it. The Mac's narrow window
 // (macHost) does nothing: the Mac board around its frame plays it
@@ -8930,6 +8935,7 @@ let alertCtx = null;
 let alertArmed = false;       // some card has a sound waiting
 let alertBusyUntil = 0;       // when the sound playing now ends, in ms
 let alertPending = 0;         // rings whose sound is still to be started
+let alertRan = false;         // the audio has run once, so a ring wakes it with no tap
 let alertRestTimer = 0;
 function alertEnsure(){
   try {
@@ -8951,18 +8957,21 @@ function alertWake(){
   if (!ctx || ctx.state === "running") return;
   try { Promise.resolve(ctx.resume()).then(alertRest, () => {}); } catch (_) {}
 }
-// the audio goes to sleep once nothing waits for it and the last sound has ended
+// the audio goes to sleep once no ring is about to play and the last sound has ended
 function alertRest(){
   if (alertRestTimer){ window.clearTimeout(alertRestTimer); alertRestTimer = 0; }
   const ctx = alertCtx;
-  if (!ctx || alertArmed || alertPending || ctx.state !== "running") return;
+  if (!ctx || ctx.state !== "running") return;
+  alertRan = true;
+  if (alertPending) return;
   const rest = alertBusyUntil - Date.now();
   if (rest > 0){ alertRestTimer = window.setTimeout(alertRest, rest); return; }
   try { ctx.suspend().catch(() => {}); } catch (_) {}
 }
 // plays at once if the audio runs, or when it wakes if that comes within 2 s; otherwise
-// the sound is dropped, never held for later
-function alertPlay(level){
+// the sound is dropped, never held for later. What it answers settles once the sound
+// has started or been dropped, so the ring is about to play until then
+function alertPlay(level) {
   const ctx = alertCtx;
   if (!ctx) return;
   const go = () => {
@@ -8975,27 +8984,27 @@ function alertPlay(level){
   if (ctx.state === "running"){ go(); return; }
   const asked = Date.now();
   try {
-    Promise.resolve(ctx.resume()).then(() => {
+    return Promise.resolve(ctx.resume()).then(() => {
       if (ctx.state === "running" && Date.now() - asked < ALERT_WAIT_MS) go(); else alertRest();
     }).catch(() => {});
   } catch (_) {}
+  return;
 }
 // a ring: the speaker's state is read from the board first
 function alertHeard(level){
   alertPending++;
-  soundRead().then(() => { if (!soundMuted) alertPlay(level); })
+  soundRead().then(() => (soundMuted ? undefined : alertPlay(level)))
     .finally(() => { alertPending--; alertRest(); });
 }
 if (!macHost){
   for (const type of ["pointerdown", "touchend", "keydown", "click"])
-    document.addEventListener(type, () => { if (!alertCtx || (alertArmed && alertCtx.state !== "running")) alertEnsure(); }, true);
+    document.addEventListener(type, () => { if (!alertCtx || (alertArmed && !alertRan)) alertEnsure(); }, true);
 }
 // every changed reading goes through here
 function alertWatch(state){
   if (macHost) return;
   const boxes = state.boxes || [];
   alertArmed = boxes.some(b => !!b.sound);
-  if (alertArmed) alertWake();
   const level = alertLoudest(alertRings(boxes, state.now, alertSeen));
   if (level) alertHeard(level);
   alertRest();
