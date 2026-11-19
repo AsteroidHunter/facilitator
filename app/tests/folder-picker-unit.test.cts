@@ -1,7 +1,7 @@
 // The board's folder picker (folder-picker.js) without a page: its moves
 // against a made-up server, its dates and counts, the view it keeps, the
 // markup it draws for the panel (mocks A and B) and the drop (mock C), and
-// Claude Code's own folder trust question, asked on a chosen folder the board
+// the folder trust question, asked on a chosen folder the board
 // does not trust yet. The sheet is read for the rules the mocks set: no
 // purple, no accent, every class its own. No browser starts and no folder is
 // read.
@@ -410,15 +410,12 @@ test("a listing the server stopped short says not every folder is listed", async
   assert.doesNotMatch(p.drawPanel() + p.drawDrop(), /folders here are not listed|Not every folder/);
 });
 
-// Claude Code's own folder trust question, word for word, from its TrustDialog
-// (Claude Code 2.1.316): the title, the folder, two lines, the link, and the two
-// options, the cancel first
-const CHECK = "Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known " +
-  "open source project, or work from your team). If not, take a moment to review what's in this folder first.";
-const ABLE = "Claude Code'll be able to read, edit, and execute files here.";
+// the folder trust question: the title, the folder, one line naming the
+// Facilitator, and the two options, the cancel first
+const ABLE = "Facilitator will be able to read, edit and run files here.";
 const words: (html: string) => string = html => strip(html).replace(/&#39;/g, "'").replace(/&amp;/g, "&");
 
-test("a folder the board does not trust is asked about first, in Claude Code's own words, on the panel and the drop", async () => {
+test("a folder the board does not trust is asked about first, in the Facilitator's words, on the panel and the drop", async () => {
   for (const kind of ["panel", "drop"] satisfies FolderPickerOptions["kind"][]) {
     const seen: string[] = [];
     const { p, s } = await picker({ kind, choose: async f => { seen.push(f.path); return null; } }, { untrusted: [HOME + "/projects"] });
@@ -429,11 +426,10 @@ test("a folder the board does not trust is asked about first, in Claude Code's o
     assert.deepEqual(p.trust, { folder: { machine: "this", path: HOME + "/projects", name: "projects", short: "~/projects" },
       path: HOME + "/projects", sending: false, focused: false });
     const html = kind === "drop" ? p.drawDrop() : p.drawPanel();
-    assert.equal(words(html), ["Accessing workspace:", HOME + "/projects", CHECK, ABLE, "Security guide", "No, exit",
-      "Yes, I trust this folder"].join(" "));
+    assert.equal(words(html), ["Accessing workspace:", HOME + "/projects", ABLE, "No, exit", "Yes, I trust this folder"].join(" "));
     assert.match(html, /^<div class="fp-titlebar"><span class="fp-title">Accessing workspace:<\/span><button type="button" class="fp-x" data-a="cancel"/);
     assert.match(html, /<div class="fp-tpath">\/Users\/robin\/projects<\/div>/);
-    assert.match(html, /<a class="fp-tlink" href="https:\/\/code\.claude\.com\/docs\/en\/security" target="_blank" rel="noopener noreferrer">Security guide<\/a>/);
+    assert.doesNotMatch(html, /fp-tlink|<a |Quick safety check|Security guide/, "no safety paragraph and no guide link");
     assert.ok(html.endsWith('<div class="fp-ft"><span class="fp-sp"></span><button type="button" class="fp-btn" data-a="untrust">No, exit</button>' +
       '<button type="button" class="fp-btn fp-go" data-a="trust">Yes, I trust this folder</button></div>'), "the two options, the cancel first");
     assert.doesNotMatch(html, /data-a="choose"|data-f="path"|fp-sb|fp-trow/, "the folders are not drawn under the question");

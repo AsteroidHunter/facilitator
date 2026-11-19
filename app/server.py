@@ -15955,7 +15955,7 @@ def _post_create(q: Query, text: str):
 # whether the person trusts a folder the first time it opens there, but an agent
 # the board starts through ACP is never asked, and codex-acp marks its session
 # folder trusted by itself. So the board asks instead, in its folder picker,
-# with Claude Code's own words (folder-picker.js), when a folder is chosen for
+# with its own short question (folder-picker.js), when a folder is chosen for
 # a new project and before that project's board opens, and keeps the answer.
 # This Mac's operator starts an agent only in a folder the board trusts
 # (_wanted_lanes, and lanes.py).

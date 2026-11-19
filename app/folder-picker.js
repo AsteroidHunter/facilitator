@@ -20,8 +20,8 @@
    the focus when it opens and gives it back to where it was when it closes.
 
    A chosen folder the board does not trust yet is asked about first, in the
-   picker's own frame, with Claude Code's own folder trust question word for
-   word (TRUST): "Yes, I trust this folder" records it (POST /trust) and goes on
+   picker's own frame, with a short question naming the Facilitator (TRUST):
+   "Yes, I trust this folder" records it (POST /trust) and goes on
    as Choose does, and "No, exit", the cross or Escape closes the picker with
    no folder, so no project is made.
 
@@ -41,19 +41,12 @@
   const SPIN = "|/-\\";
   const DROP_W = 504, DROP_H = 630, DROP_AIR = 10;   // mock C's size, and the phone list's gap over the capsule
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  // Claude Code's own question when it opens a folder for the first time, word for
-  // word, from its TrustDialog in Claude Code 2.1.316 (the build in the pinned
-  // adapter's @anthropic-ai/claude-agent-sdk 0.3.316; the installed 2.1.289 has the
-  // same): its title, then the folder, its two lines, its link, and its two options,
-  // the cancel first as it lists them. Its lines for a folder whose own settings
-  // pre-approve tools, add folders or mint headers are not shown here, nor its key
-  // hint line: the picker's own keys stand
+  // the question about a folder the board does not trust yet: its title, then
+  // the folder, the one line saying what the Facilitator will be able to do
+  // there, and the two options, the cancel first
   const TRUST = {
     title: "Accessing workspace:",
-    check: "Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known " +
-      "open source project, or work from your team). If not, take a moment to review what's in this folder first.",
-    able: "Claude Code'll be able to read, edit, and execute files here.",
-    guide: "Security guide", guideUrl: "https://code.claude.com/docs/en/security",
+    able: "Facilitator will be able to read, edit and run files here.",
     no: "No, exit", yes: "Yes, I trust this folder"
   };
 
@@ -512,9 +505,9 @@
         "</button>";
     }
 
-    // Claude Code's question about a chosen folder, in the picker's own frame:
+    // the question about a chosen folder, in the picker's own frame:
     // the drop's title bar with its title and the cross, the folder and its
-    // words where the folders stand (the panel's white well, the drop's glass),
+    // line where the folders stand (the panel's white well, the drop's glass),
     // and its two options where Cancel and Choose stand, the cancel first
     drawTrust(){
       this.targets = [];
@@ -522,8 +515,7 @@
       const note = this.note ? '<div class="' + (this.kind === "drop" ? "fp-err" : "fp-note fp-bad") + '" role="alert">' + esc(this.note) + "</div>" : "";
       return '<div class="fp-titlebar"><span class="fp-title">' + esc(TRUST.title) + "</span>" + this.cross() + "</div>" +
         '<div class="fp-trust"><div class="fp-tw"><div class="fp-tpath">' + esc(t.path) + "</div>" +
-        '<p class="fp-tp">' + esc(TRUST.check) + '</p><p class="fp-tp">' + esc(TRUST.able) + "</p>" +
-        '<a class="fp-tlink" href="' + TRUST.guideUrl + '" target="_blank" rel="noopener noreferrer">' + esc(TRUST.guide) + "</a></div>" +
+        '<p class="fp-tp">' + esc(TRUST.able) + "</p></div>" +
         note + "</div>" +
         '<div class="fp-ft"><span class="fp-sp"></span><button type="button" class="fp-btn" data-a="untrust">' + esc(TRUST.no) + "</button>" +
         '<button type="button" class="fp-btn fp-go" data-a="trust"' + (off ? " disabled" : "") + ">" + esc(TRUST.yes) + "</button></div>";
