@@ -64,6 +64,8 @@ FRESH=0
 # section <title> [first]: a title with its underline, after a blank line unless it is the first thing in the box
 section() {
   local title="$1" underline="" i=0
+  # in the app's phone box (phone-setup.sh) the sub-steps of the Mobile app step are not numbered: "3.1 Tailscale" reads "Tailscale"
+  if [ "${FACILITATOR_PHONE_SETUP:-}" = 1 ]; then title="${title#[0-9].[0-9] }"; fi
   if [ "${2:-}" != first ]; then printf '\n'; fi
   printf '%s%s%s\n' "$BOLD" "$title" "$RESET"
   while [ "$i" -lt "${#title}" ]; do

@@ -218,3 +218,39 @@ test("in the app's phone box the questions are the box's one step: no intro abou
   assert.match(installer, /^Facilitator is an opinionated[\s\S]*\n3\. Mobile app\n/);
   assert.match(bridgeSetup(false), /opinionated[\s\S]*\n3\. Mobile app\n/);
 });
+
+// the Mobile app step on a pseudo terminal, "y" answered to its first question, up to the question under the Tailscale heading
+const STEP_DRIVER = `import os, pty, select, signal, sys, time
+lib, phone = sys.argv[1], sys.argv[2] == "phone"
+pid, fd = pty.fork()
+if pid == 0:
+    env = {"PATH": os.environ["PATH"], "HOME": os.path.dirname(lib), "FACILITATOR_INSTALL_FROM_APP": "1"}
+    if phone:
+        env["FACILITATOR_PHONE_SETUP"] = "1"
+    os.execve("/bin/bash", ["/bin/bash", "-c", 'set -euo pipefail; . "$1"; bridge_setup', "bash", lib], env)
+seen, sent, deadline = b"", False, time.time() + 20
+while b"installed on both your devices" not in seen and time.time() < deadline:
+    if select.select([fd], [], [], 0.3)[0]:
+        try:
+            seen += os.read(fd, 65536)
+        except OSError:
+            break
+    if not sent and b"use the phone client?" in seen and seen.rstrip().endswith(b"n)"):
+        time.sleep(0.3)
+        os.write(fd, b"y")
+        sent = True
+os.kill(pid, signal.SIGKILL)
+os.waitpid(pid, 0)
+sys.stdout.buffer.write(seen)
+`;
+
+test("in the app's phone box the Mobile app step's sub-steps are not numbered, and the installer's and Terminal's are", () => {
+  const lib = path.join(ROOT, "installer-lib.sh");
+  const steps = (phone: boolean) => spawnSync(PYTHON, ["-I", "-c", STEP_DRIVER, lib, phone ? "phone" : "installer"], { encoding: "utf8", timeout: 60000 })
+    .stdout.replace(/\x1b\[[0-9;]*m/g, "").replace(/\r/g, "");
+  const phone = steps(true);
+  assert.match(phone, /\nTailscale\n─{9}\n\nTailscale connects your phone/, phone);
+  assert.doesNotMatch(phone, /3\.1|3\.2|3\. /);
+  const installer = steps(false);
+  assert.match(installer, /\n3\. Mobile app\n─{13}\n[\s\S]*\n3\.1 Tailscale\n─{13}\n\nTailscale connects your phone/, installer);
+});
