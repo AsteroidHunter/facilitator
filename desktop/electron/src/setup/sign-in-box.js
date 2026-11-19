@@ -216,10 +216,11 @@
   // that fill the box counted here (tell.size is told when they change, tell.redraw, where given, when
   // the cells across do once the box has been fitted, and tell.fitted, where given, the room left at
   // each side of the text block, which the box's bar is given too) and the keys typed in it handed to
-  // tell.keys; a link xterm finds is handed to tell.open
+  // tell.keys; a link xterm finds is handed to tell.open; the rows stand tell.lineHeight apart (1.3 of the type's height unless
+  // told: the phone's box has the code's half-blocks meet, so it is told 1)
   function makeBox(box, tell, pad = INSTALL_PAD) {
     const term = new Terminal({
-      fontFamily: SYSTEM_MONO, fontSize: 17, lineHeight: 1.3, theme: THEME, cursorBlink: false, cursorStyle: "block",
+      fontFamily: SYSTEM_MONO, fontSize: 17, lineHeight: tell.lineHeight ?? 1.3, theme: THEME, cursorBlink: false, cursorStyle: "block",
       scrollback: 2000, minimumContrastRatio: 1, drawBoldTextInBrightColors: false, allowProposedApi: false,
       linkHandler: { activate: (event, uri) => tell.open(uri) },
     });

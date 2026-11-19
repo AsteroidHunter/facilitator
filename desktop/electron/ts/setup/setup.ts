@@ -45,6 +45,8 @@
   // put away: its Close stands under the box from the start, the button appears only once the steps have ended (Try again, or
   // Done where they ended well, which puts the box away like Close), and a run's clear leaves the row where it is
   const phone = query.get("mode") === "phone";
+  // the rows of the phone's box touch: the code is drawn in half-blocks, which meet only where the rows have no space between them
+  const PHONE_LINE_HEIGHT = 1;
   const closeButton = document.getElementById("close") as HTMLButtonElement;
   let finished = false;
   if (phone) {
@@ -373,7 +375,8 @@
       term.write("\x1b[?25l");
     };
     const install = shared.makeBox(document.getElementById("term")!, { size: (cols, rows) => bridge.resize(cols, rows), keys: text => bridge.write(text),
-                                                                      open: uri => bridge.open(uri), redraw });
+                                                                      open: uri => bridge.open(uri), redraw,
+                                                                      lineHeight: phone ? PHONE_LINE_HEIGHT : undefined });
     const { term, refit, wrap, box } = install;
     (window as unknown as { setupLines: () => string[] }).setupLines = () => install.lines();
     (window as unknown as { signInLines: () => string[] }).signInLines = () => (sign ? sign.box.lines() : []);

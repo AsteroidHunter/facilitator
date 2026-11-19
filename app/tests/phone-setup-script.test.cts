@@ -88,6 +88,44 @@ test("a first phone runs `bridge setup`, then `bridge on` with its code", () => 
   assert.ok(got.out.indexOf("[stand-in: bridge setup]") < got.out.indexOf("[stand-in: bridge on]"), "the code is not after the questions");
 });
 
+// the script run on a pseudo terminal, as the app's box runs it: what it printed, with its colour and clear codes kept
+const TERMINAL_DRIVER = `import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.chdir(sys.argv[1])
+    os.execve("/bin/bash", ["/bin/bash", sys.argv[2]], {"PATH": os.environ["PATH"], "HOME": sys.argv[1], "FACILITATOR_INSTALL_FROM_APP": "1"})
+seen = b""
+while True:
+    try:
+        data = os.read(fd, 65536)
+    except OSError:
+        break
+    if not data:
+        break
+    seen += data
+os.waitpid(pid, 0)
+sys.stdout.buffer.write(seen)
+`;
+
+test("on a terminal the box is cleared before the code is drawn, after the questions and never before them; with no terminal nothing is cleared", () => {
+  const CLEAR = "\x1b[2J\x1b[H";
+  for (const stand of [{ setup: "password" as const }, { password: true }]) {
+    const dir = folder(stand);
+    const got = spawnSync(PYTHON, ["-I", "-c", TERMINAL_DRIVER, dir, path.join(dir, "app", "phone-setup.sh")], { encoding: "utf8", timeout: 60000 });
+    assert.equal(got.status, 0, got.stderr);
+    const clear = got.stdout.indexOf(CLEAR);
+    const code = got.stdout.indexOf("[stand-in: bridge on]");
+    assert.ok(clear >= 0, "the box was not cleared before the code");
+    assert.ok(clear < code, "the clear came after the code began");
+    assert.equal(got.stdout.indexOf(CLEAR, clear + 1), -1, "the box was cleared more than once");
+    const questions = got.stdout.indexOf("[stand-in: bridge setup]");
+    if (stand.setup) assert.ok(questions >= 0 && questions < clear, "the clear wiped the questions' last words before they were read");
+    else assert.equal(questions, -1);
+  }
+  const piped = run(folder({ password: true }));
+  assert.ok(!piped.out.includes("\x1b"), "a pipe was sent a clear");
+});
+
 test("the person said no to the phone client: nothing to scan, so no `bridge on`, and the script's own status 3", () => {
   const got = run(folder({ setup: "none" }));
   assert.equal(got.status, 3, got.out + got.err);

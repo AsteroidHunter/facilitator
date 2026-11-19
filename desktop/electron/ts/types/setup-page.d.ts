@@ -60,6 +60,7 @@ interface SetupBoxTell {
   open: (uri: string) => void;
   redraw?: () => void;
   fitted?: (side: number) => void;
+  lineHeight?: number;
 }
 interface SetupBoxPad { top: number; side: number; foot: number }
 interface SignInBoxOptions {
