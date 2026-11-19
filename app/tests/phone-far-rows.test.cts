@@ -95,7 +95,17 @@ function page(views: Record<string, Section>, { measurable = true }: { measurabl
   const window_listeners: Record<string, Array<() => void>> = {};
   let hooked: ((sheet: FarNode) => void) | null = null;
   const allRows = () => Object.values(views).flatMap(s => s.rows);
+  // a browser's resize observers: each is told of the parts it watches that a layout resized,
+  // after the layout and before the frame is painted (laidOut, below)
+  const observers: Array<{ fn: (entries: Array<{ target: FarNode }>) => void; targets: FarNode[] }> = [];
+  class ResizeObserver {
+    private watched: { fn: (entries: Array<{ target: FarNode }>) => void; targets: FarNode[] };
+    constructor(fn: (entries: Array<{ target: FarNode }>) => void) { this.watched = { fn, targets: [] }; observers.push(this.watched); }
+    observe(target: FarNode) { this.watched.targets.push(target); }
+  }
   const context = vm.createContext({
+    window: { ResizeObserver },
+    ResizeObserver,
     document: {
       querySelectorAll: (selector: string) => {
         if (selector === "#tiksheet > .tikpane" || selector === ".tikpane") return panes;
@@ -139,6 +149,16 @@ function page(views: Record<string, Section>, { measurable = true }: { measurabl
     },
     measure() { run("measureFarRowsLater()"); const fn = timers.shift(); assert.ok(fn, "the measure is waited for"); fn(); },
     resize() { for (const fn of window_listeners.resize || []) fn(); },
+    // the place a browser lays a section out at, with no scroll event: a scroll place clamped to a shorter end
+    place(view: string, to: number) { scrollOf.set(views[view].pane, to); },
+    // a layout resized these parts: each observer watching any of them is told
+    laidOut(...parts: FarNode[]) {
+      for (const o of observers) {
+        const entries = parts.filter(t => o.targets.includes(t)).map(target => ({ target }));
+        if (entries.length) o.fn(entries);
+      }
+    },
+    observed: () => observers.flatMap(o => o.targets),
     far: (view: string) => views[view].rows.map(r => r.classList.contains("far")),
   };
 }
@@ -302,6 +322,60 @@ test("a new window size or text size reads the sizes again at once, and a list w
   assert.ok(p.views.done.rows[300].classList.contains("far"));
 });
 
+test("the list's own height, changed with no window resize, marks the rows for the new height once it is laid out", () => {
+  const p = page({ todo: section("todo", 49), done: section("done", 400) });
+  p.draw("done");
+  p.measure();
+  p.scroll("done", 12000);
+  // a window made taller while the list was shut: the list takes its new height only as it opens
+  // (fitList), so no resize event comes with it
+  p.well.clientHeight = 3 * WELL;
+  assert.ok(p.views.done.rows.some((row, i) => onScreen(i, 12000, 3 * WELL) && row.classList.contains("far")),
+    "marked for the old height, a row standing in the taller list is still kept out of drawing");
+  p.laidOut(p.well);
+  assert.equal(p.run("farWell"), 3 * WELL);
+  p.views.done.rows.forEach((row, i) => {
+    if (onScreen(i, 12000, 3 * WELL)) assert.ok(!row.classList.contains("far"), `row ${i} stands in the taller list and is marked far`);
+  });
+  const first = Math.floor((12000 - 1.5 * 3 * WELL - PAD) / STRIDE), last = Math.ceil((12000 + 2.5 * 3 * WELL - PAD) / STRIDE);
+  p.views.done.rows.forEach((row, i) => assert.equal(row.classList.contains("far"), i < first || i > last, `row ${i}`));
+  // a list with no height (a box face stands in it) keeps the marks it has
+  const before = p.far("done").join();
+  p.well.clientHeight = 0;
+  p.laidOut(p.well, p.views.done.pane);
+  assert.equal(p.run("farWell"), 3 * WELL);
+  assert.equal(p.far("done").join(), before);
+});
+
+test("a section that comes into layout at another scroll place than the one it was left at is marked where it stands", () => {
+  const p = page({ todo: section("todo", 49), done: section("done", 921) });
+  p.draw("done");
+  p.measure();
+  p.scroll("done", 40000);
+  p.draw("todo");
+  // another project, whose Done is 169 rows, is drawn into the section while it is out of layout
+  p.views.done.pane.children.splice(169);
+  p.views.done.rows.splice(169);
+  p.run("markAllFarRows(true)");
+  assert.ok(p.views.done.rows.every(r => r.classList.contains("far")), "marked at the place it was left at, past its new end");
+  // the jump to Done: the sheet's hook still knows only that place, and the browser lays the
+  // section out clamped to its new end, with no scroll event before the frame is painted
+  p.run("tikBeforeDraw()");
+  p.draw("done");
+  const end = PAD * 2 + 169 * STRIDE - GAP - WELL;
+  p.place("done", end);
+  p.laidOut(p.views.done.pane);
+  p.views.done.rows.forEach((row, i) => {
+    if (onScreen(i, end)) assert.ok(!row.classList.contains("far"), `row ${i} stands in the list and is marked far`);
+  });
+  assert.ok(p.views.done.rows[0].classList.contains("far"), "the top of the section is far from its end");
+  // a section going out of layout keeps the marks of the place it was left at
+  const kept = p.far("done").join();
+  p.draw("todo");
+  p.laidOut(p.views.done.pane);
+  assert.equal(p.far("done").join(), kept);
+});
+
 test("the sheet's tikDrawSections lets a page ready the sections before it toggles them, and runs without a page's hook", () => {
   const code = between(LOGIC, "function tikDrawSections(", "function moveTicketSheet(");
   assert.match(LOGIC, /let tikBeforeDraw = null;/, "no page hook by default: the Mac board and the onboarding page set none");
@@ -335,6 +409,9 @@ test("the page wires the marks to every way rows or sections change, and the rul
   assert.match(WIRING, /tikBeforeDraw = \(\) => markAllFarRows\(\);/);
   assert.match(WIRING, /pane\.addEventListener\("scroll", \(\) => markFarRows\(pane\), \{ passive: true \}\);/);
   assert.match(WIRING, /addEventListener\("resize"/);
+  // the list's height and each section are watched for the layouts that resize them
+  const p = page({ todo: section("todo", 3), done: section("done", 3) });
+  assert.deepEqual(new Set(p.observed()), new Set([p.well, ...p.panes]));
   // the marking code itself touches no page part when it is read, so the tests that run
   // slices of the page's script in a stand-in see only definitions
   assert.doesNotMatch(BLOCK, /^document\./m);

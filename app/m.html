@@ -5345,8 +5345,9 @@ function renderTickets(state, action = "state", shown = ticketsShown()){
 // everything that walks, measures or scrolls to rows reads what it always read. a row that
 // is not marked is drawn as it was, so a mark that is missed or late costs a drawing and
 // never leaves a ticket empty. a section's marks follow its scroll, its rows as they come,
-// go and move (renderTickets), and the section about to be drawn (tikBeforeDraw,
-// card-logic.js), which is out of layout and is marked at the place it was left at
+// go and move (renderTickets), the section about to be drawn (tikBeforeDraw,
+// card-logic.js), which is out of layout and is marked at the place it was left at, and
+// the list's height and the section once it is drawn, read before the frame is painted
 const FAR_ABOVE = 1.5, FAR_BELOW = 2.5;
 let farStride = 0, farPad = 0, farWell = 0, farWaiting = false;   // a row and its gap, a section's top padding and the list's height in px; 0 until measured
 const farPlace = new WeakMap();   // section -> where it was last seen scrolled to
@@ -6126,6 +6127,23 @@ addEventListener("resize", () => {
   farStride = 0;
   for (const row of document.querySelectorAll("#tiksheet .trow.far")) row.classList.remove("far");
 });
+// read after the layout that made them and before the frame is painted: the list's own height,
+// which changes with no window resize of its own (a window resized while the list was shut is
+// fitted as the list opens, fitList), and a section as it comes into layout, which can stand at
+// another scroll place than the one it was left at (one that lost rows out of layout comes
+// back clamped to its new end). either, marked late, left tickets empty on screen. a list with
+// no height (a box face stands in it) keeps its marks until it is laid out again
+if (window.ResizeObserver){
+  const well = document.getElementById("tiklist");
+  const sized = new ResizeObserver(entries => {
+    const height = well ? well.clientHeight : 0;
+    if (!farStride || !height) return;
+    if (height !== farWell){ farWell = height; markAllFarRows(true); return; }
+    for (const entry of entries) if (entry.target !== well) markFarRows(entry.target);
+  });
+  if (well) sized.observe(well);
+  for (const pane of document.querySelectorAll(".tikpane")) sized.observe(pane);
+}
 
 // the list opens on the card on screen, by a tap on the ticket circle, a key
 // or a pull from the left edge, and whichever way the card was reached: a
