@@ -5350,6 +5350,86 @@ test("an off sound still waiting for the phone's own context to start plays befo
   assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off"], "the rest dropped the off sound");
 });
 
+// a phone whose own context has stopped while it listens, and whose start again is slow: the finger
+// lifts, the off sound waits for the context, and the start lands (slow) a moment later
+async function offWaitingForOwn() {
+  const page = fakePage({ platform: "phone" });
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  // long past the on sound, so nothing it left holds the rest back
+  page.clock.advance(1000);
+  await settle();
+  const own = page.audio.contexts[1];
+  own.state = "suspended";
+  const slow = slowStart(own);
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(100);
+  await settle();
+  return { page, own, slow };
+}
+
+test("an off sound that waited for the phone's own context leaves it at rest once it has played", async () => {
+  const { page, own, slow } = await offWaitingForOwn();
+  slow.land();
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off"]);
+  assert.equal(own.state, "running", "running while the off sound plays");
+  page.clock.advance(100);
+  await settle();
+  assert.equal(own.state, "running", "the sound is not cut off");
+  // the sound's end and the short linger after it, then the context is put to rest again: one left
+  // running is started again by the phone as the app comes back to the front
+  page.clock.advance(3000);
+  await settle();
+  assert.equal(own.state, "suspended", "the context the off sound woke is put to rest");
+  page.clock.advance(60000);
+  await settle();
+  assert.equal(own.state, "suspended", "and stays at rest");
+});
+
+test("a hold that starts while an off sound waits for the phone's own context keeps it running until that listening ends", async () => {
+  const { page, own, slow } = await offWaitingForOwn();
+  // the finger comes down again before the context's start has landed
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  slow.land();
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off"]);
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off", "on"], "the new hold's on sound plays");
+  page.clock.advance(3000);
+  await settle();
+  assert.equal(own.state, "running", "the rest the last listening asked for does not reach the one that follows");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.END_MS * 2);
+  await settle();
+  assert.equal(own.state, "suspended", "and the new listening's end puts it to rest");
+});
+
+test("a hold whose on sound waits for the phone's own context beside an off sound still waiting is not put to rest while it listens", async () => {
+  const { page, own, slow } = await offWaitingForOwn();
+  // the finger comes down again and becomes a hold before the context's start has landed, so the
+  // off sound is too late and the new hold's on sound is the one the start plays
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  slow.land();
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "on"], "the late off sound is dropped, the on sound plays");
+  page.clock.advance(3000);
+  await settle();
+  assert.equal(own.state, "running", "the rest the last listening asked for does not reach the one that follows");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.END_MS * 2);
+  await settle();
+  assert.equal(own.state, "suspended", "and the new listening's end puts it to rest");
+});
+
 test("a listening that never opened leaves the phone's own context at rest too", async () => {
   const page = fakePage({ platform: "phone", reply: (u: string) => (u.startsWith("/speech/start") ? { status: 409, data: { kind: "no-key" } } : undefined) });
   page.wiring.setOn(true);

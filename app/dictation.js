@@ -1521,7 +1521,7 @@
   // context merely started inside a press takes nothing. A sound made while the
   // microphone is open plays in the recording's session, which is left as it is.
   function cues(win, clock, page) {
-    let own = null, restTimer = 0, busyUntil = 0, backTimer = 0, took = false, starting = 0;
+    let own = null, restTimer = 0, busyUntil = 0, backTimer = 0, took = false, starting = 0, restAsked = false;
     const muted = () => {
       try { return !!(page.muted && page.muted()); } catch (error) { return false; }
     };
@@ -1565,18 +1565,28 @@
     // order asked. One left running is started again by the phone itself the moment the app comes
     // back to the front (WebKit, MediaSessionManagerInterface.cpp, applicationWillEnterForeground),
     // which takes the phone's audio from other apps' music as the app opens. A sound still waiting
-    // for its context to start is let play first
+    // for its context to start is let play first, and a rest asked meanwhile is kept (restAsked) and
+    // made once the last start is over, so the context that sound woke is put to rest after it, too
     function settle() {
       unrest();
-      if (!own || own.state === "closed" || starting) return;
+      if (!own || own.state === "closed") return;
+      if (starting) { restAsked = true; return; }
+      restAsked = false;
       const rest = busyUntil - clock.now();
       if (rest > 0) { restTimer = clock.wait(rest, () => { restTimer = 0; settle(); }); return; }
       try { own.suspend().catch(() => {}); } catch (error) {}
     }
+    // a start a sound waited for is over, whether it played or was dropped: the rest asked while it
+    // was on its way is made now, unless a press or a newer sound has voided it
+    const startOver = () => {
+      starting--;
+      if (!starting && restAsked) settle();
+    };
     return {
       prime() {
         if (muted()) return;
         unrest();
+        restAsked = false;
         const c = context();
         if (c) started(c);
       },
@@ -1584,6 +1594,7 @@
         if (muted()) return;
         const c = context();
         if (!c) return;
+        restAsked = false;
         const go = () => {
           try {
             unrest();
@@ -1599,8 +1610,8 @@
         try {
           Promise.resolve(c.resume()).then(() => {
             if (c.state === "running" && clock.now() - asked < CUE_WAIT_MS) go();
-          }).catch(() => {}).then(() => { starting--; });
-        } catch (error) { starting--; }
+          }).catch(() => {}).then(startOver);
+        } catch (error) { startOver(); }
       },
       settle,
     };
