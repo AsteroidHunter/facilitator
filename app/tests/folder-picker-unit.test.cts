@@ -429,6 +429,7 @@ test("a folder the board does not trust is asked about first, in the Facilitator
     assert.equal(words(html), ["Accessing workspace:", HOME + "/projects", ABLE, "No, exit", "Yes, I trust this folder"].join(" "));
     assert.match(html, /^<div class="fp-titlebar"><span class="fp-title">Accessing workspace:<\/span><button type="button" class="fp-x" data-a="cancel"/);
     assert.match(html, /<div class="fp-tpath">\/Users\/robin\/projects<\/div>/);
+    assert.match(html, /<div class="fp-tpath">[^<]*<\/div><p class="fp-tp">Facilitator will be able to read, edit and run files here\.<\/p><\/div>/, "the line is not after the folder's box, outside it");
     assert.doesNotMatch(html, /fp-tlink|<a |Quick safety check|Security guide/, "no safety paragraph and no guide link");
     assert.ok(html.endsWith('<div class="fp-ft"><span class="fp-sp"></span><button type="button" class="fp-btn" data-a="untrust">No, exit</button>' +
       '<button type="button" class="fp-btn fp-go" data-a="trust">Yes, I trust this folder</button></div>'), "the two options, the cancel first");
@@ -500,6 +501,26 @@ test("the question's frame fits its words: compact on the panel and the drop, th
   // the picker's own sizes: nothing but the question's selectors touch them
   assert.match(rules, /\.fp-a\{left:0; right:0; top:41px; bottom:0; margin:auto;\s+width:clamp\(600px, 55vw/);
   assert.doesNotMatch(rules.replace(/[^{}]*\.fp-ask[^{}]*\{[^}]*\}/g, ""), /fit-content/, "a size that fits its content outside the question");
+});
+
+// the box is the folder's alone: the line of words stands under it, on the
+// frame itself, so it does not read as part of the code
+test("the folder alone stands in the bordered box, and the line stands under it on the frame", () => {
+  const rules = SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
+  const on = (sel: string) => [...rules.matchAll(/([^{}]*)\{([^}]*)\}/g)]
+    .filter(m => m[1].split(",").some(x => x.trim() === sel)).map(m => m[2]).join(";");
+  const boxed = /background|border(?!-radius:\s*0)|box-shadow/;
+  // the panel's white well and the drop's field are the folder's
+  assert.match(on(".fp-a .fp-tpath"), /background:#FFFFFF/);
+  assert.match(on(".fp-a .fp-tpath"), /box-shadow:inset/);
+  assert.match(on(".fp-c .fp-tpath"), /background:var\(--card\)/);
+  assert.match(on(".fp-c .fp-tpath"), /border:var\(--edge\) solid var\(--line\)/);
+  // nothing else of the question is boxed: not the area around the folder and the line, not the line
+  for (const sel of [".fp-tw", ".fp-a .fp-tw", ".fp-c .fp-tw", ".fp-a.fp-ask .fp-tw", ".fp-c.fp-ask .fp-tw", ".fp-tp", ".fp-a .fp-tp", ".fp-c .fp-tp"])
+    assert.doesNotMatch(on(sel), boxed, sel + " is boxed, with the line inside");
+  // the line keeps its own body type
+  assert.match(on(".fp-tp"), /font:14px\/1\.5 var\(--sans\)/);
+  assert.doesNotMatch(on(".fp-tp"), /mono/);
 });
 
 test("a refused yes is said under the question, and a page's words after a yes over the folders", async () => {
