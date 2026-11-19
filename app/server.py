@@ -1765,7 +1765,7 @@ Endpoints:
                                messages. agent= states the caller's name, kept
                                whole (100 characters at most; the operator's
                                listen names the agent by its code name,
-                               opus-irm15, which the card's ticket then shows
+                               opus-irm-15-1, which the card's ticket then shows
                                on every card the agent answers); the card
                                rows' little tag shows the lane's live name or
                                offline, never a stored guess. keep= names a
@@ -3631,7 +3631,7 @@ _last_wait = {lane: 0.0 for lane in LANES}
 # the name each lane's agent last stated on its /wait call; None until stated
 _agent_names: dict = {lane: None for lane in LANES}
 # the characters of an agent's name the board keeps, wherever a call names one (agent=): an operator's
-# code name, opus-irm15, and a worker's, opus-irm15/sonnet-irm15.1, fit with room to spare
+# code name, opus-irm-15-1, and a worker's, opus-irm-15-1/sonnet-irm-15-1, fit with room to spare
 AGENT_MAX = 100
 # (lane, agent) -> the card that agent named for the next subagent it starts (POST /worker-card), until
 # the lane's operator takes it as a subagent starts (POST /worker-card/take). Runtime only: a board
@@ -4087,8 +4087,8 @@ def _heard(lane: str) -> None:
 def _agent_cut(name) -> str:
     """An agent's name as the board keeps it, wherever a call names one: the
     printable characters of what it said, trimmed, at most AGENT_MAX of them.
-    An older operator's class (opus) and a code name (opus-irm15) are kept as
-    they were said."""
+    An older operator's class (opus) and a code name (opus-irm-15-1, or an
+    earlier form such as opus-irm15) are kept as they were said."""
     return "".join(c for c in str(name or "").strip() if c.isprintable()).strip()[:AGENT_MAX]
 
 
@@ -4099,8 +4099,8 @@ def _agent_kind(name: str) -> str:
     name. A reply's transcript row carries this word beside the name (agent),
     and the daily usage counts (usage_counts.py) read only the word, to split
     replies by agent. The word lists are agent_names.py's, the same ones the
-    counts use, and a code name says its model (opus-irm15 is claude,
-    astra-irm15 is codex); a copy of the board without that file, as the
+    counts use, and a code name says its model (opus-irm-15-1 is claude,
+    astra-irm-15-1 is codex); a copy of the board without that file, as the
     tests' fixtures make, stores other."""
     try:
         import agent_names
@@ -4113,7 +4113,7 @@ def _lane_agent(lane: str) -> str:
     """The name the lane's listener last said it was, whole (_agent_cut), or
     empty when none has said. This is the name a card's ticket shows for the
     agent that answered it, stored on the card: the operator's listen call
-    names the agent by its code name (opus-irm15), and an older operator, or a
+    names the agent by its code name (opus-irm-15-1), and an older operator, or a
     listener the person started by hand, names its model's class (opus) or
     whatever it likes, which is stored as it said it."""
     return _agent_cut(_agent_names.get(lane))
@@ -8198,7 +8198,7 @@ def _ui_state() -> dict:
                 "worktree": b.get("worktree", ""),
                 "agentTs": b.get("agent_ts", 0),
                 # the name the agent gave whose reply last landed on the card
-                # (its code name, opus-irm15; an older operator's was its
+                # (its code name, opus-irm-15-1; an older operator's was its
                 # model's class), empty for a card no named agent has answered
                 "agent": b.get("agent", ""),
                 # the card's last COMPLETED reply, which is what the box over

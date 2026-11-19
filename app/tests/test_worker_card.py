@@ -70,7 +70,7 @@ from scratch_board import WindowBoard, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 S = E.S
-NAME = "opus-irm15"
+NAME = "opus-irm-15-1"
 AGENT_ONLY = {"error": "only the lane's agent asks this"}
 OPERATOR_ONLY = {"error": "only Facilitator's operator takes the card an agent named for its next subagent"}
 
@@ -140,15 +140,15 @@ class BoardSide(E.Board):
 
     def test_the_take_hands_over_only_its_own_agents_call(self):
         async def go():
-            self.assertEqual((await self.name("m1", agent="opus-irm15"))[0], 200)
-            self.assertEqual((await self.name("m2", agent="sonnet-irm15"))[0], 200)
-            self.assertEqual(await self.take("opus-irm15"), (200, {"ok": True, "box": "m1"}))
+            self.assertEqual((await self.name("m1", agent="opus-irm-15-1"))[0], 200)
+            self.assertEqual((await self.name("m2", agent="sonnet-irm-15-1"))[0], 200)
+            self.assertEqual(await self.take("opus-irm-15-1"), (200, {"ok": True, "box": "m1"}))
             # the other name's call was dropped by that take: it is no one's later
-            self.assertEqual(await self.take("sonnet-irm15"), (200, {"ok": True, "box": None}))
+            self.assertEqual(await self.take("sonnet-irm-15-1"), (200, {"ok": True, "box": None}))
             # a take that names an agent that made no call drops the calls of every other
-            self.assertEqual((await self.name("m1", agent="opus-irm15"))[0], 200)
-            self.assertEqual(await self.take("haiku-irm15"), (200, {"ok": True, "box": None}))
-            self.assertEqual(await self.take("opus-irm15"), (200, {"ok": True, "box": None}))
+            self.assertEqual((await self.name("m1", agent="opus-irm-15-1"))[0], 200)
+            self.assertEqual(await self.take("haiku-irm-15-1"), (200, {"ok": True, "box": None}))
+            self.assertEqual(await self.take("opus-irm-15-1"), (200, {"ok": True, "box": None}))
         self.run_(go())
 
     def test_a_card_not_on_the_board_or_in_the_bin_is_refused_in_plain_words(self):
@@ -187,6 +187,9 @@ class BoardSide(E.Board):
             self.assertEqual(S._lane_agent("facilitator"), NAME)
             words = ("%s is not this project's agent, which is %s: name yourself with the code name the operator "
                      "gave you. A worker does not make this call.")
+            self.assertEqual(await self.name("m1", agent="opus-irm-15-1/sonnet-irm-15-1"),
+                             (403, {"error": words % ("opus-irm-15-1/sonnet-irm-15-1", NAME)}))
+            # a worker's name of the form before the number is refused the same way, whole
             self.assertEqual(await self.name("m1", agent="opus-irm15/sonnet-irm15.1"),
                              (403, {"error": words % ("opus-irm15/sonnet-irm15.1", NAME)}))
             self.assertEqual(await self.name("m1", agent="claude"), (403, {"error": words % ("claude", NAME)}))
@@ -253,8 +256,8 @@ class FakeBoard:
 class TakeCall(unittest.TestCase):
     def test_the_card_comes_with_whether_the_board_knows_the_route(self):
         board = FakeBoard(200, {"ok": True, "box": "m9"})
-        self.assertEqual(cards.take_worker_card(board, "demo", "opus-irm15"), ("m9", True))
-        self.assertEqual(board.calls, [("POST", "/worker-card/take", {"project": "demo", "agent": "opus-irm15"},
+        self.assertEqual(cards.take_worker_card(board, "demo", "opus-irm-15-1"), ("m9", True))
+        self.assertEqual(board.calls, [("POST", "/worker-card/take", {"project": "demo", "agent": "opus-irm-15-1"},
                                         cards.WORKER_CARD_TIMEOUT)])
         self.assertEqual(cards.take_worker_card(FakeBoard(200, {"ok": True, "box": None}), "demo", "x"), (None, True))
         for said in ({"ok": True, "box": ""}, {"ok": True, "box": 5}, {"ok": True}, {"ok": False, "box": "m9"}, [1]):

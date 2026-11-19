@@ -736,15 +736,15 @@ class Autostart(unittest.TestCase):
         self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
         told = self.prompts_seen()
         self.assertEqual(len(told), 1, "what the agent is went in a turn of its own")
-        intro = lanes.intro_text("by-card", lane, "haiku-irm06", "irm06")
+        intro = lanes.intro_text("by-card", lane, "haiku-irm-06-1", "irm-06")
         self.assertEqual(told[0], intro + "\n\nCard %s: First\n\nMessage from the person:\nwords of the first card"
                          % card)
         self.assertIn("You never listen to the board", told[0])
         entry = self.entry(lane)
         self.assertEqual((entry["name"], entry["agent"], entry["state"], entry["model"], entry["mode"],
                           entry["introduced"], entry["started"]),
-                         ("haiku-irm06", "fake", "running", "Haiku", "auto", True, FIXED))
-        self.assertEqual(self.board.card(card)["agent"], "haiku-irm06")
+                         ("haiku-irm-06-1", "fake", "running", "Haiku", "auto", True, FIXED))
+        self.assertEqual(self.board.card(card)["agent"], "haiku-irm-06-1")
         # the next card goes to the same agent, with nothing on top (the same day: a later one is told its date code)
         with mock.patch.object(lanes, "now", lambda: FIXED + 60):
             second = self.say(lane, "Second", "words of the second card")
@@ -786,7 +786,7 @@ class Autostart(unittest.TestCase):
         with mock.patch.object(lanes, "now", lambda: FIXED - 86400):        # Nov 5: irm05
             first = self.say(lane, "First", "hello there")
             self.assertTrue(self.reply_of(first))
-        self.assertEqual(self.entry(lane)["name"], "haiku-irm05")
+        self.assertEqual(self.entry(lane)["name"], "haiku-irm-05-1")
         self.lanes.stop(lane)
         # the record names a conversation the agent never had
         self.lanes.record.update(lane, session="a-conversation-it-forgot")
@@ -795,8 +795,8 @@ class Autostart(unittest.TestCase):
             self.assertEqual(self.reply_of(second), "ECHO: are you there")
         entry = self.entry(lane)
         self.assertEqual((entry["name"], entry["names"], entry["session"], entry["state"]),
-                         ("haiku-irm06", ["haiku-irm05", "haiku-irm06"], "fake-session-1", "running"))
-        self.assertTrue(self.prompts_seen()[-1].startswith(lanes.intro_text("forgot", lane, "haiku-irm06", "irm06")))
+                         ("haiku-irm-06-1", ["haiku-irm-05-1", "haiku-irm-06-1"], "fake-session-1", "running"))
+        self.assertTrue(self.prompts_seen()[-1].startswith(lanes.intro_text("forgot", lane, "haiku-irm-06-1", "irm-06")))
         self.assertTrue([n for n in self.notes if "no longer knows its conversation" in n and lane in n])
 
     # -- reminder
