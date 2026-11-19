@@ -1431,10 +1431,11 @@
 /* General's Open at Login (loginRow) and Check for Updates (updateCheckRow) stand only where the Facilitator app
    is; a row's flex would keep the hidden attribute from hiding it, and a row after a hidden first one would
    keep the line a row after another has over it. its switch gives way to a button while macOS waits for the
-   person's approval, and the greyed switch of a copy that never registers is not pressed */
+   person's approval, and the greyed switch of a copy that never registers is not pressed. the grey is this row's
+   alone: the phone's drawer shares this sheet, and its Notifications switch is turned off while it works */
 .sp-pane .setrow.setcheckrow[hidden], .sp-pane .setrow.setloginrow[hidden]{display:none}
 .sp-mac .sp-box > .setloginrow[hidden] + .setrow{border-top:none}
-.sp-pane .setrow input[type="checkbox"]:disabled{cursor:default; opacity:.6}
+.sp-pane .setloginrow input[type="checkbox"]:disabled{cursor:default; opacity:.6}
 .setspeechkey [hidden]{display:none}
 .sp-page[data-narrow] .sp-body{grid-template-columns:minmax(0, 1fr)}
 .sp-page[data-narrow] .sp-list{gap:0; padding:0; border-right:none}

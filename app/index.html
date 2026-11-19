@@ -15861,6 +15861,9 @@ activityStart();
   });
   window.addEventListener("facilitator-login-changed", () => { appLogin.read(); });
   window.addEventListener("facilitator-window-focus", () => { if (setOpen) appLogin.read(); });
+  // and once now, so the switch and its line already stand as the app has them the first time Settings opens,
+  // with no slide from off as the veil fades in
+  appLogin.read();
   // the order of the cards waiting on the reader: the board's waitnewest
   // setting, "1" for newest first and absent for oldest first. the switch is on
   // for newest first, and the line under the name says which is chosen

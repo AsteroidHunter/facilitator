@@ -29,7 +29,7 @@ If the download fails, a box titled "The update failed" says that the version co
 
 ## Looking right now
 
-To look at once, choose Check for Updates… in the Facilitator menu, under About Facilitator, or press Check for Updates in Settings, General, in the row called "Updates". Both do the same thing: they ask the board to look at once, even when "Check for updates" is off, and they show one line. The menu item shows it in a box with an OK button, and reads "Checking for Updates…" until the look is done. The button shows it under the word "Updates" in its row, and reads "Checking for updates" there while the look runs. The line says one of these:
+To look at once, choose Check for Updates… in the Facilitator menu, under About Facilitator, or press Check for Updates in Settings, General, in the row called "Updates". Both do the same thing: they ask the board to look at once, even when "Check for updates" is off, and they show one line. The menu item shows it in a box with an OK button, and reads "Checking for Updates…" until the look is done. The button shows it in its row, under the line that says which version you are on, where "Checking for updates" stands while the look runs. The line says one of these:
 
 - Facilitator is up to date, with your version;
 - a newer version was found and is downloading now (the "Update ready" box comes up once it is downloaded);

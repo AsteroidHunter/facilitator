@@ -238,6 +238,13 @@ test("the board's page reads the version label, wires both rows and reads the lo
   assert.match(BOARD, /window\.addEventListener\("facilitator-login-changed", \(\) => \{ appLogin\.read\(\); \}\);/);
   assert.match(BOARD, /window\.addEventListener\("facilitator-window-focus", \(\) => \{ if \(setOpen\) appLogin\.read\(\); \}\);/);
   assert.match(BOARD, /updateNow\.reset\(\);\s*appLogin\.read\(\);/, "opening Settings does not read the setting");
+  assert.match(BOARD, /if \(setOpen\) appLogin\.read\(\); \}\);\s*(\/\/[^\n]*\s*)*appLogin\.read\(\);/,
+               "the page does not read the setting once as it loads, so the switch slides from off the first time Settings opens");
+});
+
+test("the greyed switch is the login row's alone: the phone's Notifications switch, off while it works, keeps its look", () => {
+  assert.match(CSS, /\.sp-pane \.setloginrow input\[type="checkbox"\]:disabled\{cursor:default; opacity:\.6\}/);
+  assert.doesNotMatch(CSS, /\.sp-pane \.setrow input\[type="checkbox"\]:disabled/);
 });
 
 // ---- the app's side ------------------------------------------------------------------
