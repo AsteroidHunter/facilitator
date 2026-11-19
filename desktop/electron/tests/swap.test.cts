@@ -1,22 +1,27 @@
-// facilitator restart and facilitator app restart bringing in a new copy of the app
-// with the board left running (app/facilitator, bring_in_new_copy). one fixture made
-// with --app-source, so its checkout carries the app's source as a person's does;
-// the person's kind of copy is built from it and installed in a folder of this
-// worktree's out/swap/ (never ~/Applications), and launched by the engine hook with
-// the fixture's environment, so it runs as a test run: its own profile and macOS
-// home in the fixture, no login item, no menu bar item. every copy starts as macOS
-// starts one at login (FACILITATOR_APP_AS_LOGIN), so no window of it ever shows on
-// the Mac's screen, and a copy that closes for a new one hands that on. each change
-// below is a real edit of the fixture's app source, checked to parse, and built by
-// the command itself; the command's opening of the new copy is the hook's launch in
-// place of LaunchServices (tests/helpers/cli_board.py). checked: the board and the
-// phone port answer all through a swap and keep their pid, an agent's /wait held
-// through it is answered after it, nothing is rebuilt or relaunched when the app did
-// not change, and a new copy that fails to open (it ends itself at once, quietly,
-// before it has any window) leaves the board running with a sentence that says how
-// to open the app. no process of the run is left afterwards
+// facilitator restart and facilitator app restart on a Facilitator Uno board, bringing in
+// a new copy of Facilitator Uno with the board left running (app/facilitator,
+// bring_in_new_copy). one Uno fixture made with appSource (helpers/fixture.cts,
+// makeUnoFixture): its board folder holds this worktree's program and a uno.json naming
+// the fixture's own checkout, which carries the app's source as a person's cloned folder
+// does. Uno is built from that checkout (build:uno) and installed in a folder of this
+// worktree's out/uno/swap/ (never /Applications), and launched by the engine hook with
+// the fixture's environment, so it runs as a test run: its own profile and macOS home
+// in the fixture, no login item, no menu bar item. every copy starts as macOS starts
+// one at login (FACILITATOR_APP_AS_LOGIN), so no window of it ever shows on the Mac's
+// screen, and a copy that closes for a new one hands that on. each change below is a
+// real edit of the checkout's app source, checked to parse, and built by the command
+// itself, which runs from the board folder; its opening of the new copy is the hook's
+// launch in place of LaunchServices (tests/helpers/cli_board.py). checked: the board
+// and the phone port answer all through a swap and keep their pid, an agent's /wait
+// held through it is answered after it, nothing is rebuilt or relaunched when the app
+// did not change, and a new copy that fails to open (it ends itself at once, quietly,
+// before it has any window) leaves the board running with a sentence that says how to
+// open the app. no process of the run is left afterwards, and the account's own
+// Facilitator Uno folder is neither made nor removed. it builds Uno four times, so it
+// needs uv and this worktree's node_modules and .cache (npm run fetch-electron)
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
 const path: typeof import("node:path") = require("node:path");
 const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
 const { pathToFileURL }: typeof import("node:url") = require("node:url");
@@ -24,10 +29,14 @@ const { after, before, test }: typeof import("node:test") = require("node:test")
 const h: import("./helpers/app.cts").Api = require("./helpers/app.cts");
 const hooked: import("./helpers/hooked.cts").Api = require("./helpers/hooked.cts");
 const { cli, record, envWith }: import("./helpers/board_cli.cts").Api = require("./helpers/board_cli.cts");
-const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
+const { makeUnoFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 const { PROJECT }: import("./helpers/isolation.cts").Api = require("./helpers/isolation.cts");
 
 const owner = h.ownerProfileWatch();
+// the account's own Uno folder, which no run may make or remove (os.userInfo, unlike
+// os.homedir, ignores HOME)
+const ACCOUNT_UNO = path.join(os.userInfo().homedir, "Library", "Application Support", "Facilitator Uno");
+const unoBefore = fs.existsSync(ACCOUNT_UNO);
 const found: Record<string, any> = {};
 let info = null;
 let hidden = null;    // the fixture's environment, with every copy starting without a window
@@ -36,9 +45,10 @@ let bundle = null;
 
 const STOP_WAIT_MS = 10000;
 const hookModule = import(pathToFileURL(path.join(PROJECT, "measure", "hook.mjs")).href);
-const sourceOf = info => path.join(info.board, "desktop", "electron");
+// the app's source in the cloned folder the board's uno.json names
+const sourceOf = info => path.join(info.checkout, "desktop", "electron");
 
-// the build of the fixture's own app source, as facilitator app install runs it
+// the build of the checkout's own app source, as facilitator app install runs it
 function build(args?) {
   const env = { ...process.env };
   delete env.FACILITATOR_SIGN_IDENTITY;
@@ -106,15 +116,15 @@ const linesSince = since => h.logLines(info).slice(since);
 const tsOf = line => Date.parse(line.ts);
 
 before(async () => {
-  info = makeFixture({ appSource: true });
+  info = makeUnoFixture({ appSource: true });
   hidden = envWith(info, "env-hidden.json", { FACILITATOR_APP_AS_LOGIN: "1" });
-  folder = path.join(PROJECT, "out", "swap", path.basename(info.fixture));
-  build(["test"]);
-  build(["owner", "--checkout", info.board, "--install", folder]);
-  bundle = path.join(folder, "Facilitator.app");
+  // a Uno build runs only from a folder under out/uno/ (helpers/isolation.cts, checkLaunch)
+  folder = path.join(PROJECT, "out", "uno", "swap", path.basename(info.fixture));
+  build(["uno", "--install", folder]);
+  bundle = path.join(folder, "Facilitator Uno.app");
   const hook = await hookModule;
   hook.launch({ bundle, envFile: hidden, profile: info.profile });
-  await h.waitForLog(info, l => l.kind === "ready" && l.src === "guard", 60000);
+  await h.waitForLog(info, l => l.kind === "ready" && l.src === "guard", 90000);
   found.base = { app: appPid(), board: boardPid(), window: (await hooked.windowFacts(info)).visible };
 });
 
@@ -132,12 +142,14 @@ after(async () => {
   fs.writeFileSync(path.join(h.evidenceDir("swap"), "results.json"), JSON.stringify(found, null, 2) + "\n");
   h.copyEvidence(info, "swap");
   fs.rmSync(folder, { recursive: true, force: true });
+  try { fs.rmdirSync(path.dirname(folder)); } catch (e) { /* another run's copy is there */ }
   removeFixture(info);
   owner.check();
+  assert.equal(fs.existsSync(ACCOUNT_UNO), unoBefore, `the account's Facilitator Uno folder changed: ${ACCOUNT_UNO}`);
   assert.deepEqual(found.leftAfterStop, [], "a process of the run is still running");
 });
 
-test("facilitator restart brings in a change to the app; the board answers all through it and keeps its pid until the restart",
+test("facilitator restart brings in a change to Uno; the board answers all through it and keeps its pid until the restart",
   { timeout: 300000 }, async () => {
     const out: any = (found.restart = {});
     const before = { app: appPid(), board: boardPid() };
@@ -167,7 +179,7 @@ test("facilitator restart brings in a change to the app; the board answers all t
                          window: { visible: facts.visible, focusSeen: facts.focusSeen }, record: record(info) });
     assert.equal(done.status, 0, done.err);
     assert.equal(done.value.exit, null, JSON.stringify(done.value));
-    assert.ok(done.said.some(l => l.includes("Facilitator's code changed")), JSON.stringify(done.said));
+    assert.ok(done.said.some(l => l.includes("Facilitator Uno's code changed")), JSON.stringify(done.said));
     assert.ok(done.said.some(l => l.includes("rebuilt and opened again")), JSON.stringify(done.said));
     assert.ok(done.said.includes("Board restarted."), JSON.stringify(done.said));
     assert.deepEqual(done.value.opened.map(o => [o.bundle, o.background]), [[fs.realpathSync(bundle), true]]);
@@ -184,7 +196,7 @@ test("facilitator restart brings in a change to the app; the board answers all t
     assert.deepEqual(facts.focusSeen, { appActive: 0, windowFocus: 0 });
   });
 
-test("with no change to the app, facilitator restart rebuilds nothing and relaunches nothing", { timeout: 120000 }, async () => {
+test("with no change to Uno, facilitator restart rebuilds nothing and relaunches nothing", { timeout: 120000 }, async () => {
   const out: any = (found.unchanged = {});
   const before = { app: appPid(), board: boardPid() };
   const since = h.logLines(info).length;
@@ -229,6 +241,7 @@ test("facilitator app restart: the board keeps its pid, a held /wait is answered
                          window: { visible: facts.visible, focusSeen: facts.focusSeen } });
     if (claim) await h.api(info, "POST", "/ack?project=facilitator&token=" + encodeURIComponent(claim.ack));
     assert.equal(done.value.exit, null, JSON.stringify(done.value));
+    assert.ok(done.said.some(l => l.includes("Facilitator Uno rebuilt and opened again")), JSON.stringify(done.said));
     assert.equal(out.after.board, before.board, "the board's pid changed");
     assert.deepEqual(out.ready, [["adopted", before.board]]);
     assert.deepEqual(watch.misses, [], "the board or the phone port did not answer during the swap");
@@ -242,7 +255,7 @@ test("facilitator app restart: the board keeps its pid, a held /wait is answered
     assert.equal(h.alive(before.app), false);
   });
 
-test("a new copy that fails to open leaves the board running, and the command says how to open the app",
+test("a new copy that fails to open leaves the board running, and the command says how to open Uno",
   { timeout: 300000 }, async () => {
     const out: any = (found.failed = {});
     const before = { app: appPid(), board: boardPid() };
@@ -256,7 +269,7 @@ test("a new copy that fails to open leaves the board running, and the command sa
     Object.assign(out, { before, after: { app: appPid(), board: boardPid() }, cli: done.value, said: done.said,
                          misses: watch.misses, state: state.status, record: record(info) });
     assert.equal(typeof done.value.exit, "string", JSON.stringify(done.value));
-    assert.match(done.value.exit, /^The new Facilitator did not open within 40 s, so no app shows the board; the board keeps running on port \d+\. Open Facilitator \(.*Facilitator\.app\) to try again\.$/);
+    assert.match(done.value.exit, /^The new Facilitator Uno did not open within 40 s, so no app shows the board; the board keeps running on port \d+\. Open Facilitator Uno \(.*Facilitator Uno\.app\) to try again\.$/);
     assert.equal(out.after.board, before.board, "the board's pid changed");
     assert.equal(state.status, 200);
     assert.deepEqual(watch.misses, []);

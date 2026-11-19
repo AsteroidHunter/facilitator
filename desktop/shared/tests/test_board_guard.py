@@ -1226,10 +1226,10 @@ class BoardGuardCases(Case):
         self.assertFalse(pid_alive(guard_pid))
 
     def test_g43_record_keeps_the_tools_the_install_recorded(self):
-        # facilitator app install records node, npm and a signing identity in the
-        # record; the guard rewrites the record whole while it runs and after it
-        # ends, and keeps them, so an update the board starts (no node on its
-        # PATH) can build the app again. Anything else in the file is not kept.
+        # facilitator app install on a Uno board records node, npm and a signing
+        # identity in the record; the guard rewrites the record whole while it runs
+        # and after it ends, and keeps them, so a restart with no node on its PATH
+        # can build Uno again. Anything else in the file is not kept.
         info = self.fixture()
         bundle = str(Path(info["fixture"]) / "Facilitator.app")
         path = Path(info["board"]) / "data" / guard_module.RECORD
