@@ -54,6 +54,8 @@ function fixture(mode: string, extra: DockedReplyKeysCard[] = []) {
     tracePhone() {}, endPhoneTrace() {}, syncSpinner() {}, h: node,
     // the list's height and the bin can's place under the pointer are painting too
     fitTicketList() {}, binCanFollow() {},
+    // the far rows' marks (6-phone.ts) are the page's own and are not under test here: none are made
+    farStride: 0, markAllFarRows() {}, measureFarRowsLater() {},
     // The page's real renderTickets supplies each section's ordered pool.
     // Only row painting is doubled; drawerRows reads these through the DOM.
     paintPhonePane(pane: DockedReplyKeysNode, pool: DockedReplyKeysCard[]) {

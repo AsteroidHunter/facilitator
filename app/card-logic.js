@@ -2897,6 +2897,7 @@ let tikTravel = null;   // the travel tikSheetAnim draws, null at rest
 let tikShownView = null;      // the section the sheet rests at or is travelling to
 let tikTravelIntent = null;   // set while a tab press commits, so a render does not jump the sheet
 let tikShownOnly = false;     // set while a close draws (closeCardNow): the sections off screen wait
+let tikBeforeDraw = null;   // a page's own work before the sheet draws sections: the phone marks its far rows (6-phone.ts)
 
 // the sheet's live translateX in sections (1 == one section to the left), read
 // off the composited transform so a redirect begins where the eye sees it
@@ -2913,8 +2914,10 @@ function tikSheetSection(sheet){
 // the list's open and shut would otherwise restyle every row of all four. at rest that is the
 // one section the sheet stands at, on a travel the ones it crosses. `grow` is a travel joined or
 // turned round mid-way: the sections already drawn stay, and every one between them and `lo`
-// to `hi` is drawn too
+// to `hi` is drawn too. tikBeforeDraw, when a page sets it, runs first, while the sections
+// about to be drawn are still out of layout
 function tikDrawSections(sheet, lo, hi, grow = false){
+  if (tikBeforeDraw) tikBeforeDraw(sheet);
   const panes = sheet.children;
   if (grow){
     for (let k = 0; k < panes.length; k++)
