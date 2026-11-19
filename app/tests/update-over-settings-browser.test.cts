@@ -62,9 +62,9 @@ const shown = () => page.evaluate(() => ({ update: !!document.querySelector(".up
 test("with Settings open, the update's pop-up over it keeps the keyboard", async () => {
   await page.click("#setbtn");
   await page.waitForFunction(() => document.querySelector(".sp-veil.open"));
-  // the reader switches Check for updates back on, in Improvements
+  // the reader switches Check for updates back on, in General
   await page.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>(".sp-veil.open button")]
-    .find(b => b.textContent.trim() === "Improvements")!.click());
+    .find(b => b.textContent.trim() === "General")!.click());
   await page.waitForFunction(() => document.getElementById("setupdates")!.offsetParent);
   await page.click("#setupdates");
   await page.click("#setupdates");

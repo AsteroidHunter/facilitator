@@ -2720,6 +2720,9 @@ function renderTickets(state: PhoneBoard, action = "state", shown = ticketsShown
         const pane = sheet.querySelector('.tikpane[data-view="' + name + '"]');
         if (pane && paintPhonePane(pane, pool.filter(b => viewFilterFor(b, name)) as PhoneBox[], name, state, touch)) spin = true;
       }
+      // rows that came, went or moved are marked again; until the rows' size is known none is marked
+      if (farStride) markAllFarRows(began);
+      else measureFarRowsLater();
       if (spin) syncSpinner();
       if (began) endPhoneTrace(trace, { action, part: "tickets" });
     }
@@ -2728,6 +2731,76 @@ function renderTickets(state: PhoneBoard, action = "state", shown = ticketsShown
     if (tikTravelIntent == null && tikShownView !== curView()) moveTicketSheet(curView(), false);
   } finally { if (timing) tracePhone("jobEnd", timing); }
 }
+// ---- the rows far from where a section is scrolled -----------------------------------
+// every row of all four sections stays in the page, and drawing them all is what made the
+// first trip to Done after a load slow: the style and layout of about 6,700 elements in one
+// frame. a row more than FAR_ABOVE list heights above where its section is scrolled to, or
+// more than FAR_BELOW below it, is marked .far, and the stylesheet (m.html) keeps what is
+// inside it out of style, layout and paint. the row keeps its box and its fixed size, so
+// everything that walks, measures or scrolls to rows reads what it always read. a row that
+// is not marked is drawn as it was, so a mark that is missed or late costs a drawing and
+// never leaves a ticket empty. a section's marks follow its scroll, its rows as they come,
+// go and move (renderTickets), the section about to be drawn (tikBeforeDraw,
+// card-logic.js), which is out of layout and is marked at the place it was left at, and
+// the list's height and the section once it is drawn, read before the frame is painted
+const FAR_ABOVE = 1.5, FAR_BELOW = 2.5;
+let farStride = 0, farPad = 0, farWell = 0, farWaiting = false;   // a row and its gap, a section's top padding and the list's height in px; 0 until measured
+const farPlace = new WeakMap<Element, number>();   // section -> where it was last seen scrolled to
+const farKept = new WeakMap<Element, string>();    // section -> the marks it holds: its first and last drawn row, and its row count
+// a section the sheet draws, or any section while the sheet is not cutting them (tikDrawSections, card-logic.js)
+function paneDrawn(pane: Element){
+  return pane.classList.contains("tikon") || !pane.parentElement?.classList.contains("tikcut");
+}
+// one section's marks. `again` marks every row, for rows that came, went or moved; without it a section
+// whose drawn stretch is the one it was marked for is left alone
+function markFarRows(pane: Element, again = false){
+  if (!farStride) return;
+  // a section out of layout reads 0 from its scroll place, so the place it was left at stands for it
+  if (paneDrawn(pane)) farPlace.set(pane, pane.scrollTop);
+  const at = farPlace.get(pane) || 0;
+  const first = Math.floor((at - FAR_ABOVE * farWell - farPad) / farStride);
+  const last = Math.ceil((at + FAR_BELOW * farWell - farPad) / farStride);
+  const nodes = pane.children, kept = first + " " + last + " " + nodes.length;
+  if (!again && farKept.get(pane) === kept) return;
+  farKept.set(pane, kept);
+  for (let i = 0; i < nodes.length; i++){
+    // in Doing a question card's row stands in a .qkid, the same height as the row
+    const row = nodes[i].classList.contains("trow") ? nodes[i] : nodes[i].firstElementChild;
+    if (!row || !row.classList.contains("trow")) continue;
+    const far = i < first || i > last;
+    if (row.classList.contains("far") !== far) row.classList.toggle("far", far);
+  }
+}
+function markAllFarRows(again = false){
+  for (const pane of document.querySelectorAll("#tiksheet > .tikpane")) markFarRows(pane, again);
+}
+// a row's pitch, a section's top padding and the list's height, read off a section that is drawn
+function measureFarRows(){
+  const well = document.getElementById("tiklist");
+  if (!well) return false;
+  const pane = Array.from(document.querySelectorAll<HTMLElement>("#tiksheet > .tikpane")).find(p => paneDrawn(p) && p.querySelector(".trow"));
+  const row = pane?.querySelector<HTMLElement>(".trow");
+  if (!pane || !row || !row.offsetHeight) return false;
+  // the row's size as laid out, a fraction of a pixel where the page is scaled, and not
+  // offsetHeight, which rounds it and puts the last of a thousand rows hundreds of pixels out
+  const style = getComputedStyle(pane);
+  farStride = (parseFloat(getComputedStyle(row).height) || row.offsetHeight) + (parseFloat(style.rowGap) || 0);
+  farPad = parseFloat(style.paddingTop) || 0;
+  farWell = well.clientHeight || innerHeight;
+  return true;
+}
+// the rows' size is read once the list has been drawn, after the work that drew it and
+// never in the middle of it: read there, it forced a whole layout in the middle of the
+// open's commit and made the first open about four times slower
+function measureFarRowsLater(){
+  if (farWaiting) return;
+  farWaiting = true;
+  setTimeout(() => {
+    farWaiting = false;
+    if (measureFarRows()) markAllFarRows(true);
+  }, 0);
+}
+// ---- end of the far rows ------------------------------------------------------------
 // each button writes the view of the project being looked at, and nothing else:
 // another project keeps whatever view was chosen for it, and one that has never
 // been given a view opens on doing
@@ -3434,6 +3507,37 @@ for (const pane of document.querySelectorAll<HTMLElement>(".tikpane")){
   new MutationObserver(read).observe(pane, { childList: true });
   if (window.ResizeObserver) new ResizeObserver(read).observe(pane);
   read();
+}
+
+// ---- the far rows' wiring (their marks are made by the code beside renderTickets) ------
+for (const pane of document.querySelectorAll<HTMLElement>(".tikpane")){
+  pane.addEventListener("scroll", () => markFarRows(pane), { passive: true });
+}
+tikBeforeDraw = () => markAllFarRows();
+// a new window size or text size is a new pitch and a new list height. read at once, since
+// the marks made for the old ones could leave a row on screen undrawn; a list with nothing to
+// measure (a box face stands in it) draws every row again until it is measured
+addEventListener("resize", () => {
+  if (measureFarRows()){ markAllFarRows(true); return; }
+  farStride = 0;
+  for (const row of document.querySelectorAll("#tiksheet .trow.far")) row.classList.remove("far");
+});
+// read after the layout that made them and before the frame is painted: the list's own height,
+// which changes with no window resize of its own (a window resized while the list was shut is
+// fitted as the list opens, fitList), and a section as it comes into layout, which can stand at
+// another scroll place than the one it was left at (one that lost rows out of layout comes
+// back clamped to its new end). either, marked late, left tickets empty on screen. a list with
+// no height (a box face stands in it) keeps its marks until it is laid out again
+if (window.ResizeObserver){
+  const well = document.getElementById("tiklist");
+  const sized = new ResizeObserver(entries => {
+    const height = well ? well.clientHeight : 0;
+    if (!farStride || !height) return;
+    if (height !== farWell){ farWell = height; markAllFarRows(true); return; }
+    for (const entry of entries) if (entry.target !== well) markFarRows(entry.target);
+  });
+  if (well) sized.observe(well);
+  for (const pane of document.querySelectorAll(".tikpane")) sized.observe(pane);
 }
 
 // the list opens on the card on screen, by a tap on the ticket circle, a key
