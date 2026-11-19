@@ -13761,10 +13761,11 @@ function updateView(host, opts){
 // own words, from facilitatorApp.checkForUpdates, which runs the very check the app menu's Check for Updates…
 // runs (desktop/electron/ts/app-update.ts, checkNow). a newer version it finds goes the way any other does: the
 // app downloads it and the "Update ready" box (updateView) comes up when it is there. the row is there only where
-// the app's bridge has that call; in a browser, with no app to download anything, it stays out, and the phone's
-// page has none. while the check runs the button is off and the line reads "Checking for updates", with no full
-// stop, like the app's other lines of work; an answer that never came says the check could not be made, in the
-// app's words (kept equal by a test). Settings takes the last line away whenever it opens
+// the app's bridge has that call; in a browser, with no app to download anything, it stays out, but the phone's
+// page, which is one, makes the row with a check of its own (updateLookLine, below). while the check runs the
+// button is off and the line reads "Checking for updates", with no full stop, like the app's other lines of
+// work; an answer that never came says the check could not be made, in the app's words (kept equal by a test).
+// Settings takes the last line away whenever it opens
 const UPDATE_CHECK_RUNNING = "Checking for updates";
 const UPDATE_CHECK_FAILED = "Facilitator could not check for updates. Try again later.";
 function updateCheckRow(opts){
@@ -13786,6 +13787,34 @@ function updateCheckRow(opts){
     note.textContent = line;
   });
   return { reset(){ if (!running) note.textContent = ""; }, running: () => running };
+}
+
+// ---- Settings, General: the phone's Check for Updates --------------------------------
+// the phone has no app to ask, and the board's look at once (POST /update/look) is the Mac's alone, so the phone's
+// page asks the board's one door to it (POST /update/check, server.py) and makes the line of what comes back, in the
+// Mac app's own words (CHECK_LINES in desktop/electron/ts/pure/app-update.ts, kept equal by a test) and in the order
+// its checkResult takes them. an answer that never came, or a look that failed or was not made, says the check could
+// not be made. a board that is not the downloaded app's (a Facilitator Uno board, a checkout, a server) says what the
+// Mac app of such a build says without asking, that it does not update itself. a look that found nothing newer says
+// Facilitator is up to date, with the version the board shows. a newer version says how far the app's download of
+// it stands, as the app told the board (answer.download), which is not yet begun for up to a minute, as the app
+// asks its board once a minute
+const UPDATE_NOT_APP = "This copy of Facilitator is not the downloaded app, so it does not update itself.";
+function updateLookLine(answer){
+  if (!answer || answer.ok !== true) return UPDATE_CHECK_FAILED;
+  if (answer.app !== true) return UPDATE_NOT_APP;
+  if (answer.outcome !== "ok") return UPDATE_CHECK_FAILED;
+  const latest = typeof answer.latest === "string" && answer.latest ? answer.latest : null;
+  if (!latest){
+    const shown = typeof answer.version === "string" && /^\s*v?\d+\.\d+\.\d+\s*$/.test(answer.version) ? answer.version : null;
+    return shown ? "Facilitator is up to date. You have " + shown + "." : "Facilitator is up to date.";
+  }
+  const word = answer.download && answer.download.version === latest ? answer.download.state : null;
+  if (word === "downloaded") return "Facilitator " + latest + " is downloaded. Restart Facilitator to start using it.";
+  if (word === "checking" || word === "downloading")
+    return "Facilitator " + latest + " was found. It is downloading now, and Facilitator will tell you when it is ready.";
+  if (word === "failed") return "Facilitator " + latest + " was found, but it could not be downloaded. Facilitator will try again tomorrow.";
+  return "Facilitator " + latest + " was found. The download has not started yet.";
 }
 
 // ---- Settings, General: Open at Login --------------------------------------------------

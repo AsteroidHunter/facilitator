@@ -1450,6 +1450,12 @@
 .sp-pane .setrow.setcheckrow[hidden], .sp-pane .setrow.setloginrow[hidden]{display:none}
 .sp-mac .sp-box > .setloginrow[hidden] + .setrow{border-top:none}
 .sp-pane .setloginrow input[type="checkbox"]:disabled{cursor:default; opacity:.6}
+/* the Updates row's name, the version and the line a check came to stand beside its button where there is room (the
+   Mac's page) and over it where there is not (the phone's drawer, a narrow Mac window), the button then at the
+   left, as the speech key's row stacks its field and its button; the words ask for about eleven letters' room beside
+   the button before it drops below them, and never wrap one word to a line */
+.sp-pane .setrow.setcheckrow{flex-wrap:wrap; gap:10px 20px}
+.sp-pane .setcheckrow .setlabel{flex:1 1 11em}
 .setspeechkey [hidden]{display:none}
 .sp-page[data-narrow] .sp-body{grid-template-columns:minmax(0, 1fr)}
 .sp-page[data-narrow] .sp-list{gap:0; padding:0; border-right:none}
