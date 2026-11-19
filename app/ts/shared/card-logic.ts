@@ -15115,7 +15115,7 @@ function alertLoudest(list: { level: AlertLevel }[]){
 // the mock.
 const SQUID_SPIN_MS = 1250;
 const SQUID_SPIN_STOPS = 240;   // the stops it is cut into
-const SQUID_SPIN_DEPTH = 5;     // the perspective, in squid heights: 520px around a squid about 107px tall
+const SQUID_SPIN_DEPTH = 6.95;  // the perspective, in squid heights: feel.html's 520px around a squid 74.8px tall
 function squidCurve(x1: number, y1: number, x2: number, y2: number){
   const cx = 3*x1, bx = 3*(x2-x1)-cx, ax = 1-cx-bx, cy = 3*y1, by = 3*(y2-y1)-cy, ay = 1-cy-by;
   const X = (t: number) => ((ax*t+bx)*t+cx)*t, Y = (t: number) => ((ay*t+by)*t+cy)*t, dX = (t: number) => (3*ax*t+2*bx)*t+cx;

@@ -91,8 +91,8 @@ test("catches the light: two turns on the quick-flick curve, up to 7 percent lar
   const h = harness({ height: 20 });
   const frames = h.frames(20).map(parse);
   const first = frames[0], last = frames[frames.length - 1];
-  assert.deepEqual(first, { turn: 0, scale: 1, light: 1, depth: 100 });
-  assert.deepEqual(last, { turn: 720, scale: 1, light: 1, depth: 100 }, "it does not end where it began (720 degrees is two full turns)");
+  assert.deepEqual(first, { turn: 0, scale: 1, light: 1, depth: 139 });
+  assert.deepEqual(last, { turn: 720, scale: 1, light: 1, depth: 139 }, "it does not end where it began (720 degrees is two full turns)");
   let dimmest = 1, biggest = 1;
   h.frames(20).forEach((f, i) => {
     const t = f.offset, p = frames[i];
@@ -108,9 +108,9 @@ test("catches the light: two turns on the quick-flick curve, up to 7 percent lar
   assert.equal(frames.filter((p, i) => i > 0 && p.turn < frames[i - 1].turn).length, 0, "it turned back");
 });
 
-test("the perspective is 5 times the squid's own height, whatever size the page draws it", () => {
-  assert.equal(parse(harness().frames(20)[10]).depth, 100);
-  assert.equal(parse(harness().frames(29.55)[10]).depth, 147.8);
+test("the perspective is 6.95 times the squid's own height, whatever size the page draws it", () => {
+  assert.equal(parse(harness().frames(20)[10]).depth, 139);
+  assert.equal(parse(harness().frames(29.55)[10]).depth, 205.4);
 });
 
 test("it turns once a page load: later calls, the board drawn again and a wake do nothing", () => {
