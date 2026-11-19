@@ -473,6 +473,8 @@ test("declining adds nothing: No, exit, the cross and Escape close the picker wi
   assert.match(CODE, /if \(p\.trust\)\{\n\s+if \(e\.key === "Escape"\)\{ e\.preventDefault\(\); close\(null\); \}/);
   // and the question opens on No, exit, as Claude Code's does
   assert.match(CODE, /const no = panel\.querySelector\("\[data-a=untrust\]"\);\n\s+if \(no\)\{ no\.focus/);
+  // opened by a project whose folder is not trusted (ask) too: the frame takes the focus only when render gave it none
+  assert.match(CODE, /render\(L\);\n(\s+\/\/[^\n]*\n)?\s+if \(!panel\.contains\(doc\.activeElement\)\) panel\.focus\(\{ preventScroll: true \}\);\n\s+if \(!asking\) picker\.start\(\);/);
 });
 
 // the frame fits the question: only the question gets a frame sized by its words,

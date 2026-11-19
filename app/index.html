@@ -5436,7 +5436,7 @@ function boardFadeStop(){
 
 function setTab(project){
   if (!projectReady || !validActiveProjectIds.has(project)) return;
-  // a project whose folder the board does not trust yet asks Claude Code's question
+  // a project whose folder the board does not trust yet asks the trust question
   // first; on no the board stays where it was, home included
   if (trustHold(lastState, project, () => setTab(project), null, { kind: "panel", back: projPill })) return;
   // the board being left, for the crossfade; none when it is not on screen

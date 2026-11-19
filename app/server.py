@@ -16413,8 +16413,8 @@ def _take_folder(p: dict, path: str, identity: dict | None) -> None:
     """The project p takes a folder the person chose that is not the one it had:
     its dir, name and identity are set and its status is taken away. The board's
     trust entry for the old path is dropped (unless another project has that
-    folder), and the new folder is not trusted by it: Claude Code's question is
-    asked when the project opens, unless Claude Code already trusts the folder.
+    folder), and the new folder is not trusted by it: the board's trust question
+    is asked when the project opens, unless Claude Code already trusts the folder.
     Callers hold _lock and save."""
     old = p["dir"]
     p["dir"], p["name"] = path, Path(path).name
@@ -16537,8 +16537,8 @@ def _get_trust(q: Query, _):
 
 
 def _post_trust(q: Query, text: str):
-    """POST /trust[?machine=M], body the folder: the person said yes to Claude
-    Code's question in the folder picker, so the board keeps the folder as
+    """POST /trust[?machine=M], body the folder: the person said yes to the
+    board's trust question in the folder picker, so the board keeps the folder as
     trusted. Only a page of the board's own asks this: an agent is refused."""
     if q.agent:
         return 403, {"error": "only the board's own page records that a folder is trusted"}

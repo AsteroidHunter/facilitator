@@ -186,7 +186,7 @@
       this.note = "";           // the line that says why something was refused
       this.edit = false;        // the drop's trail is a path field
       this.naming = null;       // a new folder being named: {name, at, value, sending}
-      this.trust = null;        // a chosen folder Claude Code's question is asked about: {folder, path, sending, focused}
+      this.trust = null;        // a chosen folder the trust question is asked about: {folder, path, sending, focused}
       this.waiting = 0;         // listings out
       this.loading = false;     // a listing has been out long enough to say so
       this.busy = false;        // a choice is being acted on
@@ -399,7 +399,7 @@
     }
 
     // Choose: the folder on show. the board is asked first whether it trusts
-    // the folder, and Claude Code's question is shown when it does not; then a
+    // the folder, and the trust question is shown when it does not; then a
     // page that gave choose is asked, and words from it are shown here with the
     // picker kept open
     async choose(){
@@ -745,7 +745,8 @@
     bind(L);
     picker.onchange = () => { if (live === L) render(L); };
     render(L);
-    panel.focus({ preventScroll: true });
+    // the frame takes the focus, unless render gave it to the question's No, exit
+    if (!panel.contains(doc.activeElement)) panel.focus({ preventScroll: true });
     if (!asking) picker.start();
     return promise;
   }
@@ -875,7 +876,7 @@
       try { field.setSelectionRange(keepField.start!, keepField.end!); } catch (_) {}
     } else if (button) button.focus({ preventScroll: true });
     else if (inside || active === panel || !active || active === doc.body) panel.focus({ preventScroll: true });
-    // Claude Code's question opens on its cancel, as Claude Code's does
+    // the trust question opens on its cancel, No, exit
     if (p.trust && !p.trust.focused){
       const no = panel.querySelector<HTMLButtonElement>("[data-a=untrust]");
       if (no){ no.focus({ preventScroll: true }); p.trust.focused = true; }
@@ -964,9 +965,8 @@
   // reached and Enter with none reached chooses the folder on show, Left goes
   // up, Escape shuts a pop-up, leaves the drop's path field, drops a folder
   // being named, and otherwise closes. a button keeps its own Enter and Space,
-  // a field its typing, and Tab stays inside. on Claude Code's question the
-  // arrows move between its two options, as its own list's do, and Escape
-  // closes, as its own Escape exits
+  // a field its typing, and Tab stays inside. on the trust question the
+  // arrows move between its two options, and Escape closes it
   function key(e: Targeted<KeyboardEvent, PickerKeyTarget>){
     const L = live;
     if (!L) return;

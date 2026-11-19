@@ -1,5 +1,5 @@
 """Folder trust for agents the board starts (server.py, "folder trust"; the
-folder picker asks Claude Code's own question, folder-picker.js; this Mac's
+folder picker asks its own trust question, folder-picker.js; this Mac's
 operator starts no agent in a folder that is not trusted, lanes.py), driven
 through the board's own application with its files and its home in a
 temporary folder.
