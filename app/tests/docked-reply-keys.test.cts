@@ -27,7 +27,7 @@ function fixture(mode: string, extra: DockedReplyKeysCard[] = []) {
       classList: { toggle(k, on) { on ? classes.add(k) : classes.delete(k); }, contains: k => classes.has(k) },
       setAttribute() {}, getAttribute: () => null, removeAttribute() {}, querySelector: () => null,
       appendChild() {}, addEventListener() {}, value: '', tick() {},
-      closest: () => null, focus() {} };
+      closest: () => null, focus() {}, children: [] };
   }
   for (const id of ['tiksheet', 'chips', 'tiklabels', 'tik-page', 'tik-page-back', 'tv-todo', 'tv-docked', 'tv-deferred', 'tv-done']) nodes.set(id, node());
   for (const view of ['todo', 'docked', 'deferred', 'done']) {

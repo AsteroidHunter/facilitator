@@ -2908,6 +2908,21 @@ function tikSheetSection(sheet){
   const w = sheet.getBoundingClientRect().width || 1;
   return -tx / w;
 }
+// the sections the sheet draws are marked .tikon, from section `lo` to `hi`, and the sheet .tikcut
+// from then on, so that the phone's stylesheet (m.html) keeps the others out of style and layout:
+// the list's open and shut would otherwise restyle every row of all four. at rest that is the
+// one section the sheet stands at, on a travel the ones it crosses. `grow` is a travel joined or
+// turned round mid-way: the sections already drawn stay, and every one between them and `lo`
+// to `hi` is drawn too
+function tikDrawSections(sheet, lo, hi, grow = false){
+  const panes = sheet.children;
+  if (grow){
+    for (let k = 0; k < panes.length; k++)
+      if (panes[k].classList.contains("tikon")){ lo = Math.min(lo, k); hi = Math.max(hi, k); }
+  }
+  sheet.classList.toggle("tikcut", true);
+  for (let k = 0; k < panes.length; k++) panes[k].classList.toggle("tikon", k >= lo && k <= hi);
+}
 function moveTicketSheet(view, animate){
   const sheet = document.getElementById("tiksheet");
   if (!sheet) return;
@@ -2919,14 +2934,20 @@ function moveTicketSheet(view, animate){
     tikTravel = null;
     sheet.style.transform = "translateX(" + targetPct + "%)";
     tikShownView = view;
+    tikDrawSections(sheet, i, i);
     return;
   }
-  if (tikJoinTravel(sheet, i)){ tikShownView = view; return; }
+  if (tikJoinTravel(sheet, i)){
+    tikShownView = view;
+    tikDrawSections(sheet, i, i, true);
+    return;
+  }
   const fromPct = -tikSheetSection(sheet) * 100;   // live, before the cancel below
   if (tikSheetAnim) tikSheetAnim.cancel();
   sheet.style.transform = "translateX(" + targetPct + "%)";   // the resting state after the run
   const dist = Math.abs(i - (-fromPct / 100)) || 1;
   const dur = Math.min(TIK_TRAVEL_MAX, TIK_TRAVEL_PER * dist) * 1000;
+  tikDrawSections(sheet, Math.floor(Math.min(-fromPct / 100, i)), Math.ceil(Math.max(-fromPct / 100, i)));
   const anim = tikSheetAnim = sheet.animate(
     [{ transform: "translateX(" + fromPct + "%)" }, { transform: "translateX(" + targetPct + "%)" }],
     { duration: dur, easing: TIK_EASE });
@@ -2936,7 +2957,13 @@ function moveTicketSheet(view, animate){
   tikShownView = view;
 }
 function tikSheetEnds(anim){
-  anim.addEventListener("finish", () => { if (tikSheetAnim === anim){ tikSheetAnim = null; tikTravel = null; } });
+  anim.addEventListener("finish", () => {
+    if (tikSheetAnim !== anim) return;
+    tikSheetAnim = null; tikTravel = null;
+    const at = Math.max(0, TICKET_VIEWS.indexOf(tikShownView));
+    const sheet = document.getElementById("tiksheet");
+    if (sheet) tikDrawSections(sheet, at, at);
+  });
 }
 // the board's ease (TIK_EASE) at progress p through a step: 0 before it, 1 after.
 // the curve's x is found by halving, and its y read off there
