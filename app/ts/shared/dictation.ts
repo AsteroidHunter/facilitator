@@ -514,9 +514,8 @@
   // are asked for together; the words are listened for once both are open,
   // and only on a hold: nothing listens without one. A hold that brings the
   // browser's question about the microphone waits for its answer: allowed
-  // while the hold is still on, it listens on that hold. The phone's question
-  // takes the window's focus as it comes up, which ends the hold there, and
-  // answering it means lifting the finger: a hold that ended before the
+  // while the hold is still on, it listens on that hold. Answering the phone's
+  // question means lifting the finger, which ends the hold: a hold that ended before the
   // microphone opened, by the question or by letting go, listened for
   // nothing, so its Allow closes the microphone at once and says nothing, and
   // the next hold talks. Refused, the line says the microphone is off,
@@ -1608,8 +1607,9 @@
   // has one (clipBox), for the reply box hold on a page that has one
   // (pressBox) and for the record button; the click after a hold, and the
   // mouse events and the menu that follow a hold on the reply box; and the
-  // window losing the focus, the page hidden or the device losing its network,
-  // which each stop a listening. Off, none of them is on the page at all.
+  // window losing the focus (but for a finger held on the reply box), the page
+  // hidden or the device losing its network, which each stop a listening. Off,
+  // none of them is on the page at all.
   function wire(page: DictationPage, env?: DictationEnv): DictationWiring {
     const doc = env ? env.doc : document, win = env ? env.win : window;
     const clock: DictationClock = {
@@ -1903,8 +1903,16 @@
       if (clip) clip.click(event);
     };
     const follow = (event: Event) => { if (quiet) keep(event); };
+    // A finger on the reply box is let go of by its own touch (pointerup, pointercancel),
+    // the page going out of sight, or a key, never by the window's focus: an iPhone takes
+    // the window's focus for a moment as a hold opens the microphone after it has been off
+    // a while (a blur and its focus 0.02 to 3 seconds apart, the finger still on the box,
+    // lifted by a touchend after it), and a hold that ended there heard nothing. The
+    // phone's question about the microphone is answered by lifting the finger, which ends
+    // the hold as before
     const blur = () => {
       if (space.state() === "held") stopper = true;
+      if (box && box.state() !== "idle") return;
       stopAll("blur");
     };
     const hidden = () => { if (doc.hidden) stopAll("hidden"); };
