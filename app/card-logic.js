@@ -9864,19 +9864,44 @@ function histFollow(id){
 // the card's own spinner (cardSpinner below) turns on the same clock: the
 // interval also lives while a card shows one, since a phone draws no rows while
 // its drawer is shut.
+// a card that has been green for GREEN_SPIN_SECS shows how long instead of the
+// frame, in whole minutes (greenTime), counted from the moment the board says
+// it turned green (its greenTs) and kept moving by the same interval. a card
+// that drops out of green and turns green again is counted again from there,
+// and one the board gives no greenTs keeps its spinner.
 const SPIN_FRAMES = ["|","/","-","\\"];   // the classic terminal spinner, bolder than braille dots
 const SPIN_STEP_MS = 180;
+const GREEN_SPIN_SECS = 120;   // how long a green card shows the spinner before it shows the time
 let spinTick = 0, spinTimer = null, spinNow = 0;
 const spinStarts = new Map();   // card id -> the tick it was first drawn working (no ts)
 const spinTs = new Map();       // card id -> the ts its last reading carried
+const spinGreen = new Map();    // card id -> the greenTs its last reading carried
 function spinNote(b){
-  if (b && b.id && typeof b.ts === "number" && b.ts > 0) spinTs.set(b.id, b.ts);
+  if (!b || !b.id) return;
+  if (typeof b.ts === "number" && b.ts > 0) spinTs.set(b.id, b.ts);
+  if (typeof b.greenTs === "number"){
+    if (b.greenTs > 0) spinGreen.set(b.id, b.greenTs);
+    else spinGreen.delete(b.id);
+  }
+}
+// the time a card has been green, as the slot shows it: whole minutes ("2m",
+// "47m"), then hours and minutes ("1h 5m"). empty while the spinner still has
+// the slot (under GREEN_SPIN_SECS) and when the card has no start to count from.
+// since and now are seconds
+function greenTime(since, now){
+  if (!since || !(since > 0)) return "";
+  const sec = now - since;
+  if (!(sec >= GREEN_SPIN_SECS)) return "";
+  const min = Math.floor(sec / 60);
+  return min < 60 ? min + "m" : Math.floor(min / 60) + "h " + (min % 60) + "m";
 }
 // the clock every frame is read from: the one the last tick took, so a row and
 // a card drawn between ticks still agree, and the present while no timer runs
 function spinClock(){ return spinTimer != null && spinNow ? spinNow : Date.now(); }
 function spinGlyph(id, b){
   spinNote(b);
+  const timed = greenTime(spinGreen.get(id), spinClock() / 1000);
+  if (timed) return timed;
   let ts = spinTs.get(id);
   if (ts === undefined && typeof lastState !== "undefined" && lastState && lastState.boxes){
     const known = lastState.boxes.find(x => x.id === id);
@@ -9910,19 +9935,29 @@ function spinRefresh(){
   }
   for (const id of [...spinStarts.keys()]) if (!live.has(id)) spinStarts.delete(id);
   for (const id of [...spinTs.keys()]) if (!live.has(id)) spinTs.delete(id);
+  for (const id of [...spinGreen.keys()]) if (!live.has(id)) spinGreen.delete(id);
   spinStamp(rows, cards);
 }
-// the frame of each row and card that shows a spinner, and nothing else
+// what the spinner's slot shows on each row and card that has one, and nothing
+// else: a frame, or the time once the card has been green long enough
 function spinStamp(rows = document.querySelectorAll("#tiklist .trow.working"),
                    cards = document.querySelectorAll(".cardspin.on")){
   for (const r of rows){
     const age = r.querySelector(".tage");
-    if (age && r.dataset.id) age.textContent = spinGlyph(r.dataset.id);
+    if (!age || !r.dataset.id) continue;
+    const text = spinGlyph(r.dataset.id);
+    if (age.textContent !== text) age.textContent = text;
   }
   for (const c of cards){
     const id = spinCardId(c);
-    if (id) c.dataset.f = spinGlyph(id);
+    if (id) cardFace(c, spinGlyph(id));
   }
+}
+// the card's own spinner shows the text in its data-f, and a time, which is
+// wider than a frame, in its own class (.timed, card-tokens.css)
+function cardFace(spin, text){
+  if (spin.dataset.f !== text) spin.dataset.f = text;
+  spin.classList.toggle("timed", !SPIN_FRAMES.includes(text));
 }
 function syncSpinner(){
   const has = document.querySelector("#tiklist .trow.working, .cardspin.on");
@@ -9965,7 +10000,7 @@ function setCardSpinner(spin, on){
   if (!spin || spin.classList.contains("on") === on) return;
   if (on){
     const id = spinCardId(spin);
-    spin.dataset.f = id ? spinGlyph(id) : SPIN_FRAMES[0];
+    cardFace(spin, id ? spinGlyph(id) : SPIN_FRAMES[0]);
   }
   spin.classList.toggle("on", on);
   spin.setAttribute("aria-hidden", on ? "false" : "true");
