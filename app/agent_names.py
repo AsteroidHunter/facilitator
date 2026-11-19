@@ -5,8 +5,9 @@ board's agents are here too (MODELS), with the harnesses (HARNESSES) and the
 efforts each model accepts (EFFORT_LEVELS), for the board's Settings and the
 operator (app/agent_operator/lanes.py), which reads this file, and so is the
 rule for the auto-handoff threshold the person picks (handoff_percent) and the
-one for an agent's code name (code_name: its model's class, the date code of the
-day and its number that day, opus-irm-15-1)."""
+one for an agent's code name (code_name: the full id of its model, its effort, the
+date code of the day and its number that day, claude-opus-5-5-xhigh-irm-19-1) and the
+shorter name the person is shown for it (shown_name, opus-19-1)."""
 
 from __future__ import annotations
 
@@ -294,41 +295,61 @@ def handoff_percent(value) -> int:
 
 # -- code names
 #
-# An orchestrator the operator starts is named {model}-{month code}-{day}-{number},
-# opus-irm-15-1, for as long as its conversation lasts (lanes.py makes and keeps
-# the name; the board shows it on the cards the agent answers). The model is the
-# class agent_class gives (opus, sonnet, haiku, fable, astra, sol, terra, luna,
-# codex). The month code is the number of months since year 0 written in base 36:
-# November 2026 is month 2026 * 12 + 10 = 24,322, which is 18 * 36^2 + 27 * 36 +
-# 22, so "irm". The day is two digits, so Nov 5 is "irm-05" and names sorted as
-# text come out in date order; the month code and the day together are the date
-# code, "irm-15". The number counts from 1 every conversation of that model on
-# that project on that day, whatever its form: the first orchestrator of a model
-# on Nov 15 is opus-irm-15-1 and the second opus-irm-15-2. A subagent is its
-# orchestrator's name, a slash, then its own model, the date code of the day it
-# starts and its number among the workers that orchestrator started, counting from
-# 1: opus-irm-15-1/sonnet-irm-15-3 (the operator does not make subagent names; the
-# orchestrator gives them). Names use lower-case letters, digits and hyphens, and
-# the slash only between an orchestrator and its subagents; in a file or folder
-# name each slash is written as an underscore: opus-irm-15-1_sonnet-irm-15-3.
+# An orchestrator the operator starts is named {model id}-{effort}-{month code}-{day}-{number},
+# claude-opus-5-5-xhigh-irm-19-1, for as long as its conversation lasts (lanes.py makes
+# and keeps the name; the board stores it on the cards the agent answers, and the agent
+# uses it on the board's calls). That is its real name. The person is shown a shorter
+# one, shown_name's: the model's class, the day and the number, opus-19-1.
 #
-# The form names had before is still read, and accepted wherever a name is read:
-# {model}-{month code}{day}, opus-irm15, for the first orchestrator of a model on a
-# day and {model}-{month code}{day}.{number}, opus-irm15.2, for a later one, with
-# a subagent's {model}-{month code}{day}.{number} after the slash, as in
-# opus-irm15/sonnet-irm15.2. A name already given stays as it is; only a new name
-# takes the new form.
+# The model id is the full id of the model the conversation runs on (claude-opus-5-5,
+# gpt-6-astra), as model_slug writes it: lower case, with every dot or other separator
+# turned into a hyphen (gpt-6.1-sol is gpt-6-1-sol). The effort is the one the session
+# is set to (low, medium, high, xhigh or max), or "default" when the model's own stays.
+# The month code is the number of months since year 0 written in base 36: November 2026
+# is month 2026 * 12 + 10 = 24,322, which is 18 * 36^2 + 27 * 36 + 22, so "irm". The day
+# is two digits, so Nov 5 is "irm-05" and names sorted as text come out in date order; the
+# month code and the day together are the date code, "irm-19". The number counts from 1
+# every conversation of one model class (opus, sonnet, haiku, fable, astra, sol, terra,
+# luna, codex; agent_class) on that project on that day, whatever its model's version or
+# its effort: the first Opus conversation of Nov 19 is claude-opus-5-5-xhigh-irm-19-1, and
+# a second one, at another effort, claude-opus-5-5-high-irm-19-2, so the shown names
+# (opus-19-1, opus-19-2) stay different too. A subagent is its orchestrator's name, a
+# slash, then its own name in the same form, made with its own model, effort and the date
+# code of the day it starts, its number being among the workers that orchestrator started,
+# counting from 1: claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-xhigh-irm-19-3, shown
+# opus-19-1/sonnet-19-3 (the operator does not make subagent names; the orchestrator gives
+# them). Names use lower-case letters, digits and hyphens, and the slash only between an
+# orchestrator and its subagents; in a file or folder name each slash is written as an
+# underscore.
+#
+# The forms names had before are still read, and accepted wherever a name is read, and the
+# person is shown them as they are stored: {model class}-{month code}-{day}-{number},
+# opus-irm-19-1 (its subagents' too, opus-irm-19-1/sonnet-irm-19-3), and before that
+# {model class}-{month code}{day}, opus-irm15, for the first orchestrator of a model on a
+# day and {model class}-{month code}{day}.{number}, opus-irm15.2, for a later one, with a
+# subagent's {model class}-{month code}{day}.{number} after the slash, as in
+# opus-irm15/sonnet-irm15.2. A name already given stays as it is; only a new name takes
+# the new form.
 DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
-_MODEL = re.compile(r"[a-z][a-z0-9]*")
+# a model id as a name writes it: lower-case words and numbers joined by hyphens, from a letter
+_MODEL_ID = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
+MODEL_ID_MAX = 40                                    # the characters of a model id a name carries
+# what the effort part of a name says: a level of EFFORTS, or default for the model's own
+EFFORT_OWN = "default"
+EFFORT_WORDS = tuple(value for value, _ in EFFORTS) + (EFFORT_OWN,)
 _MONTH = r"[0-9a-z]{3,}"                             # the months since year 0 in base 36
 _DAY = r"(?:0[1-9]|[12][0-9]|3[01])"                 # the day from 01 to 31
 _NUMBER = r"[1-9][0-9]*"
-# an orchestrator or a subagent, the form a name has now: the model, the month code, the day and the number
+# an orchestrator or a subagent, the form a name has now: the model id, the effort, the month code, the day and the number
+_FULL = re.compile(r"(%s)-(%s)-(%s)-(%s)-(%s)" % (_MODEL_ID, "|".join(EFFORT_WORDS), _MONTH, _DAY, _NUMBER))
+# the form before: the model's class (no hyphen), the month code, the day and the number, with no effort
 _NAME = re.compile(r"([a-z][a-z0-9]*)-(%s)-(%s)-(%s)" % (_MONTH, _DAY, _NUMBER))
-# the form before: an orchestrator is the model and the date code (the month code, then the day), and for a later
+# the form before that: an orchestrator is the model and the date code (the month code, then the day), and for a later
 # one of its day a dot and its count; a subagent is the model, the date code, a dot and its number
 _OLD_ORCHESTRATOR = re.compile(r"([a-z][a-z0-9]*)-([0-9a-z]{3})(%s)(?:\.([0-9]+))?" % _DAY)
 _OLD_SUBAGENT = re.compile(r"[a-z][a-z0-9]*-[0-9a-z]{3}%s\.[0-9]+" % _DAY)
+# words in a model id that are no class of their own: the harness's prefix (claude-xyz is xyz)
+_PREFIXES = ("claude", "gpt")
 
 
 def base36(number) -> str:
@@ -368,22 +389,54 @@ def month_code(at) -> str:
 
 def date_code(at) -> str:
     """The date code of the day at (see month_code): the month code, a hyphen,
-    then the day as two digits, so "irm-15" for Nov 15, 2026. The day keeps its
+    then the day as two digits, so "irm-19" for Nov 19, 2026. The day keeps its
     leading zero, so names sorted as text come out in date order."""
     return "%s-%s" % _month_day(at)
 
 
-def _model_part(model) -> str:
-    plain = re.sub(r"[^a-z0-9]+", "", str(model or "").lower()).lstrip("0123456789")
-    return plain if _MODEL.fullmatch(plain) else "agent"
+def model_slug(model) -> str:
+    """A model's full id as a code name writes it: lower case, every run of
+    characters that are not letters or digits (a dot, a slash, a space) one
+    hyphen, starting at its first letter and at most MODEL_ID_MAX characters:
+    claude-opus-5-5 for claude-opus-5-5, gpt-6-1-sol for gpt-6.1-sol. "agent"
+    when nothing usable is left."""
+    plain = re.sub(r"[^a-z0-9]+", "-", str(model or "").lower()).strip("-")
+    plain = re.sub(r"^[^a-z]+", "", plain)[:MODEL_ID_MAX].strip("-")
+    return plain if re.fullmatch(_MODEL_ID, plain) else "agent"
+
+
+def _class_of(slug) -> str:
+    """The class of a model id as a name writes it (model_slug's): the first class
+    of CLASSES (agent_class) the id says, else its first word that is no harness's
+    prefix, else agent."""
+    said = agent_class(slug)
+    if any(said == word for word, _ in CLASSES):
+        return said
+    return next((w for w in str(slug or "").split("-") if w.isalpha() and w not in _PREFIXES), "agent")
+
+
+def class_of(model) -> str:
+    """The class of a model by its id or name (claude-opus-5-5, gpt-6.1-sol, "Opus
+    5.5"): opus, sonnet, haiku, fable, astra, sol, terra, luna or codex when it says
+    so, else its first word that is no harness's prefix, else agent."""
+    return _class_of(model_slug(model))
+
+
+def effort_word(effort) -> str:
+    """The effort as a code name writes it: a level of EFFORTS, or "default" for
+    none (the model's own stays) or one that is not a level."""
+    return effort if isinstance(effort, str) and effort in EFFORT_WORDS else EFFORT_OWN
 
 
 def _parts(name):
-    """(model, month code, day, number) of an orchestrator's code name, in the
-    form it has now or the one before (an old name with no count is number 1),
-    or None for a name that is not an orchestrator's code name."""
+    """(model class, month code, day, number) of an orchestrator's code name, in
+    the form it has now or either one before (an old name with no count is number
+    1), or None for a name that is not an orchestrator's code name."""
     if not isinstance(name, str):
         return None
+    found = _FULL.fullmatch(name)
+    if found:
+        return _class_of(found.group(1)), found.group(3), found.group(4), int(found.group(5))
     found = _NAME.fullmatch(name)
     if found:
         return found.group(1), found.group(2), found.group(3), int(found.group(4))
@@ -393,83 +446,121 @@ def _parts(name):
     return None
 
 
-def joined(model, code, number) -> str:
-    """The name of the number-th orchestrator (or worker) of the model class
-    model on the day whose date code is code (see date_code), number from 1:
-    {model}-{date code}-{number}, opus-irm-15-2. This is the one place the form
-    is said (is_code_name reads it too). It stays in lower-case letters, digits
-    and hyphens, with no slash, which marks a subagent."""
-    return "%s-%s-%d" % (model, code, number)
+def joined(model, effort, code, number) -> str:
+    """The name of the number-th orchestrator (or worker) of a model on the day
+    whose date code is code (see date_code), number from 1:
+    {model id}-{effort}-{date code}-{number}, claude-opus-5-5-xhigh-irm-19-2.
+    model and effort are written as model_slug and effort_word give them. This
+    is the one place the form is said (is_code_name reads it too). It stays in
+    lower-case letters, digits and hyphens, with no slash, which marks a
+    subagent."""
+    return "%s-%s-%s-%d" % (model_slug(model), effort_word(effort), code, number)
 
 
-def _free(model, month, day, taken):
-    """The name of the model's first conversation of that day, by number from 1,
-    that the names in taken do not have: an old name of the same model and day
-    has its number too (opus-irm15 is 1, opus-irm15.2 is 2), so no number of a
-    day is ever given twice."""
+def _free(cls, month, day, taken):
+    """The first number from 1 of the model class cls's conversations of that day
+    that the names in taken do not have, whatever the version or effort of the
+    model they carry: an old name of the same class and day has its number too
+    (opus-irm15 is 1, opus-irm15.2 is 2), so no number of a day is ever given
+    twice."""
     used = set()
     for each in taken or ():
         parts = _parts(each)
-        if parts is not None and parts[:3] == (model, month, day):
+        if parts is not None and parts[:3] == (cls, month, day):
             used.add(parts[3])
     number = 1
     while number in used:
         number += 1
-    return joined(model, "%s-%s" % (month, day), number)
+    return number
 
 
-def code_name(model, at, taken=()) -> str:
-    """The code name of a new conversation of the model class model (opus,
-    sonnet, astra, ...) started at at (see date_code): {model}-{date code}-
-    {number}, the number being the first from 1 that the names in taken, the
-    names the project has had, do not have for that model and day. A model
-    with no usable letters or digits is named agent."""
-    return _free(_model_part(model), *_month_day(at), taken)
+def code_name(model, effort, at, taken=()) -> str:
+    """The code name of a new conversation on the model whose full id is model
+    (claude-opus-5-5; a class word such as opus is taken as the id), set to the
+    effort effort (a level of EFFORTS, or None for the model's own), started at
+    at (see date_code): {model id}-{effort}-{date code}-{number}, the number being
+    the first from 1 that the names in taken, the names the project has had, do
+    not have for that model's class and day. A model with no usable letters or
+    digits is named agent."""
+    month, day = _month_day(at)
+    return joined(model, effort, "%s-%s" % (month, day), _free(class_of(model), month, day, taken))
 
 
 def is_code_name(name) -> bool:
     """Whether name is a code name as code_name makes one, or as it made one
-    before: an orchestrator's (opus-irm-15-1, or the old opus-irm15 and
-    opus-irm15.2), or a subagent's path, opus-irm-15-1/sonnet-irm-15-2 (with
-    the old form of either part, opus-irm15/sonnet-irm15.2). The form a name
-    had before that (facilitator-opus-20261106_221351Z) and any other name are
-    not."""
+    before: an orchestrator's (claude-opus-5-5-xhigh-irm-19-1, or the old
+    opus-irm-19-1, opus-irm15 and opus-irm15.2), or a subagent's path,
+    claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-xhigh-irm-19-2 (with the old
+    form of either part, opus-irm15/sonnet-irm15.2). The form a name had before that
+    (facilitator-opus-20261106_221351Z) and any other name are not."""
     if not isinstance(name, str):
         return False
     first, *rest = name.split("/")
-    return _parts(first) is not None and all(_NAME.fullmatch(each) or _OLD_SUBAGENT.fullmatch(each) for each in rest)
+    return _parts(first) is not None and all(
+        _FULL.fullmatch(each) or _NAME.fullmatch(each) or _OLD_SUBAGENT.fullmatch(each) for each in rest)
+
+
+def shown_name(name) -> str:
+    """The name the person sees for an agent's real name, the one the board stores
+    and the agents use: the class of the model, the day and the number, so
+    claude-opus-5-5-xhigh-irm-19-1 is shown opus-19-1. A subagent's path is shown
+    part by part (claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-xhigh-irm-19-3 is
+    opus-19-1/sonnet-19-3). A name in an older form (opus-irm-19-1, opus-irm15,
+    opus-irm15.2, opus-irm15/sonnet-irm15.2), a class (opus) and any other name
+    are shown as they are stored; so is a part of a path that is in no form of
+    the one now. Empty for what is no string. The page code has the same rule,
+    shownName in card-logic.ts, and one list of cases (tests/fixtures/
+    shown-names.json) checks the two against each other."""
+    if not isinstance(name, str):
+        return ""
+
+    def part(each):
+        found = _FULL.fullmatch(each)
+        return "%s-%s-%s" % (_class_of(found.group(1)), found.group(4), found.group(5)) if found else each
+    return "/".join(part(each) for each in name.split("/"))
 
 
 def date_of(name):
     """The date code in an orchestrator's code name, in the form date_code
-    makes it (irm-15 of opus-irm-15-2, and of the old opus-irm15.2), or None."""
+    makes it (irm-19 of claude-opus-5-5-xhigh-irm-19-2, of opus-irm-19-2 and of the
+    old opus-irm19.2), or None."""
     parts = _parts(name)
     return "%s-%s" % parts[1:3] if parts else None
 
 
 def model_of(name):
-    """The model class in an orchestrator's code name (opus of opus-irm-15-1), or None."""
+    """The model class in an orchestrator's code name (opus of
+    claude-opus-5-5-xhigh-irm-19-1 and of opus-irm-19-1), or None."""
     parts = _parts(name)
     return parts[0] if parts else None
 
 
 def number_of(name):
-    """The number in an orchestrator's code name (2 of opus-irm-15-2 and of the
-    old opus-irm15.2, 1 of the old opus-irm15), or None."""
+    """The number in an orchestrator's code name (2 of claude-opus-5-5-xhigh-irm-19-2,
+    of opus-irm-19-2 and of the old opus-irm19.2, 1 of the old opus-irm19), or None."""
     parts = _parts(name)
     return parts[3] if parts else None
 
 
-def renamed(name, model, taken=()):
-    """The code name name with its model part changed to model and its date
-    kept (opus-irm-15-1 is fable-irm-15-1 when that is free): the number is the
-    new model's own, the first free one of that model on that day, with taken
-    as in code_name. A name in the form before gets the form now. name itself
-    when it already names that model. None when name is not an orchestrator's
+def renamed(name, model, effort, taken=()):
+    """The code name name with its model and effort changed to the model whose full
+    id is model and the effort effort, its date kept (claude-opus-5-5-xhigh-irm-19-1
+    is claude-fable-5-2-xhigh-irm-19-1 when that is free, and
+    claude-opus-5-5-high-irm-19-2 when only the effort changed): the number is the
+    first free one of that model's class on that day, with taken as in code_name,
+    so the shown name stays one nothing else has. name itself when it is in the form
+    now and already names that model and effort, or in an older form that already
+    names that model's class (the effort it had is not known). A name in an older
+    form of another class gets the form now. None when name is not an orchestrator's
     code name."""
-    parts, now = _parts(name), _model_part(model)
+    parts = _parts(name)
     if parts is None:
         return None
-    if parts[0] == now:
+    slug, word = model_slug(model), effort_word(effort)
+    found = _FULL.fullmatch(name)
+    if found is not None:
+        if (found.group(1), found.group(2)) == (slug, word):
+            return name
+    elif parts[0] == _class_of(slug):
         return name
-    return _free(now, parts[1], parts[2], taken)
+    return joined(slug, word, "%s-%s" % parts[1:3], _free(_class_of(slug), parts[1], parts[2], taken))

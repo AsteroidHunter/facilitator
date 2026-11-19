@@ -4,7 +4,7 @@
 // whose claim its reply landed on (its code name, opus-irm-15-1; a name from
 // before the number, opus-irm15 or opus-irm15.2; an older operator's class,
 // opus, as it gave it), in both snapshots, and keeps it through a restart. A
-// name is kept as it was said, printable characters only, trimmed, at most 100
+// name is kept as it was said, printable characters only, trimmed, at most 200
 // of them, wherever a call names one: a worker's, opus-irm-15-1/sonnet-irm-15-1
 // or opus-irm15/sonnet-irm15.1, goes through /link and /props whole. The reply's
 // transcript row carries the name beside the word the usage counts read. The
@@ -141,18 +141,23 @@ test("an older operator's class is stored as it gave it, and so is any other nam
   assert.equal((await boxOf(other)).agent, "Claude Sonnet 4.6");
 });
 
-test("a name is trimmed, kept to printable characters and cut at 100", async () => {
+test("a name is trimmed, kept to printable characters and cut at 200", async () => {
   const messy = await ask("Messy card");
   await answerAs("  opus-irm-15-1\u0007 ", messy);
   assert.equal((await boxOf(messy)).agent, "opus-irm-15-1");
   const long = await ask("Long card");
-  await answerAs("x".repeat(130), long);
-  assert.equal((await boxOf(long)).agent, "x".repeat(100));
-  // the whole of a 100-character name fits, and the lane's own tag says the same
+  await answerAs("x".repeat(230), long);
+  assert.equal((await boxOf(long)).agent, "x".repeat(200));
+  // the whole of a 200-character name fits, and the lane's own tag says the same
   const hundred = await ask("Hundred card");
-  await answerAs("y".repeat(100), hundred);
-  assert.equal((await boxOf(hundred)).agent, "y".repeat(100));
-  assert.equal((await state()).agents.facilitator.name, "y".repeat(100));
+  await answerAs("y".repeat(200), hundred);
+  assert.equal((await boxOf(hundred)).agent, "y".repeat(200));
+  assert.equal((await state()).agents.facilitator.name, "y".repeat(200));
+  // a worker's worker, in the form now, fits whole
+  const deep = "claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-xhigh-irm-19-3/claude-haiku-5-5-xhigh-irm-19-12";
+  const deepId = await ask("Deep card");
+  await answerAs(deep, deepId);
+  assert.equal((await boxOf(deepId)).agent, deep);
 });
 
 test("a worker's name with a slash goes through /link and /props whole", async () => {
@@ -191,6 +196,68 @@ test("the reply's transcript row names the agent beside the word the usage count
   const oldRow = (await readFile(path.join(dataOf(fixtureDir), "transcript.jsonl"), "utf8")).split("\n").filter(Boolean)
     .map(line => JSON.parse(line)).find(row => row.kind === "agent" && row.box === old);
   assert.deepEqual([oldRow.agent, oldRow.agent_kind], ["opus", "claude"]);
+});
+
+// the name the person sees (agent_names.shown_name) comes beside the real one in every reading the
+// pages take, and the real one is what is stored
+test("a card's reading carries the name the person sees beside the agent's real name, in both snapshots", async () => {
+  const real = "claude-opus-5-5-xhigh-irm-19-1";
+  const id = await ask("Shown card");
+  await answerAs(real, id);
+  const desk = await boxOf(id), phone = (await mstate()).boxes!.find(b => b.id === id)!;
+  assert.deepEqual([desk.agent, desk.agentShown], [real, "opus-19-1"]);
+  assert.deepEqual([phone.agent, phone.agentShown], [real, "opus-19-1"]);
+  // the board stored the real name: the transcript row carries it
+  const rows = (await readFile(path.join(dataOf(fixtureDir), "transcript.jsonl"), "utf8")).split("\n").filter(Boolean)
+    .map(line => JSON.parse(line)).filter(row => row.kind === "agent" && row.box === id);
+  assert.equal(rows[0].agent, real);
+  assert.equal(rows[0].agent_kind, "claude");
+});
+
+test("a card nobody has answered shows no name, and an older form is shown as it is stored", async () => {
+  const none = await create("Shown nobody");
+  assert.deepEqual([(await boxOf(none)).agent, (await boxOf(none)).agentShown], ["", ""]);
+  for (const name of ["opus-irm-19-1", "opus-irm18.2", "opus-irm18.2/sonnet-irm19.7", "opus", "Claude Sonnet 4.6"]) {
+    const id = await ask("Shown as stored " + name);
+    await answerAs(name, id);
+    assert.deepEqual([(await boxOf(id)).agent, (await boxOf(id)).agentShown], [name, name]);
+  }
+});
+
+test("a worker's path is shown part by part, and the lane's tag, links and props carry both names", async () => {
+  const real = "claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-high-irm-19-3";
+  const id = await ask("Shown worker card");
+  await answerAs(real, id);
+  assert.deepEqual([(await boxOf(id)).agent, (await boxOf(id)).agentShown], [real, "opus-19-1/sonnet-19-3"]);
+  // the lane's own tag: the name the listener last stated
+  const lane = (await state()).agents.facilitator;
+  assert.deepEqual([lane.name, lane.nameShown], [real, "opus-19-1/sonnet-19-3"]);
+  assert.deepEqual([(await mstate()).live.agents.facilitator.name, (await mstate()).live.agents.facilitator.nameShown],
+    [real, "opus-19-1/sonnet-19-3"]);
+  const one = await create("Shown link one");
+  const two = await create("Shown link two");
+  assert.equal((await post(`/link?from=${one}&to=${two}&agent=${encodeURIComponent(real)}`)).status, 200);
+  const links = await (await fetch(`${origin}/links?box=${one}`)).json();
+  assert.deepEqual([links.links[0].agent, links.links[0].agentShown], [real, "opus-19-1/sonnet-19-3"]);
+  assert.equal((await post(`/props?box=${one}&status=building&agent=${encodeURIComponent(real)}`)).status, 200);
+  const props = await (await fetch(`${origin}/props?box=${one}`)).json();
+  assert.deepEqual([props.status.agent, props.status.agentShown], [real, "opus-19-1/sonnet-19-3"]);
+  const every = await (await fetch(`${origin}/links/all`)).json();
+  const link = every.links.find((l: { from: string }) => l.from === one);
+  assert.deepEqual([link.agent, link.agentShown], [real, "opus-19-1/sonnet-19-3"]);
+});
+
+test("a message an agent sent carries the agent's name and the name the person sees, in a card's reading and its thread", async () => {
+  const real = "gpt-6-astra-high-irm-19-1";
+  const id = await create("Shown message card");
+  assert.equal((await post(`/send?box=${id}&by=agent&agent=${encodeURIComponent(real)}`, "a message from an agent")).status, 200);
+  const sent = (await boxOf(id)).pendingBy;
+  assert.deepEqual(sent, ["agent"]);
+  const thread = await (await fetch(`${origin}/thread?box=${id}`)).json();
+  const message = thread.messages.find((m: ThreadMessage) => m.kind === "user");
+  assert.deepEqual([message.by, message.agent, message.agentShown], ["agent", real, "astra-19-1"]);
+  // the card is answered, so the next case finds the lane's queue as it was
+  await answerAs("claude-code", id);
 });
 
 test("work going on changes nothing until the reply, which credits the claim's agent", async () => {

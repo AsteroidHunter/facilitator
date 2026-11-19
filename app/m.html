@@ -5190,7 +5190,7 @@ function paintPhonePane(pane, pool, view, state, touch){
     const marks = rowMarks(b, s, busy);
     const age = busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b));
     const ag = state.agents?.[b.project];
-    const eng = b.agent || (ag ? (ag.alive ? ag.name : "offline") : "");
+    const eng = agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : "");
     const kid = shape?.get(b.id) || null;
     let part = rows.get(b.id);
     if (!part){

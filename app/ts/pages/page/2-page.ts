@@ -1577,7 +1577,7 @@ function renderCarousel(state: PageState){
       meta.appendChild(h("span", "tage", busy ? SPIN_FRAMES[spinFrame] : shortAge(b.agentTs)));
       // the agent whose reply landed on the card, else the lane's live agent
       const ag = state.agents?.[b.project];
-      const engTag = h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : ""));
+      const engTag = h("span", "teng", (b.agentShown ?? b.agent) || (ag ? (ag.alive ? (ag.nameShown ?? ag.name) : "offline") : ""));
       engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
       meta.appendChild(engTag);
       inner.appendChild(meta);

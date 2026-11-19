@@ -3620,6 +3620,45 @@ function ticketTs(b: HostBox){
   return at;
 }
 
+// ---- the name the person sees for an agent --------------------------------------
+// An agent's real name, which the board stores and the agents use on its calls, is
+// claude-opus-5-5-xhigh-irm-19-1: its model's id, its effort, the month code, the day and a
+// number. The person is shown opus-19-1, the model's class, the day and the number, and a
+// worker's path part by part (opus-19-1/sonnet-19-3). A name in an older form
+// (opus-irm-19-1, opus-irm15.2), a class (opus) and any other name are shown as stored.
+// This is the twin of agent_names.shown_name in app/agent_names.py: one list of cases
+// (app/tests/fixtures/shown-names.json) is run through both. The server sends the shown
+// name beside every real one (agentShown, nameShown; data.d.ts), which a page prefers
+// (agentShown below); shownName is for a board from before those fields
+const AGENT_NAME_CLASSES: [string, string[]][] = [["opus", ["opus"]], ["sonnet", ["sonnet"]], ["astra", ["astra"]],
+  ["haiku", ["haiku"]], ["fable", ["fable"]], ["sol", ["sol"]], ["terra", ["terra"]], ["luna", ["luna"]],
+  ["codex", ["codex", "gpt"]]];
+// words that count only as a whole word, so "console" or "terraform" is no model's
+const AGENT_NAME_WHOLE = ["sol", "terra", "luna"];
+const AGENT_NAME_FULL = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)-(low|medium|high|xhigh|max|default)-([0-9a-z]{3,})-(0[1-9]|[12][0-9]|3[01])-([1-9][0-9]*)$/;
+
+// the class a model id says (opus of claude-opus-5-5), else its first word that is no
+// harness's prefix, else agent
+function agentNameClass(slug: string){
+  for (const [name, words] of AGENT_NAME_CLASSES)
+    if (words.some(w => AGENT_NAME_WHOLE.includes(w) ? (slug.match(/[a-z]+/g) || ([] as string[])).includes(w) : slug.includes(w))) return name;
+  return slug.split("-").find(w => /^[a-z]+$/.test(w) && w !== "claude" && w !== "gpt") || "agent";
+}
+
+function shownName(name: unknown){
+  if (typeof name !== "string") return "";
+  return name.split("/").map(part => {
+    const found = AGENT_NAME_FULL.exec(part);
+    return found ? agentNameClass(found[1]) + "-" + found[4] + "-" + found[5] : part;
+  }).join("/");
+}
+
+// the name to show for an agent: the shown name the server sent beside the real one, else
+// the one shownName makes from the real one
+function agentShown(shown: string | undefined, real: string | undefined){
+  return typeof shown === "string" ? shown : shownName(real);
+}
+
 // ---- the card's row ---------------------------------------------------------------
 function attachmentNotice(ta: HTMLElement, text: string){
   const parent = ta.closest(".pendwrap") || ta.closest(".c3bar") || ta.parentElement!;
