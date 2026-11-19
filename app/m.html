@@ -1626,8 +1626,14 @@
   /* a ticket far from where its section is scrolled (the page marks it .far, 6-phone.ts) keeps
      its box and its fixed size, and what is inside it is kept out of style, layout and paint,
      as the sections off screen are kept above. a ticket the page has not marked is drawn, so a
-     mark that comes late costs a drawing and never leaves a ticket empty */
-  #tickets .trow.far{content-visibility:hidden}
+     mark that comes late costs a drawing and never leaves a ticket empty. it wears no transform
+     either: at rest the glass's scale below is 1, the same as none, and a far ticket is never
+     picked or seen. in the phone's browser (WebKit) each frame that moves the list cost time
+     that grows with the square of the tickets wearing a transform: on the iOS Simulator, with
+     1,182 tickets in a project, about 44ms a frame, and the pull and its glides ran at 22
+     frames a second; with only the unmarked ones wearing it, about 2ms. the shown ticket's
+     lift (#tickets .trow.on) comes later and still wins over this */
+  #tickets .trow.far{content-visibility:hidden; transform:none}
   /* Clear glass: only a hairline and a soft outside shadow. Enlarge the real
      ticket, including its text and fold, without changing its layout size.
      One animated number also cancels that scale on the glass at every frame,
