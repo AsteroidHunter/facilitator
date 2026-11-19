@@ -150,6 +150,8 @@ async function signOut(){
     } catch (_) {}
     try { for (const key of ["pendops", "selbox", "activeproj", "homeopen", LAST_CARDS_KEY]) localStorage.removeItem(key); } catch (_) {}
     try { for (const key of await caches.keys()) if (key.startsWith("facilitator-m-")) await caches.delete(key); } catch (_) {}
+    // and the cards kept between opens (THE CARDS KEPT BETWEEN OPENS, below), none kept again by this page
+    try { await copyEnd(); } catch (_) {}
     location.replace("/m");
   } catch (_) {
     note.textContent = "Could not sign out. Check your connection and try again.";
@@ -4568,8 +4570,13 @@ async function readingText(r: Response, abort: AbortController){
 // delta is that revision), brings the cards that changed since then and no
 // others: the ids gone since (gone), where each new card sits (after, its id
 // to the id before it, "" for the first), how many cards there are (count),
-// and the whole order (ids) only when the rest cannot rebuild it. The board
-// plays this same rebuild before it answers (server.py _phone_delta).
+// and the whole order (ids) only when the rest cannot rebuild it. The page holds
+// the reading it names either because it has drawn it, or because it kept the
+// cards of one between opens (THE CARDS KEPT BETWEEN OPENS, below). The board
+// keeps no order for each revision (server.py PhoneJournal): its cards are only
+// ever added and removed, so a new card is put after the card before it in the
+// board's order now, and the answer carries a mark of that order (orderMark)
+// which the order rebuilt here must match, as it must match the count.
 //
 // The page is handed a fresh copy of every card, as a whole reading always
 // handed it fresh cards: a pass writes into its cards (a tap held on a card,
@@ -4577,6 +4584,16 @@ async function readingText(r: Response, abort: AbortController){
 // cards kept here, as the board sent them, never see those writes. null when a
 // lean reading does not fit what is held: none of it is drawn, and the whole
 // board is asked for again
+//
+// A mark of the order of the cards, which the board works out the same way
+// over the same ids (server.py _order_mark): FNV-1a over the ids joined by a
+// line break
+function orderMark(ids: string[]){
+  const text = ids.join("\n");
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++){ h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
 function mergeReading(held: ServedCards | null, data: PhoneState): ServedCards | null{
   const list = Array.isArray(data.boxes) ? data.boxes : [];
   const epoch = typeof data.epoch === "string" ? data.epoch : null;
@@ -4597,6 +4614,10 @@ function mergeReading(held: ServedCards | null, data: PhoneState): ServedCards |
   for (const b of list){
     cards.set(b.id, b);
     if (Array.isArray(data.ids) || !Object.prototype.hasOwnProperty.call(after, b.id)) continue;
+    // a card the board says is new and the page holds (one that came back, or came on the
+    // board at a revision this page's reading was made at) is taken out and put where it now is
+    const was = order.indexOf(b.id);
+    if (was >= 0) order.splice(was, 1);
     const before = after[b.id];
     const at = before === "" ? 0 : order.indexOf(before) + 1;
     if (at === 0 && before !== "") return null;
@@ -4606,7 +4627,142 @@ function mergeReading(held: ServedCards | null, data: PhoneState): ServedCards |
   const count = data.count;
   if (order.length !== count || cards.size !== count || new Set(order).size !== count ||
       !order.every(id => cards.has(id))) return null;
+  if (typeof data.orderMark === "string" && orderMark(order) !== data.orderMark) return null;
   return { rev: data.rev, epoch, cards, order, boxes: order.map(id => ({ ...cards.get(id)! })) };
+}
+// THE CARDS KEPT BETWEEN OPENS, AND WHY NONE OF THEM IS EVER DRAWN ON THEIR OWN.
+//
+// An open of the app holds nothing, so its first reading was the whole board:
+// about 570 KB sent, seconds on a phone's link, of which almost every card is as
+// the last open left it. So the page keeps the cards of the reading it holds, as
+// the board sent them, text included, in the board's order, with the revision and
+// the board's run, in its own IndexedDB (COPY_DB), and the next open names that
+// reading to the board (held and delta in the query), which answers with the
+// cards that changed since it, from the journal it keeps of its run
+// (server.py PhoneJournal). The answer is laid over the kept cards by
+// mergeReading, and that is what is drawn: the same cards, fields, order and
+// sections a whole reading would have drawn. Nothing is drawn from the kept
+// copy itself, and the startup screen waits for the board's answer as it always
+// did, so a copy shortens the download and can never make a start look connected
+// when it is not.
+//
+// It is kept when the app goes to the background and when the page unloads
+// (keepCopy), not after each reading: the board can build on any reading its run
+// made, so a copy that is not the newest is no less right. It is written in one
+// transaction, so a half-written copy is never there to be read. It is the page's
+// own: sent nowhere, never written to a report (a failure here is reported in
+// fixed words and never by the text that failed), and wiped at sign out, when a
+// reading is answered with a 401 (the sign-in ended) or a 403, on the sign-in
+// page (m-gate.html), and with the rest of the page's data.
+//
+// Any doubt throws it away and reads the whole board: a copy of another page's
+// code (its format is made from the code that writes, reads and lays it over),
+// another address, or that does not parse or holds an id twice; a reading that
+// does not fit it; a write that failed. The Mac's narrow view keeps none: its
+// board is the Mac's own.
+const COPY_DB = "facilitator-m-copy", COPY_STORE = "board", COPY_KEY = "copy";
+const COPY_WAIT_MS = 400;   // the most the first reading waits for the kept copy to be read
+let heldCopy: KeptCopy | null = null;   // the copy the first reading is built on, until a reading has been answered
+let copyOff = false;                    // signed out, or refused: nothing is kept again until the page is opened anew
+let copySaved: ServedCards | null = null, copyAwaited = false;
+// the format: a mark of the code that makes a kept copy, reads it and lays a
+// reading over it, so a copy made by other code is never read by this
+function copyFormat(){
+  let h = 0x811c9dc5;
+  for (const text of [copyRecord, copyCards, mergeReading, orderMark].map(String))
+    for (let i = 0; i < text.length; i++){ h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return "1." + (h >>> 0).toString(16);
+}
+function copyRecord(s: ServedCards): KeptCopy{
+  return { format: copyFormat(), origin: location.origin, rev: s.rev, epoch: s.epoch!,
+           text: JSON.stringify(s.order.map(id => s.cards.get(id))) };
+}
+// the kept cards as a reading held, or null when they do not parse or are not a list of cards
+// with an id each, once each. a failure says nothing of the text it failed on
+function copyCards(rec: KeptCopy): ServedCards | null{
+  try {
+    const list: unknown = JSON.parse(rec.text);
+    if (!Array.isArray(list)) return null;
+    const cards = new Map<string, PhoneBox>(), order: string[] = [];
+    for (const b of list){
+      if (!b || typeof b !== "object" || typeof b.id !== "string" || cards.has(b.id)) return null;
+      cards.set(b.id, b); order.push(b.id);
+    }
+    return { rev: rec.rev, epoch: rec.epoch, cards, order, boxes: [] };
+  } catch (_) { return null; }
+}
+function copyUsable(rec: unknown): rec is KeptCopy{
+  const r = rec as Partial<KeptCopy> | null;
+  return !!r && typeof r === "object" && r.format === copyFormat() && r.origin === location.origin &&
+    Number.isSafeInteger(r.rev) && r.rev! >= 0 && typeof r.epoch === "string" && r.epoch !== "" &&
+    typeof r.text === "string";
+}
+function copyOpen(){
+  return new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open(COPY_DB, 1);
+    open.onupgradeneeded = () => { open.result.createObjectStore(COPY_STORE); };
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+    open.onblocked = () => reject(new Error("blocked"));
+  });
+}
+// one transaction on the copy's store: work gets the store and a setter for the value the call
+// answers with once the transaction has completed
+async function copyRun<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore, give: (value: T) => void) => void){
+  const db = await copyOpen();
+  try {
+    return await new Promise<T | undefined>((resolve, reject) => {
+      const tx = db.transaction(COPY_STORE, mode);
+      let result: T | undefined;
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+      work(tx.objectStore(COPY_STORE), value => { result = value; });
+    });
+  } finally { db.close(); }
+}
+// the copy thrown away: the whole database, so nothing of it is left. answers when it is gone,
+// or after two seconds, or when something else holds it open (it goes when that lets go)
+function copyDrop(){
+  return new Promise<void>(resolve => {
+    heldCopy = null;
+    if (typeof indexedDB === "undefined") return resolve();
+    try {
+      const del = indexedDB.deleteDatabase(COPY_DB);
+      del.onsuccess = del.onerror = del.onblocked = () => resolve();
+    } catch (_) { resolve(); }
+    setTimeout(resolve, 2000);
+  });
+}
+// the copy thrown away for good: the sign-in ended or the app was signed out, so none is
+// kept again by this page
+function copyEnd(){
+  copyOff = true;
+  return copyDrop();
+}
+async function copyLoad(){
+  if (macHost || typeof indexedDB === "undefined") return;
+  try {
+    const rec = await copyRun<unknown>("readonly", (store, give) => {
+      store.get(COPY_KEY).onsuccess = event => give((event.target as IDBRequest).result);
+    });
+    if (rec == null) return;
+    if (!copyUsable(rec)){ void copyDrop(); return; }
+    if (!copyOff) heldCopy = rec;
+  } catch (_) { void copyDrop(); }
+}
+const copyLoaded = copyLoad();
+// the cards held now, kept: when the app goes to the background and when the page unloads
+function keepCopy(){
+  const s = servedCards;
+  if (copyOff || macHost || typeof indexedDB === "undefined" || !s || !s.epoch || s === copySaved) return;
+  let rec: KeptCopy;
+  try { rec = copyRecord(s); } catch (_) { return; }
+  copySaved = s;
+  copyRun<void>("readwrite", store => { store.put(rec, COPY_KEY); }).catch(() => {
+    copySaved = null;
+    void copyDrop();
+  });
 }
 // A NEW VERSION OF THE BOARD. Every reading names the version the board shows
 // (#npversion in index.html). A new one does not reload the page: the page's own
@@ -4666,12 +4822,21 @@ function pageListens(on: boolean){
 // reported instead of being dressed up as one
 async function readBoard(){
   clearTimeout(pollTimer); pollTimer = null;
+  // the first reading waits a moment for the cards kept between opens to be read
+  if (!copyAwaited){
+    copyAwaited = true;
+    let timer = 0;
+    await Promise.race([copyLoaded, new Promise<void>(resolve => { timer = setTimeout(resolve, COPY_WAIT_MS); })]);
+    clearTimeout(timer);
+  }
   const asked = Date.now();   // when this state was asked for, which is what says
   // whether it can know about a message sent since
   noteDoing("poll");
   let data: PhoneState | null = null;
   const trace = tracePhone("begin", "request", { route: "/m/state" });
   let response = null;
+  // the cards kept between opens, for a page that holds no reading yet
+  const keptNow = lastRev == null && !servedCards ? heldCopy : null;
   try {
     const query = ["since=" + (lastRev == null ? "" : lastRev)];
     // holding the cards of the reading it names, the page can take only the
@@ -4679,6 +4844,9 @@ async function readBoard(){
     // them, as it always did
     if (lastRev != null && servedCards && servedCards.rev === lastRev && servedCards.epoch)
       query.push("delta=" + encodeURIComponent(servedCards.epoch));
+    // with no screen yet but cards kept from the last open, it names those: the board
+    // answers a changed reading whose cards are the ones that changed since them
+    else if (keptNow) query.push("held=" + keptNow.rev, "delta=" + encodeURIComponent(keptNow.epoch));
     const waiting = askIds();
     if (waiting.length) query.push("ops=" + waiting.map(encodeURIComponent).join(","));
     const headersTrace = tracePhone("begin", "phase", { action: "state", part: "fetch-headers" });
@@ -4701,6 +4869,8 @@ async function readBoard(){
   } catch (e) {
     pollFails++;
     pollGap = Math.min(POLL_BACKOFF_MAX_MS, pollGap * 2);
+    // the sign-in ended or the board refused: the cards kept between opens go
+    if (response && (response.status === 401 || response.status === 403)) void copyEnd();
     linkDown(asked, response);
     boardAway(response);
     startupTrouble();   // the board could not be reached: the startup globe stops, and reddens
@@ -4746,8 +4916,14 @@ async function readBoard(){
           reconcileOps(data.ops);
           endPhoneTrace(reconcileTrace, { action: "state", part: "reconcile" });
         }
-        const served = data.changed ? mergeReading(servedCards, data) : null;
+        // a reading answered is the end of the kept cards' turn: they were named to this one, or not
+        if (keptNow) heldCopy = null;
+        const base = keptNow && data.delta != null ? copyCards(keptNow) : servedCards;
+        const served = data.changed ? mergeReading(base, data) : null;
+        // a whole answer to the kept cards (the board started again, or does not know them) leaves them useless
+        if (keptNow && data.delta == null) void copyDrop();
         if (data.changed && !served){
+          if (keptNow) void copyDrop();
           // a lean reading that does not fit the cards held, which the board's
           // own check should make impossible: none of it is drawn, it is written
           // down, and the whole board is asked for at once
@@ -4765,6 +4941,7 @@ async function readBoard(){
           delete state.live; delete state.ops;
           // and the reading's own bookkeeping, which is no part of the board
           delete state.epoch; delete state.delta; delete state.gone; delete state.after; delete state.ids; delete state.count;
+          delete state.orderMark;
           validateProjects(state);
           // A REVISION IS ONLY HELD ONCE IT HAS BEEN DRAWN.
           //
@@ -4871,9 +5048,11 @@ poll();
 // copy of it that did not arrive costs the picture and never the boot
 if (typeof installStartupImage === "function") installStartupImage(SPLASH_LOGO);
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden){ clearTimeout(pollTimer); pollTimer = null; }
+  if (document.hidden){ clearTimeout(pollTimer); pollTimer = null; keepCopy(); }
   else { linkOpened(); resume(); }
 });
+// the page unloading is the other time the cards held are kept (keepCopy)
+window.addEventListener("pagehide", () => keepCopy());
 // the first pageshow is the load, which opened the app already; one that
 // brings a page back from the browser's back-forward cache is an opening of its own
 window.addEventListener("pageshow", e => { if (e.persisted) linkOpened(); resume(); });

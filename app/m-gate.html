@@ -214,7 +214,11 @@
   </section>
 </main>
 <script src="/m-splash.js"></script>
-<script>
+<script>  // the cards the phone page keeps between opens (6-phone.ts, THE CARDS KEPT BETWEEN OPENS) are
+  // wiped here: this is the page the board answers with when no sign-in stands (signed out, ended,
+  // or never made), so none of the board's cards stay on a phone that is not signed in
+  try { indexedDB.deleteDatabase("facilitator-m-copy"); } catch (_) {}
+
   // the launch picture first, before the steps begin. iOS copies the one this
   // page carries into the icon when it is added and never asks again, so it has
   // to be in place before anyone reaches Add to Home Screen. it paints nothing

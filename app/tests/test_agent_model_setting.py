@@ -473,7 +473,7 @@ class SetUp(unittest.TestCase):
 
     def orchestrator(self, agent, setting, client, follows=""):
         owner = Owner(self.root, setting, agents.KNOWN)
-        mine = lanes.Orchestrator(owner, "demo", agent, "opus-irm15", "", "/tmp", "demo")
+        mine = lanes.Orchestrator(owner, "demo", agent, "opus-irm-15-1", "", "/tmp", "demo")
         mine.client, mine.table, mine._follows = client, agents.KNOWN, follows
         owner.record.put({"lane": "demo", "name": mine.name, "agent": agent, "started": 1794200000, "mode": "auto",
                           "model": "Opus 5.5", "effort": "xhigh", "follows": follows, "state": "running"})
@@ -481,7 +481,7 @@ class SetUp(unittest.TestCase):
 
     def test_the_lines_above_a_card_say_each_change_of_name_and_day_once(self):
         owner, mine = self.orchestrator("claude", "", Client(CLAUDE_LIST, "default"))
-        mine.name, mine.model = "fable-irm15", "Fable 5.2"
+        mine.name, mine.model = "fable-irm-15-1", "Fable 5.2"
         nov15, nov16 = calendar.timegm((2026, 11, 15, 12, 0, 0)), calendar.timegm((2026, 11, 16, 12, 0, 0))
 
         def lead(at, intro=None, **told):
@@ -490,32 +490,43 @@ class SetUp(unittest.TestCase):
                 return mine._lead(intro)
 
         # a conversation set up before the names (no told), or one a compaction cleared: the name, the day and the rule
-        for told in (None, "nonsense", {"name": 5, "day": "irm15"}, {"name": "fable-irm15"}):
+        for told in (None, "nonsense", {"name": 5, "day": "irm-15"}, {"name": "fable-irm-15-1"}):
             text, now_told = lead(nov15, told=told)
-            self.assertEqual(text, lanes.TOLD_NAMES.format(name="fable-irm15", day="irm15"), told)
-            self.assertEqual(now_told, {"name": "fable-irm15", "day": "irm15"})
+            self.assertEqual(text, lanes.TOLD_NAMES.format(name="fable-irm-15-1", day="irm-15"), told)
+            self.assertEqual(now_told, {"name": "fable-irm-15-1", "day": "irm-15"})
             self.assertTrue(text.startswith("Facilitator's operator now gives each conversation a code name.\n"
-                                            "- Your code name is fable-irm15:"))
+                                            "- Your code name is fable-irm-15-1:"))
         # told it all: nothing above the card, and nothing to record
-        self.assertEqual(lead(nov15, told={"name": "fable-irm15", "day": "irm15"}), (None, None))
+        self.assertEqual(lead(nov15, told={"name": "fable-irm-15-1", "day": "irm-15"}), (None, None))
         # a rename, then a new day, then both: each said once, in a line
-        self.assertEqual(lead(nov15, told={"name": "opus-irm15", "day": "irm15"}),
-                         ("Your code name is now fable-irm15, since this conversation now runs on Fable 5.2.",
-                          {"name": "fable-irm15", "day": "irm15"}))
-        self.assertEqual(lead(nov16, told={"name": "fable-irm15", "day": "irm15"}),
-                         ("Today's date code is irm16: use it in the names of workers you start today.",
-                          {"name": "fable-irm15", "day": "irm16"}))
-        both = lead(nov16, told={"name": "opus-irm15", "day": "irm15"})
-        self.assertEqual(both[0], "Your code name is now fable-irm15, since this conversation now runs on Fable 5.2. "
-                                  "Today's date code is irm16: use it in the names of workers you start today.")
+        self.assertEqual(lead(nov15, told={"name": "opus-irm-15-1", "day": "irm-15"}),
+                         ("Your code name is now fable-irm-15-1, since this conversation now runs on Fable 5.2.",
+                          {"name": "fable-irm-15-1", "day": "irm-15"}))
+        self.assertEqual(lead(nov16, told={"name": "fable-irm-15-1", "day": "irm-15"}),
+                         ("Today's date code is irm-16: use it in the names of workers you start today, written "
+                          "as fable-irm-15-1/sonnet-irm-16-1, the number counting from 1 among the workers you "
+                          "started.", {"name": "fable-irm-15-1", "day": "irm-16"}))
+        both = lead(nov16, told={"name": "opus-irm-15-1", "day": "irm-15"})
+        self.assertEqual(both[0], "Your code name is now fable-irm-15-1, since this conversation now runs on Fable 5.2. "
+                                  "Today's date code is irm-16: use it in the names of workers you start today, "
+                                  "written as fable-irm-15-1/sonnet-irm-16-1, the number counting from 1 among the "
+                                  "workers you started.")
+        # a conversation told before the form of the date code changed (irm15, and a name like opus-irm15.2) is told
+        # the day once, in the form it has now, and its old name is kept as it is
+        mine.name = "opus-irm15.2"
+        self.assertEqual(lead(nov15, told={"name": "opus-irm15.2", "day": "irm15"}),
+                         ("Today's date code is irm-15: use it in the names of workers you start today, written as "
+                          "opus-irm15.2/sonnet-irm-15-1, the number counting from 1 among the workers you started.",
+                          {"name": "opus-irm15.2", "day": "irm-15"}))
+        mine.name = "fable-irm-15-1"
         # a conversation not yet introduced gets what it is, named, with the date code of the day, and the line
         # naming the conversation it continues when that one has a code name
-        text, now_told = lead(nov16, intro=("The handoff text.", "opus-irm15"), told=None)
-        self.assertEqual(text, lanes.intro_text("demo", "demo", "fable-irm15", "irm16") + "\n\n"
-                         + lanes.previous_line("opus-irm15") + "\n\nThe handoff text.")
-        self.assertEqual(now_told, {"name": "fable-irm15", "day": "irm16"})
+        text, now_told = lead(nov16, intro=("The handoff text.", "opus-irm-15-1"), told=None)
+        self.assertEqual(text, lanes.intro_text("demo", "demo", "fable-irm-15-1", "irm-16") + "\n\n"
+                         + lanes.previous_line("opus-irm-15-1") + "\n\nThe handoff text.")
+        self.assertEqual(now_told, {"name": "fable-irm-15-1", "day": "irm-16"})
         text, _ = lead(nov16, intro=(None, None), told=None)
-        self.assertEqual(text, lanes.intro_text("demo", "demo", "fable-irm15", "irm16"))
+        self.assertEqual(text, lanes.intro_text("demo", "demo", "fable-irm-15-1", "irm-16"))
 
     def test_default_sets_opus_5_5_at_xhigh_on_claude_and_gpt_6_astra_at_xhigh_on_codex(self):
         owner, mine = self.orchestrator("claude", "", Client(CLAUDE_LIST, "default"))
@@ -638,9 +649,9 @@ class SetUp(unittest.TestCase):
         entry = owner.record.get("demo")
         # the code name's model part follows the switch, its date part stays, and the new name is kept in the names
         self.assertEqual((entry["model"], entry["follows"], entry["name"], entry["effort"]),
-                         ("Sonnet 5.5", "claude-sonnet-5-5", "sonnet-irm15", None))
+                         ("Sonnet 5.5", "claude-sonnet-5-5", "sonnet-irm-15-1", None))
         self.assertEqual((entry["model_id"], mine.model_id), ("sonnet", "sonnet"))   # the row's id, kept with its name
-        self.assertEqual((mine.name, entry["names"]), ("sonnet-irm15", ["sonnet-irm15"]))
+        self.assertEqual((mine.name, entry["names"]), ("sonnet-irm-15-1", ["sonnet-irm-15-1"]))
         self.assertEqual(mine.word, "sonnet")
         self.assertTrue(mine._follow())                              # taken: nothing more to do
         self.assertEqual(len(mine.client.sets), 1)
@@ -692,7 +703,7 @@ class SetUp(unittest.TestCase):
         self.assertTrue(mine._follow())
         self.assertEqual(mine.client.sets, [("model", "opus"), ("thought_level", "high")])
         entry = owner.record.get("demo")
-        self.assertEqual((entry["effort"], entry["follows"], entry["name"]), ("high", text, "opus-irm15"))
+        self.assertEqual((entry["effort"], entry["follows"], entry["name"]), ("high", text, "opus-irm-15-1"))
         self.assertTrue(mine._follow())                                   # taken: nothing more to do
         self.assertEqual(len(mine.client.sets), 2)
         # and back to Default: xhigh, not the level that was recorded
@@ -1062,7 +1073,7 @@ class Operator(unittest.TestCase):
         self.assertEqual((self.model_seen("codex", second), self.board.card(second)["agent"]), ("gpt-6-astra", after["name"]))
         self.assertIsNone(self.model_seen("codex", first))
         # a new conversation, so a new name with the other agent's class, and the project's names keep both
-        self.assertRegex(after["name"], r"^astra-[0-9a-z]{3}\d{2}$")
+        self.assertRegex(after["name"], r"^astra-[0-9a-z]{3}-\d{2}-[1-9]$")
         self.assertEqual(after["names"], [before_name, after["name"]])
 
     def test_a_picked_model_reaches_the_agents_start(self):

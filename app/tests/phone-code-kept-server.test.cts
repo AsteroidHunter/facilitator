@@ -173,7 +173,7 @@ test("a signed-in /m carries the mark of the page it sent and the mark of each f
   assert.equal(list["/compose-format.js"], markOf(composer));
   // and the board's own port, which needs no sign-in, says the same
   assert.equal((await board("/m")).headers.etag, page.headers.etag);
-  // the readings the page asks for next are untouched by the lists above (PHONE_KEPT is a count there)
+  // the readings the page asks for next are untouched by the lists above (the phone's journal of readings is not touched there)
   assert.equal((await phone("/m/state?since=")).status, 200);
   assert.equal((await phone("/m/state?since=")).status, 200);
 });
