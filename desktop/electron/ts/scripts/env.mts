@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 export const PROJECT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const WORKTREE = path.resolve(PROJECT, "..", "..");
 export const CACHE = path.join(PROJECT, ".cache", "electron");
-export const ELECTRON_VERSION = "44.11.4";
+export const ELECTRON_VERSION = "44.11.5";
 // the chips a release is built for; --arch names one, and arm64 is the default
 export const CHIPS: Chip[] = ["arm64", "x64"];
 export const DEFAULT_CHIP: Chip = "arm64";
