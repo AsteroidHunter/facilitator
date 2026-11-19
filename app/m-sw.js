@@ -25,9 +25,16 @@
    The editor bundle and the white screen's font files below are kept too, as
    they always were, by the cache name.
 
-   No board data is kept anywhere here. The page's startup screen waits for a
-   live reading before it shows the board, so a stored copy could not shorten a
-   start; it could only make one look connected when it was not. */
+   No board data is kept here, in this worker or in its caches (which every
+   update of the worker empties but the two above, so nothing of the board's would
+   outlive one). The page itself keeps one thing between starts: the cards of the
+   reading it last held, text included, in its own IndexedDB (6-phone.ts, THE CARDS
+   KEPT BETWEEN OPENS), so that the next start is sent only the cards that changed
+   since instead of the whole board. They are never shown on their own: the page's
+   startup screen waits for a live reading before it shows the board, and that
+   reading is laid over them, so a kept copy shortens the download and can never
+   make a start look connected when it was not. They are wiped at sign out, when a
+   reading is answered with a 401 or a 403, and on the sign-in page. */
 
 /* New cache name drops previously kept authenticated pages and manifests. */
 const CACHE = "facilitator-m-14";
