@@ -150,7 +150,7 @@ Endpoints:
                                by states who sent it, apart from how: by=agent
                                is an agent that put the message on the card for
                                the reader (a voice or text assistant), and agent
-                               is its name, cut to 100 characters (printable ones,
+                               is its name, cut to 200 characters (printable ones,
                                trimmed). Every send an
                                agent makes (_agent_request: one with the agent
                                key, or through the agent door) is
@@ -1781,10 +1781,11 @@ Endpoints:
                                queued box of P (facilitator or a project
                                lane; defaults to facilitator) + its pending
                                messages. agent= states the caller's name, kept
-                               whole (100 characters at most; the operator's
+                               whole (200 characters at most; the operator's
                                listen names the agent by its code name,
-                               claude-opus-5-5-xhigh-irm-19-1, which the card's ticket then shows as opus-19-1
-                               on every card the agent answers); the card
+                               claude-opus-5-5-xhigh-irm-19-1, which the card's
+                               ticket then shows as opus-19-1 on every card the
+                               agent answers); the card
                                rows' little tag shows the lane's live name or
                                offline, never a stored guess. keep= names a
                                claim by the receipt (ack) it was handed over
@@ -8411,8 +8412,9 @@ def _ui_state() -> dict:
                 "worktree": b.get("worktree", ""),
                 "agentTs": b.get("agent_ts", 0),
                 # the name the agent gave whose reply last landed on the card
-                # (its code name, opus-irm-15-1; an older operator's was its
-                # model's class), empty for a card no named agent has answered
+                # (its code name, claude-opus-5-5-xhigh-irm-15-1; an older
+                # operator's was opus-irm-15-1 or its model's class), empty for
+                # a card no named agent has answered
                 "agent": b.get("agent", ""),
                 # the name the person sees for it (_agent_shown), beside the real one
                 "agentShown": _agent_shown(b.get("agent", "")),

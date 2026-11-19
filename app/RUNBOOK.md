@@ -61,7 +61,7 @@ An agent that puts a message on a card for the person, such as a voice or text a
 
     curl -sS -K "$KEY" -X POST --data-binary @message.txt "http://127.0.0.1:$PORT/send?box=ID&by=agent&agent=voice-assistant"
 
-- A message an agent sends, with the board's key, is always stored as an agent's: the board stores `"by": "agent"` on it, with or without `by=agent`, and `"agent": NAME` (100 characters at most) when `agent=` names the sender. Only the board's own pages and the phone send the person's own words, and those carry no `by`, as does every message stored before the field existed.
+- A message an agent sends, with the board's key, is always stored as an agent's: the board stores `"by": "agent"` on it, with or without `by=agent`, and `"agent": NAME` (200 characters at most) when `agent=` names the sender. Only the board's own pages and the phone send the person's own words, and those carry no `by`, as does every message stored before the field existed.
 - `by` says who sent the message; `via` still says how it arrived. A voice assistant's own message is `via=voice&by=agent`; the person's own spoken words carry `via=voice` and no `by`.
 - The lane's agent is told which messages an agent sent: the card's message marks each one with who sent it, and the answered messages, the transcript and `/thread` keep both fields.
 - On the Mac board and the phone, the message's bubble shows a small robot before its first word, and it never joins a bubble of the person's own messages.
