@@ -98,6 +98,9 @@ const withSpy = () => new Function("(" + installSpy.toString() + ")();") as () =
 
 async function open({ armed = true, prep, storage = null, viewport = VIEW }: ReplyChimeOpenOptions = {}) {
   const { context, page } = await fx.openBoard(storage, viewport, prep || withStubs(armed));
+  // the squid in the Settings button turns once as the board opens (squid-spin.test.cts), which would
+  // move the mark measured here; reduced motion keeps it still
+  await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
   const problems: string[] = [];
   page.on("console", m => {
     if (m.type() === "error" && !/fonts\.g(oogleapis|static)|Failed to load resource/.test(m.text())) problems.push(m.text());

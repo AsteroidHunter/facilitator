@@ -9000,15 +9000,17 @@ let queueFatCaret = () => {};
 const curtain = document.getElementById("loading")!;
 const CURTAIN_FADE_MS = 260;
 let curtainDown = !curtain;   // lifting or gone: it never comes back
+// the squid in the bar turns once as the board shows (squidSpin, card-logic.js): as the
+// curtain goes, or on the first reading drawn where there is no curtain
 function curtainDrawn(){
-  if (curtainDown) return;
+  if (curtainDown){ if (!curtain) squidSpin(); return; }
   if (introRun.on){ introRun.drawn = true; return; }
   curtainDown = true;
   curtain.classList.remove("down");
   ComposeFormat.settled().then(() => requestAnimationFrame(() => setTimeout(() => {
     curtain.style.pointerEvents = "none";   // the fade must not eat the first click
     curtain.style.opacity = "0";
-    setTimeout(() => curtain.remove(), CURTAIN_FADE_MS);
+    setTimeout(() => { curtain.remove(); squidSpin(); }, CURTAIN_FADE_MS);
   }, 0)));
 }
 function curtainTrouble(){
@@ -9237,6 +9239,7 @@ function leaveOnboarding(open: () => void){
     curtain.remove();
     fade.cancel();
     curtain.classList.remove("over");
+    squidSpin();   // a first run's board is shown for the first time here
   }, () => {});
 }
 // ---- the board's reading, lean

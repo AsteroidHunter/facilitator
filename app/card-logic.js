@@ -15092,3 +15092,37 @@ function alertLoudest(list){
   return best;
 }
 // ---- end of the sound a card's finished work asks for ---------------------------------
+
+// ---- the squid turning once, as the board first opens ----------------------------------
+// The settings button's squid (#setbtn .squidmark, at the bar's right end on the Mac and in
+// the dock on the phone) turns once about its own middle each time a board page loads, as
+// the board shows: the Mac's page calls this as its startup curtain goes, and the phone's as
+// its curtain goes (or, in a browser tab with none, as the board is first drawn). The motion
+// is the stylesheet's alone (@keyframes squid-spin in card-tokens.css, where its angle,
+// scale, light, length and easing are written once for both pages); this only starts it. It
+// turns once a page, so a page brought back from the background, drawn again or asked again
+// does not turn it again, and only the squid turns, never the glass circle around it. A
+// person who asks for reduced motion is not shown it, and a page that loaded in a tab nobody
+// is looking at turns it when the tab is first shown
+let squidSpun = false;
+function squidSpin(){
+  if (squidSpun) return;
+  squidSpun = true;
+  if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const turn = () => {
+    const mark = document.querySelector("#setbtn .squidmark");
+    if (!mark || !mark.offsetHeight) return;
+    const done = (e) => {
+      if (e.animationName !== "squid-spin") return;
+      mark.classList.remove("spin");
+      mark.removeEventListener("animationend", done);
+      mark.removeEventListener("animationcancel", done);
+    };
+    mark.addEventListener("animationend", done);
+    mark.addEventListener("animationcancel", done);
+    mark.style.setProperty("--squid-h", mark.offsetHeight + "px");   // the stylesheet's perspective is a share of it
+    mark.classList.add("spin");
+  };
+  if (document.visibilityState === "hidden") document.addEventListener("visibilitychange", turn, { once: true });
+  else turn();
+}

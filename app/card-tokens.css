@@ -260,6 +260,29 @@
 }
 #tikhead .tik-page:not([aria-disabled="true"]):focus-visible::after{background-color:var(--ink)}
 
+/* ---- the squid turning once, as the board first opens -------------------- */
+/* squidSpin (card-logic.js) puts .spin on the settings button's squid,
+   #setbtn .squidmark, once each time a board page loads, as the board shows,
+   and takes it off at the end. THIS BLOCK IS THE WHOLE MOTION, for the Mac and
+   the phone alike: to change how the squid moves, change the keyframes and the
+   length here and nothing else. a stop may carry any of rotateY (the turn),
+   scale (the size) and filter: brightness() (the light) together, and the
+   timing function written in a stop is the curve from that stop to the next.
+   the squid is the whole of .squidmark, cropped to its own bounds, so the
+   box's middle is the squid's middle and turning the box turns the squid about
+   its own centre line; the glass circle around it is not touched. it ends on
+   the angle it began on (720deg is two full turns), so nothing is left changed.
+   the perspective is 5 times the squid's own height (--squid-h, written by
+   squidSpin from the box), the proportion it was tuned at (520px around a
+   squid about 107px tall), so it foreshortens the same at the Mac bar's size
+   and the phone dock's */
+.squidmark.spin{animation:squid-spin 1250ms linear 1}
+@keyframes squid-spin{
+  from{transform:perspective(calc(var(--squid-h, 20px) * 5)) rotateY(0deg); animation-timing-function:cubic-bezier(.16,1,.3,1)}
+  to{transform:perspective(calc(var(--squid-h, 20px) * 5)) rotateY(720deg)}
+}
+@media (prefers-reduced-motion: reduce){ .squidmark.spin{animation:none} }
+
 /* ---- the grey of the person's own messages ---------------------------------------------------- */
 /* --bubble-fill is the grey the person's own words stand on: the panel of the
    messages an answer was given, over the answer, and the panel of the messages
