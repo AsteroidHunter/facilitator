@@ -5301,11 +5301,69 @@ function keyboardClosed(){
   trailPhone("closed");
   if (closeRetry) clearTimeout(closeRetry);
   shoveClears = 0;
+  settingsPutBack();
   correctionPass(false);
   closeRetry = setTimeout(() => {
     closeRetry = null;
     if (!obstructionUp) correctionPass(true);
   }, CLOSE_RETRY_MS);
+}
+// ---- the settings' fields, above the keyboard -----------------------------------------
+// The settings drawer stands over the whole layout viewport and the keyboard covers its foot, so a
+// field at the end of a section (Auto-handoff, with the number pad) was typed in behind the keyboard:
+// the phone's own pan to the field is the focus pan the shove above takes back, and the drawer's
+// scroller had no room to bring the field up. While the viewport is obstructed and a typing field in
+// the drawer is focused, the scroller gets as much room under its last row as it lacks to bring that
+// row above the keyboard and its toolbar (--set-room, drawn as the end of .sp-panes in the sheet), and
+// is scrolled until the field stands clear above both. The visual viewport's foot is where the
+// numbers say the keyboard begins, and the toolbar's band is the one the row of buttons already
+// measures (dockBand). Every text field in the drawer, the number, the speech key, the feedback box
+// and any a sign-in row opens, goes through the same two listeners. When the keyboard goes the
+// scroller is put back where it stood, unless a finger has moved it since
+const SETTINGS_FIELD_GAP_PX = 8;   // between the field and the edge it is held clear of
+let settingsLift: { pane: HTMLElement; from: number; to: number } | null = null;
+let settingsRoom = 0, settingsRevealTimer: number | null = null;
+function settingsField(): HTMLElement | null {
+  const a = document.activeElement as PageElement | null;
+  if (!a || !settings.contains(a)) return null;
+  const typed = a.isContentEditable || a.matches("textarea") ||
+    (a.matches("input") && !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/i.test((a as HTMLInputElement).type));
+  return typed ? a as HTMLElement : null;
+}
+function settingsRoomSet(px: number){
+  if (px === settingsRoom) return;
+  settingsRoom = px;
+  settings.style.setProperty("--set-room", px + "px");
+}
+function settingsReveal(){
+  const field = settingsField(), pane = field && field.closest<HTMLElement>(".sp-panes");
+  if (!field || !pane || !document.body.classList.contains("obstructed")) return;
+  const vv = window.visualViewport;
+  const seen = vv ? vv.offsetTop + vv.height : window.innerHeight;   // the foot of what the keyboard leaves
+  const room = pane.getBoundingClientRect();
+  const lowest = seen - ((dockBand || 0) + SETTINGS_FIELD_GAP_PX), highest = Math.max(room.top, vv ? vv.offsetTop : 0) + SETTINGS_FIELD_GAP_PX;
+  settingsRoomSet(Math.max(0, Math.round(room.bottom - lowest)));   // what the scroller lacks to bring its last row up to there
+  const box = field.getBoundingClientRect();
+  let by = box.bottom > lowest ? box.bottom - lowest : 0;
+  if (box.top - by < highest) by = box.top - highest;   // a field taller than the room shows its top
+  if (Math.abs(by) < 1) return;
+  const from = pane.scrollTop;
+  pane.scrollTop = from + by;
+  if (pane.scrollTop === from) return;
+  settingsLift = { pane, from: settingsLift && settingsLift.pane === pane ? settingsLift.from : from, to: pane.scrollTop };
+}
+function settingsRevealSoon(){
+  settingsReveal();
+  // the phone reports the keyboard's height when it has risen, and may report it twice
+  if (settingsRevealTimer) clearTimeout(settingsRevealTimer);
+  settingsRevealTimer = setTimeout(() => { settingsRevealTimer = null; settingsReveal(); }, LIFT_SETTLE_MS + 20);
+}
+function settingsPutBack(){
+  if (settingsRevealTimer){ clearTimeout(settingsRevealTimer); settingsRevealTimer = null; }
+  const lift = settingsLift;
+  settingsLift = null;
+  if (lift && lift.pane.scrollTop === lift.to) lift.pane.scrollTop = lift.from;
+  settingsRoomSet(0);
 }
 // ---- the row of buttons, while anything is typed -----------------------------------
 // the row fades out the moment a finger comes down on the typing row (or lifts
@@ -5624,6 +5682,11 @@ if (window.visualViewport){
   window.visualViewport.addEventListener("resize", reconcile);
   window.visualViewport.addEventListener("scroll", reconcile);
 }
+// the settings' fields come up above the keyboard (above), once reconcile has read the keyboard
+document.addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
+  if (settings.contains(e.target)) settingsRevealSoon();
+});
+if (window.visualViewport) window.visualViewport.addEventListener("resize", () => { if (settingsField()) settingsRevealSoon(); });
 window.addEventListener("resize", () => {
   reconcile();
   const el = selectedId && els[selectedId];
