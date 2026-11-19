@@ -7708,6 +7708,9 @@ class PhoneJournal:
 
     def __init__(self) -> None:
         self.reset()
+        # the earliest revision a phone may name for the whole run, whatever is reset: past
+        # every revision handed out before the revision last went backwards
+        self.least: float = 0.0
 
     def reset(self) -> None:
         self.cards: dict = {}
@@ -7721,17 +7724,19 @@ class PhoneJournal:
     def note(self, rev: int, ids: list[str], marks: dict) -> None:
         """What was sent at this revision: every reading that brings cards notes
         what it sent, so a phone that comes to hold it can be built on."""
+        if self.rev is not None and rev < self.rev:
+            # the revision went backwards, which a run does not do: nothing held is trusted,
+            # then or once the revision has climbed past it again
+            self.least = max(self.least, self.rev + 0.5)
+            self.reset()
+            self.floor = rev + 0.5
+            self.rev = rev
         if len(set(ids)) != len(ids):
             # a board holding one id twice is drawn as it comes and never built on
             self.reset()
             self.dupes = True
             self.rev = rev
             return
-        if self.rev is not None and rev < self.rev:
-            # the revision went backwards, which a run does not do: nothing held is trusted
-            self.reset()
-            self.floor = rev + 0.5
-            self.rev = rev
         if self.dupes:
             self.dupes = False
             self.floor = None
@@ -7764,7 +7769,7 @@ class PhoneJournal:
         one this run made a reading at, and one the journal still has the
         removals since."""
         return (held is not None and not self.dupes and self.floor is not None and self.rev is not None
-                and self.floor <= held <= self.rev)
+                and max(self.floor, self.least) <= held <= self.rev)
 
     def since(self, held: int) -> tuple[dict, list[str]]:
         """What a phone holding the reading at held is sent: the answer's fields

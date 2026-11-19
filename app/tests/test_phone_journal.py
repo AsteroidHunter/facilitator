@@ -366,6 +366,31 @@ class Journal(unittest.TestCase):
         data = server.read(since=held["rev"])
         self.assertIsNone(data.get("delta"))
 
+    def test_the_revision_going_backwards_trusts_nothing_held_even_once_it_climbs_past_again(self):
+        board = Board(10, self.rng)
+        server = Server(board)
+        first = merge(None, server.read())
+        board.edit(board.order[0])
+        last = merge(first, server.read(since=first["rev"]))
+        board.rev -= 5
+        board.edit(board.order[1])   # behind the journal now, and a card moved there
+        server.read()
+        for _ in range(8):
+            board.edit(board.order[2])   # and on past every revision handed out before
+            server.read()
+        self.assertGreater(board.rev, last["rev"])
+        for name, old in [("the first reading", first), ("the last before it went back", last)]:
+            self.assertIsNone(server.read(since=old["rev"]).get("delta"), name)
+            data = server.read(since=None, held=old["rev"])
+            self.assertIsNone(data.get("delta"), name)
+            same_as_whole(self, merge(old, data), board, name)
+        # a reading made after it went back is built on as any other
+        now = merge(None, server.read())
+        board.edit(board.order[3])
+        data = server.read(since=now["rev"])
+        self.assertEqual(data.get("delta"), now["rev"])
+        same_as_whole(self, merge(now, data), board, "a reading made after")
+
     def test_the_order_mark_is_ascii_only_and_names_the_order(self):
         self.assertEqual(S._order_mark([]), "811c9dc5")
         self.assertNotEqual(S._order_mark(["a", "b"]), S._order_mark(["b", "a"]))
