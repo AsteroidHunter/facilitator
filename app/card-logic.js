@@ -12901,22 +12901,34 @@ function magicView(el, hooks = {}){
   // a picture in the words shown alone (img), edge to edge in the body as an
   // image box shows its own (.mbimg), where it zooms the same way; the words
   // stay under it, hidden, at the scroll they had (.alone in card-tokens.css),
-  // and have it again once it goes (null)
+  // and have it again once it goes (null). it is the words' own picture, moved
+  // out of them already loaded and decoded, so it is drawn the frame it is
+  // shown: a copy would be fetched again (the board sends pictures never to be
+  // kept) and the box would stand empty until it came. a copy at its size
+  // (stand) holds its place in the words, which are measured at their own
+  // height under it (view.want), and it goes back there as it goes
   view.alone = null;
+  let stand = null;
   view.solo = img => {
-    const b = view.body, words = b.querySelector(".mbtext");
+    const b = view.body, words = b.querySelector(".mbtext"), was = view.alone;
     zoomOff(false);
+    if (was){
+      if (z.grow){ z.grow.cancel(); z.grow = null; }
+      saveDrop(was);
+      was.className = stand.className; was.removeAttribute("draggable");
+      if (stand.isConnected) stand.replaceWith(was); else was.remove();
+      view.alone = stand = null;
+    }
     if (img && words){
-      if (view.alone){ saveDrop(view.alone); view.alone.remove(); }
-      else { view.wordsTop = b.scrollTop; b.classList.add("alone"); }
-      const pic = view.alone = h("img", "mbimg");
-      pic.alt = img.alt || ""; pic.draggable = false;
-      pic.src = img.currentSrc || img.src;
+      if (!was){ view.wordsTop = b.scrollTop; b.classList.add("alone"); }
+      stand = img.cloneNode();
+      if (img.naturalWidth){ stand.width = img.naturalWidth; stand.height = img.naturalHeight; stand.style.height = "auto"; }
+      img.replaceWith(stand);
+      const pic = view.alone = img;
+      pic.className = "mbimg"; pic.draggable = false;
       b.appendChild(pic);
       saveAdd(pic);
-    } else if (view.alone){
-      saveDrop(view.alone);
-      view.alone.remove(); view.alone = null;
+    } else if (was){
       b.classList.remove("alone");
       b.scrollTop = view.wordsTop || 0;
     }
