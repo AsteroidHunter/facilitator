@@ -3298,8 +3298,46 @@ test("the microphone allowed while the space, the paperclip or the reply box is 
   }
 });
 
-// the phone's question about the microphone takes the window's focus as it comes up,
-// which ends the hold there, and the finger comes off the reply box to answer it
+// The fault on the phone: the first hold after the microphone had been off a while lost
+// the window's focus for a moment as the microphone opened (a blur and its focus 0.02 to
+// 3 seconds apart, the finger still on the reply box and lifted by a touchend after it),
+// and the blur ended the hold, which heard nothing. A finger on the reply box is let go of
+// by its own touch: a blur while it opens or listens leaves it listening
+test("on the phone a window blur under a finger held on the reply box keeps the hold listening until the finger lifts", async () => {
+  const page = askingPage({ platform: "phone", permission: "granted" });
+  page.wiring.setOn(true);
+  page.hold("box");
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  // the microphone is still opening when the window loses its focus and gets it back
+  page.win.fire("blur", {});
+  page.win.fire("focus", {});
+  page.clock.advance(1500);
+  page.allow();
+  await settle();
+  assert.equal(page.compose.faint().at(-1), "", "the hold listens once the microphone is open");
+  assert.ok(page.clip.classList.contains("rec"), "the paperclip is the record button");
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.ok(page.board.urls().includes("/speech/audio?session=s1&got=0&seq=0"), "the audio goes to the board");
+  // a blur while it listens leaves it listening too
+  page.win.fire("blur", {});
+  page.frame();
+  page.clock.advance(D.PIECE_MS);
+  await settle();
+  assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length, 0, "the blur ends nothing");
+  assert.ok(page.audio.tracks.every((t: any) => !t.stopped), "the microphone stays open");
+  assert.ok(page.board.urls().includes("/speech/audio?session=s1&got=0&seq=1"), "and its audio still goes");
+  page.letGo("box");
+  await settle();
+  assert.ok(page.audio.tracks.every((t: any) => t.stopped), "the finger's lift closes the microphone");
+  assert.equal(page.board.urls().filter((u: string) => u.startsWith("/speech/end")).length, 1, "and tells the board");
+  assert.deepEqual(page.notes, []);
+});
+
+// the phone's question about the microphone comes up over the page, and the finger comes
+// off the reply box to answer it, which the phone may hand the page as a cancelled touch
 function questionEndsTheHold(page: any, by: string) {
   page.hold(by);
   page.clock.advance(D.HOLD_MS);
@@ -5255,6 +5293,143 @@ test("a phone with no reply chime plays them on a context of its own, started in
   assert.equal(page.audio.contexts.length, 2, "and the same context serves each press");
 });
 
+// a start of the phone's own context that comes when the test says (land), as a phone's can come
+// late when its audio has to be woken first. The browser takes a start and a rest in the order
+// they were asked, so a start asked before a rest ends at rest
+function slowStart(own: any) {
+  const starts: (() => void)[] = [];
+  own.resume = function () {
+    this.resumes++;
+    const rests = this.suspends;
+    return new Promise<void>(done => { starts.push(() => { this.state = this.suspends > rests ? "suspended" : "running"; done(); }); });
+  };
+  return { land() { for (const start of starts.splice(0)) start(); } };
+}
+
+test("a tap whose start has not come as the finger lifts still leaves the phone's own context at rest", async () => {
+  const page = fakePage({ platform: "phone" });
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(100);
+  page.doc.fire("pointerup", touch());
+  await settle();
+  const own = page.audio.contexts[1];
+  assert.equal(own.state, "suspended");
+  const slow = slowStart(own);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(100);
+  page.doc.fire("pointerup", touch());
+  assert.equal(own.state, "suspended", "the start has not come as the finger lifts");
+  slow.land();
+  await settle();
+  // one left running would be started again by the phone as the app comes back to the front
+  assert.equal(own.state, "suspended", "the tap left the sounds' context running");
+  assert.deepEqual(page.audio.heard.tones, [], "and a tap plays nothing");
+});
+
+test("an off sound still waiting for the phone's own context to start plays before the context is put to rest", async () => {
+  const page = fakePage({ platform: "phone" });
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on"]);
+  // long past the on sound, so nothing it left holds the rest back
+  page.clock.advance(1000);
+  await settle();
+  const own = page.audio.contexts[1];
+  // the context stopped while it listened, and its start again is slow
+  own.state = "suspended";
+  const slow = slowStart(own);
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(100);
+  await settle();
+  slow.land();
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off"], "the rest dropped the off sound");
+});
+
+// a phone whose own context has stopped while it listens, and whose start again is slow: the finger
+// lifts, the off sound waits for the context, and the start lands (slow) a moment later
+async function offWaitingForOwn() {
+  const page = fakePage({ platform: "phone" });
+  page.wiring.setOn(true);
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  // long past the on sound, so nothing it left holds the rest back
+  page.clock.advance(1000);
+  await settle();
+  const own = page.audio.contexts[1];
+  own.state = "suspended";
+  const slow = slowStart(own);
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(100);
+  await settle();
+  return { page, own, slow };
+}
+
+test("an off sound that waited for the phone's own context leaves it at rest once it has played", async () => {
+  const { page, own, slow } = await offWaitingForOwn();
+  slow.land();
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off"]);
+  assert.equal(own.state, "running", "running while the off sound plays");
+  page.clock.advance(100);
+  await settle();
+  assert.equal(own.state, "running", "the sound is not cut off");
+  // the sound's end and the short linger after it, then the context is put to rest again: one left
+  // running is started again by the phone as the app comes back to the front
+  page.clock.advance(3000);
+  await settle();
+  assert.equal(own.state, "suspended", "the context the off sound woke is put to rest");
+  page.clock.advance(60000);
+  await settle();
+  assert.equal(own.state, "suspended", "and stays at rest");
+});
+
+test("a hold that starts while an off sound waits for the phone's own context keeps it running until that listening ends", async () => {
+  const { page, own, slow } = await offWaitingForOwn();
+  // the finger comes down again before the context's start has landed
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  slow.land();
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off"]);
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "off", "on"], "the new hold's on sound plays");
+  page.clock.advance(3000);
+  await settle();
+  assert.equal(own.state, "running", "the rest the last listening asked for does not reach the one that follows");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.END_MS * 2);
+  await settle();
+  assert.equal(own.state, "suspended", "and the new listening's end puts it to rest");
+});
+
+test("a hold whose on sound waits for the phone's own context beside an off sound still waiting is not put to rest while it listens", async () => {
+  const { page, own, slow } = await offWaitingForOwn();
+  // the finger comes down again and becomes a hold before the context's start has landed, so the
+  // off sound is too late and the new hold's on sound is the one the start plays
+  page.doc.fire("pointerdown", { ...touch(), target: page.field });
+  page.clock.advance(D.HOLD_MS);
+  await settle();
+  slow.land();
+  await settle();
+  assert.deepEqual(page.audio.heard.sounds.map(cueKind), ["on", "on"], "the late off sound is dropped, the on sound plays");
+  page.clock.advance(3000);
+  await settle();
+  assert.equal(own.state, "running", "the rest the last listening asked for does not reach the one that follows");
+  page.doc.fire("pointerup", touch());
+  await settle();
+  page.clock.advance(D.END_MS * 2);
+  await settle();
+  assert.equal(own.state, "suspended", "and the new listening's end puts it to rest");
+});
+
 test("a listening that never opened leaves the phone's own context at rest too", async () => {
   const page = fakePage({ platform: "phone", reply: (u: string) => (u.startsWith("/speech/start") ? { status: 409, data: { kind: "no-key" } } : undefined) });
   page.wiring.setOn(true);
@@ -6133,7 +6308,8 @@ test("the start asks for Opus only on a page whose encoder passed its self-test,
     assert.equal(fake.fed[0].closed, true);
     assert.deepEqual([fake.made[0].flushes, fake.made[0].closes], [1, 1], "the self-test's encoder is closed");
   }
-  // a hold that comes before the check has an answer asks for none, and the next one does
+  // a hold that comes before the check has an answer asks for none, and so does one before the
+  // listening's encoder is made, which waits until the page is idle: SPARE_MS after it is over
   const fake = fakeOpus();
   const early = fakePage({ opus: fake });
   early.wiring.setOn(true);
@@ -6141,13 +6317,21 @@ test("the start asks for Opus only on a page whose encoder passed its self-test,
   early.clock.advance(D.HOLD_MS);
   assert.equal(early.board.urls()[0], "/speech/start?box=b1&hold=1", "the check has not answered yet");
   await settle();
+  assert.equal(fake.made.length, 1, "the check answered while it listened: only the self-test's encoder is made");
   early.keyup(key(" "));
   await settle();
   early.keydown(key(" "));
   early.clock.advance(D.HOLD_MS);
   await settle();
-  assert.deepEqual(startUrls(early.board), ["/speech/start?box=b1&hold=1", "/speech/start?box=b1&hold=1&audio=opus"]);
-  // ok says what the check found, false until it has
+  early.keyup(key(" "));
+  await settle();
+  early.clock.advance(D.SPARE_MS);
+  early.keydown(key(" "));
+  early.clock.advance(D.HOLD_MS);
+  await settle();
+  assert.deepEqual(startUrls(early.board),
+    ["/speech/start?box=b1&hold=1", "/speech/start?box=b1&hold=1", "/speech/start?box=b1&hold=1&audio=opus"]);
+  // ok says what the check found and that an encoder is ready, false until then
   const clock = fakeClock();
   const probe = D.opusEncoder({ AudioEncoder: fakeOpus().AudioEncoder, AudioData: fakeOpus().AudioData } as any, clock);
   assert.equal(probe.ok(), false);
@@ -6162,7 +6346,7 @@ test("a board that answers audio: opus is sent length-led packets, oldest first,
   s.start();
   await settle();
   assert.equal(s.board.urls()[0], "/speech/start?box=b1&hold=1&audio=opus");
-  assert.equal(fake.made.length, 2, "the self-test's encoder and the listening's own");
+  assert.equal(fake.made.length, 2, "the self-test's encoder and the listening's own, made before it");
   const encoder = fake.made[1];
   assert.deepEqual(fake.configs[1], D.OPUS);
   s.push(1600);
@@ -6174,12 +6358,14 @@ test("a board that answers audio: opus is sent length-led packets, oldest first,
   assert.equal(posts.length, 1);
   assert.equal(posts[0].url, "/speech/audio?session=s1&got=0&seq=0");
   assert.ok(posts[0].body instanceof ArrayBuffer);
-  assert.equal(encoder.emitted.length, 12);
+  assert.equal(encoder.emitted.length, 5 + 12, "the WARM_MS of silence it was made with, then the listening's");
   assert.deepEqual(packetsOf(posts[0].body), packetList(encoder.emitted), "every packet, oldest first, each led by its length");
   // the encoder was fed 16 kHz 16-bit mono, each piece stamped in microseconds from the samples before it, and each put away
   const data = fake.fed.slice(1);
   assert.deepEqual(data.map((d: any) => [d.format, d.sampleRate, d.numberOfChannels, d.numberOfFrames, d.timestamp, d.closed]),
-    [["s16", 16000, 1, 1600, 0, true], ["s16", 16000, 1, 1600, 100000, true], ["s16", 16000, 1, 800, 200000, true]]);
+    [["s16", 16000, 1, 1600, 0, true], ["s16", 16000, 1, 1600, 100000, true], ["s16", 16000, 1, 1600, 200000, true],
+     ["s16", 16000, 1, 800, 300000, true]]);
+  assert.ok(data[0].data.every((n: number) => n === 0), "the first is the silence");
   s.push(1600);
   s.clock.advance(D.PIECE_MS);
   await settle();
@@ -6194,7 +6380,7 @@ test("a board that answers audio: opus is sent length-led packets, oldest first,
   more.clock.advance(D.PIECE_MS);
   await settle();
   const sizes = opusAudioPosts(more.board).map((p: any) => packetsOf(p.body).length);
-  assert.deepEqual(sizes, [Math.floor(D.PIECE_MAX / 640), 125 - Math.floor(D.PIECE_MAX / 640)]);
+  assert.deepEqual(sizes, [Math.floor(D.PIECE_MAX / 640), 5 + 125 - Math.floor(D.PIECE_MAX / 640)]);
   assert.deepEqual(opusAudioPosts(more.board).flatMap((p: any) => packetsOf(p.body)), packetList(fake.made.at(-1).emitted));
 });
 
@@ -6210,10 +6396,15 @@ test("a board that answers without audio is sent 16-bit audio, although the page
   s.clock.advance(D.PIECE_MS);
   await settle();
   assert.equal(opusAudioPosts(s.board)[0].body.byteLength, 3200 * 2, "the samples, as they always were");
-  assert.equal(fake.made.length, 1, "no encoder but the self-test's was made");
+  assert.equal(fake.made.length, 2, "the self-test's encoder and the one made for a listening");
+  assert.equal(fake.fed.length, 2, "nothing of the listening went to it");
   s.talk.end("release");
   await settle();
   assert.equal(s.talk.state(), "idle");
+  // it stays ready for the next listening, and none is made in its place
+  assert.equal(s.opus.ok(), true);
+  s.clock.advance(D.SPARE_MS);
+  assert.deepEqual([fake.made.length, fake.made[1].closes], [2, 0]);
 });
 
 test("at the release the encoder is flushed and the packets it gives are in the end post, which goes last", async () => {
@@ -6227,17 +6418,17 @@ test("at the release the encoder is flushed and the packets it gives are in the 
   s.start();
   await settle();
   const encoder = fake.made[1];
-  s.push(1600);                     // 5 packets, the last held back by the encoder
+  s.push(1600);                     // 5 packets, after the 5 of its silence, the last held back by the encoder
   s.clock.advance(D.PIECE_MS);
   await settle();
-  assert.equal(encoder.emitted.length, 4);
-  assert.equal(packetsOf(opusAudioPosts(s.board)[0].body).length, 4);
-  s.push(1600);
   assert.equal(encoder.emitted.length, 9);
+  assert.equal(packetsOf(opusAudioPosts(s.board)[0].body).length, 9);
+  s.push(1600);
+  assert.equal(encoder.emitted.length, 14);
   s.talk.end("release");
   await settle();
   assert.equal(encoder.flushes, 1);
-  assert.equal(encoder.emitted.length, 10, "the flush gave the last packet");
+  assert.equal(encoder.emitted.length, 15, "the flush gave the last packet");
   const posts = opusBodyPosts(s.board);
   assert.deepEqual(posts.map((p: any) => p.url), ["/speech/audio?session=s1&got=0&seq=0", "/speech/end?session=s1&got=0&seq=1"]);
   assert.deepEqual(posts.flatMap((p: any) => packetsOf(p.body)), packetList(encoder.emitted), "every packet went, once, in order");
@@ -6263,7 +6454,7 @@ test("a flush that never answers lets the end go after FLUSH_MS, and an answer t
   s.clock.advance(1);
   await settle();
   assert.deepEqual(opusBodyPosts(s.board).map((p: any) => p.url), ["/speech/end?session=s1&got=0&seq=0"]);
-  assert.equal(packetsOf(opusBodyPosts(s.board)[0].body).length, 4, "what it had given");
+  assert.equal(packetsOf(opusBodyPosts(s.board)[0].body).length, 9, "what it had given");
   assert.equal(s.talk.state(), "idle");
   // a flush that answers late: an audio post answered meanwhile does not send the end
   const flush = deferred(), held = deferred();
@@ -6337,6 +6528,7 @@ test("the board saying it could not decode (kind audio), or refusing a piece of 
     assert.equal(s.notes.length, 1, name);
     assert.equal(s.notes[0], name === "a provider's failure" ? DRAFTS.failed : DRAFTS.dropped, name);
     if (name === "kind audio") assert.deepEqual(s.compose.words(), ["so the"], "the words that came stay");
+    s.clock.advance(D.SPARE_MS);
     s.start();
     await settle();
     assert.equal(startUrls(s.board)[1], "/speech/start?box=b1&hold=1" + (off ? "" : "&audio=opus"), name);
@@ -6368,4 +6560,86 @@ test("loudness and the record button's red behave with Opus audio as with 16-bit
   const raw = await reds(false), compressed = await reds(true);
   assert.deepEqual(compressed, raw);
   assert.ok(Number(raw[11]) > 0.3, "and it does move");
+});
+
+test("the encoder a listening takes is made beforehand, only while the page is idle, from WARM_MS of silence, and handed over with the packets it gave", async () => {
+  const fake = fakeOpus();
+  const clock = fakeClock();
+  let busy = true;
+  const opus = D.opusEncoder({ AudioEncoder: fake.AudioEncoder, AudioData: fake.AudioData } as any, clock, () => !busy);
+  assert.equal(await opus.check(), true);
+  assert.deepEqual([fake.made.length, opus.ok()], [1, false], "not idle: only the self-test's encoder");
+  clock.advance(D.SPARE_MS);
+  assert.equal(fake.made.length, 1, "still not idle");
+  busy = false;
+  clock.advance(D.SPARE_MS);
+  assert.deepEqual([fake.made.length, opus.ok()], [2, true], "made once the page is idle, and ready");
+  assert.deepEqual([fake.fed[1].numberOfFrames, fake.fed[1].timestamp], [16000 * D.WARM_MS / 1000, 0]);
+  assert.ok(fake.fed[1].data.every((n: number) => n === 0), "silence");
+  assert.deepEqual(fake.configs[1], D.OPUS);
+  // taken: the packets of its silence come first, at once, then the listening's own
+  const got: number[][] = [];
+  const run = opus.take((bytes: Uint8Array) => got.push([...bytes.subarray(2)]), () => {});
+  assert.deepEqual(got, packetList(fake.made[1].emitted), "the packets it gave before it was taken");
+  assert.equal(got.length, 5);
+  assert.equal(opus.ok(), false, "none is ready once it is taken");
+  assert.throws(() => opus.take(() => {}, () => {}), /no Opus encoder is ready/);
+  run.encode(new Int16Array(640));
+  assert.equal(got.length, 7, "then what it is fed");
+  // none is made while a listening is open; the next one SPARE_MS after it is over
+  opus.listening(true);
+  clock.advance(5 * D.SPARE_MS);
+  assert.equal(fake.made.length, 2);
+  opus.listening(false);
+  clock.advance(D.SPARE_MS - 1);
+  assert.equal(fake.made.length, 2);
+  clock.advance(1);
+  assert.deepEqual([fake.made.length, opus.ok()], [3, true]);
+  // one that fails while it waits is not ready, and is put away and made anew after the next listening
+  fake.made[2].init.error(new Error("gone"));
+  assert.equal(opus.ok(), false);
+  opus.listening(true);
+  opus.listening(false);
+  clock.advance(D.SPARE_MS);
+  assert.deepEqual([fake.made.length, fake.made[2].closes, opus.ok()], [4, 1, true]);
+  // a ready one is kept, however many listenings end
+  opus.listening(true);
+  opus.listening(false);
+  clock.advance(D.SPARE_MS);
+  assert.equal(fake.made.length, 4);
+  // an encoder that fails after it is taken tells the listening
+  const errors: unknown[] = [];
+  opus.take(() => {}, error => errors.push(error));
+  fake.made[3].init.error(new Error("encoding failed"));
+  assert.equal(errors.length, 1);
+});
+
+test("on a page, the next listening's encoder is made SPARE_MS after a hold is over, never while the microphone's audio runs, and a hold before it is ready asks for no Opus", async () => {
+  const fake = fakeOpus();
+  const page = fakePage({ opus: fake, reply: opusStart });
+  page.wiring.setOn(true);
+  await settle();
+  assert.equal(fake.made.length, 2, "the self-test's and the first listening's, as the page is armed");
+  const hold = async () => {
+    page.keydown(key(" "));
+    page.clock.advance(D.HOLD_MS);
+    await settle();
+    page.keyup(key(" "));
+    await settle();
+  };
+  await hold();
+  assert.equal(startUrls(page.board)[0], "/speech/start?box=b1&hold=1&audio=opus");
+  // too soon after it: no encoder is ready, and the hold asks for none
+  await hold();
+  assert.equal(startUrls(page.board)[1], "/speech/start?box=b1&hold=1");
+  assert.equal(fake.made.length, 2);
+  // the microphone's audio going (a press that may become a hold) keeps it from being made
+  for (const c of page.audio.contexts) c.state = "running";
+  page.clock.advance(D.SPARE_MS);
+  assert.equal(fake.made.length, 2, "not while the microphone's audio runs");
+  for (const c of page.audio.contexts) c.state = "suspended";
+  page.clock.advance(D.SPARE_MS);
+  assert.equal(fake.made.length, 3, "made once it is at rest");
+  await hold();
+  assert.equal(startUrls(page.board)[2], "/speech/start?box=b1&hold=1&audio=opus");
 });

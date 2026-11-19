@@ -240,9 +240,9 @@ class Mark(Base):
         self.agent("POST", "/work-done", "box=m1")
         # the lane's agent is named whole, as it said it: its code name, or whatever an older listener called itself
         self.assertEqual(S._box("m1")["workDone"]["agent"], "claude-opus-5.5")
-        S._agent_names["facilitator"] = "opus-irm15"
+        S._agent_names["facilitator"] = "opus-irm-15-1"
         self.agent("POST", "/work-done", "box=m1")
-        self.assertEqual(S._box("m1")["workDone"]["agent"], "opus-irm15")
+        self.assertEqual(S._box("m1")["workDone"]["agent"], "opus-irm-15-1")
 
 
 class NotFired(Base):

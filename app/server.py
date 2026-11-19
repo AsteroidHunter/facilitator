@@ -68,7 +68,7 @@ Endpoints:
                                that differ, each whole, boxes: the cards that
                                differ}. Laid over the reading held, that is
                                the reading /state gives
-  GET  /m/state[?since=R][&delta=E][&ops=A,B] -> what the phone reads: {rev,
+  GET  /m/state[?since=R][&delta=E][&held=R][&ops=A,B] -> what the phone reads: {rev,
                                changed, live, epoch, page, ...}. epoch is this
                                server run's name for its readings and page the
                                mark of the phone page's own files
@@ -80,16 +80,24 @@ Endpoints:
                                the fields the phone draws, the title, the tabs
                                and the lanes as well. delta names the epoch of the reading
                                the phone holds: when it is this run's and the
-                               board still remembers the cards it sent at R
-                               (its last PHONE_KEPT readings), the answer has
-                               delta:R and only the cards that differ from
-                               that reading, with gone (ids no longer on the
+                               board still has the journal of what it sent at R
+                               (PhoneJournal: any reading this run made), the
+                               answer has delta:R and only the cards that
+                               differ from that reading, with gone (ids no longer on the
                                board), after (each new card's id mapped to the
                                id before it, "" for the first), count (cards on
                                the board) and, only when those cannot rebuild
-                               the order, ids (the whole order). Without delta,
+                               the order, ids (the whole order), and orderMark,
+                               a mark of the order for the phone to check its
+                               rebuild by. Without delta,
                                or with one that cannot be built on, every card
-                               comes, as it always did. An answer of
+                               comes, as it always did. held, with an empty
+                               since and delta, names the revision of the cards
+                               a phone kept from the last time it was open: the
+                               answer is a changed reading with the title, tabs
+                               and lanes as always, and only the cards that
+                               differ from that revision, as above. An old
+                               board ignores held and sends every card. An answer of
                                PHONE_GZIP_MIN bytes or more is gzip compressed
                                when Accept-Encoding takes gzip. ops names up
                                to 32 operation ids and each is answered
@@ -1724,7 +1732,8 @@ Endpoints:
                                covers them and nothing is delivered twice.
                                Answers {box, messages, message_via, message_by,
                                message_agent, filed}, with filed as /wait has
-                               it, only while the card stands in a section, and
+                               it, only while the card stands in a section,
+                               named_by_board as /wait has it, and
                                message_via in the same shape /wait uses: one
                                entry per handed-over message in the same order,
                                "mini" for a small card message, "voice" for a
@@ -1764,7 +1773,7 @@ Endpoints:
                                messages. agent= states the caller's name, kept
                                whole (100 characters at most; the operator's
                                listen names the agent by its code name,
-                               opus-irm15, which the card's ticket then shows
+                               opus-irm-15-1, which the card's ticket then shows
                                on every card the agent answers); the card
                                rows' little tag shows the lane's live name or
                                offline, never a stored guess. keep= names a
@@ -1779,13 +1788,17 @@ Endpoints:
                                received. A claim no /wait names is taken back
                                after 15 minutes with no reply. A claim answers
                                {box, title, messages, message_via, message_by,
-                               message_agent, message_ts, queued_after, ack, filed}:
+                               message_agent, message_ts, queued_after, ack, filed,
+                               named_by_board}:
                                filed (only when the card stands in a section)
                                names it, done, docked or deferred: the person put
                                the card there, after writing to it or while the
                                agent worked, and it stays there while the agent
                                answers, which the agent decides whether it
-                               needs the person to see (/doing); messages stays
+                               needs the person to see (/doing); named_by_board
+                               (true, only while the title is one of the board's
+                               own made-up names) has the operator say so on the
+                               card's first line; messages stays
                                a list of plain strings and
                                message_via runs beside it, one entry per message
                                in the same order, "mini" for a small card message,
@@ -3590,6 +3603,17 @@ FAIRY_NAMES = (
     "Starlit Selkie Crossing", "Buttercup Ogre Nap", "Silverfern Faun Prank",
     "Mushroom Hobgoblin Tea", "Cobweb Banshee Lullaby", "Riverbed Undine Chorus",
 )
+
+
+def _named_by_board(box: dict) -> dict:
+    """{"named_by_board": True} while the card's title is one of the board's own
+    made-up names (FAIRY_NAMES), else {}: spread into what /wait and /fresh hand
+    an agent, so the operator marks the card's first line and the agent names the
+    card in its first answer. Whoever renames the card takes the mark with the
+    made-up name, since the next hand-over reads the title as it is then."""
+    return {"named_by_board": True} if box.get("title") in FAIRY_NAMES else {}
+
+
 # The canonical Omni title and the typed words that ask for one. Both are kept
 # character for character with card-logic.js (omniTicket, omniEntry), so the
 # page and the board can never read one title two ways: ASCII digits with no
@@ -3615,7 +3639,7 @@ _last_wait = {lane: 0.0 for lane in LANES}
 # the name each lane's agent last stated on its /wait call; None until stated
 _agent_names: dict = {lane: None for lane in LANES}
 # the characters of an agent's name the board keeps, wherever a call names one (agent=): an operator's
-# code name, opus-irm15, and a worker's, opus-irm15/sonnet-irm15.1, fit with room to spare
+# code name, opus-irm-15-1, and a worker's, opus-irm-15-1/sonnet-irm-15-1, fit with room to spare
 AGENT_MAX = 100
 # (lane, agent) -> the card that agent named for the next subagent it starts (POST /worker-card), until
 # the lane's operator takes it as a subagent starts (POST /worker-card/take). Runtime only: a board
@@ -4071,8 +4095,8 @@ def _heard(lane: str) -> None:
 def _agent_cut(name) -> str:
     """An agent's name as the board keeps it, wherever a call names one: the
     printable characters of what it said, trimmed, at most AGENT_MAX of them.
-    An older operator's class (opus) and a code name (opus-irm15) are kept as
-    they were said."""
+    An older operator's class (opus) and a code name (opus-irm-15-1, or an
+    earlier form such as opus-irm15) are kept as they were said."""
     return "".join(c for c in str(name or "").strip() if c.isprintable()).strip()[:AGENT_MAX]
 
 
@@ -4083,8 +4107,8 @@ def _agent_kind(name: str) -> str:
     name. A reply's transcript row carries this word beside the name (agent),
     and the daily usage counts (usage_counts.py) read only the word, to split
     replies by agent. The word lists are agent_names.py's, the same ones the
-    counts use, and a code name says its model (opus-irm15 is claude,
-    astra-irm15 is codex); a copy of the board without that file, as the
+    counts use, and a code name says its model (opus-irm-15-1 is claude,
+    astra-irm-15-1 is codex); a copy of the board without that file, as the
     tests' fixtures make, stores other."""
     try:
         import agent_names
@@ -4097,7 +4121,7 @@ def _lane_agent(lane: str) -> str:
     """The name the lane's listener last said it was, whole (_agent_cut), or
     empty when none has said. This is the name a card's ticket shows for the
     agent that answered it, stored on the card: the operator's listen call
-    names the agent by its code name (opus-irm15), and an older operator, or a
+    names the agent by its code name (opus-irm-15-1), and an older operator, or a
     listener the person started by hand, names its model's class (opus) or
     whatever it likes, which is stored as it said it."""
     return _agent_cut(_agent_names.get(lane))
@@ -7623,25 +7647,160 @@ def _op_status(op: str) -> dict:
 # saved state and so never moves the revision.
 #
 # Those fields for 700 cards are about 800 KB, and every save sent all of it
-# again, over a link that takes seconds for it. So the board remembers, for its
-# last PHONE_KEPT readings, a fingerprint of each card exactly as it was sent,
-# and a phone that names a reading this run made gets only the cards whose
-# fingerprint has moved since. The fingerprint is of the bytes sent and not of
-# the saved card, so no change the phone would see can be missed whatever made
-# it. A card read twice at one revision that did not read the same both times
-# (the clock alone moves no revision) is sent to every phone holding
-# that revision. A restart forgets the readings, and a phone holding one from
-# before it gets the whole board.
+# again, over a link that takes seconds for it. So the board keeps a journal
+# for its run (PhoneJournal): for each card a fingerprint of it exactly as it was
+# sent and the point at which that fingerprint last moved, and a phone that
+# names a reading this run made, however long ago, gets only the cards whose
+# fingerprint moved after it. A phone that holds cards but no screen (the app
+# opened again, with the cards it kept) names the reading it holds as held and
+# is answered the same way. The fingerprint is of the bytes sent and not of the
+# saved card, so no change the phone would see can be missed whatever made it. A
+# card read twice at one revision that did not read the same both times (the
+# clock alone moves no revision) is sent to every phone holding that revision. A
+# restart makes a new run, and a phone holding a reading from before it gets the
+# whole board.
 
-PHONE_KEPT = 32          # readings whose cards are remembered, the newest kept
 PHONE_GZIP_MIN = 256     # a shorter answer goes as it is: gzip saves little on it
+PHONE_REMOVED_KEPT = 20000   # removed card ids the journal remembers, the oldest dropped first
 # this run's name for its readings: a phone names it back beside the revision
 # it holds, and a reading made by any other run is never built on. every reading
 # carries it, so a phone also learns from it that the board has started again
 PHONE_EPOCH = secrets.token_hex(4)
-# rev -> (the card ids in board order, {id: fingerprint, or None once the card
-# has read two ways at that revision}), or None for a revision never built on
-_phone_kept: dict = {}
+
+
+def _order_mark(ids: list[str]) -> str | None:
+    """A short mark of the board's order (FNV-1a over the ids joined by a line
+    break, 8 hex characters), which the phone works out again over the order it
+    rebuilt and compares: any rebuild that did not come out as the board's
+    order is caught there and the whole board is asked for. None when an id is
+    not plain ASCII, which the phone's own arithmetic does not match."""
+    text = "\n".join(ids)
+    if not text.isascii():
+        return None
+    h = 0x811C9DC5
+    for byte in text.encode():
+        h = ((h ^ byte) * 0x01000193) & 0xFFFFFFFF
+    return f"{h:08x}"
+
+
+class PhoneJournal:
+    """What this run has sent the phones, kept so that any reading it made can
+    be built on, however long ago. A point is a revision, or the revision and
+    a half when something moved on a second reading at a revision a phone may
+    already hold, so a point is always later than the revision such a phone
+    names.
+
+    cards: id -> [fingerprint of the card as last sent, the point that
+    fingerprint last moved, the point the card came on the board]. removed: id
+    -> the point the card was seen gone (only for a card that is gone now).
+    shuffled: the last point at which cards changed places, or a card that had
+    been gone came back, which the new cards' places cannot rebuild; only then
+    is the whole order sent. ids: the order as of the last note. floor: the
+    earliest revision a phone may name and be built on: no reading this run
+    made is earlier, and a removal forgotten (PHONE_REMOVED_KEPT) raises it.
+
+    The board only adds a card (a new one, or one back from the Bin, which comes
+    back as new) and removes one; it never moves one. So the order is not kept
+    for each revision: a phone's cards, less the ones gone, with each new card
+    put after the card before it in the board's order now, are the board's
+    order, and when two readings' common cards come in another order the
+    journal says so (shuffled) and the whole order goes. Callers hold _lock."""
+
+    def __init__(self) -> None:
+        self.reset()
+        # the earliest revision a phone may name for the whole run, whatever is reset: past
+        # every revision handed out before the revision last went backwards
+        self.least: float = 0.0
+
+    def reset(self) -> None:
+        self.cards: dict = {}
+        self.removed: dict = {}
+        self.ids: list[str] = []
+        self.rev: int | None = None
+        self.floor: float | None = None
+        self.shuffled: float = 0.0
+        self.dupes = False
+
+    def note(self, rev: int, ids: list[str], marks: dict) -> None:
+        """What was sent at this revision: every reading that brings cards notes
+        what it sent, so a phone that comes to hold it can be built on."""
+        if self.rev is not None and rev < self.rev:
+            # the revision went backwards, which a run does not do: nothing held is trusted,
+            # then or once the revision has climbed past it again
+            self.least = max(self.least, self.rev + 0.5)
+            self.reset()
+            self.floor = rev + 0.5
+            self.rev = rev
+        if len(set(ids)) != len(ids):
+            # a board holding one id twice is drawn as it comes and never built on
+            self.reset()
+            self.dupes = True
+            self.rev = rev
+            return
+        if self.dupes:
+            self.dupes = False
+            self.floor = None
+        point: float = rev if self.rev is None or rev > self.rev else self.rev + 0.5
+        if self.floor is None:
+            self.floor = rev
+        was, now = set(self.ids), set(ids)
+        for i in self.ids:
+            if i not in now:
+                del self.cards[i]
+                self.removed[i] = point
+        while len(self.removed) > PHONE_REMOVED_KEPT:
+            dropped = self.removed.pop(next(iter(self.removed)))
+            self.floor = max(self.floor, dropped)
+        for i in ids:
+            entry = self.cards.get(i)
+            if entry is None:
+                self.cards[i] = [marks[i], point, point]
+                if self.removed.pop(i, None) is not None:
+                    self.shuffled = point
+            elif entry[0] != marks[i]:
+                entry[0], entry[1] = marks[i], point
+        if [i for i in self.ids if i in now] != [i for i in ids if i in was]:
+            self.shuffled = point
+        self.ids = list(ids)
+        self.rev = rev
+
+    def builds_on(self, held: int | None) -> bool:
+        """Whether a phone naming this revision can be sent only what moved since:
+        one this run made a reading at, and one the journal still has the
+        removals since."""
+        return (held is not None and not self.dupes and self.floor is not None and self.rev is not None
+                and max(self.floor, self.least) <= held <= self.rev)
+
+    def since(self, held: int) -> tuple[dict, list[str]]:
+        """What a phone holding the reading at held is sent: the answer's fields
+        beside the cards (delta, the revision built on; count; the ids gone
+        since; and either the whole order, ids, or where each new card sits,
+        after, its id to the id before it and "" for the first; and the mark of
+        the order, for the phone to check its rebuild by) and the ids of the
+        cards to send, in the board's order."""
+        ids = self.ids
+        out: dict = {"delta": held, "count": len(ids)}
+        gone = [i for i, at in self.removed.items() if at > held]
+        if gone:
+            out["gone"] = gone
+        if self.shuffled > held:
+            out["ids"] = ids
+        else:
+            after, prev = {}, ""
+            for i in ids:
+                if self.cards[i][2] > held:
+                    after[i] = prev
+                prev = i
+            if after:
+                out["after"] = after
+        mark = _order_mark(ids)
+        if mark is not None:
+            out["orderMark"] = mark
+        return out, [i for i in ids if self.cards[i][1] > held]
+
+
+_phone_journal = PhoneJournal()
+
 
 # The files the phone page loads, beside this one: the page (with the two sheets
 # it goes out with, PHONE_SHEETS), the shared scripts and sheets it asks for at
@@ -7921,10 +8080,13 @@ def _remote_reading() -> dict:
     return {"servers": _remote.status() if _remote is not None else {}}
 
 
-def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
+def _phone_state(since: int | None, ops: list[str], epoch: str = "", held: int | None = None) -> bytes:
     """The reading, as the bytes that are sent. Callers hold _lock and have
     swept the clocks. epoch is the run the phone's held reading came from,
-    named by a phone that can take the changed cards alone."""
+    named by a phone that can take the changed cards alone: since is the
+    revision it holds with a screen drawn from it, and held (with no since) the
+    revision of the cards it keeps from the last time it was open, which it
+    asks to be brought up to date from."""
     rev = _state.get("rev", 0)
     # the version the board shows, on every reading, changed or not: a phone
     # open across an update shows the new one in its heading, in place and with
@@ -7953,8 +8115,7 @@ def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
             ids.append(b["id"])
             texts.append(text)
             marks[b["id"]] = hashlib.blake2b(text.encode(), digest_size=16).digest()
-        base = _phone_kept.get(since) if epoch == PHONE_EPOCH else None
-        _phone_keep(rev, ids, marks)
+        _phone_journal.note(rev, ids, marks)
         out.update({
             "title": _state.get("title", "facilitator"),
             "tabs": _state.get("tabs", {"order": [], "closed": []}),
@@ -7963,11 +8124,14 @@ def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
             "trustedLanes": _trusted_lanes(),
             **({"folderTrouble": trouble} if (trouble := _folder_trouble_reading()) else {}),
         })
-        if base is None:
-            cards = texts
+        base = (since if since is not None else held) if epoch == PHONE_EPOCH else None
+        if _phone_journal.builds_on(base):
+            fields, send = _phone_journal.since(base)
+            out.update(fields)
+            wanted = set(send)
+            cards = [t for i, t in zip(ids, texts) if i in wanted]
         else:
-            out.update(_phone_delta(since, base, ids))
-            cards = [t for i, t in zip(ids, texts) if base[1].get(i) != marks[i]]
+            cards = texts
     if ops:
         out["ops"] = {op: _op_status(op) for op in ops if _op_id_ok(op)}
     body = json.dumps(out)
@@ -7976,28 +8140,6 @@ def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
         # as the last field exactly as json.dumps would have written them
         body = body[:-1] + ', "boxes": [' + ", ".join(cards) + "]}"
     return body.encode()
-
-
-def _phone_keep(rev: int, ids: list[str], marks: dict) -> None:
-    """What was sent at this revision, kept for the phones that come to hold it.
-    Read again at the same revision, a card that no longer reads the same is
-    marked as unknown there, so every phone holding that revision is sent it;
-    the board's order cannot move without a save, but if it ever did, nothing
-    would be built on that revision again."""
-    if rev not in _phone_kept:
-        _phone_kept[rev] = (ids, marks)
-        while len(_phone_kept) > PHONE_KEPT:
-            del _phone_kept[next(iter(_phone_kept))]
-        return
-    kept = _phone_kept[rev]
-    if kept is None:
-        return
-    if kept[0] != ids:
-        _phone_kept[rev] = None
-        return
-    for i, mark in marks.items():
-        if kept[1][i] != mark:
-            kept[1][i] = None
 
 
 def _phone_delta(since: int, base: tuple, ids: list[str]) -> dict:
@@ -8182,7 +8324,7 @@ def _ui_state() -> dict:
                 "worktree": b.get("worktree", ""),
                 "agentTs": b.get("agent_ts", 0),
                 # the name the agent gave whose reply last landed on the card
-                # (its code name, opus-irm15; an older operator's was its
+                # (its code name, opus-irm-15-1; an older operator's was its
                 # model's class), empty for a card no named agent has answered
                 "agent": b.get("agent", ""),
                 # the card's last COMPLETED reply, which is what the box over
@@ -8398,9 +8540,10 @@ def _desk_reading(reading: dict, since: int | None, epoch: str) -> bytes:
 
 
 def _desk_keep(rev: int, ids: list[str], marks: dict, field_marks: dict, keys_mark: bytes) -> None:
-    """_phone_keep for the desk's readings, with the reading's fields and their
-    order kept beside the cards by the same rule: one that reads another way
-    at a revision already kept is marked unknown there."""
+    """What the desk was sent at this revision, kept for the pages that come to
+    hold it, with the reading's fields and their order beside the cards: one
+    that reads another way at a revision already kept is marked unknown there.
+    (The phone's readings are kept as a journal instead, PhoneJournal.)"""
     if rev not in _desk_kept:
         _desk_kept[rev] = [ids, marks, dict(field_marks), keys_mark]
         while len(_desk_kept) > DESK_KEPT:
@@ -8717,16 +8860,20 @@ def _get_phone_state(q: Query, _):
     except ValueError:
         return 400, {"error": "bad revision"}
     ops = [op for op in q.one("ops").split(",") if op][:OP_ASK_MAX]
+    # the revision of the cards a phone kept since it was last open. one that
+    # is not a number is no revision to build on: the whole board comes
+    held_raw = q.one("held")
+    held = int(held_raw) if held_raw.isascii() and held_raw.isdigit() and len(held_raw) < 16 else None
     # the reading is made under the lock as one transaction, as a stateful
     # route's always is; compressing it, the longest step on a whole board,
     # waits until the lock is let go
-    body = _run_state_request(_phone_reading, since, ops, q.one("delta"))
+    body = _run_state_request(_phone_reading, since, ops, q.one("delta"), held)
     return _phone_answer(body, _takes_gzip(q.accept_encoding))
 
 
-def _phone_reading(since: int | None, ops: list[str], epoch: str) -> bytes:
+def _phone_reading(since: int | None, ops: list[str], epoch: str, held: int | None = None) -> bytes:
     _sweep_clocks()
-    return _phone_state(since, ops, epoch)
+    return _phone_state(since, ops, epoch, held)
 
 
 def _get_op(q: Query, _):
@@ -8851,7 +8998,7 @@ def _get_fresh(q: Query, _):
         # the section the card stands in, when the person put it there, since
         # the claim or before it (filed, as /wait has it)
         filed = _section_of(fbox)
-        return 200, *_snapshot({"box": fbid, "messages": [m["text"] for m in fresh],
+        return 200, *_snapshot({"box": fbid, **_named_by_board(fbox), "messages": [m["text"] for m in fresh],
                                 "message_via": [m.get("via") for m in fresh],
                                 "message_by": [_sender(m).get("by") for m in fresh],
                                 "message_agent": [_sender(m).get("agent") for m in fresh],
@@ -10112,7 +10259,7 @@ def _wait_poll(project: str):
                 _debug("claim", bid, project=_lane_word(project), token=bool(token))
                 _save()
                 payload = {
-                    "box": bid, "title": box["title"],
+                    "box": bid, "title": box["title"], **_named_by_board(box),
                     "messages": [m["text"] for m in box["pending"]],
                     # where each message was typed, one entry per
                     # message in the same order: "mini" for the small

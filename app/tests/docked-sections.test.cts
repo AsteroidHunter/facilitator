@@ -8,7 +8,7 @@ const ROOT = path.resolve(__dirname, '..');
 const source: (name: string) => string = name => readFileSync(path.join(ROOT, name), 'utf8');
 function node(): DockedSectionsNode {
   const classes = new Set(), attrs = new Map();
-  return { style: {}, dataset: {}, hidden: false, listeners: {},
+  return { style: {}, dataset: {}, hidden: false, listeners: {}, children: [],
     classList: { contains: c => classes.has(c), add: (...cs) => cs.forEach(c => classes.add(c)),
       remove: (...cs) => cs.forEach(c => classes.delete(c)),
       toggle(c, on) { if (on) classes.add(c); else classes.delete(c); } },

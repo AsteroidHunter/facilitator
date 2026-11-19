@@ -135,8 +135,9 @@ gives in the program's table entry:
 
 A prompt that holds the words "say nothing" ends its turn at once, with no message.
   FAKE_ACP_POST_REPLY      "1": before its final message, post a reply of its own to the card
-                           the prompt names (its first line "Card ID: title"), with the
-                           board at FAKE_ACP_BOARD and its key in the file FAKE_ACP_KEY_FILE,
+                           the prompt names (its first line "Card ID: title", or "Card ID, named by
+                           the board: title"), with the board at FAKE_ACP_BOARD and its key in the
+                           file FAKE_ACP_KEY_FILE,
                            as an agent that answers a card itself
   FAKE_ACP_WAY             how it offers to pick up a conversation again: "resume" offers
                            session/resume (and session/load), "load" offers session/load only,
@@ -890,7 +891,7 @@ def handoff_turn(ident, path, text=""):
 def post_own_reply(text, words):
     """Post a reply to the card the prompt names, the way an agent answers a card itself."""
     named = next((line for line in text.splitlines() if line.startswith("Card ")), None)
-    card = named.split(":")[0].split()[1] if named else None
+    card = named.split(":")[0].split()[1].rstrip(",") if named else None
     if not card:
         return
     key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
@@ -961,7 +962,7 @@ def answer_bundle(text):
 
 def card_of(text):
     named = next((line for line in text.splitlines() if line.startswith("Card ")), None)
-    return named.split(":")[0].split()[1] if named else None
+    return named.split(":")[0].split()[1].rstrip(",") if named else None
 
 
 def named_after(last, words):

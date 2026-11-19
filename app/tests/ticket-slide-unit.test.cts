@@ -14,21 +14,37 @@ const vm: typeof import("node:vm") = require("node:vm");
 const LOGIC = fs.readFileSync(path.join(__dirname, "..", "card-logic.js"), "utf8");
 
 type Slide = { frames: Keyframe[]; options: KeyframeAnimationOptions; startTime: number | null;
-  playState: string; cancelled: boolean; cancel(): void; addEventListener(type: string, fn: () => void): void };
-type Page = { slides: Slide[]; sheet: { style: { transform?: string } }; clock: { now: number; real: number };
-  move(view: string): void; ease(p: number): number; ctx: import("node:vm").Context };
+  playState: string; cancelled: boolean; cancel(): void; addEventListener(type: string, fn: () => void): void;
+  finish(): void };
+type Marks = { contains(name: string): boolean; add(name: string): void; toggle(name: string, on?: boolean): boolean };
+type Page = { slides: Slide[]; sheet: { style: { transform?: string }; classList: Marks }; clock: { now: number; real: number };
+  move(view: string): void; ease(p: number): number; ctx: import("node:vm").Context;
+  // which of the four sections the sheet is drawing: the ones marked .tikon
+  drawn(): boolean[] };
 
 // card-logic.js on a page with the sheet at rest on `view`: the document timeline's
 // clock (now) and the real time (real) are set by each test
 function page(view = "todo"): Page {
   const slides: Slide[] = [];
   const clock = { now: 0, real: 0 };
+  // the marks on an element, as classList holds them
+  const marks = (): Marks => {
+    const set = new Set<string>();
+    return { contains: n => set.has(n), add: n => { set.add(n); },
+      toggle: (n, on = !set.has(n)) => { if (on) set.add(n); else set.delete(n); return on; } };
+  };
+  const panes = [0, 1, 2, 3].map(() => ({ classList: marks() }));
   const sheet = {
     style: {} as { transform?: string },
+    classList: marks(),
+    children: panes,
     getBoundingClientRect: () => ({ width: 400 }),
     animate(frames: Keyframe[], options: KeyframeAnimationOptions) {
+      const listeners: Record<string, Array<() => void>> = {};
       const s: Slide = { frames, options, startTime: null, playState: "running", cancelled: false,
-        cancel() { s.cancelled = true; s.playState = "idle"; }, addEventListener() {} };
+        cancel() { s.cancelled = true; s.playState = "idle"; },
+        addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+        finish() { s.playState = "finished"; for (const fn of listeners.finish || []) fn(); } };
       slides.push(s);
       return s;
     },
@@ -47,7 +63,8 @@ function page(view = "todo"): Page {
   });
   vm.runInContext(LOGIC, ctx);
   ctx.moveTicketSheet(view, false);
-  return { slides, sheet, clock, ctx, move: v => ctx.moveTicketSheet(v, true), ease: p => ctx.tikEase(p) };
+  return { slides, sheet, clock, ctx, move: v => ctx.moveTicketSheet(v, true), ease: p => ctx.tikEase(p),
+    drawn: () => panes.map(p => p.classList.contains("tikon")) };
 }
 // where a slide has the sheet at time t, in sections, as the browser draws its
 // keyframes: evenly spaced and straight between, from its start time
@@ -220,4 +237,68 @@ test("a move with no motion drops the slide in flight", () => {
   f.clock.now = 1100; f.clock.real = 1100;
   f.move("deferred");
   assert.deepEqual(plain(f.slides[1].frames), [{ transform: "translateX(-300%)" }, { transform: "translateX(-200%)" }]);
+});
+
+// the phone's stylesheet keeps a section the sheet is not drawing out of style and layout
+// (content-visibility, on .tikpane without .tikon under .tikcut), so the sections drawn are the
+// one the sheet stands at, and while it slides every one from where it is to where it is going
+test("at rest only the section the sheet stands at is drawn", () => {
+  const f = page("done");
+  assert.equal(f.sheet.classList.contains("tikcut"), true);
+  assert.deepEqual(f.drawn(), [false, false, false, true]);
+  f.ctx.moveTicketSheet("docked", false);
+  assert.deepEqual(f.drawn(), [false, true, false, false]);
+});
+
+test("a slide draws every section it crosses, and only the one it lands on once it ends", () => {
+  const f = page("todo");
+  f.clock.now = 1000; f.clock.real = 1000;
+  f.move("done");
+  assert.deepEqual(f.drawn(), [true, true, true, true], "Docked and Deferred are crossed on the way to Done");
+  f.slides[0].finish();
+  assert.deepEqual(f.drawn(), [false, false, false, true]);
+
+  f.move("docked");
+  assert.deepEqual(f.drawn(), [false, true, true, true], "from Done, back across Deferred to Docked");
+  f.slides[1].finish();
+  assert.deepEqual(f.drawn(), [false, true, false, false]);
+  f.move("deferred");
+  assert.deepEqual(f.drawn(), [false, true, true, false], "one section on, only the two are drawn");
+});
+
+test("a joined or turned slide keeps what it was drawing until the last one ends", () => {
+  const f = page("todo");
+  f.clock.now = 1000; f.clock.real = 1000;
+  f.move("docked");
+  f.slides[0].startTime = 1016;
+  f.clock.now = 1116; f.clock.real = 1146;
+  f.move("done");                                   // joined: Deferred and Done come on as well
+  assert.deepEqual(f.drawn(), [true, true, true, true]);
+  f.clock.now = 1216; f.clock.real = 1246;
+  f.move("todo");                                   // turned round
+  assert.deepEqual(f.drawn(), [true, true, true, true], "nothing is taken away while the slide is out");
+  f.slides[f.slides.length - 1].finish();
+  assert.deepEqual(f.drawn(), [true, false, false, false]);
+});
+
+test("a slide that was cancelled never ends the one that replaced it", () => {
+  const f = page("todo");
+  f.clock.now = 1000; f.clock.real = 1000;
+  f.move("docked");
+  f.slides[0].startTime = 1016;
+  f.slides[0].playState = "finished";
+  f.clock.now = 1300; f.clock.real = 1300;
+  f.move("done");
+  f.slides[0].finish();                              // the old one's end, after the new one began
+  assert.deepEqual(f.drawn(), [false, true, true, true], "from Docked across Deferred to Done");
+  f.slides[1].finish();
+  assert.deepEqual(f.drawn(), [false, false, false, true]);
+});
+
+test("a move with no motion draws only its section, whatever was in flight", () => {
+  const f = page("todo");
+  f.clock.now = 1000; f.clock.real = 1000;
+  f.move("done");
+  f.ctx.moveTicketSheet("deferred", false);
+  assert.deepEqual(f.drawn(), [false, false, true, false]);
 });

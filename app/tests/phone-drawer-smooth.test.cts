@@ -261,7 +261,8 @@ test("the list leaves the screen after a held close lands, not before", () => {
 test("the arrows fade on a fraction of their own, which no ticket inherits, on the drawer's clock", () => {
   // nothing the list moves by is inherited: each change would restyle every ticket
   for (const [, name, body] of CSS.matchAll(/@property\s+(--[\w-]+)\s*\{([^}]*)\}/g))
-    if (/^--(list-v|drawer-run-ms|drawer-run-ease)$/.test(name)) assert.match(body, /inherits:\s*false/, `${name} is not inherited`);
+    if (/^--(list-v|drawer-run-ms|drawer-run-ease|menuwait)$/.test(name)) assert.match(body, /inherits:\s*false/, `${name} is not inherited`);
+  assert.match(CSS, /@property\s+--menuwait\s*\{/, "the wait before a shut list goes out of sight is registered, so its switch to 0s restyles nothing under it");
   assert.doesNotMatch(CSS, /--drawer-arrow-v/, "no inherited arrow value is left");
   // the arrows' strength is their own fraction, the disabled one a share of it
   assert.equal(rule("#tickets #tikhead .tik-page").opacity, "var(--list-v)");
@@ -331,4 +332,14 @@ test("a reading that falls due while the list moves waits, and is read once it h
   moving = false;
   timers.shift()!.fn();
   assert.deepEqual(reads, ["read"], "read once the list has landed");
+});
+
+// ---- 4. the sections the list is not showing stay out of layout ----------------
+test("a section the sheet is not at, and not crossing, is out of style and layout, with its box and scroll place kept", () => {
+  // card-logic.js marks the sections it draws .tikon and the sheet .tikcut (ticket-slide-unit.test.cts);
+  // before the first mark every section is drawn, as the stylesheet alone would have it
+  const cut = rule("#tiksheet.tikcut > .tikpane:not(.tikon)");
+  assert.equal(cut["content-visibility"], "hidden");
+  assert.equal(cut.display, undefined, "display:none would take the section out of the sheet's row and lose its place");
+  assert.equal(rule(".tikpane")["content-visibility"], undefined, "a section is drawn until the sheet is cut");
 });

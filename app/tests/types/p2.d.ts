@@ -150,6 +150,7 @@ interface PhoneDrawerSectionKeysNode {
   style: Record<string, string>;
   dataset: Record<string, string>;
   inert: boolean;
+  children: unknown[];
   cm?: boolean;
   field?: boolean;
   tabIndex?: number;

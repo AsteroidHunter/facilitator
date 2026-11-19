@@ -773,11 +773,25 @@ interface DictationOpusRun {
   close(): void;
 }
 // the page's Opus encoder: ok says whether this browser's passed its self-test (false until
-// check, which runs once and answers it, has), and make an encoder for one listening
+// check, which runs once and answers it, has) and an encoder made beforehand is ready, make an
+// encoder, take hands the ready one to a listening, and listening says one opened or is over
 interface DictationOpus {
   ok(): boolean;
   check(): Promise<boolean>;
   make(onPacket: (bytes: Uint8Array, pcm: number) => void, onError: (error: unknown) => void): DictationOpusRun;
+  take(onPacket: (bytes: Uint8Array, pcm: number) => void, onError: (error: unknown) => void): DictationOpusRun;
+  listening(on: boolean): void;
+}
+// the encoder made for the next listening (opusEncoder): ready once it has given a packet, failed
+// once it has failed, the packets it gave before it was taken, and the listening's own two calls
+// once it is taken
+interface DictationOpusSpare {
+  run: DictationOpusRun | null;
+  ready: boolean;
+  failed: boolean;
+  packets: DictationPacket[];
+  onPacket: ((bytes: Uint8Array, pcm: number) => void) | null;
+  onError: ((error: unknown) => void) | null;
 }
 // one Opus packet of a listening waiting to be posted: its bytes, led by its length, and the
 // size in bytes of the 16-bit audio it stands for
@@ -798,7 +812,7 @@ interface DictationSessionOptions {
   mic(): Promise<DictationMic>;
   // the browser's Opus encoder, when the page has one: a page that has one that works asks the
   // board for Opus (audio=opus) and sends its pieces as Opus when the board says it takes them
-  opus?: Pick<DictationOpus, "ok" | "make">;
+  opus?: Pick<DictationOpus, "ok" | "take" | "listening">;
   // how loud each piece of the microphone's audio heard while listening is (its root
   // mean square, 0 to 1), which the record button's red follows
   sound?(level: number): void;
@@ -907,6 +921,7 @@ interface DictationRun {
 interface DictationAudio {
   prime(): void;
   rest(): void;
+  running(): boolean;
   context(): AudioContext;
   worklet(context: AudioContext): Promise<void>;
 }
@@ -1005,6 +1020,8 @@ interface DictationApi {
   OPUS: { codec: string; sampleRate: number; numberOfChannels: number; bitrate: number };
   FLUSH_MS: number;
   CHECK_MS: number;
+  WARM_MS: number;
+  SPARE_MS: number;
   PACKET_MAX: number;
   LINES: Record<string, string>;
   SETTINGS_WORDS: Record<string, string>;
@@ -1029,7 +1046,7 @@ interface DictationApi {
   fillLevel(voice: number): number;
   spaceHold(options: SpaceHoldOptions): SpaceHold;
   pressHold(options: PressHoldOptions): PressHold;
-  opusEncoder(win: Window & typeof globalThis, clock: DictationClock): DictationOpus;
+  opusEncoder(win: Window & typeof globalThis, clock: DictationClock, idle?: () => boolean): DictationOpus;
   session(options: DictationSessionOptions): DictationSession;
   wire(page: DictationPage, env?: DictationEnv): DictationWiring;
   settings(parts: SpeechSettingsParts, options?: SpeechSettingsOptions): { read(): Promise<void> };

@@ -2908,6 +2908,21 @@ function tikSheetSection(sheet: HTMLElement){
   const w = sheet.getBoundingClientRect().width || 1;
   return -tx / w;
 }
+// the sections the sheet draws are marked .tikon, from section `lo` to `hi`, and the sheet .tikcut
+// from then on, so that the phone's stylesheet (m.html) keeps the others out of style and layout:
+// the list's open and shut would otherwise restyle every row of all four. at rest that is the
+// one section the sheet stands at, on a travel the ones it crosses. `grow` is a travel joined or
+// turned round mid-way: the sections already drawn stay, and every one between them and `lo`
+// to `hi` is drawn too
+function tikDrawSections(sheet: HTMLElement, lo: number, hi: number, grow = false){
+  const panes = sheet.children;
+  if (grow){
+    for (let k = 0; k < panes.length; k++)
+      if (panes[k].classList.contains("tikon")){ lo = Math.min(lo, k); hi = Math.max(hi, k); }
+  }
+  sheet.classList.toggle("tikcut", true);
+  for (let k = 0; k < panes.length; k++) panes[k].classList.toggle("tikon", k >= lo && k <= hi);
+}
 function moveTicketSheet(view: string, animate: boolean){
   const sheet = document.getElementById("tiksheet");
   if (!sheet) return;
@@ -2919,14 +2934,20 @@ function moveTicketSheet(view: string, animate: boolean){
     tikTravel = null;
     sheet.style.transform = "translateX(" + targetPct + "%)";
     tikShownView = view;
+    tikDrawSections(sheet, i, i);
     return;
   }
-  if (tikJoinTravel(sheet, i)){ tikShownView = view; return; }
+  if (tikJoinTravel(sheet, i)){
+    tikShownView = view;
+    tikDrawSections(sheet, i, i, true);
+    return;
+  }
   const fromPct = -tikSheetSection(sheet) * 100;   // live, before the cancel below
   if (tikSheetAnim) tikSheetAnim.cancel();
   sheet.style.transform = "translateX(" + targetPct + "%)";   // the resting state after the run
   const dist = Math.abs(i - (-fromPct / 100)) || 1;
   const dur = Math.min(TIK_TRAVEL_MAX, TIK_TRAVEL_PER * dist) * 1000;
+  tikDrawSections(sheet, Math.floor(Math.min(-fromPct / 100, i)), Math.ceil(Math.max(-fromPct / 100, i)));
   const anim = tikSheetAnim = sheet.animate(
     [{ transform: "translateX(" + fromPct + "%)" }, { transform: "translateX(" + targetPct + "%)" }],
     { duration: dur, easing: TIK_EASE });
@@ -2936,7 +2957,13 @@ function moveTicketSheet(view: string, animate: boolean){
   tikShownView = view;
 }
 function tikSheetEnds(anim: Animation){
-  anim.addEventListener("finish", () => { if (tikSheetAnim === anim){ tikSheetAnim = null; tikTravel = null; } });
+  anim.addEventListener("finish", () => {
+    if (tikSheetAnim !== anim) return;
+    tikSheetAnim = null; tikTravel = null;
+    const at = Math.max(0, TICKET_VIEWS.indexOf(tikShownView as string));
+    const sheet = document.getElementById("tiksheet");
+    if (sheet) tikDrawSections(sheet, at, at);
+  });
 }
 // the board's ease (TIK_EASE) at progress p through a step: 0 before it, 1 after.
 // the curve's x is found by halving, and its y read off there
@@ -12832,7 +12859,12 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   // width is kept, and is the box's again as it comes back, until the page
   // says another; on the phone the height it was laid out at (--mb-page) comes
   // back with it. a picture zoomed in it goes back to its fit, carried there
-  // as the box shrinks, and expanded again it opens fitted
+  // as the box shrinks, and expanded again it opens fitted. words that are
+  // one picture and nothing else open on it shown alone (view.solo), as a tap
+  // on it opens them, so it stands in one place from the first frame: shown
+  // in the words it sat at their top, and the first tap on it moved it to the
+  // middle (view.picture). it gives way to the words as the box lands back,
+  // as a tapped one does
   view.big = false;
   view.expand = on => {
     on = !!on;
@@ -12840,6 +12872,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     view.big = on;
     zoomOff(!on);
     el.classList.toggle("big", on);
+    if (on && !view.alone){ const lone = lonePicture(); if (lone) view.solo!(lone); }
     saveSet();
     if (grow){
       grow.innerHTML = on ? MAGIC_SHRINK : MAGIC_GROW;
@@ -12857,25 +12890,45 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     }
     fitDesign();
   };
+  // the picture a markdown box's words are made of, with no word and nothing
+  // else drawn beside it but its download button, or null
+  const lonePicture = () => {
+    const words = view.body.querySelector<HTMLElement>(".mbtext");
+    if (!words || words.textContent!.trim()) return null;
+    const drawn = [...words.querySelectorAll<HTMLElement>("img, svg, video, audio, iframe, canvas, hr, input")].filter(n => !n.closest(".dlbtn"));
+    return drawn.length === 1 && drawn[0].matches("img.shot") ? drawn[0] as HTMLImageElement : null;
+  };
   // a picture in the words shown alone (img), edge to edge in the body as an
   // image box shows its own (.mbimg), where it zooms the same way; the words
   // stay under it, hidden, at the scroll they had (.alone in card-tokens.css),
-  // and have it again once it goes (null)
+  // and have it again once it goes (null). it is the words' own picture, moved
+  // out of them already loaded and decoded, so it is drawn the frame it is
+  // shown: a copy would be fetched again (the board sends pictures never to be
+  // kept) and the box would stand empty until it came. a copy at its size
+  // (stand) holds its place in the words, which are measured at their own
+  // height under it (view.want), and it goes back there as it goes
   view.alone = null;
+  let stand: HTMLImageElement | null = null;
   view.solo = img => {
-    const b = view.body, words = b.querySelector(".mbtext");
+    const b = view.body, words = b.querySelector(".mbtext"), was = view.alone;
     zoomOff(false);
+    if (was){
+      if (z.grow){ z.grow.cancel(); z.grow = null; }
+      saveDrop(was);
+      was.className = stand!.className; was.removeAttribute("draggable");
+      if (stand!.isConnected) stand!.replaceWith(was); else was.remove();
+      view.alone = stand = null;
+    }
     if (img && words){
-      if (view.alone){ saveDrop(view.alone); view.alone.remove(); }
-      else { view.wordsTop = b.scrollTop; b.classList.add("alone"); }
-      const pic = view.alone = h("img", "mbimg");
-      pic.alt = img.alt || ""; pic.draggable = false;
-      pic.src = img.currentSrc || img.src;
+      if (!was){ view.wordsTop = b.scrollTop; b.classList.add("alone"); }
+      stand = img.cloneNode() as HTMLImageElement;
+      if (img.naturalWidth){ stand.width = img.naturalWidth; stand.height = img.naturalHeight; stand.style.height = "auto"; }
+      img.replaceWith(stand);
+      const pic = view.alone = img;
+      pic.className = "mbimg"; pic.draggable = false;
       b.appendChild(pic);
       saveAdd(pic);
-    } else if (view.alone){
-      saveDrop(view.alone);
-      view.alone.remove(); view.alone = null;
+    } else if (was){
       b.classList.remove("alone");
       b.scrollTop = view.wordsTop || 0;
     }

@@ -323,6 +323,7 @@ interface DockedSectionsNode {
   style: Record<string, string>;
   dataset: Record<string, string>;
   hidden: boolean;
+  children: unknown[];
   listeners: Record<string, () => void>;
   classList: { contains(c: string): boolean; add(...cs: string[]): void; remove(...cs: string[]): void; toggle(c: string, on?: boolean): void };
   getAttribute(k: string): string | undefined;
@@ -376,6 +377,7 @@ interface DockedArrowsElement {
   animations: DockedArrowsAnimation[];
   dataset: Record<string, string>;
   inert: boolean;
+  children: unknown[];
   offsetLeft: number;
   offsetWidth: number;
   clientHeight: number;
@@ -466,6 +468,7 @@ interface DockedReplyKeysNode {
   tick(): void;
   closest(): DockedReplyKeysNode | null;
   focus(): void;
+  children: DockedReplyKeysNode[];
   rows?: DockedReplyKeysNode[];
   querySelectorAll?: () => DockedReplyKeysNode[] | undefined;
   scrollIntoView?: () => void;

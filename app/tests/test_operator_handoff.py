@@ -469,7 +469,7 @@ class Handoff(unittest.TestCase):
         kept = (entry.get("fresh") or {}).get("entry") or {}
         return kept.get("told") or entry.get("told")
 
-    def first_prompt(self, lane, folder, card, title="Second", text=HANDOFF, previous="haiku-irm06"):
+    def first_prompt(self, lane, folder, card, title="Second", text=HANDOFF, previous="haiku-irm-06-1"):
         """The first prompt of a conversation started from text, up to the card's words: what it is (named as the
         record says it was told, with the date code of the day it was handed the card), the line naming the
         conversation it continues (previous), the text."""
@@ -477,7 +477,7 @@ class Handoff(unittest.TestCase):
         return (lanes.intro_text(folder.name, lane, told["name"], told["day"]) + "\n\n" + lanes.previous_line(previous)
                 + "\n\n" + text.strip() + "\n\nCard %s: %s\n\n" % (card, title))
 
-    def doc_of(self, handoffs, lane, name="haiku-irm06", at=LATER):
+    def doc_of(self, handoffs, lane, name="haiku-irm-06-1", at=LATER):
         """The handoff doc's path the operator names at the epoch seconds at,
         for the conversation named name (started() starts haiku, on Nov 6)."""
         stamp = time.localtime(at)
@@ -614,19 +614,19 @@ class Handoff(unittest.TestCase):
         moved = self.entry(lane)
         self.assertEqual(moved["past_sessions"], ["fake-session-1"])
         self.assertIsNone(moved["fresh"])
-        self.assertEqual((before["name"], moved["name"]), ("haiku-irm06", "opus-irm06"))
-        self.assertEqual((before["names"], moved["names"]), (["haiku-irm06"], ["haiku-irm06", "opus-irm06"]))
+        self.assertEqual((before["name"], moved["name"]), ("haiku-irm-06-1", "opus-irm-06-1"))
+        self.assertEqual((before["names"], moved["names"]), (["haiku-irm-06-1"], ["haiku-irm-06-1", "opus-irm-06-1"]))
         self.assertEqual((moved["state"], moved["introduced"], moved["started"]), ("running", True, LATER))
         self.assertNotIn("release checklist", (self.folder / "agents.json").read_text())
         # the next card goes on in the new conversation, and nothing is said again
         card = self.say(lane, "Third", "words of the third card")
         self.assertEqual(self.reply_of(card), "ECHO: words of the third card")
         self.assertTrue(self.prompts_seen()[-1].startswith("Card %s:" % card))
-        self.assertEqual(sum(lanes.previous_line("haiku-irm06") in p for p in self.prompts_seen()), 1)
+        self.assertEqual(sum(lanes.previous_line("haiku-irm-06-1") in p for p in self.prompts_seen()), 1)
 
     def test_a_second_conversation_of_a_model_on_a_day_takes_the_second_name_and_names_the_one_it_continues(self):
         mine, lane, folder = self.started("again-name")
-        self.assertEqual(self.entry(lane)["name"], "haiku-irm06")
+        self.assertEqual(self.entry(lane)["name"], "haiku-irm-06-1")
         mine.model = "haiku"        # the new conversation runs on the same model, the same day
         self.assertTrue(mine.start_fresh(lane, HANDOFF))
         with mock.patch.object(lanes, "now", lambda: LATER):
@@ -634,15 +634,15 @@ class Handoff(unittest.TestCase):
             self.assertEqual(self.reply_of(card), "ECHO: words of the second card")
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
         moved = self.entry(lane)
-        again = lanes.agent_names.again("haiku-irm06", 2)
-        self.assertEqual(again, "haiku-irm06.2")
-        self.assertEqual((moved["name"], moved["names"]), (again, ["haiku-irm06", again]))
-        self.assertEqual(moved["told"], {"name": again, "day": "irm06"})
+        again = lanes.agent_names.joined("haiku", "irm-06", 2)
+        self.assertEqual(again, "haiku-irm-06-2")
+        self.assertEqual((moved["name"], moved["names"]), (again, ["haiku-irm-06-1", again]))
+        self.assertEqual(moved["told"], {"name": again, "day": "irm-06"})
         # its first message says what it is, named so, and names the conversation it continues
         first = self.prompts_seen()[-1]
         self.assertTrue(first.startswith(self.first_prompt(lane, folder, card)), first)
-        self.assertIn("Your code name is haiku-irm06.2:", first)
-        self.assertIn("This project's previous conversation, haiku-irm06, has ended, and this one continues its work.",
+        self.assertIn("Your code name is haiku-irm-06-2:", first)
+        self.assertIn("This project's previous conversation, haiku-irm-06-1, has ended, and this one continues its work.",
                       first)
 
     def test_the_conversation_a_handoff_continues_is_named_only_when_it_has_a_code_name(self):
@@ -666,8 +666,8 @@ class Handoff(unittest.TestCase):
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 10))
         during = self.entry(lane)
         # the record stays on the previous conversation, whose name it keeps, and lists the new one's already
-        self.assertEqual((during["name"], during["names"]), ("haiku-irm06", ["haiku-irm06", "haiku-irm06.2"]))
-        self.assertEqual(during["fresh"]["entry"]["name"], "haiku-irm06.2")
+        self.assertEqual((during["name"], during["names"]), ("haiku-irm-06-1", ["haiku-irm-06-1", "haiku-irm-06-2"]))
+        self.assertEqual(during["fresh"]["entry"]["name"], "haiku-irm-06-2")
         mine.close_all()
         # a restart brings the new conversation back with the name it was given; nothing is given a second time
         again = self.generation()
@@ -676,7 +676,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(again.running(), [lane], again.notes)
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 20))
         moved = self.entry(lane)
-        self.assertEqual((moved["name"], moved["names"]), ("haiku-irm06.2", ["haiku-irm06", "haiku-irm06.2"]))
+        self.assertEqual((moved["name"], moved["names"]), ("haiku-irm-06-2", ["haiku-irm-06-1", "haiku-irm-06-2"]))
 
     # -- commit
     def test_the_record_moves_to_the_new_conversation_only_once_its_first_turn_ends(self):
@@ -995,7 +995,7 @@ class Handoff(unittest.TestCase):
         card = self.say(lane, "Third", "words of the third card")
         self.assertEqual(self.reply_of(card), "ECHO: words of the third card")
         self.assertTrue(self.prompts_seen()[-1].startswith("Facilitator's operator now gives each conversation a "
-                                                           "code name.\n- Your code name is haiku-irm06:"),
+                                                           "code name.\n- Your code name is haiku-irm-06-1:"),
                         self.prompts_seen()[-1])
         self.assertTrue(until(lambda: self.stage(lane) == "due", 10))
         self.assertEqual(self.said(mine, "a handoff is due for lane %s" % lane), 2)
@@ -1176,7 +1176,7 @@ class Handoff(unittest.TestCase):
         mine, lane, folder, handoffs = self.writes("written", "blocked")
         self.assertEqual(handoffs, (self.folder / "handoffs" / lane).resolve())
         name = mine._running[lane].name
-        self.assertEqual(name, "haiku-irm06")
+        self.assertEqual(name, "haiku-irm-06-1")
         before = self.posts()
         with mock.patch.object(lanes, "now", lambda: LATER):
             card = self.due_now(lane)
@@ -1205,7 +1205,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(asked, [lanes.cards.handoff_text(75, 67, str(self.skill), str(doc),
                                                           time.strftime("%Y%m%d", at), name=name)])
         # the writer is told its code name, and to name itself as the doc's author and others by theirs
-        self.assertIn("Your code name is haiku-irm06. Name yourself by it as the author in the doc's description, "
+        self.assertIn("Your code name is haiku-irm-06-1. Name yourself by it as the author in the doc's description, "
                       "and name earlier conversations and workers by their code names", asked[0])
         self.assertIn('links:\n  - "[[handover]]"\ncreated: %s\n' % time.strftime("%Y%m%d", at), asked[0])
         self.assertEqual(self.prompts_seen()[-1], asked[0])
@@ -1510,7 +1510,7 @@ class Handoff(unittest.TestCase):
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
         moved = self.entry(lane)
         self.assertEqual((moved["past_sessions"], moved["fresh"], moved["handoff"]), (["fake-session-1"], None, None))
-        self.assertEqual(moved["name"], "opus-irm06")
+        self.assertEqual(moved["name"], "opus-irm-06-1")
         self.assertEqual((moved["state"], moved["introduced"]), ("running", True))
         self.assertEqual(self.posts(), {**posts, card: 1, second: 1})
         self.assertTrue(any("the record moved to it" in n for n in mine.notes), mine.notes)
@@ -2164,7 +2164,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual(lanes.mid_turn(self.folder), [])
 
     # -- the switch doc: the setting moves the project to the other agent, and the old agent writes the doc
-    OLD_NAMES = {"claude": "haiku-irm06", "codex": "astra-irm06"}        # each stand-in's code name on Nov 6
+    OLD_NAMES = {"claude": "haiku-irm-06-1", "codex": "astra-irm-06-1"}        # each stand-in's code name on Nov 6
     ASKS = {"claude": "gpt-6-astra", "codex": ""}       # the setting that moves the project away from each: Codex's
     #                                                     model, and Default, which is Claude Code
     LABELS = {"claude": "Codex", "codex": "Claude Code"}        # the agent the work moves to
@@ -2295,7 +2295,7 @@ class Handoff(unittest.TestCase):
         self.wants(mine, lane, folder)
         self.assertEqual(self.reply_of(card), "ECHO: words after the quiet")
         first = self.prompts_seen()[-1]
-        self.assertTrue(first.startswith(self.first_prompt(lane, folder, card, text=DOC, previous="astra-irm06")), first)
+        self.assertTrue(first.startswith(self.first_prompt(lane, folder, card, text=DOC, previous="astra-irm-06-1")), first)
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-1", 10), self.entry(lane))
         self.assertEqual((self.entry(lane)["agent"], self.entry(lane)["past_sessions"]), ("claude", ["fake-codex-1"]))
         time.sleep(2)
@@ -2536,7 +2536,7 @@ class Handoff(unittest.TestCase):
 
     def read_back_runs(self, old):
         mine, lane, folder, entry, handoffs, path = self.off_with_two_cards("readback-" + old, old)
-        stale = handoffs / "conversation-opus-irm01-20261101-010101.txt"
+        stale = handoffs / "conversation-opus-irm-01-1-20261101-010101.txt"
         stale.write_text("left by a run that was cut off")
         kept = handoffs / "conversation-notes.md"
         kept.write_text("not a read-back file")
@@ -3277,13 +3277,13 @@ class Moment(unittest.TestCase):
     def test_the_doc_is_named_for_the_day_the_lane_the_code_name_and_the_time_and_never_taken(self):
         folder = self.mine.handoffs
         at = time.localtime(LATER)
-        first = os.path.join(folder, "handoff-%s-demo-opus-irm15-auto-%s.md" % (time.strftime("%Y%m%d", at),
+        first = os.path.join(folder, "handoff-%s-demo-opus-irm-15-1-auto-%s.md" % (time.strftime("%Y%m%d", at),
                                                                                time.strftime("%H%M", at)))
-        self.assertEqual(lanes._doc_path(folder, "demo", "opus-irm15", LATER), first)
+        self.assertEqual(lanes._doc_path(folder, "demo", "opus-irm-15-1", LATER), first)
         Path(first).write_text("taken")
-        self.assertEqual(lanes._doc_path(folder, "demo", "opus-irm15", LATER), first[:-3] + "-2.md")
+        self.assertEqual(lanes._doc_path(folder, "demo", "opus-irm-15-1", LATER), first[:-3] + "-2.md")
         os.symlink("/nowhere", first[:-3] + "-2.md")       # a dangling link takes the name too
-        self.assertEqual(lanes._doc_path(folder, "demo", "opus-irm15", LATER), first[:-3] + "-3.md")
+        self.assertEqual(lanes._doc_path(folder, "demo", "opus-irm-15-1", LATER), first[:-3] + "-3.md")
         self.assertTrue(lanes._doc_path(folder, "demo", None, LATER).endswith("-demo-agent-auto-%s.md"
                                                                               % time.strftime("%H%M", at)))
 
@@ -3599,10 +3599,10 @@ class Switching(unittest.TestCase):
                                         "codex": {"label": "Codex", "plan": "ChatGPT", "limit_error": "codex"}},
                                  note=self.notes.append)
         self.lanes.setting = "gpt-6-astra"          # the setting asks for Codex, which this conversation is not on
-        self.lanes.record.put({"lane": "demo", "name": "haiku-irm06", "agent": "claude", "model": "Haiku 5.5",
+        self.lanes.record.put({"lane": "demo", "name": "haiku-irm-06-1", "agent": "claude", "model": "Haiku 5.5",
                                "folder": str(self.project), "session": "s1", "state": "running", "introduced": True,
                                "follows": "", "usage": None, "working": [], "handoff": None})
-        self.mine = lanes.Orchestrator(self.lanes, "demo", "claude", "haiku-irm06", "", str(self.project), "demo")
+        self.mine = lanes.Orchestrator(self.lanes, "demo", "claude", "haiku-irm-06-1", "", str(self.project), "demo")
         self.mine.client, self.mine._follows = Client(), ""
         self.lanes._running["demo"] = self.mine
         self.calls = []
@@ -3804,7 +3804,7 @@ class Switching(unittest.TestCase):
 
 # -- the text the old agent is sent ------------------------------------------------------
 
-GOLDEN_WITH = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 75% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation.\n\nYour code name is haiku-irm06. Name yourself by it as the author in the doc\'s description, and name earlier conversations and workers by their code names (a worker\'s begins with its conversation\'s, as in opus-irm15/sonnet-irm15.2).\n\nRun your handoff skill (the skill named handoff; its instructions are in /s/SKILL.md) and write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder, even where the handoff skill names another place.\n- Start the doc with this YAML frontmatter, whatever the handoff skill says about frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.\n\nWorkers you stopped for this handoff left these notes. Name each in the doc with its card, and say that the next conversation starts a fresh worker from each note:\n- w, for card mc1: /h/worker.md'
+GOLDEN_WITH = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 75% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation.\n\nYour code name is haiku-irm-06-1. Name yourself by it as the author in the doc\'s description, and name earlier conversations and workers by their code names (a worker\'s begins with its conversation\'s, as in opus-irm-15-1/sonnet-irm-15-2).\n\nRun your handoff skill (the skill named handoff; its instructions are in /s/SKILL.md) and write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder, even where the handoff skill names another place.\n- Start the doc with this YAML frontmatter, whatever the handoff skill says about frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.\n\nWorkers you stopped for this handoff left these notes. Name each in the doc with its card, and say that the next conversation starts a fresh worker from each note:\n- w, for card mc1: /h/worker.md'
 GOLDEN_WITHOUT = 'This message is from Facilitator\'s operator, not from a card. This conversation has used 80% of its context window, at or above the auto-handoff threshold of 67%, so the project\'s work moves to a new conversation, which starts from the handoff doc you write now. The new conversation receives the doc in its first message, beside the project\'s cards, and knows nothing else of this conversation.\n\nRun your handoff skill (the skill named handoff; its instructions are in /s/SKILL.md) and write the doc to exactly this file, in this project\'s own handoffs folder, which Facilitator keeps for the project\'s handoff docs and which you can write in:\n\n/h/doc.md\n\n- Write that one file. It does not exist yet; do not choose another name or folder, even where the handoff skill names another place.\n- Start the doc with this YAML frontmatter, whatever the handoff skill says about frontmatter. Keep "[[handover]]" in its links: handover.md, in the same folder, lists the project\'s handoff docs, and the operator adds this doc to it. Add a link in the same form for each other file the doc is directly about. Set importance to one of ultra high, very high, high, medium, low or very low, and description to one or two plain sentences saying what the doc covers.\n\n---\ntags:\nlinks:\n  - "[[handover]]"\ncreated: 20261106\nupdated: 20261106\nstatus: complete\nimportance:\ndescription:\n---\n\n- In this turn, post nothing on any card, start no worker or background command, and ask the person nothing: nothing you write here is posted. A step that needs the person\'s OK is asked on the project\'s newest free Omni ticket or a new one, and the turn waits for the answer.\n- Where the handoff skill, or a skill it calls, says to ask the person (the frontmatter\'s importance, for one), make the choice yourself and write it into the doc; never ask.\n- Once the doc is written and checked, end your turn with its path as your last message.'
 
 
@@ -3813,34 +3813,34 @@ class SwitchText(unittest.TestCase):
         # guard: GOLDEN_WITH and GOLDEN_WITHOUT are what cards.handoff_text gave before the opening and the body
         # were split, for a conversation with a code name and a worker's note, and for one with neither
         self.assertEqual(lanes.cards.handoff_text(75, 67, "/s/SKILL.md", "/h/doc.md", "20261106",
-                                                  [("w", "mc1", "/h/worker.md")], name="haiku-irm06"), GOLDEN_WITH)
+                                                  [("w", "mc1", "/h/worker.md")], name="haiku-irm-06-1"), GOLDEN_WITH)
         self.assertEqual(lanes.cards.handoff_text(80, 67, "/s/SKILL.md", "/h/doc.md", "20261106"), GOLDEN_WITHOUT)
 
     def test_the_switch_text_says_where_the_work_moves_and_shares_the_threshold_texts_body(self):
-        threshold = lanes.cards.handoff_text(75, 67, "/s/SKILL.md", "/h/doc.md", "20261106", name="haiku-irm06")
-        switch = lanes.cards.switch_text("Codex", "/s/SKILL.md", "/h/doc.md", "20261106", name="haiku-irm06")
+        threshold = lanes.cards.handoff_text(75, 67, "/s/SKILL.md", "/h/doc.md", "20261106", name="haiku-irm-06-1")
+        switch = lanes.cards.switch_text("Codex", "/s/SKILL.md", "/h/doc.md", "20261106", name="haiku-irm-06-1")
         self.assertEqual(switch.split("\n\n")[0] + "\n\n" + switch.split("\n\n")[1],
                          "This message is from Facilitator's operator, not from a card. The person switched this "
                          "project's agent to Codex in Facilitator's Settings, so the project's work moves to a new "
                          "conversation on Codex, which starts from the handoff doc you write now. The new "
                          "conversation receives the doc in its first message, beside the project's cards, and knows "
-                         "nothing else of this conversation.\n\n" + lanes.cards.HANDOFF_NAME % "haiku-irm06")
+                         "nothing else of this conversation.\n\n" + lanes.cards.HANDOFF_NAME % "haiku-irm-06-1")
         marker = "Run your handoff skill"
         self.assertEqual(switch[switch.index(marker):], threshold[threshold.index(marker):])
         self.assertNotIn("context window", switch)
         self.assertNotIn("threshold", switch.split(marker)[0])
 
     def test_the_switch_text_names_the_notes_workers_left_and_has_no_name_line_without_a_name(self):
-        notes = [("opus-irm15/sonnet-irm15.2", "mc1", "/h/worker-1.md")]
+        notes = [("opus-irm-15-1/sonnet-irm-15-2", "mc1", "/h/worker-1.md")]
         text = lanes.cards.switch_text("Claude Code", "/s/SKILL.md", "/h/doc.md", "20261106", notes)
         self.assertNotIn("Your code name is", text)
-        self.assertTrue(text.endswith(lanes.cards.HANDOFF_NOTES % "- opus-irm15/sonnet-irm15.2, for card mc1: "
+        self.assertTrue(text.endswith(lanes.cards.HANDOFF_NOTES % "- opus-irm-15-1/sonnet-irm-15-2, for card mc1: "
                                                                   "/h/worker-1.md"))
         self.assertIn("The person switched this project's agent to Claude Code in Facilitator's Settings", text)
 
 
-SEPARATE_ARGS = ("Claude Code", "Codex", "Claude", "You've hit your limit \u00b7 resets 3pm", "haiku-irm06",
-                 "/h/conversation-haiku-irm06-20261106-221351.txt", 4096, 120)
+SEPARATE_ARGS = ("Claude Code", "Codex", "Claude", "You've hit your limit \u00b7 resets 3pm", "haiku-irm-06-1",
+                 "/h/conversation-haiku-irm-06-1-20261106-221351.txt", 4096, 120)
 
 
 def separate_expected(partial=None):
@@ -3850,14 +3850,14 @@ def separate_expected(partial=None):
     return (
         "This message is from Facilitator's operator, not from a card. The person switched this project's agent "
         "from Claude Code to Codex in Facilitator's Settings. The Claude Code conversation that worked on this "
-        "project, haiku-irm06, could not write its own handoff doc, because its Claude plan's usage limit is reached "
+        "project, haiku-irm-06-1, could not write its own handoff doc, because its Claude plan's usage limit is reached "
         "(Claude Code said: \"You've hit your limit \u00b7 resets 3pm\"). You are a separate Codex agent, started only "
         "to write that doc in its place, and you were not in that conversation. A new Codex conversation takes the "
         "project's work over: it receives the doc you write in its first message, beside the project's cards, and "
-        "knows nothing else of haiku-irm06.\n\n"
+        "knows nothing else of haiku-irm-06-1.\n\n"
         "Claude Code read the conversation back from its saved file into this file, oldest first, with the newest "
-        "part at the end (4096 bytes in 120 lines):\n\n/h/conversation-haiku-irm06-20261106-221351.txt\n\n"
-        "Its last message is the operator's request that haiku-irm06 write this doc, which the plan's limit stopped. "
+        "part at the end (4096 bytes in 120 lines):\n\n/h/conversation-haiku-irm-06-1-20261106-221351.txt\n\n"
+        "Its last message is the operator's request that haiku-irm-06-1 write this doc, which the plan's limit stopped. "
         + ("It had started writing its doc in %s before its plan ran out; that file may be unfinished, and you may "
            "use what it holds. " % partial if partial else "")
         + "Earlier handoff docs of this project are in the same folder, listed in handover.md; if the conversation "
@@ -3867,7 +3867,7 @@ def separate_expected(partial=None):
         "Run your handoff skill (the skill named handoff; its instructions are in /s/SKILL.md) on what you read, and "
         "write the doc to exactly this file, in this project's own handoffs folder, which you can write in:\n\n"
         "/h/doc.md\n\n" + shared +
-        "- The doc is haiku-irm06's handoff: name haiku-irm06 as the conversation it hands on, and name earlier "
+        "- The doc is haiku-irm-06-1's handoff: name haiku-irm-06-1 as the conversation it hands on, and name earlier "
         "conversations and workers by the code names it uses. In the description, say that a separate Codex agent wrote "
         "it from the saved conversation because the Claude plan's usage limit was reached.\n"
         "- Write only what the conversation or the project's files show. Never write that the person approved, decided "
@@ -3893,7 +3893,7 @@ class SeparateText(unittest.TestCase):
         self.assertNotIn("/h/handoff-part.md", lines)
         self.assertEqual([line for line in lines if line.startswith("/") and line.endswith(".md")], ["/h/doc.md"])
         self.assertEqual([line for line in lines if line.startswith("/") and line.endswith(".txt")],
-                         ["/h/conversation-haiku-irm06-20261106-221351.txt"])
+                         ["/h/conversation-haiku-irm-06-1-20261106-221351.txt"])
 
     def test_the_threshold_texts_pieces_are_the_ones_the_separate_message_shares(self):
         # the pieces the threshold text is made of still make exactly its text (GOLDEN_WITHOUT)
@@ -3930,7 +3930,7 @@ class ReadBackText(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="operator-readback-", dir="/tmp")).resolve()
         self.addCleanup(shutil.rmtree, self.dir, True)
-        self.path = str(self.dir / "conversation-opus-irm15-20261106-221351.txt")
+        self.path = str(self.dir / "conversation-opus-irm-15-1-20261106-221351.txt")
 
     @staticmethod
     def chunk(kind, text, message=None):
@@ -3949,7 +3949,7 @@ class ReadBackText(unittest.TestCase):
         return data.decode()
 
     def test_the_file_is_private_and_made_new_and_earlier_read_backs_in_its_folder_are_removed(self):
-        (self.dir / "conversation-opus-irm01-20261101-010101.txt").write_text("a cut-off run's")
+        (self.dir / "conversation-opus-irm-01-1-20261101-010101.txt").write_text("a cut-off run's")
         (self.dir / "conversation-notes.md").write_text("a doc, not a read-back")
         (self.dir / "handover.md").write_text("the list")
         (self.dir / "other.txt").write_text("another text file")
@@ -3957,7 +3957,7 @@ class ReadBackText(unittest.TestCase):
         self.assertEqual(text, "HEAD\n\n")
         self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()),
-                         ["conversation-notes.md", "conversation-opus-irm15-20261106-221351.txt", "handover.md",
+                         ["conversation-notes.md", "conversation-opus-irm-15-1-20261106-221351.txt", "handover.md",
                           "other.txt"])
         os.unlink(self.path)
         os.mkdir(self.path)         # something the sweep leaves is never written into: the file is made new or not at all
@@ -3976,15 +3976,15 @@ class ReadBackText(unittest.TestCase):
     def test_the_path_is_named_for_the_conversation_and_the_time(self):
         at = calendar.timegm((2026, 11, 6, 22, 13, 51))
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(at))
-        self.assertEqual(lanes._read_back_path("/h", "opus-irm15", at), "/h/conversation-opus-irm15-%s.txt" % stamp)
+        self.assertEqual(lanes._read_back_path("/h", "opus-irm-15-1", at), "/h/conversation-opus-irm-15-1-%s.txt" % stamp)
         self.assertEqual(lanes._read_back_path("/h", "a/b", at), "/h/conversation-a_b-%s.txt" % stamp)
         self.assertEqual(lanes._read_back_path("/h", None, at), "/h/conversation-agent-%s.txt" % stamp)
 
     def test_the_first_line_names_the_conversation_the_agent_the_session_the_project_and_the_time(self):
         at = calendar.timegm((2026, 11, 6, 22, 13, 51))
         stamp = time.localtime(at)
-        self.assertEqual(lanes._read_back_head("opus-irm15", "Claude Code", "sess-1", "Demo project", at),
-                         "The conversation opus-irm15 (Claude Code, session sess-1) on the project Demo project, as "
+        self.assertEqual(lanes._read_back_head("opus-irm-15-1", "Claude Code", "sess-1", "Demo project", at),
+                         "The conversation opus-irm-15-1 (Claude Code, session sess-1) on the project Demo project, as "
                          "Claude Code read it back from its saved file on %s at %s. Oldest first; the newest part is "
                          "at the end." % (time.strftime("%Y-%m-%d", stamp), time.strftime("%H:%M", stamp)))
 
@@ -4138,7 +4138,7 @@ class Helper(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="operator-handoff-helper-", dir="/tmp")).resolve()
         self.addCleanup(shutil.rmtree, self.root, True)
         self.owner = Owner(self.root)
-        self.owner.record.put({"lane": "demo", "name": "opus-irm15", "agent": "claude", "state": "running",
+        self.owner.record.put({"lane": "demo", "name": "opus-irm-15-1", "agent": "claude", "state": "running",
                                "reason": None, "usage": None, "session": "s1", "handoff": None, "pid": 4321,
                                "pid_start": 99})
         self.helper = lanes._Helper(self.owner, "demo", "claude", None, "", str(self.root / "demo"), "Demo")
@@ -4179,7 +4179,7 @@ class Helper(unittest.TestCase):
         self.helper._record_own(handoff={"stage": "writing"}, model="x", state="failed")
         self.assertEqual(self.owner.record.get("demo"), before)
         # an orchestrator of the same agent on the same limits does see the window
-        mine = lanes.Orchestrator(self.owner, "demo", "claude", "opus-irm15", "", str(self.root), "Demo")
+        mine = lanes.Orchestrator(self.owner, "demo", "claude", "opus-irm-15-1", "", str(self.root), "Demo")
         self.assertEqual(mine._limit_near(98), ("five_hour", 100))
 
     def test_a_failure_ends_it_and_says_so_and_never_writes_the_lanes_record(self):
@@ -4276,10 +4276,10 @@ class Elsewhere(unittest.TestCase):
         self.before = {"stage": "due", "since": 5, "doc": None, "tries": 2}
         self.during = {"stage": "writing", "since": 7, "doc": str(self.partial), "tries": 1, "switch": "codex",
                        "before": self.before}
-        self.lanes.record.put({"lane": "demo", "name": "haiku-irm06", "agent": "claude", "model": "Haiku 5.5",
+        self.lanes.record.put({"lane": "demo", "name": "haiku-irm-06-1", "agent": "claude", "model": "Haiku 5.5",
                                "folder": str(self.project), "session": "s1", "state": "running", "introduced": True,
                                "follows": "", "usage": None, "working": [], "handoff": dict(self.during)})
-        self.mine = lanes.Orchestrator(self.lanes, "demo", "claude", "haiku-irm06", "", str(self.project), "Demo")
+        self.mine = lanes.Orchestrator(self.lanes, "demo", "claude", "haiku-irm-06-1", "", str(self.project), "Demo")
         self.mine.client, self.mine._follows, self.mine.handoffs = self.Gone(), "", self.handoffs
         self.lanes._running["demo"] = self.mine
         self.events, self.seen, self.helpers, self.answered = [], [], [], []
@@ -4355,9 +4355,9 @@ class Elsewhere(unittest.TestCase):
         self.assertTrue(self.switch())
         path = self.events[0][3]
         self.assertEqual(Path(path).parent, Path(self.handoffs))
-        self.assertTrue(Path(path).name.startswith("conversation-haiku-irm06-"), path)
+        self.assertTrue(Path(path).name.startswith("conversation-haiku-irm-06-1-"), path)
         self.assertEqual(self.events, [("read_back", "claude", "s1", path),
-                                       ("write_doc", "codex", "haiku-irm06", path, 17, 1,
+                                       ("write_doc", "codex", "haiku-irm-06-1", path, 17, 1,
                                         "You've hit your limit \u00b7 resets 3pm", str(self.partial))])
         first, second = self.seen
         for seen in self.seen:
@@ -4598,7 +4598,7 @@ class Elsewhere(unittest.TestCase):
                                                        1, "You've hit your limit", None)
                             self.assertIsNone(outcome)
                         else:
-                            path = Path(self.handoffs) / "conversation-haiku-irm06.txt"
+                            path = Path(self.handoffs) / "conversation-haiku-irm-06-1.txt"
                             size, lines, why = helper.read_back(self.record(), str(path))
                             self.assertEqual((size, lines), (None, None))
                             self.assertIn("the operator ended first", why)

@@ -362,7 +362,7 @@ UNKNOWN_CARD = "not known"      # in place of a card id, for a worker whose card
 # the line of that message that tells the writer its code name (agent_names.py)
 HANDOFF_NAME = ("Your code name is %s. Name yourself by it as the author in the doc's description, and name earlier "
                 "conversations and workers by their code names (a worker's begins with its conversation's, as in "
-                "opus-irm15/sonnet-irm15.2).")
+                "opus-irm-15-1/sonnet-irm-15-2).")
 
 # what a conversation is asked in the operator's own turn to write its handoff doc (lanes.py, the handoff
 # turn): the person's handoff skill writes the doc, into the one file the operator names in the project's
@@ -875,6 +875,16 @@ def filed_after_text(card, filed):
     return FILED_AFTER % (card, section, card)
 
 
+def card_line(claim):
+    """The first line of a card's prompt: "Card ID: TITLE", or "Card ID, named by
+    the board: TITLE" when the board says (named_by_board) that the title is a name
+    it made up, so the agent names the card as it answers (RUNBOOK.md, Titles).
+    The id is the word after "Card", up to the comma or the colon, and the title is
+    everything after the first colon and space."""
+    named = ", named by the board" if claim.get("named_by_board") is True else ""
+    return "Card %s%s: %s" % (claim.get("box"), named, claim.get("title") or "(no title)")
+
+
 def prompt_text(claim, now=None):
     """The prompt for a claim the board handed over: the card's id and title,
     with the line of what the board knows about time on the card under it
@@ -889,8 +899,7 @@ def prompt_text(claim, now=None):
              _reminders(claim.get("reminder_messages") or []),
              _filed(claim.get("box"), claim.get("filed"))]
     facts = catch_up_line(claim, now)
-    return "Card %s: %s%s\n\n%s" % (claim.get("box"), claim.get("title") or "(no title)",
-                                    "\n" + facts if facts else "", "\n\n".join(p for p in parts if p))
+    return "%s%s\n\n%s" % (card_line(claim), "\n" + facts if facts else "", "\n\n".join(p for p in parts if p))
 
 
 HELD_BACK = ("The user sent additional messages after you read and replied, so your last reply was not posted. "
@@ -1358,6 +1367,8 @@ def cut_off_cards(board, lane, cut_off, titles=None):
             claim = {"box": held, "title": found.get("title"), "messages": texts, "message_via": [],
                      "message_by": by[:len(texts)], "message_agent": [], "widget_messages": widget,
                      "reminder_messages": reminders}
+            if fresh.get("named_by_board") is True:
+                claim["named_by_board"] = True
             if isinstance(fresh.get("filed"), str) and fresh["filed"]:
                 claim["filed"] = fresh["filed"]
             if isinstance(fresh.get("ack"), str) and fresh["ack"]:
