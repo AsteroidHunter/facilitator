@@ -1,7 +1,7 @@
 // The board's folder picker (folder-picker.js) without a page: its moves
 // against a made-up server, its dates and counts, the view it keeps, the
 // markup it draws for the panel (mocks A and B) and the drop (mock C), and
-// Claude Code's own folder trust question, asked on a chosen folder the board
+// the folder trust question, asked on a chosen folder the board
 // does not trust yet. The sheet is read for the rules the mocks set: no
 // purple, no accent, every class its own. No browser starts and no folder is
 // read.
@@ -410,15 +410,12 @@ test("a listing the server stopped short says not every folder is listed", async
   assert.doesNotMatch(p.drawPanel() + p.drawDrop(), /folders here are not listed|Not every folder/);
 });
 
-// Claude Code's own folder trust question, word for word, from its TrustDialog
-// (Claude Code 2.1.316): the title, the folder, two lines, the link, and the two
-// options, the cancel first
-const CHECK = "Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known " +
-  "open source project, or work from your team). If not, take a moment to review what's in this folder first.";
-const ABLE = "Claude Code'll be able to read, edit, and execute files here.";
+// the folder trust question: the title, the folder, one line naming the
+// Facilitator, and the two options, the cancel first
+const ABLE = "Facilitator will be able to read, edit and run files here.";
 const words: (html: string) => string = html => strip(html).replace(/&#39;/g, "'").replace(/&amp;/g, "&");
 
-test("a folder the board does not trust is asked about first, in Claude Code's own words, on the panel and the drop", async () => {
+test("a folder the board does not trust is asked about first, in the Facilitator's words, on the panel and the drop", async () => {
   for (const kind of ["panel", "drop"] satisfies FolderPickerOptions["kind"][]) {
     const seen: string[] = [];
     const { p, s } = await picker({ kind, choose: async f => { seen.push(f.path); return null; } }, { untrusted: [HOME + "/projects"] });
@@ -429,11 +426,10 @@ test("a folder the board does not trust is asked about first, in Claude Code's o
     assert.deepEqual(p.trust, { folder: { machine: "this", path: HOME + "/projects", name: "projects", short: "~/projects" },
       path: HOME + "/projects", sending: false, focused: false });
     const html = kind === "drop" ? p.drawDrop() : p.drawPanel();
-    assert.equal(words(html), ["Accessing workspace:", HOME + "/projects", CHECK, ABLE, "Security guide", "No, exit",
-      "Yes, I trust this folder"].join(" "));
+    assert.equal(words(html), ["Accessing workspace:", HOME + "/projects", ABLE, "No, exit", "Yes, I trust this folder"].join(" "));
     assert.match(html, /^<div class="fp-titlebar"><span class="fp-title">Accessing workspace:<\/span><button type="button" class="fp-x" data-a="cancel"/);
     assert.match(html, /<div class="fp-tpath">\/Users\/robin\/projects<\/div>/);
-    assert.match(html, /<a class="fp-tlink" href="https:\/\/code\.claude\.com\/docs\/en\/security" target="_blank" rel="noopener noreferrer">Security guide<\/a>/);
+    assert.doesNotMatch(html, /fp-tlink|<a |Quick safety check|Security guide/, "no safety paragraph and no guide link");
     assert.ok(html.endsWith('<div class="fp-ft"><span class="fp-sp"></span><button type="button" class="fp-btn" data-a="untrust">No, exit</button>' +
       '<button type="button" class="fp-btn fp-go" data-a="trust">Yes, I trust this folder</button></div>'), "the two options, the cancel first");
     assert.doesNotMatch(html, /data-a="choose"|data-f="path"|fp-sb|fp-trow/, "the folders are not drawn under the question");
@@ -477,6 +473,33 @@ test("declining adds nothing: No, exit, the cross and Escape close the picker wi
   assert.match(CODE, /if \(p\.trust\)\{\n\s+if \(e\.key === "Escape"\)\{ e\.preventDefault\(\); close\(null\); \}/);
   // and the question opens on No, exit, as Claude Code's does
   assert.match(CODE, /const no = panel\.querySelector\("\[data-a=untrust\]"\);\n\s+if \(no\)\{ no\.focus/);
+  // opened by a project whose folder is not trusted (ask) too: the frame takes the focus only when render gave it none
+  assert.match(CODE, /render\(L\);\n(\s+\/\/[^\n]*\n)?\s+if \(!panel\.contains\(doc\.activeElement\)\) panel\.focus\(\{ preventScroll: true \}\);\n\s+if \(!asking\) picker\.start\(\);/);
+});
+
+// the frame fits the question: only the question gets a frame sized by its words,
+// the picker's own sizes (the panel's share of the board, the drop's height) stay
+test("the question's frame fits its words: compact on the panel and the drop, the picker's own sizes untouched", () => {
+  const rules = SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
+  const ask = [...rules.matchAll(/([^{}]*\.fp-ask[^{}]*)\{([^}]*)\}/g)].map(m => [m[1].trim(), m[2].replace(/\s+/g, " ").trim()]);
+  assert.ok(ask.length >= 4, "the question's rules were not found");
+  for (const [sel] of ask) assert.match(sel, /^\.fp-(a|c)\.fp-ask\b/, "a rule for the question that is not scoped to one frame: " + sel);
+  const on = (sel: string) => (ask.find(([s]) => s === sel) || ["", ""])[1];
+  // the panel: centred over the page, no wider than its words and 560px, as tall as them, never past the window
+  assert.match(on(".fp-a.fp-ask"), /top:0;/);
+  assert.match(on(".fp-a.fp-ask"), /width:fit-content;/);
+  assert.match(on(".fp-a.fp-ask"), /max-width:min\(560px, calc\(100vw - 32px\)\)/);
+  assert.match(on(".fp-a.fp-ask"), /height:fit-content;/);
+  assert.match(on(".fp-a.fp-ask"), /max-height:calc\(100vh - 32px\)/);
+  // the drop: no height of its own, its top taken away by the script
+  assert.match(on(".fp-c.fp-ask"), /height:auto/);
+  assert.match(CODE, /top: asking \? "auto" : "max\(calc\(env\(safe-area-inset-top, 0px\) \+ 12px\), "/);
+  assert.match(CODE, /maxHeight: asking \? "calc\(" \+ \(top - DROP_AIR\) \+ "px - env\(safe-area-inset-top, 0px\) - 12px\)" : ""/);
+  // the class is the question's alone: set while it is shown and taken off when it goes, and the drop placed again
+  assert.match(CODE, /const asking = !!p\.trust, wasAsking = panel\.classList\.contains\("fp-ask"\);\n\s+panel\.classList\.toggle\("fp-ask", asking\);\n\s+if \(asking !== wasAsking && p\.kind === "drop"\) placeDrop\(L\);/);
+  // the picker's own sizes: nothing but the question's selectors touch them
+  assert.match(rules, /\.fp-a\{left:0; right:0; top:41px; bottom:0; margin:auto;\s+width:clamp\(600px, 55vw/);
+  assert.doesNotMatch(rules.replace(/[^{}]*\.fp-ask[^{}]*\{[^}]*\}/g, ""), /fit-content/, "a size that fits its content outside the question");
 });
 
 test("a refused yes is said under the question, and a page's words after a yes over the folders", async () => {

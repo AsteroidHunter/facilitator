@@ -4,7 +4,7 @@ The board's answer to each poll of this Mac's operator names the projects whose
 agent the operator is to start by itself (wanted: a card or a reminder waits
 on a project of this Mac, with no agent listening on its lane; server.py,
 agents started by themselves). Each also says whether the board trusts the
-project's folder (trusted; server.py, folder trust): the person said yes to Claude Code's own question about it in the
+project's folder (trusted; server.py, folder trust): the person said yes to the board's question about it in the
 board's folder picker, or Claude Code trusts it, or it was a project before
 the board asked. The operator never starts an agent in a folder that is not
 trusted: it posts nothing on the card, and its log says so once for what waits.

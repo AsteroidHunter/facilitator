@@ -6791,6 +6791,46 @@ if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
   format.addEventListener("change", () => ComposeFormat.setEnabled(format.checked));
   ComposeFormat.onChange(on => { format.checked = on; });
 }
+// General, the first section, holds the Mac board's General rows that mean something on a phone. Check for updates is the board's updatecheck setting, on unless it says "0", as the Mac's switch reads and
+// writes it: read from the board when the page starts and again when its section is opened, and a flip goes
+// straight back to the board; one the board does not take flips back. Under it the Updates row: the version
+// this phone's page is, as its heading shows it (#homeversion, which the board's own page names), and the
+// Check for Updates button, the Mac's row and words (updateCheckRow in card-logic.js). The Mac's button asks
+// the app, which asks the board for a look at once; a phone has no app and no way to the board's own look
+// (the update's routes are the Mac's), so this one asks the board's door for the phone (POST /update/check)
+// and the line is made of what it answers (updateLookLine in card-logic.js)
+{
+  const updates = document.getElementById<HTMLInputElement>("setupdates")!;
+  let asked = 0;
+  const shown: (answer: SettingsAnswer | null) => void = answer => { if (answer && answer.values) updates.checked = answer.values.updatecheck !== "0"; };
+  const read = () => {
+    const mine = ++asked;
+    fetch("/settings").then(r => r.ok ? r.json() : null)
+      .then(answer => { if (mine === asked) shown(answer); }, () => {});
+  };
+  updates.addEventListener("change", () => {
+    const on = updates.checked, mine = ++asked;
+    fetch("/settings", { method: "POST", body: JSON.stringify({ updatecheck: on ? null : "0" }) })
+      .then(r => r.ok ? r.json() : Promise.reject(r.status))
+      .then(answer => { if (mine === asked) shown(answer); },
+            () => { if (mine === asked) updates.checked = !on; });
+  });
+  const heading = document.getElementById("homeversion")!;
+  const version = document.getElementById("setversion")!;
+  const youAreOn = () => { const label = String(heading.textContent || "").trim(); if (label) version.textContent = "You are on " + label; };
+  new MutationObserver(youAreOn).observe(heading, { childList: true, characterData: true, subtree: true });
+  youAreOn();
+  const updateNow = updateCheckRow({
+    row: document.getElementById("setcheckrow")!,
+    button: document.getElementById<HTMLButtonElement>("setcheck")!,
+    note: document.getElementById("setchecknote")!,
+    check: () => fetch("/update/check", { method: "POST", body: "" })
+      .then(r => (r.ok ? r.json() : null), () => null)
+      .then(answer => ({ line: updateLookLine(answer) })),
+  });
+  document.querySelector('#setpage .sp-item[data-section="general"]')?.addEventListener("click", () => { updateNow.reset(); read(); });
+  read();
+}
 // the daily usage counts: the one switch here that is the board's setting and
 // not this phone's, since the Mac does the sending (usage_counts.py). It is
 // read from the board when the page starts and again when its section is

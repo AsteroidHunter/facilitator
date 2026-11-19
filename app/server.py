@@ -1049,6 +1049,16 @@ Endpoints:
   POST /update/later        -> "Remind me later": the offer is left out of
                                /state until the next day's look. Answers {ok,
                                until}. Local only, as POST /update
+  POST /update/check        -> Check for Updates, from the phone's Settings,
+                               General: the one door the phone has to the look
+                               POST /update/look makes (which only the Mac and
+                               the agent key reach). In the downloaded app's
+                               board folder it answers that look's answer
+                               ({ok, outcome, version, latest, app: true,
+                               download}), which the page makes a line of; in
+                               any other board it looks at nothing and answers
+                               {ok, app: false}. From the Mac's own page or the
+                               signed-in phone, never an agent
   POST /setup/again         -> Try again, on the cover a failed download of a
                                copy the agents wait on leaves up: the next
                                answer to this Mac's operator's poll asks for
@@ -15955,7 +15965,7 @@ def _post_create(q: Query, text: str):
 # whether the person trusts a folder the first time it opens there, but an agent
 # the board starts through ACP is never asked, and codex-acp marks its session
 # folder trusted by itself. So the board asks instead, in its folder picker,
-# with Claude Code's own words (folder-picker.js), when a folder is chosen for
+# with its own short question (folder-picker.js), when a folder is chosen for
 # a new project and before that project's board opens, and keeps the answer.
 # This Mac's operator starts an agent only in a folder the board trusts
 # (_wanted_lanes, and lanes.py).
@@ -16413,8 +16423,8 @@ def _take_folder(p: dict, path: str, identity: dict | None) -> None:
     """The project p takes a folder the person chose that is not the one it had:
     its dir, name and identity are set and its status is taken away. The board's
     trust entry for the old path is dropped (unless another project has that
-    folder), and the new folder is not trusted by it: Claude Code's question is
-    asked when the project opens, unless Claude Code already trusts the folder.
+    folder), and the new folder is not trusted by it: the board's trust question
+    is asked when the project opens, unless Claude Code already trusts the folder.
     Callers hold _lock and save."""
     old = p["dir"]
     p["dir"], p["name"] = path, Path(path).name
@@ -16537,8 +16547,8 @@ def _get_trust(q: Query, _):
 
 
 def _post_trust(q: Query, text: str):
-    """POST /trust[?machine=M], body the folder: the person said yes to Claude
-    Code's question in the folder picker, so the board keeps the folder as
+    """POST /trust[?machine=M], body the folder: the person said yes to the
+    board's trust question in the folder picker, so the board keeps the folder as
     trusted. Only a page of the board's own asks this: an agent is refused."""
     if q.agent:
         return 403, {"error": "only the board's own page records that a folder is trusted"}
@@ -19429,16 +19439,14 @@ def _post_update_later(q: Query, _):
     return 200, {"ok": True, "until": until}
 
 
-def _post_update_look(q: Query, _):
-    """A look at once, for `facilitator update` (the agent key, as the other
-    local routes): Remind me later cleared, then the look, whose answer says how
-    it went, the version shown, the newer version when there is one and, in the
+def _update_look_now() -> dict:
+    """The look at once that POST /update/look and POST /update/check both
+    make: Remind me later cleared, then the look, whose answer says how it went,
+    the version shown, the newer version when there is one and, in the
     downloaded app's board folder, what the app last said of its download. A
     newer version found this way goes to the app even with the setting off,
     since the person asked for it."""
     global _update_asked
-    if not q.local:
-        return 404, {"error": "not found"}
     with _update_lock:
         _update_write(later=None)
     outcome = _update_look()
@@ -19450,8 +19458,36 @@ def _post_update_look(q: Query, _):
         _update_asked = newer
     _info("update", outcome="look", found=outcome)
     feed = _update_app_feed()
-    return 200, {"ok": True, "outcome": outcome, "version": version, "latest": newer, "app": bool(feed),
-                 "download": dict(_update_app) if feed and _update_app else None}
+    return {"ok": True, "outcome": outcome, "version": version, "latest": newer, "app": bool(feed),
+            "download": dict(_update_app) if feed and _update_app else None}
+
+
+def _post_update_look(q: Query, _):
+    """A look at once, for `facilitator update` (the agent key, as the other
+    local routes): _update_look_now's answer."""
+    if not q.local:
+        return 404, {"error": "not found"}
+    return 200, _update_look_now()
+
+
+def _post_update_check(q: Query, _):
+    """Check for Updates, from the phone's Settings, General. The Mac app's own
+    check asks POST /update/look (desktop/electron/ts/app-update.ts), which no
+    phone may reach, so this is the phone's one door to the same look. In the
+    downloaded app's board folder it answers that look's answer, which the page
+    makes its line of (updateLookLine in card-logic.js). Any other board (a
+    Facilitator Uno board, a checkout, a server) does not update by an app, so
+    it looks at nothing, changes nothing and answers {ok, app: false}, as the
+    Mac app of such a build says its line without asking its board. From the
+    Mac's own page (the Mac's narrow view of the phone's page) or the signed-in
+    phone, never an agent."""
+    if q.agent:
+        return 403, {"error": "the board's pages ask for this, not an agent"}
+    if not ((q.local and q.same_origin) or q.gated):
+        return 403, {"error": "origin refused"}
+    if not _update_app_feed():
+        return 200, {"ok": True, "app": False}
+    return 200, _update_look_now()
 
 
 def _post_update_app(q: Query, _):
@@ -20855,6 +20891,7 @@ ROUTES = [
     Route("/update", _endpoint(_post_update, "text"), methods=["POST"]),
     Route("/update/later", _endpoint(_post_update_later, "text"), methods=["POST"]),
     Route("/update/look", _endpoint(_post_update_look, "text"), methods=["POST"]),
+    Route("/update/check", _endpoint(_post_update_check, "text"), methods=["POST"]),
     Route("/update/app", _endpoint(_post_update_app, "text"), methods=["POST"]),
     Route("/setup/again", _endpoint(_post_setup_again, "text"), methods=["POST"]),
     # the move of a Chrome-version board into the Mac app: where it stands, and Try again

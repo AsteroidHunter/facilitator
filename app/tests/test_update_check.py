@@ -741,6 +741,64 @@ class AppLayout(Case):
         import bridge_gate
         self.assertTrue({"/update/look", "/update/app"} <= bridge_gate.LOCAL_ONLY)
 
+    def test_the_phones_check_makes_the_same_look_and_answers_the_same_as_the_looks_route(self):
+        # the Mac app's Check for Updates asks POST /update/look, which the gate keeps from the phone; the phone's
+        # Settings has its own door, POST /update/check, and the look it makes is the same one
+        import bridge_gate
+        self.assertNotIn("/update/check", bridge_gate.LOCAL_ONLY, "the phone's door is shut like the others")
+        self.assertTrue({"/update/look", "/update/app"} <= bridge_gate.LOCAL_ONLY, "the look's own route was opened")
+        with S._update_lock:
+            S._update_write(later=time.time() + 9999)
+        with mock.patch.object(S, "_update_fetch_app", lambda address: "v0.2.516"):
+            status, answer = self.call("POST", "/update/check", port=S.BRIDGE_PORT)
+        self.assertEqual(status, 200)
+        self.assertEqual(answer, {"ok": True, "outcome": "ok", "version": "v0.2.513", "latest": "v0.2.516", "app": True,
+                                  "download": None})
+        self.assertIsNone(self.kept()["later"], "the look did not clear Remind me later, as the Mac's does")
+        self.assertEqual(S._update_asked, "v0.2.516", "the app is not handed the version, even with the setting off")
+        self.assertIn(("update", {"outcome": "look", "found": "ok"}), self.lines)
+        with mock.patch.object(S, "_update_fetch_app", lambda address: "v0.2.516"):
+            self.assertEqual(self.call("POST", "/update/look")[1], answer, "the two routes answer differently")
+        S._update_app = {"state": "downloading", "version": "v0.2.516"}
+        with mock.patch.object(S, "_update_fetch_app", lambda address: "v0.2.513"):
+            answer = self.call("POST", "/update/check", port=S.BRIDGE_PORT)[1]
+        self.assertEqual((answer["outcome"], answer["latest"], answer["download"]),
+                         ("ok", None, {"state": "downloading", "version": "v0.2.516"}))
+
+        def refuse(address):
+            raise urllib.error.URLError("no route")
+        with mock.patch.object(S, "_update_fetch_app", refuse):
+            answer = self.call("POST", "/update/check", port=S.BRIDGE_PORT)[1]
+        self.assertEqual((answer["outcome"], answer["latest"], answer["app"]), ("failed", None, True))
+
+    def test_the_phones_check_is_answered_to_the_mac_page_and_the_phone_and_never_to_an_agent(self):
+        with mock.patch.object(S, "_update_fetch_app", lambda address: "v0.2.513"):
+            self.assertEqual(self.call("POST", "/update/check", origin=True)[1]["outcome"], "ok", "the Mac's own page")
+            self.assertEqual(self.call("POST", "/update/check", port=S.BRIDGE_PORT)[0], 200, "the phone")
+            status, answer = self.call("POST", "/update/check", origin=False)
+        self.assertEqual(status, 403, "an agent, which sends no Origin, was answered")
+        self.assertIn("not an agent", answer["error"])
+
+    def test_a_board_that_is_not_the_downloaded_app_looks_at_nothing_and_says_so(self):
+        # a Facilitator Uno board, a checkout and a server: no look, no GitHub, nothing kept, nothing cleared
+        (self.clone / "uno.json").write_text(json.dumps({"version": 1, "checkout": "/Users/someone/facilitator"}))
+        with S._update_lock:
+            S._update_write(later=time.time() + 9999)
+        before = self.kept()
+        with mock.patch.object(S, "_update_look", lambda: self.fail("the board looked")), \
+                mock.patch.object(S, "_update_fetch", lambda *a, **k: self.fail("main was read")):
+            for port in (S.BRIDGE_PORT, None):
+                status, answer = self.call("POST", "/update/check", port=port, origin=port is None)
+                self.assertEqual((status, answer), (200, {"ok": True, "app": False}), port)
+            (self.clone / "uno.json").unlink()
+            (self.clone / "program.json").write_text(json.dumps({"layout": "uno"}))
+            self.assertEqual(self.call("POST", "/update/check", port=S.BRIDGE_PORT)[1], {"ok": True, "app": False})
+            with mock.patch.object(S, "CLONE", self.dir / "user" / "facilitator"):
+                self.assertEqual(self.call("POST", "/update/check", port=S.BRIDGE_PORT)[1], {"ok": True, "app": False})
+        self.assertEqual(self.kept(), before, "Remind me later or the record was touched")
+        self.assertIsNone(S._update_asked)
+        self.assertEqual([line for line in self.lines if line[0] == "update"], [], "a look was logged")
+
     def downloaded(self):
         S._update_fit = None
         with S._update_lock:
