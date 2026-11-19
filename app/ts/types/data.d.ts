@@ -476,6 +476,9 @@ interface PhoneState {
   gone?: string[];
   after?: Record<string, string>;
   ids?: string[];
+  // a mark of the board's order (server.py _order_mark), on a reading that brings only
+  // the changed cards, for the page to check the order it rebuilt by
+  orderMark?: string;
   ops?: Record<string, OpStatus>;
   boxes?: PhoneBox[];
   // speech to text, as the desk's reading carries it (BoardState's speech)
