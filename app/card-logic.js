@@ -12859,7 +12859,12 @@ function magicView(el, hooks = {}){
   // width is kept, and is the box's again as it comes back, until the page
   // says another; on the phone the height it was laid out at (--mb-page) comes
   // back with it. a picture zoomed in it goes back to its fit, carried there
-  // as the box shrinks, and expanded again it opens fitted
+  // as the box shrinks, and expanded again it opens fitted. words that are
+  // one picture and nothing else open on it shown alone (view.solo), as a tap
+  // on it opens them, so it stands in one place from the first frame: shown
+  // in the words it sat at their top, and the first tap on it moved it to the
+  // middle (view.picture). it gives way to the words as the box lands back,
+  // as a tapped one does
   view.big = false;
   view.expand = on => {
     on = !!on;
@@ -12867,6 +12872,7 @@ function magicView(el, hooks = {}){
     view.big = on;
     zoomOff(!on);
     el.classList.toggle("big", on);
+    if (on && !view.alone){ const lone = lonePicture(); if (lone) view.solo(lone); }
     saveSet();
     if (grow){
       grow.innerHTML = on ? MAGIC_SHRINK : MAGIC_GROW;
@@ -12883,6 +12889,14 @@ function magicView(el, hooks = {}){
       if (hooks.tall && run.laid) view.body.style.setProperty("--mb-page", run.laid);
     }
     fitDesign();
+  };
+  // the picture a markdown box's words are made of, with no word and nothing
+  // else drawn beside it but its download button, or null
+  const lonePicture = () => {
+    const words = view.body.querySelector(".mbtext");
+    if (!words || words.textContent.trim()) return null;
+    const drawn = [...words.querySelectorAll("img, svg, video, audio, iframe, canvas, hr, input")].filter(n => !n.closest(".dlbtn"));
+    return drawn.length === 1 && drawn[0].matches("img.shot") ? drawn[0] : null;
   };
   // a picture in the words shown alone (img), edge to edge in the body as an
   // image box shows its own (.mbimg), where it zooms the same way; the words

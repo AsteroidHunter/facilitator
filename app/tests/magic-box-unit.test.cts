@@ -2791,10 +2791,19 @@ function zoomBox({ kind = "image", scale = 1, hooks = {} }: MagicBoxUnitZoomBoxO
         return walk(n);
       },
       closest(sel) { for (let k: MagicBoxUnitZoomBoxNode | null = n; k; k = k.parent) if (k.classList.contains(sel.slice(1))) return k; return null; },
+      // every element under it of the tags named (a list of bare tag names), and
+      // whether it is the tag and class named (tag.class)
+      querySelectorAll(sel: string) {
+        const tags = sel.split(",").map(t => t.trim()), found: MagicBoxUnitZoomBoxNode[] = [];
+        const walk = (k: MagicBoxUnitZoomBoxNode) => { for (const x of k.children) { if (tags.includes(x.tag)) found.push(x); walk(x); } };
+        walk(n);
+        return found;
+      },
+      matches(sel: string) { const [tag, cls] = sel.split("."); return n.tag === tag && (!cls || classes.has(cls)); },
       animate(keys, opts) { const a = { keys, opts, cancelled: false, finish() {}, cancel() { a.cancelled = true; } }; n.anims.push(a); return a; },
       setPointerCapture() { n.captured = true; } };
     Object.defineProperty(n, "className", { get: () => [...classes].join(" "), set: v => { classes.clear(); v.split(" ").filter(Boolean).forEach(x => classes.add(x)); } } satisfies { get: () => string; set: (v: string) => void });
-    Object.defineProperty(n, "textContent", { get: () => "", set: () => { n.children = []; } });
+    Object.defineProperty(n, "textContent", { get: () => n.text || "", set: () => { n.children = []; } });
     Object.defineProperty(n, "nextElementSibling", { get: () => (n.parent && n.parent.children[n.parent.children.indexOf(n) + 1]) || null });
     if (parent) parent.children.push(n);
     return n;
@@ -2847,7 +2856,7 @@ function zoomBox({ kind = "image", scale = 1, hooks = {} }: MagicBoxUnitZoomBoxO
     const [x, y, k] = t ? t.match(/-?\d+(\.\d+)?(e-?\d+)?/g)!.map(Number) : [0, 0, 1];
     return { x: x / 100 * 1000 + k * 0, y: y / 100 * 600 + k * 50, w: k * 1000, h: k * 500, k };
   };
-  return { view, el, body, words, shot, img, send, fingers, drawn, flags, tick: ms => { now += ms; },
+  return { view, el, body, words, shot, img, send, fingers, drawn, flags, make, tick: ms => { now += ms; },
     resized: () => observers.forEach(fn => fn()) } satisfies { tick: (ms: number) => void; [part: string]: unknown };
 }
 
@@ -3192,6 +3201,42 @@ test("a picture clicked open in the box expands it through the page, a picture i
   assert.equal(image.view.alone, null);
   // with no way to expand, nothing
   assert.equal(zoomBox().view.picture(zoomBox().img(), null), false);
+});
+
+test("words that are one picture and nothing else open on it shown alone; words beside a picture open as words", () => {
+  const { view, body, words, shot, make } = zoomBox({ kind: "markdown" });
+  // the picture's own download button beside it, with its mark, is not something else drawn
+  make("svg", "", make("button", "dlbtn", words));
+  view.expand(true);
+  assert.ok(body.classList.contains("alone"), "the words hidden under it from the first frame (.alone)");
+  assert.ok(view.alone && view.alone.classList.contains("mbimg") && view.alone.src === shot!.src, "the picture shown alone, as a tap on it shows it");
+  // back at its size the page lets it go as the box lands (phoneMagicLand, magicMove), and the next expand shows it alone again
+  view.expand(false);
+  view.solo(null);
+  assert.ok(!body.classList.contains("alone"));
+  view.expand(true);
+  assert.ok(body.classList.contains("alone") && view.alone);
+  // a picture already shown alone by a tap on it is the one shown: no second copy
+  const tapped = zoomBox({ kind: "markdown" });
+  tapped.view.solo(tapped.shot);
+  const first = tapped.view.alone;
+  tapped.view.expand(true);
+  assert.equal(tapped.view.alone, first);
+  // words beside the picture, a second picture, or anything else drawn: the words, as before
+  const said = zoomBox({ kind: "markdown" });
+  said.words!.text = "Some words over the picture.";
+  const two = zoomBox({ kind: "markdown" });
+  two.make("img", "shot", two.words);
+  const ruled = zoomBox({ kind: "markdown" });
+  ruled.make("hr", "", ruled.words);
+  for (const box of [said, two, ruled]) {
+    box.view.expand(true);
+    assert.ok(!box.body.classList.contains("alone") && !box.view.alone);
+  }
+  // an image box shows its own picture, with nothing shown alone
+  const image = zoomBox();
+  image.view.expand(true);
+  assert.equal(image.view.alone, null);
 });
 
 test("both pages hand the view their expand, say when the box is moving, and show the words again as it lands", () => {
