@@ -1,3 +1,12 @@
+// RETIRED with the checkout build: this file built an owner copy (build.mjs owner) of a
+// fixture checkout and installed it, which is the build a cloned folder made until the
+// Facilitator Uno move; no build does that now, so every test here is skipped (RETIRED).
+// Uno's own swap needs a fixture that is a Uno board (a program copy, uno.json) beside a
+// checkout that carries the app's source, with the command run from the board folder and
+// the build run as build:uno; that file is yet to be written, and it is an [app run] file,
+// so it waits for the root's go. app/tests/test_uno_command.py covers Uno's restart and
+// app restart with stand-in tools meanwhile. what follows is the file as it was.
+//
 // facilitator restart and facilitator app restart bringing in a new copy of the app
 // with the board left running (app/facilitator, bring_in_new_copy). one fixture made
 // with --app-source, so its checkout carries the app's source as a person's does;
@@ -27,6 +36,7 @@ const { cli, record, envWith }: import("./helpers/board_cli.cts").Api = require(
 const { makeFixture, removeFixture }: import("./helpers/fixture.cts").Api = require("./helpers/fixture.cts");
 const { PROJECT }: import("./helpers/isolation.cts").Api = require("./helpers/isolation.cts");
 
+const RETIRED: string = "the owner build it installs is gone with the checkout build; see the top of this file";
 const owner = h.ownerProfileWatch();
 const found: Record<string, any> = {};
 let info = null;
@@ -106,6 +116,7 @@ const linesSince = since => h.logLines(info).slice(since);
 const tsOf = line => Date.parse(line.ts);
 
 before(async () => {
+  if (RETIRED) return;
   info = makeFixture({ appSource: true });
   hidden = envWith(info, "env-hidden.json", { FACILITATOR_APP_AS_LOGIN: "1" });
   folder = path.join(PROJECT, "out", "swap", path.basename(info.fixture));
@@ -119,6 +130,7 @@ before(async () => {
 });
 
 after(async () => {
+  if (RETIRED) return;
   const pid = appPid();
   if (pid) await hooked.quit(info, { pid });
   if (h.stopStrays(info).length)
@@ -138,7 +150,7 @@ after(async () => {
 });
 
 test("facilitator restart brings in a change to the app; the board answers all through it and keeps its pid until the restart",
-  { timeout: 300000 }, async () => {
+  { timeout: 300000, skip: RETIRED }, async () => {
     const out: any = (found.restart = {});
     const before = { app: appPid(), board: boardPid() };
     const since = h.logLines(info).length;
@@ -184,7 +196,7 @@ test("facilitator restart brings in a change to the app; the board answers all t
     assert.deepEqual(facts.focusSeen, { appActive: 0, windowFocus: 0 });
   });
 
-test("with no change to the app, facilitator restart rebuilds nothing and relaunches nothing", { timeout: 120000 }, async () => {
+test("with no change to the app, facilitator restart rebuilds nothing and relaunches nothing", { timeout: 120000, skip: RETIRED }, async () => {
   const out: any = (found.unchanged = {});
   const before = { app: appPid(), board: boardPid() };
   const since = h.logLines(info).length;
@@ -205,7 +217,7 @@ test("with no change to the app, facilitator restart rebuilds nothing and relaun
 });
 
 test("facilitator app restart: the board keeps its pid, a held /wait is answered after the swap, and the new copy starts closed",
-  { timeout: 300000 }, async () => {
+  { timeout: 300000, skip: RETIRED }, async () => {
     const out: any = (found.appRestart = {});
     const card = await h.api(info, "POST", "/create?project=facilitator", "Swap card");
     const before = { app: appPid(), board: boardPid() };
@@ -243,7 +255,7 @@ test("facilitator app restart: the board keeps its pid, a held /wait is answered
   });
 
 test("a new copy that fails to open leaves the board running, and the command says how to open the app",
-  { timeout: 300000 }, async () => {
+  { timeout: 300000, skip: RETIRED }, async () => {
     const out: any = (found.failed = {});
     const before = { app: appPid(), board: boardPid() };
     // a real copy built from a source that ends itself once its profile is set, before

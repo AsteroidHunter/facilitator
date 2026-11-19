@@ -1,8 +1,9 @@
 # desktop/electron: Facilitator
 
 The board in a Mac app of its own, drawn by Electron (Chromium), named Facilitator
-(`local.facilitator.app` for the test and owner builds; the release build people
-download is `com.theonetrueakash.facilitator`). The app owns the board, as an app that needs a background
+(`local.facilitator.app` for the test build; the release build people download is
+`com.theonetrueakash.facilitator`; Facilitator Uno, the build of the maintainer's own
+Mac, is `com.theonetrueakash.facilitator.uno`). The app owns the board, as an app that needs a background
 server owns it: it starts the board's server through the board guard
 (`../shared/board_guard.py`, with `--own-board`) using the board folder's own
 `data/.venv/bin/python3`, or takes over a board already running, shows "Starting the
@@ -15,8 +16,6 @@ port, the guard, the fixtures and the probes, is in `../shared/README.md`.
     npm --prefix desktop/electron ci --ignore-scripts
     npm --prefix desktop/electron run fetch-electron     # the pinned Electron, into .cache/electron
     npm --prefix desktop/electron run build:test         # out/test/Facilitator.app
-    npm --prefix desktop/electron run build:owner [-- --checkout <folder>] [--install <folder>]
-                                                         # out/owner/Facilitator.app
     npm --prefix desktop/electron run build:release [-- --arch arm64|x64]
                                                          # out/release-<arch>/Facilitator.app
     npm --prefix desktop/electron run release [-- --arch arm64|x64] [--app <Facilitator.app>]
@@ -34,16 +33,11 @@ app's `package.json`, so the version in `desktop/electron/package.json` and its
 lockfile does not have to follow it. An update that changes only the label does not
 rebuild the app, so the installed app keeps the label of its last build (in About,
 Get Info, the launch log line and `TERM_PROGRAM_VERSION`). The test build bakes
-`{"checkout": null}` into `Contents/Resources/facilitator-app.json`; the owner build, a copy of the checked
-test build, bakes `{"checkout": <folder>}`, the board checkout `--checkout` names
-(else the folder `facilitator` beside this worktree), and turns the node inspect fuse
-off. `--install <folder>` (`~/Applications` for a person's own Mac; `facilitator app
-install` passes it) then installs the checked owner copy there, and refuses while a
-Facilitator runs from that folder. The install is two steps: `stage` copies the
-copy whole with `ditto` beside the installed one (`.Facilitator.app.new`, which is no
-bundle) and compares it file by file with the checked one; `switch`, once nothing
-runs from the installed copy, renames that aside, renames the staged one into its
-place and removes the old. Every build bakes into `facilitator-app.json` the
+`{"checkout": null}` into `Contents/Resources/facilitator-app.json`, and a test run
+names its board folder with `FACILITATOR_APP_CHECKOUT` beside a test profile. No build
+bakes a folder into the app: a cloned folder builds no app of its own, and the only
+build that is installed on a person's Mac besides the downloaded app is Facilitator Uno
+(below). Every build bakes into `facilitator-app.json` the
 fingerprints of what it was built from (`scripts/source.mjs`): `source`, one sha256
 over the archive's `package.json` and `src/`, the build scripts, the guard, the
 terminal's page, the usable probe, the icon scripts, the board's two images the
@@ -51,8 +45,8 @@ icon and the menu bar item are made from, and the board's Python requirements; a
 version label is left out, and so is the version in `package.json` and the lockfile,
 so a board that only changed brings no rebuild. No build bakes a port:
 the app reads the board's `data/run.config.json` at every launch, as `facilitator run`
-leaves it. Each kind of build (test, owner, release, uno) takes its name, app ID, signing
-and inspect fuse from one table, `scripts/kinds.mjs`. The test and owner builds are signed ad hoc, or, when `FACILITATOR_SIGN_IDENTITY` names a
+leaves it. Each kind of build (test, release, uno) takes its name, app ID, signing
+and inspect fuse from one table, `scripts/kinds.mjs`. The test and Uno builds are signed ad hoc, or, when `FACILITATOR_SIGN_IDENTITY` names a
 code signing certificate (a self-signed "Facilitator Local" in the login keychain,
 made once in Keychain Access), with that identity, so macOS keeps its answers (the
 folders, the login item) across rebuilds; nothing depends on it. Each build is
@@ -77,7 +71,7 @@ first), and the build sets it in the bundle.
 the default, or `--arch x64`; `fetch-electron -- --arch x64` fetches the Intel Electron
 into the same cache without unpacking it). It is packaged like the test build, under
 the app ID `com.theonetrueakash.facilitator` (the helpers' IDs follow it), with the
-inspect fuse off as in the owner build, and carries two folders beside the archive,
+inspect fuse off as in the Uno build, and carries two folders beside the archive,
 copied in with `ditto` after packaging (the packager's own copy of extra resources
 turns relative links into absolute ones, and Python's `bin/` is made of links):
 
@@ -164,9 +158,27 @@ opened by the build; `out/release-<arch>/checked.json` records the checks.
 `build:uno` makes `out/uno/Facilitator Uno.app` for this Mac's chip (it takes no
 `--arch`): the release build's packaging under the `uno` row's name and app ID, the
 board's Python in `Resources/python`, no `Resources/board`, `{"layout": "uno", source,
-packages}` baked with no checkout, and the inspect fuse off. It is signed and checked as
-the owner build is, plus the release build's Python checks. `--install <folder>`, or
-`stage|switch <folder> --kind uno`, installs it as the owner copy is installed.
+packages}` baked with no checkout, and the inspect fuse off. It is signed with one
+signature over the whole bundle (ad hoc, or with the identity `FACILITATOR_SIGN_IDENTITY`
+names) and checked as the test build is, plus the release build's Python checks.
+
+`--install <folder>` (`/Applications` on the maintainer's Mac; `facilitator app install`
+on a Uno board passes it) installs the checked copy there, and refuses while Facilitator
+Uno runs from that folder. The install is two steps: `stage` copies the checked copy whole
+with `ditto` beside the installed one (`.Facilitator Uno.app.new`, which is no bundle)
+and compares it file by file with the checked one; `switch`, once nothing runs from the
+installed copy, renames that aside, renames the staged one into its place and removes the
+old. `node desktop/electron/scripts/build.mjs stage|switch <folder>` runs the two halves
+apart, as `facilitator restart` does with the running copy closed between them; the kind
+is Uno's, and `--kind uno` says so.
+
+The earlier "owner" build, which baked a cloned folder into the app and installed it in
+the person's own Applications folder, no longer exists. In a cloned folder that is a
+developer's install, `facilitator app install` prints nothing, builds nothing and changes
+nothing; in any other cloned folder it downloads the release app and moves the board in.
+An app that build left behind keeps running its own code until it is removed, and
+`facilitator uninstall` still removes it, with the build files it made in this folder
+(`node_modules`, `.cache`, `out`).
 
 ### Releasing
 
@@ -377,10 +389,11 @@ are the driver tests and their helpers (`tests/*.test.cts`, `tests/helpers/*.cts
 - The app dying (a crash, Force Quit, SIGKILL) leaves the board running, so the
   phone and the agents keep it; the next launch adopts it.
 - `facilitator restart` while the app runs asks the app's guard to restart the board,
-  which comes back as the app's own. Before that, when the app's own code in this
-  checkout (the fingerprinted files) differs from what the installed copy was built
-  from, it builds the person's copy again (`npm ci` and the Electron download first
-  only when the lockfile changed), stages it beside the installed one, asks the
+  which comes back as the app's own. Before that, on a Facilitator Uno board, when the
+  app's own code in the cloned folder the board's `uno.json` names (the fingerprinted
+  files) differs from what the installed copy was built from, it builds Facilitator Uno
+  again (`npm ci` and the Electron download first only when the lockfile changed), stages
+  it beside the installed one, asks the
   running copy to close and leave the board running (SIGINFO to its guard; the app
   asks what a quit asks, a job in its terminal or unsaved file work, never the agents
   question, then detaches the guard, which leaves the board as a crash does), puts
@@ -396,11 +409,12 @@ are the driver tests and their helpers (`tests/*.test.cts`, `tests/helpers/*.cts
   new copy does not open, the board keeps running and the command says how to open
   the app. `facilitator app restart` does the same by hand, and opens the app again
   even when nothing changed; both refuse in the app's own terminal, which closing
-  the app would end. The board's own update question ("Update Facilitator?", Yes)
+  the app would end. In a cloned folder, which builds no app, `facilitator restart`
+  leaves the app as it is and `facilitator app restart` only closes the recorded copy
+  and opens it again. The board's own update question ("Update Facilitator?", Yes)
   runs `facilitator update` from the board's server, and its restart is this one:
-  through the app's guard (after bringing in a rebuilt app when the update changed
-  the app's own code), so no Chrome window is opened or asked about, and the board's
-  page in the window reloads itself onto the new version once the new server
+  through the app's guard, so no Chrome window is opened or asked about, and the
+  board's page in the window reloads itself onto the new version once the new server
   answers. `facilitator stop` asks the app to quit
   (`facilitator stop` in the app's own terminal refuses, since it would end that
   shell). A board an older `facilitator stop` stopped shows "The board was stopped."
@@ -518,11 +532,9 @@ adopted and the record read by the CLI; the board, an agent's `/wait` and the ph
 port answering with the window closed; a login start with no window; a board on
 another pair adopted and the config brought to it; "Quit Facilitator?" while an agent
 listens, with Cancel, Quit and Don't ask again, and none for a SIGTERM or
-`facilitator stop`; the menu bar item's menu), `swap` (on a fixture whose checkout
-carries the app's source: `facilitator restart` and `facilitator app restart`
-bringing in a rebuilt copy with the board answering throughout and keeping its pid,
-an agent's `/wait` held through the swap, nothing done when the app did not change,
-and a new copy that fails to open; every copy starts windowless, as at login),
+`facilitator stop`; the menu bar item's menu), `swap` (skipped since the owner build
+went: it installed that build from a fixture checkout; Facilitator Uno's swap needs a
+fixture that is a Uno board, which is yet to be written),
 `lifecycle-front` (L9 and L10),
 `lifecycle-l13` (about an hour), `roundtrip`, `floor-fit`, `zoom` (with a trackpad
 pinch on a picture in the magic box its green button expanded, and on an open

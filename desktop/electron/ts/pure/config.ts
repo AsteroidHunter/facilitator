@@ -93,9 +93,6 @@ function resolveConfig(env: EnvVars, baked: BakedApp | null, realpath: (folder: 
   } else if (env.FACILITATOR_APP_CHECKOUT) {
     folder = env.FACILITATOR_APP_CHECKOUT;
     source = "env";
-  } else if (baked && baked.checkout) {
-    folder = baked.checkout;
-    extra = baked.env ?? {};
   } else {
     return { error: NO_FOLDER, source };
   }

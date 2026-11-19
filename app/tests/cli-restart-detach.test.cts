@@ -174,7 +174,7 @@ function loadCli() {
     "cli.bridge_set_up = lambda: False",
     "cli.bridge_note = lambda port: None",
     "OPENED = []",
-    `cli.APP_FOLDER = pathlib.Path(${JSON.stringify(nest)}) / "Applications"`,
+    `cli.USER_APPS = pathlib.Path(${JSON.stringify(nest)}) / "Applications"`,
     "_kernel_argv = cli.process_argv",
     "def _standin_argv(pid):",
     "    read = _kernel_argv(pid)",
@@ -185,7 +185,9 @@ function loadCli() {
   ].join("\n");
 }
 
-// what stands in for building, placing and opening the app. The steps and what the new
+// what stands in for building, placing and opening the app (on a Uno board, the only one
+// that builds an app; the cloned folder here stands in for it, with app_change saying the
+// code changed, since in any other cloned folder app_change says nothing did). The steps and what the new
 // copy does are written to files as they happen, so a command that is killed still shows
 // how far it got. The new copy is an app (/bin/sleep) and a guard that takes the running
 // board over, started in sessions of their own and noted in spawned.txt for the cleanup
