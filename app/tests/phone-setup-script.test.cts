@@ -27,6 +27,8 @@ clone = os.path.dirname(here)
 words = " ".join(sys.argv[1:])
 with open(os.path.join(clone, "calls.log"), "a") as log:
     log.write(words + "\\n")
+with open(os.path.join(clone, "phone-box.log"), "a") as log:
+    log.write(words + "=" + os.environ.get("FACILITATOR_PHONE_SETUP", "") + "\\n")
 mode = json.load(open(os.path.join(clone, "stand.json")))
 if words == "bridge setup":
     print("[stand-in: bridge setup]")
@@ -126,6 +128,13 @@ test("on a terminal the box is cleared before the code is drawn, after the quest
   assert.ok(!piped.out.includes("\x1b"), "a pipe was sent a clear");
 });
 
+test("only the questions are told they are the phone box's one step: `bridge setup` has the flag for the intro and the step number, `bridge on` does not", () => {
+  const dir = folder({ setup: "password" });
+  const got = run(dir);
+  assert.equal(got.status, 0, got.out + got.err);
+  assert.deepEqual(fs.readFileSync(path.join(dir, "phone-box.log"), "utf8").split("\n").filter(Boolean), ["bridge setup=1", "bridge on="]);
+});
+
 test("the person said no to the phone client: nothing to scan, so no `bridge on`, and the script's own status 3", () => {
   const got = run(folder({ setup: "none" }));
   assert.equal(got.status, 3, got.out + got.err);
@@ -180,10 +189,10 @@ test("the script is the app's to run and the board's program carries it: it sits
 // ---- the installer's own steps, in the app's window -----------------------------------------
 
 // the Mobile app step of `facilitator bridge setup` with no terminal to ask: its banner and its lines
-function bridgeSetup(app: boolean) {
+function bridgeSetup(app: boolean, phone = false) {
   const got = spawnSync("/bin/bash", ["-c", 'set -euo pipefail; . "$1"; bridge_setup', "bash", path.join(ROOT, "installer-lib.sh")], {
     encoding: "utf8", timeout: 30000, input: "",
-    env: { PATH: process.env.PATH || "/usr/bin:/bin", ...(app ? { FACILITATOR_INSTALL_FROM_APP: "1" } : {}) },
+    env: { PATH: process.env.PATH || "/usr/bin:/bin", ...(app ? { FACILITATOR_INSTALL_FROM_APP: "1" } : {}), ...(phone ? { FACILITATOR_PHONE_SETUP: "1" } : {}) },
   });
   assert.equal(got.status, 0, got.stdout + got.stderr);
   return got.stdout;
@@ -197,4 +206,15 @@ test("`bridge setup` draws its banner in Terminal and not in the app's window, w
   assert.doesNotMatch(inApp, /█|installer\n/, "the banner is in the app's window");
   assert.match(inApp, /^Facilitator is an opinionated and minimalist interface for interacting with Claude Code or Codex\.\n/, "the box does not begin with what Facilitator is");
   assert.match(inApp, /\n3\. Mobile app\n/);
+});
+
+test("in the app's phone box the questions are the box's one step: no intro about Facilitator and a title with no step number, and nothing before it", () => {
+  const phone = bridgeSetup(true, true);
+  assert.match(phone, /^(?:\x1b\[1m)?Mobile app(?:\x1b\[0m)?\n─{10}\n\n/, "the box does not begin with the title");
+  assert.doesNotMatch(phone, /opinionated|designed to help you ship|3\. Mobile app/);
+  assert.match(phone, /Skipped the phone client/);
+  // the first-open installer's step, and Terminal's, keep their intro and their number
+  const installer = bridgeSetup(true);
+  assert.match(installer, /^Facilitator is an opinionated[\s\S]*\n3\. Mobile app\n/);
+  assert.match(bridgeSetup(false), /opinionated[\s\S]*\n3\. Mobile app\n/);
 });

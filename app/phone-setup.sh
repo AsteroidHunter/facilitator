@@ -31,7 +31,8 @@ phone_set_up() {
 facilitator() { "$PY" "$REPO/facilitator" "$@"; }
 
 if ! phone_set_up; then
-  facilitator bridge setup || exit $?
+  # the questions are shown as the box's one step: no intro about Facilitator, no step number (installer-lib.sh bridge_setup)
+  FACILITATOR_PHONE_SETUP=1 facilitator bridge setup || exit $?
   if ! phone_set_up; then
     if [ -t 1 ]; then DIM=$'\033[2m' RESET=$'\033[0m'; else DIM='' RESET=''; fi
     printf '\n%s⊘%s No phone was set up, so there is no code to scan.\n' "$DIM" "$RESET"
