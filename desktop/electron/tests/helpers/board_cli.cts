@@ -6,10 +6,15 @@ const { spawn }: typeof import("node:child_process") = require("node:child_proce
 
 const HELPER = path.join(__dirname, "cli_board.py");
 
+// the uv on this run's PATH, which the Uno build a swap verb runs needs; "" when none
+const UV = (process.env.PATH || "").split(path.delimiter).map(dir => path.join(dir, "uv"))
+  .find(file => path.isAbsolute(file) && fs.existsSync(file)) || "";
+
 // one verb: its exit status, the lines it printed, and the JSON of its last line.
 // envFile names another environment than the fixture's own (a board on another pair)
 function cli(info?, verb?, envFile = info.env_file) {
-  const env = { ...JSON.parse(fs.readFileSync(envFile, "utf8")), FACILITATOR_TEST_NODE: process.execPath };
+  const env = { ...JSON.parse(fs.readFileSync(envFile, "utf8")), FACILITATOR_TEST_NODE: process.execPath,
+                FACILITATOR_TEST_UV: UV };
   const child = spawn(path.join(info.board, "data", ".venv", "bin", "python3"), [HELPER, verb, envFile],
                       { cwd: info.board, env, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";

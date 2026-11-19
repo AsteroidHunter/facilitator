@@ -79,15 +79,20 @@ function makeReleaseFixture({ setup = true }: { setup?: boolean } = {}) {
 // a move leaves it: this worktree's program copied in by the copy facilitator
 // _uno-program runs (scripts/uno-program.mjs, on this node), uno.json naming this worktree,
 // and data/ with the fixture's run.config.json, seed.json and profile.json and the setup
-// marker. when setUp is false the folder holds no board at all
-function makeUnoFixture({ setUp = true }: { setUp?: boolean } = {}) {
-  const info = makeFixture();
+// marker. when setUp is false the folder holds no board at all. with appSource, the
+// fixture's own checkout, carrying the app's source as a cloned folder does (make_fixture.py
+// --app-source), stays as info.checkout and is the folder uno.json names, so the board's
+// facilitator restart builds Uno from it, and a test may edit it, as a person's cloned folder
+// is; the program is still copied from this worktree, since the copy reads what git tracks
+function makeUnoFixture({ setUp = true, appSource = false }: { setUp?: boolean; appSource?: boolean } = {}) {
+  const info = makeFixture({ appSource });
   const library = path.join(info.fixture, "Application Support", "Facilitator Uno");
   const board = path.join(library, "board");
+  const checkout = appSource ? info.board : WORKTREE;
   fs.mkdirSync(library, { recursive: true, mode: 0o700 });
   if (setUp) {
     fs.mkdirSync(board, { mode: 0o700 });
-    fs.writeFileSync(path.join(board, "uno.json"), JSON.stringify({ version: 1, checkout: WORKTREE }, null, 2) + "\n");
+    fs.writeFileSync(path.join(board, "uno.json"), JSON.stringify({ version: 1, checkout }, null, 2) + "\n");
     const copy = spawnSync(process.execPath, [path.join(PROJECT, "scripts", "uno-program.mjs"), WORKTREE, board],
                            { cwd: board, encoding: "utf8", timeout: 120000 });
     let said = null;
@@ -99,7 +104,8 @@ function makeUnoFixture({ setUp = true }: { setUp?: boolean } = {}) {
       fs.copyFileSync(path.join(info.board, "data", name), path.join(data, name));
     fs.writeFileSync(path.join(data, ".facilitator-app-setup.json"), "{}\n");
   }
-  fs.rmSync(info.board, { recursive: true, force: true });
+  if (appSource) info.checkout = info.board;
+  else fs.rmSync(info.board, { recursive: true, force: true });
   info.board = board;
   info.profile = library;
   delete info.env.FACILITATOR_APP_CHECKOUT;

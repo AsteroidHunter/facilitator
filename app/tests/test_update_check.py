@@ -395,10 +395,11 @@ class Progress(Case):
         self.assertEqual(S._update_progress()["state"], "idle")
         out = self.ran("updater\n@stage downloading\n1. Checkout\n@stage setting-up\n", None)
         self.assertEqual((out["state"], out["stage"], out["epoch"]), ("running", "setting-up", S.PHONE_EPOCH))
-        out = self.ran("@stage downloading\n@stage setting-up\n@stage updating-app\n", None)
-        self.assertEqual(out["stage"], "updating-app")
-        out = self.ran("@stage downloading\n@stage setting-up\n@stage updating-app\n@stage restarting\n", None)
+        out = self.ran("@stage downloading\n@stage setting-up\n@stage restarting\n", None)
         self.assertEqual(out["stage"], "restarting")
+        # the app's own stage is gone with the update's rebuild of the app: a line naming it is passed over
+        out = self.ran("@stage downloading\n@stage setting-up\n@stage updating-app\n", None)
+        self.assertEqual(out["stage"], "setting-up")
         self.assertEqual(self.ran("@stage downloading\n@stage nonsense\n", None)["stage"], "downloading")
 
     def test_the_phone_hears_the_new_version_only_once_the_update_is_through(self):
@@ -420,26 +421,25 @@ class Progress(Case):
         self.assertNotIn("command", out, "an ordinary refusal came with a command")
 
     def test_a_first_line_that_ends_in_a_command_to_try_again_hands_it_over_to_the_page(self):
-        # as the update writes them when the app could not be rebuilt: the line, the command under it
-        # two spaces in, then the build's last lines
-        rebuilt = ("@stage downloading\n@stage setting-up\n@stage updating-app\n"
-                   "app: Facilitator's code changed since it was built; building the new copy.\n"
+        # a refusal whose first line ends in a colon, with the command that tries again under it
+        # two spaces in, then the lines that say why
+        refused = ("@stage downloading\n@stage setting-up\n@stage restarting\n"
                    "Board restarted.\n\n"
-                   "⚠ The board updated, but the app could not be rebuilt. To try again, run:\n"
-                   "  facilitator app restart\n  Last lines from npm:\n    the build broke\n")
-        out = self.ran(rebuilt, 1)
-        self.assertEqual((out["state"], out["stage"]), ("failed", "updating-app"))
-        self.assertEqual(out["message"], "The board updated, but the app could not be rebuilt. To try again, run:")
+                   "⚠ The board updated, but a step after it failed. To try again, run:\n"
+                   "  facilitator app restart\n  Last lines:\n    the step broke\n")
+        out = self.ran(refused, 1)
+        self.assertEqual((out["state"], out["stage"]), ("failed", "restarting"))
+        self.assertEqual(out["message"], "The board updated, but a step after it failed. To try again, run:")
         self.assertEqual(out["command"], "facilitator app restart")
         both = self.ran("@stage downloading\n@stage setting-up\n\n"
-                        "⚠ The board did not restart, and the app could not be rebuilt. To try both again, run:\n"
+                        "⚠ The board did not restart, and a step after it failed. To try both again, run:\n"
                         "  facilitator restart\n  restart: port 1 is still held by something\n", 1)
-        self.assertEqual(both["message"], "The board did not restart, and the app could not be rebuilt. "
+        self.assertEqual(both["message"], "The board did not restart, and a step after it failed. "
                                           "To try both again, run:")
         self.assertEqual(both["command"], "facilitator restart")
         # while it runs, and when it went through, there is no line to hand over
-        self.assertNotIn("command", self.ran(rebuilt, None))
-        self.assertNotIn("command", self.ran(rebuilt, 0))
+        self.assertNotIn("command", self.ran(refused, None))
+        self.assertNotIn("command", self.ran(refused, 0))
 
     def test_only_a_line_ending_in_a_colon_over_a_facilitator_command_is_handed_over(self):
         # other refusals show as they did: the first line alone

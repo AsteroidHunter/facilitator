@@ -1036,8 +1036,8 @@ Endpoints:
   GET  /update              -> {epoch, version, state}: this run's epoch, the
                                version the board shows now, and the update
                                this server started: idle (none), running with
-                               stage (downloading, setting-up, updating-app or
-                               restarting, the last its output named), done, or
+                               stage (downloading, setting-up or restarting,
+                               the last its output named), done, or
                                failed with message, the update's own one-line
                                reason, and command when that line ends in the
                                command to try again. Answered only to a page
@@ -16011,7 +16011,7 @@ def _post_create(q: Query, text: str):
 # whether the person trusts a folder the first time it opens there, but an agent
 # the board starts through ACP is never asked, and codex-acp marks its session
 # folder trusted by itself. So the board asks instead, in its folder picker,
-# with Claude Code's own words (folder-picker.js), when a folder is chosen for
+# with its own short question (folder-picker.js), when a folder is chosen for
 # a new project and before that project's board opens, and keeps the answer.
 # This Mac's operator starts an agent only in a folder the board trusts
 # (_wanted_lanes, and lanes.py).
@@ -16469,8 +16469,8 @@ def _take_folder(p: dict, path: str, identity: dict | None) -> None:
     """The project p takes a folder the person chose that is not the one it had:
     its dir, name and identity are set and its status is taken away. The board's
     trust entry for the old path is dropped (unless another project has that
-    folder), and the new folder is not trusted by it: Claude Code's question is
-    asked when the project opens, unless Claude Code already trusts the folder.
+    folder), and the new folder is not trusted by it: the board's trust question
+    is asked when the project opens, unless Claude Code already trusts the folder.
     Callers hold _lock and save."""
     old = p["dir"]
     p["dir"], p["name"] = path, Path(path).name
@@ -16593,8 +16593,8 @@ def _get_trust(q: Query, _):
 
 
 def _post_trust(q: Query, text: str):
-    """POST /trust[?machine=M], body the folder: the person said yes to Claude
-    Code's question in the folder picker, so the board keeps the folder as
+    """POST /trust[?machine=M], body the folder: the person said yes to the
+    board's trust question in the folder picker, so the board keeps the folder as
     trusted. Only a page of the board's own asks this: an agent is refused."""
     if q.agent:
         return 403, {"error": "only the board's own page records that a folder is trusted"}
@@ -18863,7 +18863,7 @@ def _post_startup_sound(q: Query, text: str):
 # restart it makes does not take it down, with its output going to
 # update-output.txt beside state.json and never to a pipe back here.
 # Started this way, the update writes the stage it has reached on lines of
-# their own (@stage downloading, setting-up, updating-app, restarting),
+# their own (@stage downloading, setting-up, restarting),
 # restarts the board only when the board's own code changed, and opens one
 # window only when no open tab could be reached and no window key is kept.
 # GET /update
@@ -18915,7 +18915,7 @@ UPDATE_RETRY = 60 * 60           # the wait after a look that failed, doubled ea
 UPDATE_TICK = 60                 # seconds between the thread's glances at the clock
 UPDATE_TIMEOUT = 20
 UPDATE_READ_MAX = 4 * 1024 * 1024   # bytes read looking for the label before giving up
-UPDATE_STAGES = ("downloading", "setting-up", "updating-app", "restarting")
+UPDATE_STAGES = ("downloading", "setting-up", "restarting")
 # a refusal's command to try again: a line of two spaces and a facilitator command,
 # right under a first line that ends in a colon
 UPDATE_COMMAND = re.compile(r"^  (facilitator(?: [a-z][a-z-]*)*)\s*$")

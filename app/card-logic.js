@@ -13497,9 +13497,9 @@ function cardSearch({ ask, lane = null, later = setTimeout, cancel = clearTimeou
 // when something runs and restarts onto the new version; the box goes only when
 // the app does, and stays if the answer was Cancel. The error box has Close alone,
 // which keeps it down until the board's next day's look, as Remind me later does
-const UPDATE_WORDS = { downloading: "Downloading update", "setting-up": "Setting up", "updating-app": "Updating the app", restarting: "Restarting" };
+const UPDATE_WORDS = { downloading: "Downloading update", "setting-up": "Setting up", restarting: "Restarting" };
 // how far along the bar each stage stands; the last stretch fills as the page reloads
-const UPDATE_FILL = { downloading: .3, "setting-up": .62, "updating-app": .75, restarting: .88 };
+const UPDATE_FILL = { downloading: .3, "setting-up": .62, restarting: .88 };
 const UPDATE_ASK_MS = 400;
 const UPDATE_QUIET_MS = 90000;   // nothing answering for this long: the board did not come back
 const UPDATE_FILLED_MS = 350;    // the bar's last stretch, shown before the reload
