@@ -2636,7 +2636,9 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
     kept.none = h("div", "tempty", view === "done" ? "no done chats yet" : view === "docked" ? "no docked chats yet" : view === "deferred" ? "no deferred chats yet" : "no open chats here");
     pane.appendChild(kept.none);
   }
-  if (keep != null) pane.scrollTop = keep;
+  // a section the sheet is not drawing (tikDrawSections, card-logic.js) is out of layout and
+  // reads 0 from its scroll place, which is not to be written back over the place it keeps
+  if (keep != null && (pane.classList.contains("tikon") || !pane.parentElement?.classList.contains("tikcut"))) pane.scrollTop = keep;
   return spin;
 }
 const phonePanes = new WeakMap<Element, PhonePane>();   // section -> { rows: card id -> the row's parts, none: its empty note }

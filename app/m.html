@@ -162,11 +162,16 @@
      read it in pixels at whatever size the page stands. --drawer-run-ms and
      --drawer-run-ease are the length and curve of the list's run, worked out
      by the script for each run and written on the three parts it moves, as is
-     --list-drop, how far the card goes down with the list out */
+     --list-drop, how far the card goes down with the list out. --menuwait is
+     how long the list and the settings wait before they go out of sight once
+     shut, read by their own transition and by nothing below them: unregistered,
+     the switch to and from 0s on a list coming out or going back restyled every
+     row under it */
   @property --list-v{syntax:"<number>"; inherits:false; initial-value:0}
   @property --list-drop{syntax:"<length>"; inherits:false; initial-value:0px}
   @property --drawer-run-ms{syntax:"*"; inherits:false}
   @property --drawer-run-ease{syntax:"*"; inherits:false}
+  @property --menuwait{syntax:"*"; inherits:false}
   @property --page-scale{syntax:"<number>"; inherits:false; initial-value:1}
   @property --shift{syntax:"<percentage>"; inherits:false; initial-value:100%}
   @property --panel-depth{syntax:"<number>"; inherits:true; initial-value:0}
@@ -1557,6 +1562,11 @@
   /* doing|docked|deferred|done laid left to right, one section wide each; section i rests
      at translateX(-i*100%) and the list clips all but the shown one */
   #tiksheet{flex:1; min-height:0; display:flex; flex-direction:row; will-change:transform}
+  /* the sections the sheet is not at, and not crossing, are kept out of style and layout
+     (card-logic.js marks the ones it draws .tikon, and the sheet .tikcut): with every
+     section's rows in the page, the list's open and shut restyled all of them, and three of
+     the four are off screen. the section keeps its box and its scroll place */
+  #tiksheet.tikcut > .tikpane:not(.tikon){content-visibility:hidden}
   /* each section scrolls its own rows and keeps its own scroll position; the row
      padding and gap live here, so the sheet moves the rows and never the list.
      the section's top and foot dissolve under the same ramp the answer wears,
@@ -5220,7 +5230,9 @@ function paintPhonePane(pane, pool, view, state, touch){
     kept.none = h("div", "tempty", view === "done" ? "no done chats yet" : view === "docked" ? "no docked chats yet" : view === "deferred" ? "no deferred chats yet" : "no open chats here");
     pane.appendChild(kept.none);
   }
-  if (keep != null) pane.scrollTop = keep;
+  // a section the sheet is not drawing (tikDrawSections, card-logic.js) is out of layout and
+  // reads 0 from its scroll place, which is not to be written back over the place it keeps
+  if (keep != null && (pane.classList.contains("tikon") || !pane.parentElement?.classList.contains("tikcut"))) pane.scrollTop = keep;
   return spin;
 }
 const phonePanes = new WeakMap();   // section -> { rows: card id -> the row's parts, none: its empty note }
