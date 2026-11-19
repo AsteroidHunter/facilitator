@@ -1053,12 +1053,12 @@ class Workers(unittest.TestCase):
         with mock.patch.object(lanes, "now", lambda: LATER):
             card = self.say(lane, "Next", "words of the next card")
             self.assertEqual(self.reply_of(card), "ECHO: words of the next card")
-        self.assertTrue(self.prompts_seen()[-1].startswith(lanes.TOLD_DAY.format(name=name, day=day)
+        self.assertTrue(self.prompts_seen()[-1].startswith(lanes.TOLD_DAY.format(**lanes.name_words(name, day))
                                                            + "\n\nCard %s: Next" % card), self.prompts_seen()[-1])
         self.assertTrue(until(lambda: self.entry(lane)["told"] == {"name": name, "day": day}, 10), self.entry(lane))
         # the project's next conversation of that model that day takes the first number the old names left free
-        self.assertEqual(lanes.agent_names.code_name("haiku", lanes.local_time(LATER), lanes._taken(self.entry(lane))),
-                         "haiku-%s-3" % day)
+        self.assertEqual(lanes.agent_names.code_name("haiku", None, lanes.local_time(LATER),
+                                                     lanes._taken(self.entry(lane))), "haiku-default-%s-3" % day)
 
     def test_the_card_the_lane_still_holds_gets_its_workers_in_the_same_hand_over_in_one_turn(self):
         mine, lane, folder = self.started("held", FAKE_ACP_TAKES="120")

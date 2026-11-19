@@ -112,9 +112,9 @@ const PAINT = {
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
-      `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
+      "agentShown", `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
     )(queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], () => view, "none", null, testReady,
-      appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode);
+      appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
     const pane = new FakeElement("div");
     paint(pane, pool, view, { agents }, "lane");
     return pane.children;
@@ -123,9 +123,9 @@ const PAINT = {
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
       "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen", "questionRows", "questionNode",
-      `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
+      "agentShown", `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
     )(queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], "none", testReady, appendOmniRowArt, noop,
-      noop, noop, noop, noop, false, noop, () => false, sandbox.questionRows, sandbox.questionNode);
+      noop, noop, noop, noop, false, noop, () => false, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
     const pane = new FakeElement("div");
     paint(pane, pool, view, { agents }, noop);
     return pane.children;
@@ -137,10 +137,10 @@ const PAINT = {
       "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeProject",
       "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket",
-      `${functionSource(HTML.page, "renderCarousel", "ord")}; return renderCarousel;`,
+      "spinNote", "spinGreen", "spinGlyph", `${functionSource(HTML.page, "renderCarousel", "ord")}; return renderCarousel;`,
     )(document, Date, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true, queueState, cardState, h, {},
       shortAge, noop, SPIN, 0, "lane", () => view, noop, "none", null, testReady, appendOmniRowArt,
-      noop, noop, noop);
+      noop, noop, noop, () => {}, new Map(), () => SPIN[0]);
     render({ agents, boxes: pool });
     return tiklist.children;
   },
