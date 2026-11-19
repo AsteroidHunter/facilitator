@@ -252,8 +252,9 @@ background server owns it.
   parent), and `"board_pid"` once the board is ready; written once the command has
   loaded, after a move and at each `ready`; only `{"engine", "bundle"}` after `bye`,
   when detached and when orphaned. The tools `facilitator app install` recorded in
-  it (`"node"`, `"npm"` and, when set, `"sign_identity"`) are kept by every rewrite,
-  so an update the board starts, with no node on its PATH, can build the app again. A guard killed outright leaves
+  it on a Facilitator Uno board (`"node"`, `"npm"` and, when set, `"sign_identity"`)
+  are kept by every rewrite, so a restart with no node on its PATH can build Uno
+  again. A guard killed outright leaves
   the dead pids in it, so a reader checks each pid's command line and start time
   before believing it. One `record` line each time.
 
@@ -315,7 +316,7 @@ shown again with no reload) it starts when the window is shown.
 | `FACILITATOR_UPDATE_SOURCE` | fixtures | the board's look for a newer version reads a closed port on this Mac, never GitHub (a fixture's board is no checkout of its own, so it never looks) |
 | `FACILITATOR_FIXTURE_PORTS` | a test run that wants it | `first-last`: the range a fixture's port pair is picked from |
 
-No remote-debugging port or WebDriver endpoint is in an owner build. One app instance
+No remote-debugging port or WebDriver endpoint is in a release or Uno build. One app instance
 runs per profile: a second launch hands over to the first and exits within 2 seconds
 without starting a guard.
 
@@ -660,8 +661,8 @@ and commit the file and the manifest together.
 ## Isolation, in plain words
 
 Agent runs never use ports 8877 or 8878, never point an app at the main checkout or a
-worktree folder (only at a fixture in the system temporary folder), never launch an
-owner build, and always carry the fixture's variables. Nothing under `/Applications`
+worktree folder (only at a fixture in the system temporary folder), never launch a
+release or Uno build, and always carry the fixture's variables. Nothing under `/Applications`
 is read, listed, run or copied: a fake `tailscale` comes first on PATH in every run
 and the fixtures patch the Tailscale app fallbacks away. The machine's own Chrome and
 browser profiles are never touched: "open outside" writes to a log in agent runs, and

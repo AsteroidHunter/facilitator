@@ -21,6 +21,10 @@ const ANSWER = "answer: ";
 const PASSWORDS: InstallerSandboxStep[] = [["App password (input hidden): ", PASSWORD + "\n"], ["Confirm app password (input hidden): ", PASSWORD + "\n"]];
 const CLOSING = "✦ Facilitator is ready!\n\nNext steps:\n\n1. Open a new terminal window\n2. Install the Mac app: facilitator app install\n"
   + "3. Open the Facilitator app, or run: facilitator run\n4. Complete the quick onboarding to start using the Facilitator!";
+// a developer's folder (--dev) builds no app, so its next steps name Facilitator Uno instead
+const DEV_CLOSING = "✦ Facilitator is ready!\n\nNext steps:\n\n1. Open a new terminal window\n"
+  + "2. Start the board for your phone and agents: facilitator run\n"
+  + "3. To see it on your Mac, set up Facilitator Uno from this folder, as desktop/electron/README.md says\n";
 
 async function using(options: InstallerSandboxOptions, body: (f: InstallerSandbox) => Promise<void>) {
   const f = await sandbox(options);
@@ -634,7 +638,8 @@ test("--dev adds the test packages from the lockfile in tests/, after the board'
     assert.equal(await f.has(path.join(f.app, "tests", "node_modules", "puppeteer-core", "package.json")), true);
     assert.equal(await f.has(path.join(f.repo, "node_modules")), false, "the packages went into the checkout's root");
     assert.equal(await f.has(path.join(f.repo, "package.json")), false);
-    assert.ok(text.includes(CLOSING), text);
+    assert.ok(text.includes(DEV_CLOSING), text);
+    assert.doesNotMatch(text, /facilitator app install/, "a developer's folder was told to install the app, which does nothing there");
   });
 });
 

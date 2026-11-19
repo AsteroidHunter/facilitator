@@ -97,12 +97,12 @@ function pageRendererFrom(html: string, clock: { now: number }) {
     "cardState", "h", "seenReplies", "shortAge", "syncSpinner",
     "SPIN_FRAMES", "spinFrame", "activeProject", "curView", "paintViewTabs",
     "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
-    `${source}; return renderCarousel;`,
+    "spinNote", "spinGreen", "spinGlyph", `${source}; return renderCarousel;`,
   )(
     document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true,
     () => "queued", () => "queued", h, {}, () => "1m", () => {},
     ["|", "/", "-", "\\"], 0, "facilitator", () => "todo", () => {},
-    "m1", null, () => false, () => null,
+    "m1", null, () => false, () => null, () => {}, new Map(), () => "|",
   );
   return { renderCarousel, tiklist };
 }
@@ -121,13 +121,13 @@ function paneRendererFrom(html: string, clock: { now: number }) {
     "Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
     "spinGlyph", "curView", "selectedId", "selectedTask",
     "testReady", "appendOmniRowArt", "questionRows", "questionNode",
-    `${source}; return paintTicketPane;`,
+    "agentShown", `${source}; return paintTicketPane;`,
   )(
     DateStub, () => "queued", () => "queued", h, {}, shortAge, (b: Partial<BoardBox>) => b.agentTs || 0,
     () => "|", () => "todo", "m1", null,
     () => false, () => null,
     // no question card among them: the row stands as it is
-    () => new Map(), (row: unknown) => row,
+    () => new Map(), (row: unknown) => row, (shown: string | undefined, real: string | undefined) => shown ?? real ?? "",
   );
   return { paintTicketPane, pane };
 }

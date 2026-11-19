@@ -129,7 +129,8 @@
    the button, so the button keeps the off fade the chips give it and the sun
    returns to exactly that look. the glyph is not lifted, so it is centred on
    the sun's mark. a green card the person put in docked, deferred or done
-   keeps its sun, below */
+   keeps its sun, below. once the card has been green two minutes the frame
+   gives way to the time, which stands beside the chips and not on a seat, below */
 :root{
   --hist-glyph-w:11px; --hist-glyph-h:7px;
   --bar-mark:10px; --cardspin-s:11px;
@@ -150,24 +151,31 @@
   text-align:center; white-space:nowrap;
 }
 /* after its first two minutes green the card shows how long instead of a frame
-   ("47m", "1h 5m", card-logic.js greenTime). the time is wider than the frame's
-   one-character square, so it takes its own width and stands centred on the same
-   seat, spilling evenly into the gaps on either side. the type, the ink and the
-   fade are the spinner's own */
-.cardspin.timed::before{width:auto; font-variant-numeric:tabular-nums}
+   ("47m", "1h 5m", "23h 59m", card-logic.js greenTime). a time is wider than a
+   chip's seat, and the longer it runs the wider it gets, so it never stands on a
+   seat: it ends at the bar's first column, which takes the room that is left,
+   against the sun's seat and so beside the four chips, whichever of them is the
+   card's section, and grows leftwards into that room as the hours add up. the
+   chips stay where they are, and the one the frame hid shows again, off, as the
+   chip of a card that is not green does. the type, the size and the fade are the
+   spinner's own; the ink is what the spinner has when it stands on the chip that
+   is off, that chip's fade over the card's white (1 - --chipoff of the ink), here
+   written on its own so that every time reads in one tone wherever it stands */
+.cardspin.timed::before{width:auto; font-variant-numeric:tabular-nums; opacity:calc(1 - var(--chipoff))}
 .topbar > .cardspin{grid-area:sun; place-self:center}
+.topbar > .cardspin.timed{grid-area:hist; place-self:center end}
 .sunbtn svg{transition:opacity var(--spin-fade) var(--gentle)}
-.topbar:has(> .cardspin.on) .sunbtn svg{opacity:0}
+.topbar:has(> .cardspin.on:not(.timed)) .sunbtn svg{opacity:0}
 /* A working card in Docked, Deferred or Done still needs its sun to return to
    Doing. Its spinner shares the seat of its own section's faded chip instead,
    whose mark makes way for it as the sun's does in Doing. The bar builds the
    moon and the cross after the spinner, so it is lifted over those two. */
-.topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin{grid-area:dock}
-.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin{grid-area:moon; z-index:1}
-.topbar:has(> .xbtn[aria-disabled="true"]) > .cardspin{grid-area:cross; z-index:1}
-.topbar:has(> .cardspin.on) :is(.dockbtn, .arcbtn)[aria-disabled="true"] svg{opacity:0}
-.topbar:has(> .cardspin.on) .xbtn[aria-disabled="true"]::before,
-.topbar:has(> .cardspin.on) .xbtn[aria-disabled="true"]::after{opacity:0}
+.topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin:not(.timed){grid-area:dock}
+.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin:not(.timed){grid-area:moon; z-index:1}
+.topbar:has(> .xbtn[aria-disabled="true"]) > .cardspin:not(.timed){grid-area:cross; z-index:1}
+.topbar:has(> .cardspin.on:not(.timed)) :is(.dockbtn, .arcbtn)[aria-disabled="true"] svg{opacity:0}
+.topbar:has(> .cardspin.on:not(.timed)) .xbtn[aria-disabled="true"]::before,
+.topbar:has(> .cardspin.on:not(.timed)) .xbtn[aria-disabled="true"]::after{opacity:0}
 .topbar:has(> :is(.dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]) .sunbtn svg{opacity:1}
 .dockbtn svg, .arcbtn svg, .xbtn::before, .xbtn::after{transition:opacity var(--spin-fade) var(--gentle)}
 
@@ -189,8 +197,8 @@
 .topbar{--chip-w:calc(var(--bar-mark) * var(--chip-scale))}
 .topbar > .dockbtn{position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
 .topbar > .arcbtn{position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
-.topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin{position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
-.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin{position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
+.topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin:not(.timed){position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
+.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin:not(.timed){position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
 
 /* The head and the ticket border boxes share the pane's side insets. Each
    triangle points at that edge from inside the box. Exclude the head's top
@@ -1442,6 +1450,12 @@
 .sp-pane .setrow.setcheckrow[hidden], .sp-pane .setrow.setloginrow[hidden]{display:none}
 .sp-mac .sp-box > .setloginrow[hidden] + .setrow{border-top:none}
 .sp-pane .setloginrow input[type="checkbox"]:disabled{cursor:default; opacity:.6}
+/* the Updates row's name, the version and the line a check came to stand beside its button where there is room (the
+   Mac's page) and over it where there is not (the phone's drawer, a narrow Mac window), the button then at the
+   left, as the speech key's row stacks its field and its button; the words ask for about eleven letters' room beside
+   the button before it drops below them, and never wrap one word to a line */
+.sp-pane .setrow.setcheckrow{flex-wrap:wrap; gap:10px 20px}
+.sp-pane .setcheckrow .setlabel{flex:1 1 11em}
 .setspeechkey [hidden]{display:none}
 .sp-page[data-narrow] .sp-body{grid-template-columns:minmax(0, 1fr)}
 .sp-page[data-narrow] .sp-list{gap:0; padding:0; border-right:none}

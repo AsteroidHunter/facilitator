@@ -16,9 +16,9 @@ starts.
             recorded for the ones that never started
   told      the agent is told what it is, in the project's words, on top of
             the first card it is handed
-  name      the operator gives the agent its code name, its model's class and
-            the date code of the local day it started and a number (haiku-irm-06-1), whatever
-            name the start was given; the record keeps the name, every name the
+  name      the operator gives the agent its code name, its model's full id, its
+            effort, the date code of the local day it started and a number
+            (haiku-default-irm-06-1), whatever name the start was given; the record keeps the name, every name the
             project has had (names), what the agent was told (told), when it
             started, the model, the effort and the mode; the first message tells
             the agent its name and how its workers are named
@@ -217,7 +217,7 @@ class Lanes(unittest.TestCase):
         with mock.patch.object(lanes, "now", lambda: FIXED + 0.7):
             card = self.running(lane, "First", "words of the first card")
             self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
-        name = "haiku-irm-06-1"
+        name = "haiku-default-irm-06-1"
         entry = self.entry(lane)
         self.assertEqual((entry["name"], entry["agent"], entry["state"], entry["model"], entry["effort"],
                           entry["mode"], entry["introduced"]), (name, "fake", "running", "Haiku", None, "auto", True))
@@ -233,11 +233,18 @@ class Lanes(unittest.TestCase):
         self.assertIn("You never listen to the board", told[0])
         self.assertIn("Agents the operator starts", told[0])
         # its code name, the day's date code, how its workers are named, and the underscore in file names
-        self.assertIn("Your code name is haiku-irm-06-1: your model, then the date code", told[0])
+        self.assertIn("Your code name is haiku-default-irm-06-1: your model's full id, then your effort, then the "
+                      "date code", told[0])
         self.assertIn("Today's date code is irm-06.", told[0])
-        self.assertIn("haiku-irm-06-1/sonnet-irm-06-1", told[0])
+        self.assertIn("haiku-default-irm-06-1/claude-sonnet-5-5-xhigh-irm-06-1", told[0])
         self.assertIn('first line of its brief ("Your code name is ...")', told[0])
-        self.assertIn("haiku-irm-06-1_sonnet-irm-06-1", told[0])
+        self.assertIn("haiku-default-irm-06-1_claude-sonnet-5-5-xhigh-irm-06-1", told[0])
+        # the person is shown the short form, and the agent is told to write it in its replies
+        self.assertIn("It is haiku-06-1 for you and haiku-06-1/sonnet-06-1 for the worker below", told[0])
+        self.assertIn("name yourself and your workers by that shown form", told[0])
+        # a worker's number counts from 1 and is never reused
+        self.assertIn("count from 1, never reuse a number, and carry on from the highest number used that day",
+                      told[0])
         self.assertNotIn("ready", told[0])
         self.assertTrue(told[0].endswith("\n\nCard %s: First\n\nMessage from the person, sent under a minute ago:\n"
                                          "words of the first card" % card), told[0])
@@ -286,7 +293,7 @@ class Lanes(unittest.TestCase):
         with mock.patch.object(lanes, "now", lambda: FIXED):
             said = self.start(lane, name="", model="opus")
         self.addCleanup(self.stop_quietly, lane)
-        self.assertEqual((said["name"], said["model"]), ("opus-irm-06-1", "Opus"))
+        self.assertEqual((said["name"], said["model"]), ("opus-default-irm-06-1", "Opus"))
         self.assertEqual(self.entry(lane)["name"], said["name"])
         self.assertTrue(lanes.agent_names.is_code_name(said["name"]))
         # a record an earlier operator wrote (lane, class and a UTC time) is still read, the longest lane and class too
@@ -313,7 +320,7 @@ class Lanes(unittest.TestCase):
         second = self.say(lane, "Second", "words of the second card")
         # the listen call names the agent by its code name, which the board shows for the lane
         self.assertTrue(until(lambda: self.board.state()["agents"][lane]["name"] == self.entry(lane)["name"], 10))
-        self.assertRegex(self.entry(lane)["name"], r"^haiku-[0-9a-z]{3}-\d{2}-[1-9]$")
+        self.assertRegex(self.entry(lane)["name"], r"^haiku-default-[0-9a-z]{3}-\d{2}-[1-9]$")
         self.assertEqual(self.reply_of(first), "ECHO: words of the first card")
         self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
         # the card stores the whole code name, which the listen call gave
@@ -333,18 +340,18 @@ class Lanes(unittest.TestCase):
             first = self.running(lane, "First", "words of the first card")
             self.assertTrue(self.reply_of(first))
             entry = self.entry(lane)
-            self.assertEqual((entry["name"], entry["names"]), ("haiku-irm-06-1", ["haiku-irm-06-1"]))
+            self.assertEqual((entry["name"], entry["names"]), ("haiku-default-irm-06-1", ["haiku-default-irm-06-1"]))
             self.lanes.stop(lane)
             second = self.say(lane, "Second", "words of the second card")
             self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
         again = self.entry(lane)
         self.assertEqual((again["name"], again["names"], again["session"], again["told"]),
-                         ("haiku-irm-06-1", ["haiku-irm-06-1"], entry["session"],
-                          {"name": "haiku-irm-06-1", "day": "irm-06"}))
+                         ("haiku-default-irm-06-1", ["haiku-default-irm-06-1"], entry["session"],
+                          {"name": "haiku-default-irm-06-1", "day": "irm-06"}))
         # nothing of names above the card: the conversation was told in its first message
         self.assertTrue(self.prompts_seen()[-1].startswith("Card %s: Second" % second), self.prompts_seen()[-1])
         # and the lane's listen call still names it
-        self.assertEqual(self.board.state()["agents"][lane]["name"], "haiku-irm-06-1")
+        self.assertEqual(self.board.state()["agents"][lane]["name"], "haiku-default-irm-06-1")
 
     def test_a_card_on_a_later_day_is_told_the_days_date_code_once(self):
         lane = self.lane("later-day")
@@ -358,11 +365,21 @@ class Lanes(unittest.TestCase):
             self.assertEqual(self.reply_of(third), "ECHO: words of the third card")
         seen = self.prompts_seen()
         self.assertTrue(seen[-2].startswith("Today's date code is irm-07: use it in the names of workers you start "
-                                            "today, written as haiku-irm-06-1/sonnet-irm-07-1, the number counting "
-                                            "from 1 among the workers you started.\n\nCard %s: Second" % second), seen[-2])
+                                            "today, written as haiku-default-irm-06-1/claude-sonnet-5-5-xhigh-irm-07-1 "
+                                            "(haiku-06-1/sonnet-07-1 to the person), the number among the workers "
+                                            "you started: "), seen[-2])
+        self.assertTrue(seen[-2].endswith("\n\nCard %s: Second\n\nMessage from the person:\nwords of the second card"
+                                          % second), seen[-2])
+        # the day's line carries the whole worker rule, as the first message does: from 1, never reusing a number, and
+        # on from the highest one already used that day, so a conversation that started workers today does not
+        # number from 1 again
+        self.assertIn("count from 1, never reuse a number, and carry on from the highest number used that "
+                      "day (a worker you started earlier today counts, in whatever form its name has)", seen[-2])
+        self.assertIn("name yourself and your workers by the shown form (haiku-06-1 for you)", seen[-2])
         self.assertTrue(seen[-1].startswith("Card %s: Third" % third), seen[-1])
         entry = self.entry(lane)
-        self.assertEqual((entry["name"], entry["told"]), ("haiku-irm-06-1", {"name": "haiku-irm-06-1", "day": "irm-07"}))
+        self.assertEqual((entry["name"], entry["told"]),
+                         ("haiku-default-irm-06-1", {"name": "haiku-default-irm-06-1", "day": "irm-07"}))
 
     def test_a_second_conversation_of_a_model_on_a_day_takes_the_second_name(self):
         lane = self.lane("second-name")
@@ -376,10 +393,10 @@ class Lanes(unittest.TestCase):
             second = self.say(lane, "Second", "are you there")
             self.assertEqual(self.reply_of(second), "ECHO: are you there")
         entry = self.entry(lane)
-        again = lanes.agent_names.joined("haiku", "irm-06", 2)
+        again = lanes.agent_names.joined("haiku", None, "irm-06", 2)
         self.assertEqual((entry["name"], entry["names"], entry["told"]),
-                         (again, ["haiku-irm-06-1", again], {"name": again, "day": "irm-06"}))
-        self.assertEqual(again, "haiku-irm-06-2")
+                         (again, ["haiku-default-irm-06-1", again], {"name": again, "day": "irm-06"}))
+        self.assertEqual(again, "haiku-default-irm-06-2")
         raw = json.loads(self.prompts.read_text().splitlines()[-1])["prompt"]
         self.assertIn("Your code name is %s:" % again, raw)
         self.assertEqual(self.board.state()["agents"][lane]["name"], again)
@@ -401,17 +418,18 @@ class Lanes(unittest.TestCase):
         entry = self.entry(lane)
         # from the day the conversation started (the record's started), and the class its set-up found
         self.assertEqual((entry["name"], entry["names"], entry["told"]),
-                         ("haiku-irm-06-1", ["haiku-irm-06-1"], {"name": "haiku-irm-06-1", "day": "irm-06"}))
+                         ("haiku-default-irm-06-1", ["haiku-default-irm-06-1"],
+                          {"name": "haiku-default-irm-06-1", "day": "irm-06"}))
         seen = self.prompts_seen()
         self.assertTrue(seen[-2].startswith("Facilitator's operator now gives each conversation a code name.\n"
-                                            "- Your code name is haiku-irm-06-1:"), seen[-2])
-        self.assertIn("haiku-irm-06-1/sonnet-irm-06-1", seen[-2])
+                                            "- Your code name is haiku-default-irm-06-1:"), seen[-2])
+        self.assertIn("haiku-default-irm-06-1/claude-sonnet-5-5-xhigh-irm-06-1", seen[-2])
         self.assertTrue(seen[-2].endswith("\n\nCard %s: Second\n\nMessage from the person:\nwords of the second "
                                           "card" % second), seen[-2])
         self.assertTrue(seen[-1].startswith("Card %s: Third" % third), seen[-1])
         self.assertTrue([n for n in self.notes if "gave the agent of lane %s, which had the name %s, the code name "
-                                                  "haiku-irm-06-1" % (lane, old) in n])
-        self.assertEqual(self.board.state()["agents"][lane]["name"], "haiku-irm-06-1")
+                                                  "haiku-default-irm-06-1" % (lane, old) in n])
+        self.assertEqual(self.board.state()["agents"][lane]["name"], "haiku-default-irm-06-1")
 
     def test_a_record_with_no_started_gets_its_name_from_the_moment_of_the_pick_up(self):
         lane = self.lane("no-started")
@@ -424,7 +442,7 @@ class Lanes(unittest.TestCase):
         with mock.patch.object(lanes, "now", lambda: FIXED + 86400 + 0.7):
             second = self.say(lane, "Second", "words of the second card")
             self.assertEqual(self.reply_of(second), "ECHO: words of the second card")
-        self.assertEqual(self.entry(lane)["name"], "haiku-irm-07-1")
+        self.assertEqual(self.entry(lane)["name"], "haiku-default-irm-07-1")
 
     def test_the_names_a_project_has_had_are_kept_the_newest_five_hundred(self):
         self.assertEqual(lanes.PAST_KEPT, 500)

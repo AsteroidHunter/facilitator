@@ -150,7 +150,7 @@ Endpoints:
                                by states who sent it, apart from how: by=agent
                                is an agent that put the message on the card for
                                the reader (a voice or text assistant), and agent
-                               is its name, cut to 100 characters (printable ones,
+                               is its name, cut to 200 characters (printable ones,
                                trimmed). Every send an
                                agent makes (_agent_request: one with the agent
                                key, or through the agent door) is
@@ -1036,8 +1036,8 @@ Endpoints:
   GET  /update              -> {epoch, version, state}: this run's epoch, the
                                version the board shows now, and the update
                                this server started: idle (none), running with
-                               stage (downloading, setting-up, updating-app or
-                               restarting, the last its output named), done, or
+                               stage (downloading, setting-up or restarting,
+                               the last its output named), done, or
                                failed with message, the update's own one-line
                                reason, and command when that line ends in the
                                command to try again. Answered only to a page
@@ -1049,6 +1049,16 @@ Endpoints:
   POST /update/later        -> "Remind me later": the offer is left out of
                                /state until the next day's look. Answers {ok,
                                until}. Local only, as POST /update
+  POST /update/check        -> Check for Updates, from the phone's Settings,
+                               General: the one door the phone has to the look
+                               POST /update/look makes (which only the Mac and
+                               the agent key reach). In the downloaded app's
+                               board folder it answers that look's answer
+                               ({ok, outcome, version, latest, app: true,
+                               download}), which the page makes a line of; in
+                               any other board it looks at nothing and answers
+                               {ok, app: false}. From the Mac's own page or the
+                               signed-in phone, never an agent
   POST /setup/again         -> Try again, on the cover a failed download of a
                                copy the agents wait on leaves up: the next
                                answer to this Mac's operator's poll asks for
@@ -1771,10 +1781,11 @@ Endpoints:
                                queued box of P (facilitator or a project
                                lane; defaults to facilitator) + its pending
                                messages. agent= states the caller's name, kept
-                               whole (100 characters at most; the operator's
+                               whole (200 characters at most; the operator's
                                listen names the agent by its code name,
-                               opus-irm-15-1, which the card's ticket then shows
-                               on every card the agent answers); the card
+                               claude-opus-5-5-xhigh-irm-19-1, which the card's
+                               ticket then shows as opus-19-1 on every card the
+                               agent answers); the card
                                rows' little tag shows the lane's live name or
                                offline, never a stored guess. keep= names a
                                claim by the receipt (ack) it was handed over
@@ -3639,8 +3650,9 @@ _last_wait = {lane: 0.0 for lane in LANES}
 # the name each lane's agent last stated on its /wait call; None until stated
 _agent_names: dict = {lane: None for lane in LANES}
 # the characters of an agent's name the board keeps, wherever a call names one (agent=): an operator's
-# code name, opus-irm-15-1, and a worker's, opus-irm-15-1/sonnet-irm-15-1, fit with room to spare
-AGENT_MAX = 100
+# code name, claude-opus-5-5-xhigh-irm-19-1, and a worker's or its worker's, a slash and another such
+# name after it each, fit with room to spare
+AGENT_MAX = 200
 # (lane, agent) -> the card that agent named for the next subagent it starts (POST /worker-card), until
 # the lane's operator takes it as a subagent starts (POST /worker-card/take). Runtime only: a board
 # restart forgets it, and that subagent keeps the card of the turn it started in
@@ -4121,10 +4133,33 @@ def _lane_agent(lane: str) -> str:
     """The name the lane's listener last said it was, whole (_agent_cut), or
     empty when none has said. This is the name a card's ticket shows for the
     agent that answered it, stored on the card: the operator's listen call
-    names the agent by its code name (opus-irm-15-1), and an older operator, or a
+    names the agent by its code name (claude-opus-5-5-xhigh-irm-15-1), and an older operator, or a
     listener the person started by hand, names its model's class (opus) or
     whatever it likes, which is stored as it said it."""
     return _agent_cut(_agent_names.get(lane))
+
+
+def _agent_shown(name) -> str:
+    """The name the person sees for an agent's real name (agent_names.shown_name):
+    the model's class, the day and the number, opus-19-1 for
+    claude-opus-5-5-xhigh-irm-19-1, a worker's path part by part, and a name in an
+    older form or no code name as it is stored. Every reading the pages take sends it
+    beside the real name, which is what the board stores and what an agent names
+    itself by on the board's calls, in a field named for the real one's with Shown
+    after it (agentShown, nameShown; data.d.ts). A copy of the board without
+    agent_names.py, as the tests' fixtures make, shows the name as it is. A stored
+    name that is not a string (a hand-edited file) is shown as an empty string."""
+    return _agent_shown_of(name) if isinstance(name, str) else ""
+
+
+@functools.lru_cache(maxsize=4096)
+def _agent_shown_of(name: str) -> str:
+    """_agent_shown of a string, kept: it is made for every card of every reading."""
+    try:
+        import agent_names
+    except ImportError:
+        return name
+    return agent_names.shown_name(name)
 
 
 # ---- waking the listeners --------------------------------------------------------
@@ -4678,7 +4713,7 @@ def _answered_out(value, project: str | None = None) -> list | None:
         ts = rec.get("ts", 0)
         refs = _refs_out(rec, project=project)
         out.append({"text": rec.get("text", ""),
-                    "ts": ts if isinstance(ts, (int, float)) else 0, **_sender(rec),
+                    "ts": ts if isinstance(ts, (int, float)) else 0, **_sender_out(rec),
                     **_dictated(rec), **({"refs": refs} if refs else {})})
     return out
 
@@ -6379,8 +6414,8 @@ def _card_prop(card: dict, name: str) -> dict | None:
     if not isinstance(prop, dict) or not isinstance(prop.get("value"), str) or not prop["value"]:
         return None
     ts, agent = prop.get("ts", 0), prop.get("agent", "")
-    return {"value": prop["value"], "ts": ts if _a_time(ts) else 0,
-            "agent": agent if isinstance(agent, str) else ""}
+    agent = agent if isinstance(agent, str) else ""
+    return {"value": prop["value"], "ts": ts if _a_time(ts) else 0, "agent": agent, "agentShown": _agent_shown(agent)}
 
 
 def _card_times(card: dict) -> tuple:
@@ -6941,6 +6976,15 @@ def _sender(m: dict) -> dict:
     out = {"by": m["by"]}
     if isinstance(m.get("agent"), str) and m["agent"]:
         out["agent"] = m["agent"]
+    return out
+
+
+def _sender_out(m: dict) -> dict:
+    """_sender, for a reading the pages take: the agent's real name (agent) and the
+    name the person sees for it beside it (agentShown, _agent_shown)."""
+    out = _sender(m)
+    if out.get("agent"):
+        out["agentShown"] = _agent_shown(out["agent"])
     return out
 
 
@@ -8023,7 +8067,8 @@ def _phone_box(b: dict) -> dict:
         **_card_refs_reading(b),
         **_asks_reading(b),
         **_reply_report_reading(b),
-        "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
+        "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "agentShown": _agent_shown(b.get("agent", "")),
+        "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
         **_sound_reading(b),
         # the card's last COMPLETED reply: its own name, when it was completed,
         # and the messages it was given, which is what the box above the answer
@@ -8076,6 +8121,7 @@ def _live_section() -> dict:
         "listenerGap": {lane: round(now - _last_wait.get(lane, 0.0), 1) for lane in LANES},
         "agents": {lane: {
             "name": _agent_names.get(lane) or "claude",
+            "nameShown": _agent_shown(_agent_names.get(lane) or "claude"),
             "alive": _waiters.get(lane, 0) > 0 or (now - _last_wait.get(lane, 0.0)) < 900 or bool(_state["busy"].get(lane))
                      or _operator_holds(lane, connected),
         } for lane in LANES},
@@ -8366,9 +8412,12 @@ def _ui_state() -> dict:
                 "worktree": b.get("worktree", ""),
                 "agentTs": b.get("agent_ts", 0),
                 # the name the agent gave whose reply last landed on the card
-                # (its code name, opus-irm-15-1; an older operator's was its
-                # model's class), empty for a card no named agent has answered
+                # (its code name, claude-opus-5-5-xhigh-irm-15-1; an older
+                # operator's was opus-irm-15-1 or its model's class), empty for
+                # a card no named agent has answered
                 "agent": b.get("agent", ""),
+                # the name the person sees for it (_agent_shown), beside the real one
+                "agentShown": _agent_shown(b.get("agent", "")),
                 # the card's last COMPLETED reply, which is what the box over
                 # the answer is drawn from: the board's own name for it, when
                 # it was completed, and the exact messages it was given. the
@@ -8501,6 +8550,8 @@ def _agents_reading() -> dict:
     connected = _operator_connected()
     return {lane: {
         "name": _agent_names.get(lane) or "claude",
+        # the name the person sees for it (_agent_shown), beside the real one
+        "nameShown": _agent_shown(_agent_names.get(lane) or "claude"),
         "alive": _waiters.get(lane, 0) > 0
                  or (time.time() - _last_wait.get(lane, 0.0)) < 900
                  or bool(st["busy"].get(lane))
@@ -9089,7 +9140,7 @@ def _get_thread(q: Query, _):
                     if e["kind"] == "user":
                         # a message an agent sent for the reader says so here
                         # too, and so does one sent with dictated words in it
-                        item.update(_sender(e))
+                        item.update(_sender_out(e))
                         item.update(_dictated(e))
                         refs = _refs_out(e, project=thread_lane)
                     else:
@@ -11120,8 +11171,11 @@ def _get_magic_widget(q: Query, _):
         if error:
             return status, error
         rec = _widget_read(box["id"], name)
+        # an agent's message carries the name the person sees for it (agentShown, _agent_shown) beside the real one
+        thread = [{**m, "agentShown": _agent_shown(m["agent"])} if isinstance(m.get("agent"), str) and m["agent"] else m
+                  for m in rec["thread"]]
         out = {"box": box["id"], "widget": name, "rev": box["magic"]["rev"], "wrev": box["magic"].get("wrev", 0),
-               "thread": rec["thread"], "trev": rec["trev"], "state": rec["state"], "srev": rec["srev"]}
+               "thread": thread, "trev": rec["trev"], "state": rec["state"], "srev": rec["srev"]}
     return Response(json.dumps(out).encode(), media_type="application/json",
                     headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
@@ -15677,7 +15731,8 @@ def _get_links(q: Query, _):
             return {"id": other["id"], "title": other.get("title", ""),
                     "project": other.get("project", "facilitator"), "section": _section_name(other),
                     "ts": ts if isinstance(ts, (int, float)) else 0,
-                    "agent": link.get("agent", ""), **({"kind": kind} if kind else {})}
+                    "agent": link.get("agent", ""), "agentShown": _agent_shown(link.get("agent", "")),
+                    **({"kind": kind} if kind else {})}
         links = []
         for link in _card_links(card):
             other = _box(link["to"])
@@ -15705,8 +15760,9 @@ def _get_links_all(q: Query, _):
                 if link["to"] not in board:
                     continue
                 ts, agent, kind = link.get("ts", 0), link.get("agent", ""), _link_kind(link)
+                agent = agent if isinstance(agent, str) else ""
                 links.append({"from": card["id"], "to": link["to"], "ts": ts if _a_time(ts) else 0,
-                              "agent": agent if isinstance(agent, str) else "",
+                              "agent": agent, "agentShown": _agent_shown(agent),
                               **({"kind": kind} if kind else {})})
                 touched.update((card["id"], link["to"]))
         cards = []
@@ -15955,7 +16011,7 @@ def _post_create(q: Query, text: str):
 # whether the person trusts a folder the first time it opens there, but an agent
 # the board starts through ACP is never asked, and codex-acp marks its session
 # folder trusted by itself. So the board asks instead, in its folder picker,
-# with Claude Code's own words (folder-picker.js), when a folder is chosen for
+# with its own short question (folder-picker.js), when a folder is chosen for
 # a new project and before that project's board opens, and keeps the answer.
 # This Mac's operator starts an agent only in a folder the board trusts
 # (_wanted_lanes, and lanes.py).
@@ -16413,8 +16469,8 @@ def _take_folder(p: dict, path: str, identity: dict | None) -> None:
     """The project p takes a folder the person chose that is not the one it had:
     its dir, name and identity are set and its status is taken away. The board's
     trust entry for the old path is dropped (unless another project has that
-    folder), and the new folder is not trusted by it: Claude Code's question is
-    asked when the project opens, unless Claude Code already trusts the folder.
+    folder), and the new folder is not trusted by it: the board's trust question
+    is asked when the project opens, unless Claude Code already trusts the folder.
     Callers hold _lock and save."""
     old = p["dir"]
     p["dir"], p["name"] = path, Path(path).name
@@ -16537,8 +16593,8 @@ def _get_trust(q: Query, _):
 
 
 def _post_trust(q: Query, text: str):
-    """POST /trust[?machine=M], body the folder: the person said yes to Claude
-    Code's question in the folder picker, so the board keeps the folder as
+    """POST /trust[?machine=M], body the folder: the person said yes to the
+    board's trust question in the folder picker, so the board keeps the folder as
     trusted. Only a page of the board's own asks this: an agent is refused."""
     if q.agent:
         return 403, {"error": "only the board's own page records that a folder is trusted"}
@@ -18807,7 +18863,7 @@ def _post_startup_sound(q: Query, text: str):
 # restart it makes does not take it down, with its output going to
 # update-output.txt beside state.json and never to a pipe back here.
 # Started this way, the update writes the stage it has reached on lines of
-# their own (@stage downloading, setting-up, updating-app, restarting),
+# their own (@stage downloading, setting-up, restarting),
 # restarts the board only when the board's own code changed, and opens one
 # window only when no open tab could be reached and no window key is kept.
 # GET /update
@@ -18859,7 +18915,7 @@ UPDATE_RETRY = 60 * 60           # the wait after a look that failed, doubled ea
 UPDATE_TICK = 60                 # seconds between the thread's glances at the clock
 UPDATE_TIMEOUT = 20
 UPDATE_READ_MAX = 4 * 1024 * 1024   # bytes read looking for the label before giving up
-UPDATE_STAGES = ("downloading", "setting-up", "updating-app", "restarting")
+UPDATE_STAGES = ("downloading", "setting-up", "restarting")
 # a refusal's command to try again: a line of two spaces and a facilitator command,
 # right under a first line that ends in a colon
 UPDATE_COMMAND = re.compile(r"^  (facilitator(?: [a-z][a-z-]*)*)\s*$")
@@ -19429,16 +19485,14 @@ def _post_update_later(q: Query, _):
     return 200, {"ok": True, "until": until}
 
 
-def _post_update_look(q: Query, _):
-    """A look at once, for `facilitator update` (the agent key, as the other
-    local routes): Remind me later cleared, then the look, whose answer says how
-    it went, the version shown, the newer version when there is one and, in the
+def _update_look_now() -> dict:
+    """The look at once that POST /update/look and POST /update/check both
+    make: Remind me later cleared, then the look, whose answer says how it went,
+    the version shown, the newer version when there is one and, in the
     downloaded app's board folder, what the app last said of its download. A
     newer version found this way goes to the app even with the setting off,
     since the person asked for it."""
     global _update_asked
-    if not q.local:
-        return 404, {"error": "not found"}
     with _update_lock:
         _update_write(later=None)
     outcome = _update_look()
@@ -19450,8 +19504,36 @@ def _post_update_look(q: Query, _):
         _update_asked = newer
     _info("update", outcome="look", found=outcome)
     feed = _update_app_feed()
-    return 200, {"ok": True, "outcome": outcome, "version": version, "latest": newer, "app": bool(feed),
-                 "download": dict(_update_app) if feed and _update_app else None}
+    return {"ok": True, "outcome": outcome, "version": version, "latest": newer, "app": bool(feed),
+            "download": dict(_update_app) if feed and _update_app else None}
+
+
+def _post_update_look(q: Query, _):
+    """A look at once, for `facilitator update` (the agent key, as the other
+    local routes): _update_look_now's answer."""
+    if not q.local:
+        return 404, {"error": "not found"}
+    return 200, _update_look_now()
+
+
+def _post_update_check(q: Query, _):
+    """Check for Updates, from the phone's Settings, General. The Mac app's own
+    check asks POST /update/look (desktop/electron/ts/app-update.ts), which no
+    phone may reach, so this is the phone's one door to the same look. In the
+    downloaded app's board folder it answers that look's answer, which the page
+    makes its line of (updateLookLine in card-logic.js). Any other board (a
+    Facilitator Uno board, a checkout, a server) does not update by an app, so
+    it looks at nothing, changes nothing and answers {ok, app: false}, as the
+    Mac app of such a build says its line without asking its board. From the
+    Mac's own page (the Mac's narrow view of the phone's page) or the signed-in
+    phone, never an agent."""
+    if q.agent:
+        return 403, {"error": "the board's pages ask for this, not an agent"}
+    if not ((q.local and q.same_origin) or q.gated):
+        return 403, {"error": "origin refused"}
+    if not _update_app_feed():
+        return 200, {"ok": True, "app": False}
+    return 200, _update_look_now()
 
 
 def _post_update_app(q: Query, _):
@@ -20855,6 +20937,7 @@ ROUTES = [
     Route("/update", _endpoint(_post_update, "text"), methods=["POST"]),
     Route("/update/later", _endpoint(_post_update_later, "text"), methods=["POST"]),
     Route("/update/look", _endpoint(_post_update_look, "text"), methods=["POST"]),
+    Route("/update/check", _endpoint(_post_update_check, "text"), methods=["POST"]),
     Route("/update/app", _endpoint(_post_update_app, "text"), methods=["POST"]),
     Route("/setup/again", _endpoint(_post_setup_again, "text"), methods=["POST"]),
     # the move of a Chrome-version board into the Mac app: where it stands, and Try again

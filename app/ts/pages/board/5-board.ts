@@ -536,7 +536,7 @@ function boardFadeStop(){
 
 function setTab(project: string){
   if (!projectReady || !validActiveProjectIds.has(project)) return;
-  // a project whose folder the board does not trust yet asks Claude Code's question
+  // a project whose folder the board does not trust yet asks the trust question
   // first; on no the board stays where it was, home included
   if (trustHold(lastState, project, () => setTab(project), null, { kind: "panel", back: projPill })) return;
   // the board being left, for the crossfade; none when it is not on screen
@@ -8585,7 +8585,7 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
     // the tag is the agent whose reply landed on the card; a card no agent
     // has answered shows the lane's live agent
     const ag = state.agents?.[b.project!];
-    const engTag = h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : ""));
+    const engTag = h("span", "teng", agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : ""));
     engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
     meta.appendChild(engTag);
     inner.appendChild(meta);

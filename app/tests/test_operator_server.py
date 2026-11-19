@@ -1157,7 +1157,7 @@ class EndToEnd(unittest.TestCase):
         entry = next(e for e in json.loads((self.folder / "agents.json").read_text())["agents"] if e["lane"] == lane)
         self.assertEqual((entry["state"], entry["folder"], entry["mode"], entry["effort"]),
                          ("running", str(self.home / "demo"), "auto", "xhigh"))
-        self.assertRegex(entry["name"], r"^opus-[0-9a-z]{3}-\d{2}-[1-9]$")
+        self.assertRegex(entry["name"], r"^claude-opus-5-5-xhigh-[0-9a-z]{3}-\d{2}-[1-9]$")
         # the lane's key, for this account alone, marked as the operator's on the board
         room = self.folder / "lanes"
         self.assertEqual(stat.S_IMODE(room.stat().st_mode), 0o700)
