@@ -92,7 +92,7 @@ Starting one:
     card is handed over as soon as the board gives it, even while the agent's
     last turn is still open, since the Claude agent queues a prompt and ends a
     turn that is only held open for a worker. The listen call names the agent
-    by its code name (opus-irm15; agent_names.py beside this folder, the
+    by its code name (opus-irm-15-1; agent_names.py beside this folder, the
     board's own rule), which the board shows for the lane and on the cards the
     agent answers.
 
@@ -125,31 +125,35 @@ offers it; when it does not, the model's own default stays, with a line in
 the log.
 
 The agent's name is its code name: its model's class (opus, sonnet, haiku,
-fable, astra, ...; model_class) and the date code of the local day its
-conversation started, as opus-irm15 (agent_names.code_name; the date code is
-the months since year 0 in base 36, then the day, so irm is November 2026). It
-is made at the start, which opens a new conversation, and kept for as long as
-that conversation goes on: a reload, a pick-up, going off and a restart keep
-it, and a switch of its model (below) changes only its class (opus-irm15 is
-fable-irm15). A handoff, a switch to the other agent and a conversation the
-agent no longer knows each start a new conversation, which has a new name. A
-name is never given twice in a project: the record's names lists every one the
-project has had (the newest PAST_KEPT), and the second orchestrator of one
-model on one day takes agent_names.again's form. A conversation an earlier
-operator named (lane, class and a UTC time) is given its code name when it is
-picked up, from the day it started (_name_old), and its cards keep the label
-they stored. The agent is told its name, the date code of the day and how its
-workers are named (a worker's is its code name, a slash, its own model, the
-date code of the day it starts, a dot and its number:
-opus-irm15/sonnet-irm15.2) in INTRO; in a line above its next card when it was
-set up before the names (the record's told: the name and day it was last
-told), when its name changes with a switch of its model, and when a new day's
-date code comes, once each (_lead); a compaction of its conversation clears
-told, so the next card says it again. The operator does not make or check a
-worker's name: the agent gives it, as the first line of the worker's brief and
-the start of the call's description, which is what the operator keeps for the
-worker (below), so its wind-down, crash and late-work messages name workers by
-their code names.
+fable, astra, ...; model_class), the date code of the local day its
+conversation started and a number, as opus-irm-15-1 (agent_names.code_name;
+the date code is the months since year 0 in base 36, then the day, so irm is
+November 2026, and the number counts the project's conversations of that model
+on that day from 1). It is made at the start, which opens a new conversation,
+and kept for as long as that conversation goes on: a reload, a pick-up, going
+off and a restart keep it, and a switch of its model (below) changes its class
+and takes the new model's own number (opus-irm-15-1 is fable-irm-15-1). A
+handoff, a switch to the other agent and a conversation the agent no longer
+knows each start a new conversation, which has a new name. A name is never
+given twice in a project: the record's names lists every one the project has
+had (the newest PAST_KEPT), and the number is the first of its model and day
+that none of them has, a name from before the number (opus-irm15, opus-irm15.2)
+having its own. A name already given keeps its form wherever it is read
+(agent_names.is_code_name); only a new name takes the form above. A
+conversation an earlier operator named (lane, class and a UTC time) is given
+its code name when it is picked up, from the day it started (_name_old), and
+its cards keep the label they stored. The agent is told its name, the date code
+of the day and how its workers are named (a worker's is its code name, a slash,
+its own model, the date code of the day it starts and its number among the
+workers it started: opus-irm-15-1/sonnet-irm-15-2) in INTRO; in a line above
+its next card when it was set up before the names (the record's told: the name
+and day it was last told), when its name changes with a switch of its model,
+and when a new day's date code comes, once each (_lead); a compaction of its
+conversation clears told, so the next card says it again. The operator does
+not make or check a worker's name: the agent gives it, as the first line of the
+worker's brief and the start of the call's description, which is what the
+operator keeps for the worker (below), so its wind-down, crash and late-work
+messages name workers by their code names.
 
 The agent model setting. The board's answer to each poll carries what the person
 picked in Settings, Default orchestrator: the model (model: a value of
@@ -1011,17 +1015,18 @@ INTRO = """You are the Facilitator orchestrator for the project "{project}" (boa
 
 The first card for you follows. Answer it by these rules."""
 
-# the three lines of INTRO that give an agent its code name (agent_names.py: its model's class, then the date code of
-# the day, opus-irm15), and the rule for the names of the workers it starts. Also what a conversation from before the
-# code names is told in a line above its next card (TOLD_NAMES). agent-facing
-NAMING = """- Your code name is {name}: your model, then the date code of the day (the months since year 0 in base 36, then the day). Today's date code is {day}. Use your code name wherever you name yourself, such as agent= on the board's calls.
-- A worker you start is named with your code name, a slash, its own model, the date code of the day it starts, a dot and its number among the workers you started, counting from 1 and never reusing one: {name}/sonnet-{day}.1. Put its code name on the first line of its brief ("Your code name is ...") and at the start of the call's short description (Claude Code's Agent call; for Codex the brief's first line is what the operator sees). A worker that starts workers names them the same way, one level down.
-- In a file or folder name, write each slash of a code name as an underscore and keep its dots: {name}_sonnet-{day}.1."""
+# the three lines of INTRO that give an agent its code name (agent_names.py: its model's class, the date code of the
+# day and a number, opus-irm-15-1), and the rule for the names of the workers it starts. Also what a conversation from
+# before the code names is told in a line above its next card (TOLD_NAMES). agent-facing
+NAMING = """- Your code name is {name}: your model, then the date code of the day (the months since year 0 in base 36, a hyphen, then the day), then a number, which counts your model's conversations on this project that day from 1. Today's date code is {day}. Use your code name wherever you name yourself, such as agent= on the board's calls.
+- A worker you start is named with your code name, a slash, its own model, the date code of the day it starts and its number among the workers you started, counting from 1 and never reusing one: {name}/sonnet-{day}-1. Put its code name on the first line of its brief ("Your code name is ...") and at the start of the call's short description (Claude Code's Agent call; for Codex the brief's first line is what the operator sees). A worker that starts workers names them the same way, one level down.
+- In a file or folder name, write each slash of a code name as an underscore: {name}_sonnet-{day}-1."""
 
 # above a later card of a conversation, from what its record's told says it was told last ({name, day}); agent-facing
 TOLD_NAMES = "Facilitator's operator now gives each conversation a code name.\n" + NAMING
 TOLD_RENAMED = "Your code name is now {name}, since this conversation now runs on {model}."
-TOLD_DAY = "Today's date code is {day}: use it in the names of workers you start today."
+TOLD_DAY = ("Today's date code is {day}: use it in the names of workers you start today, written as "
+            "{name}/sonnet-{day}-1, the number counting from 1 among the workers you started.")
 
 # between INTRO and the handoff text on the first card of a conversation started from the previous one's
 # handoff (Lanes.start_fresh); agent-facing. previous_line puts the previous conversation's code name in
@@ -1440,7 +1445,8 @@ class Orchestrator:
             model, effort, mode = self._set_up(entry, self.model, self._effort(entry, self._follows, pick), None, pick)
             started = int(now())
             before = self.owner.record.get(self.lane) or {}
-            # the code name: its model's class and the date code of the day it starts, one the project has not had
+            # the code name: its model's class, the date code of the day it starts and the number of its model's
+            # conversation that day, one the project has not had
             self.name = agent_names.code_name(self.word, local_time(started), _taken(before))
             fresh = {
                 "name": self.name, "agent": self.agent, "session": self.client.session_id, "lane": self.lane,
@@ -2239,7 +2245,7 @@ class Orchestrator:
     def _took(self, setting, model, effort, mode):
         """The session was set up by the agent model setting: recorded, with the
         agent's code name now carrying the new model's class and keeping its
-        date part (opus-irm15 is fable-irm15), a name the project has not had,
+        date (opus-irm-15-1 is fable-irm-15-1), a name the project has not had,
         which the next listen call names and the next card tells the agent of
         (_lead). A name that is not a code name is left to _name_old."""
         self._follows = setting
@@ -2446,7 +2452,7 @@ class Orchestrator:
         if known["name"] != name:
             lines.append(TOLD_RENAMED.format(name=name, model=self.model))
         if known["day"] != day:
-            lines.append(TOLD_DAY.format(day=day))
+            lines.append(TOLD_DAY.format(name=name, day=day))
         return (" ".join(lines), told) if lines else (None, None)
 
     def _take_move(self):
@@ -5268,7 +5274,7 @@ def _skill_file(owner):
 def _doc_path(folder, lane, name, at):
     """The path of a new handoff doc in the handoffs folder folder, at the
     epoch seconds at, local time: handoff-<yyyymmdd>-<lane>-<code name>-auto-<hhmm>.md
-    (handoff-20261115-facilitator-opus-irm15-auto-1802.md), with -2, -3, ...
+    (handoff-20261115-facilitator-opus-irm-15-1-auto-1802.md), with -2, -3, ...
     before .md when the name is taken; a slash in the name is written as an
     underscore. None when no name is free."""
     stamp = time.localtime(at)

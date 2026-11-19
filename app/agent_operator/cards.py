@@ -362,7 +362,7 @@ UNKNOWN_CARD = "not known"      # in place of a card id, for a worker whose card
 # the line of that message that tells the writer its code name (agent_names.py)
 HANDOFF_NAME = ("Your code name is %s. Name yourself by it as the author in the doc's description, and name earlier "
                 "conversations and workers by their code names (a worker's begins with its conversation's, as in "
-                "opus-irm15/sonnet-irm15.2).")
+                "opus-irm-15-1/sonnet-irm-15-2).")
 
 # what a conversation is asked in the operator's own turn to write its handoff doc (lanes.py, the handoff
 # turn): the person's handoff skill writes the doc, into the one file the operator names in the project's
