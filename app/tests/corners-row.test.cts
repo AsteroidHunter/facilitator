@@ -39,10 +39,10 @@ test("the workspace pane paints nothing but keeps its 7px box, so the stage is f
 });
 
 test("the house, magnifier, speaker and squid are glass circles, and the pill a glass capsule at their height", () => {
-  const circles = rules("body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn)");
+  const circles = rules("body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn)");
   assert.equal(decl(circles, "border-radius"), "50%");
   assert.equal(decl(circles, "width"), "32px"); assert.equal(decl(circles, "height"), "32px");
-  for (const id of ["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "setbtn"])
+  for (const id of ["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"])
     assert.match(html, new RegExp(`<button id="${id}" class="qn-glass"`), id + " is not glass");
   const pill = rules("body.focus #projpill");
   assert.equal(decl(pill, "height"), "32px");

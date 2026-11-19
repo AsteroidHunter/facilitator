@@ -13789,6 +13789,28 @@ function updateCheckRow(opts){
   return { reset(){ if (!running) note.textContent = ""; }, running: () => running };
 }
 
+// ---- the phone's setup, from the bar's phone button and Settings, General ----------------
+// the Facilitator app's setup box, which runs the same steps `facilitator bridge setup` and `facilitator bridge on`
+// do in Terminal (a phone already set up goes straight to the code), opened by facilitatorApp.phoneSetup from two
+// places: a round glass button at the right of the bar (#phonebtn) and a button in a row of General (#setphonerow).
+// both stand only where the app's bridge has the call: a browser has no setup box to open, so there both are
+// hidden and nothing is wired. a press asks the app, which answers only the board's own page; one press at a time
+function phoneSetupItems(opts){
+  const { open, bar, row, button } = opts;
+  bar.hidden = !open;
+  row.hidden = !open;
+  let asking = false;
+  async function press(){
+    if (asking || !open) return;
+    asking = true;
+    try { await open(); } catch (e) { /* the box did not open: the page has nothing to say about it */ }
+    asking = false;
+  }
+  bar.addEventListener("click", press);
+  button.addEventListener("click", press);
+  return { shown: () => !!open, asking: () => asking };
+}
+
 // ---- Settings, General: the phone's Check for Updates --------------------------------
 // the phone has no app to ask, and the board's look at once (POST /update/look) is the Mac's alone, so the phone's
 // page asks the board's one door to it (POST /update/check, server.py) and makes the line of what comes back, in the

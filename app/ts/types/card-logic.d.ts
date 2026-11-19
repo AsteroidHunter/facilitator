@@ -1267,6 +1267,19 @@ interface UpdateCheckRowApi {
   reset(): void;
   running(): boolean;
 }
+// what the phone's setup items are made with (phoneSetupItems' opts): the bar's round button, Settings' row and its
+// button, and the app's call that opens the setup box (null where the page has no app)
+interface PhoneSetupItemsOptions {
+  open: (() => Promise<unknown>) | null;
+  bar: HTMLElement;
+  row: HTMLElement;
+  button: HTMLButtonElement;
+}
+// whether the items are there (the app has the call), and whether a press is waiting for the app's answer
+interface PhoneSetupItemsApi {
+  shown(): boolean;
+  asking(): boolean;
+}
 // what the board's POST /update/check answers the phone's page (updateLookLine): whether the board is the downloaded app's,
 // and, there, how its look at once went, the version the board shows, the newer one found and what the app last said of
 // its download

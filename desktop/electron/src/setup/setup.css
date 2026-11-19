@@ -55,11 +55,19 @@ body{background:var(--paper); color:var(--ink); font:13px/1.4 var(--inter); curs
 #pair.fading #signwrap{transition:opacity var(--fade-ms) linear}
 
 #notstarted{flex:none; margin:12px 0 0; text-align:center}
-#action{flex:none; display:flex; justify-content:center; margin-top:12px}
+#action{flex:none; display:flex; justify-content:center; gap:8px; margin-top:12px}
 #action[hidden]{display:none}
 #again{font:600 13px var(--inter); color:#fff; background:var(--ink); border:0; border-radius:9px; padding:9px 18px; cursor:pointer}
+#again[hidden]{display:none}
 #again:active{opacity:.85}
 #again:disabled{opacity:.5}
+/* the phone's box (Set up your phone, mode=phone in the query) is the person's to put away: its Close stands under the
+   box from the start, beside the button that appears once the steps have ended (Try again, or Done), and wears the
+   report button's secondary face. the installer's box has none */
+#close{font:600 13px var(--inter); color:var(--ink); background:var(--card); border:1px solid var(--edge);
+  border-radius:9px; padding:8px 16px; cursor:pointer}
+#close[hidden]{display:none}
+#close:active{opacity:.85}
 
 /* under the sign-in box, as under the install box, stands its button (in the box's own sheet); in its place
    after a failure where another chosen agent remains, the question whether to continue without this one, with
@@ -76,7 +84,7 @@ body{background:var(--paper); color:var(--ink); font:13px/1.4 var(--inter); curs
    report as the app will send it is laid over the box, with its seconds to cancel, and the
    line under the buttons says whether it went */
 #boxwrap{position:relative}
-#report{margin-left:8px; font:600 13px var(--inter); color:var(--ink); background:var(--card); border:1px solid var(--edge);
+#report{font:600 13px var(--inter); color:var(--ink); background:var(--card); border:1px solid var(--edge);
   border-radius:9px; padding:8px 16px; cursor:pointer}
 #report[hidden]{display:none}
 #report:disabled{opacity:.5}

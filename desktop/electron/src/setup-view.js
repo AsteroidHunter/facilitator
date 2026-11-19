@@ -22,13 +22,18 @@
 // and where the setup could not run at all, a "Report to developer" button sends what
 // the box showed (setupReport) from the app itself (failure-report.js): the page asks to
 // see it and to send it, and the report is built here from the run's own output, never
-// from the page. the installer's shell is ended like any terminal job when the app quits
+// from the page. the installer's shell is ended like any terminal job when the app quits.
+// the same box also runs the phone's steps (Set up your phone, from the bar's round button and Settings; show(true)):
+// in place of install.sh the folder's app/phone-setup.sh runs, `facilitator bridge setup` and then `facilitator
+// bridge on` with its QR code, or only the second for a phone already set up. there the box is the person's to put
+// away: it carries a Close at every moment, a run that ends well keeps the code on show with Done, any other end
+// keeps the box with Try again, and nothing starts the board or is reported. Close ends the steps' shell
 const path = require("node:path");
 const { WebContentsView, app, ipcMain } = require("electron");
 const { PAPER } = require("./pure/window-options");
 const { pythonCopyOf } = require("./pure/board-folder");
 const { Shells } = require("./shells");
-const { setupOutcome, setupReport, BUTTONS, LINKS, SIGN_IN_LAYOUT, SIGN_IN_WORDS, isSignInAddress, installLine } = require("./pure/setup");
+const { setupOutcome, setupReport, phoneOutcome, PHONE_WORDS, BUTTONS, LINKS, SIGN_IN_LAYOUT, SIGN_IN_WORDS, isSignInAddress, installLine } = require("./pure/setup");
 const { SignInRunner } = require("./setup-sign-in");
 
 // a packaged app keeps the page and xterm's files beside the archive, where chromium's
@@ -51,8 +56,9 @@ const PTY = app.isPackaged ? path.join(process.resourcesPath, "node-pty") : "nod
 const pty = { spawn: (...args) => (ptyModule || (ptyModule = require(PTY))).spawn(...args) };
 
 class SetupView {
-  constructor(win, { folder, version, log, onDone, openOutside, reports = null, agentEnv = () => process.env, runHelper }) {
-    Object.assign(this, { win, folder, version, log, onDone, openOutside, reports, agentEnv, runHelper });
+  constructor(win, { folder, version, log, onDone, openOutside, reports = null, agentEnv = () => process.env, runHelper, focusBoard = () => {} }) {
+    Object.assign(this, { win, folder, version, log, onDone, openOutside, reports, agentEnv, runHelper, focusBoard });
+    this.phone = false;      // the box holds the phone's steps, not the installer
     this.view = null;
     this.signIn = null;      // the sign-in runner, once the installer has ended with an agent left to sign in to
     this.running = null;     // the installer's shell, while it runs
@@ -87,6 +93,8 @@ class SetupView {
     });
     ipcMain.on("facilitator-setup-again", (event, size) => { if (mine(event)) this.again(size); });
     ipcMain.on("facilitator-setup-reload", event => { if (mine(event)) this.reload(); });
+    // the phone box's Close (Done once the steps ended well): the installer's box has none, and is never put away by the page
+    ipcMain.on("facilitator-setup-close", event => { if (mine(event) && this.phone) this.closePhone(); });
     ipcMain.on("facilitator-setup-open", (event, url) => {
       if (!mine(event) || typeof url !== "string") return;
       if (LINKS.includes(url)) this.openOutside(url, "setup-link");
@@ -126,8 +134,9 @@ class SetupView {
 
   // lays the page over the window; the installer starts when the page asks, once it knows
   // the box's size
-  show() {
+  show(phone = false) {
     if (this.view) return Promise.resolve();
+    this.phone = phone;
     this.view = new WebContentsView({
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: PRELOAD, spellcheck: false },
     });
@@ -137,9 +146,11 @@ class SetupView {
     wc.on("will-navigate", event => event.preventDefault());
     this.win.contentView.addChildView(this.view);
     this._fit();
-    this.log({ kind: "setup", event: "shown" });
-    // the sign-in box's layout constants go in the query, beside the vendor folder and the version
-    return wc.loadFile(PAGE, { query: { vendor: VENDOR, version: this.version ? "v" + this.version : "", layout: JSON.stringify(SIGN_IN_LAYOUT) } }).catch(() => {});
+    this.log({ kind: "setup", event: "shown", ...(phone ? { phone: true } : {}) });
+    // the sign-in box's layout constants go in the query, beside the vendor folder and the version; the phone's box
+    // says so (mode), which gives the page its Close
+    return wc.loadFile(PAGE, { query: { vendor: VENDOR, version: this.version ? "v" + this.version : "", layout: JSON.stringify(SIGN_IN_LAYOUT),
+                                        ...(phone ? { mode: "phone" } : {}) } }).catch(() => {});
   }
 
   run(size) {
@@ -151,17 +162,20 @@ class SetupView {
       // the copy of the app's Python beside the board folder, which the app makes data/.venv
       // from at every start (board-folder.js), and the only Python the installer may make
       // it again from
-      this.running = this.shells.startSetup({ folder: this.folder, cols: size && size.cols, rows: size && size.rows,
-                                               appPython: path.join(pythonCopyOf(this.folder), "bin", "python3") }).id;
-      this.log({ kind: "setup", event: "started" });
+      this.running = (this.phone ? this.shells.startPhone({ folder: this.folder, cols: size && size.cols, rows: size && size.rows })
+        : this.shells.startSetup({ folder: this.folder, cols: size && size.cols, rows: size && size.rows,
+                                  appPython: path.join(pythonCopyOf(this.folder), "bin", "python3") })).id;
+      this.log({ kind: "setup", event: "started", ...(this.phone ? { phone: true } : {}) });
     } catch (error) {
       this.running = null;
       this.stopped = BUTTONS["try-again"];
       const detail = error instanceof Error ? error.message : String(error);
       this.log({ kind: "setup", event: "not-started", detail, level: "error" });
-      this.report = { step: "setup: not started", reason: "Facilitator could not run its setup.", error: detail };
-      this.send({ type: "data", text: "Facilitator could not run its setup.\r\n" });
-      this.send({ type: "stopped", button: this.stopped, report: !!this.reports });
+      // the phone's steps are never reported: what stops them is the person's own Tailscale or password, or a program
+      // folder this app does not carry
+      this.report = this.phone ? null : { step: "setup: not started", reason: "Facilitator could not run its setup.", error: detail };
+      this.send({ type: "data", text: this.phone ? "Facilitator could not run the phone setup.\r\n" : "Facilitator could not run its setup.\r\n" });
+      this.send({ type: "stopped", button: this.stopped, report: !!this.report && !!this.reports });
     }
   }
 
@@ -185,6 +199,7 @@ class SetupView {
     }
     this.running = null;
     if (this.ending) return;
+    if (this.phone) { this.phoneEnded(code); return; }
     const outcome = setupOutcome(code);
     this.log({ kind: "setup", event: "ended", code, outcome });
     if (outcome === "done") {
@@ -201,6 +216,33 @@ class SetupView {
     this.stopped = BUTTONS[outcome];
     this.report = setupReport(this.output, code, signal);
     this.send({ type: "stopped", button: this.stopped, report: !!this.report && !!this.reports });
+  }
+
+  // the phone's steps ended: well (the code is on show, and Done puts the box away) or not (Try again runs them
+  // again, Close puts the box away); never reported, and the board is not started by it
+  phoneEnded(code) {
+    const outcome = phoneOutcome(code);
+    this.log({ kind: "setup", event: "phone-ended", code, outcome });
+    if (outcome === "done") {
+      this.stopped = null;
+      this.send({ type: "finished", button: PHONE_WORDS.done });
+      return;
+    }
+    this.stopped = BUTTONS["try-again"];
+    this.report = null;
+    this.send({ type: "stopped", button: this.stopped, report: false });
+  }
+
+  // Close (or Done) on the phone's box: the steps' shell is ended as quitting ends a terminal's shells, the box goes
+  // and the board has the keys again
+  closePhone() {
+    const id = this.running;
+    this.running = null;
+    this.stopped = null;
+    this.log({ kind: "setup", event: "phone-closed", running: id !== null });
+    if (id !== null) this.shells.end(id).catch(() => {});
+    this.hide();
+    try { this.focusBoard(); } catch (e) { /* the window is going */ }
   }
 
   // whether a sign-in is under way, which keeps the installer from starting again
@@ -254,6 +296,7 @@ class SetupView {
     const view = this.view;
     if (!view) return;
     this.view = null;
+    this.phone = false;
     try { this.win.contentView.removeChildView(view); } catch (e) { /* the window is gone */ }
     try { view.webContents.close(); } catch (e) { /* already closed */ }
   }
@@ -278,10 +321,11 @@ class SetupView {
   }
 
   // what a test run reads: whether the installer runs, the button's words, the box's
-  // lines as the page holds them, and where the sign-in stands (its phase, agent and buttons)
+  // lines as the page holds them, and where the sign-in stands (its phase, agent and buttons); phone: true
+  // while the box holds the phone's steps (and nothing otherwise)
   facts() {
     return { shown: !!this.view, running: this.running !== null, button: this.stopped, report: !!this.report,
-             signIn: this.signIn ? this.signIn.facts() : null };
+             ...(this.phone ? { phone: true } : {}), signIn: this.signIn ? this.signIn.facts() : null };
   }
 }
 

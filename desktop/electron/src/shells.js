@@ -69,6 +69,18 @@ class Shells {
   // the switch that puts the installer in app mode (shellEnv drops FACILITATOR_ names,
   // so the switch and the app's Python are added after)
   startSetup({ folder, cols, rows, appPython = "" }) {
+    return this.startScript({ script: path.join(folder, "install.sh"), name: "facilitator-setup", lane: "setup", folder, cols, rows, appPython });
+  }
+
+  // the phone's steps for the same box ("Set up your phone", from the bar's phone button and Settings):
+  // the folder's app/phone-setup.sh, which runs `facilitator bridge setup` and `facilitator bridge on`,
+  // started exactly as the installer is, in the box's app mode
+  startPhone({ folder, cols, rows }) {
+    return this.startScript({ script: path.join(folder, "app", "phone-setup.sh"), name: "facilitator-phone", lane: "phone", folder, cols, rows });
+  }
+
+  // a script of the board folder in the account's login shell, in a pseudo terminal: the same start for both
+  startScript({ script, name, lane, folder, cols, rows, appPython = "" }) {
     const account = os.userInfo();
     const shell = loginShell(account.shell, this.env.SHELL);
     const env = shellEnv(this.env, { shell, home: this.home(), user: account.username, locale: this.locale,
@@ -78,8 +90,8 @@ class Shells {
     // data/.venv again from if it is missing
     if (appPython) env.FACILITATOR_APP_PYTHON = appPython;
     return this.startCommand({
-      argv: [shell, "-l", "-i", "-c", 'exec /bin/bash "$1"', "facilitator-setup", path.join(folder, "install.sh")],
-      cwd: folder, env, cols, rows, lane: "setup",
+      argv: [shell, "-l", "-i", "-c", 'exec /bin/bash "$1"', name, script],
+      cwd: folder, env, cols, rows, lane,
     });
   }
 

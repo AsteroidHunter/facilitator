@@ -1440,14 +1440,14 @@
 .sp-pane .setrow.setspeech{flex-direction:column; align-items:stretch; gap:10px}
 .setspeechkey{display:flex; align-items:center; gap:8px; min-width:0}
 .sp-pane .setspeechkey .setfield{flex:1 1 auto}
-.setspeechkey .sp-btn, .setcheckrow .sp-btn, .setloginrow .sp-btn{flex:none; border:var(--edge) solid var(--line)}
-.sp-mac .setspeechkey .sp-btn, .sp-mac .setcheckrow .sp-btn, .sp-mac .setloginrow .sp-btn{border-color:rgba(0,0,0,.12)}
-/* General's Open at Login (loginRow) and Check for Updates (updateCheckRow) stand only where the Facilitator app
-   is; a row's flex would keep the hidden attribute from hiding it, and a row after a hidden first one would
+.setspeechkey .sp-btn, .setcheckrow .sp-btn, .setloginrow .sp-btn, .setphonerow .sp-btn{flex:none; border:var(--edge) solid var(--line)}
+.sp-mac .setspeechkey .sp-btn, .sp-mac .setcheckrow .sp-btn, .sp-mac .setloginrow .sp-btn, .sp-mac .setphonerow .sp-btn{border-color:rgba(0,0,0,.12)}
+/* General's Open at Login (loginRow), Check for Updates (updateCheckRow) and Phone app (phoneSetupItems) stand only
+   where the Facilitator app is; a row's flex would keep the hidden attribute from hiding it, and a row after a hidden first one would
    keep the line a row after another has over it. its switch gives way to a button while macOS waits for the
    person's approval, and the greyed switch of a copy that never registers is not pressed. the grey is this row's
    alone: the phone's drawer shares this sheet, and its Notifications switch is turned off while it works */
-.sp-pane .setrow.setcheckrow[hidden], .sp-pane .setrow.setloginrow[hidden]{display:none}
+.sp-pane .setrow.setcheckrow[hidden], .sp-pane .setrow.setloginrow[hidden], .sp-pane .setrow.setphonerow[hidden]{display:none}
 .sp-mac .sp-box > .setloginrow[hidden] + .setrow{border-top:none}
 .sp-pane .setloginrow input[type="checkbox"]:disabled{cursor:default; opacity:.6}
 /* the Updates row's name, the version and the line a check came to stand beside its button where there is room (the

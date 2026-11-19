@@ -101,6 +101,8 @@ function macPage(stored: Record<string, string> = {}) {
     agentSignInRows: () => ({ read() {}, close() {}, lines: () => [], begin() {}, press() {}, stop() {}, isOpen: () => false }),
     // the Updates row and the Open at Login row of General (updateCheckRow, loginRow), tested in update-check-row.test.cts and general-section.test.cts
     updateCheckRow: () => ({ reset() {}, running: () => false }), loginRow: () => ({ read() {} }),
+    // the phone's setup items of the bar and General (phoneSetupItems), tested in phone-setup-button.test.cts
+    phoneSetupItems: () => ({ shown: () => false, asking: () => false }),
   } satisfies UsageCountsMacSandbox);
   vm.runInContext(between(MAC, "// ---- settings ----", "function buildHandles()"), context);
   const usage = element("setusage");

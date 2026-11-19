@@ -670,7 +670,7 @@ const ruleOf: (selector: string) => string = selector => {
 };
 
 test("the magnifier is a glass circle in the bar just left of the speaker, drawn in the bar's own icon style", () => {
-  const order = ["homeico", "projpill", "boardname", "searchbtn", "chimebtn", "feedbackbtn", "setbtn"].map(id => BAR.indexOf('id="' + id + '"'));
+  const order = ["homeico", "projpill", "boardname", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"].map(id => BAR.indexOf('id="' + id + '"'));
   assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), "the bar's order is not house, pill, magnifier, speaker, bug, squid");
   const tag = BAR.slice(order[3], BAR.indexOf("</button>", order[3]));
   assert.match(tag, /^id="searchbtn" class="qn-glass" type="button" aria-label="Search cards" data-tip="Search Cards" aria-haspopup="dialog" aria-expanded="false"/);
@@ -679,13 +679,13 @@ test("the magnifier is a glass circle in the bar just left of the speaker, drawn
   assert.ok(tag.includes(drawn + '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>'), "the magnifier is not Lucide's, drawn as the bar draws");
   assert.ok(BAR.slice(order[4]).includes(drawn), "the speaker's drawing moved");
   // the circles' size, glass, hover and press, and the press script
-  assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn\)\{\s*flex:none; position:relative; box-sizing:border-box; width:32px; height:32px;\s*margin:0; padding:0; border-radius:50%;/);
-  assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn\):hover\{color:var\(--ink\)\}/);
-  assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn, #projpill\)\.pressed\{transform:scale\(1\.06\)/);
-  assert.match(HTML, /for \(const btn of \["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "setbtn"\]/);
+  assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn\)\{\s*flex:none; position:relative; box-sizing:border-box; width:32px; height:32px;\s*margin:0; padding:0; border-radius:50%;/);
+  assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn\):hover\{color:var\(--ink\)\}/);
+  assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn, #projpill\)\.pressed\{transform:scale\(1\.06\)/);
+  assert.match(HTML, /for \(const btn of \["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"\]/);
   // the four at the right stand evenly apart, the magnifier starting the run
   assert.equal(ruleOf("body.focus .bar #searchbtn"), "margin-left:auto");
-  assert.equal(ruleOf("body.focus .bar :is(#chimebtn, #feedbackbtn, #setbtn)"), "margin-left:3px");
+  assert.equal(ruleOf("body.focus .bar :is(#chimebtn, #feedbackbtn, #phonebtn, #setbtn)"), "margin-left:3px");
   assert.doesNotMatch(SHEET, /body\.focus \.bar #chimebtn\{margin-left:auto\}/, "the speaker still pushes the right run");
   // pressed while the search is open, as the house is while Home is up
   assert.equal(ruleOf("body.focus.searchopen #searchbtn"), "color:var(--ink); --qn-tint:.95; --qn-edge:3");

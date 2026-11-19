@@ -1,6 +1,6 @@
 // what the setup page may ask of the app: run the installer, send it keys, tell it the
 // box's size, run it again, load the page again when it could not start, open one of the
-// official install pages in the browser, see the report "Report to developer" sends and send
+// official install pages in the browser, put the phone's box away (Close, Done), see the report "Report to developer" sends and send
 // it; for the sign-in box beside it, start the program once the box is in place, send it keys
 // and its size, run it again, continue without its agent (Yes to the question asked after a
 // failure), and say the box has slid out; and the one
@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld("facilitatorSetup", {
   resize: (cols, rows) => ipcRenderer.send("facilitator-setup-resize", { cols: Number(cols), rows: Number(rows) }),
   again: size => ipcRenderer.send("facilitator-setup-again", cells(size)),
   reload: () => ipcRenderer.send("facilitator-setup-reload"),
+  close: () => ipcRenderer.send("facilitator-setup-close"),
   open: url => ipcRenderer.send("facilitator-setup-open", String(url)),
   on: listen => { ipcRenderer.on("facilitator-setup", (event, message) => listen(message)); },
   reportPreview: () => ipcRenderer.invoke("facilitator-setup-report-preview"),

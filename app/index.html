@@ -3399,22 +3399,26 @@
       0 8px 20px rgba(0,0,0,.06)}
   /* the controls: the mark centred, in the sub ink and the full ink under a
      pointer */
-  body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn){
+  body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn){
     flex:none; position:relative; box-sizing:border-box; width:32px; height:32px;
     margin:0; padding:0; border-radius:50%;
     display:flex; align-items:center; justify-content:center;
     color:var(--sub); cursor:pointer; -webkit-user-select:none; user-select:none;
     transition:color .18s, transform .5s var(--gentle), --qn-tint .5s var(--gentle), --qn-edge .5s var(--gentle)}
-  body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn):hover{color:var(--ink)}
-  body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn) svg{display:block; flex:none}
+  body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn):hover{color:var(--ink)}
+  body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn) svg{display:block; flex:none}
+  /* the phone button stands only where the Facilitator app can open its setup box (the page unhides it); the
+     circles' flex would keep the hidden attribute from hiding it */
+  body.focus #phonebtn[hidden]{display:none}
   /* the magnifier holds the right edge's run, just left of the speaker */
   body.focus .bar #searchbtn{margin-left:auto}
-  /* the magnifier, the speaker, the bug and the squid stand the house's gap to
-     the pill apart, 11px of box that draws as 10px (#tabrow's gap): the bar's
-     own 8px and 3px more before each after the magnifier, so the four are
-     evenly spaced. the squid stays the bar's inset from the window's right
-     edge, as the house is from its left (20261010) */
-  body.focus .bar :is(#chimebtn, #feedbackbtn, #setbtn){margin-left:3px}
+  /* the magnifier, the speaker, the bug, the phone (in the Facilitator app
+     only, where it stands) and the squid stand the house's gap to the pill
+     apart, 11px of box that draws as 10px (#tabrow's gap): the bar's own 8px
+     and 3px more before each after the magnifier, so they are evenly spaced,
+     with or without the phone. the squid stays the bar's inset from the
+     window's right edge, as the house is from its left (20261010) */
+  body.focus .bar :is(#chimebtn, #feedbackbtn, #phonebtn, #setbtn){margin-left:3px}
   /* the magnifier stays pressed while the search is open, as the house does
      while Home is up */
   body.focus.searchopen #searchbtn{color:var(--ink); --qn-tint:.95; --qn-edge:3}
@@ -3423,7 +3427,7 @@
      script). it rises over .3s and falls back over .5s, both eased. keep the
      circles' ID specificity here, or their idle .5s transition wins during
      the press too and a quick click barely grows before it lets go */
-  body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn, #projpill).pressed{transform:scale(1.06); --qn-tint:.95; --qn-edge:3;
+  body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn, #projpill).pressed{transform:scale(1.06); --qn-tint:.95; --qn-edge:3;
     transition:color .18s, transform .3s cubic-bezier(.22,.7,.3,1), --qn-tint .3s cubic-bezier(.22,.7,.3,1), --qn-edge .3s cubic-bezier(.22,.7,.3,1)}
   /* the pill takes that press with the same few pixels of growth: a scale of
      1.06 is 2px on a 32px circle but 4.5px to 15px of width on a pill as wide
@@ -4572,6 +4576,7 @@
   <button id="searchbtn" class="qn-glass" type="button" aria-label="Search cards" data-tip="Search Cards" aria-haspopup="dialog" aria-expanded="false" aria-controls="searchpanel"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg></button>
   <button id="chimebtn" class="qn-glass" type="button" aria-label="Reply chime" data-tip="Mute Chime" aria-pressed="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><defs><mask id="chimegap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><rect width="24" height="24" fill="#fff" stroke="none"/><path class="chime-gap" d="M3 3 21 21" stroke="#000" stroke-width="5"/></mask></defs><g mask="url(#chimegap)"><path d="M12 3.5 6.5 8.5H2.5v7h4l5.5 5z"/><g class="chime-waves"><path d="M16 8.5a5 5 0 0 1 0 7"/><path d="M19.2 5.2a9.6 9.6 0 0 1 0 13.6"/></g></g><path class="chime-slash" d="M3 3 21 21"/></svg></button>
   <button id="feedbackbtn" class="qn-glass" type="button" aria-label="Share feedback" data-tip="Share Feedback" aria-haspopup="dialog" aria-expanded="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20v-9"/><path d="M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4z"/><path d="M14.12 3.88 16 2"/><path d="M21 21a4 4 0 0 0-3.81-4"/><path d="M21 5a4 4 0 0 1-3.55 3.97"/><path d="M22 13h-4"/><path d="M3 21a4 4 0 0 1 3.81-4"/><path d="M3 5a4 4 0 0 0 3.55 3.97"/><path d="M6 13H2"/><path d="m8 2 1.88 1.88"/><path d="M9 7.13V6a3 3 0 1 1 6 0v1.13"/></svg></button>
+  <button id="phonebtn" class="qn-glass" type="button" hidden aria-label="Set up your phone" data-tip="Set Up Your Phone"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg></button>
   <button id="setbtn" class="qn-glass" type="button" aria-label="settings" data-tip="Settings" aria-haspopup="dialog" aria-expanded="false"><span class="squidmark" aria-hidden="true"><img src="/m-splash-squid.png" alt="" draggable="false"></span></button>
 </div>
 <!-- the pill's list: every open project, which renderTabs draws into
@@ -4611,6 +4616,10 @@
         <small id="setversion" class="sethelp"></small>
         <small id="setchecknote" class="sethelp" role="status" aria-live="polite"></small></div>
       <button type="button" id="setcheck" class="sp-btn" aria-describedby="setchecknote">Check for Updates</button>
+    </div>
+    <div class="setrow setphonerow" id="setphonerow" hidden>
+      <div class="setlabel"><span>Phone app</span></div>
+      <button type="button" id="setphone" class="sp-btn">Set up your phone</button>
     </div>
   </div>
   <div data-section="profile" data-label="Profile">
@@ -5924,7 +5933,7 @@ function glassPress(el){
   glassPresses.push(glass);
   return glass;
 }
-for (const btn of ["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "setbtn"].map(id => document.getElementById(id))){
+for (const btn of ["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"].map(id => document.getElementById(id))){
   const glass = glassPress(btn);
   btn.addEventListener("pointerdown", e => { if (e.button === 0 && btn.classList.contains("qn-glass")) glass.press(); });
   for (const type of ["pointerup", "pointercancel", "pointerleave"]) btn.addEventListener(type, glass.release);
@@ -15858,6 +15867,15 @@ activityStart();
     allow: document.getElementById("setloginallow"),
     note: document.getElementById("setloginnote"),
     login: window.facilitatorApp && window.facilitatorApp.login ? window.facilitatorApp.login : null,
+  });
+  // the phone's setup, from the round button in the bar and from the button in General's Phone app row, in the Facilitator
+  // app only (phoneSetupItems in card-logic.js): the app's setup box with `facilitator bridge setup` and `facilitator
+  // bridge on` in it. in a browser the app has no such call, so both stay hidden
+  phoneSetupItems({
+    bar: document.getElementById("phonebtn"),
+    row: document.getElementById("setphonerow"),
+    button: document.getElementById("setphone"),
+    open: window.facilitatorApp && window.facilitatorApp.phoneSetup ? () => window.facilitatorApp.phoneSetup() : null,
   });
   window.addEventListener("facilitator-login-changed", () => { appLogin.read(); });
   window.addEventListener("facilitator-window-focus", () => { if (setOpen) appLogin.read(); });

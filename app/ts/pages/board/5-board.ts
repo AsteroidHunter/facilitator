@@ -1024,7 +1024,7 @@ function glassPress(el: HTMLElement){
   glassPresses.push(glass);
   return glass;
 }
-for (const btn of ["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "setbtn"].map(id => document.getElementById(id)!)){
+for (const btn of ["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"].map(id => document.getElementById(id)!)){
   const glass = glassPress(btn);
   btn.addEventListener("pointerdown", e => { if (e.button === 0 && btn.classList.contains("qn-glass")) glass.press(); });
   for (const type of ["pointerup", "pointercancel", "pointerleave"]) btn.addEventListener(type, glass.release);
@@ -10958,6 +10958,15 @@ activityStart();
     allow: document.getElementById<HTMLButtonElement>("setloginallow")!,
     note: document.getElementById("setloginnote")!,
     login: window.facilitatorApp && window.facilitatorApp.login ? window.facilitatorApp.login : null,
+  });
+  // the phone's setup, from the round button in the bar and from the button in General's Phone app row, in the Facilitator
+  // app only (phoneSetupItems in card-logic.js): the app's setup box with `facilitator bridge setup` and `facilitator
+  // bridge on` in it. in a browser the app has no such call, so both stay hidden
+  phoneSetupItems({
+    bar: document.getElementById("phonebtn")!,
+    row: document.getElementById("setphonerow")!,
+    button: document.getElementById<HTMLButtonElement>("setphone")!,
+    open: window.facilitatorApp && window.facilitatorApp.phoneSetup ? () => window.facilitatorApp!.phoneSetup!() : null,
   });
   window.addEventListener("facilitator-login-changed", () => { appLogin.read(); });
   window.addEventListener("facilitator-window-focus", () => { if (setOpen) appLogin.read(); });

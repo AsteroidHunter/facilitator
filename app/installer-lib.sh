@@ -200,7 +200,8 @@ mobile_app() {
 # only the step above.
 bridge_setup() {
   EXIT_NAME='bridge setup'
-  banner
+  # in the app's window (phone-setup.sh, install.sh) the logo above the box is the banner
+  if [ "${FACILITATOR_INSTALL_FROM_APP:-}" != 1 ]; then banner; fi
   about
   mobile_app
 }

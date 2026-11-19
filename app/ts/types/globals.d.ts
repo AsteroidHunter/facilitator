@@ -45,8 +45,10 @@ interface Window {
   // the Facilitator app's bridge into its board window (board-preload.js): Restart now, for the
   // downloaded update's ready box, answers "restarting", "kept" or "none" (see updateView); Check for
   // Updates, for Settings' row, answers with the line the check came to (see updateCheckRow); Open at Login, for
-  // Settings' first row, reads and sets the setting the app's menus show (see loginRow)
-  facilitatorApp?: { restartForUpdate(): Promise<string | null>; checkForUpdates?(): Promise<{ line?: string } | null>; login?: AppLoginBridge; signIn?: AgentSignInBridge };
+  // Settings' first row, reads and sets the setting the app's menus show (see loginRow); Phone setup, for the bar's phone
+  // button and a row of General, opens the app's setup box with the phone's steps in it (see phoneSetupItems)
+  facilitatorApp?: { restartForUpdate(): Promise<string | null>; checkForUpdates?(): Promise<{ line?: string } | null>; login?: AppLoginBridge; signIn?: AgentSignInBridge;
+    phoneSetup?(): Promise<string> };
   // the shared sign-in box, which the first Sign in on an agent's row has the app hand over and puts into
   // this page (card-logic.js, agentSignInRows)
   FacilitatorSignInBox?: AgentSignInBoxApi;

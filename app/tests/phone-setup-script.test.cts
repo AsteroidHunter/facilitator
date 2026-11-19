@@ -1,0 +1,162 @@
+// app/phone-setup.sh, which the Facilitator app's setup box runs for "Set up your phone" (the bar's round phone
+// button and Settings' Phone app row): `facilitator bridge setup` and then `facilitator bridge on`, unchanged, and
+// for a phone that is already set up (an app password exists) only the second, so a second phone goes straight to the
+// QR code without the questions again. Each run is on a throwaway folder laid out like the board's own, with the real
+// script and the real bridge_auth.py (which decides whether a phone is set up, as `facilitator run` does) and a
+// stand-in for app/facilitator that writes down the words it was run with. Nothing here reaches Tailscale, a board
+// or the account's own files. The same file checks that the installer's own steps, run in the app's window, draw no
+// banner (the box's logo stands for it) and that Terminal still gets it.
+const assert: typeof import("node:assert/strict") = require("node:assert/strict");
+const fs: typeof import("node:fs") = require("node:fs");
+const os: typeof import("node:os") = require("node:os");
+const path: typeof import("node:path") = require("node:path");
+const { spawnSync }: typeof import("node:child_process") = require("node:child_process");
+const { after, test }: typeof import("node:test") = require("node:test");
+
+const ROOT = path.resolve(__dirname, "..");
+const PYTHON = process.env.FACILITATOR_TEST_PYTHON || "python3";
+const made: string[] = [];
+after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
+
+// what the stand-in command does, by the words it is run with
+interface Stand { password?: boolean; setup?: "password" | "none"; setupExit?: number; onExit?: number }
+
+const STAND_IN = `import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+clone = os.path.dirname(here)
+words = " ".join(sys.argv[1:])
+with open(os.path.join(clone, "calls.log"), "a") as log:
+    log.write(words + "\\n")
+mode = json.load(open(os.path.join(clone, "stand.json")))
+if words == "bridge setup":
+    print("[stand-in: bridge setup]")
+    if mode.get("setup") == "password":
+        os.makedirs(os.path.join(clone, "data"), exist_ok=True)
+        with open(os.path.join(clone, "data", "bridge-auth.json"), "w") as out:
+            json.dump({"version": 1, "sessions": []}, out)
+    sys.exit(mode.get("setupExit", 0))
+if words == "bridge on":
+    print("[stand-in: bridge on]")
+    sys.exit(mode.get("onExit", 0))
+print("[stand-in: unexpected words: " + words + "]")
+sys.exit(99)
+`;
+
+// a board folder: app/ with the real script and bridge_auth.py and the stand-in command, data/.venv with a Python
+// that is the test Python, and a password file when the phone is already set up
+function folder(stand: Stand & { venv?: boolean } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-phone-script-"));
+  made.push(dir);
+  fs.mkdirSync(path.join(dir, "app"), { recursive: true });
+  for (const name of ["phone-setup.sh", "bridge_auth.py"]) fs.copyFileSync(path.join(ROOT, name), path.join(dir, "app", name));
+  fs.writeFileSync(path.join(dir, "app", "facilitator"), STAND_IN);
+  fs.writeFileSync(path.join(dir, "stand.json"), JSON.stringify(stand));
+  if (stand.venv !== false) {
+    fs.mkdirSync(path.join(dir, "data", ".venv", "bin"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "data", ".venv", "bin", "python3"), `#!/bin/sh\nexec "${PYTHON}" "$@"\n`, { mode: 0o755 });
+  }
+  if (stand.password) {
+    fs.mkdirSync(path.join(dir, "data"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "data", "bridge-auth.json"), JSON.stringify({ version: 1, sessions: [] }));
+  }
+  return dir;
+}
+
+function run(dir: string) {
+  // the app starts it as bash runs the folder's script, in the box's app mode
+  const got = spawnSync("/bin/bash", [path.join(dir, "app", "phone-setup.sh")], {
+    cwd: dir, encoding: "utf8", timeout: 60000,
+    env: { PATH: process.env.PATH || "/usr/bin:/bin", HOME: dir, FACILITATOR_INSTALL_FROM_APP: "1" },
+  });
+  const log = path.join(dir, "calls.log");
+  return { status: got.status, out: got.stdout, err: got.stderr,
+           calls: fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean) : [] };
+}
+
+test("a phone already set up, a second phone, goes straight to the code: `bridge on` alone, no questions", () => {
+  const got = run(folder({ password: true }));
+  assert.equal(got.status, 0, got.out + got.err);
+  assert.deepEqual(got.calls, ["bridge on"]);
+  assert.match(got.out, /\[stand-in: bridge on\]/);
+  assert.doesNotMatch(got.out, /bridge setup/);
+});
+
+test("a first phone runs `bridge setup`, then `bridge on` with its code", () => {
+  const got = run(folder({ setup: "password" }));
+  assert.equal(got.status, 0, got.out + got.err);
+  assert.deepEqual(got.calls, ["bridge setup", "bridge on"]);
+  assert.ok(got.out.indexOf("[stand-in: bridge setup]") < got.out.indexOf("[stand-in: bridge on]"), "the code is not after the questions");
+});
+
+test("the person said no to the phone client: nothing to scan, so no `bridge on`, and the script's own status 3", () => {
+  const got = run(folder({ setup: "none" }));
+  assert.equal(got.status, 3, got.out + got.err);
+  assert.deepEqual(got.calls, ["bridge setup"]);
+  assert.match(got.out, /No phone was set up, so there is no code to scan\./);
+});
+
+test("a stop in `bridge setup` ends the run with that command's own status, and no code is asked for", () => {
+  for (const code of [1, 130]) {
+    const got = run(folder({ setup: "password", setupExit: code }));
+    assert.equal(got.status, code);
+    assert.deepEqual(got.calls, ["bridge setup"]);
+  }
+});
+
+test("a stop in `bridge on` (Tailscale off, say) is its own status, for a first phone and a second alike", () => {
+  const first = run(folder({ setup: "password", onExit: 1 }));
+  assert.equal(first.status, 1);
+  assert.deepEqual(first.calls, ["bridge setup", "bridge on"]);
+  const second = run(folder({ password: true, onExit: 1 }));
+  assert.equal(second.status, 1);
+  assert.deepEqual(second.calls, ["bridge on"]);
+});
+
+test("a folder with no Python of its own says so and runs nothing", () => {
+  const got = run(folder({ venv: false, password: true }));
+  assert.equal(got.status, 1);
+  assert.deepEqual(got.calls, []);
+  assert.match(got.err, /^\n⚠ Facilitator could not set up your phone\.\n {2}Its Python is missing from /);
+});
+
+test("a password file that is not a password does not count as a phone that is set up", () => {
+  const dir = folder({ setup: "password" });
+  fs.mkdirSync(path.join(dir, "data"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "data", "bridge-auth.json"), "not json");
+  const got = run(dir);
+  assert.equal(got.status, 0, got.out + got.err);
+  assert.deepEqual(got.calls, ["bridge setup", "bridge on"], "the questions were skipped for a file the board would not read");
+});
+
+test("the script is the app's to run and the board's program carries it: it sits in app/, executable, with the shell's own check", () => {
+  const mode = fs.statSync(path.join(ROOT, "phone-setup.sh")).mode;
+  assert.ok(mode & 0o100, "phone-setup.sh is not executable");
+  const text = fs.readFileSync(path.join(ROOT, "phone-setup.sh"), "utf8");
+  assert.match(text, /^#!\/usr\/bin\/env bash\n/);
+  // the two commands are the ones Terminal gets, run through this folder's own command and not another install's
+  assert.ok(text.includes('facilitator bridge setup || exit $?'));
+  assert.ok(text.includes("facilitator bridge on\n"));
+  assert.doesNotMatch(text, /\/Users\/|\/Applications|Facilitator Uno/, "a path or name of one Mac");
+});
+
+// ---- the installer's own steps, in the app's window -----------------------------------------
+
+// the Mobile app step of `facilitator bridge setup` with no terminal to ask: its banner and its lines
+function bridgeSetup(app: boolean) {
+  const got = spawnSync("/bin/bash", ["-c", 'set -euo pipefail; . "$1"; bridge_setup', "bash", path.join(ROOT, "installer-lib.sh")], {
+    encoding: "utf8", timeout: 30000, input: "",
+    env: { PATH: process.env.PATH || "/usr/bin:/bin", ...(app ? { FACILITATOR_INSTALL_FROM_APP: "1" } : {}) },
+  });
+  assert.equal(got.status, 0, got.stdout + got.stderr);
+  return got.stdout;
+}
+
+test("`bridge setup` draws its banner in Terminal and not in the app's window, where the box's own logo stands for it", () => {
+  const terminal = bridgeSetup(false);
+  assert.match(terminal, /█/, "Terminal lost its banner");
+  assert.match(terminal, /\n *installer\n/);
+  const inApp = bridgeSetup(true);
+  assert.doesNotMatch(inApp, /█|installer\n/, "the banner is in the app's window");
+  assert.match(inApp, /^Facilitator is an opinionated and minimalist interface for interacting with Claude Code or Codex\.\n/, "the box does not begin with what Facilitator is");
+  assert.match(inApp, /\n3\. Mobile app\n/);
+});

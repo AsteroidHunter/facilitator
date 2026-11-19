@@ -196,6 +196,7 @@ test("the version line reads the phone's own heading, which the board's page nam
   assert.match(PHONE, /new MutationObserver\(youAreOn\)\.observe\(heading,/, "a version that arrives after the page starts is not shown");
 });
 
-test("the Mac's own page and its docs keep the Mac's three rows", () => {
-  assert.deepEqual([...MAC_GENERAL.html.matchAll(/<div class="setrow[^"]*"/g)].length, 3);
+test("the Mac's own page keeps the Mac's four rows, the phone's drawer none of the app's", () => {
+  assert.deepEqual([...MAC_GENERAL.html.matchAll(/<div class="setrow[^"]*"/g)].length, 4);
+  assert.doesNotMatch(PHONE, /setphone|phonebtn|Set up your phone/, "the phone has no setup box to open: its page is the one being set up");
 });

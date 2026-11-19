@@ -19,7 +19,9 @@
 // are set as CSS variables before anything is drawn. with Reduce motion nothing travels: the
 // second box fades in and out where it stands. the page's text lines for a test run to read
 // back are window.setupLines (the install box), window.signInLines and window.signInTitle,
-// and window.setupPlaces says where the boxes stand
+// and window.setupPlaces says where the boxes stand. the same page is the phone's box (Set up your phone) when its query says
+// mode=phone: the box holds the phone's steps, never a sign-in, and carries a Close from the start; a run that ends well is a
+// finished message, with Done in the button's place, and every other end is the installer's stopped, with Try again
 (() => {
   const query = new URLSearchParams(location.search);
   const vendor = (query.get("vendor") || "").replace(/\/?$/, "/");
@@ -39,11 +41,24 @@
   (document.getElementById("xtermcss")).href = vendor + "xterm.css";
   const again = document.getElementById("again");
   const action = document.getElementById("action");
+  // the phone's box (mode=phone: Set up your phone) holds the phone's steps in place of the installer. it is the person's to
+  // put away: its Close stands under the box from the start, the button appears only once the steps have ended (Try again, or
+  // Done where they ended well, which puts the box away like Close), and a run's clear leaves the row where it is
+  const phone = query.get("mode") === "phone";
+  const closeButton = document.getElementById("close");
+  let finished = false;
+  if (phone) {
+    closeButton.hidden = false;
+    again.hidden = true;
+    action.hidden = false;
+    closeButton.addEventListener("click", () => bridge.close());
+  }
   // what the button does: run the installer again, or load the page again when it could not start
   let press = () => {};
   again.addEventListener("click", () => {
     again.disabled = true;
-    press();
+    if (finished) bridge.close();
+    else press();
   });
   const reporting = reportButton();
 
@@ -377,9 +392,15 @@
     box.addEventListener("click", () => (standing.open && sign ? sign.box.box.term : term).focus());
     bridge.on(message => {
       if (message.type === "data") { keep(message.text); wrap.write(message.text); }
-      else if (message.type === "clear") { written = ""; ended = false; wrap.reset(); term.reset(); action.hidden = true; again.disabled = false; reporting.reset(false); term.focus(); }
+      else if (message.type === "clear") {
+        written = ""; ended = false; finished = false; wrap.reset(); term.reset();
+        if (phone) again.hidden = true; else action.hidden = true;
+        again.disabled = false; reporting.reset(false); term.focus();
+      }
       // the installer has stopped: its cursor is hidden (the clear before the next run shows it again)
-      else if (message.type === "stopped") { ended = true; term.write("\x1b[?25l"); again.textContent = message.button; action.hidden = false; again.disabled = false; reporting.reset(!!message.report); }
+      else if (message.type === "stopped") { ended = true; term.write("\x1b[?25l"); again.textContent = message.button; again.hidden = false; action.hidden = false; again.disabled = false; reporting.reset(!!message.report); }
+      // the phone's steps ended well, with the code on show: Done, which puts the box away
+      else if (message.type === "finished") { ended = true; finished = true; term.write("\x1b[?25l"); again.textContent = message.button; again.hidden = false; action.hidden = false; again.disabled = false; shared.focusRing(again); }
       else if (message.type === "signin-open") { ended = true; signingIn(message); }
       else if (message.type === "signin-reset") nextSignIn(message);
       else if (message.type === "signin-data") { if (sign) sign.box.write(message.text); }

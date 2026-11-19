@@ -24,7 +24,7 @@ function fixture(html: string, isPhone = false) {
   // the pieces of glass the page's press script walks: the Mac's bar has the magnifier before the speaker
   // and the bug between the speaker and the squid
   const ids = isPhone ? ["homeico", "projpill", "chimebtn", "setbtn"]
-    : ["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "setbtn"];
+    : ["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"];
   const buttons = Array.from({ length: ids.length }, element);
   const document: MacGlassPressDocument = { visibilityState: "visible",
     getElementById: id => buttons[ids.indexOf(id)],
