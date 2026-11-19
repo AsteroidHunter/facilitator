@@ -12859,7 +12859,12 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   // width is kept, and is the box's again as it comes back, until the page
   // says another; on the phone the height it was laid out at (--mb-page) comes
   // back with it. a picture zoomed in it goes back to its fit, carried there
-  // as the box shrinks, and expanded again it opens fitted
+  // as the box shrinks, and expanded again it opens fitted. words that are
+  // one picture and nothing else open on it shown alone (view.solo), as a tap
+  // on it opens them, so it stands in one place from the first frame: shown
+  // in the words it sat at their top, and the first tap on it moved it to the
+  // middle (view.picture). it gives way to the words as the box lands back,
+  // as a tapped one does
   view.big = false;
   view.expand = on => {
     on = !!on;
@@ -12867,6 +12872,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     view.big = on;
     zoomOff(!on);
     el.classList.toggle("big", on);
+    if (on && !view.alone){ const lone = lonePicture(); if (lone) view.solo!(lone); }
     saveSet();
     if (grow){
       grow.innerHTML = on ? MAGIC_SHRINK : MAGIC_GROW;
@@ -12884,25 +12890,45 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     }
     fitDesign();
   };
+  // the picture a markdown box's words are made of, with no word and nothing
+  // else drawn beside it but its download button, or null
+  const lonePicture = () => {
+    const words = view.body.querySelector<HTMLElement>(".mbtext");
+    if (!words || words.textContent!.trim()) return null;
+    const drawn = [...words.querySelectorAll<HTMLElement>("img, svg, video, audio, iframe, canvas, hr, input")].filter(n => !n.closest(".dlbtn"));
+    return drawn.length === 1 && drawn[0].matches("img.shot") ? drawn[0] as HTMLImageElement : null;
+  };
   // a picture in the words shown alone (img), edge to edge in the body as an
   // image box shows its own (.mbimg), where it zooms the same way; the words
   // stay under it, hidden, at the scroll they had (.alone in card-tokens.css),
-  // and have it again once it goes (null)
+  // and have it again once it goes (null). it is the words' own picture, moved
+  // out of them already loaded and decoded, so it is drawn the frame it is
+  // shown: a copy would be fetched again (the board sends pictures never to be
+  // kept) and the box would stand empty until it came. a copy at its size
+  // (stand) holds its place in the words, which are measured at their own
+  // height under it (view.want), and it goes back there as it goes
   view.alone = null;
+  let stand: HTMLImageElement | null = null;
   view.solo = img => {
-    const b = view.body, words = b.querySelector(".mbtext");
+    const b = view.body, words = b.querySelector(".mbtext"), was = view.alone;
     zoomOff(false);
+    if (was){
+      if (z.grow){ z.grow.cancel(); z.grow = null; }
+      saveDrop(was);
+      was.className = stand!.className; was.removeAttribute("draggable");
+      if (stand!.isConnected) stand!.replaceWith(was); else was.remove();
+      view.alone = stand = null;
+    }
     if (img && words){
-      if (view.alone){ saveDrop(view.alone); view.alone.remove(); }
-      else { view.wordsTop = b.scrollTop; b.classList.add("alone"); }
-      const pic = view.alone = h("img", "mbimg");
-      pic.alt = img.alt || ""; pic.draggable = false;
-      pic.src = img.currentSrc || img.src;
+      if (!was){ view.wordsTop = b.scrollTop; b.classList.add("alone"); }
+      stand = img.cloneNode() as HTMLImageElement;
+      if (img.naturalWidth){ stand.width = img.naturalWidth; stand.height = img.naturalHeight; stand.style.height = "auto"; }
+      img.replaceWith(stand);
+      const pic = view.alone = img;
+      pic.className = "mbimg"; pic.draggable = false;
       b.appendChild(pic);
       saveAdd(pic);
-    } else if (view.alone){
-      saveDrop(view.alone);
-      view.alone.remove(); view.alone = null;
+    } else if (was){
       b.classList.remove("alone");
       b.scrollTop = view.wordsTop || 0;
     }
