@@ -358,9 +358,9 @@ class Page(unittest.TestCase):
     """The rows in Settings: their own section, Default orchestrator, after Editor."""
 
     PAGES = (("index.html", '<div id="setsrc"', '<div id="appframe"',
-              ["profile", "appearance", "editor", "agents", "improvements", "bin"]),
+              ["general", "profile", "appearance", "editor", "agents", "improvements", "bin"]),
              ("m.html", '<div id="setsrc">', '<div id="setfoot">',
-              ["profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"]))
+              ["general", "profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"]))
 
     def test_the_harness_model_and_effort_rows_follow_the_agents_sign_in_rows_in_the_section_after_editor(self):
         for page, start, end, order in self.PAGES:
