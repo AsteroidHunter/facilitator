@@ -171,10 +171,7 @@ test("the pop-up asks, Yes frosts the board, and the board is asked only once it
   h.answers.push(RUN("E0", "setting-up"));
   await h.pass(400);
   assert.equal(h.words.textContent, "Setting up");
-  h.answers.push(RUN("E0", "updating-app"));
-  await h.pass(400);
-  assert.equal(h.words.textContent, "Updating the app", "the app's build has its own stage");
-  assert.equal(h.work.kids[1].kids[0].style.transform, "scaleX(0.75)", "the bar stands between Setting up and Restarting");
+  assert.equal(h.work.kids[1].kids[0].style.transform, "scaleX(0.62)");
   h.answers.push(RUN("E0", "restarting"));
   await h.pass(400);
   assert.equal(h.words.textContent, "Restarting");
@@ -228,14 +225,14 @@ test("a refusal shows the update's own line in the same box with Close, and noth
 test("a refusal that names the command to try again shows it under the line, on a line of its own, as code", async () => {
   const h = harness();
   const offer = { offer: "v0.2.516", version: "v0.2.513" };
-  const said = "The board updated, but the app could not be rebuilt. To try again, run:";
+  const said = "The board updated, but a step after it failed. To try again, run:";
   h.view.see(offer, false);
   assert.equal(h.code.tag, "pre", "the command is not set apart as a code block");
   assert.ok(h.code.classList.contains("up-code"));
   assert.equal(h.code.hidden, true, "a code block shows under the question");
   assert.deepEqual(h.box.kids.map(kid => kid.tag), ["div", "p", "pre", "div"], "the command is not between the line and the buttons");
   h.yes.click();
-  h.answers.push({ epoch: "E0", state: "failed", stage: "updating-app", message: said, command: "facilitator app restart" });
+  h.answers.push({ epoch: "E0", state: "failed", stage: "restarting", message: said, command: "facilitator app restart" });
   await h.answerStart({ ok: true, epoch: "E0" });
   assert.equal(h.view.mode(), "told");
   assert.equal(h.title.textContent, "The update failed");

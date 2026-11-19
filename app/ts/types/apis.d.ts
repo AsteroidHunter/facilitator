@@ -1238,7 +1238,9 @@ interface GraphEdge {
   from: string;
   to: string;
   ts: number | null;
+  // who made the link, by the agent's real name and by the name the person sees for it
   agent: string;
+  agentShown: string;
   step: number;
   mutual: boolean;
   at: number | null;

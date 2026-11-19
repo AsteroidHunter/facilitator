@@ -18,8 +18,8 @@ const STEP_ASIDE = "Facilitator Uno is set up on this Mac account, so this copy 
 // W2: Uno opened before its board is set up
 const NOT_SET_UP = "Facilitator Uno isn't set up yet. Set it up from your cloned folder, as desktop/electron/README.md says.";
 
-// the steps of each kind of build at start. the test build (no layout) and the personal build
-// (a cloned folder baked in) run the board from that folder as it is. a release build
+// the steps of each kind of build at start. the test build (no layout) runs the board from
+// the folder a test run names, as it is. a release build
 // copies its program out of the bundle into its own board folder, with the Python copy and
 // data/.venv beside it, shows the setup screen while its setup has not run (the screen also
 // moves in a board set up earlier), checks an old folder moved in for 7 days and then sends
@@ -31,7 +31,6 @@ const NOT_SET_UP = "Facilitator Uno isn't set up yet. Set it up from your cloned
 // kind: the app puts it in place at every start (node-copy.js)
 const TEST = { stepAside: false, settingsFolder: null, program: null, setupMissing: null,
                            moveCheck: false, selfMove: false, updates: false };
-const OWNER = { ...TEST };
 const RELEASE = { stepAside: true, settingsFolder: null, program: "bundle", setupMissing: "setup",
                               moveCheck: true, selfMove: true, updates: true };
 const UNO = { stepAside: false, settingsFolder: UNO_NAME, program: "present", setupMissing: "not-set-up",
@@ -40,7 +39,6 @@ const UNO = { stepAside: false, settingsFolder: UNO_NAME, program: "present", se
 function startSteps(layout) {
   if (layout === "app") return { ...RELEASE };
   if (layout === "uno") return { ...UNO };
-  if (layout === "checkout") return { ...OWNER };
   return { ...TEST };
 }
 

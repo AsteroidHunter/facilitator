@@ -234,8 +234,8 @@ class Mark(Base):
         self.assertIsNone(cards["m1"]["workDone"])
 
     def test_the_name_is_the_one_given_or_the_lanes_agent(self):
-        self.agent("POST", "/work-done", "box=m2&agent=" + "x" * 130)
-        self.assertEqual(S._box("m2")["workDone"]["agent"], "x" * 100)
+        self.agent("POST", "/work-done", "box=m2&agent=" + "x" * 230)
+        self.assertEqual(S._box("m2")["workDone"]["agent"], "x" * 200)
         S._agent_names["facilitator"] = "claude-opus-5.5"
         self.agent("POST", "/work-done", "box=m1")
         # the lane's agent is named whole, as it said it: its code name, or whatever an older listener called itself

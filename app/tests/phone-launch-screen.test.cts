@@ -475,7 +475,10 @@ globalThis.__startup = { startupRendered,
   get lifted(){ return startupLifted; }, get still(){ return startupStill; } };`;
   const frames: (() => void)[] = [], timers: { fn: () => void; ms: number }[] = [];
   const curtain: PhoneLaunchScreenCurtain = { style: {}, classList: { add() {}, remove() {} }, removed: false,
+                    get isConnected() { return !this.removed; },
                     remove() { this.removed = true; } };
+  // the times the page asked for the squid in the dock to turn (squidSpin, card-logic.js)
+  const spins: number[] = [];
   const control: { faces?: (value?: unknown) => void; sheets?: (value?: unknown) => void } = {};
   const fonts = { ready: new Promise(resolve => { control.faces = resolve; }) };
   const context = vm.createContext({
@@ -486,6 +489,7 @@ globalThis.__startup = { startupRendered,
     requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     innerHeight: 812,
+    squidSpin: () => { spins.push(timers.length); },
   } satisfies PhoneLaunchScreenCurtainSandbox);
   context.window = context;
   context.webFontSheets = new Promise(resolve => { control.sheets = resolve; });
@@ -495,7 +499,7 @@ globalThis.__startup = { startupRendered,
     for (let i = 0; i < count; i++) { await flush(); for (const fn of frames.splice(0)) fn(); }
     await flush();
   };
-  return { section, curtain, timers, frame, control, startup: context.__startup };
+  return { section, curtain, timers, spins, frame, control, startup: context.__startup };
 }
 
 test("the curtain holds until the font sheets have answered and document.fonts.ready has, then lifts", async () => {
@@ -517,6 +521,11 @@ test("the curtain holds until the font sheets have answered and document.fonts.r
   assert.equal(t.startup.lifted, true);
   // no clock was added: the only timers are the minimum hold and the fade
   assert.deepEqual(t.timers.map(timer => timer.ms), [1000, 260]);
+  // the squid in the dock turns as the curtain goes, and not under it while it fades
+  assert.deepEqual(t.spins, [], "the squid turned under the fading curtain");
+  t.timers.find(timer => timer.ms === 260)!.fn();
+  assert.equal(t.curtain.removed, true);
+  assert.equal(t.spins.length, 1, "the squid did not turn once the curtain had gone");
 });
 
 test("the faces are waited for by readiness alone, and the typing row is fitted again on the same signal", async () => {

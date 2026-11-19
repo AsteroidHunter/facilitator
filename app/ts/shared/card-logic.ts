@@ -3623,6 +3623,45 @@ function ticketTs(b: HostBox){
   return at;
 }
 
+// ---- the name the person sees for an agent --------------------------------------
+// An agent's real name, which the board stores and the agents use on its calls, is
+// claude-opus-5-5-xhigh-irm-19-1: its model's id, its effort, the month code, the day and a
+// number. The person is shown opus-19-1, the model's class, the day and the number, and a
+// worker's path part by part (opus-19-1/sonnet-19-3). A name in an older form
+// (opus-irm-19-1, opus-irm15.2), a class (opus) and any other name are shown as stored.
+// This is the twin of agent_names.shown_name in app/agent_names.py: one list of cases
+// (app/tests/fixtures/shown-names.json) is run through both. The server sends the shown
+// name beside every real one (agentShown, nameShown; data.d.ts), which a page prefers
+// (agentShown below); shownName is for a board from before those fields
+const AGENT_NAME_CLASSES: [string, string[]][] = [["opus", ["opus"]], ["sonnet", ["sonnet"]], ["astra", ["astra"]],
+  ["haiku", ["haiku"]], ["fable", ["fable"]], ["sol", ["sol"]], ["terra", ["terra"]], ["luna", ["luna"]],
+  ["codex", ["codex", "gpt"]]];
+// words that count only as a whole word, so "console" or "terraform" is no model's
+const AGENT_NAME_WHOLE = ["sol", "terra", "luna"];
+const AGENT_NAME_FULL = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)-(low|medium|high|xhigh|max|default)-([0-9a-z]{3,})-(0[1-9]|[12][0-9]|3[01])-([1-9][0-9]*)$/;
+
+// the class a model id says (opus of claude-opus-5-5), else its first word that is no
+// harness's prefix, else agent
+function agentNameClass(slug: string){
+  for (const [name, words] of AGENT_NAME_CLASSES)
+    if (words.some(w => AGENT_NAME_WHOLE.includes(w) ? (slug.match(/[a-z]+/g) || ([] as string[])).includes(w) : slug.includes(w))) return name;
+  return slug.split("-").find(w => /^[a-z]+$/.test(w) && w !== "claude" && w !== "gpt") || "agent";
+}
+
+function shownName(name: unknown){
+  if (typeof name !== "string") return "";
+  return name.split("/").map(part => {
+    const found = AGENT_NAME_FULL.exec(part);
+    return found ? agentNameClass(found[1]) + "-" + found[4] + "-" + found[5] : part;
+  }).join("/");
+}
+
+// the name to show for an agent: the shown name the server sent beside the real one, else
+// the one shownName makes from the real one
+function agentShown(shown: string | undefined, real: string | undefined){
+  return typeof shown === "string" ? shown : shownName(real);
+}
+
 // ---- the card's row ---------------------------------------------------------------
 function attachmentNotice(ta: HTMLElement, text: string){
   const parent = ta.closest(".pendwrap") || ta.closest(".c3bar") || ta.parentElement!;
@@ -13458,9 +13497,9 @@ function cardSearch({ ask, lane = null, later = setTimeout, cancel = clearTimeou
 // when something runs and restarts onto the new version; the box goes only when
 // the app does, and stays if the answer was Cancel. The error box has Close alone,
 // which keeps it down until the board's next day's look, as Remind me later does
-const UPDATE_WORDS: Record<string, string> = { downloading: "Downloading update", "setting-up": "Setting up", "updating-app": "Updating the app", restarting: "Restarting" };
+const UPDATE_WORDS: Record<string, string> = { downloading: "Downloading update", "setting-up": "Setting up", restarting: "Restarting" };
 // how far along the bar each stage stands; the last stretch fills as the page reloads
-const UPDATE_FILL: Record<string, number> = { downloading: .3, "setting-up": .62, "updating-app": .75, restarting: .88 };
+const UPDATE_FILL: Record<string, number> = { downloading: .3, "setting-up": .62, restarting: .88 };
 const UPDATE_ASK_MS = 400;
 const UPDATE_QUIET_MS = 90000;   // nothing answering for this long: the board did not come back
 const UPDATE_FILLED_MS = 350;    // the bar's last stretch, shown before the reload
@@ -13761,10 +13800,11 @@ function updateView(host: HTMLElement, opts: UpdateViewOptions): UpdateViewApi{
 // own words, from facilitatorApp.checkForUpdates, which runs the very check the app menu's Check for Updates…
 // runs (desktop/electron/ts/app-update.ts, checkNow). a newer version it finds goes the way any other does: the
 // app downloads it and the "Update ready" box (updateView) comes up when it is there. the row is there only where
-// the app's bridge has that call; in a browser, with no app to download anything, it stays out, and the phone's
-// page has none. while the check runs the button is off and the line reads "Checking for updates", with no full
-// stop, like the app's other lines of work; an answer that never came says the check could not be made, in the
-// app's words (kept equal by a test). Settings takes the last line away whenever it opens
+// the app's bridge has that call; in a browser, with no app to download anything, it stays out, but the phone's
+// page, which is one, makes the row with a check of its own (updateLookLine, below). while the check runs the
+// button is off and the line reads "Checking for updates", with no full stop, like the app's other lines of
+// work; an answer that never came says the check could not be made, in the app's words (kept equal by a test).
+// Settings takes the last line away whenever it opens
 const UPDATE_CHECK_RUNNING = "Checking for updates";
 const UPDATE_CHECK_FAILED = "Facilitator could not check for updates. Try again later.";
 function updateCheckRow(opts: UpdateCheckRowOptions): UpdateCheckRowApi{
@@ -13786,6 +13826,34 @@ function updateCheckRow(opts: UpdateCheckRowOptions): UpdateCheckRowApi{
     note.textContent = line;
   });
   return { reset(){ if (!running) note.textContent = ""; }, running: () => running };
+}
+
+// ---- Settings, General: the phone's Check for Updates --------------------------------
+// the phone has no app to ask, and the board's look at once (POST /update/look) is the Mac's alone, so the phone's
+// page asks the board's one door to it (POST /update/check, server.py) and makes the line of what comes back, in the
+// Mac app's own words (CHECK_LINES in desktop/electron/ts/pure/app-update.ts, kept equal by a test) and in the order
+// its checkResult takes them. an answer that never came, or a look that failed or was not made, says the check could
+// not be made. a board that is not the downloaded app's (a Facilitator Uno board, a checkout, a server) says what the
+// Mac app of such a build says without asking, that it does not update itself. a look that found nothing newer says
+// Facilitator is up to date, with the version the board shows. a newer version says how far the app's download of
+// it stands, as the app told the board (answer.download), which is not yet begun for up to a minute, as the app
+// asks its board once a minute
+const UPDATE_NOT_APP = "This copy of Facilitator is not the downloaded app, so it does not update itself.";
+function updateLookLine(answer: UpdateLookAnswer | null | undefined): string{
+  if (!answer || answer.ok !== true) return UPDATE_CHECK_FAILED;
+  if (answer.app !== true) return UPDATE_NOT_APP;
+  if (answer.outcome !== "ok") return UPDATE_CHECK_FAILED;
+  const latest = typeof answer.latest === "string" && answer.latest ? answer.latest : null;
+  if (!latest){
+    const shown = typeof answer.version === "string" && /^\s*v?\d+\.\d+\.\d+\s*$/.test(answer.version) ? answer.version : null;
+    return shown ? "Facilitator is up to date. You have " + shown + "." : "Facilitator is up to date.";
+  }
+  const word = answer.download && answer.download.version === latest ? answer.download.state : null;
+  if (word === "downloaded") return "Facilitator " + latest + " is downloaded. Restart Facilitator to start using it.";
+  if (word === "checking" || word === "downloading")
+    return "Facilitator " + latest + " was found. It is downloading now, and Facilitator will tell you when it is ready.";
+  if (word === "failed") return "Facilitator " + latest + " was found, but it could not be downloaded. Facilitator will try again tomorrow.";
+  return "Facilitator " + latest + " was found. The download has not started yet.";
 }
 
 // ---- Settings, General: Open at Login --------------------------------------------------
@@ -15063,3 +15131,70 @@ function alertLoudest(list: { level: AlertLevel }[]){
   return best;
 }
 // ---- end of the sound a card's finished work asks for ---------------------------------
+
+// ---- the squid turning once, as the board first opens ----------------------------------
+// The settings button's squid (#setbtn .squidmark, at the bar's right end on the Mac and in
+// the dock on the phone) turns once about its own middle each time a board page loads, as
+// the board shows: the Mac's page calls squidSpin as its startup curtain goes, and the
+// phone's as its curtain goes (or, in a browser tab with none, as the board is first drawn).
+// It turns once a page, so a page brought back from the background, drawn again or asked
+// again does not turn it again, and only the squid turns, never the glass circle around
+// it. A person who asks for reduced motion is not shown it, or has it stopped if they ask
+// while it turns, and a page that loaded in a tab nobody is looking at turns it when the
+// tab is first shown.
+//
+// THE MOTION IS squidAt AND THE THREE NUMBERS BELOW IT, for the Mac and the phone alike
+// ("Catches the light", feel.html of the squid's mock): to change how the squid moves,
+// change them and nothing else. squidAt says what the squid shows at t, from 0 to 1 over the
+// length: its angle about the up-down line through its middle (two full turns, quick at
+// first and then a long glide, so it ends on the angle it began on), its size (a little
+// toward the viewer at mid-turn) and its light, which follows the angle and not the clock,
+// dimmest as it turns side-on. squidFrames cuts that into stops the browser draws straight
+// between, close enough that the light follows the angle on a fast first turn as it does in
+// the mock.
+const SQUID_SPIN_MS = 1250;
+const SQUID_SPIN_STOPS = 240;   // the stops it is cut into
+const SQUID_SPIN_DEPTH = 6.95;  // the perspective, in squid heights: feel.html's 520px around a squid 74.8px tall
+function squidCurve(x1: number, y1: number, x2: number, y2: number){
+  const cx = 3*x1, bx = 3*(x2-x1)-cx, ax = 1-cx-bx, cy = 3*y1, by = 3*(y2-y1)-cy, ay = 1-cy-by;
+  const X = (t: number) => ((ax*t+bx)*t+cx)*t, Y = (t: number) => ((ay*t+by)*t+cy)*t, dX = (t: number) => (3*ax*t+2*bx)*t+cx;
+  return (x: number) => { if (x <= 0) return 0; if (x >= 1) return 1; let t = x;
+    for (let i = 0; i < 8; i++){ const e = X(t)-x, d = dX(t); if (Math.abs(e) < 1e-6 || Math.abs(d) < 1e-6) break; t -= e/d; }
+    t = Math.min(1, Math.max(0, t)); return Y(t); };
+}
+const squidFlick = squidCurve(.16, 1, .3, 1);
+function squidAt(t: number){
+  const turn = 720 * squidFlick(t);
+  return { turn, scale: 1 + 0.07 * Math.sin(Math.PI * t), light: 0.68 + 0.32 * Math.abs(Math.cos(turn * Math.PI / 180)) };
+}
+// the stops for a squid this many pixels tall: the perspective is a share of its own height,
+// so it foreshortens the same at the Mac bar's size and the phone dock's
+function squidFrames(height: number){
+  const frames: { offset: number; transform: string; filter: string }[] = [];
+  for (let i = 0; i <= SQUID_SPIN_STOPS; i++){
+    const t = i / SQUID_SPIN_STOPS, at = squidAt(t);
+    frames.push({ offset: t,
+      transform: "perspective(" + (height * SQUID_SPIN_DEPTH).toFixed(1) + "px) rotateY(" + at.turn.toFixed(2) + "deg) scale(" + at.scale.toFixed(4) + ")",
+      filter: "brightness(" + at.light.toFixed(4) + ")" });
+  }
+  return frames;
+}
+let squidSpun = false;
+function squidSpin(){
+  if (squidSpun) return;
+  squidSpun = true;
+  const calm = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+  const turn = () => {
+    const mark = document.querySelector<HTMLElement>("#setbtn .squidmark");
+    if ((calm && calm.matches) || !mark || !mark.offsetHeight || typeof mark.animate !== "function") return;
+    const anim = mark.animate(squidFrames(mark.offsetHeight), { duration: SQUID_SPIN_MS, easing: "linear" });
+    if (!calm) return;
+    const stop = () => { if (calm.matches) anim.cancel(); };
+    const over = () => calm.removeEventListener("change", stop);
+    calm.addEventListener("change", stop);
+    anim.addEventListener("finish", over);
+    anim.addEventListener("cancel", over);
+  };
+  if (document.visibilityState === "hidden") document.addEventListener("visibilitychange", turn, { once: true });
+  else turn();
+}

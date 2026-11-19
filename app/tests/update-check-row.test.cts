@@ -2,8 +2,8 @@
 // call, facilitatorApp.checkForUpdates, in the Mac app's preload). The row stands only where the Facilitator
 // app's bridge has that call; pressing it turns the button off, says "Checking for updates" under the row's
 // name, then shows the one line the app's check came to, in place; an answer that never came says the check
-// could not be made, in the app's own words. The phone's page has no such row, since the board's update
-// routes are the Mac's alone. Run in a vm with a few fake elements; nothing here asks a real board or an app.
+// could not be made, in the app's own words. The phone's page has the same row, made with a call of its own
+// (see phone-general-section.test.cts). Run in a vm with a few fake elements; nothing here asks a real board or an app.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { test }: typeof import("node:test") = require("node:test");
 const fs: typeof import("node:fs") = require("node:fs");
@@ -92,7 +92,7 @@ test("reset leaves a check that is still running alone", async () => {
   assert.equal(page.note.textContent, "done");
 });
 
-test("the Mac board's General section holds the row, after the automatic check's switch, with the button's words; Improvements and the phone have none", () => {
+test("the Mac board's General section holds the row, after the automatic check's switch, with the button's words; Improvements has none", () => {
   const general = BOARD.slice(BOARD.indexOf('<div data-section="general"'), BOARD.indexOf('<div data-section="profile"'));
   assert.ok(general.includes('id="setcheckrow"'), "the row is in General");
   assert.ok(general.indexOf('id="setupdates"') < general.indexOf('id="setcheckrow"'));
@@ -101,7 +101,7 @@ test("the Mac board's General section holds the row, after the automatic check's
   assert.match(general, /id="setcheckrow" hidden/, "shown only once the page finds the app's bridge");
   const improvements = BOARD.slice(BOARD.indexOf('<div data-section="improvements"'), BOARD.indexOf('<div data-section="bin"'));
   assert.ok(!/setcheck|setupdates|Check for Updates/.test(improvements), "Improvements still has the moved rows");
-  assert.ok(!/setcheck|Check for Updates/.test(PHONE), "the phone has the button");
+  assert.match(PHONE, /<button type="button" id="setcheck" class="sp-btn"[^>]*>Check for Updates<\/button>/, "the phone has no button");
   // the colours are the Settings page's own: its button class, and nothing purple in the row
   assert.ok(!/432bff/i.test(general));
 });

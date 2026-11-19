@@ -18,7 +18,7 @@ const noProfile = argv.includes("--no-profile");
 const at = argv.indexOf("--seconds");
 const seconds = at >= 0 ? Number(argv[at + 1]) : 60;
 
-// the personal build's profile folder, before and after (E17's isolation check)
+// the downloaded app's profile folder, before and after (E17's isolation check)
 const ownerProfile: { before: boolean; after: boolean | null } = { before: ownerProfileExists(), after: null };
 const info = makeFixture();
 const env = { ...info.env };

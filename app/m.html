@@ -2436,6 +2436,19 @@ for (const type of ["gesturestart", "gesturechange"])
 <aside id="settings" aria-label="Settings" data-side="right">
   <div id="setpage">
     <div id="setsrc">
+      <div data-section="general" data-label="General">
+        <div class="setrow">
+          <label class="setlabel" for="setupdates"><span>Check for updates</span>
+            <small class="sethelp">When the board starts and once a day, it looks on GitHub for a newer version of Facilitator and asks before updating.</small></label>
+          <input type="checkbox" role="switch" id="setupdates" checked>
+        </div>
+        <div class="setrow setcheckrow" id="setcheckrow">
+          <div class="setlabel"><span>Updates</span>
+            <small id="setversion" class="sethelp"></small>
+            <small id="setchecknote" class="sethelp" role="status" aria-live="polite"></small></div>
+          <button type="button" id="setcheck" class="sp-btn" aria-describedby="setchecknote">Check for Updates</button>
+        </div>
+      </div>
       <div data-section="profile" data-label="Profile">
         <div class="setprofile">
           <div class="setpic" id="pfpic" aria-hidden="true" hidden></div>
@@ -5197,7 +5210,7 @@ function paintPhonePane(pane, pool, view, state, touch){
     const marks = rowMarks(b, s, busy);
     const age = busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b));
     const ag = state.agents?.[b.project];
-    const eng = b.agent || (ag ? (ag.alive ? ag.name : "offline") : "");
+    const eng = agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : "");
     const kid = shape?.get(b.id) || null;
     let part = rows.get(b.id);
     if (!part){
@@ -6582,7 +6595,8 @@ function liftCurtain(){
   startupLifted = true;
   curtain.style.pointerEvents = "none";   // the fade must not eat the first tap
   curtain.style.opacity = "0";            // the sheet above states the transition this rides
-  setTimeout(() => curtain.remove(), LOAD_FADE_MS);
+  // the squid in the dock turns once, as the board shows (squidSpin, card-logic.js)
+  setTimeout(() => { curtain.remove(); squidSpin(); }, LOAD_FADE_MS);
 }
 // a reading failed. only the readings BEFORE the first drawn board are the
 // curtain's business: once a board is on screen the connection was made, and a
@@ -6711,6 +6725,10 @@ function webFacesLanded(){
 // still growing while its pictures decode and while the safe-area insets settle.
 // Runs once per load; later readings change the board, not the startup.
 async function startupRendered(){
+  // a browser tab has no curtain to wait for, so the squid in the dock turns as the
+  // board is first drawn; an installed window's turns as the curtain goes (liftCurtain).
+  // squidSpin turns it once a load, so the later readings that come here do nothing
+  if (!curtain || !curtain.isConnected) squidSpin();
   if (startupLifted || startupDrew || !curtain) return;
   startupDrew = true;
   // THE ROW THE READER WILL TYPE IN HAS TWO FACES. With the typed-formatting
@@ -9395,6 +9413,46 @@ if (macHost) document.querySelector(".setspeech .sethelp").textContent =
   format.checked = ComposeFormat.enabled();
   format.addEventListener("change", () => ComposeFormat.setEnabled(format.checked));
   ComposeFormat.onChange(on => { format.checked = on; });
+}
+// General, the first section, holds the Mac board's General rows that mean something on a phone. Check for updates is the board's updatecheck setting, on unless it says "0", as the Mac's switch reads and
+// writes it: read from the board when the page starts and again when its section is opened, and a flip goes
+// straight back to the board; one the board does not take flips back. Under it the Updates row: the version
+// this phone's page is, as its heading shows it (#homeversion, which the board's own page names), and the
+// Check for Updates button, the Mac's row and words (updateCheckRow in card-logic.js). The Mac's button asks
+// the app, which asks the board for a look at once; a phone has no app and no way to the board's own look
+// (the update's routes are the Mac's), so this one asks the board's door for the phone (POST /update/check)
+// and the line is made of what it answers (updateLookLine in card-logic.js)
+{
+  const updates = document.getElementById("setupdates");
+  let asked = 0;
+  const shown = answer => { if (answer && answer.values) updates.checked = answer.values.updatecheck !== "0"; };
+  const read = () => {
+    const mine = ++asked;
+    fetch("/settings").then(r => r.ok ? r.json() : null)
+      .then(answer => { if (mine === asked) shown(answer); }, () => {});
+  };
+  updates.addEventListener("change", () => {
+    const on = updates.checked, mine = ++asked;
+    fetch("/settings", { method: "POST", body: JSON.stringify({ updatecheck: on ? null : "0" }) })
+      .then(r => r.ok ? r.json() : Promise.reject(r.status))
+      .then(answer => { if (mine === asked) shown(answer); },
+            () => { if (mine === asked) updates.checked = !on; });
+  });
+  const heading = document.getElementById("homeversion");
+  const version = document.getElementById("setversion");
+  const youAreOn = () => { const label = String(heading.textContent || "").trim(); if (label) version.textContent = "You are on " + label; };
+  new MutationObserver(youAreOn).observe(heading, { childList: true, characterData: true, subtree: true });
+  youAreOn();
+  const updateNow = updateCheckRow({
+    row: document.getElementById("setcheckrow"),
+    button: document.getElementById("setcheck"),
+    note: document.getElementById("setchecknote"),
+    check: () => fetch("/update/check", { method: "POST", body: "" })
+      .then(r => (r.ok ? r.json() : null), () => null)
+      .then(answer => ({ line: updateLookLine(answer) })),
+  });
+  document.querySelector('#setpage .sp-item[data-section="general"]')?.addEventListener("click", () => { updateNow.reset(); read(); });
+  read();
 }
 // the daily usage counts: the one switch here that is the board's setting and
 // not this phone's, since the Mac does the sending (usage_counts.py). It is

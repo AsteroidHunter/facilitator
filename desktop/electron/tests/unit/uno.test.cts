@@ -12,13 +12,14 @@ const { startSteps, releaseBlocked, unoFolder, appDataFor, unoCheckoutOf, UNO_NA
 const MAIN = path.join(__dirname, "..", "..", "src", "main.js");
 
 test("each kind of build's start steps, as the architecture's table has them", () => {
-  // the test build (no layout) and the personal build (a cloned folder baked in) run the
-  // board from that folder as it is. no kind has an agent host step: every one carries Node, which the app puts in
+  // the test build (no layout) runs the board from the folder a test run names, as it is.
+  // no kind has an agent host step: every one carries Node, which the app puts in
   // place at every start (node-copy.js), and the board's operator runs the agents on it
   const fromFolder = { stepAside: false, settingsFolder: null, program: null, setupMissing: null,
                        moveCheck: false, selfMove: false, updates: false };
   assert.deepEqual(startSteps(null), fromFolder);
-  assert.deepEqual(startSteps("checkout"), fromFolder);
+  // a layout that no build bakes any more is the test build's too
+  assert.deepEqual(startSteps("checkout" as unknown as Layout), fromFolder);
   // a release build: W1 first, electron's own folder, the program from the bundle, the setup
   // screen (with the move at first open), the 7-day check and its Trash, the move into
   // Applications and its own updates
@@ -37,7 +38,7 @@ test("each kind of build's start steps, as the architecture's table has them", (
 test("only a downloaded copy steps aside, and only on an account that has Uno's folder", () => {
   assert.equal(releaseBlocked("app", true), true);
   assert.equal(releaseBlocked("app", false), false);
-  for (const layout of ["uno", "checkout", null] as Layout[]) {
+  for (const layout of ["uno", null] as Layout[]) {
     assert.equal(releaseBlocked(layout, true), false, String(layout));
     assert.equal(releaseBlocked(layout, false), false, String(layout));
   }

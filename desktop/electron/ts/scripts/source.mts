@@ -6,7 +6,7 @@
 // icon and the menu bar item are made from, and the requirements the bundled Python's
 // libraries are installed from, for the builds that carry it); and packages, the
 // lockfile's own, which says whether npm ci must run before a build. a change to the
-// requirements rebuilds a personal build too, once, and so does a change to the Node
+// requirements rebuilds a Uno build too, once, and so does a change to the Node
 // pin (app/agent_operator/node.json) or to how Node is packed and signed (node.mjs,
 // node-entitlements.plist). the board's version label is left
 // out, and so is the version in package.json and in the lockfile: the build stamps

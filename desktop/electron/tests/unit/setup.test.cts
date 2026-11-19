@@ -103,7 +103,7 @@ test("only a release build, outside a test run and outside Applications, moves i
   assert.equal(movesToApplications(yes), true);
   assert.equal(movesToApplications({ ...yes, inApplications: true }), false);
   assert.equal(movesToApplications({ ...yes, testRun: true }), false);
-  for (const layout of ["checkout", null]) assert.equal(movesToApplications({ ...yes, layout }), false, String(layout));
+  for (const layout of ["uno", null]) assert.equal(movesToApplications({ ...yes, layout }), false, String(layout));
 });
 
 test("the test channel's setup verb takes state, type, lines and again, and for the sign-in box type, lines, press, yes, no and places", () => {

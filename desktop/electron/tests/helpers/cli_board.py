@@ -8,13 +8,16 @@ also writes it to its open log). `restart-old` and
 `stop-old` are the same commands as an older CLI runs them, one that knows no app:
 the record of a running app is never read. `status` prints the status line.
 `restart-swap` and `app-restart` are facilitator restart and facilitator app
-restart on a fixture made with --app-source, where a change to the app's code
+restart on a Facilitator Uno fixture whose cloned folder carries the app's source
+(fixture.cts, makeUnoFixture with appSource), where a change to the app's code
 brings in a new copy: the command's opening of that copy in the background is done
 by the engine hook's launch (measure/hook.mjs), with this fixture's environment,
 in place of LaunchServices, which would not carry it. The command is the board's
-real one, app/facilitator: the top-level file only hands over to it. The
-environment is the fixture's env.json with the server's PATH (root S4), never this
-process's own.
+real one, app/facilitator, in the board folder: FACILITATOR_APP_BOARD when the
+environment names one, else FACILITATOR_APP_CHECKOUT. The environment is the
+fixture's env.json with the server's PATH (root S4), never this process's own;
+the swap verbs add the folders of the node and uv the tests run on, which the
+Uno build needs.
 
 usage: <board>/data/.venv/bin/python3 cli_board.py ensure|restart|stop|restart-old|stop-old|status|restart-swap|app-restart <fixture env.json>
 """
@@ -42,15 +45,18 @@ def load_cli(board):
 def main(verb, env_file):
     with open(env_file) as f:
         env = json.load(f)
-    # the node the tests run on, which a person's shell would have on its PATH; the
-    # app's build and the hook need it
-    node = os.environ.get("FACILITATOR_TEST_NODE")
+    # the uv and node the tests run on, which a person's shell would have on its PATH;
+    # the Uno build needs uv, and the app's build and the hook need node, whose folder
+    # goes first so no other node on PATH comes before it
+    tools = [os.environ.get("FACILITATOR_TEST_UV"), os.environ.get("FACILITATOR_TEST_NODE")]
     os.environ.clear()
     os.environ.update(env)
     os.environ["PATH"] = env["FACILITATOR_APP_PATH_PREFIX"] + ":" + FIXED_PATH
-    if node and verb in ("restart-swap", "app-restart"):
-        os.environ["PATH"] = os.path.dirname(node) + ":" + os.environ["PATH"]
-    board = env["FACILITATOR_APP_CHECKOUT"]
+    if verb in ("restart-swap", "app-restart"):
+        for tool in tools:
+            if tool:
+                os.environ["PATH"] = os.path.dirname(tool) + ":" + os.environ["PATH"]
+    board = env.get("FACILITATOR_APP_BOARD") or env["FACILITATOR_APP_CHECKOUT"]
     os.chdir(board)
     cli = load_cli(board)
     if verb == "ensure":

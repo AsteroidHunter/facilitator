@@ -249,11 +249,26 @@ function fakeViewport() {
   };
 }
 
+// a page that makes no sound: its media elements play nothing and nothing it builds in the audio graph reaches the
+// speakers, hung on a page before its own scripts run (opts.quiet)
+function silence() {
+  HTMLMediaElement.prototype.play = () => Promise.resolve();
+  const connect: (this: AudioNode, ...args: unknown[]) => unknown = AudioNode.prototype.connect as never;
+  AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]) {
+    return args[0] instanceof AudioDestinationNode ? args[0] : connect.apply(this, args);
+  } as never;
+}
+
 async function open(route: string, viewport: import("puppeteer-core").Viewport, opts: ComposeCdpOpenOptions = {}): Promise<ComposeCdpTab> {
   const sep = route.includes("?") ? "&" : "?";
   const nonce = "cfaudit" + Date.now().toString(36) + (board.made++).toString(36);
   const url = { nonce, href: board.origin + route + sep + "cfaudit=" + nonce };
-  const page = await backgroundPage(url);
+  // a quiet tab is made on a blank page and sent to the board's page once it is silenced and the chime is muted
+  const page = await backgroundPage(opts.quiet ? { nonce, href: "about:blank#" + nonce } : url);
+  if (opts.quiet) {
+    await fetch(board.origin + "/settings", { method: "POST", body: JSON.stringify({ chimemuted: "1" }) });
+    await page.evaluateOnNewDocument(silence);
+  }
   const problems: string[] = [];
   await page.setViewport(viewport);
   // A background tab is a hidden page: it paints no frame, so the board's

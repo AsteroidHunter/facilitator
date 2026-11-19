@@ -536,7 +536,7 @@ function boardFadeStop(){
 
 function setTab(project: string){
   if (!projectReady || !validActiveProjectIds.has(project)) return;
-  // a project whose folder the board does not trust yet asks Claude Code's question
+  // a project whose folder the board does not trust yet asks the trust question
   // first; on no the board stays where it was, home included
   if (trustHold(lastState, project, () => setTab(project), null, { kind: "panel", back: projPill })) return;
   // the board being left, for the crossfade; none when it is not on screen
@@ -8585,7 +8585,7 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
     // the tag is the agent whose reply landed on the card; a card no agent
     // has answered shows the lane's live agent
     const ag = state.agents?.[b.project!];
-    const engTag = h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : ""));
+    const engTag = h("span", "teng", agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : ""));
     engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
     meta.appendChild(engTag);
     inner.appendChild(meta);
@@ -9000,15 +9000,17 @@ let queueFatCaret = () => {};
 const curtain = document.getElementById("loading")!;
 const CURTAIN_FADE_MS = 260;
 let curtainDown = !curtain;   // lifting or gone: it never comes back
+// the squid in the bar turns once as the board shows (squidSpin, card-logic.js): as the
+// curtain goes, or on the first reading drawn where there is no curtain
 function curtainDrawn(){
-  if (curtainDown) return;
+  if (curtainDown){ if (!curtain) squidSpin(); return; }
   if (introRun.on){ introRun.drawn = true; return; }
   curtainDown = true;
   curtain.classList.remove("down");
   ComposeFormat.settled().then(() => requestAnimationFrame(() => setTimeout(() => {
     curtain.style.pointerEvents = "none";   // the fade must not eat the first click
     curtain.style.opacity = "0";
-    setTimeout(() => curtain.remove(), CURTAIN_FADE_MS);
+    setTimeout(() => { curtain.remove(); squidSpin(); }, CURTAIN_FADE_MS);
   }, 0)));
 }
 function curtainTrouble(){
@@ -9237,6 +9239,7 @@ function leaveOnboarding(open: () => void){
     curtain.remove();
     fade.cancel();
     curtain.classList.remove("over");
+    squidSpin();   // a first run's board is shown for the first time here
   }, () => {});
 }
 // ---- the board's reading, lean

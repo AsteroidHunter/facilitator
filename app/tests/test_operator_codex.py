@@ -170,7 +170,7 @@ class Codex(unittest.TestCase):
         entry = self.entry(lane)
         self.assertEqual((entry["agent"], entry["model"], entry["effort"], entry["mode"]),
                          ("codex", "6 Astra", "xhigh", "agent"))
-        self.assertRegex(entry["name"], r"^astra-[0-9a-z]{3}-\d{2}-[1-9]$")
+        self.assertRegex(entry["name"], r"^gpt-6-astra-xhigh-[0-9a-z]{3}-\d{2}-[1-9]$")
         card = self.say(lane, "Hello", "hello there")
         self.reply_is(card, "ECHO: hello there")
         self.assertEqual(self.board.card(card)["agent"], entry["name"])
@@ -479,10 +479,10 @@ class Entry(unittest.TestCase):
         self.assertEqual(entry["env"], {"INITIAL_AGENT_MODE": "agent", "NO_BROWSER": "1"})
         package = agents.HERE / entry["package"]
         pinned = json.loads((package / "package.json").read_text())["dependencies"]
-        self.assertEqual(pinned, {"@agentclientprotocol/codex-acp": "2.6.0"})
+        self.assertEqual(pinned, {"@agentclientprotocol/codex-acp": "2.8.0"})
         lock = json.loads((package / "package-lock.json").read_text())["packages"]
-        self.assertEqual(lock["node_modules/@agentclientprotocol/codex-acp"]["version"], "2.6.0")
-        self.assertEqual(lock["node_modules/@openai/codex"]["version"], "0.166.0")
+        self.assertEqual(lock["node_modules/@agentclientprotocol/codex-acp"]["version"], "2.8.0")
+        self.assertEqual(lock["node_modules/@openai/codex"]["version"], "0.170.0")
         self.assertTrue(lock["node_modules/@openai/codex-darwin-arm64"]["optional"])
         self.assertFalse((package / ".npmrc").exists())
         self.assertEqual(agents.CHOICE, ("claude", "codex"))
