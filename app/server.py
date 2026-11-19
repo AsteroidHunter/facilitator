@@ -5345,6 +5345,7 @@ def _save() -> None:
     no route has to remember to ring after its save."""
     global _last_durable, _committed_rev
     _state["rev"] = int(_state.get("rev", 0)) + 1
+    _green_track()   # a card that turned green or stopped with this change is dated in the same save
     payload = json.dumps(_state, indent=1)
     tmp = STATE_PATH.with_suffix(".tmp")
     try:
@@ -5554,6 +5555,9 @@ def _bin_box(box: dict) -> None:
     # a move its agent asked for while it answered goes with the claim: the
     # Bin is a move of its own, and a restored card is back in its own section
     box.pop("move_after", None)
+    # a card in the Bin is green nowhere, so what it counted its green from
+    # goes too; one restored under a live flag counts from its return
+    box.pop("green_ts", None)
     _bin_entries().insert(0, {"card": box, "ts": time.time(), "at": at})
     _log("bin", bid, box["title"])
 
@@ -6580,6 +6584,40 @@ def _green_now(b: dict) -> bool:
     return _flag_live(b) or _state["busy"].get(b.get("project", "facilitator")) == b["id"]
 
 
+def _green_shown(b: dict) -> bool:
+    """Whether the pages paint the card green: their ticketGreen, read from the
+    board's own facts. A card in Done or Deferred is green only while its work
+    runs (_green_now), as the pages recompute it from the flags; any other card
+    is green in the state it is shown in, working or note (_shown), which
+    includes the card the lane holds. Callers hold _lock."""
+    if b["done"] or b.get("parked", False):
+        return _green_now(b)
+    return _shown(b) in ("working", "note")
+
+
+def _green_track(now: float | None = None) -> bool:
+    """Keep green_ts, the moment each card turned green, which the pages count
+    the card's time from once the spinner has had its first two minutes. A
+    card shown green with no green_ts is stamped now; one that is not green
+    loses its stamp, so a card that drops out of green and turns green again
+    counts again from there. Green is worked out from many facts at once (a
+    flag, a claim, a state, the lane staying in touch), so it is read here, in
+    the one place every change is saved (_save) and again by the sweep, which
+    covers a change nothing saved. True when a card was stamped or cleared.
+    Callers hold _lock."""
+    now = time.time() if now is None else now
+    moved = False
+    for b in _state["boxes"]:
+        if _green_shown(b):
+            if not b.get("green_ts"):
+                b["green_ts"] = now
+                moved = True
+        elif "green_ts" in b:
+            del b["green_ts"]
+            moved = True
+    return moved
+
+
 def _section_of(b: dict) -> str | None:
     """The section a card stands in outside Doing, named as a move names it:
     done, deferred or docked, done outranking the other two as the pages draw
@@ -7171,6 +7209,7 @@ def _sweep(persist: bool = True) -> bool:
             _handover(b)
             b["state"] = _rest(b)
             moved = True
+    moved = _green_track() or moved
     # a move an agent asked for under its claim, made once the claim has
     # ended by any way this sweep is behind (_move_after). A close can take
     # an empty card off the board, so the cards are walked from a copy
@@ -7998,6 +8037,9 @@ def _phone_box(b: dict) -> dict:
         "answered": _answered_out(b.get("answered"), b.get("project", "facilitator")),
         "writing": _state["busy"].get(lane) == b["id"],
         "bg": _flag_live(b), "state": _shown(b),
+        # when the card turned green, 0 while it is not: the pages show the time
+        # since it, in place of the spinner, after the spinner's first two minutes
+        "greenTs": b.get("green_ts", 0),
         # the card's magic box, only on a card that has one, as the board's
         # reading carries it: the phone shows it in the card list's drawer
         **({"magic": b["magic"]} if b.get("magic") else {}),
@@ -8357,6 +8399,8 @@ def _ui_state() -> dict:
                 # machine's state through the shelf mask, beside the raw
                 # flags above so the page never has to reconcile them
                 "state": _shown(b),
+                # when the card turned green, 0 while it is not (_green_track)
+                "greenTs": b.get("green_ts", 0),
                 # the ready-to-test marker, a durable per-card flag; the page
                 # paints it only while the card is actually awaiting the reader
                 "testing": bool(b.get("testing", False)),

@@ -149,6 +149,12 @@
   font:600 var(--cardspin-s)/var(--cardspin-s) var(--mono);
   text-align:center; white-space:nowrap;
 }
+/* after its first two minutes green the card shows how long instead of a frame
+   ("47m", "1h 5m", card-logic.js greenTime). the time is wider than the frame's
+   one-character square, so it takes its own width and stands centred on the same
+   seat, spilling evenly into the gaps on either side. the type, the ink and the
+   fade are the spinner's own */
+.cardspin.timed::before{width:auto; font-variant-numeric:tabular-nums}
 .topbar > .cardspin{grid-area:sun; place-self:center}
 .sunbtn svg{transition:opacity var(--spin-fade) var(--gentle)}
 .topbar:has(> .cardspin.on) .sunbtn svg{opacity:0}
