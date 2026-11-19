@@ -39,6 +39,6 @@ if ! phone_set_up; then
   fi
 fi
 # the code is drawn on a clear box, from its top row, so that the whole of it is in view (the box shows
-# about two dozen rows, and the code with its two lines under it is nearly that many)
+# about two dozen rows, and the code with its line under it is nearly that many)
 if [ -t 1 ]; then printf '\033[2J\033[H'; fi
 facilitator bridge on

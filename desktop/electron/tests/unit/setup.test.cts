@@ -1154,3 +1154,66 @@ test("the page loads the shared box's script and sheet, which hold the box and i
   assert.doesNotMatch(box, /#432BFF/i, "no purple");
   assert.doesNotMatch(box, /var\(--(?!sib-)/, "it leans on none of either page's variables");
 });
+
+// setup.js as the phone's box (mode=phone): which of its buttons stand under the box as the steps run, end well and stop
+async function phoneBox() {
+  const els: Record<string, any> = {};
+  for (const id of ["homeversion", "xtermcss", "term", "action", "again", "close"]) els[id] = fakeElement(id);
+  els.again.focus = () => {};
+  Object.assign(els.term, { clientWidth: 59 * 10 + 36, clientHeight: 30 * 20 + 32, firstElementChild: { style: {} } });
+  let listen: (message: any) => void = () => {};
+  const properties: Record<string, string> = {};
+  const calls: string[] = [];
+  class Terminal {
+    cols = 80; rows = 24; options: any;
+    _core = { _renderService: { dimensions: { css: { cell: { width: 10, height: 20 } } } } };
+    constructor(options: any) { this.options = options; terminals.push(this); }
+    open() {} resize(c: number, r: number) { this.cols = c; this.rows = r; } write() {} onData() {} focus() {} reset() {}
+  }
+  const terminals: Terminal[] = [];
+  const bridge = { start: async () => true, write() {}, resize() {}, again: () => calls.push("again"), reload() {}, open() {},
+                   close: () => calls.push("close"), on: (f: (message: any) => void) => { listen = f; } };
+  const document = {
+    getElementById: (id: string) => els[id],
+    createElement: (tag: string) => fakeElement(tag),
+    documentElement: { style: { setProperty: (name: string, value: string) => { properties[name] = value; } } },
+    head: { appendChild: (script: any) => setTimeout(() => script.onload()) },
+  };
+  runSetupPage({
+    document, location: { search: "?vendor=/vendor&version=v0.0.0&mode=phone" }, URLSearchParams, setTimeout, clearTimeout,
+    window: { facilitatorSetup: bridge, setTimeout, clearTimeout }, Promise, Error, Terminal,
+    ResizeObserver: class { observe() {} },
+  });
+  await new Promise(done => setTimeout(done, 20));
+  const send = (message: any) => listen(message);
+  return { els, send, properties, calls, terminals };
+}
+
+test("the phone's box: Close while the steps run and after a stop, Done alone after a good end, and Close again for the next run", async () => {
+  const box = await phoneBox();
+  assert.equal(box.els.close.hidden, false, "Close stands under the box from the start");
+  assert.equal(box.els.again.hidden, true, "no other button while the steps run");
+  box.send({ type: "stopped", button: "Try again", report: false });
+  assert.equal(box.els.again.hidden, false);
+  assert.equal(box.els.again.textContent, "Try again");
+  assert.equal(box.els.close.hidden, false, "Close stays after a stop");
+  box.send({ type: "clear" });
+  assert.equal(box.els.again.hidden, true);
+  assert.equal(box.els.close.hidden, false);
+  box.send({ type: "finished", button: "Done" });
+  assert.equal(box.els.again.textContent, "Done");
+  assert.equal(box.els.again.hidden, false);
+  assert.equal(box.els.close.hidden, true, "Done stands alone: it puts the box away as Close does");
+  box.els.again.click();
+  assert.deepEqual(box.calls, ["close"]);
+  // the next run (Set up your phone pressed again) brings Close back
+  box.send({ type: "clear" });
+  assert.equal(box.els.close.hidden, false);
+  assert.equal(box.els.again.hidden, true);
+});
+
+test("the phone's box is wider than the installer's, for a line of 55 cells to stand on one row, and its rows touch for the code", async () => {
+  const box = await phoneBox();
+  assert.equal(box.properties["--boxw"], "646px");
+  assert.equal(box.terminals[0].options.lineHeight, 1);
+});

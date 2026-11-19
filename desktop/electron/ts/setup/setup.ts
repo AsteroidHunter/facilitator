@@ -21,7 +21,8 @@
 // back are window.setupLines (the install box), window.signInLines and window.signInTitle,
 // and window.setupPlaces says where the boxes stand. the same page is the phone's box (Set up your phone) when its query says
 // mode=phone: the box holds the phone's steps, never a sign-in, and carries a Close from the start; a run that ends well is a
-// finished message, with Done in the button's place, and every other end is the installer's stopped, with Try again
+// finished message, with Done in the button's place (and Close gone, since Done puts the box away just the same), and every
+// other end is the installer's stopped, with Try again and Close
 (() => {
   const query = new URLSearchParams(location.search);
   const vendor = (query.get("vendor") || "").replace(/\/?$/, "/");
@@ -43,13 +44,17 @@
   const action = document.getElementById("action")!;
   // the phone's box (mode=phone: Set up your phone) holds the phone's steps in place of the installer. it is the person's to
   // put away: its Close stands under the box from the start, the button appears only once the steps have ended (Try again, or
-  // Done where they ended well, which puts the box away like Close), and a run's clear leaves the row where it is
+  // Done where they ended well, which puts the box away and stands alone: Close goes), and a run's clear brings Close back
   const phone = query.get("mode") === "phone";
   // the rows of the phone's box touch: the code is drawn in half-blocks, which meet only where the rows have no space between them
   const PHONE_LINE_HEIGHT = 1;
+  // and the box is wider than the installer's 520, for the line under the code to stand on one row: 59 cells of the type (the
+  // installer's has 47), an odd number, so that the code (29 across) and the line (55) stand exactly in the middle
+  const PHONE_BOX_PX = 646;
   const closeButton = document.getElementById("close") as HTMLButtonElement;
   let finished = false;
   if (phone) {
+    if (root && root.style) root.style.setProperty("--boxw", PHONE_BOX_PX + "px");
     closeButton.hidden = false;
     again.hidden = true;
     action.hidden = false;
@@ -397,13 +402,13 @@
       if (message.type === "data") { keep(message.text); wrap.write(message.text); }
       else if (message.type === "clear") {
         written = ""; ended = false; finished = false; wrap.reset(); term.reset();
-        if (phone) again.hidden = true; else action.hidden = true;
+        if (phone) { again.hidden = true; closeButton.hidden = false; } else action.hidden = true;
         again.disabled = false; reporting.reset(false); term.focus();
       }
       // the installer has stopped: its cursor is hidden (the clear before the next run shows it again)
       else if (message.type === "stopped") { ended = true; term.write("\x1b[?25l"); again.textContent = message.button; again.hidden = false; action.hidden = false; again.disabled = false; reporting.reset(!!message.report); }
-      // the phone's steps ended well, with the code on show: Done, which puts the box away
-      else if (message.type === "finished") { ended = true; finished = true; term.write("\x1b[?25l"); again.textContent = message.button; again.hidden = false; action.hidden = false; again.disabled = false; shared.focusRing(again); }
+      // the phone's steps ended well, with the code on show: Done alone, which puts the box away
+      else if (message.type === "finished") { ended = true; finished = true; closeButton.hidden = true; term.write("\x1b[?25l"); again.textContent = message.button; again.hidden = false; action.hidden = false; again.disabled = false; shared.focusRing(again); }
       else if (message.type === "signin-open") { ended = true; signingIn(message); }
       else if (message.type === "signin-reset") nextSignIn(message);
       else if (message.type === "signin-data") { if (sign) sign.box.write(message.text); }

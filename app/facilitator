@@ -3410,31 +3410,64 @@ def bridge_action(args):
     return (actions[0] if actions else "toggle"), dry
 
 
-def show_qr(url):
+def show_qr(url, columns=0):
     """The address as a code the phone camera reads, block characters two
     module rows per line. On a terminal the modules are painted in the fixed
     256-colour cube's true black (16) on its true white (231), which colour
     themes do not restyle, so the code is black on white whatever the theme;
     piped, the bare characters are printed. The encoded private address is
-    never printed."""
+    never printed. Given the width of the window it is drawn in (columns),
+    the code stands in the middle of it; otherwise it is two spaces in."""
     sys.path.insert(0, str(HERE))
     import qr
     lines = qr.render(qr.encode(url))
     tty = sys.stdout.isatty()
+    indent = 2
+    if columns:
+        # the dark of the code is what is seen: the blank cells at its edges (white on a white box) are not counted
+        drawn = [line for line in lines if line.strip()]
+        left = min(len(line) - len(line.lstrip(" ")) for line in drawn)
+        right = min(len(line) - len(line.rstrip(" ")) for line in drawn)
+        indent = max(2, (columns - (max(len(line) for line in lines) - left - right)) // 2 - left)
     for line in lines:
         # palette black and bright white (30;107) are theme slots that dark
         # themes draw as grey, which phone cameras struggle to read
         body = ("\x1b[38;5;16;48;5;231m" + line + "\x1b[0m") if tty else line
-        print("  " + body)
+        print(" " * indent + body)
+
+
+def in_app_box():
+    """The Facilitator app's setup box runs the phone's steps with
+    FACILITATOR_INSTALL_FROM_APP=1 (a person at a Terminal never has it)."""
+    return os.environ.get("FACILITATOR_INSTALL_FROM_APP") == "1"
+
+
+def box_columns():
+    """How many columns wide the window this prints to is; 0 when it is not a terminal."""
+    try:
+        return os.get_terminal_size(sys.stdout.fileno()).columns
+    except (OSError, ValueError):
+        return 0
 
 
 def show_way_in(url):
-    """Only the requested code and the two instructions for the phone."""
-    show_qr(url)
+    """Only the requested code and the instructions for the phone. In the
+    app's box the code and the line under it stand in the middle of the box,
+    the line says Facilitator as a name, and there is no instruction to type
+    in Terminal: its Close and Done are the app's own."""
+    if not in_app_box():
+        show_qr(url)
+        print()
+        print("Scan the QR code to access facilitator on your phone 🦑")
+        print()
+        print("Run `facilitator bridge off` to sever the phone session.")
+        return
+    columns = box_columns()
+    show_qr(url, columns)
+    words = "Scan the QR code to access Facilitator on your phone 🦑"
     print()
-    print("Scan the QR code to access facilitator on your phone 🦑")
-    print()
-    print("Run `facilitator bridge off` to sever the phone session.")
+    # the squid is one character and two columns wide
+    print(" " * (max(0, columns - (len(words) + 1)) // 2) + words)
 
 
 def change_bridge(ts, command, action):
@@ -3457,7 +3490,10 @@ def require_bridge_ready(status, name, port):
     certs = status.get("CertDomains")
     if (not isinstance(certs, list) or
             name not in {domain.rstrip(".").lower() for domain in certs if isinstance(domain, str)}):
-        sys.exit("Tailscale HTTPS is off for this tailnet: switch on HTTPS certificates under DNS in the Tailscale admin console, then run facilitator bridge again.")
+        # the app's box has its Try again where Terminal has the command
+        again = "press Try again" if in_app_box() else "run facilitator bridge again"
+        sys.exit("Tailscale HTTPS is off for this tailnet: switch on HTTPS certificates under DNS in the Tailscale admin console, "
+                 f"then {again}.")
     answer = state(port)
     if answer is REFUSED:
         sys.exit(f"server: {refused_line(port)}")
