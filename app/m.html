@@ -1623,6 +1623,11 @@
     transition:border-color .3s, background-color .3s;
   }
   .trowin{display:flex; align-items:center; gap:var(--sp-x); height:100%; padding:0 var(--sp-x)}
+  /* a ticket far from where its section is scrolled (the page marks it .far, 6-phone.ts) keeps
+     its box and its fixed size, and what is inside it is kept out of style, layout and paint,
+     as the sections off screen are kept above. a ticket the page has not marked is drawn, so a
+     mark that comes late costs a drawing and never leaves a ticket empty */
+  #tickets .trow.far{content-visibility:hidden}
   /* Clear glass: only a hairline and a soft outside shadow. Enlarge the real
      ticket, including its text and fold, without changing its layout size.
      One animated number also cancels that scale on the glass at every frame,
@@ -2431,6 +2436,19 @@ for (const type of ["gesturestart", "gesturechange"])
 <aside id="settings" aria-label="Settings" data-side="right">
   <div id="setpage">
     <div id="setsrc">
+      <div data-section="general" data-label="General">
+        <div class="setrow">
+          <label class="setlabel" for="setupdates"><span>Check for updates</span>
+            <small class="sethelp">When the board starts and once a day, it looks on GitHub for a newer version of Facilitator and asks before updating.</small></label>
+          <input type="checkbox" role="switch" id="setupdates" checked>
+        </div>
+        <div class="setrow setcheckrow" id="setcheckrow">
+          <div class="setlabel"><span>Updates</span>
+            <small id="setversion" class="sethelp"></small>
+            <small id="setchecknote" class="sethelp" role="status" aria-live="polite"></small></div>
+          <button type="button" id="setcheck" class="sp-btn" aria-describedby="setchecknote">Check for Updates</button>
+        </div>
+      </div>
       <div data-section="profile" data-label="Profile">
         <div class="setprofile">
           <div class="setpic" id="pfpic" aria-hidden="true" hidden></div>
@@ -5320,6 +5338,9 @@ function renderTickets(state, action = "state", shown = ticketsShown()){
         const pane = sheet.querySelector('.tikpane[data-view="' + name + '"]');
         if (pane && paintPhonePane(pane, pool.filter(b => viewFilterFor(b, name)), name, state, touch)) spin = true;
       }
+      // rows that came, went or moved are marked again; until the rows' size is known none is marked
+      if (farStride) markAllFarRows(began);
+      else measureFarRowsLater();
       if (spin) syncSpinner();
       if (began) endPhoneTrace(trace, { action, part: "tickets" });
     }
@@ -5328,6 +5349,76 @@ function renderTickets(state, action = "state", shown = ticketsShown()){
     if (tikTravelIntent == null && tikShownView !== curView()) moveTicketSheet(curView(), false);
   } finally { if (timing) tracePhone("jobEnd", timing); }
 }
+// ---- the rows far from where a section is scrolled -----------------------------------
+// every row of all four sections stays in the page, and drawing them all is what made the
+// first trip to Done after a load slow: the style and layout of about 6,700 elements in one
+// frame. a row more than FAR_ABOVE list heights above where its section is scrolled to, or
+// more than FAR_BELOW below it, is marked .far, and the stylesheet (m.html) keeps what is
+// inside it out of style, layout and paint. the row keeps its box and its fixed size, so
+// everything that walks, measures or scrolls to rows reads what it always read. a row that
+// is not marked is drawn as it was, so a mark that is missed or late costs a drawing and
+// never leaves a ticket empty. a section's marks follow its scroll, its rows as they come,
+// go and move (renderTickets), the section about to be drawn (tikBeforeDraw,
+// card-logic.js), which is out of layout and is marked at the place it was left at, and
+// the list's height and the section once it is drawn, read before the frame is painted
+const FAR_ABOVE = 1.5, FAR_BELOW = 2.5;
+let farStride = 0, farPad = 0, farWell = 0, farWaiting = false;   // a row and its gap, a section's top padding and the list's height in px; 0 until measured
+const farPlace = new WeakMap();   // section -> where it was last seen scrolled to
+const farKept = new WeakMap();    // section -> the marks it holds: its first and last drawn row, and its row count
+// a section the sheet draws, or any section while the sheet is not cutting them (tikDrawSections, card-logic.js)
+function paneDrawn(pane){
+  return pane.classList.contains("tikon") || !pane.parentElement?.classList.contains("tikcut");
+}
+// one section's marks. `again` marks every row, for rows that came, went or moved; without it a section
+// whose drawn stretch is the one it was marked for is left alone
+function markFarRows(pane, again = false){
+  if (!farStride) return;
+  // a section out of layout reads 0 from its scroll place, so the place it was left at stands for it
+  if (paneDrawn(pane)) farPlace.set(pane, pane.scrollTop);
+  const at = farPlace.get(pane) || 0;
+  const first = Math.floor((at - FAR_ABOVE * farWell - farPad) / farStride);
+  const last = Math.ceil((at + FAR_BELOW * farWell - farPad) / farStride);
+  const nodes = pane.children, kept = first + " " + last + " " + nodes.length;
+  if (!again && farKept.get(pane) === kept) return;
+  farKept.set(pane, kept);
+  for (let i = 0; i < nodes.length; i++){
+    // in Doing a question card's row stands in a .qkid, the same height as the row
+    const row = nodes[i].classList.contains("trow") ? nodes[i] : nodes[i].firstElementChild;
+    if (!row || !row.classList.contains("trow")) continue;
+    const far = i < first || i > last;
+    if (row.classList.contains("far") !== far) row.classList.toggle("far", far);
+  }
+}
+function markAllFarRows(again = false){
+  for (const pane of document.querySelectorAll("#tiksheet > .tikpane")) markFarRows(pane, again);
+}
+// a row's pitch, a section's top padding and the list's height, read off a section that is drawn
+function measureFarRows(){
+  const well = document.getElementById("tiklist");
+  if (!well) return false;
+  const pane = Array.from(document.querySelectorAll("#tiksheet > .tikpane")).find(p => paneDrawn(p) && p.querySelector(".trow"));
+  const row = pane?.querySelector(".trow");
+  if (!pane || !row || !row.offsetHeight) return false;
+  // the row's size as laid out, a fraction of a pixel where the page is scaled, and not
+  // offsetHeight, which rounds it and puts the last of a thousand rows hundreds of pixels out
+  const style = getComputedStyle(pane);
+  farStride = (parseFloat(getComputedStyle(row).height) || row.offsetHeight) + (parseFloat(style.rowGap) || 0);
+  farPad = parseFloat(style.paddingTop) || 0;
+  farWell = well.clientHeight || innerHeight;
+  return true;
+}
+// the rows' size is read once the list has been drawn, after the work that drew it and
+// never in the middle of it: read there, it forced a whole layout in the middle of the
+// open's commit and made the first open about four times slower
+function measureFarRowsLater(){
+  if (farWaiting) return;
+  farWaiting = true;
+  setTimeout(() => {
+    farWaiting = false;
+    if (measureFarRows()) markAllFarRows(true);
+  }, 0);
+}
+// ---- end of the far rows ------------------------------------------------------------
 // each button writes the view of the project being looked at, and nothing else:
 // another project keeps whatever view was chosen for it, and one that has never
 // been given a view opens on doing
@@ -6034,6 +6125,37 @@ for (const pane of document.querySelectorAll(".tikpane")){
   new MutationObserver(read).observe(pane, { childList: true });
   if (window.ResizeObserver) new ResizeObserver(read).observe(pane);
   read();
+}
+
+// ---- the far rows' wiring (their marks are made by the code beside renderTickets) ------
+for (const pane of document.querySelectorAll(".tikpane")){
+  pane.addEventListener("scroll", () => markFarRows(pane), { passive: true });
+}
+tikBeforeDraw = () => markAllFarRows();
+// a new window size or text size is a new pitch and a new list height. read at once, since
+// the marks made for the old ones could leave a row on screen undrawn; a list with nothing to
+// measure (a box face stands in it) draws every row again until it is measured
+addEventListener("resize", () => {
+  if (measureFarRows()){ markAllFarRows(true); return; }
+  farStride = 0;
+  for (const row of document.querySelectorAll("#tiksheet .trow.far")) row.classList.remove("far");
+});
+// read after the layout that made them and before the frame is painted: the list's own height,
+// which changes with no window resize of its own (a window resized while the list was shut is
+// fitted as the list opens, fitList), and a section as it comes into layout, which can stand at
+// another scroll place than the one it was left at (one that lost rows out of layout comes
+// back clamped to its new end). either, marked late, left tickets empty on screen. a list with
+// no height (a box face stands in it) keeps its marks until it is laid out again
+if (window.ResizeObserver){
+  const well = document.getElementById("tiklist");
+  const sized = new ResizeObserver(entries => {
+    const height = well ? well.clientHeight : 0;
+    if (!farStride || !height) return;
+    if (height !== farWell){ farWell = height; markAllFarRows(true); return; }
+    for (const entry of entries) if (entry.target !== well) markFarRows(entry.target);
+  });
+  if (well) sized.observe(well);
+  for (const pane of document.querySelectorAll(".tikpane")) sized.observe(pane);
 }
 
 // the list opens on the card on screen, by a tap on the ticket circle, a key
@@ -9286,6 +9408,46 @@ if (macHost) document.querySelector(".setspeech .sethelp").textContent =
   format.checked = ComposeFormat.enabled();
   format.addEventListener("change", () => ComposeFormat.setEnabled(format.checked));
   ComposeFormat.onChange(on => { format.checked = on; });
+}
+// General, the first section, holds the Mac board's General rows that mean something on a phone. Check for updates is the board's updatecheck setting, on unless it says "0", as the Mac's switch reads and
+// writes it: read from the board when the page starts and again when its section is opened, and a flip goes
+// straight back to the board; one the board does not take flips back. Under it the Updates row: the version
+// this phone's page is, as its heading shows it (#homeversion, which the board's own page names), and the
+// Check for Updates button, the Mac's row and words (updateCheckRow in card-logic.js). The Mac's button asks
+// the app, which asks the board for a look at once; a phone has no app and no way to the board's own look
+// (the update's routes are the Mac's), so this one asks the board's door for the phone (POST /update/check)
+// and the line is made of what it answers (updateLookLine in card-logic.js)
+{
+  const updates = document.getElementById("setupdates");
+  let asked = 0;
+  const shown = answer => { if (answer && answer.values) updates.checked = answer.values.updatecheck !== "0"; };
+  const read = () => {
+    const mine = ++asked;
+    fetch("/settings").then(r => r.ok ? r.json() : null)
+      .then(answer => { if (mine === asked) shown(answer); }, () => {});
+  };
+  updates.addEventListener("change", () => {
+    const on = updates.checked, mine = ++asked;
+    fetch("/settings", { method: "POST", body: JSON.stringify({ updatecheck: on ? null : "0" }) })
+      .then(r => r.ok ? r.json() : Promise.reject(r.status))
+      .then(answer => { if (mine === asked) shown(answer); },
+            () => { if (mine === asked) updates.checked = !on; });
+  });
+  const heading = document.getElementById("homeversion");
+  const version = document.getElementById("setversion");
+  const youAreOn = () => { const label = String(heading.textContent || "").trim(); if (label) version.textContent = "You are on " + label; };
+  new MutationObserver(youAreOn).observe(heading, { childList: true, characterData: true, subtree: true });
+  youAreOn();
+  const updateNow = updateCheckRow({
+    row: document.getElementById("setcheckrow"),
+    button: document.getElementById("setcheck"),
+    note: document.getElementById("setchecknote"),
+    check: () => fetch("/update/check", { method: "POST", body: "" })
+      .then(r => (r.ok ? r.json() : null), () => null)
+      .then(answer => ({ line: updateLookLine(answer) })),
+  });
+  document.querySelector('#setpage .sp-item[data-section="general"]')?.addEventListener("click", () => { updateNow.reset(); read(); });
+  read();
 }
 // the daily usage counts: the one switch here that is the board's setting and
 // not this phone's, since the Mac does the sending (usage_counts.py). It is

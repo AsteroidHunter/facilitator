@@ -1049,6 +1049,16 @@ Endpoints:
   POST /update/later        -> "Remind me later": the offer is left out of
                                /state until the next day's look. Answers {ok,
                                until}. Local only, as POST /update
+  POST /update/check        -> Check for Updates, from the phone's Settings,
+                               General: the one door the phone has to the look
+                               POST /update/look makes (which only the Mac and
+                               the agent key reach). In the downloaded app's
+                               board folder it answers that look's answer
+                               ({ok, outcome, version, latest, app: true,
+                               download}), which the page makes a line of; in
+                               any other board it looks at nothing and answers
+                               {ok, app: false}. From the Mac's own page or the
+                               signed-in phone, never an agent
   POST /setup/again         -> Try again, on the cover a failed download of a
                                copy the agents wait on leaves up: the next
                                answer to this Mac's operator's poll asks for
@@ -5369,6 +5379,7 @@ def _save() -> None:
     no route has to remember to ring after its save."""
     global _last_durable, _committed_rev
     _state["rev"] = int(_state.get("rev", 0)) + 1
+    _green_track()   # a card that turned green or stopped with this change is dated in the same save
     payload = json.dumps(_state, indent=1)
     tmp = STATE_PATH.with_suffix(".tmp")
     try:
@@ -5578,6 +5589,9 @@ def _bin_box(box: dict) -> None:
     # a move its agent asked for while it answered goes with the claim: the
     # Bin is a move of its own, and a restored card is back in its own section
     box.pop("move_after", None)
+    # a card in the Bin is green nowhere, so what it counted its green from
+    # goes too; one restored under a live flag counts from its return
+    box.pop("green_ts", None)
     _bin_entries().insert(0, {"card": box, "ts": time.time(), "at": at})
     _log("bin", bid, box["title"])
 
@@ -6604,6 +6618,40 @@ def _green_now(b: dict) -> bool:
     return _flag_live(b) or _state["busy"].get(b.get("project", "facilitator")) == b["id"]
 
 
+def _green_shown(b: dict) -> bool:
+    """Whether the pages paint the card green: their ticketGreen, read from the
+    board's own facts. A card in Done or Deferred is green only while its work
+    runs (_green_now), as the pages recompute it from the flags; any other card
+    is green in the state it is shown in, working or note (_shown), which
+    includes the card the lane holds. Callers hold _lock."""
+    if b["done"] or b.get("parked", False):
+        return _green_now(b)
+    return _shown(b) in ("working", "note")
+
+
+def _green_track(now: float | None = None) -> bool:
+    """Keep green_ts, the moment each card turned green, which the pages count
+    the card's time from once the spinner has had its first two minutes. A
+    card shown green with no green_ts is stamped now; one that is not green
+    loses its stamp, so a card that drops out of green and turns green again
+    counts again from there. Green is worked out from many facts at once (a
+    flag, a claim, a state, the lane staying in touch), so it is read here, in
+    the one place every change is saved (_save) and again by the sweep, which
+    covers a change nothing saved. True when a card was stamped or cleared.
+    Callers hold _lock."""
+    now = time.time() if now is None else now
+    moved = False
+    for b in _state["boxes"]:
+        if _green_shown(b):
+            if not b.get("green_ts"):
+                b["green_ts"] = now
+                moved = True
+        elif "green_ts" in b:
+            del b["green_ts"]
+            moved = True
+    return moved
+
+
 def _section_of(b: dict) -> str | None:
     """The section a card stands in outside Doing, named as a move names it:
     done, deferred or docked, done outranking the other two as the pages draw
@@ -7204,6 +7252,7 @@ def _sweep(persist: bool = True) -> bool:
             _handover(b)
             b["state"] = _rest(b)
             moved = True
+    moved = _green_track() or moved
     # a move an agent asked for under its claim, made once the claim has
     # ended by any way this sweep is behind (_move_after). A close can take
     # an empty card off the board, so the cards are walked from a copy
@@ -8032,6 +8081,9 @@ def _phone_box(b: dict) -> dict:
         "answered": _answered_out(b.get("answered"), b.get("project", "facilitator")),
         "writing": _state["busy"].get(lane) == b["id"],
         "bg": _flag_live(b), "state": _shown(b),
+        # when the card turned green, 0 while it is not: the pages show the time
+        # since it, in place of the spinner, after the spinner's first two minutes
+        "greenTs": b.get("green_ts", 0),
         # the card's magic box, only on a card that has one, as the board's
         # reading carries it: the phone shows it in the card list's drawer
         **({"magic": b["magic"]} if b.get("magic") else {}),
@@ -8394,6 +8446,8 @@ def _ui_state() -> dict:
                 # machine's state through the shelf mask, beside the raw
                 # flags above so the page never has to reconcile them
                 "state": _shown(b),
+                # when the card turned green, 0 while it is not (_green_track)
+                "greenTs": b.get("green_ts", 0),
                 # the ready-to-test marker, a durable per-card flag; the page
                 # paints it only while the card is actually awaiting the reader
                 "testing": bool(b.get("testing", False)),
@@ -19429,16 +19483,14 @@ def _post_update_later(q: Query, _):
     return 200, {"ok": True, "until": until}
 
 
-def _post_update_look(q: Query, _):
-    """A look at once, for `facilitator update` (the agent key, as the other
-    local routes): Remind me later cleared, then the look, whose answer says how
-    it went, the version shown, the newer version when there is one and, in the
+def _update_look_now() -> dict:
+    """The look at once that POST /update/look and POST /update/check both
+    make: Remind me later cleared, then the look, whose answer says how it went,
+    the version shown, the newer version when there is one and, in the
     downloaded app's board folder, what the app last said of its download. A
     newer version found this way goes to the app even with the setting off,
     since the person asked for it."""
     global _update_asked
-    if not q.local:
-        return 404, {"error": "not found"}
     with _update_lock:
         _update_write(later=None)
     outcome = _update_look()
@@ -19450,8 +19502,36 @@ def _post_update_look(q: Query, _):
         _update_asked = newer
     _info("update", outcome="look", found=outcome)
     feed = _update_app_feed()
-    return 200, {"ok": True, "outcome": outcome, "version": version, "latest": newer, "app": bool(feed),
-                 "download": dict(_update_app) if feed and _update_app else None}
+    return {"ok": True, "outcome": outcome, "version": version, "latest": newer, "app": bool(feed),
+            "download": dict(_update_app) if feed and _update_app else None}
+
+
+def _post_update_look(q: Query, _):
+    """A look at once, for `facilitator update` (the agent key, as the other
+    local routes): _update_look_now's answer."""
+    if not q.local:
+        return 404, {"error": "not found"}
+    return 200, _update_look_now()
+
+
+def _post_update_check(q: Query, _):
+    """Check for Updates, from the phone's Settings, General. The Mac app's own
+    check asks POST /update/look (desktop/electron/ts/app-update.ts), which no
+    phone may reach, so this is the phone's one door to the same look. In the
+    downloaded app's board folder it answers that look's answer, which the page
+    makes its line of (updateLookLine in card-logic.js). Any other board (a
+    Facilitator Uno board, a checkout, a server) does not update by an app, so
+    it looks at nothing, changes nothing and answers {ok, app: false}, as the
+    Mac app of such a build says its line without asking its board. From the
+    Mac's own page (the Mac's narrow view of the phone's page) or the signed-in
+    phone, never an agent."""
+    if q.agent:
+        return 403, {"error": "the board's pages ask for this, not an agent"}
+    if not ((q.local and q.same_origin) or q.gated):
+        return 403, {"error": "origin refused"}
+    if not _update_app_feed():
+        return 200, {"ok": True, "app": False}
+    return 200, _update_look_now()
 
 
 def _post_update_app(q: Query, _):
@@ -20855,6 +20935,7 @@ ROUTES = [
     Route("/update", _endpoint(_post_update, "text"), methods=["POST"]),
     Route("/update/later", _endpoint(_post_update_later, "text"), methods=["POST"]),
     Route("/update/look", _endpoint(_post_update_look, "text"), methods=["POST"]),
+    Route("/update/check", _endpoint(_post_update_check, "text"), methods=["POST"]),
     Route("/update/app", _endpoint(_post_update_app, "text"), methods=["POST"]),
     Route("/setup/again", _endpoint(_post_setup_again, "text"), methods=["POST"]),
     # the move of a Chrome-version board into the Mac app: where it stands, and Try again

@@ -2897,6 +2897,7 @@ let tikTravel = null;   // the travel tikSheetAnim draws, null at rest
 let tikShownView = null;      // the section the sheet rests at or is travelling to
 let tikTravelIntent = null;   // set while a tab press commits, so a render does not jump the sheet
 let tikShownOnly = false;     // set while a close draws (closeCardNow): the sections off screen wait
+let tikBeforeDraw = null;   // a page's own work before the sheet draws sections: the phone marks its far rows (6-phone.ts)
 
 // the sheet's live translateX in sections (1 == one section to the left), read
 // off the composited transform so a redirect begins where the eye sees it
@@ -2913,8 +2914,10 @@ function tikSheetSection(sheet){
 // the list's open and shut would otherwise restyle every row of all four. at rest that is the
 // one section the sheet stands at, on a travel the ones it crosses. `grow` is a travel joined or
 // turned round mid-way: the sections already drawn stay, and every one between them and `lo`
-// to `hi` is drawn too
+// to `hi` is drawn too. tikBeforeDraw, when a page sets it, runs first, while the sections
+// about to be drawn are still out of layout
 function tikDrawSections(sheet, lo, hi, grow = false){
+  if (tikBeforeDraw) tikBeforeDraw(sheet);
   const panes = sheet.children;
   if (grow){
     for (let k = 0; k < panes.length; k++)
@@ -9903,19 +9906,44 @@ function histFollow(id){
 // the card's own spinner (cardSpinner below) turns on the same clock: the
 // interval also lives while a card shows one, since a phone draws no rows while
 // its drawer is shut.
+// a card that has been green for GREEN_SPIN_SECS shows how long instead of the
+// frame, in whole minutes (greenTime), counted from the moment the board says
+// it turned green (its greenTs) and kept moving by the same interval. a card
+// that drops out of green and turns green again is counted again from there,
+// and one the board gives no greenTs keeps its spinner.
 const SPIN_FRAMES = ["|","/","-","\\"];   // the classic terminal spinner, bolder than braille dots
 const SPIN_STEP_MS = 180;
+const GREEN_SPIN_SECS = 120;   // how long a green card shows the spinner before it shows the time
 let spinTick = 0, spinTimer = null, spinNow = 0;
 const spinStarts = new Map();   // card id -> the tick it was first drawn working (no ts)
 const spinTs = new Map();       // card id -> the ts its last reading carried
+const spinGreen = new Map();    // card id -> the greenTs its last reading carried
 function spinNote(b){
-  if (b && b.id && typeof b.ts === "number" && b.ts > 0) spinTs.set(b.id, b.ts);
+  if (!b || !b.id) return;
+  if (typeof b.ts === "number" && b.ts > 0) spinTs.set(b.id, b.ts);
+  if (typeof b.greenTs === "number"){
+    if (b.greenTs > 0) spinGreen.set(b.id, b.greenTs);
+    else spinGreen.delete(b.id);
+  }
+}
+// the time a card has been green, as the slot shows it: whole minutes ("2m",
+// "47m"), then hours and minutes ("1h 5m"). empty while the spinner still has
+// the slot (under GREEN_SPIN_SECS) and when the card has no start to count from.
+// since and now are seconds
+function greenTime(since, now){
+  if (!since || !(since > 0)) return "";
+  const sec = now - since;
+  if (!(sec >= GREEN_SPIN_SECS)) return "";
+  const min = Math.floor(sec / 60);
+  return min < 60 ? min + "m" : Math.floor(min / 60) + "h " + (min % 60) + "m";
 }
 // the clock every frame is read from: the one the last tick took, so a row and
 // a card drawn between ticks still agree, and the present while no timer runs
 function spinClock(){ return spinTimer != null && spinNow ? spinNow : Date.now(); }
 function spinGlyph(id, b){
   spinNote(b);
+  const timed = greenTime(spinGreen.get(id), spinClock() / 1000);
+  if (timed) return timed;
   let ts = spinTs.get(id);
   if (ts === undefined && typeof lastState !== "undefined" && lastState && lastState.boxes){
     const known = lastState.boxes.find(x => x.id === id);
@@ -9937,7 +9965,9 @@ function spinCardId(el){
 // each one that does. a card the board still reports green counts as working
 // even while no row or card on the page shows it. this walks every card the
 // board holds, so it runs when the page draws (syncSpinner), which is the only
-// time a card can stop working; the timer's step stamps alone (spinStamp)
+// time a card can stop working; the timer's step stamps alone (spinStamp). each
+// green card's reading is noted here too, so a row the page did not draw again
+// still counts from the date the board gives now
 function spinRefresh(){
   const rows = document.querySelectorAll("#tiklist .trow.working");
   const cards = document.querySelectorAll(".cardspin.on");
@@ -9945,23 +9975,33 @@ function spinRefresh(){
   for (const r of rows) live.add(r.dataset.id);
   for (const c of cards) live.add(spinCardId(c));
   if (typeof lastState !== "undefined" && lastState && lastState.boxes){
-    for (const b of lastState.boxes) if (ticketGreen(b)) live.add(b.id);
+    for (const b of lastState.boxes) if (ticketGreen(b)){ live.add(b.id); spinNote(b); }
   }
   for (const id of [...spinStarts.keys()]) if (!live.has(id)) spinStarts.delete(id);
   for (const id of [...spinTs.keys()]) if (!live.has(id)) spinTs.delete(id);
+  for (const id of [...spinGreen.keys()]) if (!live.has(id)) spinGreen.delete(id);
   spinStamp(rows, cards);
 }
-// the frame of each row and card that shows a spinner, and nothing else
+// what the spinner's slot shows on each row and card that has one, and nothing
+// else: a frame, or the time once the card has been green long enough
 function spinStamp(rows = document.querySelectorAll("#tiklist .trow.working"),
                    cards = document.querySelectorAll(".cardspin.on")){
   for (const r of rows){
     const age = r.querySelector(".tage");
-    if (age && r.dataset.id) age.textContent = spinGlyph(r.dataset.id);
+    if (!age || !r.dataset.id) continue;
+    const text = spinGlyph(r.dataset.id);
+    if (age.textContent !== text) age.textContent = text;
   }
   for (const c of cards){
     const id = spinCardId(c);
-    if (id) c.dataset.f = spinGlyph(id);
+    if (id) cardFace(c, spinGlyph(id));
   }
+}
+// the card's own spinner shows the text in its data-f, and a time, which is
+// wider than a frame, in its own class (.timed, card-tokens.css)
+function cardFace(spin, text){
+  if (spin.dataset.f !== text) spin.dataset.f = text;
+  spin.classList.toggle("timed", !SPIN_FRAMES.includes(text));
 }
 function syncSpinner(){
   const has = document.querySelector("#tiklist .trow.working, .cardspin.on");
@@ -10004,7 +10044,7 @@ function setCardSpinner(spin, on){
   if (!spin || spin.classList.contains("on") === on) return;
   if (on){
     const id = spinCardId(spin);
-    spin.dataset.f = id ? spinGlyph(id) : SPIN_FRAMES[0];
+    cardFace(spin, id ? spinGlyph(id) : SPIN_FRAMES[0]);
   }
   spin.classList.toggle("on", on);
   spin.setAttribute("aria-hidden", on ? "false" : "true");
@@ -10367,6 +10407,7 @@ const SETTINGS_MARKS = {
 // the Mac page's little mark to the left of each section's name: one line
 // drawing to a section, on the same 24 grid and round ends as the marks above
 const SETTINGS_ICONS = {
+  general: '<path d="M4 7h9.5M18.5 7H20M4 17h1.5M10.5 17H20"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>',
   profile: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.2 18.4c1.4-2.3 3.4-3.4 5.8-3.4s4.4 1.1 5.8 3.4"/>',
   appearance: '<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.9-.8 1.9-1.7 0-.5-.2-.9-.5-1.3-.3-.4-.4-.8-.4-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.2-4-8-9-8z"/><path d="M7.5 11h.01M10 7.5h.01M14.5 7.5h.01"/>',
   editor: '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/><path d="M14.5 6.5l3 3"/>',
@@ -13752,6 +13793,106 @@ function updateView(host, opts){
     mode: () => mode,
     root: veil,
   };
+}
+
+// ---- Settings, General: the Updates row, Check for Updates ---------------------------
+// a row with a Check for Updates button, and under its name the one line a check came to: the Facilitator app's
+// own words, from facilitatorApp.checkForUpdates, which runs the very check the app menu's Check for Updates…
+// runs (desktop/electron/ts/app-update.ts, checkNow). a newer version it finds goes the way any other does: the
+// app downloads it and the "Update ready" box (updateView) comes up when it is there. the row is there only where
+// the app's bridge has that call; in a browser, with no app to download anything, it stays out, but the phone's
+// page, which is one, makes the row with a check of its own (updateLookLine, below). while the check runs the
+// button is off and the line reads "Checking for updates", with no full stop, like the app's other lines of
+// work; an answer that never came says the check could not be made, in the app's words (kept equal by a test).
+// Settings takes the last line away whenever it opens
+const UPDATE_CHECK_RUNNING = "Checking for updates";
+const UPDATE_CHECK_FAILED = "Facilitator could not check for updates. Try again later.";
+function updateCheckRow(opts){
+  const { row, button, note, check } = opts;
+  row.hidden = !check;
+  let running = false;
+  button.addEventListener("click", async () => {
+    if (running || !check) return;
+    running = true;
+    button.disabled = true;
+    note.textContent = UPDATE_CHECK_RUNNING;
+    let line = UPDATE_CHECK_FAILED;
+    try {
+      const answer = await check();
+      if (answer && typeof answer.line === "string" && answer.line) line = answer.line;
+    } catch (e) { /* the failed line stands */ }
+    running = false;
+    button.disabled = false;
+    note.textContent = line;
+  });
+  return { reset(){ if (!running) note.textContent = ""; }, running: () => running };
+}
+
+// ---- Settings, General: the phone's Check for Updates --------------------------------
+// the phone has no app to ask, and the board's look at once (POST /update/look) is the Mac's alone, so the phone's
+// page asks the board's one door to it (POST /update/check, server.py) and makes the line of what comes back, in the
+// Mac app's own words (CHECK_LINES in desktop/electron/ts/pure/app-update.ts, kept equal by a test) and in the order
+// its checkResult takes them. an answer that never came, or a look that failed or was not made, says the check could
+// not be made. a board that is not the downloaded app's (a Facilitator Uno board, a checkout, a server) says what the
+// Mac app of such a build says without asking, that it does not update itself. a look that found nothing newer says
+// Facilitator is up to date, with the version the board shows. a newer version says how far the app's download of
+// it stands, as the app told the board (answer.download), which is not yet begun for up to a minute, as the app
+// asks its board once a minute
+const UPDATE_NOT_APP = "This copy of Facilitator is not the downloaded app, so it does not update itself.";
+function updateLookLine(answer){
+  if (!answer || answer.ok !== true) return UPDATE_CHECK_FAILED;
+  if (answer.app !== true) return UPDATE_NOT_APP;
+  if (answer.outcome !== "ok") return UPDATE_CHECK_FAILED;
+  const latest = typeof answer.latest === "string" && answer.latest ? answer.latest : null;
+  if (!latest){
+    const shown = typeof answer.version === "string" && /^\s*v?\d+\.\d+\.\d+\s*$/.test(answer.version) ? answer.version : null;
+    return shown ? "Facilitator is up to date. You have " + shown + "." : "Facilitator is up to date.";
+  }
+  const word = answer.download && answer.download.version === latest ? answer.download.state : null;
+  if (word === "downloaded") return "Facilitator " + latest + " is downloaded. Restart Facilitator to start using it.";
+  if (word === "checking" || word === "downloading")
+    return "Facilitator " + latest + " was found. It is downloading now, and Facilitator will tell you when it is ready.";
+  if (word === "failed") return "Facilitator " + latest + " was found, but it could not be downloaded. Facilitator will try again tomorrow.";
+  return "Facilitator " + latest + " was found. The download has not started yet.";
+}
+
+// ---- Settings, General: Open at Login --------------------------------------------------
+// the setting the Facilitator app's menu and its menu bar item carry (desktop/electron/ts/pure/login.ts), shown as a
+// switch in the first row of General and kept equal to them both ways: a press on the switch asks the app
+// for the setting wanted and shows the answer, and a press on either menu's item reaches the page as an event
+// that reads the setting again (as does Settings opening and the window coming to the front, since macOS
+// can change it out of the app's sight). while macOS waits for the person's approval the switch gives
+// way to a button that opens the Login Items pane, as the menus' item does; a copy that never registers
+// (a test or scratch run) shows the switch greyed out. the row is there only where the app's bridge
+// has the call: a browser has no app to log in. a late answer never puts back what a later one has shown
+const LOGIN_HELP = "Starts Facilitator when you log in to your Mac.";
+const LOGIN_WAITING = "macOS is waiting for you to allow Facilitator.";
+function loginRow(opts){
+  const { row, input, allow, note, login } = opts;
+  row.hidden = !login;
+  let latest = 0;
+  let shown = null;
+  function paint(item){
+    shown = item;
+    const waiting = item.action === "settings";
+    input.checked = item.checked;
+    input.disabled = item.action === "skip";
+    input.hidden = waiting;
+    allow.hidden = !waiting;
+    note.textContent = waiting ? LOGIN_WAITING : LOGIN_HELP;
+  }
+  async function ask(call){
+    if (!login) return;
+    const mine = ++latest;
+    let item = null;
+    try { item = await call(login); } catch (e) { /* the page keeps what it shows */ }
+    if (mine !== latest) return;
+    if (item) paint(item);
+    else if (shown) paint(shown);
+  }
+  input.addEventListener("change", () => { const on = input.checked; return ask(bridge => bridge.set(on)); });
+  allow.addEventListener("click", () => ask(bridge => bridge.set(true)));
+  return { read: () => ask(bridge => bridge.get()) };
 }
 
 // ---- the downloads the agents wait on -----------------------------------------------

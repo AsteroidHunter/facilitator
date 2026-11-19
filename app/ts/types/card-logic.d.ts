@@ -1254,6 +1254,57 @@ interface UpdateViewApi {
   mode(): string;
   root: HTMLElement;
 }
+// what the Check for Updates row of Settings is made with (updateCheckRow's opts): its row, its button and the
+// line under its name, and the app's check (null where the page has no app), which answers with the line to show
+interface UpdateCheckRowOptions {
+  row: HTMLElement;
+  button: HTMLButtonElement;
+  note: HTMLElement;
+  check: (() => Promise<{ line?: string } | null>) | null;
+}
+// the row for its page: the last line taken away, and whether a check runs
+interface UpdateCheckRowApi {
+  reset(): void;
+  running(): boolean;
+}
+// what the board's POST /update/check answers the phone's page (updateLookLine): whether the board is the downloaded app's,
+// and, there, how its look at once went, the version the board shows, the newer one found and what the app last said of
+// its download
+interface UpdateLookAnswer {
+  ok?: boolean;
+  app?: boolean;
+  outcome?: string;
+  version?: string;
+  latest?: string | null;
+  download?: { state?: string; version?: string } | null;
+}
+// the Open at Login setting as the app answers it (the app's pure/login.js, loginItem): checked when it is on, and
+// what a press does: toggle it, open macOS's Login Items pane (settings, while macOS waits for approval), or
+// nothing (skip, a copy that never registers). the label is the menus' own words and the page does not use it
+interface AppLoginItem {
+  label: string;
+  checked: boolean;
+  action: "toggle" | "settings" | "skip";
+}
+// the app's two calls for it (the preload's facilitatorApp.login): the item now, and the item after wanting it on or off
+interface AppLoginBridge {
+  get(): Promise<AppLoginItem | null>;
+  set(on: boolean): Promise<AppLoginItem | null>;
+}
+// what the Open at Login row of Settings is made with (loginRow's opts): its row, its switch, the button that
+// stands in the switch's place while macOS waits for approval, the line under its name, and the app's calls
+// (null where the page has no app)
+interface LoginRowOptions {
+  row: HTMLElement;
+  input: HTMLInputElement;
+  allow: HTMLButtonElement;
+  note: HTMLElement;
+  login: AppLoginBridge | null;
+}
+// the row for its page: the setting read again from the app
+interface LoginRowApi {
+  read(): Promise<void>;
+}
 // what the cover over the downloads the agents wait on is made with (setupView's opts):
 // the ask to try a failed run again, with the status the board answered (0 when none
 // did), and a fresh reading of the board

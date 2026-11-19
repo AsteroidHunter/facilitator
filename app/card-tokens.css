@@ -149,6 +149,12 @@
   font:600 var(--cardspin-s)/var(--cardspin-s) var(--mono);
   text-align:center; white-space:nowrap;
 }
+/* after its first two minutes green the card shows how long instead of a frame
+   ("47m", "1h 5m", card-logic.js greenTime). the time is wider than the frame's
+   one-character square, so it takes its own width and stands centred on the same
+   seat, spilling evenly into the gaps on either side. the type, the ink and the
+   fade are the spinner's own */
+.cardspin.timed::before{width:auto; font-variant-numeric:tabular-nums}
 .topbar > .cardspin{grid-area:sun; place-self:center}
 .sunbtn svg{transition:opacity var(--spin-fade) var(--gentle)}
 .topbar:has(> .cardspin.on) .sunbtn svg{opacity:0}
@@ -1426,8 +1432,22 @@
 .sp-pane .setrow.setspeech{flex-direction:column; align-items:stretch; gap:10px}
 .setspeechkey{display:flex; align-items:center; gap:8px; min-width:0}
 .sp-pane .setspeechkey .setfield{flex:1 1 auto}
-.setspeechkey .sp-btn{flex:none; border:var(--edge) solid var(--line)}
-.sp-mac .setspeechkey .sp-btn{border-color:rgba(0,0,0,.12)}
+.setspeechkey .sp-btn, .setcheckrow .sp-btn, .setloginrow .sp-btn{flex:none; border:var(--edge) solid var(--line)}
+.sp-mac .setspeechkey .sp-btn, .sp-mac .setcheckrow .sp-btn, .sp-mac .setloginrow .sp-btn{border-color:rgba(0,0,0,.12)}
+/* General's Open at Login (loginRow) and Check for Updates (updateCheckRow) stand only where the Facilitator app
+   is; a row's flex would keep the hidden attribute from hiding it, and a row after a hidden first one would
+   keep the line a row after another has over it. its switch gives way to a button while macOS waits for the
+   person's approval, and the greyed switch of a copy that never registers is not pressed. the grey is this row's
+   alone: the phone's drawer shares this sheet, and its Notifications switch is turned off while it works */
+.sp-pane .setrow.setcheckrow[hidden], .sp-pane .setrow.setloginrow[hidden]{display:none}
+.sp-mac .sp-box > .setloginrow[hidden] + .setrow{border-top:none}
+.sp-pane .setloginrow input[type="checkbox"]:disabled{cursor:default; opacity:.6}
+/* the Updates row's name, the version and the line a check came to stand beside its button where there is room (the
+   Mac's page) and over it where there is not (the phone's drawer, a narrow Mac window), the button then at the
+   left, as the speech key's row stacks its field and its button; the words ask for about eleven letters' room beside
+   the button before it drops below them, and never wrap one word to a line */
+.sp-pane .setrow.setcheckrow{flex-wrap:wrap; gap:10px 20px}
+.sp-pane .setcheckrow .setlabel{flex:1 1 11em}
 .setspeechkey [hidden]{display:none}
 .sp-page[data-narrow] .sp-body{grid-template-columns:minmax(0, 1fr)}
 .sp-page[data-narrow] .sp-list{gap:0; padding:0; border-right:none}

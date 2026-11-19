@@ -34,9 +34,9 @@ function groups(setsrc: string) {
 
 const VIEWS = {
   mac: { setsrc: () => between(MAC, '<div id="setsrc"', '<div id="appframe"'),
-         sections: ["profile", "appearance", "editor", "agents", "improvements", "bin"] },
+         sections: ["general", "profile", "appearance", "editor", "agents", "improvements", "bin"] },
   phone: { setsrc: () => between(PHONE, '<div id="setsrc">', '<div id="setfoot">'),
-           sections: ["profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"] },
+           sections: ["general", "profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"] },
 };
 
 for (const [name, view] of Object.entries(VIEWS)) {
@@ -86,8 +86,10 @@ function macPage(stored: Record<string, string> = {}) {
     orchestratorPicks: () => ({ show() {}, close() {} }),   // the harness, model and effort picks, tested in orchestrator-picks.test.cts
     handoffField: () => ({ show() {} }),     // the auto-handoff field, tested in auto-handoff-setting.test.cts
     // the agents' sign-in rows, tested in settings-sign-in-rows.test.cts; no Mac app is behind this window
-    window: {},
+    window: { addEventListener() {} },   // the page listens for the app's login and focus events
     agentSignInRows: () => ({ read() {}, close() {}, lines: () => [], begin() {}, press() {}, stop() {}, isOpen: () => false }),
+    // the Updates row and the Open at Login row of General (updateCheckRow, loginRow), tested in update-check-row.test.cts and general-section.test.cts
+    updateCheckRow: () => ({ reset() {}, running: () => false }), loginRow: () => ({ read() {} }),
     controlShiftEnter: () => false, bareControlEnter: () => false,
     // card-logic.js's side of the page's own swap at the press (sentCurseFree)
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() { reads.count++; },

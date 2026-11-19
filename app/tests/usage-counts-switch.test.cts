@@ -41,9 +41,9 @@ function theSwitch(html: string) {
 
 const VIEWS = {
   mac: { source: MAC, setsrc: () => between(MAC, '<div id="setsrc"', '<div id="appframe"'),
-         sections: ["profile", "appearance", "editor", "agents", "improvements", "bin"] },
+         sections: ["general", "profile", "appearance", "editor", "agents", "improvements", "bin"] },
   phone: { source: PHONE, setsrc: () => between(PHONE, '<div id="setsrc">', '<div id="setfoot">'),
-           sections: ["profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"] },
+           sections: ["general", "profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"] },
 };
 
 for (const [name, view] of Object.entries(VIEWS)) {
@@ -97,8 +97,10 @@ function macPage(stored: Record<string, string> = {}) {
     settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }),   // the Default orchestrator section's picks and auto-handoff field, not under test here
     orchestratorPicks: () => ({ show() {}, close() {} }),
     // the agents' sign-in rows, tested in settings-sign-in-rows.test.cts; no Mac app is behind this window
-    window: {},
+    window: { addEventListener() {} },   // the page listens for the app's login and focus events
     agentSignInRows: () => ({ read() {}, close() {}, lines: () => [], begin() {}, press() {}, stop() {}, isOpen: () => false }),
+    // the Updates row and the Open at Login row of General (updateCheckRow, loginRow), tested in update-check-row.test.cts and general-section.test.cts
+    updateCheckRow: () => ({ reset() {}, running: () => false }), loginRow: () => ({ read() {} }),
   } satisfies UsageCountsMacSandbox);
   vm.runInContext(between(MAC, "// ---- settings ----", "function buildHandles()"), context);
   const usage = element("setusage");

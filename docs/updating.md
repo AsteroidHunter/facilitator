@@ -8,7 +8,7 @@ The Facilitator app updates itself. You do not download anything or run anything
 2. When there is a newer version, the app downloads it in the background. It asks nothing first. Before it uses the download, it checks that the update is signed the same way as the app you have.
 3. When the download is ready, the board tells you with an "Update ready" box.
 
-These looks happen only while "Check for updates" in Settings, Improvements, is on (see [The settings page](settings.md#the-settings-page)).
+These looks happen only while "Check for updates" in Settings, General, is on (see [The settings page](settings.md#the-settings-page)).
 
 ## The "Update ready" box
 
@@ -29,18 +29,21 @@ If the download fails, a box titled "The update failed" says that the version co
 
 ## Looking right now
 
-Run `facilitator update` in Terminal while Facilitator is open. It asks the board to look at once, even when "Check for updates" is off, and prints one line:
+To look at once, choose Check for Updates… in the Facilitator menu, under About Facilitator, or press Check for Updates in Settings, General, in the row called "Updates", on the Mac or on the phone. All of them do the same thing: they ask the board to look at once, even when "Check for updates" is off, and they show one line. The menu item shows it in a box with an OK button, and reads "Checking for Updates…" until the look is done. The button shows it in its row, under the line that says which version you are on, where "Checking for updates" stands while the look runs. The line says one of these:
 
-- that Facilitator is up to date, with its version;
-- that a newer version was found and the app will start downloading it within a minute;
-- that the app is downloading it;
-- that it is downloaded.
+- Facilitator is up to date, with your version;
+- a newer version was found and is downloading now (the "Update ready" box comes up once it is downloaded);
+- a newer version is downloaded and waits for you to restart Facilitator;
+- a newer version was found, but the download has not started yet, or could not be downloaded, in which case Facilitator tries again tomorrow;
+- Facilitator could not check for updates, and you can try again later. The line names no cause.
 
-For the last three it adds that the new version is used the next time you quit and open Facilitator. If Facilitator is not open, the command says so and changes nothing. If GitHub cannot be reached, it says that too.
+A check also takes back a Later you pressed on the "Update ready" box, so a downloaded update's box comes back at the next quiet moment. The button is in the Facilitator app's Settings and in the phone's drawer, and not in a browser tab on the Mac, since only the app downloads and restarts. The phone's button asks the board to make the same look, and the app starts downloading what it found within a minute, so for a moment the line can say that the download has not started yet. A board that is not the downloaded app, such as Facilitator Uno, looks at nothing when the phone's button is pressed and says "This copy of Facilitator is not the downloaded app, so it does not update itself.", the line the Facilitator Uno app shows for its own button.
+
+In Terminal, `facilitator update` does the same look while Facilitator is open and prints one line, and it is how a copy of Facilitator installed from a Terminal (a folder with git in it) brings itself up to date. If Facilitator is not open, the command says so and changes nothing.
 
 ## Turning checks off
 
-Turn off "Check for updates" in Settings, Improvements, to stop the daily look. With it off, the board never looks for a newer version and never shows the "Update ready" box. `facilitator update` still looks when you ask, and the app downloads what it finds.
+Turn off "Check for updates" in Settings, General, to stop the daily look. With it off, the board never looks for a newer version and never shows the "Update ready" box. Check for Updates still looks when you ask, and the app downloads what it finds.
 
 ## What an update changes
 
