@@ -1267,6 +1267,17 @@ interface UpdateCheckRowApi {
   reset(): void;
   running(): boolean;
 }
+// what the board's POST /update/check answers the phone's page (updateLookLine): whether the board is the downloaded app's,
+// and, there, how its look at once went, the version the board shows, the newer one found and what the app last said of
+// its download
+interface UpdateLookAnswer {
+  ok?: boolean;
+  app?: boolean;
+  outcome?: string;
+  version?: string;
+  latest?: string | null;
+  download?: { state?: string; version?: string } | null;
+}
 // the Open at Login setting as the app answers it (the app's pure/login.js, loginItem): checked when it is on, and
 // what a press does: toggle it, open macOS's Login Items pane (settings, while macOS waits for approval), or
 // nothing (skip, a copy that never registers). the label is the menus' own words and the page does not use it

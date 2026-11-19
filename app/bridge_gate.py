@@ -100,7 +100,8 @@ PAGE_OPENS = frozenset({"/m", "/"})
 # feedback mail, the onboarding, its picture and its sample project, filling,
 # reading back and reopening the cards' magic boxes, which only agents on the
 # Mac do, the Bin, which only the Mac board has, and the update, which only the
-# Mac board asks about and starts. A signed-in phone reads what a box holds and its picture, and closes
+# Mac board asks about and starts (the phone's Settings has its own door to the look, POST /update/check, which
+# is not listed here). A signed-in phone reads what a box holds and its picture, and closes
 # it, as the board does: those three routes pass, and so do a widget's own
 # (its record, the person's messages typed in it and its memory), a page's kept
 # store and the board page's answer to a page waiting to be checked. Its agent's
