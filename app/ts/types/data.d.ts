@@ -112,6 +112,9 @@ interface BoardBox {
   writing: boolean;
   bg: boolean;
   state: CardShownState;
+  // when the card turned green, in seconds, and 0 while it is not (_green_track): the pages
+  // show the time since it, in place of the spinner, once the card has been green two minutes
+  greenTs: number;
   testing: boolean;
   queuePos: number;
   magic?: CardMagic;
@@ -394,6 +397,8 @@ interface PhoneBox {
   writing: boolean;
   bg: boolean;
   state: CardShownState;
+  // as on the board's card (_green_track)
+  greenTs: number;
   magic?: CardMagic;
   testing: boolean;
   queuePos: number;
