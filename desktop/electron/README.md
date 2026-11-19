@@ -565,9 +565,14 @@ adopted and the record read by the CLI; the board, an agent's `/wait` and the ph
 port answering with the window closed; a login start with no window; a board on
 another pair adopted and the config brought to it; "Quit Facilitator?" while an agent
 listens, with Cancel, Quit and Don't ask again, and none for a SIGTERM or
-`facilitator stop`; the menu bar item's menu), `swap` (skipped since the owner build
-went: it installed that build from a fixture checkout; Facilitator Uno's swap needs a
-fixture that is a Uno board, which is yet to be written),
+`facilitator stop`; the menu bar item's menu), `swap` (on a Facilitator Uno board
+whose uno.json names a fixture checkout carrying the app's source: Uno built from that
+checkout and installed under `out/uno/swap/`, then `facilitator restart` and
+`facilitator app restart` bringing in a rebuilt copy with the board answering
+throughout and keeping its pid, an agent's `/wait` held through the swap, nothing done
+when the app did not change, and a new copy that fails to open; every copy starts
+windowless, as at login. It builds Uno four times, so it needs uv and this folder's
+`.cache`),
 `lifecycle-front` (L9 and L10),
 `lifecycle-l13` (about an hour), `roundtrip`, `floor-fit`, `zoom` (with a trackpad
 pinch on a picture in the magic box its green button expanded, and on an open
