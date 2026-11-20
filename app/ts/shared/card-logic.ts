@@ -13790,25 +13790,117 @@ function updateCheckRow(opts: UpdateCheckRowOptions): UpdateCheckRowApi{
 }
 
 // ---- the phone's setup, from the bar's phone button and Settings, General ----------------
-// the Facilitator app's setup box, which runs the same steps `facilitator bridge setup` and `facilitator bridge on`
-// do in Terminal (a phone already set up goes straight to the code), opened by facilitatorApp.phoneSetup from two
-// places: a round glass button at the right of the bar (#phonebtn) and a button in a row of General (#setphonerow).
-// both stand only where the app's bridge has the call: a browser has no setup box to open, so there both are
-// hidden and nothing is wired. a press asks the app, which answers only the board's own page; one press at a time
+// the Facilitator app's setup screen for the phone, which runs the same steps `facilitator bridge setup` and `facilitator
+// bridge on` do in Terminal, opened by facilitatorApp.phoneSetup from two places: a round glass button at the right of the
+// bar (#phonebtn) and a button in a row of General (#setphonerow). both stand only where the app's bridge has the call: a
+// browser has no setup screen to open, so there both are hidden and nothing is wired. a press asks the app, which answers
+// only the board's own page; one press at a time. a phone not set up yet is asked about first, in a pop-up of the
+// update box's own glass (phoneAsk): the app answers "ask" and the page asks the person; the call with true is the answer
+// yes. a phone already set up has its screen opened at once, as the app answers "opened"
+const PHONE_ASK_WORDS = {
+  title: "Set up the phone app",
+  text: "The phone app is still early, and it needs Tailscale to work. Once Tailscale is installed and set up on this Mac and your phone, setting up the app takes about 5 minutes.",
+  line: "Open the installer now?",
+  no: "Not now",
+  yes: "Open installer",
+};
+// the pop-up is built into host when it is first wanted. show(yes) puts it up, and yes() is called when the person says
+// yes. keys stay in the pop-up: Escape is Not now, Enter is Open installer (an Enter a held key repeats, or typed into
+// the Not now button, is not), and nothing reaches the board behind it; focus cannot wander onto the board behind it
+function phoneAsk(host: HTMLElement): PhoneAskApi{
+  const veil = h("div", "qn-veil sp-veil up-veil");
+  veil.setAttribute("aria-hidden", "true");
+  const box = h("div", "qn-glass up-box");
+  box.setAttribute("role", "alertdialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-labelledby", "patitle");
+  box.setAttribute("aria-describedby", "patext");
+  // no button holds the focus when the pop-up comes up, as in the update box: a key typed into a card just then
+  // must not answer it
+  box.tabIndex = -1;
+  const title = h("div", "up-title", PHONE_ASK_WORDS.title);
+  title.id = "patitle";
+  const text = h("p", "up-line", PHONE_ASK_WORDS.text);
+  text.id = "patext";
+  const line = h("p", "up-line pa-question", PHONE_ASK_WORDS.line);
+  const row = h("div", "up-row");
+  const no = h("button", "up-later", PHONE_ASK_WORDS.no);
+  no.type = "button";
+  const yes = h("button", "qn-glass up-yes", PHONE_ASK_WORDS.yes);
+  yes.type = "button";
+  row.append(no, yes);
+  box.append(title, text, line, row);
+  veil.appendChild(box);
+  host.appendChild(veil);
+  let shown = false, back: Element | null = null, onYes: () => void = () => {};
+  function shut(){
+    shown = false;
+    veil.classList.remove("open");
+    veil.setAttribute("aria-hidden", "true");
+    const to = back;
+    back = null;
+    if (to && to.isConnected && typeof (to as HTMLElement).focus === "function") (to as HTMLElement).focus({ preventScroll: true });
+  }
+  no.addEventListener("click", () => { if (shown) shut(); });
+  yes.addEventListener("click", () => {
+    if (!shown) return;
+    shut();
+    onYes();
+  });
+  veil.addEventListener("keydown", e => {
+    e.stopPropagation();
+    if (imeKey(e)) return;
+    if (e.key === "Escape"){
+      e.preventDefault();
+      no.click();
+    } else if (e.key === "Enter" && !e.repeat && e.target !== no){
+      e.preventDefault();
+      yes.click();
+    }
+  });
+  document.addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
+    if (!shown || veil.contains(e.target)) return;
+    box.focus({ preventScroll: true });
+  });
+  return {
+    show(answer){
+      if (shown) return;
+      shown = true;
+      onYes = answer;
+      back = document.activeElement;
+      veil.classList.add("open");
+      veil.setAttribute("aria-hidden", "false");
+      box.focus({ preventScroll: true });
+    },
+    shown: () => shown,
+    root: veil,
+  };
+}
+
 function phoneSetupItems(opts: PhoneSetupItemsOptions): PhoneSetupItemsApi{
   const { open, bar, row, button } = opts;
   bar.hidden = !open;
   row.hidden = !open;
-  let asking = false;
+  let asking = false, popup: PhoneAskApi | null = null;
+  async function ask(confirmed: boolean){
+    asking = true;
+    try {
+      const answer = open ? await open(confirmed) : null;
+      // a phone not set up: the person is asked before the screen opens; yes asks the app again, with the word of it
+      if (answer === "ask" && !confirmed){
+        if (!popup) popup = phoneAsk(opts.host || document.body);
+        popup.show(() => { if (!asking) ask(true).catch(() => {}); });
+      }
+    } catch (e) { /* the screen did not open: the page has nothing to say about it */ }
+    asking = false;
+  }
   async function press(){
     if (asking || !open) return;
-    asking = true;
-    try { await open(); } catch (e) { /* the box did not open: the page has nothing to say about it */ }
-    asking = false;
+    await ask(false);
   }
   bar.addEventListener("click", press);
   button.addEventListener("click", press);
-  return { shown: () => !!open, asking: () => asking };
+  return { shown: () => !!open, asking: () => asking, asked: () => !!popup && popup.shown() };
 }
 
 // ---- Settings, General: the phone's Check for Updates --------------------------------

@@ -52,7 +52,7 @@
   const closeButton = document.getElementById("close");
   let finished = false;
   if (phone) {
-    // the installer's page as it is, laid over the board, which stays in view behind it under the board's ink at 24% (setup.css, html.phone)
+    // the installer's page as it is, the whole window on the paper; the only thing of its own is where its Close stands (setup.css, html.phone)
     if (root && root.classList) root.classList.add("phone");
     closeButton.hidden = false;
     again.hidden = true;

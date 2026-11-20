@@ -82,7 +82,7 @@ function run() {
   const { StatusView } = require("./status-view");
   const { SetupView } = require("./setup-view");
   const { AppReports, macosVersion } = require("./failure-report");
-  const { movesToApplications } = require("./pure/setup");
+  const { movesToApplications, phoneIsSetUp } = require("./pure/setup");
   const { FindBar } = require("./find-bar");
   const { TerminalPanel } = require("./terminal-panel");
   const { createOpenOutside, wireBoard, wireDownloads, attachContextMenu } = require("./routing-wiring");
@@ -538,13 +538,23 @@ function run() {
     return setup;
   }
 
-  // Set up your phone (the bar's round button, Settings' Phone app row): the setup box over the board's window, with
-  // the phone's steps in it (setup-view.js). "opened"; "busy" while a setup box is up already (the first-open setup's,
-  // or this one's); "unavailable" where the app has no board folder, the window is gone or the app is quitting
-  function openPhoneSetup() {
+  // Set up your phone (the bar's round button, Settings' Phone app row): the setup screen, the window's whole size as
+  // the first-open setup's is, with the phone's steps in it (setup-view.js). "opened"; "ask" for a phone that has no
+  // password yet and a press that is not yet the person's yes, which the board's page asks about first and then calls
+  // again with confirmed (a phone already set up goes straight to its code); "busy" while a setup box is up already
+  // (the first-open setup's, or this one's); "unavailable" where the app has no board folder, the window is gone or the app is quitting
+  function phoneIsSetUpHere() {
+    try {
+      return phoneIsSetUp(fs.readFileSync(path.join(config.folder, "data", "bridge-auth.json"), "utf8"));
+    } catch (e) {
+      return false;
+    }
+  }
+  function openPhoneSetup(confirmed) {
     if (config.error || !config.folder || !win() || win().isDestroyed() || quitState !== "running") return "unavailable";
     const box = setupView();
     if (box.active()) return "busy";
+    if (!confirmed && !phoneIsSetUpHere()) return "ask";
     box.show(true).catch(() => {});
     return "opened";
   }
@@ -1052,9 +1062,9 @@ function run() {
       (share.fromBoard(event) && updateRestart ? updateRestart.request() : "none"));
     // Settings' Check for Updates: the same check as the app menu's, answered with its line, for the board's own page alone
     ipcMain.handle("facilitator-update-check", event => (share.fromBoard(event) ? checkForUpdates() : null));
-    // Set up your phone, from the bar's phone button and Settings' Phone app row: the setup box with the phone's
-    // steps in it, for the board's own page alone
-    ipcMain.handle("facilitator-phone-setup", event => (share.fromBoard(event) ? openPhoneSetup() : "refused"));
+    // Set up your phone, from the bar's phone button and Settings' Phone app row: the setup screen with the phone's
+    // steps in it, or "ask" for a phone not set up yet (the page asks, and calls again with true), for the board's own page alone
+    ipcMain.handle("facilitator-phone-setup", (event, confirmed) => (share.fromBoard(event) ? openPhoneSetup(confirmed === true) : "refused"));
     // Settings' Open at Login: the item the menus show, read and set for the board's own page alone
     ipcMain.handle("facilitator-login-get", event => (share.fromBoard(event) ? loginForBoard(null) : null));
     ipcMain.handle("facilitator-login-set", (event, want) => (share.fromBoard(event) ? loginForBoard(want) : null));

@@ -254,12 +254,14 @@ test("the box's page has a Close and the phone's mode, the preload has the call,
   assert.match(css, /#close\[hidden\]\{display:none\}/);
   assert.match(css, /#again\[hidden\]\{display:none\}/);
   const main = read("main.js");
-  assert.ok(main.includes('ipcMain.handle("facilitator-phone-setup", event => (share.fromBoard(event) ? openPhoneSetup() : "refused"));'));
-  // the app opens the box only with a board folder, a live window and a running app, and never over another box
-  const start = main.indexOf("function openPhoneSetup()");
+  assert.ok(main.includes('ipcMain.handle("facilitator-phone-setup", (event, confirmed) => (share.fromBoard(event) ? openPhoneSetup(confirmed === true) : "refused"));'));
+  // the app opens the box only with a board folder, a live window and a running app, never over another box, and for a phone with no
+  // password only once the person has said yes (the board's pop-up), else it answers "ask"
+  const start = main.indexOf("function openPhoneSetup(confirmed");
   const body = main.slice(start, main.indexOf("\n  }\n", start));
   assert.match(body, /config\.error \|\| !config\.folder \|\| !win\(\) \|\| win\(\)\.isDestroyed\(\) \|\| quitState !== "running"/);
   assert.match(body, /if \(box\.active\(\)\) return "busy";/);
+  assert.match(body, /if \(!confirmed && !phoneIsSetUpHere\(\)\) return "ask";/);
   assert.match(body, /box\.show\(true\)/);
 });
 
@@ -270,17 +272,27 @@ test("no name or path of any one Mac is in what this adds", () => {
   }
 });
 
-test("the phone's box lies over the board: its view has no colour of its own and takes the keys once loaded, over the window's whole size; the installer's keeps the paper", async () => {
+test("the phone's screen is the installer's: the whole window on the paper, the keys taken once the page has loaded, and the installer's own view keeps its keys as they were", async () => {
   const phone = harness();
   await phone.view.show(true);
   await Promise.resolve();
-  assert.deepEqual(phone.colours, ["#00000000"]);
+  assert.equal(phone.colours.length, 1);
+  assert.notEqual(phone.colours[0], "#00000000", "the screen has a colour of its own: it is not over the board");
   assert.equal(phone.counts.added, 1);
-  assert.equal(phone.counts.boxFocused, 1, "the board had the keys; the box takes them for the questions");
+  assert.equal(phone.counts.boxFocused, 1, "the board had the keys; the screen takes them for the questions");
   const installer = harness();
   await installer.view.show();
   await Promise.resolve();
-  assert.equal(installer.colours.length, 1);
-  assert.notEqual(installer.colours[0], "#00000000");
+  assert.deepEqual(installer.colours, phone.colours, "the phone's screen is not the installer's colour");
   assert.equal(installer.counts.boxFocused, 0, "the first-open installer is as it was");
+});
+
+test("a phone is set up when it has its password record: version 1 with a list of sessions, as bridge_auth.configured() reads it", () => {
+  const { phoneIsSetUp } = require("../../src/pure/setup");
+  assert.equal(phoneIsSetUp(JSON.stringify({ version: 1, sessions: [] })), true);
+  assert.equal(phoneIsSetUp(JSON.stringify({ version: 1, salt: "00", password: "00", sessions: [{ id: 1 }], used: {} })), true);
+  for (const text of [null, undefined, "", "not json", "null", "[]", JSON.stringify({ version: 2, sessions: [] }), JSON.stringify({ version: 1 }),
+                      JSON.stringify({ version: 1, sessions: {} }), JSON.stringify({ sessions: [] })]) {
+    assert.equal(phoneIsSetUp(text as string), false, String(text));
+  }
 });

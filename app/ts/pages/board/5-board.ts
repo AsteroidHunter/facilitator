@@ -10960,13 +10960,15 @@ activityStart();
     login: window.facilitatorApp && window.facilitatorApp.login ? window.facilitatorApp.login : null,
   });
   // the phone's setup, from the round button in the bar and from the button in General's Phone app row, in the Facilitator
-  // app only (phoneSetupItems in card-logic.js): the app's setup box with `facilitator bridge setup` and `facilitator
-  // bridge on` in it. in a browser the app has no such call, so both stay hidden
+  // app only (phoneSetupItems in card-logic.js): the app's setup screen with `facilitator bridge setup` and `facilitator
+  // bridge on` in it, after a question in a pop-up when the phone is not set up yet. in a browser the app has no such
+  // call, so both stay hidden
   phoneSetupItems({
     bar: document.getElementById("phonebtn")!,
     row: document.getElementById("setphonerow")!,
     button: document.getElementById<HTMLButtonElement>("setphone")!,
-    open: window.facilitatorApp && window.facilitatorApp.phoneSetup ? () => window.facilitatorApp!.phoneSetup!() : null,
+    open: window.facilitatorApp && window.facilitatorApp.phoneSetup ? (confirmed: boolean) => window.facilitatorApp!.phoneSetup!(confirmed) : null,
+    host: document.body,
   });
   window.addEventListener("facilitator-login-changed", () => { appLogin.read(); });
   window.addEventListener("facilitator-window-focus", () => { if (setOpen) appLogin.read(); });

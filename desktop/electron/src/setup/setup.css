@@ -61,19 +61,9 @@ body{background:var(--paper); color:var(--ink); font:13px/1.4 var(--inter); curs
 #again[hidden]{display:none}
 #again:active{opacity:.85}
 #again:disabled{opacity:.5}
-/* the phone's box (html.phone, mode=phone in the query) is this same page, the logo, the box and its buttons laid out as the
-   first-open installer lays them, over the board. the view has no colour of its own, so the board shows through, under the
-   board's ink at 24% (the shade of Settings' veil), and the installer's page, which stands on the paper, stands in the middle
-   of it on a panel of that paper, with the shadow of Settings' own window, so that the logo is not lost on the board's cards.
-   the panel is drawn behind the page and takes no room of its own, so the logo and the box stand just where the installer's
-   stand; it reaches 48px past the box at each side, 35px above the logo and 59px under the room kept below the box, which
-   holds the buttons */
-html.phone body{background:color-mix(in srgb, var(--ink) 24%, transparent)}
-html.phone #group{position:relative; isolation:isolate; flex:none; width:var(--boxw); max-width:100%}
-html.phone #group::before{content:""; position:absolute; z-index:-1; left:-48px; right:-48px; top:-35px; bottom:-59px; background:var(--paper);
-  border-radius:9px; box-shadow:inset 0 0 0 1px rgba(0,0,0,.1), 0 1px 3px rgba(0,0,0,.08), 0 12px 32px rgba(0,0,0,.14)}
-/* its Close stands under the box from the start, where the installer has no button yet: so that the logo and the box stand just
-   where the installer's stand, the row takes no room of its own. it lies 12px under the box, over the room the page keeps
+/* the phone's screen (html.phone, mode=phone in the query) is this same page, as a new user sees it. its Close stands under the
+   box from the start, where the installer has no button yet: so that the logo and the box stand just where the installer's
+   stand, the row takes no room of its own. it lies 12px under the box, over the room the page keeps
    under it for a report's line (#reportdone: 8px and 18px), which a phone run never has */
 html.phone #boxwrap{position:relative}
 html.phone #action{position:absolute; left:0; right:0; top:calc(100% - 26px + 12px); margin-top:0}

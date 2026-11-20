@@ -33,6 +33,19 @@ function phoneOutcome(code: number | null | undefined): "done" | "try-again" {
 
 const PHONE_WORDS = { done: "Done" };
 
+// whether the phone has its password: the text of the board's data/bridge-auth.json (null where there is none) is the
+// record bridge_auth.configured() (app/bridge_auth.py) reads, version 1 with a list of sessions; anything else is a phone not
+// set up. a phone set up has its screen opened at once, with the code, and one not is asked about first
+function phoneIsSetUp(text: string | null | undefined): boolean {
+  if (typeof text !== "string") return false;
+  try {
+    const record = JSON.parse(text);
+    return !!record && typeof record === "object" && record.version === 1 && Array.isArray(record.sessions);
+  } catch (e) {
+    return false;
+  }
+}
+
 // the sign-in box's layout and motion, in one place. the app hands them to the page in its
 // query and the page sets them as CSS variables before anything is drawn, so setup.css holds
 // no copy. the box comes from the window's right edge (ENTER_FROM; "below" is the other way
@@ -180,6 +193,6 @@ function setupReport(output: string, code: number | null, signal = 0): ReportFie
   return { step, reason, error: under || `The setup ended with exit status ${code}.`, lines: shown };
 }
 
-module.exports = { setupOutcome, phoneOutcome, PHONE_WORDS, BUTTONS, LINKS, movesToApplications, setupReport, SIGN_IN_LAYOUT, SIGN_IN_WORDS, SIGN_IN_AGENTS, SIGN_IN_HOSTS,
+module.exports = { setupOutcome, phoneOutcome, phoneIsSetUp, PHONE_WORDS, BUTTONS, LINKS, movesToApplications, setupReport, SIGN_IN_LAYOUT, SIGN_IN_WORDS, SIGN_IN_AGENTS, SIGN_IN_HOSTS,
                    isSignInAddress, signInLine, installLine } satisfies Api;
-export type Api = { setupOutcome: typeof setupOutcome; phoneOutcome: typeof phoneOutcome; PHONE_WORDS: typeof PHONE_WORDS; BUTTONS: typeof BUTTONS; LINKS: typeof LINKS; movesToApplications: typeof movesToApplications; setupReport: typeof setupReport; SIGN_IN_LAYOUT: typeof SIGN_IN_LAYOUT; SIGN_IN_WORDS: typeof SIGN_IN_WORDS; SIGN_IN_AGENTS: typeof SIGN_IN_AGENTS; SIGN_IN_HOSTS: typeof SIGN_IN_HOSTS; isSignInAddress: typeof isSignInAddress; signInLine: typeof signInLine; installLine: typeof installLine };
+export type Api = { setupOutcome: typeof setupOutcome; phoneOutcome: typeof phoneOutcome; phoneIsSetUp: typeof phoneIsSetUp; PHONE_WORDS: typeof PHONE_WORDS; BUTTONS: typeof BUTTONS; LINKS: typeof LINKS; movesToApplications: typeof movesToApplications; setupReport: typeof setupReport; SIGN_IN_LAYOUT: typeof SIGN_IN_LAYOUT; SIGN_IN_WORDS: typeof SIGN_IN_WORDS; SIGN_IN_AGENTS: typeof SIGN_IN_AGENTS; SIGN_IN_HOSTS: typeof SIGN_IN_HOSTS; isSignInAddress: typeof isSignInAddress; signInLine: typeof signInLine; installLine: typeof installLine };

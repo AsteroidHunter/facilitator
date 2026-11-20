@@ -16,8 +16,9 @@
 // item show, login.set(on) does what a press on their item does and answers the item after it, and a press on
 // either menu's item reaches the page as the event facilitator-login-changed, for the switch to read it again,
 // all for the board's own page alone.
-// facilitatorApp.phoneSetup is the bar's phone button and Settings' Phone app row: it opens the app's setup box with the
-// phone's steps in it (setup-view.js), answered for the board's own page alone.
+// facilitatorApp.phoneSetup is the bar's phone button and Settings' Phone app row: it opens the app's setup screen with the
+// phone's steps in it (setup-view.js), or answers "ask" for a phone not set up yet, which the page asks about first and
+// then calls again with true; answered for the board's own page alone.
 // facilitatorApp.signIn is Settings' way to signing in again in the
 // agent's row (settings-sign-in.js), answered for the board's own page alone. keys pressed in the terminal's page are said to this one as an event
 const { contextBridge, ipcRenderer } = require("electron");
@@ -71,7 +72,7 @@ const cells = (size) => ({ cols: Number(size && size.cols), rows: Number(size &&
 contextBridge.exposeInMainWorld("facilitatorApp", {
   restartForUpdate: () => ipcRenderer.invoke("facilitator-update-restart"),
   checkForUpdates: () => ipcRenderer.invoke("facilitator-update-check"),
-  phoneSetup: () => ipcRenderer.invoke("facilitator-phone-setup"),
+  phoneSetup: (confirmed) => ipcRenderer.invoke("facilitator-phone-setup", confirmed === true),
   login: {
     get: () => ipcRenderer.invoke("facilitator-login-get"),
     set: (on) => ipcRenderer.invoke("facilitator-login-set", on === true),

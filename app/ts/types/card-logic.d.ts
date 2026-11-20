@@ -1270,15 +1270,27 @@ interface UpdateCheckRowApi {
 // what the phone's setup items are made with (phoneSetupItems' opts): the bar's round button, Settings' row and its
 // button, and the app's call that opens the setup box (null where the page has no app)
 interface PhoneSetupItemsOptions {
-  open: (() => Promise<unknown>) | null;
+  // the app's call: false for a press ("ask" says the phone is not set up, so the person is asked first), true once the
+  // person has said yes; null where the page has no app
+  open: ((confirmed: boolean) => Promise<unknown>) | null;
   bar: HTMLElement;
   row: HTMLElement;
   button: HTMLButtonElement;
+  // where the question's pop-up is built, when it is first wanted (the page's body)
+  host?: HTMLElement;
 }
-// whether the items are there (the app has the call), and whether a press is waiting for the app's answer
+// whether the items are there (the app has the call), whether a press is waiting for the app's answer, and whether the
+// question's pop-up is up
 interface PhoneSetupItemsApi {
   shown(): boolean;
   asking(): boolean;
+  asked(): boolean;
+}
+// the question's pop-up (phoneAsk): show(yes) puts it up, and yes is called when the person says yes
+interface PhoneAskApi {
+  show(yes: () => void): void;
+  shown(): boolean;
+  root: HTMLElement;
 }
 // what the board's POST /update/check answers the phone's page (updateLookLine): whether the board is the downloaded app's,
 // and, there, how its look at once went, the version the board shows, the newer one found and what the app last said of

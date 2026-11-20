@@ -1643,6 +1643,8 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .up-title, .up-line, .up-row{position:relative}
 .up-title{font:625 17px/1.25 var(--inter); color:var(--ink)}
 .up-line{margin:6px 0 0; font:14px/1.45 var(--sans); color:var(--sub); overflow-wrap:anywhere}
+/* the phone question's last line, under its explanation: the question itself, in the board's ink */
+.up-line.pa-question{margin-top:10px; color:var(--ink)}
 .up-code{position:relative; margin:10px 0 0; padding:10px 12px; border-radius:8px; background:#EFF1F4;
   font:13px/1.5 var(--mono); color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere;
   user-select:text; -webkit-user-select:text}
