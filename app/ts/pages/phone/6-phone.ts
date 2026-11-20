@@ -2291,7 +2291,7 @@ function glassPress(btn: HTMLElement){
   };
 }
 const rowPresses: ReturnType<typeof glassPress>[] = [];
-for (const btn of document.querySelectorAll<HTMLElement>("#dock .dockbtn")){
+for (const btn of document.querySelectorAll<HTMLElement>("#dock .dockbtn, #homesetbtn")){
   const glass = glassPress(btn);
   rowPresses.push(glass);
   btn.addEventListener("pointerdown", glass.press);
@@ -2506,6 +2506,7 @@ function brandVersion(version: string){
   brandPaint(b);
 }
 function setHome(on: boolean){
+  const switched = !!on && !homeOpen;   // the person has come to home, not stayed on it
   homeOpen = !!on;
   try {
     if (homeOpen) localStorage.setItem(HOME_KEY, "1");
@@ -2515,6 +2516,10 @@ function setHome(on: boolean){
   syncMenuAvailability();
   house.classList.toggle("on", homeOpen);
   house.setAttribute("aria-pressed", String(homeOpen));
+  // the home page's squid turns into the Settings button for ten seconds after each switch to home
+  // (homeSquidArrive, card-logic.js), and is the plain squid the moment home is left
+  if (switched) homeSquidArrive();
+  else if (!homeOpen) homeSquidLeave();
   clearInterval(homeTimer);
   homeTimer = null;
   clearInterval(limitsTimer);
@@ -3322,10 +3327,12 @@ page.addEventListener("click", e => {
   if (e.target === page && drawerOpen() && !suppressCardDrawerClick) closeDrawer();
 });
 // the two circles at the ends of the row: the ticket brings the card list, as
-// a pull from the left edge does, and again shuts it; the gear brings the
-// settings, which nothing else does
+// a pull from the left edge does, and again shuts it; the squid brings the
+// settings, which nothing else does but the home page's own squid, for the ten
+// seconds after home is switched to, while it is the same button
 document.getElementById("tikbtn")!.addEventListener("click", () => { if (drawerOpen()) closeDrawer(); else openDrawer(); });
 document.getElementById("setbtn")!.addEventListener("click", () => showMenu(settings));
+document.getElementById("homesetbtn")!.addEventListener("click", () => showMenu(settings));
 let cancelMenuDrag: (target: HTMLElement) => void;
 {
   const EDGE = 28;    // how far in from an edge a pull may begin

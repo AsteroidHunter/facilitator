@@ -1231,7 +1231,7 @@ const HOME_LOOK = { split: 1 / 3, font: 24, folder: 30, rows: 21 / 24, box: 375,
 // what the group shows, which is what is centred: the mark and the words, and
 // each chart's heading, drawing and "Last updated" line, not their boxes' clear
 // edges (the panels' own padding, the logo's room for its version)
-const HOME_INK = ["#homemark", "#homebrandcopy", "#homeversion", "#home .tk-head", "#home .tk-stage", "#home .tk-status",
+const HOME_INK = ["#homemarkbox", "#homebrandcopy", "#homeversion", "#home .tk-head", "#home .tk-stage", "#home .tk-status",
   "#homelimits .lm-title", "#homelimits .lm-rows", "#homelimits .tk-status"];
 let homeUnit = 1;   // --home-u as homeFit last set it, which the slide's speed follows
 const homeSide = document.getElementById("homeside")!;
@@ -1240,6 +1240,7 @@ const homePair = document.getElementById("homepair")!;
 const homeNewName = document.querySelector("#homenew .homename")!;
 // the landing's own mark and version, so the version is written in one place
 document.getElementById<HTMLImageElement>("homemark")!.src = document.getElementById<HTMLImageElement>("npmark")!.src;
+document.getElementById("homemark")!.classList.add("on");   // the squid is there (homeSquidArrive looks for it, as the phone's heading gives it once it has its picture)
 document.getElementById("homeversion")!.textContent = document.getElementById("npversion")!.textContent;
 // seven clicks on the home page's version, each within a second of the last,
 // turn developer mode on or off (MAC_DEVELOPER_KEY), as seven taps on the
@@ -1370,7 +1371,7 @@ function homeFit(){
   // the same fit answers the same whatever came before
   const word = homeInk(document.getElementById("homebrandname")!, t);
   const updated = [...homePair.querySelectorAll(".tk-updated, .lm-updated")].map(el => homeInk(el, t)).filter(Boolean).pop();
-  const mark = document.getElementById("homemark")!.getBoundingClientRect();
+  const mark = document.getElementById("homemarkbox")!.getBoundingClientRect();   // the box, which the squid's turn never moves
   const logoAt = word ? (mark.height > 0 ? Math.min(word.top, mark.top) : word.top) : shown?.top;
   const lastAt = updated?.bottom ?? shown?.bottom;
   const box = homeListBox.getBoundingClientRect(), folder = homeInk(homeNewName, 1);
@@ -1385,9 +1386,28 @@ function homeFit(){
 // change when home opens. that first frame is the start of home's fade, still
 // clear, so the page is never seen unfitted
 let homeFitFrame = 0;
+// the squid turns into the Settings button once the fit that follows a switch to home has sized it
+// (homeSquidArrive, card-logic.js), so its turn is drawn for the size it keeps
+let homeSquidWaits = false;
+function homeSquidSwitch(switched: boolean){
+  if (switched){
+    homeSquidWaits = true;
+    homeFitSoon();
+  } else if (!homeOpen){
+    homeSquidWaits = false;
+    homeSquidLeave();
+  }
+}
 function homeFitSoon(){
   cancelAnimationFrame(homeFitFrame);
-  homeFitFrame = requestAnimationFrame(() => { homeFitFrame = 0; homeFit(); });
+  homeFitFrame = requestAnimationFrame(() => {
+    homeFitFrame = 0;
+    homeFit();
+    if (homeSquidWaits){
+      homeSquidWaits = false;
+      if (homeOpen) homeSquidArrive();
+    }
+  });
 }
 window.addEventListener("resize", homeFitSoon);
 if (typeof ResizeObserver === "function"){
@@ -1587,6 +1607,7 @@ window.addEventListener("pageshow", homeWake);
 document.addEventListener("visibilitychange", homeWake);
 function setHome(on: boolean){
   boardFadeStop();   // home has its own fade, and a board crossing to another project gives way to it
+  const switched = !!on && !homeOpen;   // the person has come to home, not stayed on it
   homeOpen = !!on;
   try {
     if (homeOpen) localStorage.setItem(HOME_KEY, "1");
@@ -1594,6 +1615,9 @@ function setHome(on: boolean){
   } catch (err){}
   document.body.classList.toggle("home", homeOpen);
   document.getElementById("homeico")!.setAttribute("aria-pressed", String(homeOpen));
+  // the home page's squid turns into the Settings button for ten seconds after each switch to home,
+  // and is the plain squid the moment home is left
+  homeSquidSwitch(switched);
   clearInterval(homeTimer);
   homeTimer = null;
   clearInterval(limitsTimer);
@@ -11238,6 +11262,13 @@ activityStart();
   });
   readModels();
   btn.addEventListener("click", () => view.open());
+  // the home page's squid, while it is the Settings button, opens the same page
+  document.getElementById("homesetbtn")!.addEventListener("click", () => view.open());
+  // and it takes the bar's glass press (glassPress)
+  const homeSetBtn = document.getElementById("homesetbtn")!;
+  const homeSetGlass = glassPress(homeSetBtn);
+  homeSetBtn.addEventListener("pointerdown", e => { if (e.button === 0) homeSetGlass.press(); });
+  for (const type of ["pointerup", "pointercancel", "pointerleave"]) homeSetBtn.addEventListener(type, homeSetGlass.release);
   const feedbackBtn = document.getElementById("feedbackbtn")!;
   feedbackSheet = feedbackOverlay(document.body, document.getElementById("fbbox")!.closest(".fbrow")!, {
     onOpen(){

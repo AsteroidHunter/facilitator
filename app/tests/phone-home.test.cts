@@ -98,7 +98,7 @@ test("the house heads the phone's project list, a row of the list with the board
 test("the home page takes the card's place, holds the heading and the panels and keeps the card as it was", () => {
   // inside the pane, beside the card, its files brought in by script, never by a tag
   const pane = between(PHONE, '<main id="pane"', "</main>");
-  assert.match(pane, /<section id="home" aria-label="Home"><div id="homestack">\s*<div id="homebrand"><span id="homemark" aria-hidden="true"><\/span><span id="homebrandcopy"><span id="homebrandname">Facilitator<\/span><span id="homeversion"><\/span><\/span><\/div>\s*<div id="homeplot"><\/div><div id="homelimits" hidden><\/div>\s*<\/div><\/section>/);
+  assert.match(pane, /<section id="home" aria-label="Home"><div id="homestack">\s*<div id="homebrand"><span id="homemarkbox"><button id="homesetbtn" class="qn-glass" type="button" aria-label="Settings" aria-haspopup="true"><\/button><span id="homemark" aria-hidden="true"><\/span><\/span><span id="homebrandcopy"><span id="homebrandname">Facilitator<\/span><span id="homeversion"><\/span><\/span><\/div>\s*<div id="homeplot"><\/div><div id="homelimits" hidden><\/div>\s*<\/div><\/section>/);
   assert.doesNotMatch(PHONE, /<script src="\/home-widgets\.js">/);
   assert.doesNotMatch(PHONE, /<link[^>]*home-widgets\.css/);
   const rules = rulesOf(PHONE);
