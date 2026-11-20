@@ -246,3 +246,19 @@ test("an open question outlasts a restart, and a board saved with older links re
   assert.ok(!("asks" in (await cardOf(q))!), "no stamps, no question");
   assert.deepEqual((await linksOf(q)).map(l => l.id), [w], "the links read as before");
 });
+
+test("a board saved with answered questions keeps them nested, and lets go of one it saved in Done", async () => {
+  const kept = await pair("h");
+  const shut = await pair("i");
+  await board.restart(async () => {
+    const state = await saved();
+    for (const b of state.boxes) for (const l of b.links || []) if (l.asked) l.answered = l.asked + 1;
+    Object.assign(state.boxes.find(b => b.id === shut.q)!, { done: true });
+    await writeFile(path.join(board.data, "state.json"), JSON.stringify(state));
+  });
+  assert.equal((await asksOf(kept.q))?.to, kept.w, "answered before the upgrade, still nested");
+  assert.ok(!("asks" in (await cardOf(shut.q))!), "saved in Done: the join has ended");
+  assert.ok(!("asked" in ((await storedLinks(shut.q))[0] || {})));
+  await mustAgent(`/doing?box=${shut.q}`);
+  assert.ok(!("asks" in (await cardOf(shut.q))!), "back in Doing, it stands alone");
+});

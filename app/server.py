@@ -5329,6 +5329,13 @@ def _migrate() -> None:
     # a reminder's post waiting among a card's messages (2026-11-06): moved to
     # the card's reminder queue, where a reminder that goes off waits now
     _move_reminder_posts()
+    # question cards (2026-11-20): the join to the card asked about now holds after the
+    # person answers and ends when the question card is marked Done (_end_asks), so a
+    # question card a board of v0.5.72 or before saved in Done lets go of its question
+    # here, and stands alone if it is brought back to Doing
+    for b in _state["boxes"]:
+        if b.get("done"):
+            _end_asks(b)
     _state["boxes"] = [b for b in _state["boxes"] if id(b) not in binned]
     # a move held for the person while a card was green (2026-11-15): the
     # person's press goes at once now, and a card put away after writing to it
