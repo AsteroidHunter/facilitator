@@ -3661,7 +3661,8 @@ function shownName(name: unknown){
     const before = AGENT_NAME_OLD.exec(part);
     if (before) return before[1] + "-" + before[2] + "-" + before[3];
     const oldest = AGENT_NAME_OLDEST.exec(part);
-    return oldest ? oldest[1] + "-" + oldest[2] + "-" + String(oldest[3] === undefined ? 1 : Number(oldest[3])) : part;
+    // the count with no leading zeros, as Python's int reads it, and every digit kept however long it is
+    return oldest ? oldest[1] + "-" + oldest[2] + "-" + (oldest[3] === undefined ? "1" : oldest[3].replace(/^0+(?=[0-9])/, "")) : part;
   }).join("/");
 }
 

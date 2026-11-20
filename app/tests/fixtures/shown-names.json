@@ -295,6 +295,16 @@
    "real": "opus-irm15.",
    "shown": "opus-irm15.",
    "why": "a dot with no number, in the first form"
+  },
+  {
+   "real": "opus-irm15.007",
+   "shown": "opus-15-7",
+   "why": "the first form's count is read as a number, with no leading zeros"
+  },
+  {
+   "real": "opus-irm15.12345678901234567890",
+   "shown": "opus-15-12345678901234567890",
+   "why": "the first form's count keeps every digit, however long it is"
   }
  ]
 }

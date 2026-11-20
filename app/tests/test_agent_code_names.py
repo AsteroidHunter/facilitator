@@ -37,6 +37,7 @@ opus-19-1 (shown_name).
 import calendar
 import datetime
 import json
+import re
 import sys
 import time
 import unittest
@@ -490,6 +491,18 @@ class ShownName(unittest.TestCase):
         for other in ("opus-irm-19-0", "opus-irm-32-4", "opus-irm32", "Opus-irm-19-3", "facilitator-opus-20261106_221351Z"):
             self.assertFalse(agent_names.is_code_name(other), other)
             self.assertEqual(agent_names.shown_name(other), other)
+
+    def test_the_runbook_tells_agents_how_an_older_form_is_shown(self):
+        # RUNBOOK.md, Agents the operator starts: each older name it gives, `real` as `shown`, is shown so
+        runbook = (HERE.parent / "RUNBOOK.md").read_text(encoding="utf-8")
+        said = next(line for line in runbook.splitlines() if "Names given before this form" in line)
+        older = said[said.index("Names given before this form"):]
+        self.assertNotIn("shown as stored", older)
+        pairs = re.findall(r"`([^`]+)`(?:, the first of its day,)? as `([^`]+)`", older)
+        self.assertEqual(len(pairs), 4, pairs)
+        for real, shown in pairs:
+            self.assertTrue(agent_names.is_code_name(real), real)
+            self.assertEqual(agent_names.shown_name(real), shown, real)
 
 
 if __name__ == "__main__":
