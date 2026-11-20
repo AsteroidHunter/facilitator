@@ -6300,6 +6300,7 @@ function sentLaunch(el: Partial<CardParts>, text: string, route: string, dictate
   el.sendGuard = Infinity;
   syncSent(el, el.sentItems, true);
   draftSave(draftCardOf(el));   // kept until the board has it (draftUnsent)
+  sendHoldPress(sentBox(item), item.op);   // the card goes grey now, as the board will turn it
   return item;
 }
 // a send pressed while speech to text still had words for the box is drawn at the press with the
@@ -6330,6 +6331,7 @@ function sentAway(el: Partial<CardParts>, item: SentItem){
   sentSettled(el);
   syncSent(el, el.sentItems);
   draftSave(draftCardOf(el));
+  sendHoldDone(sentBox(item), item.op, false);
 }
 function sentSettled(el: Partial<CardParts>){
   el.sendsOut = Math.max(0, (el.sendsOut || 0) - 1);
@@ -6343,6 +6345,7 @@ function sentLanded(el: Partial<CardParts>, item: SentItem){
   sentSettled(el);
   syncSent(el, el.sentItems!);
   draftSave(draftCardOf(el));
+  sendHoldDone(sentBox(item), item.op, true);   // the grey stays until a reading asked for after this
   // the next send's saved words are worked out on the board's list as it is now
   if (item.route) sentCursesRead();
 }
@@ -6377,6 +6380,7 @@ function sentFailed(el: Partial<CardParts>, item: SentItem, refused: boolean){
   el.sentHeld = [...(el.sentHeld || []), item];
   sentSettled(el);
   syncSent(el, el.sentItems);
+  sendHoldDone(sentBox(item), item.op, false);   // not sent: the card is back as the board has it
 }
 function sentHeldOut(el: Partial<CardParts>, item: SentItem){
   el.sentHeld = (el.sentHeld || []).filter(m => m !== item);
@@ -6391,6 +6395,7 @@ async function sentRetry(el: Partial<CardParts>, item: SentItem){
   el.sendsOut = (el.sendsOut || 0) + 1;
   el.sendGuard = Infinity;
   syncSent(el, el.sentItems);
+  sendHoldPress(sentBox(item), item.op);   // sent again: grey again
   const result = await sentTry(item);
   if (result === "landed"){
     sentLanded(el, item);
@@ -9043,7 +9048,7 @@ function holdFlags<S extends HostState>(state: S): S{
   if (!state || !Array.isArray(state.boxes)) return state;
   const asked = state.fetchedAt || 0;
   flagDrawing = true;
-  try { holdFlagsPass(state, asked); } finally { flagDrawing = false; }
+  try { holdFlagsPass(state, asked); holdSendsPass(state, asked); } finally { flagDrawing = false; }
   return state;
 }
 function holdFlagsPass(state: HostState, asked: number){
@@ -9079,6 +9084,83 @@ function holdFlagsPass(state: HostState, asked: number){
     b.state = cardState({ ...b, state: !b.done && !b.parked ? live : null });
     hold.boxRef = b;
   }
+}
+
+// ---- a card kept grey from the press of a send ---------------------------------------
+// A card waiting on the reader turns grey the moment a send is pressed, as the board will turn it
+// when it has the message, and no reading may take the grey away before that is true: the board
+// saves the message in a moment, but a reading of it can take seconds on a slow link, and one asked
+// for before the board had the message knows nothing of it and would bring the yellow back. The
+// card keeps the grey from the press until a reading asked for after the board confirmed the message
+// has been drawn, and that reading's word is the card's from then on, whatever it is: the agent may
+// have answered by then. While a send is still being tried the board has not confirmed it, so no
+// reading ends the hold (the phone keeps trying while it is offline); a send the board refused, or
+// that nobody is trying any more, gives the card back at once. Only a card that was waiting on the
+// reader turns grey: one already grey, green, done or deferred is left as the board has it.
+// Grey is the whole of what the board writes at a send, because the lists sort by it too: the card
+// is queued, the ball is with the agent, the message is pending and the card's turn stamp is the
+// moment of the send. So the card also sorts among the grey ones from the press, and an arrow
+// stepped from the card next to it passes over it as it will once the board has caught up, rather
+// than landing on it and then watching it drop to the foot of the list under the reader
+// The sends out are kept by their operation ids, the same ones the board answers to
+const sendHolds: Record<string, SendHold> = {};   // card id -> the sends this page has out for it
+function holdSendsPass(state: HostState, asked: number){
+  for (const id of Object.keys(sendHolds)){
+    const hold = sendHolds[id];
+    const b = state.boxes.find(x => x.id === id);
+    if (!b){ delete sendHolds[id]; continue; }   // the card is gone and so is the grey
+    // a card this page has not already written into is the reading's own word for it; a redraw
+    // of the same cards carries none, and a hold is never judged by a word its reading did not bring
+    if (hold.boxRef !== b){
+      if (!hold.out.size && asked >= hold.guard){ delete sendHolds[id]; continue; }   // the board's word, asked for after it had the message
+      hold.truth = { state: b.state, pending: b.pending, ball: b.ball, ts: b.ts };
+      const shown = cardState(b);
+      hold.grey = shown === "yours" || shown === "new";
+    }
+    if (hold.grey){
+      b.state = "queued";
+      b.ball = "me";
+      if (!(b.pending! > 0)) b.pending = 1;   // the board counts the message it is holding for the agent
+      b.ts = Math.max(b.ts || 0, hold.stamp);   // and stamps the card with the moment of the send
+    }
+    hold.boxRef = b;
+  }
+}
+// the send is pressed: the card goes grey on screen now. The card keeps its place in the list
+// (holdListOrder) from a copy taken before this, so it is called after it
+function sendHoldPress(id: string | null, op: string | undefined){
+  if (!id || !op) return;
+  const hold = sendHolds[id] || (sendHolds[id] = { id, out: new Set(), guard: 0, grey: false, stamp: 0, truth: null, boxRef: null });
+  const fresh = !hold.out.size && !hold.guard && !hold.boxRef;
+  hold.out.add(op);
+  hold.stamp = serverNow() || Date.now() / 1000;   // the board's clock, as the board stamps a send
+  if (hold.grey && hold.boxRef) hold.boxRef.ts = hold.stamp;
+  if (fresh) sendHoldRepaint();
+}
+// the send is over, one way or the other: confirmed by the board (landed), which starts the wait for a
+// reading asked for after this moment, or never to be (refused, taken back, no longer tried), which
+// gives the card back at once unless another send of it has reached the board
+function sendHoldDone(id: string | null, op: string | undefined, landed: boolean){
+  const hold = id && op ? sendHolds[id] : null;
+  if (!hold || !hold.out.delete(op!)) return;
+  if (landed) hold.guard = Date.now();
+  if (hold.out.size || hold.guard) return;
+  delete sendHolds[id!];
+  const b = hold.boxRef;
+  if (b && hold.grey && hold.truth){
+    b.state = hold.truth.state; b.pending = hold.truth.pending; b.ball = hold.truth.ball; b.ts = hold.truth.ts;
+  }
+  sendHoldRepaint();
+}
+// the card on screen and the list drawn again, the sections off screen left to the next reading as a close does
+function sendHoldRepaint(){
+  tikShownOnly = true;
+  try { flagRepaint(); } finally { tikShownOnly = false; }
+}
+// the card a send is for, as its route names it (/send?box=ID); none for the onboarding's own, which has no route
+function sentBox(item: SentItem){
+  const found = /[?&]box=([^&]*)/.exec(item.route || "");
+  return found ? decodeURIComponent(found[1]) : null;
 }
 
 // Closing participates in the same ordering as docking and deferring.

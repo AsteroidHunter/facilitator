@@ -968,6 +968,7 @@ function resendOp(op: PhoneOp){
   op.state = "pending"; op.waiting = true; op.tries = 0; op.since = Date.now();
   saveOps();
   drawOpState(op);
+  if (op.kind === "send") sendHoldPress(op.box, op.id);   // out again: the card is grey again
   runOps(laneOf(op));
 }
 // the cross. one the board refused, or has no record of inside the window where
@@ -1356,7 +1357,10 @@ function applyOp(op: PhoneOp, result: OpResult){
   ops = ops.filter(o => o !== op);
   saveOps();
   try {
-    if (op.kind === "send") landSend(op, result); else landCreate(op, result);
+    if (op.kind === "send"){
+      sendHoldDone(op.box, op.id, true);   // the grey stays until a reading asked for after this
+      landSend(op, result);
+    } else landCreate(op, result);
     // A concurrent poll can have inserted the card before this response lands.
     // In that case makeBox did not see the transient record; close insertion
     // honestly at the already-present card, then begin readiness at this point.
@@ -1401,6 +1405,7 @@ function markUnsure(op: PhoneOp, why: string){
     drawCreatePending();
     if (why !== CREATE_MOVED_ON) drawerNote("Could not confirm the card was made; it will show here if it was");
   } else {
+    sendHoldDone(op.box, op.id, false);   // no longer tried: the card is back as the board has it
     const el = els[op.box];
     if (el) drawSent(el, op.box);
   }
@@ -1427,6 +1432,7 @@ function failOp(op: PhoneOp, why: string, by?: string){
     if (was !== CREATE_MOVED_ON) drawerNote("The card could not be made: " + why,
       op.refused ? { step: "card: the board turned it down", reason: "The card could not be made: " + why, error: why } : null);
   } else {
+    sendHoldDone(op.box, op.id, false);   // refused: the card is yellow again at once
     const el = els[op.box];
     if (el) drawSent(el, op.box);
   }
@@ -1484,6 +1490,7 @@ function landCreate(op: PhoneOp, result: OpResult){
 function takeBack(op: PhoneSendOp){
   ops = ops.filter(o => o !== op);
   saveOps();
+  sendHoldDone(op.box, op.id, false);
   const el = ensureCard(op.box);
   if (!el) return;
   el.ta.value = el.ta.value.trim() ? el.ta.value.trimEnd() + "\n\n" + op.text : op.text;
@@ -1589,6 +1596,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     drawSent(el, id, true);
     motion?.play();
     if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
+    sendHoldPress(id, op.id);   // the card goes grey now, as the board will turn it
     runOps(laneOf(op));   // the lane stops at it: its last words are not in
     endPhoneTrace(trace, { box: id, outcome: "waiting for words" });
     return op;
@@ -1630,6 +1638,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
   drawSent(el, id, true);
   motion?.play();
   if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
+  sendHoldPress(id, op.id);   // the card goes grey now, as the board will turn it
   runOps(laneOf(op));
   endPhoneTrace(trace, { op: op.id, box: id }, null, true);
   return op;
@@ -1647,6 +1656,7 @@ function fillHeldSend(op: PhoneSendOp, held: WordsHeld, words: string, place: st
   if (!said.text){
     ops = ops.filter(o => o !== op);
     saveOps();
+    sendHoldDone(id, op.id, false);
     if (phoneEnterAgain && phoneEnterAgain.op === op) clearPhoneEnterAgain(phoneEnterAgain);
     const own = els[id];
     if (own) drawSent(own, id);
