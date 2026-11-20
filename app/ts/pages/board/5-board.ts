@@ -2248,7 +2248,7 @@ function nav(dx: number, dy: number, opts?: { focus?: boolean }){
     const oi = Math.min(Math.max(projects.indexOf(activeProject) + dy, 0), projects.length - 1);
     if (projects[oi] !== activeProject) setTab(projects[oi]);
   } else if (dx){
-    const pool = viewPool(st);
+    const pool = walkOrder(st, viewPool(st));   // the pinned strip first, as the list shows it
     if (!pool.length) return;
     const i = pool.findIndex(b => b.id === selectedId);
     const pick = pool[(i + dx + pool.length) % pool.length];

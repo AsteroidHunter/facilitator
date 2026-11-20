@@ -6118,7 +6118,8 @@ function navigationPool(state: PhoneBoard, anchorId = selectedId, real = false){
 }
 
 function cardStepTarget(dir: number){
-  const pool = lastState ? navigationPool(lastState) : [];
+  // the pinned strip first, as the list shows it (walkOrder, card-logic.js)
+  const pool = lastState ? walkOrder(lastState, navigationPool(lastState)) : [];
   if (!pool.length) return null;
   const at = pool.findIndex(b => b.id === selectedId);
   return pool[(at + dir + pool.length) % pool.length] || null;
@@ -6480,7 +6481,8 @@ const menuShortcutActions: ShortcutActions = {
   drawerWalk(e, shortcut){
     if (!drawerOpen() || phoneShortcutTyping(e.target)) return;
     e.preventDefault();
-    const rows = drawerRows();
+    // the pinned strip's rows first, then the section's, as the list shows them
+    const rows = [...document.querySelectorAll<HTMLElement>("#tikpins > .trow"), ...drawerRows()];
     if (!rows.length) return;
     const at = rows.findIndex(r => r.dataset.id === selectedId);
     const to = at < 0 ? (shortcut.value > 0 ? 0 : rows.length - 1)
@@ -7528,9 +7530,13 @@ if (macHost) {
 {
   const list = document.getElementById("tiklist");
   // the lift of the finger that opened the menu ends in a click on the ticket: taken, so it
-  // neither opens the card nor shuts the list
+  // neither opens the card nor shuts the list. a phone that sends no click after a long press
+  // leaves the next one to be a press on the menu itself, which is the reader's and goes through
   const swallow = () => {
-    const take = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+    const take = (e: Event) => {
+      if ((e.target as Element | null)?.closest?.(".pinlayer .pinmenu")) return;
+      e.preventDefault(); e.stopPropagation();
+    };
     document.addEventListener("click", take, { capture: true, once: true });
     setTimeout(() => document.removeEventListener("click", take, true), 700);
   };
@@ -7542,6 +7548,10 @@ if (macHost) {
     const t = e.touches[0];
     pinPress = { id: row.dataset.id!, x: t.clientX, y: t.clientY, timer: setTimeout(() => {
       pinPress = null;
+      // a finger already pulling the list shut is no long press; one held still is the menu's
+      // from here, and moved after this it no longer pulls the list shut
+      if (document.body.classList.contains("menudrag")) return;
+      cancelMenuDrag(tickets);
       swallow();
       pinMenuOpen(row);
     }, PIN_PRESS_MS) };

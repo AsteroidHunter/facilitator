@@ -9211,6 +9211,13 @@ function pinnedPool(state, pool){
 }
 // a section's cards without the ones the strip holds
 function unpinnedPool(pool){ return pool.filter(b => !pinnedCard(b)); }
+// the cards the arrows and a swipe across the card walk, in the order the list shows them: the
+// strip first, whichever section each of its cards is in, then the section's cards it does not
+// hold (pool, the section's cards in their order), so a step never jumps from the list up into
+// the strip and back down again
+function walkOrder(state, pool){
+  return [...pinnedPool(state), ...unpinnedPool(pool)];
+}
 // whether the card is pinned as the page shows it this moment
 function pinShown(id){
   const b = typeof lastState === "undefined" ? null : lastState?.boxes.find(x => x.id === id);

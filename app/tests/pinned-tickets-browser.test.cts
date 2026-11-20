@@ -332,6 +332,26 @@ test("Mac: the strip holds the pinned cards from every section, in the order the
   await close({ page });
 });
 
+test("Mac: the arrows walk the list as it shows, the strip's rows first, from any section, then the section's", async () => {
+  await unpinAll();
+  const { page } = await mac();
+  for (const name of ["Golf docked", "Charlie card"]) { await api(`/pin?box=${cards[name]}&v=1`); await settle(30); }
+  await stripShown(page, ["Golf docked", "Charlie card"]);
+  const shown = () => page.evaluate(() => document.querySelector(".box.sel .title")!.textContent);
+  const firstListed = (await listTitles(page))[0];
+  await openByClick(page, "Charlie card");
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("ArrowRight");
+  await page.waitForFunction((t: string) => document.querySelector(".box.sel .title")?.textContent === t, { timeout: 4000 }, firstListed)
+    .catch(async () => { throw new Error("right from the strip's last row went to " + await shown() + ", not the list's first, " + firstListed); });
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForFunction(() => document.querySelector(".box.sel .title")?.textContent === "Charlie card", { timeout: 4000 });
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForFunction(() => document.querySelector(".box.sel .title")?.textContent === "Golf docked", { timeout: 4000 })
+    .catch(async () => { throw new Error("left from the strip's second row went to " + await shown()); });
+  await close({ page });
+});
+
 test("Mac: the gap from the names to the strip and the gap from the strip to the list are the one size, whichever row is open", async () => {
   await unpinAll();
   const { page } = await mac(MAC2);
@@ -429,6 +449,38 @@ test("phone: a long press on a ticket offers Pin, on a pinned one Unpin, and a t
   await touch("touchStart", un.x, un.y); await settle(60); await touch("touchEnd");
   await stripShown(page, []);
   assert.deepEqual(await pins(), []);
+  await close({ page });
+});
+
+test("phone: a tap on Pin straight after the finger that held the ticket lifts is taken, and the list does not follow a held finger that moves", async () => {
+  await unpinAll();
+  const { page, cdp } = await phone();
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", x = 0, y = 0) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+  const layer = () => page.evaluate(() => !!document.querySelector(".pinlayer"));
+  await settle(400);
+  // held, the menu comes, and Pin pressed the moment the finger lifts pins the card, whether or not the phone
+  // sent a click for the lift
+  let at = (await pinSpot(page, "Charlie card")).title;
+  await touch("touchStart", at.x, at.y); await settle(560);
+  assert.ok(await layer(), "the menu came");
+  await touch("touchEnd");
+  await page.evaluate(() => document.querySelector<HTMLElement>(".pinlayer .pinrow")!.click());
+  await stripShown(page, ["Charlie card"]);
+  assert.equal(await layer(), false, "the menu is put away");
+  // held again, then slid sideways as a finger pulling the list shut would: the list stays where it is
+  at = (await pinSpot(page, "Delta card")).title;
+  await touch("touchStart", at.x, at.y); await settle(560);
+  assert.ok(await layer(), "the menu came again");
+  let dragged = false;
+  for (let dx = 10; dx <= 120; dx += 10) {
+    await touch("touchMove", at.x - dx, at.y); await settle(16);
+    dragged ||= await page.evaluate(() => document.body.classList.contains("menudrag"));
+  }
+  await touch("touchEnd"); await settle(400);
+  assert.equal(dragged, false, "the list did not follow the finger");
+  assert.equal(await page.evaluate(() => document.getElementById("tickets")!.classList.contains("open")), true, "the list is still out");
+  assert.ok(await layer(), "and the menu still offers Pin");
+  await page.evaluate(() => document.querySelector<HTMLElement>(".pinshade")!.click());
   await close({ page });
 });
 

@@ -69,12 +69,29 @@ test("a section lists the cards the strip does not hold, so a card stands in one
   const boxes = [card("a"), card("b", { pinnedTs: 5 }), card("c"), card("d", { pinnedTs: 6, docked: true })];
   const { sandbox, state } = logicWith(boxes);
   const doing = sandbox.viewPoolFor(state, "todo"), docked = sandbox.viewPoolFor(state, "docked");
-  assert.deepEqual(ids(doing), ["a", "b", "c"], "the pool the keys walk is whole");
+  assert.deepEqual(ids(doing), ["a", "b", "c"], "the section's own pool is whole");
   assert.deepEqual(ids(sandbox.unpinnedPool(doing)), ["a", "c"]);
   assert.deepEqual(ids(docked), ["d"]);
   assert.deepEqual(ids(sandbox.unpinnedPool(docked)), [], "a section of pinned cards only is empty of rows");
   // the phone reads the strip off the pool it has already put in order
   assert.deepEqual(ids(sandbox.pinnedPool(state, sandbox.poolOf(state))), ["b", "d"]);
+});
+
+test("the arrows and a swipe walk the list as it shows: the strip first, from any section, then the section's other cards", () => {
+  const boxes = [card("a"), card("b", { pinnedTs: 9 }), card("c"), card("d", { pinnedTs: 6, docked: true }), card("e"),
+                 card("f", { pinnedTs: 7, project: "elsewhere" })];
+  const { sandbox, state } = logicWith(boxes);
+  const doing = sandbox.viewPoolFor(state, "todo");
+  assert.deepEqual(ids(sandbox.walkOrder(state, doing)), ["d", "b", "a", "c", "e"], "the strip's rows, oldest pin first, then the list's");
+  assert.deepEqual(ids(sandbox.walkOrder(state, sandbox.viewPoolFor(state, "docked"))), ["d", "b"], "every section walks the same strip");
+  // with no pin the walk is the section as it always was
+  const plain = logicWith([card("a"), card("b"), card("c")]);
+  const pool = plain.sandbox.viewPoolFor(plain.state, "todo");
+  assert.deepEqual(ids(plain.sandbox.walkOrder(plain.state, pool)), ids(pool));
+  // the Mac's arrows, the phone's swipe and keys, and the phone's keys down the open list all walk it
+  assert.match(MAC, /const pool = walkOrder\(st, viewPool\(st\)\);/);
+  assert.match(PHONE, /const pool = lastState \? walkOrder\(lastState, navigationPool\(lastState\)\) : \[\];/);
+  assert.match(PHONE, /const rows = \[\.\.\.document\.querySelectorAll\("#tikpins > \.trow"\), \.\.\.drawerRows\(\)\];/);
 });
 
 test("a pin is shown on screen at once, sent once, and not taken back by a reading asked before the board answered", async () => {
