@@ -4,7 +4,16 @@
 // without ever storing the file twice, what happens to a file the board
 // refuses, a send pressed while a file is still on its way, and the plus
 // opening the picker on every tap. A copied server on a free port pair in a
-// temp folder, and an owned headless Chrome at 375 x 812, scale 3, touch on.
+// temp folder, read at 375 x 812, scale 3, touch on.
+//
+// BROWSER TEST. Nothing here launches a browser. It connects to a Chrome already
+// running with a remote debugging port (CHROME_CDP_URL, http://127.0.0.1:9222 by
+// default), makes each tab it reads in the background (Target.createTarget,
+// background), tells that tab it has the focus (which is also what lets a hidden
+// tab draw its frames), never brings one forward, and closes the tabs it made.
+// Every page is silenced before it loads and the copy board's chime is muted, and
+// the file picker is caught on every page from the start, so no picker of the
+// system's ever opens.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { before, after, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
@@ -18,11 +27,14 @@ const { REST }: import("./phone-rest-geometry.cts").Api = require("./phone-rest-
 const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
-const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CDP_URL = process.env.CHROME_CDP_URL || "http://127.0.0.1:9222";
 const PHONE = { width: 375, height: 812, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const PDF = "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
 let outer: string, uploads: string, origin: string, child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>, browser: import("puppeteer-core").Browser, cards = 0;
+// the browser's own session, where background tabs are made, and the tabs this file made and has not closed
+let session: import("puppeteer-core").CDPSession | null = null;
+const made = new Set<string>();
 const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
 // the page lays out at REST of a design length, so a design length of n stands n * REST wide
 const near = (actual: number, design: number, message: string, tolerance = 0.1) =>
@@ -61,21 +73,56 @@ before(async () => {
     if (Date.now() > deadline) throw new Error("Fixture did not start: " + output);
     await pause(25);
   }
-  browser = await puppeteer.launch({ executablePath: CHROME, headless: true,
-    args: ["--disable-background-networking", "--no-first-run"] });
+  // the copy board's chime is muted before any page of it loads
+  await fetch(origin + "/settings", { method: "POST", body: JSON.stringify({ chimemuted: "1" }) });
+  try {
+    browser = await puppeteer.connect({ browserURL: CDP_URL, defaultViewport: null });
+  } catch (error) {
+    throw new Error("could not connect to a running browser at " + CDP_URL + ". Nothing here launches one: " +
+      "start Chrome with a remote debugging port and point CHROME_CDP_URL at it. " + (error as Error).message);
+  }
+  session = await browser.target().createCDPSession();
 });
 
 after(async () => {
-  if (browser) await browser.close();
+  // only the tabs this file made are closed; the browser is left standing as it was found
+  for (const targetId of made) { try { await session!.send("Target.closeTarget", { targetId }); } catch {} }
+  if (session) { try { await session.detach(); } catch {} }
+  if (browser) await browser.disconnect();
   if (child && child.exitCode === null) { child.kill("SIGTERM"); await once(child, "exit"); }
   if (outer) await rm(outer, { recursive: true, force: true });
 });
+
+// a page that makes no sound: its media play nothing and nothing it builds in the audio graph reaches the speakers
+function silence() {
+  HTMLMediaElement.prototype.play = () => Promise.resolve();
+  const connect: (this: AudioNode, ...args: unknown[]) => unknown = AudioNode.prototype.connect as never;
+  AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]) {
+    return args[0] instanceof AudioDestinationNode ? args[0] : connect.apply(this, args);
+  } as never;
+}
+// a tab of its own in the running browser, made in the background on a blank page that names it
+async function backgroundPage() {
+  const nonce = "phoneattach" + Date.now().toString(36) + made.size.toString(36);
+  const found = browser.waitForTarget(target => target.url().includes(nonce), { timeout: 30000 });
+  const { targetId } = await session!.send("Target.createTarget", { url: "about:blank#" + nonce, background: true, newWindow: false });
+  made.add(targetId);
+  const page = await (await found).page() as PhoneAttachmentsBrowserPage;
+  page.targetId = targetId;
+  const own = await page.createCDPSession();
+  // the tab is told it has the focus: a setting on this one tab that moves no window and brings nothing forward
+  await own.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  // and every file picker it asks for is caught here, so none of the system's opens
+  await own.send("Page.setInterceptFileChooserDialog", { enabled: true });
+  await page.evaluateOnNewDocument(silence);
+  return page;
+}
 
 // a fresh card on the phone page, with every request the page makes counted and
 // the uploads held back while `hold` is set
 async function openCard(title?: string) {
   const id = (await (await fetch(origin + "/create?project=facilitator", { method: "POST", body: title || "Tray card " + (++cards) })).json()).id;
-  const page = await browser.newPage() as PhoneAttachmentsBrowserPage;
+  const page = await backgroundPage();
   page.errors = [];
   page.requests = [];
   page.hold = null;
@@ -99,6 +146,7 @@ async function openCard(title?: string) {
 }
 async function closePage(page: PhoneAttachmentsBrowserPage) {
   await page.close();
+  made.delete(page.targetId);
   assert.deepEqual(page.errors, [], "uncaught browser error");
 }
 // the files the page picks, made in the page and handed to the tray
@@ -291,8 +339,9 @@ test("a try that is cut is tried again on its own, and the file is stored once",
     assert.match(item.url, /^\/uploads\/\d+-retry-once\.pdf$/);
     assert.equal(await page.evaluate(id => els[id].ta.value, id), "Draft before upload");
     assert.equal((await kept("retry-once.pdf")).length, 1);
-    // the second try asked the board about the first before sending it again
-    assert.deepEqual(page.requests.filter(r => r.includes("/upload")).map(r => r.split("?")[0]), ["GET /upload", "POST /upload"]);
+    // the second try asked the board about the first before sending it again (the board's /upload
+    // alone: a file an earlier card keeps in its draft is fetched from /uploads/ to draw its square)
+    assert.deepEqual(page.requests.map(r => r.split("?")[0]).filter(r => / \/upload$/.test(r)), ["GET /upload", "POST /upload"]);
   } finally { await closePage(page); }
 });
 
