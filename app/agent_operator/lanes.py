@@ -3181,7 +3181,6 @@ class Orchestrator:
         with self._ask_lock:
             return self._owed.pop(card, [])
 
-    # -- work that ended after its turn closed
     # -- the cards with work running, which the board paints green (see the top of this file)
     def _live(self):
         """The set of cards with work running may have changed: the lane's sender is woken (Lanes.live_changed),
@@ -3269,6 +3268,7 @@ class Orchestrator:
         else:
             self._telling.pop(card, None)
 
+    # -- work that ended after its turn closed
     def _late(self, update, tag):
         """A tool call ended with no turn open (on the client's reader thread):
         for an agent that never starts a turn by itself (Codex), it is gathered
