@@ -61,6 +61,12 @@ body{background:var(--paper); color:var(--ink); font:13px/1.4 var(--inter); curs
 #again[hidden]{display:none}
 #again:active{opacity:.85}
 #again:disabled{opacity:.5}
+/* the phone's box (html.phone, mode=phone in the query) lies over the board as Settings does. the view has no colour of its
+   own, so the board shows through, under the board's ink at 24% (the shade of Settings' veil), and the box stands in the
+   middle with its buttons under it, with no logo and no version above it and no room kept under the buttons for a report's
+   line, which a phone run never has, so that the box and its buttons stand in the middle of the window */
+html.phone body{background:color-mix(in srgb, var(--ink) 24%, transparent)}
+html.phone #homebrand, html.phone #reportdone{display:none}
 /* the phone's box (Set up your phone, mode=phone in the query) is the person's to put away: its Close stands under the
    box from the start, beside the button that appears once the steps have ended (Try again, or Done), and wears the
    report button's secondary face. the installer's box has none */

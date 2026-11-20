@@ -23,7 +23,8 @@
 // the box showed (setupReport) from the app itself (failure-report.js): the page asks to
 // see it and to send it, and the report is built here from the run's own output, never
 // from the page. the installer's shell is ended like any terminal job when the app quits.
-// the same box also runs the phone's steps (Set up your phone, from the bar's round button and Settings; show(true)):
+// the same box also runs the phone's steps (Set up your phone, from the bar's round button and Settings; show(true)), laid
+// over the board as Settings is, which stays in view behind it under the board's ink at 24%, with no logo above the box:
 // in place of install.sh the folder's app/phone-setup.sh runs, `facilitator bridge setup` and then `facilitator
 // bridge on` with its QR code, or only the second for a phone already set up. there the box is the person's to put
 // away: it carries a Close at every moment, a run that ends well keeps the code on show with Done, any other end
@@ -44,6 +45,9 @@ const PAGE = app.isPackaged ? path.join(process.resourcesPath, "setup", "setup.h
 const VENDOR = app.isPackaged ? path.join(process.resourcesPath, "terminal", "vendor")
                               : path.resolve(__dirname, "..", "..", "shared", "terminal", "vendor");
 const PRELOAD = path.join(__dirname, "setup", "setup-preload.js");
+
+// the phone's box lies over the board: its view has no colour of its own, as the terminal's panel and its shade have none
+const CLEAR = "#00000000";
 
 const OUTPUT_KEPT = 65536;   // characters of the run's output kept for a report: far more than its last lines
 
@@ -160,7 +164,7 @@ class SetupView {
     this.view = new WebContentsView({
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: PRELOAD, spellcheck: false },
     });
-    this.view.setBackgroundColor(PAPER);
+    this.view.setBackgroundColor(phone ? CLEAR : PAPER);
     const wc = this.view.webContents;
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
     wc.on("will-navigate", event => event.preventDefault());
@@ -169,8 +173,11 @@ class SetupView {
     this.log({ kind: "setup", event: "shown", ...(phone ? { phone: true } : {}) });
     // the sign-in box's layout constants go in the query, beside the vendor folder and the version; the phone's box
     // says so (mode), which gives the page its Close
-    return wc.loadFile(PAGE, { query: { vendor: VENDOR, version: this.version ? "v" + this.version : "", layout: JSON.stringify(SIGN_IN_LAYOUT),
-                                        ...(phone ? { mode: "phone" } : {}) } }).catch(() => {});
+    const loaded = wc.loadFile(PAGE, { query: { vendor: VENDOR, version: this.version ? "v" + this.version : "", layout: JSON.stringify(SIGN_IN_LAYOUT),
+                                                ...(phone ? { mode: "phone" } : {}) } }).catch(() => {});
+    // the board had the keys when the box came over it: the box takes them, for the installer's questions
+    if (phone) loaded.then(() => { if (this.view && this.view.webContents === wc && !wc.isDestroyed()) wc.focus(); });
+    return loaded;
   }
 
   run(size: { cols?: number; rows?: number }) {

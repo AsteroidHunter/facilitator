@@ -1163,6 +1163,7 @@ async function phoneBox() {
   Object.assign(els.term, { clientWidth: 59 * 10 + 36, clientHeight: 30 * 20 + 32, firstElementChild: { style: {} } });
   let listen: (message: any) => void = () => {};
   const properties: Record<string, string> = {};
+  const classes: string[] = [];
   const calls: string[] = [];
   class Terminal {
     cols = 80; rows = 24; options: any;
@@ -1176,7 +1177,8 @@ async function phoneBox() {
   const document = {
     getElementById: (id: string) => els[id],
     createElement: (tag: string) => fakeElement(tag),
-    documentElement: { style: { setProperty: (name: string, value: string) => { properties[name] = value; } } },
+    documentElement: { style: { setProperty: (name: string, value: string) => { properties[name] = value; } },
+                       classList: { add: (name: string) => { classes.push(name); } } },
     head: { appendChild: (script: any) => setTimeout(() => script.onload()) },
   };
   runSetupPage({
@@ -1186,7 +1188,7 @@ async function phoneBox() {
   });
   await new Promise(done => setTimeout(done, 20));
   const send = (message: any) => listen(message);
-  return { els, send, properties, calls, terminals };
+  return { els, send, properties, classes, calls, terminals };
 }
 
 test("the phone's box: Close while the steps run and after a stop, Done alone after a good end, and Close again for the next run", async () => {
@@ -1212,8 +1214,9 @@ test("the phone's box: Close while the steps run and after a stop, Done alone af
   assert.equal(box.els.again.hidden, true);
 });
 
-test("the phone's box is wider than the installer's, for a line of 55 cells to stand on one row, and its rows touch for the code", async () => {
+test("the phone's box is wider than the installer's, for a line of 55 cells to stand on one row, its rows touch for the code, and the page is marked as the phone's", async () => {
   const box = await phoneBox();
   assert.equal(box.properties["--boxw"], "646px");
+  assert.deepEqual(box.classes, ["phone"], "the page is the phone's: setup.css lays it over the board with no logo");
   assert.equal(box.terminals[0].options.lineHeight, 1);
 });

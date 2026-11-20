@@ -54,6 +54,8 @@
   const closeButton = document.getElementById("close");
   let finished = false;
   if (phone) {
+    // lies over the board, which shows through under the board's ink at 24%, and carries no logo (setup.css, html.phone)
+    if (root && root.classList) root.classList.add("phone");
     if (root && root.style) root.style.setProperty("--boxw", PHONE_BOX_PX + "px");
     closeButton.hidden = false;
     again.hidden = true;

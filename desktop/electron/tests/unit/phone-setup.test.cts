@@ -35,7 +35,8 @@ function harness({ fail = null as string | null } = {}) {
   const started: { how: string; options: Fake }[] = [];
   const ended: number[] = [];
   const logs: LogLine[] = [];
-  const counts = { removed: 0, closed: 0, focused: 0, done: 0, added: 0 };
+  const counts = { removed: 0, closed: 0, focused: 0, done: 0, added: 0, boxFocused: 0 };
+  const colours: string[] = [];
   let hooks: Fake = null;
   let nextId = 10;
   const views: Fake[] = [];
@@ -46,12 +47,12 @@ function harness({ fail = null as string | null } = {}) {
         setWindowOpenHandler() {}, on() {},
         loadFile: (file: string, options: { query: Record<string, string> }) => { loaded.push({ file, query: options.query }); return Promise.resolve(); },
         isDestroyed: () => false, send: (channel: string, message: SetupMessage) => { assert.equal(channel, "facilitator-setup"); sent.push(message); },
-        close: () => { counts.closed++; }, reload() {},
+        close: () => { counts.closed++; }, reload() {}, focus: () => { counts.boxFocused++; },
       };
       this.webContents = wc;
       views.push(this);
     }
-    setBackgroundColor() {}
+    setBackgroundColor(colour: string) { colours.push(colour); }
     setBounds() {}
   }
   const electron = {
@@ -82,7 +83,7 @@ function harness({ fail = null as string | null } = {}) {
   const from = (wc: Fake = page()) => ({ sender: wc });
   const call = (channel: string, event: Fake = from(), ...args: unknown[]) => handlers.get("facilitator-setup-" + channel)!(event, ...args);
   const exit = (id: number, code: number, signal = 0) => hooks.onExit(id, code, signal);
-  return { view, handlers, loaded, sent, started, ended, logs, counts, call, from, page, exit, views,
+  return { view, handlers, loaded, sent, started, ended, logs, counts, colours, call, from, page, exit, views,
            kinds: () => sent.map(m => m.type) };
 }
 
@@ -267,4 +268,19 @@ test("no name or path of any one Mac is in what this adds", () => {
     const text = read(...file);
     assert.doesNotMatch(text, /\/Users\/|asteroidhunter|Facilitator Uno/, file.join("/"));
   }
+});
+
+test("the phone's box lies over the board: its view has no colour of its own and takes the keys once loaded, over the window's whole size; the installer's keeps the paper", async () => {
+  const phone = harness();
+  await phone.view.show(true);
+  await Promise.resolve();
+  assert.deepEqual(phone.colours, ["#00000000"]);
+  assert.equal(phone.counts.added, 1);
+  assert.equal(phone.counts.boxFocused, 1, "the board had the keys; the box takes them for the questions");
+  const installer = harness();
+  await installer.view.show();
+  await Promise.resolve();
+  assert.equal(installer.colours.length, 1);
+  assert.notEqual(installer.colours[0], "#00000000");
+  assert.equal(installer.counts.boxFocused, 0, "the first-open installer is as it was");
 });
