@@ -10021,7 +10021,7 @@ function glideRows(was: Record<string, number>){
 const PIN_HIT = 7;
 function pinZone(row: Element, x: number, y: number){
   const mark = row.querySelector(":scope > .pinmark");
-  if (!mark) return false;
+  if (!mark || row.parentElement?.classList.contains("qkid")) return false; // a question card wears no pin
   const r = mark.getBoundingClientRect(), size = parseFloat(getComputedStyle(mark, "::before").width) || 12.5;
   const mid = (r.top + r.bottom) / 2;
   return x >= r.left - PIN_HIT && x <= r.left + size + PIN_HIT && y >= mid - size / 2 - PIN_HIT && y <= mid + size / 2 + PIN_HIT;

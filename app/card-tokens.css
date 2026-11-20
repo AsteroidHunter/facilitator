@@ -226,10 +226,10 @@
   background-color:var(--sub); opacity:0; transition:opacity .2s ease;
   -webkit-mask:var(--pin-mask) center / contain no-repeat; mask:var(--pin-mask) center / contain no-repeat;
 }
-/* a question card stands stepped in (.qkid), its joining line drawn in that step: the pin keeps
-   the column every other row's pin has, the list's left margin, so it stands left of the line and
-   never on it, and its box is wider by the step so it still runs on across it to the ticket */
-.qkid > .trow > .pinmark{width:calc(var(--pin-size) + var(--pin-gap) + var(--q-ind))}
+/* a question card (.qkid) wears no pin at all: not at rest, not under the pointer, and the
+   list's pointer script (pinZone) finds no press on it. In the pinned strip it is a plain row
+   outside any .qkid, so it keeps the strip's pin */
+.qkid > .trow > .pinmark{display:none}
 .trow.pinned > .pinmark::before{opacity:var(--pin-op)}
 .trow.donec > .pinmark{display:none}
 :where(.focus .trow:hover:not(.pinned):not(.donec)) > .pinmark::before{opacity:var(--pin-hover)}
