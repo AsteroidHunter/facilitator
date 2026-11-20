@@ -232,6 +232,8 @@ function desktop(): BrowseAndReadDesktop<Node> {
     projPill: null,
     // the crossfade between projects has no page to stand on here
     boardFadeTake: () => null, boardFadeLand: noop, boardFadeStop: noop,
+    // the home squid's turn into the Settings button, tested in home-squid.test.cts
+    homeSquidSwitch: noop,
   };
   sandbox.window = sandbox; sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
