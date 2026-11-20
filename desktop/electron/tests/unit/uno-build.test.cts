@@ -26,7 +26,7 @@ function functionText(script: string, name: string): string {
   return found[0];
 }
 
-test("the uno row: its own name and app ID, signed as the personal build is, the inspect fuse off", async () => {
+test("the uno row: its own name and app ID, signed with one signature over the whole bundle, the inspect fuse off", async () => {
   const { KINDS } = await import(KINDS_MODULE);
   assert.deepEqual(KINDS.uno, { kind: "uno", name: "Facilitator Uno", appId: "com.theonetrueakash.facilitator.uno",
                                 signing: "plain", inspect: false, baked: "uno" });
@@ -36,7 +36,7 @@ test("the uno row: its own name and app ID, signed as the personal build is, the
 
 test("Uno bakes its layout and no checkout, and the check accepts only that shape", async () => {
   const { KINDS, bakedFor, bakedMatches } = await import(KINDS_MODULE);
-  const baked = bakedFor(KINDS.uno, { ...BUILT, extra: 1 }, "/Users/x/facilitator");
+  const baked = bakedFor(KINDS.uno, { ...BUILT, extra: 1 });
   assert.equal(JSON.stringify(baked), JSON.stringify({ layout: "uno", ...BUILT }), "a checkout was baked into Uno");
   assert.equal(bakedMatches(KINDS.uno, baked), true);
   assert.equal(bakedMatches(KINDS.uno, { ...baked, checkout: "/Users/x/facilitator" }), false, "a checkout passed");
@@ -47,15 +47,14 @@ test("Uno bakes its layout and no checkout, and the check accepts only that shap
   assert.equal(bakedMatches(KINDS.uno, bakedFor(KINDS.test, BUILT)), false);
   assert.equal(bakedMatches(KINDS.uno, { layout: "uno", source: "short" }), false);
   // and no other kind takes Uno's
-  for (const other of ["test", "owner", "release"]) assert.equal(bakedMatches(KINDS[other], baked), false, other);
+  for (const other of ["test", "release"]) assert.equal(bakedMatches(KINDS[other], baked), false, other);
 });
 
-test("Uno carries the board's Python and no program; the release both; test and personal builds neither; every kind carries Node", async () => {
+test("Uno carries the board's Python and no program; the release both; the test build neither; every kind carries Node", async () => {
   const { KINDS, carried } = await import(KINDS_MODULE);
   assert.deepEqual(carried(KINDS.uno), ["python", "node"]);
   assert.deepEqual(carried(KINDS.release), ["python", "board", "node"]);
   assert.deepEqual(carried(KINDS.test), ["node"]);
-  assert.deepEqual(carried(KINDS.owner), ["node"]);
   // the Uno build copies in the folders carried() names but Node, which placeNodeIn puts in (its program in
   // Contents/Helpers, its licence and pin in Resources/node), and stages no program at all
   const script = fs.readFileSync(BUILD, "utf8");
@@ -114,22 +113,30 @@ test("Uno carries the Python's list beside it, written before its one signature 
   }
 });
 
-test("an install puts each kind under its own name, and the standalone halves install the personal build's unless told", async () => {
+test("an install puts Uno under its own name, and the standalone halves install Uno's", async () => {
   const { KINDS, installedIn, stagedIn, installKindFrom } = await import(KINDS_MODULE);
   assert.equal(installedIn("/Applications", KINDS.uno), "/Applications/Facilitator Uno.app");
   assert.equal(stagedIn("/Applications", KINDS.uno), "/Applications/.Facilitator Uno.app.new");
-  assert.equal(installedIn("/Users/x/Applications", KINDS.owner), "/Users/x/Applications/Facilitator.app");
-  assert.equal(stagedIn("/Users/x/Applications", KINDS.owner), "/Users/x/Applications/.Facilitator.app.new");
-  assert.equal(installKindFrom(["/some/folder"]), KINDS.owner);
-  assert.equal(installKindFrom(["/some/folder", "--kind", "owner"]), KINDS.owner);
+  assert.equal(installKindFrom(["/some/folder"]), KINDS.uno);
   assert.equal(installKindFrom(["/some/folder", "--kind", "uno"]), KINDS.uno);
-  for (const odd of [["--kind", "release"], ["--kind", "test"], ["--kind"]])
-    assert.throws(() => installKindFrom(["/some/folder", ...odd]), /--kind must be owner or uno/);
+  for (const odd of [["--kind", "owner"], ["--kind", "release"], ["--kind", "test"], ["--kind"]])
+    assert.throws(() => installKindFrom(["/some/folder", ...odd]), /--kind must be uno/);
   const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT, "package.json"), "utf8"));
   assert.equal(pkg.scripts["build:uno"], "node scripts/build.mjs uno");
-  // the personal build and install are as they were
-  assert.equal(pkg.scripts["build:owner"], "node scripts/build.mjs owner");
-  assert.match(fs.readFileSync(BUILD, "utf8"), /await install\(options\.install, OWNER\)/);
+  assert.match(fs.readFileSync(BUILD, "utf8"), /await install\(options\.install, UNO\)/);
+});
+
+test("the checkout build is gone: no owner kind, script, function or output name is left in the build", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT, "package.json"), "utf8"));
+  assert.equal("build:owner" in pkg.scripts, false);
+  assert.deepEqual(Object.keys(pkg.scripts).filter(name => name.startsWith("build:")).sort(), ["build:release", "build:test", "build:uno"]);
+  const script = fs.readFileSync(BUILD, "utf8");
+  assert.doesNotMatch(script, /OWNER|buildOwner|ownerOptions|"owner"|out\/owner/);
+  assert.doesNotMatch(fs.readFileSync(path.join(SCRIPTS, "kinds.mjs"), "utf8"), /\bowner\b:|OWNER/);
+  // the build script says so, before it builds or writes anything
+  const got = childProcess.spawnSync(process.execPath, [BUILD, "owner"], { encoding: "utf8", cwd: os.tmpdir() });
+  assert.equal(got.status, 1, got.stdout + got.stderr);
+  assert.match(JSON.parse(got.stdout.trim().split("\n")[0]).error, /^say test, release, uno, stage or switch$/);
 });
 
 test("the build script refuses what Uno does not take, before it builds or writes anything", () => {
@@ -143,10 +150,12 @@ test("the build script refuses what Uno does not take, before it builds or write
       [["uno", "--checkout", scratch], /^build:uno bakes no checkout, so it takes no --checkout$/],
       [["uno", "--install"], /^name the folder after --install$/],
       [["uno", "--install", "--checkout"], /bakes no checkout/],
-      [["switch", scratch, "--kind", "release"], /^--kind must be owner or uno$/],
+      [["switch", scratch, "--kind", "release"], /^--kind must be uno$/],
+      [["switch", scratch, "--kind", "owner"], /^--kind must be uno$/],
       [["switch", scratch, "--kind", "uno"], /^nothing is staged in /],
       [["switch", "--kind", "uno"], /^name the folder the app is installed in$/],
-      [["unknown"], /^say test, owner, release, uno, stage or switch$/],
+      [["unknown"], /^say test, release, uno, stage or switch$/],
+      [["owner"], /^say test, release, uno, stage or switch$/],
     ];
     for (const [args, wanted] of cases) {
       const got = childProcess.spawnSync(process.execPath, [BUILD, ...args], { encoding: "utf8", cwd: scratch });

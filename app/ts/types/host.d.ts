@@ -19,6 +19,8 @@ interface CardParts {
   dock: HTMLElement;
   arc: HTMLElement;
   x: HTMLElement;
+  // the bar's pin, which pins the card to the top of its list (pinChip)
+  pin?: HTMLElement;
   pendwrap: HTMLElement;
   bottombar: HTMLElement;
   cardSpin: HTMLElement;
@@ -69,6 +71,8 @@ interface CardParts {
   tray?: HTMLElement;
   trayItems?: TrayItem[];
   trayHold?: TrayHold | null;
+  // card-logic.js's: who the tray's files report to (trayOwner)
+  trayOwn?: UploadOwner;
   // card-logic.js's: the card the tray's files are for, the uploads it has held, and
   // its close still running
   trayCard?: string;

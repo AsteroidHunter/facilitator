@@ -21,6 +21,9 @@ after(async () => { if (fx) await fx.stop(); });
 const near = (a: number, b: number, msg: string) => assert.ok(Math.abs(a - b) <= NEAR, `${msg}: ${a} vs ${b}`);
 
 async function settled(page: import("puppeteer-core").Page) {
+  // the squid in the Settings button turns once as the board opens (squid-spin.test.cts), which would
+  // move the mark measured here; reduced motion keeps it still
+  await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
   await page.waitForFunction(() => document.body.classList.contains("layout-ready") && typeof lastState !== "undefined" && lastState);
   await page.waitForFunction(() => getComputedStyle(document.getElementById("stage")!).visibility === "visible");
   await page.waitForFunction(() => document.getAnimations()

@@ -446,8 +446,10 @@ if [ "$APP_MODE" -eq 1 ]; then
   exit 0
 fi
 printf '%sNext steps:%s\n\n' "$BOLD" "$RESET"
-# with this checkout's Facilitator app installed (facilitator app install), the
-# board is opened through the app; its record names a bundle that is there
+# with a Facilitator app installed for this folder, the board is opened through
+# the app; its record names a bundle that is there. A developer's folder (--dev)
+# builds no app of its own: facilitator app install does nothing there, and the
+# app a developer runs is Facilitator Uno, set up from this folder
 if "$PY" -c 'import json, os, sys
 try:
     bundle = json.load(open(sys.argv[1])).get("bundle")
@@ -456,6 +458,10 @@ except Exception:
 sys.exit(0 if isinstance(bundle, str) and os.path.isdir(bundle) else 1)' "$CLONE/data/desktop-app.json" 2>/dev/null; then
   printf '%s1.%s Open the Facilitator app, or run: facilitator run\n' "$BOLD" "$RESET"
   printf '%s2.%s Complete the quick onboarding to start using the Facilitator!\n\n' "$BOLD" "$RESET"
+elif [ -n "$DEV_FLAG" ]; then
+  printf '%s1.%s Open a new terminal window\n' "$BOLD" "$RESET"
+  printf '%s2.%s Start the board for your phone and agents: facilitator run\n' "$BOLD" "$RESET"
+  printf '%s3.%s To see it on your Mac, set up Facilitator Uno from this folder, as desktop/electron/README.md says\n\n' "$BOLD" "$RESET"
 else
   printf '%s1.%s Open a new terminal window\n' "$BOLD" "$RESET"
   printf '%s2.%s Install the Mac app: facilitator app install\n' "$BOLD" "$RESET"

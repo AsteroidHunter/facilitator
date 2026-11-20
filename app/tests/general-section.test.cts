@@ -218,10 +218,12 @@ test("the moved rows are gone from Improvements, which keeps Share Feedback and 
   assert.equal(BOARD.split('id="setcheck"').length, 2, "the button is on the page more than once");
 });
 
-test("the phone's drawer has none of General's settings and no General section", () => {
+test("the phone's drawer has a General section first, with the two rows that mean something on a phone and no Open at Login", () => {
   const drawer = between(PHONE, '<div id="setsrc">', '<div id="setfoot">');
-  assert.doesNotMatch(drawer, /data-section="general"|setlogin|setupdates|setcheck|setversion|Open at Login|Check for [Uu]pdates/);
-  assert.deepEqual(sections(drawer).map(s => s.id), ["profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"]);
+  assert.doesNotMatch(drawer, /setlogin|Open at Login/, "Open at Login starts the app on the Mac and means nothing on a phone");
+  assert.deepEqual(sections(drawer).map(s => s.id), ["general", "profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"]);
+  assert.equal(sections(drawer)[0].label, "General");
+  // and the full list of what it holds is phone-general-section.test.cts's
 });
 
 test("nothing purple in General or its styles", () => {

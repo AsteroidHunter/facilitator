@@ -581,7 +581,7 @@ test("the desktop bar lays the chips out sun, moon, cross", async () => {
   const html = await readFile(path.join(ROOT, "index.html"), "utf8");
   // each chip has its own column of the bar's grid, sun then moon then cross, and every
   // square is the one named size
-  assert.match(html, /grid-template-areas:"hist sun dock moon cross"/);
+  assert.match(html, /grid-template-areas:"hist pin sun dock moon cross"/);
   assert.match(html, /body\.focus \.box\.sel \.sunbtn\{grid-area:sun\}/);
   assert.match(html, /body\.focus \.box\.sel \.arcbtn\{grid-area:moon\}/);
   assert.match(html, /body\.focus \.box\.sel \.xbtn\{\s*grid-area:cross; position:relative;/);
@@ -622,7 +622,7 @@ test("the phone bar and its entry carry the sun", async () => {
   const chipRule = between(html, "  .sunbtn, .dockbtn, .arcbtn, .xbtn{", "}");
   assert.match(chipRule, /width:var\(--bar-sq\); height:var\(--bar-sq\)/);
   assert.equal(html.match(/--bar-sq:/g)!.length, 1, "the top row's square is named in more than one place");
-  assert.match(html, /grid-template-areas:"hist sun dock moon cross"/);
+  assert.match(html, /grid-template-areas:"hist pin sun dock moon cross"/);
   assert.match(html, /\.sunbtn\{grid-area:sun\}\s*\.dockbtn\{grid-area:dock\}\s*\.arcbtn\{grid-area:moon\}\s*\.xbtn\{grid-area:cross\}/);
   assert.doesNotMatch(chipRule, /[\s;{]order:/);
   assert.match(html, /els\[b\.id\] = \{ box, body, reply, replyview, meta, ta, twin, send, tick, titleEl, sun, dock, arc, x,/);

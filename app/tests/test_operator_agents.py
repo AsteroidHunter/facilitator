@@ -22,6 +22,11 @@ would.
             running agent was started from one, or an agent is still starting,
             and removed when the operator starts again with none of those; the
             npm-cache and npm-logs folders old installs left are removed once
+  older     while a new pin's copy downloads, or after its download failed, a start
+            (new, picked up or brought back) runs on the newest older copy that is
+            whole, with no download of its own, and the tidying keeps that copy
+            until the new one is in; with no run set out for it, or no older copy,
+            a start installs as before
   found     only the operator's own stamped install is used: not an app's copy,
             not a checkout's hand-made install
   chosen    the record of setup's answers: written whole and private; choose
@@ -475,10 +480,10 @@ class Found(Scratch):
         entry = agents.KNOWN["claude"]
         self.assertNotIn("install", entry)
         lock = json.loads((agents.HERE / entry["package"] / "package-lock.json").read_text())
-        self.assertEqual(lock["packages"]["node_modules/@agentclientprotocol/claude-agent-acp"]["version"], "0.106.0")
-        self.assertEqual(lock["packages"]["node_modules/@anthropic-ai/claude-agent-sdk"]["version"], "0.3.322")
+        self.assertEqual(lock["packages"]["node_modules/@agentclientprotocol/claude-agent-acp"]["version"], "0.109.0")
+        self.assertEqual(lock["packages"]["node_modules/@anthropic-ai/claude-agent-sdk"]["version"], "0.3.328")
         pinned = json.loads((agents.HERE / entry["package"] / "package.json").read_text())
-        self.assertEqual(pinned["dependencies"], {"@agentclientprotocol/claude-agent-acp": "0.106.0"})
+        self.assertEqual(pinned["dependencies"], {"@agentclientprotocol/claude-agent-acp": "0.109.0"})
         for key, package in lock["packages"].items():
             if key:
                 self.assertTrue(package["resolved"].startswith("https://registry.npmjs.org/"), key)
@@ -1667,6 +1672,94 @@ class Tidy(Scratch):
         self.assertEqual(self.lanes.reload(), [])
         self.assertFalse(self.first.exists())
         self.assertTrue((self.second / PROGRAM).is_file())
+
+    def moved_on(self):
+        """The pin moves again (a pull): the folder its copy is to be installed in, which no download made yet."""
+        (self.package / "package-lock.json").write_text('{"lockfileVersion": 3, "pin": 3}\n')
+        return agents.pin_folder("fake", self.operator, agents.lock_sha256(self.package))
+
+    def test_the_older_copy_is_the_newest_one_that_is_whole_and_only_when_asked_for(self):
+        third = self.moved_on()
+        entry = self.table["fake"]
+        look = dict(name="fake", entry=entry, base=self.checkout, folder=self.operator)
+        self.assertIsNone(agents.installed(**look))
+        self.assertEqual(agents.installed(older=True, **look), self.second)
+        os.utime(str(self.second / agents.STAMP), (1000, 1000))      # the first was installed after the second
+        os.utime(str(self.first / agents.STAMP), (2000, 2000))
+        self.assertEqual(agents.installed(older=True, **look), self.first)
+        # never one that is not whole: a stamp that is not its own pin's, none, or no program
+        for broken in ("stamp-of-another-pin", "no-stamp", "no-program"):
+            self.first.joinpath("x").mkdir(exist_ok=True)
+            if broken == "stamp-of-another-pin":
+                (self.first / agents.STAMP).write_text("f" * 64 + "\n")
+            elif broken == "no-stamp":
+                (self.first / agents.STAMP).unlink()
+            else:
+                (self.first / agents.STAMP).write_text(self.first.name + "0" * 48 + "\n")
+                (self.first / PROGRAM).unlink()
+            self.assertEqual(agents.installed(older=True, **look), self.second, broken)
+        (self.second / agents.STAMP).unlink()
+        self.assertIsNone(agents.installed(older=True, **look))
+        # the new copy, once it is there, is the one found
+        agents.install("fake", entry, self.operator, self.checkout)
+        self.assertEqual(agents.installed(older=True, **look), third)
+
+    def test_a_start_runs_on_the_older_copy_while_the_new_one_downloads_and_after_it_fails(self):
+        third = self.moved_on()
+        installs = len(self.install_calls())
+        self.lanes.downloads.start(["fake"], quiet=["fake"])           # the run the operator set out: quiet
+        mine = self.running_from(None, launched=False)
+        began = time.monotonic()
+        self.lanes._await_copies("fake")       # a start does not wait for it
+        self.assertLess(time.monotonic() - began, 0.4)
+        # while it downloads
+        mine._launch(self.table)
+        self.assertEqual(mine.program_folder, str(self.second))
+        self.lanes.downloads.begin("fake")
+        mine._launch(self.table)
+        self.assertEqual(mine.program_folder, str(self.second))
+        # after it failed
+        self.lanes.downloads.failed("fake", "network")
+        self.lanes.downloads.end()
+        mine._launch(self.table)
+        self.assertEqual(mine.program_folder, str(self.second))
+        with mock.patch.object(agents, "launch_from", return_value=([], {}, None)) as launch:    # choose passes it on
+            agents.choose({"claude": self.table["fake"], "codex": self.table["fake"]}, self.env, self.checkout,
+                          self.operator, older=["claude"])
+            self.assertEqual([(c.args[0], c.kwargs["older"]) for c in launch.call_args_list], [("claude", True)])
+            launch.reset_mock()
+            agents.choose({"claude": self.table["fake"], "codex": self.table["fake"]}, self.env, self.checkout,
+                          self.operator)
+            self.assertEqual([(c.args[0], c.kwargs["older"]) for c in launch.call_args_list], [("claude", False)])
+        self.assertEqual(len(self.install_calls()), installs, "a start downloaded the new copy itself")
+        self.assertFalse(third.exists())
+        # and the tidying after it keeps that copy, though no agent is recorded as running from it
+        self.lanes.tidy()
+        self.assertTrue((self.second / PROGRAM).is_file())
+        self.assertFalse(self.first.exists())       # the one before it is no use
+        # once the new copy is ready, a start uses it
+        agents.install("fake", self.table["fake"], self.operator, self.checkout)
+        mine._launch(self.table)
+        self.assertEqual(mine.program_folder, str(third))
+        self.lanes.tidy()
+        self.assertFalse(self.second.exists(), "the older copy was kept after the new one was in")
+
+    def test_without_a_run_for_it_a_start_installs_the_new_copy_as_before(self):
+        third = self.moved_on()
+        installs = len(self.install_calls())
+        mine = self.running_from(None, launched=False)
+        mine._launch(self.table)        # no run of finish_installs set out the copy: nothing is stood in for
+        self.assertEqual(mine.program_folder, str(third))
+        self.assertEqual(len(self.install_calls()), installs + 1)
+
+    def test_with_no_older_copy_a_start_installs_even_when_it_may_use_one(self):
+        third = self.moved_on()
+        shutil.rmtree(str(self.first))
+        shutil.rmtree(str(self.second))
+        installs = len(self.install_calls())
+        _, _, where = agents.launch_from("fake", self.table, self.env, self.checkout, self.operator, older=True)
+        self.assertEqual(where, third)
+        self.assertEqual(len(self.install_calls()), installs + 1)
 
     def test_a_start_that_installs_a_new_pin_leaves_a_running_agents_folder_alone(self):
         self.lanes._running["other"] = self.running_from(self.first)

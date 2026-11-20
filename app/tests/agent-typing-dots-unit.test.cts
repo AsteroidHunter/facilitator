@@ -147,6 +147,34 @@ test("the board's reading names the card for its own lane alone", () => {
   assert.equal(agentTypingOn({ agentTyping: { facilitator: "m1" } }, { id: "m1" }), true);
 });
 
+test("a lane that names several cards, as the board does while it holds the replies of more than one back for the sign, shows it on each", () => {
+  // a reply an agent posts itself is held by the board for the sign's minimum (server.py,
+  // REPLY_SIGN_MIN), and the card is named like the operator's: one card by its id, several
+  // as a list. the one function both pages draw the sign by reads either
+  const reading = { agentTyping: { demo: ["m2", "m4"], other: "m7" } };
+  assert.equal(agentTypingOn(reading, { id: "m2", project: "demo" }), true);
+  assert.equal(agentTypingOn(reading, { id: "m4", project: "demo" }), true);
+  assert.equal(agentTypingOn(reading, { id: "m3", project: "demo" }), false);
+  assert.equal(agentTypingOn(reading, { id: "m2", project: "other" }), false);
+  assert.equal(agentTypingOn(reading, { id: "m7", project: "other" }), true);
+  assert.equal(agentTypingOn({ agentTyping: { demo: [] } }, { id: "m2", project: "demo" }), false);
+});
+
+test("a reply the board held back for the sign stands as the operator's does: the sign under the message, then the page turn carries it", () => {
+  // the board names the card with no claim held (a reply posted by the agent itself, a worker's
+  // result): the sign comes on the naming alone, and the reply landing under a name of its own
+  // leaves it standing for the page turn, as the operator's words do
+  const el = card("m1");
+  const waiting = { id: "m2", project: "demo", replyId: "r1" };
+  sentTyping(el, agentTypingOn({ agentTyping: { demo: ["m2"] } }, waiting), waiting);
+  assert.deepEqual(order(el), ["m1", "sentsign"]);
+  const sign = el.sentSign;
+  const landed = { id: "m2", project: "demo", replyId: "r2" };
+  sentTyping(el, agentTypingOn({ agentTyping: {} }, landed), landed);
+  assert.equal(el.sentSign, sign, "the sign was taken away before the page turned");
+  assert.equal(el.signAnswered, true);
+});
+
 test("a fresh sign lands after the newest bubble, hidden from a screen reader", () => {
   const el = card("m1", "m2");
   sentTyping(el, true, box("m9"));

@@ -61,10 +61,10 @@ test("every link oldest first and every card it touches, across lanes, each card
 
   const read = await all();
   assert.deepEqual(read.links, [
-    { from: b, to: a, ts: first.ts, agent: "claude" },
-    { from: c, to: b, ts: second.ts, agent: "codex" },
-    { from: lane, to: a, ts: third.ts, agent: "" },
-  ], "oldest first, each with when and by whom");
+    { from: b, to: a, ts: first.ts, agent: "claude", agentShown: "claude" },
+    { from: c, to: b, ts: second.ts, agent: "codex", agentShown: "codex" },
+    { from: lane, to: a, ts: third.ts, agent: "", agentShown: "" },
+  ], "oldest first, each with when and by whom, by the agent's name and the name the person sees for it");
   const order = (await saved()).boxes.map(x => x.id).filter(id => [a, b, c, lane].includes(id));
   assert.deepEqual(ids(read.cards), order, "the cards in board order");
   assert.ok(!ids(read.cards).includes(lone), "a card with no link is not in it");

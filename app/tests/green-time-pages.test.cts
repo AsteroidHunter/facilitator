@@ -209,10 +209,10 @@ const PAINT: Record<"desktop" | "phone", (pool: Partial<BoardBox>[]) => FakeElem
   desktop: pool => {
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
-      "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
+      "select", "onFold", "unfoldTicket", "questionRows", "questionNode", "agentShown",
       `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
     )(queueState, cardState, h, {}, shortAge, ticketTs, spinGlyph, () => "todo", "none", null, testReady,
-      appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode);
+      appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
     const pane = new FakeElement("div");
     paint(pane, pool, "todo", { agents: {} }, "lane");
     return pane.children;
@@ -221,9 +221,10 @@ const PAINT: Record<"desktop" | "phone", (pool: Partial<BoardBox>[]) => FakeElem
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
       "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen", "questionRows", "questionNode",
+      "agentShown",
       `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
     )(queueState, cardState, h, {}, shortAge, ticketTs, spinGlyph, "none", testReady, appendOmniRowArt, noop,
-      noop, noop, noop, noop, false, noop, () => false, sandbox.questionRows, sandbox.questionNode);
+      noop, noop, noop, noop, false, noop, () => false, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
     const pane = new FakeElement("div");
     paint(pane, pool, "todo", { agents: {} }, noop);
     return pane.children;
@@ -353,4 +354,136 @@ test("the Mac board and the phone both draw it from the shared files", () => {
   assert.match(functionSource(HTML.phone, "paintPhonePane", "renderTickets"), /spinGlyph\(b\.id, b\)/);
   // the time is wider than the frame's square, so its own rule gives it its width
   assert.match(read("card-tokens.css"), /\.cardspin\.timed::before\{width:auto;/);
+});
+
+// ---- the time in the card's top bar ------------------------------------------------------
+// a time is wider than a chip's seat, so it never stands on one. the bar is checked in a
+// browser against the pictures (every section, 1360, 900 and 390 wide); what is held here is
+// the sheet's own rules, which the pictures depend on: the time ends at the bar's first column,
+// every rule that seats a spinner on a chip or hides a chip's mark leaves a timed spinner out,
+// and the time reads in one tone
+const SHEET = read("card-tokens.css");
+// the sheet's rules, as [selector, declarations]; the sheet has no nested blocks in this part
+const rules: [string, string][] = [...SHEET.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+  .map(m => [m[1].trim().replace(/\s+/g, " "), m[2].trim()]);
+const rule = (selector: string) => {
+  const found = rules.filter(([sel]) => sel === selector);
+  assert.equal(found.length, 1, `${selector} is one rule in card-tokens.css`);
+  return found[0][1];
+};
+
+test("a timed spinner stands at the bar's first column, beside the four chips, and not on a seat", () => {
+  assert.match(rule(".topbar > .cardspin.timed"), /grid-area:hist/, "its place is the bar's first column");
+  assert.match(rule(".topbar > .cardspin.timed"), /place-self:center end/, "it ends against the chips and grows into the room");
+  // the seats a frame takes in each section, and what hides the chip's mark under it, are for frames alone
+  const seating = rules.filter(([sel, body]) =>
+    /> \.cardspin\b/.test(sel) && /grid-area:(dock|moon|cross)|position:relative/.test(body));
+  assert.equal(seating.length, 5, "the dock, moon and cross seats, and the dock's and moon's nudge");
+  for (const [sel] of seating) assert.match(sel, /\.cardspin:not\(\.timed\)/, `${sel} leaves a timed spinner out`);
+  const hiding = rules.filter(([sel, body]) => /\.cardspin\.on/.test(sel) && /opacity:0/.test(body));
+  assert.equal(hiding.length, 3, "the sun's mark, the dock's and the moon's, and the cross's two bars");
+  for (const [sel] of hiding) assert.match(sel, /\.cardspin\.on:not\(\.timed\)/, `${sel} keeps the chip's mark showing under a time`);
+});
+
+test("every time reads in one size, weight and tone, the one the spinner has over the chip that is off", () => {
+  // the size and weight are the spinner's own: no rule gives a timed spinner another
+  const typeRules = rules.filter(([sel, body]) => /\.timed/.test(sel) && /(^|;)\s*(font:|font-size|font-weight|font-family|letter-spacing|color)/.test(body));
+  assert.deepEqual(typeRules, [], "a timed spinner sets no type of its own");
+  const timed = rule(".cardspin.timed::before");
+  assert.match(timed, /width:auto/);
+  assert.match(timed, /font-variant-numeric:tabular-nums/);
+  // the frame in Doing is the ink under the off chip's fade (--chipoff); the time wears that tone
+  // wherever it stands, since it no longer stands under that chip
+  assert.match(timed, /opacity:calc\(1 - var\(--chipoff\)\)/);
+  assert.match(SHEET, /--chipoff:\.28;/);
+  assert.match(rule(".cardspin::before"), /font:600 var\(--cardspin-s\)\/var\(--cardspin-s\) var\(--mono\)/);
+});
+
+// ---- the page view -----------------------------------------------------------------------
+// page.html loads no card-logic.js, so its rows carry their own copy of the time: the same
+// constant and the same function, character for character, and the page's own interval
+const PAGE = read("page.html");
+const LOGIC_SOURCE = read("card-logic.js");
+const copyOf = (text: string, from: string, to: string) => {
+  const start = text.indexOf(from);
+  assert.ok(start >= 0, `${from} was not found`);
+  const end = text.indexOf(to, start);
+  assert.ok(end > start, `${to} was not found after ${from}`);
+  return text.slice(start, end + to.length);
+};
+
+test("the page view's time is the board's, character for character", () => {
+  for (const [from, to] of [["const GREEN_SPIN_SECS = ", "\n"], ["function greenTime(since, now){", "\n}\n"]] as const)
+    assert.equal(copyOf(PAGE, from, to), copyOf(LOGIC_SOURCE, from, to));
+});
+
+// the page's spinner block, run as the page runs it, on the test's own clock and interval
+const pageStart = PAGE.indexOf("const SPIN_FRAMES = ");
+const pageEnd = PAGE.indexOf("\nfunction renderCarousel(", pageStart);
+assert.ok(pageStart >= 0 && pageEnd > pageStart, "the page's spinner was not found");
+let pageRows: ReturnType<typeof row>[] = [];
+let pageTicker: (() => void) | null = null;
+const pageBox: Record<string, unknown> = {
+  document: {
+    querySelector: (sel: string) => sel === "#tiklist .trow.working" ? pageRows[0] || null : null,
+    querySelectorAll: (sel: string) => sel === "#tiklist .trow.working" ? pageRows : [],
+  },
+  setInterval: (fn: () => void) => { pageTicker = fn; return 1; },
+  clearInterval: () => { pageTicker = null; },
+  Date: FakeDate,
+};
+vm.createContext(pageBox);
+vm.runInContext(PAGE.slice(pageStart, pageEnd), pageBox);
+const page: { greenTime: (since: number | undefined, now: number) => string; spinNote: (b: Partial<BoardBox>) => void;
+              spinGlyph: (id: string) => string; syncSpinner: () => void } = pageBox as never;
+const pageFrames: string[] = vm.runInContext("SPIN_FRAMES", pageBox);
+
+test("the page view counts the same time as the board, to the second", () => {
+  assert.equal(vm.runInContext("GREEN_SPIN_SECS", pageBox), GREEN_SPIN_SECS);
+  assert.deepEqual([...pageFrames], [...FRAMES]);
+  const since = [START, START - 1234, undefined, 0, NaN, START + 500];
+  for (const from of since)
+    for (const seconds of [0, 1, 119, 119.9, 120, 179, 180, 47 * 60, 59 * 60 + 59, 3600, 3900, 23 * 3600 + 59 * 60, 100 * 3600, 123 * 3600 + 45 * 60])
+      assert.equal(page.greenTime(from, START + seconds), greenTime(from, START + seconds), `${from} after ${seconds} s`);
+});
+
+test("the page view's row shows the spinner for two minutes and then the time, moving with no redraw", () => {
+  pageRows = [row("g1")];
+  at(0);
+  page.spinNote({ id: "g1", greenTs: START - 100 } as Partial<BoardBox>);
+  pageRows[0].age.textContent = page.spinGlyph("g1");
+  page.syncSpinner();
+  assert.ok(pageTicker, "a green row starts the page's interval");
+  assert.ok(pageFrames.includes(pageRows[0].age.textContent), "100 seconds in: the spinner");
+  const tick = (seconds: number) => { at(seconds); pageTicker!(); };
+  tick(19);
+  assert.ok(pageFrames.includes(pageRows[0].age.textContent), "119 seconds");
+  tick(20);
+  assert.equal(pageRows[0].age.textContent, "2m");
+  tick(80);
+  assert.equal(pageRows[0].age.textContent, "3m");
+  tick(65 * MIN);
+  assert.equal(pageRows[0].age.textContent, "1h 6m");
+  tick(23 * 3600 + 59 * 60 - 100);
+  assert.equal(pageRows[0].age.textContent, "23h 59m");
+  // the board dates it 0 while it is not green, and the row has its frame again
+  page.spinNote({ id: "g1", greenTs: 0 } as Partial<BoardBox>);
+  tick(24 * 3600);
+  assert.ok(pageFrames.includes(pageRows[0].age.textContent));
+  // and a card the board gave no date to keeps its spinner however long it has worked
+  pageRows = [row("g2")];
+  page.spinNote({ id: "g2" } as Partial<BoardBox>);
+  tick(48 * 3600);
+  assert.ok(pageFrames.includes(pageRows[0].age.textContent));
+  pageRows = [];
+  tick(48 * 3600 + 1);
+  assert.equal(pageTicker, null, "with no green row the interval stops");
+});
+
+test("the page view draws each green row from its date, and notes every card's date as it draws", () => {
+  const painter = copyOf(PAGE, "function renderCarousel(state){", "\n  if (tik.dataset.sig !== sig){");
+  assert.ok(painter.indexOf("spinNote(b)") > 0 && painter.indexOf("spinNote(b)") < painter.indexOf("const sig = "),
+    "the dates are read before the signature decides that nothing is drawn again");
+  assert.match(PAGE, /h\("span", "tage", busy \? spinGlyph\(b\.id\) : shortAge\(b\.agentTs\)\)/);
+  assert.doesNotMatch(PAGE, /SPIN_FRAMES\[spinFrame\]\)\)/, "no row is stamped with a bare frame");
 });

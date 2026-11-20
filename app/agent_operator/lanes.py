@@ -4,7 +4,7 @@ The board's answer to each poll of this Mac's operator names the projects whose
 agent the operator is to start by itself (wanted: a card or a reminder waits
 on a project of this Mac, with no agent listening on its lane; server.py,
 agents started by themselves). Each also says whether the board trusts the
-project's folder (trusted; server.py, folder trust): the person said yes to Claude Code's own question about it in the
+project's folder (trusted; server.py, folder trust): the person said yes to the board's question about it in the
 board's folder picker, or Claude Code trusts it, or it was a project before
 the board asked. The operator never starts an agent in a folder that is not
 trusted: it posts nothing on the card, and its log says so once for what waits.
@@ -92,9 +92,9 @@ Starting one:
     card is handed over as soon as the board gives it, even while the agent's
     last turn is still open, since the Claude agent queues a prompt and ends a
     turn that is only held open for a worker. The listen call names the agent
-    by its code name (opus-irm-15-1; agent_names.py beside this folder, the
-    board's own rule), which the board shows for the lane and on the cards the
-    agent answers.
+    by its code name (claude-opus-5-5-xhigh-irm-19-1; agent_names.py beside this
+    folder, the board's own rule), which the board stores for the lane and on the
+    cards the agent answers, and shows shortened (opus-19-1).
 
 Setting a session up, after session/new and after every resume or load, goes
 model, then mode, then effort: a model switch can change the mode the agent
@@ -124,36 +124,43 @@ setting picks (below), or else the entry's default (xhigh), when the model
 offers it; when it does not, the model's own default stays, with a line in
 the log.
 
-The agent's name is its code name: its model's class (opus, sonnet, haiku,
-fable, astra, ...; model_class), the date code of the local day its
-conversation started and a number, as opus-irm-15-1 (agent_names.code_name;
-the date code is the months since year 0 in base 36, then the day, so irm is
-November 2026, and the number counts the project's conversations of that model
-on that day from 1). It is made at the start, which opens a new conversation,
-and kept for as long as that conversation goes on: a reload, a pick-up, going
-off and a restart keep it, and a switch of its model (below) changes its class
-and takes the new model's own number (opus-irm-15-1 is fable-irm-15-1). A
-handoff, a switch to the other agent and a conversation the agent no longer
-knows each start a new conversation, which has a new name. A name is never
-given twice in a project: the record's names lists every one the project has
-had (the newest PAST_KEPT), and the number is the first of its model and day
-that none of them has, a name from before the number (opus-irm15, opus-irm15.2)
-having its own. A name already given keeps its form wherever it is read
-(agent_names.is_code_name); only a new name takes the form above. A
-conversation an earlier operator named (lane, class and a UTC time) is given
-its code name when it is picked up, from the day it started (_name_old), and
-its cards keep the label they stored. The agent is told its name, the date code
-of the day and how its workers are named (a worker's is its code name, a slash,
-its own model, the date code of the day it starts and its number among the
-workers it started: opus-irm-15-1/sonnet-irm-15-2) in INTRO; in a line above
-its next card when it was set up before the names (the record's told: the name
-and day it was last told), when its name changes with a switch of its model,
-and when a new day's date code comes, once each (_lead); a compaction of its
-conversation clears told, so the next card says it again. The operator does
-not make or check a worker's name: the agent gives it, as the first line of the
-worker's brief and the start of the call's description, which is what the
-operator keeps for the worker (below), so its wind-down, crash and late-work
-messages name workers by their code names.
+The agent's name is its code name, its real name: the full id of the model it
+runs on, lower case with each separator a hyphen (claude-opus-5-5, gpt-6-astra;
+for Default, the model it resolves to, agent_names.DEFAULT_MODELS), the effort the
+session is set to (xhigh; "default" while the model's own stays), the date code of
+the local day its conversation started and a number, as
+claude-opus-5-5-xhigh-irm-19-1 (agent_names.code_name; the date code is the months
+since year 0 in base 36, then the day, so irm is November 2026, and the number
+counts the project's conversations of that model's class, opus, sonnet, haiku,
+fable, astra, ... (model_class), on that day from 1, whatever their version or
+effort). It is made at the start, which opens a new conversation, and kept for as
+long as that conversation goes on: a reload, a pick-up, going off and a restart
+keep it, and a switch of its model or effort (below) renames it (agent_names.renamed):
+the new model and effort, the same day and the first free number of the new
+model's class (claude-opus-5-5-xhigh-irm-19-1 is claude-fable-5-2-xhigh-irm-19-1,
+or, for a change of effort alone, claude-opus-5-5-high-irm-19-2). A handoff, a
+switch to the other agent and a conversation the agent no longer knows each start a
+new conversation, which has a new name. A name is never given twice in a project:
+the record's names lists every one the project has had (the newest PAST_KEPT), and
+the number is the first of its class and day that none of them has, a name from
+before this form (opus-irm-19-1, opus-irm15, opus-irm15.2) having its own. A name
+already given keeps its form wherever it is read (agent_names.is_code_name); only a
+new name takes the form above. The person is shown the name shorter (opus-19-1;
+agent_names.shown_name): the board does that, the agent writes it in its replies.
+A conversation an earlier operator named (lane, class and a UTC time) is given its
+code name when it is picked up, from the day it started (_name_old), and its cards
+keep the label they stored. The agent is told its name, how it is shown, the date
+code of the day and how its workers are named (a worker's is its code name, a slash,
+then its own model's id, effort, the date code of the day it starts and its number
+among the workers it started: claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-xhigh-irm-19-2)
+in INTRO; in a line above its next card when it was set up before the names (the
+record's told: the name and day it was last told), when its name changes with a
+switch of its model or effort, and when a new day's date code comes, once each
+(_lead); a compaction of its conversation clears told, so the next card says it
+again. The operator does not make or check a worker's name: the agent gives it, as
+the first line of the worker's brief and the start of the call's description, which
+is what the operator keeps for the worker (below), so its wind-down, crash and
+late-work messages name workers by their code names.
 
 The agent model setting. The board's answer to each poll carries what the person
 picked in Settings, Default orchestrator: the model (model: a value of
@@ -799,6 +806,30 @@ which is posted where it was before any call (_Result.later). A Codex
 subagent's end comes as late work (_late), whose message names the card the
 agent tied it to, else the card of its turn, as before.
 
+Which cards are green. The operator, not the agent, says which cards have work
+running, since it knows (the board's colour is its record): each lane's
+Orchestrator.live_cards is the set of cards with a subagent tied to them (once the
+board said which card the agent named for it: _Binding), a finished subagent's
+result not posted yet (_results), the agent being told of an end (_telling) or of
+late work (_late_work), a command still running after its turn for an agent that
+never starts a turn by itself (acp.Client.open_call_tags), and a message turn that
+holds no claim (cut-off workers told after a restart, late work told); less the
+card a request for the person's OK is asked on, which is the person's turn. A turn
+under the lane's claim is not on it: the claim already keeps that card green and
+the board ends that green with the reply. Lanes sends each lane's whole list to
+the board (POST /live-work, cards.send_live_work) at every change and every
+LIVE_EVERY seconds, from a thread of its own (_live_loop); a card that joins goes
+at once, one that drops out only after LIVE_SETTLE seconds, which covers the
+instants between a worker's end and its result, and the board makes exactly those
+cards green. A turn's end waits for the join of work it started to be told
+(live_flush) before its reply is posted, so the reply lands under the green and the
+turn is handed to the person when the work ends. A board that does not know the
+route (older than this operator) is told at the rounds only, and the agent's own
+/working calls keep working there; on a lane whose list the board holds they change
+nothing. The operator's end tells every lane's list empty (close_all), and after a
+restart of the board the next poll's connection tells every list again
+(live_resend).
+
 Several messages in one turn. Claude Code can take several waiting messages
 into one model turn, or a message into a turn that runs, and the Claude agent
 then ends each earlier turn as the next message is taken in, with no result of
@@ -957,6 +988,13 @@ GATHER_SECONDS = 60             # blocked steps that come with no turn open are 
 LATE_SECONDS = 3                # work that ends with no turn open is gathered this long, then the agent is told
 WORKER_SETTLE = 60              # seconds the agent is quiet, with no turn and no cycle of its own open, before a
                                 # worker's end that no cycle answered is told to it in a message (_settle_ends)
+LIVE_EVERY = 30                 # seconds between the whole lists of cards with work running, told to the board for
+                                # every lane whether or not they changed (Lanes._live_loop)
+LIVE_SETTLE = 1.0               # seconds a card must stay off its lane's list before the board is told its work
+                                # ended, so the instants between one holder of the card and the next show nothing
+LIVE_FLUSH = 5.0                # seconds at most a turn's end waits for the board to be told of work it started
+                                # (Lanes.live_flush), so its reply is never posted before the card turns green
+LIVE_CLOSE = 3                  # seconds each empty list told at the operator's end may take (Lanes.close_all)
 RESULT_WAIT = 10                # seconds a hand-over waits for a result post on its card that is under way
 STOPPED = ("stopped", "killed")     # how a worker someone stopped ends (acp.TASK_ENDS): nothing is posted for it
 HANDOFF_FINISH = 10 * 60        # seconds the workers a due conversation expects to end soon are given, before
@@ -1015,18 +1053,33 @@ INTRO = """You are the Facilitator orchestrator for the project "{project}" (boa
 
 The first card for you follows. Answer it by these rules."""
 
-# the three lines of INTRO that give an agent its code name (agent_names.py: its model's class, the date code of the
-# day and a number, opus-irm-15-1), and the rule for the names of the workers it starts. Also what a conversation from
-# before the code names is told in a line above its next card (TOLD_NAMES). agent-facing
-NAMING = """- Your code name is {name}: your model, then the date code of the day (the months since year 0 in base 36, a hyphen, then the day), then a number, which counts your model's conversations on this project that day from 1. Today's date code is {day}. Use your code name wherever you name yourself, such as agent= on the board's calls.
-- A worker you start is named with your code name, a slash, its own model, the date code of the day it starts and its number among the workers you started, counting from 1 and never reusing one: {name}/sonnet-{day}-1. Put its code name on the first line of its brief ("Your code name is ...") and at the start of the call's short description (Claude Code's Agent call; for Codex the brief's first line is what the operator sees). A worker that starts workers names them the same way, one level down.
-- In a file or folder name, write each slash of a code name as an underscore: {name}_sonnet-{day}-1."""
+# the rule for the number in a worker's name, in every text that gives the rule (NAMING, TOLD_RENAMED, TOLD_DAY).
+# agent-facing. A conversation that started workers before today's names (or earlier in the day) has numbers in use
+# that it must not take again
+WORKER_COUNT = ("count from 1, never reuse a number, and carry on from the highest number used that day "
+                "(a worker you started earlier today counts, in whatever form its name has)")
+
+# the lines of INTRO that give an agent its code name (agent_names.py: the full id of its model, its effort, the date
+# code of the day and a number, claude-opus-5-5-xhigh-irm-19-1), the shorter form the person is shown for it
+# (agent_names.shown_name, opus-19-1), and the rule for the names of the workers it starts. Also what a conversation
+# from before the code names is told in a line above its next card (TOLD_NAMES). agent-facing. {worker} is a worker's
+# name as the rule makes it, and {worker_shown} and {file} that name as the person sees it and as a file is named
+NAMING = """- Your code name is {name}: your model's full id, then your effort, then the date code of the day (the months since year 0 in base 36, a hyphen, then the day), then a number, which counts the conversations of your model's class (opus, sonnet, ...) on this project that day from 1. Today's date code is {day}. Use your code name wherever you name yourself on the board's calls, such as agent= on them.
+- The person is shown a shorter form of a code name: the model's class, the day and the number. It is {shown} for you and {worker_shown} for the worker below. In words the person reads, such as a reply or a note, name yourself and your workers by that shown form. The code name is for the board's calls, your briefs and file names.
+- A worker you start is named with your code name, a slash, then its own name in the same form: its model's full id, its effort, the date code of the day it starts and its number among the workers you started, """ + WORKER_COUNT + """: {worker}. Put its code name on the first line of its brief ("Your code name is ...") and at the start of the call's short description (Claude Code's Agent call; for Codex the brief's first line is what the operator sees). A worker that starts workers names them the same way, one level down.
+- In a file or folder name, write each slash of a code name as an underscore: {file}."""
+# the model and effort a worker's name is shown as an example with, in NAMING
+EXAMPLE_WORKER = ("claude-sonnet-5-5", "xhigh")
 
 # above a later card of a conversation, from what its record's told says it was told last ({name, day}); agent-facing
 TOLD_NAMES = "Facilitator's operator now gives each conversation a code name.\n" + NAMING
-TOLD_RENAMED = "Your code name is now {name}, since this conversation now runs on {model}."
-TOLD_DAY = ("Today's date code is {day}: use it in the names of workers you start today, written as "
-            "{name}/sonnet-{day}-1, the number counting from 1 among the workers you started.")
+TOLD_RENAMED = ("Your code name is now {name} (shown to the person as {shown}), since this conversation's model or "
+                "effort changed: it runs on {model} now. A worker you start now is named {worker} ({worker_shown} "
+                "to the person), its number among the workers you started: " + WORKER_COUNT + ".")
+TOLD_DAY = ("Today's date code is {day}: use it in the names of workers you start today, written as {worker} "
+            "({worker_shown} to the person), the number among the workers you started: " + WORKER_COUNT + ". In "
+            "words the person reads, such as a reply or a note, name yourself and your workers by the shown form "
+            "({shown} for you); the code name is for the board's calls, your briefs and file names.")
 
 # between INTRO and the handoff text on the first card of a conversation started from the previous one's
 # handoff (Lanes.start_fresh); agent-facing. previous_line puts the previous conversation's code name in
@@ -1063,10 +1116,21 @@ def previous_line(name=None):
     return PREVIOUS_LINE % (", %s," % name if agent_names.is_code_name(name) else "")
 
 
+def name_words(name, day):
+    """What NAMING, TOLD_RENAMED and TOLD_DAY are filled with for a conversation
+    named name on the day whose date code is day: the name and the day, the name
+    as the person sees it (agent_names.shown_name), and a worker's name made as the
+    rule makes it (EXAMPLE_WORKER, the day's date code, number 1) with that name
+    as the person sees it and as a file is named."""
+    worker = "%s/%s" % (name, agent_names.joined(*EXAMPLE_WORKER, day, 1))
+    return {"name": name, "day": day, "shown": agent_names.shown_name(name), "worker": worker,
+            "worker_shown": agent_names.shown_name(worker), "file": worker.replace("/", "_")}
+
+
 def intro_text(project, lane, name, day):
     """INTRO for a conversation of the project's lane, naming it (name) and
     today's date code (day)."""
-    return INTRO.format(project=project, lane=lane, naming=NAMING.format(name=name, day=day))
+    return INTRO.format(project=project, lane=lane, naming=NAMING.format(**name_words(name, day)))
 
 
 def local_time(at):
@@ -1304,6 +1368,7 @@ class _Result:
         self.later = None       # (key, task) of a worker that ended before the board said which card the agent
                                 # named for it: card is the card of its turn until _read_ref has the named one,
                                 # and stays so once a cycle answered the end first (_cycle_ended)
+        self.told = None        # the card the agent is told of its end for, once it is (_settle_ends)
 
 
 class _Binding:
@@ -1338,6 +1403,8 @@ class Orchestrator:
         self.folder, self.project = folder, project
         self.word = None                # its model's class, for the checks on the model (opus, sonnet, astra, ...)
         self.model_id = None            # the id the agent lists the model under (its row's value), or None (_set_up)
+        self.full_model = None          # the full id of the model it runs on, claude-opus-5-5, which its code name carries
+        self.effort_set = None          # the effort the session was set to, or None while the model's own stays (_set_up)
         self._follows = None            # the agent model setting the session was set up by ("" for Default)
         self._named = None              # the id of the model the session was opened naming (_meta), or None
         self.notice = cards.Notice()    # a line the next reply posted carries
@@ -1386,6 +1453,9 @@ class Orchestrator:
         self._gathering = False
         self._late_work = []            # (card or None, title, status) of work that ended with no turn open
         self._late_gathering = False
+        self._telling = {}              # card -> how many messages telling the agent of work that ended are about to be
+                                        # made for it (_wake, _settle_ends, until _tell_late has its _Result), so the
+                                        # card stays on the list of cards with work running (live_cards) between
         self._workers = {}              # key of a worker running now -> {name, tag, id, call, path, kind}: the id is a
                                         # Claude worker's task or a Codex one's thread, the call the Agent call that
                                         # first started a Claude one, the path a Codex one's, kind "task" or "thread"
@@ -1445,9 +1515,9 @@ class Orchestrator:
             model, effort, mode = self._set_up(entry, self.model, self._effort(entry, self._follows, pick), None, pick)
             started = int(now())
             before = self.owner.record.get(self.lane) or {}
-            # the code name: its model's class, the date code of the day it starts and the number of its model's
-            # conversation that day, one the project has not had
-            self.name = agent_names.code_name(self.word, local_time(started), _taken(before))
+            # the code name: the full id of its model, its effort, the date code of the day it starts and the number of
+            # its model's class's conversation that day, one the project has not had
+            self.name = agent_names.code_name(self.full_model, effort, local_time(started), _taken(before))
             fresh = {
                 "name": self.name, "agent": self.agent, "session": self.client.session_id, "lane": self.lane,
                 "folder": self.folder, "program_folder": self.program_folder, "cards": [], "working": [],
@@ -1766,14 +1836,32 @@ class Orchestrator:
         self.word = model_class(item)
         listed = item.get("value")
         self.model_id = listed if isinstance(listed, str) and listed else None
+        self.full_model = self._full_model(item, pick, model)
         mode = self._mode(entry, was)
         if effort is not None and effort not in self.client.offers("thought_level"):
             self.owner.note("the model offers no %s effort, so its own default stays (lane %s)" % (effort, self.lane))
             effort = None
         if effort is not None:
             self.client.set_option("thought_level", effort)
+        self.effort_set = effort
         name = str(item.get("name") or item.get("value") or model or "")
         return name[:MODEL_MAX] or "default", effort, mode
+
+    def _full_model(self, item, pick, asked):
+        """The full id of the model the session runs on, which the code name
+        carries (claude-opus-5-5, gpt-6-astra), from what the operator knows of
+        it: the model the agent model setting picks (pick, an agent_names.MODELS
+        entry, whose value is the id), or for Default the agent's own default
+        (agent_names.DEFAULT_MODELS), unless a model was asked for by name
+        (asked); then the id and the name the agent lists the model under (item),
+        whatever of these says the class the agent reports (self.word) first.
+        The agent's own id when none of them does."""
+        listed = [one for one in (item.get("value"), item.get("name")) if isinstance(one, str) and one.strip()]
+        wanted = [] if asked else [pick[0]] if pick is not None else [agent_names.DEFAULT_MODELS.get(self.agent)]
+        for each in [one for one in wanted if isinstance(one, str) and one.strip()] + listed:
+            if agent_names.class_of(each) == self.word:
+                return each
+        return listed[0] if listed else self.word or "agent"
 
     def _ask_model(self, entry, pick):
         """The session set to the picked model, found in the agent's live list
@@ -1906,10 +1994,13 @@ class Orchestrator:
         The environment carries MARK_ENV, by which the skill's inspect knows the
         agent as one the operator started (see the top of this file)."""
         node_from = getattr(self.owner, "node_from", None)
+        downloads = getattr(self.owner, "downloads", None)     # the older copy stands in for one being downloaded
         try:
             argv, env, where = agents.launch_from(self.agent, table, environ=self.owner.environ,
                                                   folder=self.owner.folder, node_from=node_from,
-                                                  server=getattr(self.owner, "door", None) is not None)
+                                                  server=getattr(self.owner, "door", None) is not None,
+                                                  older=isinstance(downloads, agents.Downloads)
+                                                  and self.agent in downloads.standing())
         except agents.AgentUnavailable as refused:
             raise Refusal(str(refused), refused.kind, programs=refused.programs)
         self.program_folder = str(where) if where is not None else None
@@ -2005,6 +2096,7 @@ class Orchestrator:
         with self._handed_lock:
             self._open_hands.add(hand)
         self.owner.record.start_turn(self.lane, card)
+        self._live()
         try:
             turn = self._prompt(hand, hand.text)
         except acp.AcpError as problem:
@@ -2244,13 +2336,16 @@ class Orchestrator:
 
     def _took(self, setting, model, effort, mode):
         """The session was set up by the agent model setting: recorded, with the
-        agent's code name now carrying the new model's class and keeping its
-        date (opus-irm-15-1 is fable-irm-15-1), a name the project has not had,
-        which the next listen call names and the next card tells the agent of
-        (_lead). A name that is not a code name is left to _name_old."""
+        agent's code name now carrying the new model and effort and keeping its
+        date (claude-opus-5-5-xhigh-irm-19-1 is claude-fable-5-2-xhigh-irm-19-1,
+        and claude-opus-5-5-high-irm-19-2 when only the effort changed), a name
+        the project has not had, which the next listen call names and the next
+        card tells the agent of (_lead). A name that is not a code name is left
+        to _name_old."""
         self._follows = setting
         self.model = model
-        renamed = agent_names.renamed(self.name, self.word, _taken(self.owner.record.get(self.lane), self._own()))
+        renamed = agent_names.renamed(self.name, self.full_model, effort,
+                                      _taken(self.owner.record.get(self.lane), self._own()))
         if renamed is not None and renamed != self.name:
             self.name = renamed
             self._give()
@@ -2278,7 +2373,8 @@ class Orchestrator:
         started = entry.get("started")
         at = started if _whole(started) and started > 0 else int(now())
         old = self.name
-        self.name = agent_names.code_name(self.word, local_time(at), _taken(self.owner.record.get(self.lane), self._own()))
+        self.name = agent_names.code_name(self.full_model, self.effort_set, local_time(at),
+                                          _taken(self.owner.record.get(self.lane), self._own()))
         self._give()
         self._record_own(name=self.name)
         self.owner.note("gave the agent of lane %s, which had the name %s, the code name %s"
@@ -2447,12 +2543,12 @@ class Orchestrator:
             return text, told
         known = self._own().get("told")
         if not (isinstance(known, dict) and isinstance(known.get("name"), str) and isinstance(known.get("day"), str)):
-            return TOLD_NAMES.format(name=name, day=day), told
+            return TOLD_NAMES.format(**name_words(name, day)), told
         lines = []
         if known["name"] != name:
-            lines.append(TOLD_RENAMED.format(name=name, model=self.model))
+            lines.append(TOLD_RENAMED.format(**name_words(name, day), model=self.model))
         if known["day"] != day:
-            lines.append(TOLD_DAY.format(name=name, day=day))
+            lines.append(TOLD_DAY.format(**name_words(name, day)))
         return (" ".join(lines), told) if lines else (None, None)
 
     def _take_move(self):
@@ -2479,6 +2575,7 @@ class Orchestrator:
             self._open_hands.discard(hand)
             if self._kept is not None and hand.mine is not None and self._kept[0] == hand.mine:
                 self._kept = None
+        self._live()
         self._let_go_if_quiet()
 
     def _finish(self, hand, first):
@@ -2500,6 +2597,9 @@ class Orchestrator:
             while not hand.bound.wait(1):
                 if self.stopping.is_set():
                     raise acp.AcpError("the operator is ending")
+            # work this turn started is on the board's list of cards with work running before its reply is posted,
+            # so the reply lands under the green and the person is handed the card when the work ends
+            self._live_flush()
             return turn
 
         def ask(text):
@@ -2659,10 +2759,12 @@ class Orchestrator:
         with self._ask_lock:
             self._asking = asking
             self._ended.discard(card)
+        self._live()        # a card showing a request for the person's OK is the person's turn: off the list
         if not self._post_ask(card, request):
             with self._ask_lock:
                 if self._asking is asking:
                     self._asking = None
+            self._live()
             return
         if hand is not None:
             hand.asked = True
@@ -2679,6 +2781,7 @@ class Orchestrator:
             # the card still shows it, so the next message there goes over with a line saying so
             self._asking = None
             self._ended.add(card)
+        self._live()
         self.owner.note("a request for an OK ended before an answer came (%s, lane %s)" % (request.ended, self.lane))
 
     def _ask_again(self, hand):
@@ -2802,6 +2905,7 @@ class Orchestrator:
             if self._asking is not asking:
                 return False
             self._asking = None
+        self._live()        # the card is green again while work for it runs
         number = None if beside else cards.picked(claim, len(request.options))
         if not (early and number is not None):
             # an answer read off the board's state is kept in the record until its claim comes, so
@@ -3077,6 +3181,93 @@ class Orchestrator:
         with self._ask_lock:
             return self._owed.pop(card, [])
 
+    # -- the cards with work running, which the board paints green (see the top of this file)
+    def _live(self):
+        """The set of cards with work running may have changed: the lane's sender is woken (Lanes.live_changed),
+        which never blocks the caller and tells the board of a card that joined at once and of one that left after
+        LIVE_SETTLE seconds. An owner that is no Lanes (a test's) has no sender."""
+        wake = getattr(self.owner, "live_changed", None)
+        if wake is not None:
+            wake(self.lane)
+
+    def _live_flush(self):
+        """Wait, before a turn's reply is posted, until the board was told of the work the turn started
+        (Lanes.live_flush), LIVE_FLUSH seconds at most."""
+        wait = getattr(self.owner, "live_flush", None)
+        if wait is not None:
+            wait(self.lane)
+
+    def _late_work_wakes(self):
+        """Whether this agent is sent a message when work ends after its turn (Codex, which never starts a turn by
+        itself)."""
+        return (self.table.get(self.agent) or {}).get("late_work") == agents.LATE_WAKE
+
+    def live_cards(self):
+        """The cards of this lane with work running now, as the board is told them (Lanes sends the lists, see the
+        top of this file): the card of each worker (a subagent running, a paused one included; one whose card the
+        board has not said yet counts for no card, so a worker named for card B never shows on the card of the
+        turn that started it), of each result not posted yet (pending or posting, its card known), of each card
+        the agent is being told of an end for (_telling, which covers the seconds between a result and the message
+        that replaces it) and of each piece of late work (_late_work); the card of a command still running after
+        its turn, for an agent that never starts a turn by itself, and of a message turn that holds no claim (the
+        message telling the agent of cut-off workers, or of work that ended); less the card a request for the
+        person's OK is asked on, which is the person's turn. A turn under the lane's claim is not on it: the claim
+        already keeps its card green. Each source is read under its own lock, one after the other; a card that
+        slips between two reads is held by the sender's settle (LIVE_SETTLE). Empty once the agent is ending."""
+        if self.stopping.is_set():
+            return set()
+        live, asking = set(), None
+        with self._ask_lock:
+            for key, one in self._workers.items():
+                with self._bind_lock:
+                    binding = self._bindings.get(key)
+                if binding is not None and not binding.done.is_set():
+                    continue
+                card = self._card_for(key, one.get("id"), one["tag"], wait=False)
+                if card is not None:
+                    live.add(card)
+            live.update(r.card for r in self._results
+                        if r.state in ("pending", "posting") and r.card is not None and r.later is None)
+            live.update(card for card, count in self._telling.items() if count > 0)
+            live.update(card or self._last_card for card, _, _ in self._late_work if card or self._last_card)
+            if self._asking is not None:
+                asking = self._asking.card
+        with self._handed_lock:
+            live.update(h.card for h in self._open_hands if h.mine is None and h.recorded and not h.finished)
+        client = self.client
+        if client is not None and self._late_work_wakes():
+            live.update(tag.card for tag in client.open_call_tags(workers=False)
+                        if isinstance(tag, _Hand) and not tag.open())
+        live.discard(asking)
+        return live
+
+    def live_bindings(self, ends):
+        """Wait, until the monotonic time ends at most, for the board to say which card the agent named for each
+        subagent running, which are on the list of cards with work running only after (live_cards). Called with no
+        lock held."""
+        with self._ask_lock:
+            keys = list(self._workers)
+        for key in keys:
+            with self._bind_lock:
+                binding = self._bindings.get(key)
+            while binding is not None and not binding.done.is_set():
+                left = ends - time.monotonic()
+                if left <= 0 or self.stopping.is_set():
+                    return
+                binding.done.wait(min(left, 0.5))
+
+    def _untell(self, card):
+        with self._ask_lock:
+            self._untell_held(card)
+        self._live()
+
+    def _untell_held(self, card):
+        """The message telling the agent of work that ended for card is made, or will not be (_ask_lock held)."""
+        if self._telling.get(card, 0) > 1:
+            self._telling[card] -= 1
+        else:
+            self._telling.pop(card, None)
+
     # -- work that ended after its turn closed
     def _late(self, update, tag):
         """A tool call ended with no turn open (on the client's reader thread):
@@ -3096,9 +3287,10 @@ class Orchestrator:
         title = acp.one_line(update.get("title") or self.client.title(update.get("toolCallId")), acp.TITLE_SHOWN)
         with self._ask_lock:
             self._late_work.append((card, title, update.get("status")))
-            if self._late_gathering:
-                return
-            self._late_gathering = True
+            gathering, self._late_gathering = self._late_gathering, True
+        self._live()
+        if gathering:
+            return
         threading.Thread(target=self._wake, daemon=True).start()
 
     def _wake(self):
@@ -3106,20 +3298,33 @@ class Orchestrator:
         work of that card's turn ended (_tell_late), whose answer is posted on
         that card."""
         self.stopping.wait(LATE_SECONDS)
+        by_card, nameless = {}, 0
         with self._ask_lock:
             work, self._late_work, self._late_gathering = self._late_work, [], False
+            for card, title, status in work:
+                card = card or self._last_card
+                if card is None:
+                    nameless += 1
+                    continue
+                by_card.setdefault(card, []).append((title, status))
+            if not self.stopping.is_set():
+                # told in a message each, which holds the card on the list of cards with work running until its
+                # _Result is made (_tell_late)
+                for card in by_card:
+                    self._telling[card] = self._telling.get(card, 0) + 1
         if self.stopping.is_set() or not work:
             return
-        by_card = {}
-        for card, title, status in work:
-            card = card or self._last_card
-            if card is None:
-                self.owner.note("work an agent started ended after its turn, with no card to name (lane %s)" % self.lane)
-                continue
-            by_card.setdefault(card, []).append((title, status))
-        for card, works in by_card.items():
-            if not self._tell_late(card, works):
-                return
+        for _ in range(nameless):
+            self.owner.note("work an agent started ended after its turn, with no card to name (lane %s)" % self.lane)
+        waiting = list(by_card)
+        try:
+            for card, works in by_card.items():
+                waiting.remove(card)
+                if not self._tell_late(card, works):
+                    return
+        finally:
+            for card in waiting:
+                self._untell(card)
 
     def _tell_late(self, card, works, ref=None):
         """Tell the agent, in one message with no card attached (cards.late_text),
@@ -3133,8 +3338,10 @@ class Orchestrator:
         if ref is None:
             ref = self._ref_of(card)
         if self.stopping.is_set():
+            self._untell(card)
             return False
         if ref is None:
+            self._untell(card)
             self.owner.note("work an agent started for a card ended after its turn, and the card is gone; nothing "
                             "was told (lane %s)" % self.lane)
             return True
@@ -3146,6 +3353,7 @@ class Orchestrator:
         hand.result.ref_ready.set()
         with self._results_cv:
             self._results.append(hand.result)
+            self._untell_held(card)     # its _Result holds the card on the list from here
         with self._handed_lock:
             self._open_hands.add(hand)
         self.owner.record.start_turn(self.lane, card)
@@ -3216,6 +3424,7 @@ class Orchestrator:
             finally:
                 if binding is not None:
                     binding.done.set()
+                    self._live()        # the worker's card is known now (or is its turn's): it joins the list
 
     def _bind_one(self, job, task, binding):
         if not self._worker_card_known:
@@ -3311,6 +3520,7 @@ class Orchestrator:
             self._workers[key] = {name: info.get(name) for name in ("name", "tag", "id", "call", "path")}
             self._workers[key]["kind"] = info.get("kind") or "task"
         self._record_workers()
+        self._live()
 
     def _record_workers(self):
         """The record's workers: each worker running now, with its card (the
@@ -3356,6 +3566,7 @@ class Orchestrator:
             gone = self._workers.pop(key, None)
         self._looked = False        # something ran outside the listen loop: a due handoff looks for its moment again
         self._record_workers()
+        self._live()        # its card stays on the list while its result waits (below); one stopped leaves
         if gone is not None and gone.get("kind") == "thread":
             return      # a Codex subagent: its result comes through late work (_late), as for any step it started
         if status in STOPPED:
@@ -3403,6 +3614,7 @@ class Orchestrator:
                 result.ref = self._ref_of(result.card)
         finally:
             result.ref_ready.set()
+            self._live()        # the card of a worker that ended before its card was known is known now
 
     def _ref_of(self, card):
         """The id of the card's last reply ("" for a card with none), read off
@@ -3592,18 +3804,30 @@ class Orchestrator:
             self.owner.note("words came on a card before what an agent wrote about work for it could be posted, so "
                             "it was not posted, and the card's next hand-over says so (lane %s)" % self.lane)
 
-    def _settle(self, results, state, held=None):
+    def _settle(self, results, state, held=None, telling=False):
         """The results still pending or posting take state; the ones moved.
         held, when given and any moved, is a card whose next hand-over says a
-        result for it was not posted (_take_held), marked in the same step."""
+        result for it was not posted (_take_held), marked in the same step.
+        telling: the agent is told of the ones moved, in a message for each card
+        (_settle_ends, _tell_late), so each result keeps the card it is told for
+        (told: its own, else the agent's most recent) and the card is counted in
+        _telling in the same step, which keeps it on the list of cards with work
+        running (live_cards) until that message's _Result is made."""
         with self._results_cv:
             moved = [r for r in results if r.state in ("pending", "posting")]
             for result in moved:
                 result.state = state
             if held is not None and moved:
                 self._held_cards.add(held)
+            if telling:
+                for result in moved:
+                    result.told = result.card or self._last_card
+                for card in {r.told for r in moved if r.told is not None}:
+                    self._telling[card] = self._telling.get(card, 0) + 1
             self._results = [r for r in self._results if r.state in ("pending", "posting")]
             self._results_cv.notify_all()
+        if moved:
+            self._live()
         return moved
 
     def _take_held(self, card):
@@ -3646,23 +3870,31 @@ class Orchestrator:
                 if client is None or client.turns_open() or client.cycle_open() \
                         or client.own_idle_seconds() < WORKER_SETTLE:
                     continue
-                due = self._settle([r for r in pending if acp.clock() - r.at >= WORKER_SETTLE], "woken")
+                due = self._settle([r for r in pending if acp.clock() - r.at >= WORKER_SETTLE], "woken", telling=True)
                 by_card = {}
                 for result in due:
-                    by_card.setdefault(result.card or self._last_card, []).append(result)
-                for card, results in by_card.items():
-                    if card is None:
-                        self.owner.note("a worker an agent started ended, with no card to name (lane %s)" % self.lane)
-                        continue
-                    # measured against the card's last reply as it was when the newest of these workers ended
-                    # (_read_ref), so a reply posted there since, the agent's own included, means it is not posted
-                    for result in results:
-                        while not result.ref_ready.wait(1):
-                            if self.stopping.is_set():
-                                return
-                    ref = results[-1].ref if results[-1].card == card else None
-                    if not self._tell_late(card, [(r.name, r.status) for r in results], ref):
-                        return
+                    by_card.setdefault(result.told, []).append(result)
+                waiting = [card for card in by_card if card is not None]
+                try:
+                    for card, results in by_card.items():
+                        if card is None:
+                            self.owner.note("a worker an agent started ended, with no card to name (lane %s)"
+                                            % self.lane)
+                            continue
+                        waiting.remove(card)
+                        # measured against the card's last reply as it was when the newest of these workers ended
+                        # (_read_ref), so a reply posted there since, the agent's own included, means it is not posted
+                        for result in results:
+                            while not result.ref_ready.wait(1):
+                                if self.stopping.is_set():
+                                    self._untell(card)
+                                    return
+                        ref = results[-1].ref if results[-1].card == card else None
+                        if not self._tell_late(card, [(r.name, r.status) for r in results], ref):
+                            return
+                finally:
+                    for card in waiting:
+                        self._untell(card)
         finally:
             # an end that came as this thread was ending starts it again
             with self._ask_lock:
@@ -3680,6 +3912,9 @@ class Orchestrator:
         update = params.get("update") if isinstance(params, dict) else None
         if isinstance(update, dict) and update.get("sessionUpdate") == "usage_update":
             self._usage(update)
+        elif isinstance(update, dict) and self._late_work_wakes() \
+                and (update.get("sessionUpdate") == "tool_call" or update.get("status") in acp.ENDED):
+            self._live()        # a tool call began or ended: a command that runs on after its turn is on the list
 
     def _usage(self, update):
         """The agent's token use, kept in the record when it changed, and the
@@ -4435,6 +4670,7 @@ class Orchestrator:
             failing = self._failing(hand)
             self.failed = _short(reason)
             self.stopping.set()
+        self._live()
         fields = {"state": "failed", "reason": self.failed, "working": []}
         crashed = None
         if failing is not None:
@@ -4505,6 +4741,7 @@ class Orchestrator:
         end_program_first (Claude Code) is ended before its adapter (see the top
         of this file). Safe to call twice."""
         self.stopping.set()
+        self._live()        # nothing of this agent runs any more: the lane's list becomes empty
         with self._ask_ready:
             self._ask_ready.notify_all()
         self._binds.put(("stop", None, None, None))     # the binder ends at once, not at its next look
@@ -5274,7 +5511,7 @@ def _skill_file(owner):
 def _doc_path(folder, lane, name, at):
     """The path of a new handoff doc in the handoffs folder folder, at the
     epoch seconds at, local time: handoff-<yyyymmdd>-<lane>-<code name>-auto-<hhmm>.md
-    (handoff-20261115-facilitator-opus-irm-15-1-auto-1802.md), with -2, -3, ...
+    (handoff-20261115-facilitator-claude-opus-5-5-xhigh-irm-15-1-auto-1802.md), with -2, -3, ...
     before .md when the name is taken; a slash in the name is written as an
     underscore. None when no name is free."""
     stamp = time.localtime(at)
@@ -5435,6 +5672,28 @@ class Lanes:
         self.handoff_percent = None     # the auto-handoff threshold the board sent last, in percent, or None
                                         # (agent_names.HANDOFF_DEFAULT until one comes)
         self.handoff_skill = None       # the handoff skill's file, or None for HANDOFF_SKILL in the home folder
+        # the lists of cards with work running, told to the board (see the top of this file); all of it guarded by
+        # _live_cv, whose lock is taken alone and never while _lock or an Orchestrator's lock is held by the thread
+        self._live_cv = threading.Condition()
+        self._live_run = secrets.token_hex(8)   # made once for each start of the operator, the same for all its lanes
+        self._live_send_lock = threading.Lock()     # one list on the wire at a time: each lane's seq rises in the order sent
+        self._live_seq = {}             # lane -> the seq of the last list sent
+        self._live_sent = {}            # lane -> the cards of the last list the board took
+        self._live_out = {}             # lane -> {card: when it left the list}, told gone once LIVE_SETTLE has passed
+        self._live_dirty = set()        # lanes whose list may have changed since the sender last looked
+        self._live_tick = 0
+        self._live_want = {}            # lane -> the tick of the newest change signalled (live_changed, live_flush)
+        self._live_done = {}            # lane -> the tick of the newest change the sender dealt with
+        self._live_due = {}             # lane -> the monotonic time it is looked at again: a settle second ending,
+                                        # or a list the board did not take being tried again
+        self._live_fails = {}           # lane -> lists the board did not take, one after another
+        self._live_all = False          # the next pass tells every lane, whether or not its list changed (live_resend)
+        self._live_old = set()          # lanes whose board does not know the route: told at the rounds only
+        self._live_gone = set()         # lanes the board has no project for: left out of the rounds until they run
+        self._live_boards = {}          # lane -> the board the lane's lists are told to, kept so the board's proof of
+                                        # itself is asked for once, not at every list
+        self._live_thread = threading.Thread(target=self._live_loop, name="live-work", daemon=True)
+        self._live_thread.start()
 
     def note(self, words):
         if self._note is not None:
@@ -5550,7 +5809,11 @@ class Lanes:
         it is tried again at the next start. A start of such an agent in the
         meantime waits for this run to end (_await_copies; a start that comes
         before the run is set out waits under the install lock, agents.install),
-        and if this one failed, makes its own try. The copies it downloads, the
+        and if this one failed, makes its own try; except for an agent that has
+        an older working copy on disk, whose copy is quiet (_run_of): the board
+        is not told of it, no start waits for it, and starts, new or brought back,
+        run on the older copy while it downloads and after it fails (agents.launch_from,
+        older); the next operator start tries it again. The copies it downloads, the
         bytes each is to bring (asked first, agents.download_size) and has
         brought, and how the run ended are kept in downloads (agents.Downloads),
         which each of the operator's polls tells the board, whose pages cover
@@ -5586,9 +5849,16 @@ class Lanes:
         return agents.lock_sha256(Path(agents.HERE) / self.table[name]["package"])
 
     def _run_of(self, missing):
-        """A new run of these copies (downloads.start), each one's pin kept as tried."""
+        """A new run of these copies (downloads.start), each one's pin kept as tried. A copy of an
+        agent with an older working copy on disk is quiet: the board is not told of it, no start
+        waits for it, and starts run on the older copy (_older_copy)."""
         self._tried.update((name, self._pin_of(name)) for name in missing)
-        self.downloads.start(missing)
+        self.downloads.start(missing, [n for n in missing if self._older_copy(n) is not None])
+
+    def _older_copy(self, name):
+        """The newest older fully installed copy of an agent whose copy of the current pin is not
+        installed (agents.installed), or None."""
+        return agents.installed(name, self.table[name], self.environ, folder=self.folder, older=True)
 
     def look_for_missing(self):
         """finish_installs, when the copy of an agent answered yes is missing for a
@@ -6953,6 +7223,219 @@ class Lanes:
                   % (QUIET_SECONDS // 60, mine.agent, mine.lane))
         return True
 
+    # -- the cards with work running, told to the board (POST /live-work, see the top of this file)
+    def live_changed(self, lane):
+        """The lane's list of cards with work running may have changed (an Orchestrator's event): wake the sender,
+        which looks at the lane's list and tells the board when it differs. Never blocks the caller."""
+        with self._live_cv:
+            self._live_tick += 1
+            self._live_want[lane] = self._live_tick
+            self._live_dirty.add(lane)
+            self._live_gone.discard(lane)       # something of the lane happens: it is running again
+            self._live_cv.notify_all()
+
+    def live_resend(self):
+        """The board may have forgotten every list (it was away, or restarted): the next pass tells every lane's
+        list at once, and a lane an older board did not know the route for is tried again. Called where the poll
+        loop notes that it connected to the board."""
+        with self._live_cv:
+            self._live_all = True
+            self._live_old.clear()
+            self._live_gone.clear()
+            self._live_cv.notify_all()
+
+    def live_flush(self, lane, timeout=LIVE_FLUSH):
+        """Return once the board has been told of every card that joined the lane's list before this call, or
+        after timeout seconds: first the board's answer, for each subagent running, to which card the agent named
+        for it (a subagent counts for no card before), then the sender's telling. At once when nothing is pending:
+        no card is on the lane's list that the board was not told, the lane's board does not know the route (the
+        list goes at its rounds), or the operator is ending. Called at the end of each turn of a card, before its
+        reply is posted, so a worker the turn started is green before the reply lands, and the reply lands under
+        the green, to become the person's turn when the work ends. No lock is held by the caller."""
+        with self._lock:
+            mine = self._running.get(lane)
+        if mine is None or self._closing.is_set():
+            return
+        ends = time.monotonic() + timeout
+        mine.live_bindings(ends)
+        with self._live_cv:
+            if lane in self._live_old or lane in self._live_gone:
+                return
+        current = mine.live_cards()
+        with self._live_cv:
+            if current <= self._live_sent.get(lane, frozenset()):
+                return
+            self._live_tick += 1
+            tick = self._live_want[lane] = self._live_tick
+            self._live_dirty.add(lane)
+            self._live_cv.notify_all()
+            while self._live_done.get(lane, 0) < tick and not self._closing.is_set():
+                left = ends - time.monotonic()
+                if left <= 0:
+                    break
+                self._live_cv.wait(left)
+
+    def _live_loop(self):
+        """The sender: on each wake (live_changed), and every LIVE_EVERY seconds whether or not anything changed,
+        tell the board each lane's list of cards with work running (_live_pass). One thread for the operator, ending
+        with it (_closing). Nothing here ever ends it but that."""
+        next_round = time.monotonic() + LIVE_EVERY
+        while not self._closing.is_set():
+            with self._live_cv:
+                while not self._closing.is_set() and not self._live_dirty and not self._live_all:
+                    now = time.monotonic()
+                    limit = min([next_round, *self._live_due.values()])
+                    if now >= limit:
+                        break
+                    self._live_cv.wait(limit - now)
+                if self._closing.is_set():
+                    return
+                now = time.monotonic()
+                rounds = self._live_all or now >= next_round
+                if rounds:
+                    next_round = now + LIVE_EVERY
+                everyone, self._live_all = self._live_all, False
+                lanes = set(self._live_dirty) | {lane for lane, at in self._live_due.items() if at <= now}
+                self._live_dirty = set()
+                marks = dict(self._live_want)
+            try:
+                self._live_pass(lanes, rounds, everyone, marks)
+            except Exception as problem:
+                self.note("could not tell the board which cards have work running: unexpected %s"
+                          % type(problem).__name__)
+                self._closing.wait(1)
+
+    def _live_lanes(self):
+        """The lanes a round tells: every lane running here or in the record, and every lane told before; on a
+        paired server a lane of the record that is not running only once its key is held (no join for it alone)."""
+        with self._lock:
+            lanes = set(self._running)
+        with self._live_cv:
+            lanes |= set(self._live_sent)
+        for entry in self.record.all():
+            lane = entry.get("lane")
+            if isinstance(lane, str) and (self.door is None or self.door.key(lane) is not None):
+                lanes.add(lane)
+        return lanes
+
+    def _live_pass(self, lanes, rounds, everyone, marks):
+        """Tell the board the lists of lanes (every lane on a round), each as the lane's Orchestrator says it now,
+        with a card that left held on the list until it has been off for LIVE_SETTLE seconds. A list goes when it
+        differs from the last one the board took, and on every round."""
+        if rounds:
+            lanes = set(lanes) | self._live_lanes()
+        with self._lock:
+            running = dict(self._running)
+        for lane in sorted(lanes):
+            if self._closing.is_set():
+                return
+            now = time.monotonic()
+            with self._live_cv:
+                if lane in self._live_gone and not everyone:
+                    self._live_due.pop(lane, None)
+                    self._live_done[lane] = marks.get(lane, 0)
+                    continue
+                old = lane in self._live_old
+                sent = self._live_sent.get(lane)
+                out = self._live_out.setdefault(lane, {})
+            mine = running.get(lane)
+            try:
+                current = mine.live_cards() if mine is not None and not mine.stopping.is_set() else set()
+            except Exception as problem:
+                self.note("could not tell which cards of lane %s have work running: unexpected %s"
+                          % (lane, type(problem).__name__))
+                with self._live_cv:
+                    self._live_due[lane] = now + BACKOFF[-1]
+                continue
+            held, due = set(), None
+            with self._live_cv:
+                for card in list(out):
+                    if card in current or card not in (sent or ()):
+                        del out[card]
+                for card in (sent or ()):
+                    if card not in current:
+                        since = out.setdefault(card, now)
+                        if now - since < LIVE_SETTLE:
+                            held.add(card)
+                            due = min(due, since + LIVE_SETTLE) if due is not None else since + LIVE_SETTLE
+                if due is not None:
+                    self._live_due[lane] = due
+                else:
+                    self._live_due.pop(lane, None)
+            wanted = current | held
+            changed = sent is None or wanted != sent
+            if not (rounds or (changed and not old)):
+                with self._live_cv:
+                    self._live_done[lane] = marks.get(lane, 0)
+                    self._live_cv.notify_all()
+                continue
+            self._live_tell(lane, wanted, now, marks)
+
+    def _live_tell(self, lane, wanted, now, marks):
+        """One list on the wire for lane. True when the board took it. A list the board did not take is tried
+        again after the usual BACKOFF; a board with no such route is told at the rounds only (one line in the log),
+        and one with no such project is left out of the rounds until the lane runs again."""
+        try:
+            said, known = self._live_send(lane, wanted)
+        except cards.Refused as problem:
+            with self._live_cv:
+                self._live_gone.add(lane)
+                self._live_sent.pop(lane, None)
+                self._live_due.pop(lane, None)
+                self._live_done[lane] = marks.get(lane, 0)
+                self._live_cv.notify_all()
+            self.note("the board has no project for lane %s, so it is told no more of which cards have work running "
+                      "until the lane runs again (%s)" % (lane, problem))
+            return False
+        except cards.BoardError as problem:
+            with self._live_cv:
+                fails = self._live_fails[lane] = self._live_fails.get(lane, 0) + 1
+                self._live_due[lane] = now + BACKOFF[min(fails - 1, len(BACKOFF) - 1)]
+            if fails == 1:
+                self.note("could not tell the board which cards have work running (%s, lane %s); trying again"
+                          % (problem, lane))
+            return False
+        with self._live_cv:
+            self._live_fails.pop(lane, None)
+            if not known:
+                told = lane in self._live_old
+                self._live_old.add(lane)
+                self._live_done[lane] = marks.get(lane, 0)
+                self._live_cv.notify_all()
+            else:
+                told = True
+                self._live_old.discard(lane)
+                self._live_sent[lane] = frozenset(wanted)
+                self._live_done[lane] = marks.get(lane, 0)
+                self._live_cv.notify_all()
+        if not known and not told:
+            self.note("the board does not know the list of cards with work running (an older board, or a door that "
+                      "does not let it through), so it is told at the rounds only and the agent's own working calls "
+                      "keep the green (lane %s)" % lane)
+        return known
+
+    def _live_send(self, lane, ids, timeout=cards.LIVE_TIMEOUT):
+        """(said, known) of one list for lane, under the next seq."""
+        with self._live_send_lock:
+            seq = self._live_seq[lane] = self._live_seq.get(lane, 0) + 1
+            board = self._live_boards.get(lane)
+            if board is None:
+                board = self._live_boards[lane] = board_of(self, lane)
+            return cards.send_live_work(board, lane, self._live_run, seq, ids, timeout)
+
+    def _live_close(self, mine):
+        """The operator ends: every lane told an empty list, best effort, one try each and a short wait, so the
+        green of their cards ends at once (the agents are ended). The first board that cannot be reached ends it."""
+        with self._live_cv:
+            lanes = (set(self._live_sent) | {o.lane for o in mine}) - self._live_old - self._live_gone
+        for lane in sorted(lanes):
+            try:
+                self._live_send(lane, (), LIVE_CLOSE)
+            except cards.Refused:
+                continue
+            except cards.BoardError:
+                return
+
     # -- start and stop
     def start(self, lane, agent, name, model, folder, project):
         """Start the project's agent in a new conversation, on the model asked
@@ -6997,7 +7480,8 @@ class Lanes:
             else:
                 try:
                     agent = agents.choose(self.table, environ=self.environ, folder=self.folder,
-                                          node_from=self.node_from, server=self.door is not None)
+                                          node_from=self.node_from, server=self.door is not None,
+                                          older=self.downloads.standing())
                 except agents.AgentUnavailable as refused:
                     raise Refusal(str(refused), refused.kind, programs=refused.programs)
         if agent not in self.table:
@@ -7059,6 +7543,10 @@ class Lanes:
             keep.update((_first_turn(e) or {}).get("program_folder") for e in self.record.all()
                         if e.get("state") == "running" and isinstance((_first_turn(e) or {}).get("program_folder"),
                                                                       str))
+            for n in self.downloads.standing():      # the older copy starts run on stays until the new one is in
+                spare = self._older_copy(n)
+                if spare is not None:
+                    keep.add(str(spare))
             for name, entry in sorted(self.table.items()):
                 if isinstance(entry, dict) and entry.get("package"):
                     for gone in agents.tidy(name, entry, self.folder, keep):
@@ -7079,6 +7567,8 @@ class Lanes:
         record left as it is. A start under way is cut short, and nothing is
         posted for it."""
         self._closing.set()
+        with self._live_cv:
+            self._live_cv.notify_all()
         with self._lock:
             mine = list(self._running.values()) + list(self._loading.values())
             self._running = {}
@@ -7087,6 +7577,7 @@ class Lanes:
             t.start()
         for t in ends:
             t.join()
+        self._live_close(mine)
 
     def running(self):
         with self._lock:

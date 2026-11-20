@@ -174,6 +174,7 @@ interface PhoneLaunchScreenCurtain {
   style: Record<string, string>;
   classList: { add(): void; remove(): void };
   removed: boolean;
+  readonly isConnected: boolean;
   remove(): void;
 }
 // the vm sandbox the curtain's rule runs in, in phone-launch-screen.test.cts

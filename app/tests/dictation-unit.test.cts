@@ -4133,11 +4133,13 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
     ensureCard: (id: string) => els[id] || null,
     traySendable: (el: any) => el.trayItems.some((it: any) => it.state === "done"),
     trayBusy: (el: any) => el.trayItems.some((it: any) => it.state === "up"),
+    trayOwed: (el: any) => el.trayItems.some((it: any) => it.state === "up"),
+    outboxAhead: () => false, outboxWhenClear: (_id: string, run: () => void) => run(),
     trayHoldSend: (id: string) => log.push("tray held " + id),
     trayTake: (el: any) => { log.push("tray taken"); el.trayItems = el.trayItems.filter((it: any) => it.state !== "done"); },
     composeTurn: () => log.push("next line"), draftClear: () => log.push("draft cleared"),
     boxDone: () => shelf.place === "done", flagShown: shown(shelf), sentCurseFree: () => null, sentRefsFor: () => null,
-    captureSentView: () => () => false, holdListOrder() {},
+    captureSentView: () => () => false, holdListOrder() {}, sendHoldPress() {}, sendHoldDone() {},   // the card's grey while a send is out (send-grey-hold.test.cts)
     armSentMotion: () => ({ play: () => log.push("motion") }),
     // the bubbles as they stand in the card's panel after each drawing: the words of this card's operations
     drawSent: (_el: any, id: string, arrival?: boolean) => {
@@ -4549,6 +4551,7 @@ function sendStandIns(log: string[]) {
   let made = 0;
   return {
     newOpId: () => "op" + ++made, draftSave() {}, draftCardOf: () => "b1", sentCurseFree: () => null, sentRefsFor: () => null,
+    sentBox: () => null, sendHoldPress() {}, sendHoldDone() {},   // the card's grey while a send is out (send-grey-hold.test.cts)
     syncSent: (_el: any, _items: any[], arrival?: boolean) => log.push(arrival ? "bubble drawn" : "bubble changed"),
   };
 }
@@ -4560,7 +4563,8 @@ function deskSender(box: any, page: any, compose: any, shelf: Shelf = { place: "
   const card: any = { ta: box, send: { disabled: false }, trayItems: [], sentItems: [], sendsOut: 0, tick: () => log.push("tick") };
   const ctx: any = vm.createContext({
     els: { b1: card }, ComposeFormat: compose, dictation: page.wiring, document: { hidden: false },
-    traySendable: () => false, trayBusy: () => false, trayHoldSend() {},
+    traySendable: () => false, trayBusy: () => false, trayOwed: () => false, trayHoldSend() {},
+    outboxAhead: () => false, outboxWhenClear: (_id: string, run: () => void) => run(),
     trayTake: () => log.push("tray taken"), composeTurn: () => log.push("next line"), draftClear: () => log.push("draft cleared"),
     queueFatCaret: () => log.push("caret laid"),
     boxDone: () => shelf.place === "done", flagShown: shown(shelf),
@@ -4806,7 +4810,8 @@ function miniSender(miniBox: any, page: any, compose: any, shelf: Shelf = { plac
   const miniEls: any = { b1: { ta: miniBox, tick: () => log.push("mini tick"), sentItems: [], sendsOut: 0 } };
   const ctx: any = vm.createContext({
     els, miniEls, ComposeFormat: compose, dictation: page.wiring, document: { hidden: false },
-    traySendable: () => false, trayBusy: () => false, trayHoldSend() {},
+    traySendable: () => false, trayBusy: () => false, trayOwed: () => false, trayHoldSend() {},
+    outboxAhead: () => false, outboxWhenClear: (_id: string, run: () => void) => run(),
     trayTake() {}, composeTurn: () => log.push("next line"), draftClear() {},
     queueFatCaret: () => log.push("caret laid"),
     boxDone: () => shelf.place === "done", flagShown: shown(shelf),

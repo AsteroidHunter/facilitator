@@ -89,10 +89,13 @@ function page({ onboarding = true, sound = true, audio = "suspended", paint = 38
       return n;
     }
   }
+  // the times the page asked for the squid in the Settings button to turn (squidSpin, card-logic.js)
+  const spins: number[] = [];
   const context = vm.createContext({
     document: { getElementById: id => id === "loading" ? curtain : null,
                 body: { prepend: e => { prepended.push(e); e.isConnected = true; } } },
     ComposeFormat: { settled: () => Promise.resolve() },
+    squidSpin: () => { spins.push(now); },
     requestAnimationFrame: fn => frames.push(fn),
     setTimeout: (fn: () => void, ms?: number) => { timers.push({ fn, at: now + Math.max(0, ms || 0) }); return timers.length; },
     performance: { now: () => now, getEntriesByName: n => paints.filter(p => p.name === n), getEntriesByType: () => paints },
@@ -106,7 +109,7 @@ function page({ onboarding = true, sound = true, audio = "suspended", paint = 38
   vm.runInContext(SECTION, context);
   const settle = async () => { for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r)); };
   return {
-    curtain, scene, frame, fetches, contexts, prepended, observers, context,
+    curtain, scene, frame, fetches, contexts, prepended, observers, context, spins,
     // what the page's code answers, as plain values of this realm
     run: code => { const v = vm.runInContext(code, context); return v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v; },
     get now(){ return now; },
@@ -184,9 +187,11 @@ test("the first run: the globe stands over the frame, then fades out as the card
   assert.deepEqual(h.frame.classes, []);
   assert.ok(globe.cancelled && veil.cancelled);
   assert.equal(h.run("curtainDown"), true);
+  assert.deepEqual(h.spins, [], "the squid turned under the onboarding, where nobody sees it");
   h.run("curtainDrawn()");
   await h.settle(); h.draw(); await h.until(3000);
   assert.equal(h.curtain.style.opacity, undefined, "the usual curtain came back after the intro");
+  assert.deepEqual(h.spins, [], "the squid turned for a board that is still under the onboarding");
 });
 
 test("a first paint the browser reports late is waited for, and one it never reports is taken at the first frame", async () => {
@@ -272,8 +277,10 @@ test("a page that loads with no onboarding to show keeps the usual curtain and n
   await h.settle(); h.draw(); await h.until(10);
   assert.equal(h.curtain.style.opacity, "0");
   assert.equal(h.curtain.style.pointerEvents, "none");
+  assert.deepEqual(h.spins, [], "the squid turned under the fading curtain");
   await h.until(300);
   assert.equal(h.curtain.removed, 1);
+  assert.equal(h.spins.length, 1, "the squid did not turn once the curtain had gone");
   assert.equal(h.scene.anims.length + h.curtain.anims.length, 0);
   assert.deepEqual(h.fetches, []);
 });
@@ -317,11 +324,13 @@ test("the way out: the globe comes over the last card, the frame goes and home o
   assert.equal(h.curtain.style.pointerEvents, undefined);
   await h.until(h.now + 800);
   assert.equal(h.curtain.style.pointerEvents, "none", "the fade into home would eat the first click");
+  assert.deepEqual(h.spins, [], "the squid turned before the board was shown");
   a.finish();
   await h.settle();
   assert.equal(h.curtain.isConnected, false);
   assert.deepEqual(h.curtain.classes, []);
   assert.ok(a.cancelled);
+  assert.equal(h.spins.length, 1, "the squid did not turn when the first run's board was first shown");
   assert.deepEqual(h.fetches, [], "the way out made a sound");
 });
 

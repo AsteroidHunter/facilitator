@@ -310,8 +310,8 @@ class Set(Base):
     def test_who_set_it_is_the_name_given_or_the_lanes_agent(self):
         self.schedule({"text": "a", "every": "1 hour"}, who="opus-5.5")
         self.assertEqual(self.listed()[0]["by"], "opus-5.5")
-        self.schedule({"text": "b", "every": "1 hour"}, who="x" * 130)
-        self.assertEqual(self.listed()[1]["by"], "x" * 100)
+        self.schedule({"text": "b", "every": "1 hour"}, who="x" * 230)
+        self.assertEqual(self.listed()[1]["by"], "x" * 200)
         S._agent_names["facilitator"] = "claude-opus-5.5"
         status, said = self.agent("POST", "/schedule", "box=m2", json.dumps({"text": "c", "every": "1 hour"}).encode())
         self.assertEqual(status, 200)
