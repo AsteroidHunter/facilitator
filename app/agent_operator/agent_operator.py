@@ -97,7 +97,11 @@ run ended, ready, or failed and why. Before each poll it looks for a copy a pull
 moved the pin of while it ran, and downloads that ahead the same way
 (lanes.Lanes.look_for_missing). While they download, each poll asks the
 board to hold it SETUP_HOLD seconds at most, so the board hears how far they are
-every second; the board's pages cover the board until they are done. An answer
+every second; the board's pages cover the board until they are done. Only a
+first setup is told: a copy of an agent that has an older working copy on disk (a
+new pin after an update) is downloaded without a word to the board, and the
+agents start and come back on the older copy meanwhile and after a failed
+download, which the next operator start tries again. An answer
 saying setup "again", which the board sends once the person asks after a
 failure, starts the downloads again.
 

@@ -1959,10 +1959,13 @@ class Orchestrator:
         The environment carries MARK_ENV, by which the skill's inspect knows the
         agent as one the operator started (see the top of this file)."""
         node_from = getattr(self.owner, "node_from", None)
+        downloads = getattr(self.owner, "downloads", None)     # the older copy stands in for one being downloaded
         try:
             argv, env, where = agents.launch_from(self.agent, table, environ=self.owner.environ,
                                                   folder=self.owner.folder, node_from=node_from,
-                                                  server=getattr(self.owner, "door", None) is not None)
+                                                  server=getattr(self.owner, "door", None) is not None,
+                                                  older=isinstance(downloads, agents.Downloads)
+                                                  and self.agent in downloads.standing())
         except agents.AgentUnavailable as refused:
             raise Refusal(str(refused), refused.kind, programs=refused.programs)
         self.program_folder = str(where) if where is not None else None
@@ -5607,7 +5610,11 @@ class Lanes:
         it is tried again at the next start. A start of such an agent in the
         meantime waits for this run to end (_await_copies; a start that comes
         before the run is set out waits under the install lock, agents.install),
-        and if this one failed, makes its own try. The copies it downloads, the
+        and if this one failed, makes its own try; except for an agent that has
+        an older working copy on disk, whose copy is quiet (_run_of): the board
+        is not told of it, no start waits for it, and starts, new or brought back,
+        run on the older copy while it downloads and after it fails (agents.launch_from,
+        older); the next operator start tries it again. The copies it downloads, the
         bytes each is to bring (asked first, agents.download_size) and has
         brought, and how the run ended are kept in downloads (agents.Downloads),
         which each of the operator's polls tells the board, whose pages cover
@@ -5643,9 +5650,16 @@ class Lanes:
         return agents.lock_sha256(Path(agents.HERE) / self.table[name]["package"])
 
     def _run_of(self, missing):
-        """A new run of these copies (downloads.start), each one's pin kept as tried."""
+        """A new run of these copies (downloads.start), each one's pin kept as tried. A copy of an
+        agent with an older working copy on disk is quiet: the board is not told of it, no start
+        waits for it, and starts run on the older copy (_older_copy)."""
         self._tried.update((name, self._pin_of(name)) for name in missing)
-        self.downloads.start(missing)
+        self.downloads.start(missing, [n for n in missing if self._older_copy(n) is not None])
+
+    def _older_copy(self, name):
+        """The newest older fully installed copy of an agent whose copy of the current pin is not
+        installed (agents.installed), or None."""
+        return agents.installed(name, self.table[name], self.environ, folder=self.folder, older=True)
 
     def look_for_missing(self):
         """finish_installs, when the copy of an agent answered yes is missing for a
@@ -7054,7 +7068,8 @@ class Lanes:
             else:
                 try:
                     agent = agents.choose(self.table, environ=self.environ, folder=self.folder,
-                                          node_from=self.node_from, server=self.door is not None)
+                                          node_from=self.node_from, server=self.door is not None,
+                                          older=self.downloads.standing())
                 except agents.AgentUnavailable as refused:
                     raise Refusal(str(refused), refused.kind, programs=refused.programs)
         if agent not in self.table:
@@ -7116,6 +7131,10 @@ class Lanes:
             keep.update((_first_turn(e) or {}).get("program_folder") for e in self.record.all()
                         if e.get("state") == "running" and isinstance((_first_turn(e) or {}).get("program_folder"),
                                                                       str))
+            for n in self.downloads.standing():      # the older copy starts run on stays until the new one is in
+                spare = self._older_copy(n)
+                if spare is not None:
+                    keep.add(str(spare))
             for name, entry in sorted(self.table.items()):
                 if isinstance(entry, dict) and entry.get("package"):
                     for gone in agents.tidy(name, entry, self.folder, keep):
