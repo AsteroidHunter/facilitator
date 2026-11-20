@@ -4527,7 +4527,9 @@ function trayHandOff(el: CardParts, items: TrayItem[]){
 
 // where a record stands, from its files: not sent when one failed or was refused,
 // ready when every file is stored, on its way otherwise. a change is written
-// down, and a record that is ready is let go when it is its turn
+// down, and a record that is ready is let go when it is its turn. a record marked
+// not sent is a send nobody is trying, so its card is given back as the board has
+// it, and one tried again is grey again, as any send is (sendHolds)
 function outboxSettle(rec: OutboxSend){
   const bad = rec.items.find(it => it.state === "failed" || it.state === "refused");
   const was = rec.state;
@@ -4539,6 +4541,8 @@ function outboxSettle(rec: OutboxSend){
     rec.state = rec.items.every(it => it.state === "done") ? "ready" : "up";
   }
   outboxWrite(rec);
+  if (rec.state === "failed" && was !== "failed") sendHoldDone(rec.box, rec.op, false);
+  else if (was === "failed" && rec.state !== "failed") sendHoldPress(rec.box, rec.op);
   if (rec.state !== was) outboxDraw(rec);
   if (rec.state === "ready") outboxPump(rec.box);
 }
@@ -4616,10 +4620,12 @@ function outboxTakeBack(rec: OutboxSend): OutboxBack{
   return back;
 }
 // the page asks of a mark's press (the arrow or the cross on a message's row): whether
-// the record is the message of the row, so the press is answered here
+// the record is the message of the row, so the press is answered here. a record that
+// has been let go (outboxPump) is a send of the page's own from then on: the marks of
+// one that did not get through are the send's, and the page answers them
 function outboxAct(op: string, act: string, page: { back(rec: OutboxSend, back: OutboxBack): void }){
   const rec = outboxOf(op);
-  if (!rec) return false;
+  if (!rec || rec.released) return false;
   if (act === "retry") outboxRetry(rec);
   else if (act === "cross") page.back(rec, outboxTakeBack(rec));
   return true;
@@ -4703,7 +4709,13 @@ function outboxAttach(){
     if (rec.attached) continue;
     const state = outboxPage.restored(rec);
     if (state === "drop"){ outboxForget(rec.op); continue; }
-    if (state === "yes"){ rec.attached = true; outboxDraw(rec); outboxPump(rec.box); }
+    if (state === "yes"){
+      rec.attached = true;
+      // drawn as at the press, which turned its card grey: one marked not sent is a send nobody is trying
+      if (rec.state === "failed") sendHoldDone(rec.box, rec.op, false);
+      outboxDraw(rec);
+      outboxPump(rec.box);
+    }
   }
 }
 // the cards that are on the board: a record of a card that was deleted has nowhere to go

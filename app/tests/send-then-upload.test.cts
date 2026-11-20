@@ -623,3 +623,25 @@ test("a message that waited on its files is tried again on its own, always under
   const refused = { ...item };
   assert.equal(await page.ctx.sentTry(refused), "refused");
 });
+
+test("a message let go once its files were in answers its own marks: the record takes neither the arrow nor the cross", () => {
+  const page = makePage();
+  const backs: string[] = [];
+  const acts = { back: (rec: { op: string }) => { backs.push(rec.op); } };
+  const outbox: { op: string }[] = vm.runInContext("OUTBOX", page.ctx);
+  // still waiting on a file that did not go: the marks are the record's
+  const waiting = page.ctx.outboxNew("op-waiting", "c1", "words", {});
+  waiting.state = "failed"; waiting.attached = true;
+  outbox.push(waiting);
+  assert.equal(page.ctx.outboxAct("op-waiting", "cross", acts), true);
+  assert.deepEqual(backs, ["op-waiting"], "the cross on a waiting message did not take it back");
+  // let go to the page (the Mac posts it, and keeps the record until the board has it): a send that then did
+  // not get through wears the page's own arrow and cross, which the record must leave to the page
+  const sent = page.ctx.outboxNew("op-let-go", "c1", "words\n/uploads/17000-clip.mp4", {});
+  sent.state = "ready"; sent.attached = true; sent.released = true;
+  outbox.push(sent);
+  assert.equal(page.ctx.outboxAct("op-let-go", "retry", acts), false, "the record took the arrow of a send it had let go");
+  assert.equal(page.ctx.outboxAct("op-let-go", "cross", acts), false, "the record took the cross of a send it had let go");
+  assert.deepEqual(backs, ["op-waiting"], "the words were given back by the record as well as by the page");
+  assert.ok(outbox.some(r => r.op === "op-let-go"), "the record was dropped before the board had the message");
+});

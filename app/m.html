@@ -4139,6 +4139,7 @@ function takeBackFiles(rec, back){
   ops = ops.filter(o => o.id !== rec.op);
   if (gone) freeBehind(rec.box, at);
   saveOps();
+  sendHoldDone(rec.box, rec.op, false);   // taken back: the card is as the board has it
   // a second press it armed has nothing to move on from now
   if (phoneEnterAgain && phoneEnterAgain.op === gone) clearPhoneEnterAgain(phoneEnterAgain);
   // the card's sends that waited behind it go now
@@ -4268,6 +4269,7 @@ function doSend(id, opts){
     outboxAttached(rec);
     motion?.play();
     if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
+    sendHoldPress(id, op.id);   // the card goes grey now, as the board will turn it, its files still going
     runOps(laneOf(op));   // the lane stops at it: its files are not all stored
     endPhoneTrace(trace, { box: id, outcome: "waiting for files" });
     return op;

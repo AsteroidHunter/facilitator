@@ -57,8 +57,8 @@ before(async () => { await fx.start(); });
 after(async () => { await fx.stop(); });
 
 type Tab = Awaited<ReturnType<typeof fx.open>>;
-async function card(face: Face): Promise<{ tab: Tab; id: string }> {
-  const id = await fx.card("Marks " + face.name + " " + Date.now().toString(36));
+async function card(face: Face, ...replies: string[]): Promise<{ tab: Tab; id: string }> {
+  const id = await fx.card("Marks " + face.name + " " + Date.now().toString(36), ...replies);
   const tab = await fx.open(face.route(id), face.viewport, { quiet: true });
   if (face.phone) await fx.pickPhoneCard(tab.page, id); else await fx.pickDesktopCard(tab.page, id);
   await tab.page.evaluate(id => select(id), id);
@@ -248,6 +248,32 @@ for (const face of FACES) {
       await fx.until(page, id => !document.querySelector(`#box-${id} .answfiles`), "the message sent once the files went", 30000, id);
       const state: BrowserFixtureBoardState = await (await fetch(fx.origin() + "/state")).json();
       assert.ok(JSON.stringify(state).includes("Quarterly"), "the board holds the message with its files");
+    } finally { await page.close(); }
+    assert.deepEqual(problems(tab), []);
+  });
+
+  test(`${face.name}: the card is grey from the press while its file goes up, yellow while the message is marked not sent, and grey again on the arrow`, async () => {
+    const { tab, id } = await card(face, "An answer from the agent");
+    const { page } = tab;
+    // the card's colour as the page last drew it (cardState, which the list and the box are both painted from)
+    const colour = () => page.evaluate(id => cardState(lastState!.boxes.find(b => b.id === id)!), id);
+    try {
+      await fx.until(page, id => cardState(lastState!.boxes.find(b => b.id === id)!) === "yours", "the card waiting on the reader", 15000, id);
+      await cut(tab, 1000);
+      await add(tab, id, [["Harbor.png", HARBOR, "image/png", 3000]]);
+      await typed(tab, id, "Words over a picture");
+      await send(tab, id);
+      assert.equal(await colour(), "queued", "the card was not grey at the press");
+      assert.equal(await page.evaluate(id => document.querySelectorAll(`#box-${id} .answfiles .tsq`).length, id), 1, "the file is not under the message");
+      // the file's tries run out: nobody is trying the message, and the card is as the board has it
+      await fx.until(page, id => !!document.querySelector(`#box-${id} .answfiles .tsq.failed .answact[data-act="retry"]`), "the arrow", 30000, id);
+      assert.equal(await colour(), "yours", "a message marked not sent kept its card grey");
+      // the arrow: it is being sent again, and it goes once its file is in
+      await page.evaluate(() => (window as unknown as { __uncut: () => void }).__uncut());
+      await press(tab, `#box-${id} .answfiles .tsq .answact[data-act="retry"]`);
+      assert.equal(await colour(), "queued", "the message tried again left its card yellow");
+      await fx.until(page, id => !document.querySelector(`#box-${id} .answfiles`), "the message sent once its file went", 30000, id);
+      await fx.until(page, id => cardState(lastState!.boxes.find(b => b.id === id)!) === "queued", "the board's own grey", 15000, id);
     } finally { await page.close(); }
     assert.deepEqual(problems(tab), []);
   });

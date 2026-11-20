@@ -293,7 +293,7 @@ function phone(cards?: Card[]){
     // the card as makeBox leaves it: the typing row, and the rest the press hands on
     ensureCard: (id: string) => ctx.els[id],
     ComposeFormat: { outgoing: (t: string) => t.trim(), dictated: () => false },
-    traySendable: () => false, trayBusy: () => false, trayMessage: (_el: unknown, typed: string) => typed,
+    traySendable: () => false, trayBusy: () => false, trayOwed: () => false, trayMessage: (_el: unknown, typed: string) => typed,
     trayTake(){}, draftClear(){}, composeTurn(){}, captureSentView: () => () => false, armSentMotion: () => ({ play(){} }),
     boxDone: () => false, histExit(){}, drawSent(){} });
   for (const id of Object.keys(ctx.els)) Object.assign(ctx.els[id], { ta: { value: "" }, tick(){} });
@@ -531,4 +531,71 @@ test("the grey is kept through the shared step beside holdFlags, and the pages f
   assert.match(PHONE, /sendHoldPress\(id, op\.id\);[^\n]*\n\s*runOps\(laneOf\(op\)\);/);
   for (const name of ["sentLaunch", "sentLanded", "sentFailed", "sentRetry", "sentAway"])
     assert.match(between(LOGIC, "function " + name + "(", "\n}\n"), /sendHold(Press|Done)\(/, name);
+});
+
+// ---- a send pressed while its files are still going up (the sends that wait on their files) ----
+
+test("Phone: a send pressed while its files are still going up is grey at the press, and the cross on it gives the card back", async () => {
+  const p = phone();
+  const started: { op: string; box: string }[] = [];
+  Object.assign(p.ctx, { trayOwed: () => true, outboxAttached(){}, outboxReturn(){},
+    outboxStart: (_el: unknown, box: string, op: string) => { const rec = { op, box }; started.push(rec); return rec; } });
+  const op = p.press("a", "With a video still going up");
+  assert.ok(op && op.waitFiles, "the press made no send that waits on its files");
+  assert.equal(started.length, 1);
+  assert.equal(p.ctx.drawn.a, "queued", "the card stayed yellow while the message's files were going up");
+  await p.settle();
+  assert.equal(p.requests.length, 0, "the message went before its files");
+  assert.deepEqual(p.held(), ["a"]);
+  // the cross on its files: the words go back in the row, and the card is as the board has it
+  p.ctx.takeBackFiles(started[0], { typed: "With a video still going up", stored: [], files: [] });
+  assert.equal(p.ops().length, 0);
+  assert.equal(p.ctx.drawn.a, "yours", "the message taken back left the card grey");
+  assert.deepEqual(p.held(), []);
+});
+
+// a message of the Mac's drawn at the press with a file still going up, as the Mac's press makes it
+function macWaiting(p: ReturnType<typeof page>, op: string, state: string){
+  const rec = p.ctx.outboxNew(op, "a", "Words over a video", {});
+  const it = { key: op + "-file", name: "clip.mp4", kind: "video", ext: "MP4", total: 10, sent: 0, tries: 0, measured: false,
+    urls: [], state, owner: rec.owner };
+  rec.items.push(it);
+  return { rec, it };
+}
+
+test("Mac: a message whose file did not go up gives its card back, and is grey again when it is tried again", async () => {
+  const p = page();
+  const { rec, it } = macWaiting(p, "op-files-1", "up");
+  p.ctx.sentLaunch(p.ctx.els.a, rec.typed, "/send?box=a", false, { op: rec.op, pend: rec, durable: true, held: true });
+  assert.equal(p.ctx.drawn.a, "queued", "the card was not grey at the press");
+  // its tries ran out: the message is marked not sent, and nobody is trying it
+  it.state = "failed";
+  p.ctx.outboxSettle(rec);
+  assert.equal(rec.state, "failed");
+  assert.equal(p.ctx.drawn.a, "yours", "a message marked not sent kept its card grey");
+  assert.deepEqual(p.held(), []);
+  // the arrow (outboxRetry) starts the file on a new round: the message is being sent again
+  it.state = "queued";
+  p.ctx.outboxSettle(rec);
+  assert.equal(rec.state, "up");
+  assert.equal(p.ctx.drawn.a, "queued", "the message tried again left the card yellow");
+  assert.deepEqual(p.held(), ["a"]);
+  assert.equal(p.requests.length, 0, "nothing was sent before the file was in");
+});
+
+test("Mac: a message read back after a reload and marked not sent is drawn without turning its card grey", async () => {
+  const p = page();
+  const { rec } = macWaiting(p, "op-files-2", "failed");
+  p.ctx.outboxSettle(rec);
+  assert.equal(rec.state, "failed");
+  vm.runInContext("OUTBOX", p.ctx).push(rec);
+  // the Mac draws a record read back as at the press (deskRestored), which turns the card grey
+  Object.assign(vm.runInContext("outboxPage", p.ctx), { restored: (r: { op: string; typed: string }) => {
+    p.ctx.sentLaunch(p.ctx.els.a, r.typed, "/send?box=a", false, { op: r.op, pend: r, durable: true, held: true });
+    return "yes";
+  } });
+  p.ctx.outboxAttach();
+  assert.equal(rec.attached, true);
+  assert.equal(p.ctx.drawn.a, "yours", "a message marked not sent turned its card grey after the reload");
+  assert.deepEqual(p.held(), []);
 });
