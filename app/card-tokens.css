@@ -200,29 +200,37 @@
 .topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin:not(.timed){position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
 .topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin:not(.timed){position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
 
-/* A pinned ticket wears a small grey pin just before its time, in the time's own grey
-   and size (1em of it), and the pin keeps to the strip's rows: the strip holds the
-   pinned cards and the sections the rest. It is the time's ::before, which takes no
-   room, so the row is laid out as one that is not pinned, and a time written anew
-   (the clock, the spinner) leaves it where it is. The Mac also shows it, fainter, on
-   the row the pointer is over, and darker while the pointer is on it itself (.pinhot,
-   set by the list's own pointer script, which is also what finds a press on it, since
-   a ::before takes none): a press there pins or unpins. The phone has no pointer: its
-   rows take a long press instead. --pin-op is how strong it draws. */
+/* A pinned ticket wears a small grey pin in the paper just left of it, centred on the
+   ticket's middle, which is also its title's middle. The pin is the row's .pinmark, a
+   box that reaches from the pin to the ticket's edge so the pointer going to the pin
+   stays on the row (on the Mac it takes the pointer, which no ticket in Done lets it), and the pin is its ::before. The row takes no room for it, and a
+   row clips nothing at its edge (the working shimmer and the Omni light are clipped by
+   their own boxes), so the pin shows in the margin. The Mac also shows it, fainter,
+   on the row the pointer is over (a ticket in Done never wears one: its bin is what
+   shows in that paper), and darker while the pointer is on it itself (.pinhot, set by
+   the list's own pointer script, which also finds a press on it): a press there pins
+   or unpins. The phone has no pointer: its rows take a long press instead. --pin-op is
+   how strong it draws on a pinned row, --pin-hover on the row under the pointer. */
 :root{
-  --pin-op:.75;
+  --pin-op:.75; --pin-hover:.4; --pin-size:12.5px; --pin-gap:8px;
   --pin-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 17v5'/%3E%3Cpath d='M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'/%3E%3C/svg%3E");
 }
-.trow .tage{position:relative}
-.trow.pinned .tage::before, :where(.focus .trow:hover:not(.donec)) .tage::before{
-  content:""; position:absolute; right:calc(100% + .36em); top:50%;
-  width:1em; height:1em; margin-top:-.5em; pointer-events:none;
-  background-color:currentColor; opacity:var(--pin-now, var(--pin-op));
+.pinmark{
+  position:absolute; top:0; bottom:0; right:calc(100% + var(--edge-drawn));
+  width:calc(var(--pin-size) + var(--pin-gap)); z-index:2; pointer-events:none;
+}
+.pinmark::before{
+  content:""; position:absolute; left:0; top:50%;
+  width:var(--pin-size); height:var(--pin-size); margin-top:calc(var(--pin-size) / -2);
+  background-color:var(--sub); opacity:0; transition:opacity .2s ease;
   -webkit-mask:var(--pin-mask) center / contain no-repeat; mask:var(--pin-mask) center / contain no-repeat;
 }
-:where(.focus .trow:hover:not(.pinned)) .tage{--pin-now:calc(var(--pin-op) * .55)}
-.trow.pinhot .tage{--pin-now:1}
-.trow.pinhot .tage::before{color:var(--ink)}
+.trow.pinned > .pinmark::before{opacity:var(--pin-op)}
+.trow.donec > .pinmark{display:none}
+:where(.focus .trow:hover:not(.pinned):not(.donec)) > .pinmark::before{opacity:var(--pin-hover)}
+:where(.focus .trow:not(.donec)) > .pinmark{pointer-events:auto}
+.trow.pinhot > .pinmark::before{opacity:1; background-color:var(--ink)}
+@media (prefers-reduced-motion: reduce){.pinmark::before{transition:none}}
 
 /* The menu a right click on a Mac ticket, or a long press on a phone one, brings up:
    Pin or Unpin, in the board's glass (.qn-glass) a little whiter than its project
@@ -385,8 +393,10 @@
   clip-path:polygon(0 0, 100% 0, 100% 100%);
 }
 /* the omni light used to be kept to the row's rounded shape by the row's own
-   overflow, which a ready-to-test row now leaves visible */
+   overflow, which a ready-to-test row now leaves visible, and every other row too,
+   so the pin shows in the margin: the light is kept by its own box on every row */
 .trow.testc > .omni-sweep{border-radius:inherit; overflow:hidden}
+.trow > .omni-sweep{border-radius:inherit; overflow:hidden}
 
 /* ---- a question card under the card it asks about --------------------------- */
 /* a question card (questionRows in card-logic.js) stands in a .qkid in the list: stepped in,

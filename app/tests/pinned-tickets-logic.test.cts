@@ -148,16 +148,17 @@ test("a second tap while the first is on its way is what goes, and a card in Don
   await settle();
 });
 
-test("a press on a row's pin is found by where the pin stands, one pin and its gap left of the time", () => {
+test("a press on a row's pin is found by where the pin stands, in the paper left of the ticket", () => {
   const { sandbox } = logicWith([]);
-  const row = { querySelector: (sel: string) => sel === ".tage" ? { getBoundingClientRect: () => ({ left: 400, top: 100, bottom: 116 }) } : null };
-  sandbox.getComputedStyle = () => ({ fontSize: "12.5px" });
-  // the pin is 12.5px wide, .36 of that left of the time: it stands from 382.5 to 395.5, 7px more on each side hits it
-  for (const x of [376, 383, 390, 394, 402]) assert.equal(sandbox.pinZone(row, x, 108), true, "x " + x);
-  for (const x of [360, 370, 374]) assert.equal(sandbox.pinZone(row, x, 108), false, "x " + x + ", left of the pin and its slop");
-  for (const x of [404, 420, 450]) assert.equal(sandbox.pinZone(row, x, 108), false, "x " + x + ", on the time itself");
-  assert.equal(sandbox.pinZone(row, 390, 60), false, "above the row");
-  assert.equal(sandbox.pinZone({ querySelector: () => null }, 390, 108), false, "a row with no time");
+  const row = { querySelector: (sel: string) => sel === ":scope > .pinmark" ? { getBoundingClientRect: () => ({ left: 66, top: 100, bottom: 130 }) } : null };
+  sandbox.getComputedStyle = () => ({ width: "12.5px" });
+  // the pin is 12.5px wide, from 66 to 78.5 and centred on 115: 7px more on each side hits it
+  for (const x of [60, 66, 72, 78, 85]) assert.equal(sandbox.pinZone(row, x, 115), true, "x " + x);
+  for (const x of [40, 55, 58]) assert.equal(sandbox.pinZone(row, x, 115), false, "x " + x + ", left of the pin and its slop");
+  for (const x of [87, 100, 200]) assert.equal(sandbox.pinZone(row, x, 115), false, "x " + x + ", on the ticket");
+  assert.equal(sandbox.pinZone(row, 72, 90), false, "above the pin");
+  assert.equal(sandbox.pinZone(row, 72, 140), false, "below the pin");
+  assert.equal(sandbox.pinZone({ querySelector: () => null }, 72, 115), false, "a row with no pin");
 });
 
 test("the pin drawing is the one Lucide pin in the menu and the row", () => {
@@ -211,10 +212,12 @@ test("the Mac board offers the pin on hover and in a right click menu, and the p
   assert.match(MAC, /function pinRowOf\(target\)\{[\s\S]*?donec/, "a card in Done offers nothing");
   assert.match(PHONE, /const PIN_PRESS_MS = 480, PIN_SLOP = 10;/);
   assert.match(PHONE, /list\?\.addEventListener\("touchstart"/, "a finger held on a ticket");
-  // the rows' pin is the time's ::before, and shows (fainter) under the pointer on the Mac only
-  assert.match(TOKENS, /\.trow\.pinned \.tage::before, :where\(\.focus \.trow:hover:not\(\.donec\)\) \.tage::before\{/);
-  assert.match(TOKENS, /--pin-op:\.75;/);
-  assert.match(TOKENS, /:where\(\.focus \.trow:hover:not\(\.pinned\)\) \.tage\{--pin-now:calc\(var\(--pin-op\) \* \.55\)\}/);
+  // the rows' pin is the ::before of the row's .pinmark, in the paper left of the ticket, and shows (fainter) under the pointer on the Mac only
+  assert.match(TOKENS, /\.trow\.pinned > \.pinmark::before\{opacity:var\(--pin-op\)\}/);
+  assert.match(TOKENS, /--pin-op:\.75; --pin-hover:\.4; --pin-size:12\.5px; --pin-gap:8px;/);
+  assert.match(TOKENS, /:where\(\.focus \.trow:hover:not\(\.pinned\):not\(\.donec\)\) > \.pinmark::before\{opacity:var\(--pin-hover\)\}/);
+  assert.match(TOKENS, /\.trow\.donec > \.pinmark\{display:none\}/, "a ticket in Done never wears a pin");
+  assert.doesNotMatch(TOKENS, /\.tage::before/, "no pin before the time");
 });
 
 test("the top bar of each page has no pin: the history control and the four chips, as the bar was before pins", () => {

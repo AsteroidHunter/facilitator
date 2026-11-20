@@ -1622,7 +1622,7 @@
     touch-action:manipulation;
     border:var(--edge) solid var(--line); border-radius:calc(5 * var(--u)); background:#fff;
     box-shadow:0 1px 4px rgba(60,45,20,.05);
-    display:flex; flex-direction:column; cursor:pointer; overflow:hidden;
+    display:flex; flex-direction:column; cursor:pointer;
     transition:border-color .3s, background-color .3s;
   }
   .trowin{display:flex; align-items:center; gap:var(--sp-x); height:100%; padding:0 var(--sp-x)}
@@ -5469,6 +5469,7 @@ function phoneRow(b, marks, age, eng, short = false){
   if (!short) meta.appendChild(engEl);   // the pinned strip's short row names no agent
   inner.appendChild(meta);
   r.appendChild(inner);
+  r.appendChild(h("i", "pinmark"));   // the pin, in the paper left of the ticket (card-tokens.css)
   r.dataset.id = b.id;
   const part = { row: r, node: r, ttl, age: ageEl, eng: engEl, marks };
   // a tap on the folded corner unfolds the ticket; anywhere else on the row

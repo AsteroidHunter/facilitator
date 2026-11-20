@@ -10015,16 +10015,16 @@ function glideRows(was){
     row.addEventListener("transitionend", () => { row.style.transition = ""; }, { once: true });
   }
 }
-// the pin drawn left of a row's time is the time's ::before (card-tokens.css) and no
-// element of its own, so a press on it is found by where it stands: one pin and its
-// gap to the left of the time's box, a few pixels wider on every side to be hit by
-const PIN_GAP = .36, PIN_HIT = 7;
+// the pin drawn in the paper left of a row is the ::before of the row's .pinmark
+// (card-tokens.css), which stands up to the ticket's edge so the pointer going to it stays on
+// the row. a press on it is found by where its drawing stands, a few pixels wider on every side
+const PIN_HIT = 7;
 function pinZone(row, x, y){
-  const tage = row.querySelector(".tage");
-  if (!tage) return false;
-  const r = tage.getBoundingClientRect(), size = parseFloat(getComputedStyle(tage).fontSize) || 12.5;
-  const right = r.left - size * PIN_GAP, left = right - size;
-  return x >= left - PIN_HIT && x <= right + PIN_HIT && y >= r.top - PIN_HIT && y <= r.bottom + PIN_HIT;
+  const mark = row.querySelector(":scope > .pinmark");
+  if (!mark) return false;
+  const r = mark.getBoundingClientRect(), size = parseFloat(getComputedStyle(mark, "::before").width) || 12.5;
+  const mid = (r.top + r.bottom) / 2;
+  return x >= r.left - PIN_HIT && x <= r.left + size + PIN_HIT && y >= mid - size / 2 - PIN_HIT && y <= mid + size / 2 + PIN_HIT;
 }
 
 // ---- the card's title -----------------------------------------------------------

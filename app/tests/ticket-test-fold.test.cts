@@ -569,7 +569,8 @@ for (const [where, surface] of Object.entries(SURFACES)) {
     assert.equal(units(base["border-radius"]), 5);
     assert.equal(base.border, "var(--edge) solid var(--line)");
     assert.equal(base["box-shadow"], "0 1px 4px rgba(60,45,20,.05)");
-    assert.equal(base.overflow, "hidden");
+    // the shared sheet's rows clip nothing, so the pin shows in the paper beside the ticket; the typed page has no pin
+    assert.equal(base.overflow, surface.tokens ? undefined : "hidden");
     assert.equal(style(css, ".trow.on").transform, "translateY(-1px)");
   });
 }

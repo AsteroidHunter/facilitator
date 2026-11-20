@@ -2790,6 +2790,7 @@ function phoneRow(b: HostBox, marks: number, age: string, eng: string, short = f
   if (!short) meta.appendChild(engEl);   // the pinned strip's short row names no agent
   inner.appendChild(meta);
   r.appendChild(inner);
+  r.appendChild(h("i", "pinmark"));   // the pin, in the paper left of the ticket (card-tokens.css)
   r.dataset.id = b.id;
   const part: PhoneRowParts = { row: r, node: r, ttl, age: ageEl, eng: engEl, marks };
   // a tap on the folded corner unfolds the ticket; anywhere else on the row

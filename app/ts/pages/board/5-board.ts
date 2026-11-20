@@ -8697,6 +8697,7 @@ function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = fal
   if (!short) meta.appendChild(engTag);
   inner.appendChild(meta);
   r.appendChild(inner);
+  r.appendChild(h("i", "pinmark"));   // the pin, in the paper left of the ticket (card-tokens.css)
   r.dataset.id = b.id;
   // a click on the folded corner unfolds the ticket and leaves the selection
   // where it is; anywhere else on the row opens the card. the fold is read
@@ -8903,12 +8904,12 @@ if (FOCUS){
 }
 
 // ---- pinning a ticket ---------------------------------------------------------------
-// two ways: the pin that shows on a ticket's right as the pointer comes over it (a press
+// two ways: the pin that shows on a ticket's left as the pointer comes over it (a press
 // on it pins, and on a pinned row unpins), and a right click on a ticket, which offers
 // Pin or Unpin in a small menu at the pointer. a card in Done cannot be pinned, so its rows show no pin and offer nothing.
-// the pin is the time's ::before and takes no press of its own (card-tokens.css), so the
-// list is listening for the pointer where the pin stands (pinZone, card-logic.js); the
-// click is taken before the row's own, which would open the card
+// the pin stands in the paper left of the ticket, centred on it (the row's .pinmark,
+// card-tokens.css), and the list is listening for the pointer where its drawing is (pinZone,
+// card-logic.js); the click is taken before the row's own, which would open the card
 const pinMenuEl = document.getElementById("pinmenu");
 let pinMenuId: string | null = null;
 function shutPinMenu(){
@@ -8955,7 +8956,12 @@ if (FOCUS){
   list?.addEventListener("pointerleave", () => heat(null));
   list?.addEventListener("click", e => {
     const row = pinRowOf(e.target);
-    if (!row || e.button !== 0 || !pinZone(row, e.clientX, e.clientY)) return;
+    if (!row || e.button !== 0) return;
+    if (!pinZone(row, e.clientX, e.clientY)){
+      // the paper between the pin and the ticket opens nothing
+      if ((e.target as Element).closest?.(".pinmark")){ e.stopPropagation(); e.preventDefault(); }
+      return;
+    }
     e.stopPropagation();
     e.preventDefault();
     togglePin(row.dataset.id!);
