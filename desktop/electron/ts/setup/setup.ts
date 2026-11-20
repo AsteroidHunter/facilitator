@@ -378,17 +378,59 @@
       wrap.write(written);
       term.write("\x1b[?25l");
     };
+    // the box was fitted again (the window was resized): the phone's code, where on show, is put in the middle again once its rows are drawn
+    let centreAgain = () => {};
     const install = shared.makeBox(document.getElementById("term")!, { size: (cols, rows) => bridge.resize(cols, rows), keys: text => bridge.write(text),
-                                                                      open: uri => bridge.open(uri), redraw });
+                                                                      open: uri => bridge.open(uri), redraw, fitted: () => centreAgain() });
     const { term, refit, wrap, box } = install;
     // the phone's box draws the code with its rows touching and the steps' words with the installer's spacing
     let touching = false;
     const rowsTouch = (on: boolean) => {
       if (!phone || on === touching) return;
       touching = on;
+      centred = on;
+      if (!on) centreCode();
       term.options.lineHeight = on ? ROWS_CODE : ROWS_STEPS;
       refit();
     };
+    // while the phone's code is on show, the code and its line stand as one group in the middle of the box, both ways: the group's
+    // ink (the cells with a character or a background colour) is measured in the terminal's rows and the terminal's screen is moved
+    // by what is missing to the middle of the white box. the rows' spacing and the gap between the code and its line are untouched
+    let centred = false;
+    const centreCode = (): void => {
+      const screen = box.querySelector<HTMLElement>(".xterm-screen");
+      if (!screen) return;
+      screen.style.transform = "";
+      if (!centred) return;
+      const cell = (term as unknown as { _core: { _renderService: { dimensions: { css: { cell: { width: number; height: number } } } } } })._core._renderService.dimensions.css.cell;
+      const buffer = term.buffer.active as unknown as InkBuffer;
+      if (!cell.width || !cell.height) return;
+      let top = -1, bottom = -1, left = Infinity, right = -1, topOnlyLower = true, bottomOnlyUpper = true;
+      const probe = buffer.getNullCell();
+      for (let y = 0; y < term.rows; y++) {
+        const row = buffer.getLine(buffer.viewportY + y);
+        if (!row) continue;
+        for (let x = 0; x < term.cols; x++) {
+          const c = row.getCell(x, probe);
+          if (!c || (!c.getChars().trim() && !c.getBgColorMode())) continue;
+          // a row of only lower half-blocks is drawn in the lower half of its cell, a row of only upper ones in the upper half
+          if (top < 0) top = y;
+          const mark = c.getChars().trim();
+          if (y === top && mark && mark !== "\u2584") topOnlyLower = false;
+          if (y !== bottom) bottomOnlyUpper = true;
+          if (mark && mark !== "\u2580") bottomOnlyUpper = false;
+          bottom = y;
+          left = Math.min(left, x);
+          right = Math.max(right, x + Math.max(1, c.getWidth()) - 1);
+        }
+      }
+      if (top < 0) return;
+      const at = screen.getBoundingClientRect(), frame = box.getBoundingClientRect();
+      const inkX = at.left + (left + right + 1) / 2 * cell.width, inkY = at.top + (top + bottom + 1 + (topOnlyLower ? 0.5 : 0) - (bottomOnlyUpper ? 0.5 : 0)) / 2 * cell.height;
+      const dx = frame.left + frame.width / 2 - inkX, dy = frame.top + frame.height / 2 - inkY;
+      screen.style.transform = `translate(${Math.round(dx)}px, ${Math.round(dy)}px)`;
+    };
+    centreAgain = () => { if (centred) setTimeout(centreCode, 0); };
     (window as unknown as { setupLines: () => string[] }).setupLines = () => install.lines();
     (window as unknown as { signInLines: () => string[] }).signInLines = () => (sign ? sign.box.lines() : []);
     // the sign-in box's title, which stands in its bar and no longer among its lines
@@ -409,6 +451,7 @@
         // the phone's steps clear the box just before the code, which is when its rows come together
         if (message.text.includes("\x1b[2J")) rowsTouch(true);
         keep(message.text); wrap.write(message.text);
+        if (centred) (term as unknown as { write(text: string, done: () => void): void }).write("", centreCode);
       }
       else if (message.type === "clear") {
         written = ""; ended = false; finished = false; rowsTouch(false); wrap.reset(); term.reset();

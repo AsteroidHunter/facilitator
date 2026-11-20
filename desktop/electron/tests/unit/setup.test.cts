@@ -1160,7 +1160,9 @@ async function phoneBox() {
   const els: Record<string, any> = {};
   for (const id of ["homeversion", "xtermcss", "term", "action", "again", "close"]) els[id] = fakeElement(id);
   els.again.focus = () => {};
-  Object.assign(els.term, { clientWidth: 59 * 10 + 36, clientHeight: 30 * 20 + 32, firstElementChild: { style: {} } });
+  const screen = { style: {} as Record<string, string>, getBoundingClientRect: () => ({ left: 18, top: 16 }) };
+  Object.assign(els.term, { clientWidth: 59 * 10 + 36, clientHeight: 30 * 20 + 32, firstElementChild: { style: {} },
+                            querySelector: () => screen, getBoundingClientRect: () => ({ left: 0, top: 0, width: 626, height: 632 }) });
   let listen: (message: any) => void = () => {};
   const properties: Record<string, string> = {};
   const classes: string[] = [];
@@ -1169,7 +1171,10 @@ async function phoneBox() {
     cols = 80; rows = 24; options: any;
     _core = { _renderService: { dimensions: { css: { cell: { width: 10, height: 20 } } } } };
     constructor(options: any) { this.options = options; terminals.push(this); }
-    open() {} resize(c: number, r: number) { this.cols = c; this.rows = r; } write() {} onData() {} focus() {} reset() {}
+    // the code's ink for the centring: rows 2 to 5, columns 10 to 29, each cell with a character
+    buffer = { active: { viewportY: 0, getNullCell: () => ({}),
+      getLine: (y: number) => (y < 0 || y > 23 ? undefined : { getCell: (x: number) => ({ getChars: () => (y >= 2 && y <= 5 && x >= 10 && x <= 29 ? "X" : ""), getBgColorMode: () => 0, getWidth: () => 1 }) }) } };
+    open() {} resize(c: number, r: number) { this.cols = c; this.rows = r; } write(_text?: string, done?: () => void) { if (done) done(); } onData() {} focus() {} reset() {}
   }
   const terminals: Terminal[] = [];
   const bridge = { start: async () => true, write() {}, resize() {}, again: () => calls.push("again"), reload() {}, open() {},
@@ -1188,7 +1193,7 @@ async function phoneBox() {
   });
   await new Promise(done => setTimeout(done, 20));
   const send = (message: any) => listen(message);
-  return { els, send, properties, classes, calls, terminals };
+  return { els, send, properties, classes, calls, terminals, screen };
 }
 
 test("the phone's box: Close while the steps run and after a stop, Done alone after a good end, and Close again for the next run", async () => {
@@ -1225,11 +1230,17 @@ test("the phone's box is the installer's page as it is, over the board: the same
   // the steps clear the box just before the code: its half-blocks meet only where the rows have no space between them
   box.send({ type: "data", text: "\x1b[2J\x1b[H  code\r\n" });
   assert.equal(term.options.lineHeight, 1);
+  // the code and its line stand as one group in the middle of the white box, both ways: the ink's middle (here rows 2 to 5, columns 10
+  // to 29 of 10 by 20 cells, in a screen that starts 18 across and 16 down) is moved to the middle of the 626 by 632 box
+  assert.equal(box.screen.style.transform, "translate(95px, 220px)");
   box.send({ type: "finished", button: "Done" });
   assert.equal(term.options.lineHeight, 1, "the code stays as it is while Done is shown");
+  assert.equal(box.screen.style.transform, "translate(95px, 220px)", "and so does its place");
   box.send({ type: "clear" });
   assert.equal(term.options.lineHeight, 1.3, "the next run begins with the installer's spacing");
+  assert.equal(box.screen.style.transform, "", "and the steps stand where the installer's words do");
   box.send({ type: "data", text: "\x1b[2J\x1b[H" });
   box.send({ type: "stopped", button: "Try again", report: false });
   assert.equal(term.options.lineHeight, 1.3, "a stop shows its words with the installer's spacing");
+  assert.equal(box.screen.style.transform, "", "and where the installer's words stand");
 });

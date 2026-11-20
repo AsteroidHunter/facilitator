@@ -113,3 +113,7 @@ interface SignBox {
   yes: HTMLButtonElement;
   no: HTMLButtonElement;
 }
+
+// xterm's buffer as the phone's code centring reads it: the cells of a row, with their characters and background modes
+interface InkCell { getChars(): string; getBgColorMode(): number; getWidth(): number }
+interface InkBuffer { viewportY: number; getNullCell(): InkCell; getLine(row: number): { getCell(x: number, into: unknown): InkCell | undefined } | undefined }
