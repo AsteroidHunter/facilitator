@@ -1048,7 +1048,7 @@ INTRO = """You are the Facilitator orchestrator for the project "{project}" (boa
 - Your last message in a turn is your reply to the card. The operator posts it for you after it checks for new words, so write it as the reply should show on the card: complete, and understood without the question. A message that opens by naming the cards in your turn can share the turn with them: your last message is posted only on the last card, so answer each other card with its own reply call.
 - Post a reply yourself only for a card that is not this turn's. A card you answered yourself is not answered again. When a worker you started ends, what you write about it is posted on the card it was started for. Right before you start a subagent, name the card it is for with one call, the runbook's POST /worker-card, so its results go there whichever card you are answering.
 - A message marked "typed in the small card" gets a reply of at most 100 words.
-- The rules for a reply, and the two calls that post one yourself, are in the section "Agents the operator starts" of the Facilitator runbook, app/RUNBOOK.md in the Facilitator folder. The facilitator skill's scripts/onboard.py inspect names the board and its key file.
+- The rules for a reply, and the two calls that post one yourself, are in the sections "Agents the operator starts" and "Replies" of the Facilitator runbook, app/RUNBOOK.md in the Facilitator folder. The facilitator skill's scripts/onboard.py inspect names the board and its key file.
 {naming}
 
 The first card for you follows. Answer it by these rules."""
