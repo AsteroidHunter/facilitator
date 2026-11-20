@@ -233,6 +233,24 @@ test("a file that is not what its name says is refused at its last piece, and it
   assert.equal((await receipt(op)).status, 404);
 });
 
+test("a text file sent in pieces is served as plain text, and one that is not text is refused at its last piece", async () => {
+  const op = "e".repeat(32), page = Buffer.from("<!doctype html><html><body><script>parent.pwned = 1</script>" + "x".repeat(70 * 1024));
+  assert.equal((await piece("trace.log", op, page, 0, 40 * 1024)).status, 200);
+  const last = await piece("trace.log", op, page, 40 * 1024, page.length - 40 * 1024);
+  assert.equal(last.status, 200, JSON.stringify(last.json));
+  const served = await fetch(origin + last.json.url);
+  assert.equal(served.headers.get("content-type"), "text/plain; charset=utf-8");
+  assert.equal(served.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(served.headers.get("content-security-policy"), "sandbox");
+  assert.deepEqual(Buffer.from(await served.arrayBuffer()), page);
+  const binary = "f".repeat(32), bytes = video(70 * 1024);
+  assert.equal((await piece("trace.log", binary, bytes, 0, 40 * 1024)).status, 200);
+  const refused = await piece("trace.log", binary, bytes, 40 * 1024, bytes.length - 40 * 1024);
+  assert.equal(refused.status, 415);
+  assert.match(refused.json.error, /not a text file/);
+  assert.equal((await parts()).includes(".up-" + binary + ".part"), false, "a refused file's part was kept");
+});
+
 test("what cannot be a piece is refused before a byte is kept", async () => {
   const bytes = video(10 * 1024), before = await parts();
   const noId = await send("/upload?name=a.mp4&offset=0&total=10240", [[0, bytes]]);
