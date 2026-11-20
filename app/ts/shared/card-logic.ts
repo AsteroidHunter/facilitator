@@ -5161,7 +5161,9 @@ function answeredText(m: PanelMessage | null){
 // column of messages and stood on the whole line it sits in rather than on its
 // letters alone, so the boxes meet where the lines do
 function answeredInk(stack: Element){
-  const top = stack.getBoundingClientRect().top;
+  // measured from the cut's own top, not the stack's: a space above the first line (an attachment's
+  // margin, which runs out through the stack) is inside the cut and takes its share of its height
+  const top = (stack.closest(".answclip") || stack).getBoundingClientRect().top;
   const range = document.createRange();
   const boxes: { top: number; bottom: number }[] = [];
   const walk: (node: Node) => void = node => {

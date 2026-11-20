@@ -1006,6 +1006,19 @@ test("a sent bubble whose second line is blank is cut at three lines, and dissol
   assert.equal(context.fitAnswered(panel), false, "a second look changed the bubble");
 }));
 
+test("a sent bubble holds its words below an attachment: a space above the first line is inside the cut and counted", () => shown(() => {
+  // an attachment's margin runs out through the stack, so the first line stands 8px below the cut's top and
+  // the words after its blank line stand at 48 where, measured from the stack, they would be read at 40
+  const line = 20, lift = 8;
+  const { context, panel, clip } = sentShown(["Invented-report.pdf\n\nthe words"], [lift, lift + 40], { line });
+  panel.querySelector(".answstack")!.rect = { top: lift, bottom: lift + 60 };
+  clip.rect = { top: 0, bottom: 60 };
+  context.fitAnswered(panel);
+  assert.equal(panel.classList.contains("more"), false, "words below the attachment were taken for a long batch");
+  const ink = lift + 40 + line - (line - line * 6 / 7) / 2;
+  assert.ok(parseFloat(stopOf(panel)) >= ink - 1, `the cut stands at ${stopOf(panel) || "the sheet's 60px"}, above the foot of the words at ${ink}`);
+}));
+
 test("a blank second line and a third with nothing past it is shown whole: nothing is hidden, so nothing is cut or faded", () => shown(() => {
   const { context, panel, clip } = sentShown(["Invented line a\n\nInvented line c"], [0, 42]);
   assert.equal(gapOf(panel), true, "a blank second line did not deepen the cut");
