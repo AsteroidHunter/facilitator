@@ -24,8 +24,9 @@ where its name says: Codex's platform packages are npm aliases. The first folder
 of every path in a tarball is dropped, as npm does. Executable bits are kept.
 No bin link is made and no script is run.
 
-A tarball whose connection drops, or that nothing answers for (not one that is too
-slow, which is refused as before), is downloaded again up to RETRIES times, after
+A tarball whose connection drops (reset, or closed short of the length it said), or
+that nothing answers for (not one that is too slow, which is refused as before), is
+downloaded again up to RETRIES times, after
 waits that grow (RETRY_WAIT, doubled each time, give or take a quarter); the
 packages already unpacked stay. Nothing else is tried again: a tarball that does
 not match its integrity is never fetched a second time.
@@ -256,9 +257,15 @@ def _download(key, url, path, seconds, progress=None):
     try:
         with opener.open(urllib.request.Request(url, headers={"User-Agent": "facilitator-fetch"}),
                          timeout=min(seconds, 60)) as answer, open(str(path), "wb") as out:
+            said = getattr(answer, "length", None)      # its Content-Length, None when it sent none
             while True:
                 chunk = answer.read(CHUNK)
                 if not chunk:
+                    if isinstance(said, int) and size < said:
+                        # http.client ends a read at a connection closed early without a word: a drop,
+                        # not a checksum that did not match
+                        raise FetchError("%s could not be downloaded (the connection closed early)" % key,
+                                         "network", dropped=True)
                     break
                 size += len(chunk)
                 if size > MAX_TARBALL:

@@ -15,7 +15,8 @@ that stands in for the npm registry. Nothing leaves this machine.
              link out of it, a device file and a folder-escaping symbolic link
              through an earlier link are refused and leave nothing
   limits     a tarball past its size or its time is refused
-  retries    a tarball whose connection is reset is downloaded again, up to
+  retries    a tarball whose connection is reset, or closed short of the
+             length it said, is downloaded again, up to
              three more times, after waits that grow with a little randomness,
              and the packages before it are not fetched again; a fourth drop
              is refused; a checksum that does not match and a tarball that is
@@ -92,6 +93,7 @@ class Registry(unittest.TestCase):
         self.served = {}        # path -> bytes
         self.sleep = 0
         self.drops = {}         # path -> how many requests for it are reset half-way before one is answered
+        self.cuts = {}          # path -> how many requests for it are closed cleanly half-way before one is answered
         self.asked = []
         owner = self
 
@@ -113,6 +115,12 @@ class Registry(unittest.TestCase):
                     # a close with a zero linger sends a reset, as a connection that drops does
                     self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
                     self.connection.close()
+                    return
+                if owner.cuts.get(self.path):
+                    owner.cuts[self.path] -= 1
+                    self.wfile.write(data[:len(data) // 2])
+                    self.wfile.flush()
+                    self.close_connection = True        # an ordinary close, short of the length it said
                     return
                 try:
                     self.wfile.write(data)
@@ -458,6 +466,18 @@ class Retries(Registry):
             firsts.add(self.installs_with(1)[0])
             self.drops = {}
         self.assertGreater(len(firsts), 1)
+
+    def test_a_connection_closed_short_of_its_length_is_a_drop_and_not_a_checksum(self):
+        self.two()
+        self.cuts = {"/b.tgz": 2}
+        with self.not_waited_for() as waits:
+            self.install()
+        self.assertEqual((self.target / "node_modules/b/index.js").read_text(), "// b\n" * 3000)
+        self.assertEqual((self.asked.count("/a.tgz"), self.asked.count("/b.tgz"), len(waits)), (1, 3, 2))
+        self.cuts = {"/b.tgz": 4}
+        with self.assertRaises(fetch.FetchError) as got, self.not_waited_for():
+            self.install()
+        self.assertEqual((got.exception.why, got.exception.dropped), ("network", True))
 
     def test_a_fourth_drop_is_refused_as_a_network_failure_and_leaves_nothing(self):
         self.two()
