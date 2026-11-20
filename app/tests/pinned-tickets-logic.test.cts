@@ -217,6 +217,8 @@ test("the Mac board offers the pin on hover and in a right click menu, and the p
   assert.match(TOKENS, /--pin-op:\.75; --pin-hover:\.4; --pin-size:12\.5px; --pin-gap:8px;/);
   assert.match(TOKENS, /:where\(\.focus \.trow:hover:not\(\.pinned\):not\(\.donec\)\) > \.pinmark::before\{opacity:var\(--pin-hover\)\}/);
   assert.match(TOKENS, /\.trow\.donec > \.pinmark\{display:none\}/, "a ticket in Done never wears a pin");
+  // a question card's row is stepped in: its pin box is wider by the step, so the pin keeps every row's column, left of the line
+  assert.match(TOKENS, /\.qkid > \.trow > \.pinmark\{width:calc\(var\(--pin-size\) \+ var\(--pin-gap\) \+ var\(--q-ind\)\)\}/);
   assert.doesNotMatch(TOKENS, /\.tage::before/, "no pin before the time");
 });
 
