@@ -5427,7 +5427,7 @@ const PEND_CROSS = PEND_ICON('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>');
 // beside it the cross that takes the message back (a file the board refused, or the page
 // lost, keeps its red mark in the arrow's place); a message whose files are gone altogether
 // has the mark and the cross on a row of their own. what the marks say is for a screen
-// reader only (aria-label). none of it is a word of the message: the row's words are the
+// reader only (aria-label), and on the Mac a hover label (data-tip). none of it is a word of the message: the row's words are the
 // typed ones until the files are in, when the row is drawn again with the files as the board
 // keeps them and these are gone. the squares wear what the tray's squares wore, and are
 // drawn again on every pass and at every step of an upload (outboxPaint)
@@ -5446,6 +5446,8 @@ function answeredActs(parent, cls, acts){
     const button = h("button", "answact");
     button.type = "button"; button.dataset.act = act;
     button.setAttribute("aria-label", label);
+    // the Mac's hover label (hover-labels.js, which the phone never loads) may name it; nothing shows otherwise
+    button.dataset.tip = label.replace(/\b[a-z]/g, c => c.toUpperCase());
     button.innerHTML = icon;
     pair.appendChild(button);
   }

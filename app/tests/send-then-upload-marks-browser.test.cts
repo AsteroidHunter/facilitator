@@ -13,7 +13,7 @@
 "use strict";
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
-const { mkdir }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { mkdir, readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const path: typeof import("node:path") = require("node:path");
 const zlib: typeof import("node:zlib") = require("node:zlib");
 const fx: import("./compose-cdp-fixture.cts").Api = require("./compose-cdp-fixture.cts");
@@ -91,6 +91,18 @@ async function slow(tab: Tab, bytesPerSecond: number) {
   await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: bytesPerSecond });
   return cdp;
 }
+// a press is clicked once its bubble has stopped moving: the card's flights and settling shift it for a moment
+async function press(tab: Tab, selector: string) {
+  let last = "";
+  for (let i = 0; i < 100; i++) {
+    const now = await tab.page.evaluate(sel => { const r = document.querySelector(sel)?.getBoundingClientRect(); return r ? [r.left, r.top, r.width, r.height].join() : ""; }, selector);
+    if (now !== "" && now === last) break;
+    last = now;
+    await fx.settle(120);
+  }
+  const button = await tab.page.$(selector);
+  await button!.click();
+}
 const send = async (tab: Tab, id: string) => {
   const button = await tab.page.waitForSelector(`#box-${id} .sendbtn`);
   await button!.click();
@@ -127,14 +139,14 @@ const shown = (tab: Tab, id: string) => tab.page.evaluate(id => {
   };
 }, id);
 // a close picture of the message's files, with its words under them
-async function picture(tab: Tab, id: string, name: string) {
+async function picture(tab: Tab, id: string, name: string, above = 0) {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
   await fx.settle(500);
-  const clip = await tab.page.evaluate(id => {
+  const clip = await tab.page.evaluate((id, above) => {
     const msg = document.querySelector(`#box-${id} .answmsg`)!, r = msg.getBoundingClientRect();
-    return { x: Math.max(0, r.left - 14), y: Math.max(0, r.top - 14), width: r.width + 28, height: r.height + 28 };
-  }, id);
+    return { x: Math.max(0, r.left - 14), y: Math.max(0, r.top - 14 - above), width: r.width + 28, height: r.height + 28 + above };
+  }, id, above);
   await tab.page.screenshot({ path: path.join(SHOTS, name + ".png"), clip });
 }
 // the copied board has no fonts or widget scripts, so those asks are answered 404
@@ -150,7 +162,6 @@ for (const face of FACES) {
     const cdp = await slow(tab, 400000);
     try {
       await add(tab, id, [["Harbor.png", HARBOR, "image/png", PAD], ["Dusk.png", DUSK, "image/png", PAD], ["Quarterly notes.pdf", PDF, "application/pdf", PAD]]);
-      await typed(tab, id, "Here are the three things from today");
       await send(tab, id);
       await fx.until(page, id => document.querySelectorAll(`#box-${id} .answfiles .tsq`).length === 3, "three squares in the sent message", 10000, id);
       // a ring with a fifth of its file gone: the arc's dash is drawn from the file's own count
@@ -183,7 +194,6 @@ for (const face of FACES) {
     try {
       await cut(tab, 1000);
       await add(tab, id, [["Harbor.png", HARBOR, "image/png", 3000], ["Quarterly notes.pdf", PDF, "application/pdf", 3000]]);
-      await typed(tab, id, "These did not go through");
       await send(tab, id);
       await fx.until(page, id => document.querySelectorAll(`#box-${id} .answfiles .tsq.failed .answact`).length === 4, "both squares marked as not gone", 30000, id);
       await fx.settle(300);
@@ -216,13 +226,28 @@ for (const face of FACES) {
       assert.deepEqual(seen.squares.map(sq => sq.classes.includes("drawn")), [true, false], "a picture, and a file with no picture");
       await picture(tab, id, face.name.replace(" ", "-").toLowerCase() + "-failed");
 
+      // on the Mac, and only there, a pointer at rest on an icon has the board's hover label name it
+      if (!face.phone) {
+        await page.addScriptTag({ content: await readFile(path.join(__dirname, "..", "hover-labels.js"), "utf8") });
+        for (const [act, tip] of [["retry", "Send Again"], ["cross", "Remove"]]) {
+          const point = await page.evaluate((id, act) => {
+            const r = document.querySelector(`#box-${id} .answfiles .tsq:last-child .answact[data-act="${act}"]`)!.getBoundingClientRect();
+            return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+          }, id, act);
+          await page.mouse.move(point.x - 40, point.y - 40);
+          await page.mouse.move(point.x, point.y);
+          await fx.until(page, tip => document.querySelector(".hl-tip.on")?.textContent?.includes(tip) === true, "the hover label " + tip, 5000, tip);
+          if (act === "retry") await picture(tab, id, "mac-board-failed-hover", 56);
+        }
+        await page.mouse.move(2, 2);
+      }
+
       // the arrow tries again, and the message goes with its files
       await page.evaluate(() => (window as unknown as { __uncut: () => void }).__uncut());
-      const first = await page.$(`#box-${id} .answfiles .tsq .answact[data-act="retry"]`);
-      await first!.click();
+      await press(tab, `#box-${id} .answfiles .tsq .answact[data-act="retry"]`);
       await fx.until(page, id => !document.querySelector(`#box-${id} .answfiles`), "the message sent once the files went", 30000, id);
       const state: BrowserFixtureBoardState = await (await fetch(fx.origin() + "/state")).json();
-      assert.ok(JSON.stringify(state).includes("These did not go through"), "the board holds the message");
+      assert.ok(JSON.stringify(state).includes("Quarterly"), "the board holds the message with its files");
     } finally { await page.close(); }
     assert.deepEqual(problems(tab), []);
   });
@@ -236,8 +261,7 @@ for (const face of FACES) {
       await typed(tab, id, "Take this back");
       await send(tab, id);
       await fx.until(page, id => !!document.querySelector(`#box-${id} .answfiles .tsq.failed .answact[data-act="cross"]`), "the cross", 30000, id);
-      const cross = await page.$(`#box-${id} .answfiles .tsq .answact[data-act="cross"]`);
-      await cross!.click();
+      await press(tab, `#box-${id} .answfiles .tsq .answact[data-act="cross"]`);
       await fx.until(page, id => els[id].ta.value === "Take this back" && els[id].trayItems.length === 1 && !document.querySelector(`#box-${id} .answmsg`),
         "the words and the file back in the row", 10000, id);
     } finally { await page.close(); }
@@ -257,7 +281,6 @@ for (const face of FACES) {
         else request.continue();
       });
       await add(tab, id, [["fake.mp4", Buffer.from("not a video at all").toString("base64"), "video/mp4", 0]]);
-      await typed(tab, id, "A file the board will not take");
       await send(tab, id);
       await fx.until(page, id => document.querySelectorAll(`#box-${id} .answfiles .tsq`).length === 1, "the square in the sent message", 10000, id);
       release();

@@ -877,11 +877,13 @@
    full strength, since they are what says where the message stands */
 .answfiles{display:flex; flex-wrap:wrap; gap:var(--sp-s); margin:0 0 calc(var(--answ-line) / 2); white-space:normal}
 .answmsg.undelivered > :is(.answfiles, .answup){opacity:1}
+/* no pointer-events here: the sent bubble's moving copy (.sentmorph, pointer-events:none) holds a copy of these
+   buttons, and one that asked for pointer-events itself would take the press the real button is waiting for */
 .tsqpair, .answacts{display:grid; grid-template-columns:repeat(2, calc(30 * var(--u))); justify-content:center}
-.tsqpair{position:absolute; left:0; right:0; top:50%; height:calc(30 * var(--u)); margin-top:calc(-15 * var(--u)); pointer-events:none}
+.tsqpair{position:absolute; left:0; right:0; top:50%; height:calc(30 * var(--u)); margin-top:calc(-15 * var(--u))}
 .tsq:not(.drawn) .tsqpair{top:62%}
 .answact{position:relative; width:calc(30 * var(--u)); height:calc(30 * var(--u)); padding:0; border:none; background:none;
-  color:var(--sub); display:grid; place-items:center; cursor:pointer; pointer-events:auto}
+  color:var(--sub); display:grid; place-items:center; cursor:pointer}
 .answact[data-act=cross]{grid-column:2}
 .answact svg{width:calc(18 * var(--u)); height:calc(18 * var(--u)); display:block}
 .tsq.drawn .answact{color:#fff}
