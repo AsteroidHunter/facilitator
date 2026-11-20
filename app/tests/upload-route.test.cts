@@ -45,6 +45,11 @@ const HEADS: Record<string, Buffer> = {
   pdf: Buffer.from("%PDF-1.7\n"),
   doc: Buffer.from("d0cf11e0a1b11ae1", "hex"),
   docx: Buffer.from("504b0304", "hex"),
+  log: Buffer.from("2026-11-20 10:00:00 INFO started\n"),
+  txt: Buffer.from("plain words\n"),
+  md: Buffer.from("# Notes\n"),
+  csv: Buffer.from("a,b\n1,2\n"),
+  json: Buffer.from('{"a": 1}\n'),
 };
 const fileOf: (ext: string) => Buffer = ext => ext === "svg" ? HEADS.svg : Buffer.concat([HEADS[ext], Buffer.alloc(4096, 7)]);
 
@@ -183,6 +188,37 @@ test("every allowed kind is stored when its first bytes are that kind", async ()
     assert.equal(served.headers.get("x-content-type-options"), "nosniff", ext);
     assert.equal(served.headers.get("content-security-policy"), "sandbox", ext);
   }
+});
+
+test("text files are served as plain text with nosniff and the upload sandbox, never as a page", async () => {
+  for (const ext of ["log", "txt", "md", "csv", "json"]) {
+    const answer = await upload("notes." + ext, HEADS[ext]);
+    assert.equal(answer.status, 200, ext);
+    const served = await fetch(origin + answer.json.url);
+    assert.equal(served.headers.get("content-type"), "text/plain; charset=utf-8", ext);
+    assert.equal(served.headers.get("x-content-type-options"), "nosniff", ext);
+    assert.equal(served.headers.get("content-security-policy"), "sandbox", ext);
+    assert.match(served.headers.get("content-disposition") || "", /^inline/, ext);
+    assert.deepEqual(Buffer.from(await served.arrayBuffer()), HEADS[ext], ext);
+  }
+  // a web page renamed .txt is kept as text and still never served as a page
+  const page = Buffer.from("<!doctype html><html><body><script>parent.pwned = 1</script></body></html>");
+  const renamed = await upload("page.txt", page);
+  assert.equal(renamed.status, 200);
+  const served = await fetch(origin + renamed.json.url);
+  assert.equal(served.headers.get("content-type"), "text/plain; charset=utf-8");
+  assert.equal(served.headers.get("x-content-type-options"), "nosniff");
+  // a binary file called .log is refused; other types stay refused
+  const before = await stored();
+  const binary = await upload("trace.log", Buffer.from([0x4c, 0, 1, 2]));
+  assert.equal(binary.status, 415);
+  assert.match(binary.json.error, /not a text file/);
+  for (const name of ["page.html", "run.sh", "app.js", "data.xml", "notes.rtf"]) {
+    const refused = await upload(name, Buffer.from("text"));
+    assert.equal(refused.status, 415, name);
+    assert.match(refused.json.error, /cannot be attached/, name);
+  }
+  assert.deepEqual(await stored(), before);
 });
 
 test("a file whose bytes are not what its name says is refused in plain words", async () => {

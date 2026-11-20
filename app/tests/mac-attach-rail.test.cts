@@ -131,17 +131,17 @@ test("a picture and a PDF added to a desktop card stand as squares and upload in
 
 test("the rail says nothing in words: a square carries its kind, its size and a mark, nothing else", () => {
   const ctx = page(), el = card(ctx);
-  ctx.trayAdd("c1", [file("shot.png", 4000, "image/png"), file("notes.txt", 10, "text/plain")]);
+  ctx.trayAdd("c1", [file("shot.png", 4000, "image/png"), file("notes.zip", 10, "application/zip")]);
   const words: string[] = [];
   const walk: (node: Node) => void = node => { if (node.textContent) words.push(node.textContent); node.children.forEach(walk); };
   walk(el.tray);
-  assert.deepEqual(words.sort(), ["!", "!", "1 KB", "4 KB", "PNG", "TXT"], "a kind, a size and the mark's bang per square");
+  assert.deepEqual(words.sort(), ["!", "!", "1 KB", "4 KB", "PNG", "ZIP"], "a kind, a size and the mark's bang per square");
   assert.ok(el.tray.children.every(c => c.classList.contains("tsq")), "only squares stand in the rail");
 });
 
 test("a file the board would refuse wears the mark and is never sent", () => {
   const ctx = page(), el = card(ctx);
-  ctx.trayAdd("c1", [file("notes.txt", 10, "text/plain")]);
+  ctx.trayAdd("c1", [file("notes.zip", 10, "application/zip")]);
   assert.equal(el.trayItems[0].state, "refused");
   assert.equal(XHR.all.length, 0);
   assert.ok(squares(el)[0].classList.contains("refused"), "the square wears the red mark's class");
@@ -360,12 +360,12 @@ test("the rail sends the very text the box used to carry once an address was wri
 
 test("a file that did not upload stays in the rail when the rest is sent", async () => {
   const { ctx, el, sent } = desk();
-  ctx.trayAdd("c1", [file("shot.png", 4000, "image/png"), file("notes.txt", 10, "text/plain")]);
+  ctx.trayAdd("c1", [file("shot.png", 4000, "image/png"), file("notes.zip", 10, "application/zip")]);
   await landed(XHR.all[0], "shot.png");
   el.ta.value = "words";
   await ctx.doSend("c1", { advance: false });
   assert.deepEqual(sent.map(s => s.text), ["words\n/uploads/17000-shot.png"]);
-  assert.deepEqual(el.trayItems.map(it => it.name), ["notes.txt"], "the refused square is not lost");
+  assert.deepEqual(el.trayItems.map(it => it.name), ["notes.zip"], "the refused square is not lost");
 });
 
 test("the arrow and Enter send files alone, and press nothing with an empty box and rail", async () => {

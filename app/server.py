@@ -3489,7 +3489,10 @@ UPLOAD_TYPES = {**IMG_TYPES,
                 ".wav": "audio/wav", ".ogg": "audio/ogg", ".oga": "audio/ogg",
                 ".opus": "audio/ogg", ".weba": "audio/webm",
                 ".pdf": "application/pdf", ".doc": "application/msword",
-                ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+                ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                # plain text is always served as text/plain, even .json and .md,
+                # so opening one shows its words and never runs or renders it
+                **{ext: "text/plain; charset=utf-8" for ext in (".log", ".txt", ".md", ".csv", ".json")}}
 # The board's pair of ports: PORT for the desktop and the agents, and the
 # phone's guarded socket one above it. run.config.json's port names the pair,
 # and `facilitator run` moves it to a free pair when something else holds this
@@ -10741,6 +10744,7 @@ UPLOAD_KINDS = {
     ".pdf": ("a PDF", lambda h: b"%PDF-" in h[:1024]),
     ".doc": ("a Word document", lambda h: h.startswith((b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", b"{\\rtf"))),
     ".docx": ("a Word document", lambda h: h.startswith(b"PK\x03\x04")),
+    **{ext: ("a text file", lambda h: b"\x00" not in h) for ext in (".log", ".txt", ".md", ".csv", ".json")},
 }
 # what an SVG may not carry: script in any of the ways a document can hold it,
 # an event handler on any element, a javascript: link, or HTML embedded in it.
@@ -10750,7 +10754,7 @@ _SVG_SCRIPT = re.compile(rb"<script|<handler|<foreignobject|<iframe|<embed|<obje
                          rb"|<[^<]{0,4096}?[\s\"'/]on[a-z]+\s*=", re.IGNORECASE)
 _SVG_OVERLAP = 8192             # longer than any match above, so a read boundary never splits one
 UPLOAD_WORDS = {
-    "type": "That kind of file cannot be attached. Choose an image, video, audio, PDF or Word file.",
+    "type": "That kind of file cannot be attached. Choose an image, video, audio, PDF, Word or text file (.log, .txt, .md, .csv, .json).",
     "large": "The file is larger than 100 MiB, so it was not attached.",
     "empty": "The file is empty, so it was not attached.",
     "script": "That SVG carries script, so it was not attached.",
