@@ -78,7 +78,9 @@ function model(answer, lanes){
     if (seen.has(key)) continue;
     seen.add(key);
     edges.push({ from: l.from, to: l.to, ts: isTime(l.ts) ? l.ts : null,
-      agent: typeof l.agent === "string" ? l.agent : "", step: edges.length + 1, mutual: false, at: null });
+      agent: typeof l.agent === "string" ? l.agent : "",
+      agentShown: typeof l.agentShown === "string" ? l.agentShown : typeof l.agent === "string" ? l.agent : "",
+      step: edges.length + 1, mutual: false, at: null });
   }
   const adj = new Map(nodes.map(n => [n.id, new Set()]));
   for (const e of edges){
@@ -710,7 +712,7 @@ function showTip(){
     tip.append(el("div", "lg-tip-hint", S.opts.openCard ? "Click to open · Option-click for its local graph" : "Option-click for its local graph"));
   } else {
     const e = S.hoverArc, a = m.byId.get(e.from), b = m.byId.get(e.to);
-    tip.append(el("div", "lg-tip-top lg-tip-line", "Linked " + when(e.ts, m.now) + (e.agent ? " by " + e.agent : "")));
+    tip.append(el("div", "lg-tip-top lg-tip-line", "Linked " + when(e.ts, m.now) + (e.agentShown ? " by " + e.agentShown : "")));
     tip.append(el("div", "lg-tip-title", a.title || "Untitled"));
     tip.append(el("div", "lg-tip-line", (e.mutual ? "↔ " : "→ ") + (b.title || "Untitled")));
   }

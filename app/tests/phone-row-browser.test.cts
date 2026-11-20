@@ -61,6 +61,9 @@ async function openPhone(){
     problems.push(m.text());
   });
   await page.setViewport(IPHONE_13_MINI);
+  // the squid in the Settings button turns once as the board opens (squid-spin.test.cts), which would
+  // move the mark measured here; reduced motion keeps it still
+  await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
   await page.goto(board.origin + "/m", { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => typeof lastState !== "undefined" && lastState !== null, { timeout: 15000 });
   await page.waitForSelector("#projlist .projrow.on", { timeout: 8000 });

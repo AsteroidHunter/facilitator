@@ -2592,7 +2592,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
     const marks = rowMarks(b, s, busy);
     const age = busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b));
     const ag = state.agents?.[b.project];
-    const eng = b.agent || (ag ? (ag.alive ? ag.name : "offline") : "");
+    const eng = agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : "");
     const kid = shape?.get(b.id) || null;
     let part = rows.get(b.id);
     if (!part){
@@ -3977,7 +3977,8 @@ function liftCurtain(){
   startupLifted = true;
   curtain.style.pointerEvents = "none";   // the fade must not eat the first tap
   curtain.style.opacity = "0";            // the sheet above states the transition this rides
-  setTimeout(() => curtain.remove(), LOAD_FADE_MS);
+  // the squid in the dock turns once, as the board shows (squidSpin, card-logic.js)
+  setTimeout(() => { curtain.remove(); squidSpin(); }, LOAD_FADE_MS);
 }
 // a reading failed. only the readings BEFORE the first drawn board are the
 // curtain's business: once a board is on screen the connection was made, and a
@@ -4106,6 +4107,10 @@ function webFacesLanded(){
 // still growing while its pictures decode and while the safe-area insets settle.
 // Runs once per load; later readings change the board, not the startup.
 async function startupRendered(){
+  // a browser tab has no curtain to wait for, so the squid in the dock turns as the
+  // board is first drawn; an installed window's turns as the curtain goes (liftCurtain).
+  // squidSpin turns it once a load, so the later readings that come here do nothing
+  if (!curtain || !curtain.isConnected) squidSpin();
   if (startupLifted || startupDrew || !curtain) return;
   startupDrew = true;
   // THE ROW THE READER WILL TYPE IN HAS TWO FACES. With the typed-formatting

@@ -209,10 +209,10 @@ const PAINT: Record<"desktop" | "phone", (pool: Partial<BoardBox>[]) => FakeElem
   desktop: pool => {
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
-      "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
+      "select", "onFold", "unfoldTicket", "questionRows", "questionNode", "agentShown",
       `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
     )(queueState, cardState, h, {}, shortAge, ticketTs, spinGlyph, () => "todo", "none", null, testReady,
-      appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode);
+      appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
     const pane = new FakeElement("div");
     paint(pane, pool, "todo", { agents: {} }, "lane");
     return pane.children;
@@ -221,9 +221,10 @@ const PAINT: Record<"desktop" | "phone", (pool: Partial<BoardBox>[]) => FakeElem
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
       "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen", "questionRows", "questionNode",
+      "agentShown",
       `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
     )(queueState, cardState, h, {}, shortAge, ticketTs, spinGlyph, "none", testReady, appendOmniRowArt, noop,
-      noop, noop, noop, noop, false, noop, () => false, sandbox.questionRows, sandbox.questionNode);
+      noop, noop, noop, noop, false, noop, () => false, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
     const pane = new FakeElement("div");
     paint(pane, pool, "todo", { agents: {} }, noop);
     return pane.children;

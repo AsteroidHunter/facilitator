@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { app } = require("electron");
-const { chooseProfile, bakedCheckoutOf, layoutOf } = require("./pure/profile");
+const { chooseProfile, layoutOf } = require("./pure/profile");
 const { startSteps, releaseBlocked, unoFolder, appDataFor, STEP_ASIDE, NOT_SET_UP } = require("./pure/uno");
 
 // a test run never puts electron's error box up for an uncaught error: it says it
@@ -28,8 +28,7 @@ function readOr(file) {
 const bakedText = app.isPackaged ? readOr(path.join(process.resourcesPath, "facilitator-app.json")) : null;
 const layout = layoutOf(bakedText);
 const steps = startSteps(layout);
-const profile = chooseProfile({ envProfile: process.env.FACILITATOR_APP_PROFILE || "", isPackaged: app.isPackaged,
-                                bakedCheckout: bakedCheckoutOf(bakedText), layout });
+const profile = chooseProfile({ envProfile: process.env.FACILITATOR_APP_PROFILE || "", isPackaged: app.isPackaged, layout });
 
 if (stepAsideForUno()) {
   // this copy is quitting: nothing else runs
@@ -1152,7 +1151,7 @@ function run() {
           share: () => (share ? share.last : null),
           // a test build's own start of the quit Restart now starts (startQuit above), with no
           // downloaded update to restart onto, so what that quit leaves running can be checked. a
-          // release or personal build has no such entry, even in a test run
+          // release or Uno build has no such entry, even in a test run
           ...(layout === null ? { updateQuit: () => { updateRestart.startQuit(); return { t: Date.now() }; } } : {}),
         },
         actions: {

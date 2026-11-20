@@ -65,8 +65,8 @@ type ConfigSource = "env" | "file" | "app" | "uno" | "none";
 
 // how a bundle keeps its board (pure/profile.js): "app" for a release build's own board
 // folder, "uno" for Facilitator Uno's (its own folder, whose program a cloned folder copies
-// in), "checkout" for a cloned folder baked in, null for neither
-type Layout = "app" | "uno" | "checkout" | null;
+// in), null for neither (the test build)
+type Layout = "app" | "uno" | null;
 
 // how a board folder gets its program as the app starts (board-folder.js): copied out of
 // the bundle (a release build), or already there, copied in from a cloned folder
@@ -143,7 +143,7 @@ interface PythonList {
 // Contents/Resources/facilitator-app.json as the build bakes it
 interface BakedApp {
   layout?: string;
-  checkout?: string | null;
+  checkout?: null;
   env?: Record<string, unknown>;
   source?: string;
   packages?: string | null;

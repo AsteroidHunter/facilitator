@@ -84,6 +84,9 @@ async function open(route: string, viewport: import("puppeteer-core").Viewport, 
   const page: BrowserFixturePage = await browser!.newPage();
   const problems: string[] = [];
   await page.setViewport(viewport);
+  // the squid in the Settings button turns once as the board opens (squid-spin.test.cts), which would
+  // move the mark measured here; reduced motion keeps it still
+  await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
   // each page starts where a browser that has never been opened starts, and only
   // on its first document: a reload inside a check must find what the page wrote
   await page.evaluateOnNewDocument(() => {

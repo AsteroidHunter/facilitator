@@ -39,7 +39,7 @@ function alive(pid: number) {
 function checkBundle(bundle: string) {
   const b = real(bundle);
   if (!within(b, real(WORKTREE))) throw new Error("the bundle must lie inside this worktree");
-  if (b.startsWith("/Applications/") || b.includes("/out/owner/")) throw new Error("never /Applications, never the personal build");
+  if (b.startsWith("/Applications/")) throw new Error("never /Applications");
   if (!fs.existsSync(path.join(b, "Contents", "Info.plist"))) throw new Error("no such bundle");
   return b;
 }

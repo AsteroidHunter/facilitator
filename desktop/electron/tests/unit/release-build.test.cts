@@ -1,5 +1,5 @@
 // the release build script (scripts/release.mjs) and the kinds table it shares with
-// build.mjs (scripts/kinds.mjs): test and personal builds unchanged and release under its own ID
+// build.mjs (scripts/kinds.mjs): the test build unchanged and release under its own ID
 // and the hardened runtime, the entitlements, the file names and update file per chip
 // from app/release-feed.json, the order of the steps with stand-in commands, the disk
 // image's window and background, and the pinned tools. nothing here signs, builds or
@@ -25,14 +25,12 @@ type Notary = { key: string; keyId: string; issuer: string; appleId?: string; pa
 type Step = { step: string; run: boolean; skipped?: string };
 type Line = { step: string; [field: string]: unknown };
 
-test("the test and personal builds keep their name, app ID and signing; release has its own ID and the hardened runtime", async () => {
+test("the test build keeps its name, app ID and signing; release has its own ID and the hardened runtime", async () => {
   const { KINDS } = await import(KINDS_MODULE);
   // uno's row is tests/unit/uno-build.test.cts's
-  assert.deepEqual(Object.keys(KINDS).sort(), ["owner", "release", "test", "uno"]);
+  assert.deepEqual(Object.keys(KINDS).sort(), ["release", "test", "uno"]);
   assert.deepEqual(KINDS.test, { kind: "test", name: "Facilitator", appId: "local.facilitator.app", signing: "plain",
                                  inspect: true, baked: "checkout" });
-  assert.deepEqual(KINDS.owner, { kind: "owner", name: "Facilitator", appId: "local.facilitator.app", signing: "plain",
-                                  inspect: false, baked: "checkout" });
   assert.deepEqual(KINDS.release, { kind: "release", name: "Facilitator", appId: "com.theonetrueakash.facilitator",
                                     signing: "hardened", inspect: false, baked: "layout" });
 });
@@ -41,14 +39,12 @@ test("each kind bakes facilitator-app.json as the build always did, and the chec
   const { KINDS, bakedFor, bakedMatches } = await import(KINDS_MODULE);
   // the same bytes as the literals the build wrote before the table
   assert.equal(JSON.stringify(bakedFor(KINDS.test, BUILT)), JSON.stringify({ checkout: null, ...BUILT }));
-  assert.equal(JSON.stringify(bakedFor(KINDS.owner, { ...BUILT, extra: 1 }, "/Users/x/facilitator")),
-               JSON.stringify({ checkout: "/Users/x/facilitator", source: BUILT.source, packages: BUILT.packages }));
   assert.equal(JSON.stringify(bakedFor(KINDS.release, BUILT)), JSON.stringify({ layout: "app", ...BUILT }));
   assert.equal(bakedMatches(KINDS.test, bakedFor(KINDS.test, BUILT)), true);
-  assert.equal(bakedMatches(KINDS.owner, bakedFor(KINDS.owner, BUILT, "/a/checkout")), true);
   assert.equal(bakedMatches(KINDS.release, bakedFor(KINDS.release, BUILT)), true);
   assert.equal(bakedMatches(KINDS.release, bakedFor(KINDS.test, BUILT)), false, "a release with a checkout passed");
-  assert.equal(bakedMatches(KINDS.owner, bakedFor(KINDS.owner, BUILT, "relative/path")), false);
+  // the test build bakes no folder: a path in a test build's file is refused
+  assert.equal(bakedMatches(KINDS.test, { ...bakedFor(KINDS.test, BUILT), checkout: "/a/checkout" }), false);
   assert.equal(bakedMatches(KINDS.test, { ...bakedFor(KINDS.test, BUILT), port: 8877 }), false, "a baked port passed");
   assert.equal(bakedMatches(KINDS.release, { layout: "app", source: "short" }), false);
 });
