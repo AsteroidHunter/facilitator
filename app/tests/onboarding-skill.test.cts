@@ -311,9 +311,9 @@ test('an agent the operator did not start is told so, and a stopped board is rep
   } finally { await f.close(); }
 });
 
-test('the RUNBOOK says once, in its reply rules, to use the name given at joining sparingly, never in every reply', async () => {
+test('the RUNBOOK says once, in its reply rules, to use the name onboard.py inspect gives sparingly, never in every reply', async () => {
   const runbook = await fs.readFile(path.join(ROOT, 'RUNBOOK.md'), 'utf8');
-  const sentence = "Use the person's name, as given when you joined, sparingly: only where it reads naturally, such as a greeting or a sentence that needs it, and never by default in every reply. When you were given none, use no name.";
+  const sentence = "Use the person's name, as `onboard.py inspect` gives it, sparingly: only where it reads naturally, such as a greeting or a sentence that needs it, and never by default in every reply. When you were given none, use no name.";
   assert.equal(runbook.split(sentence).length, 2);
   assert.ok(runbook.split('\n## Replies\n')[1].split('\n## ')[0].includes(`\n- ${sentence}\n`));
   assert.doesNotMatch(runbook, /\{name\}/);
