@@ -268,8 +268,9 @@ for (const surface of SURFACES) {
       const first = await page.evaluate(() => selectedId);
       assert.notEqual(first, target, "the right arrow landed back on the card just sent on");
       assert.equal(first, cards.yellow[5], "the right arrow did not land on the next card in line");
-      // the late reading comes: nothing moves under the reader
-      await until(page, id => lastState.boxes.find(b => b.id === id)?.ball === "me", "the late reading", 15000, target);
+      // the late readings come, up to the one asked after the board had the message, which ends the grey
+      // the page held (the card's ball is "me" from the press, so it cannot tell a reading came): nothing moves under the reader
+      await until(page, () => Object.keys(sendHolds).length === 0, "the late reading", 20000);
       await settle(400);
       assert.equal(await page.evaluate(() => selectedId), cards.yellow[5], "the late reading moved the reader");
       slow.lag = 0;

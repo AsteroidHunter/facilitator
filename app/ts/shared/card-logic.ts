@@ -6311,7 +6311,10 @@ function sentLaunch(el: Partial<CardParts>, text: string, route: string, dictate
 // its flight is in the air. The draft is saved with them. False for an item that is no longer in
 // the card's list, which the caller then launches as a send of its own
 function sentFill(el: Partial<CardParts>, item: SentItem, text: string, dictated: boolean, route: string){
-  if (!(el.sentItems || []).includes(item)) return false;
+  if (!(el.sentItems || []).includes(item)){
+    sendHoldDone(sentBox(item), item.op, false);   // that send is over; the one the caller launches holds the grey
+    return false;
+  }
   const saved = route ? sentCurseFree(text) : null;
   const refs = route ? sentRefsFor(saved !== null ? saved : text, draftCardOf(el)) : null;
   item.text = text;
@@ -9114,6 +9117,7 @@ function holdSendsPass(state: HostState, asked: number){
     if (hold.boxRef !== b){
       if (!hold.out.size && asked >= hold.guard){ delete sendHolds[id]; continue; }   // the board's word, asked for after it had the message
       hold.truth = { state: b.state, pending: b.pending, ball: b.ball, ts: b.ts };
+      hold.seen = asked;
       const shown = cardState(b);
       hold.grey = shown === "yours" || shown === "new";
     }
@@ -9130,7 +9134,7 @@ function holdSendsPass(state: HostState, asked: number){
 // (holdListOrder) from a copy taken before this, so it is called after it
 function sendHoldPress(id: string | null, op: string | undefined){
   if (!id || !op) return;
-  const hold = sendHolds[id] || (sendHolds[id] = { id, out: new Set(), guard: 0, grey: false, stamp: 0, truth: null, boxRef: null });
+  const hold = sendHolds[id] || (sendHolds[id] = { id, out: new Set(), guard: 0, seen: 0, grey: false, stamp: 0, truth: null, boxRef: null });
   const fresh = !hold.out.size && !hold.guard && !hold.boxRef;
   hold.out.add(op);
   hold.stamp = serverNow() || Date.now() / 1000;   // the board's clock, as the board stamps a send
@@ -9139,12 +9143,16 @@ function sendHoldPress(id: string | null, op: string | undefined){
 }
 // the send is over, one way or the other: confirmed by the board (landed), which starts the wait for a
 // reading asked for after this moment, or never to be (refused, taken back, no longer tried), which
-// gives the card back at once unless another send of it has reached the board
+// gives the card back at once unless another send of it has reached the board and the board's word
+// since then is still to come. A reading asked for after that send was confirmed may already have
+// been drawn while this one was out (seen): it is the board's word on the card, an answer from the
+// agent included, and the card is given back to it at once, since a board standing still sends no
+// later reading
 function sendHoldDone(id: string | null, op: string | undefined, landed: boolean){
   const hold = id && op ? sendHolds[id] : null;
   if (!hold || !hold.out.delete(op!)) return;
   if (landed) hold.guard = Date.now();
-  if (hold.out.size || hold.guard) return;
+  if (hold.out.size || hold.seen < hold.guard) return;
   delete sendHolds[id!];
   const b = hold.boxRef;
   if (b && hold.grey && hold.truth){

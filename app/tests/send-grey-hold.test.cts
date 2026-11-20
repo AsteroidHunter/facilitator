@@ -209,17 +209,67 @@ test("Mac: two sends to one card keep it grey until both are in and a reading as
   const p = page();
   const first = await macSend(p, "a", "One");
   const second = await macSend(p, "a", "Two");
+  const pressed = p.now();
+  p.tick(300);
   p.requests[0].answer(answer(200));
   await first.done;
   p.tick(50);
-  p.take(p.now(), ...board());   // asked after the first landed, while the second is still out
+  p.take(pressed, ...board());   // asked before the first landed, while the second is still out
   assert.equal(p.ctx.drawn.a, "queued", "a reading ended the grey while a send was still out");
   p.requests[1].answer(answer(409, { error: "no" }));
   await second.done;
   assert.deepEqual(p.held(), ["a"], "the refused one ended the grey of the one the board has");
+  assert.equal(p.ctx.drawn.a, "queued");
   p.tick(50);
   p.take(p.now(), ...board(QUEUED));
   assert.deepEqual(p.held(), []);
+  // and with the board's word after the first drawn while the second was out, the refusal leaves the board's grey
+  const q = page();
+  const one = await macSend(q, "a", "One");
+  const two = await macSend(q, "a", "Two");
+  q.requests[0].answer(answer(200));
+  await one.done;
+  q.tick(50);
+  q.take(q.now(), ...board(QUEUED));
+  q.requests[1].answer(answer(409, { error: "no" }));
+  await two.done;
+  assert.equal(q.ctx.drawn.a, "queued", "the refused one ended the grey of the one the board has");
+  assert.equal(q.ctx.lastState.boxes[0].ball, "agent");
+  assert.deepEqual(q.held(), []);
+});
+
+test("Mac: a second send refused after the agent answered the first is yellow at once, with no reading to come", async () => {
+  const p = page();
+  const first = await macSend(p, "a", "One");
+  p.requests[0].answer(answer(200));
+  await first.done;
+  const second = await macSend(p, "a", "Two");
+  // asked after the first landed, while the second is out: the agent has answered the first already
+  p.tick(50);
+  p.take(p.now(), ...board(ANSWERED));
+  assert.equal(p.ctx.drawn.a, "queued", "a reading ended the grey while a send was still out");
+  const polls = p.ctx.polls;
+  // the landing asked for the saved words' list too (sentCursesRead): the send is the last request out
+  p.requests.filter(r => r.url.startsWith("/send?box=a"))[1].answer(answer(409, { error: "no" }));
+  assert.equal(await second.done, "refused");
+  // the board stands still now, so no reading follows: the card is the board's word already drawn
+  assert.equal(p.ctx.drawn.a, "yours", "the refused second send left the card grey over the agent's answer");
+  assert.equal(p.ctx.lastState.boxes[0].ball, "you");
+  assert.deepEqual(p.held(), []);
+  assert.equal(p.ctx.polls, polls, "the colour waited for a reading");
+});
+
+test("Mac: a send held for its last words that is no longer on the card lets its grey go", async () => {
+  const p = page();
+  const el = p.ctx.els.a;
+  const item = p.ctx.sentLaunch(el, "Words still coming", "/send?box=a");
+  item.held = true;
+  assert.equal(p.ctx.drawn.a, "queued");
+  el.sentItems = el.sentItems.filter((m: unknown) => m !== item);
+  assert.equal(p.ctx.sentFill(el, item, "Words still coming in", false, "/send?box=a"), false);
+  assert.equal(p.ctx.drawn.a, "yours", "a send nobody will try kept the card grey");
+  assert.deepEqual(p.held(), []);
+  assert.equal(p.requests.length, 0);
 });
 
 test("Mac: a card put in Done while the send is out is left as the board has it", async () => {
@@ -319,6 +369,25 @@ test("Phone: a send the board refuses gives the card back to yellow at once", as
   assert.equal(p.ctx.lastState.boxes[0].pending, 0);
   assert.deepEqual(p.held(), []);
   assert.equal(p.ctx.polls, polls, "the colour waited for a reading");
+});
+
+test("Phone: a second send refused after the agent answered the first is yellow at once", async () => {
+  const p = phone();
+  p.press("a", "One");
+  await p.settle();
+  p.requests[0].answer(answer(200));
+  await p.settle();
+  assert.equal(p.landed.length, 1);
+  p.press("a", "Two");
+  await p.settle();
+  assert.equal(p.requests.length, 2, "the second send is not out");
+  p.tick(50);
+  p.take(p.now(), ...board(ANSWERED));
+  assert.equal(p.ctx.drawn.a, "queued", "a reading ended the grey while the second send was still out");
+  p.requests[1].answer(answer(409, { error: "no" }));
+  await p.settle();
+  assert.equal(p.ctx.drawn.a, "yours", "the refused second send left the card grey over the agent's answer");
+  assert.deepEqual(p.held(), []);
 });
 
 test("Phone: while the board cannot be reached and the send keeps being tried, the card stays grey, whatever a reading says", async () => {
