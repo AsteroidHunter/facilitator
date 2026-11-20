@@ -15237,11 +15237,12 @@ function alertLoudest(list){
 // the dock on the phone) turns once about its own middle each time a board page loads, as
 // the board shows: the Mac's page calls squidSpin as its startup curtain goes, and the
 // phone's as its curtain goes (or, in a browser tab with none, as the board is first drawn).
-// It turns once a page, so a page brought back from the background, drawn again or asked
-// again does not turn it again, and only the squid turns, never the glass circle around
-// it. A person who asks for reduced motion is not shown it, or has it stopped if they ask
-// while it turns, and a page that loaded in a tab nobody is looking at turns it when the
-// tab is first shown.
+// It turns once a page load as the board opens, so a page brought back from the background,
+// drawn again or asked again does not turn it again, and only the squid turns, never the glass
+// circle around it. It turns once more each time the person switches to the home page
+// (squidHome, below), the same motion, and not while a turn is already playing. A person who
+// asks for reduced motion is not shown it, or has it stopped if they ask while it turns, and a
+// page that loaded in a tab nobody is looking at turns it when the tab is first shown.
 //
 // THE MOTION IS squidAt AND THE THREE NUMBERS BELOW IT, for the Mac and the phone alike
 // ("Catches the light", feel.html of the squid's mock): to change how the squid moves,
@@ -15279,82 +15280,42 @@ function squidFrames(height){
   }
   return frames;
 }
-// plays the turn on one squid, and gives back what it plays: null where it is not shown (reduced
-// motion asked for, a squid with no size, a browser with no way to animate it). asking for reduced
-// motion while it turns stops it, and the listener goes when the turn is over
-function squidPlay(mark, calm){
-  if ((calm && calm.matches) || !mark || !mark.offsetHeight || typeof mark.animate !== "function") return null;
+let squidSpun = false;
+let squidTurn = null;   // the turn that is playing, until it finishes or is stopped
+// plays the turn once on the Settings button's squid: nothing where reduced motion is asked for, the
+// squid has no size, or the browser cannot animate it. asking for reduced motion while it turns stops
+// it, and the listener goes when the turn is over
+function squidPlay(calm){
+  const mark = document.querySelector("#setbtn .squidmark");
+  if ((calm && calm.matches) || !mark || !mark.offsetHeight || typeof mark.animate !== "function") return;
   const anim = mark.animate(squidFrames(mark.offsetHeight), { duration: SQUID_SPIN_MS, easing: "linear" });
-  if (!calm) return anim;
-  const stop = () => { if (calm.matches) anim.cancel(); };
-  const over = () => calm.removeEventListener("change", stop);
-  calm.addEventListener("change", stop);
+  squidTurn = anim;
+  const stop = () => { if (calm && calm.matches) anim.cancel(); };
+  const over = () => {
+    if (squidTurn === anim) squidTurn = null;
+    if (calm) calm.removeEventListener("change", stop);
+  };
+  if (calm) calm.addEventListener("change", stop);
   anim.addEventListener("finish", over);
   anim.addEventListener("cancel", over);
-  return anim;
 }
 const squidCalm = () => typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
-let squidSpun = false;
 function squidSpin(){
   if (squidSpun) return;
   squidSpun = true;
   const calm = squidCalm();
-  const turn = () => { squidPlay(document.querySelector("#setbtn .squidmark"), calm); };
+  const turn = () => squidPlay(calm);
   if (document.visibilityState === "hidden") document.addEventListener("visibilitychange", turn, { once: true });
   else turn();
 }
-
-// ---- the home page's squid becoming the Settings button ---------------------------------------
-// Each time the person switches to the home page (homeSquidArrive, from setHome on the Mac and on
-// the phone), the big squid beside "Facilitator" (#homemark) turns as the Settings button's does
-// (squidPlay, above: the same motion, nothing of its own) while the glass circle of the Settings
-// button comes round it (#homesetbtn, in the box #homemarkbox that holds both), so it stands where
-// it was as a Settings button. A press on it opens Settings, as the one in the bar does (each page
-// wires that). After HOME_SQUID_HOLD_MS the glass fades away and it is the plain squid again, and
-// the clock starts over at the next switch to home: from home to a project and back is a new
-// switch, so the ten seconds start again. Leaving home (homeSquidLeave) puts the plain squid
-// back at once, so a page that is shown again always starts from it.
-// Only a switch the person makes counts: a page that loads on home, with the startup curtain
-// still up, shows the plain squid (the board has not been shown until squidSpin has been called).
-// Reduced motion: no turn and no fade; it is the button at once and the plain squid again after
-// the same time. Nothing turns the squid itself into a different box, so what the home page
-// measures (#homemarkbox) never moves.
-const HOME_SQUID_HOLD_MS = 10000;   // how long it stays the button
-const HOME_SQUID_FADE_MS = 500;     // the glass coming round it, and going again
-let homeSquidClock = 0;
-let homeSquidTurn = null;    // the squid's turn
-let homeSquidFade = null;    // the glass coming or going
-function homeSquidBox(){ return document.getElementById("homemarkbox"); }
-// the plain squid, at once: no clock, no turn, no fade, no button
-function homeSquidLeave(){
-  clearTimeout(homeSquidClock);
-  homeSquidClock = 0;
-  for (const anim of [homeSquidTurn, homeSquidFade]) if (anim) anim.cancel();
-  homeSquidTurn = homeSquidFade = null;
-  const box = homeSquidBox();
-  if (box) box.classList.remove("asbutton");
-}
-// the glass goes, and the plain squid is what is left
-function homeSquidBack(){
-  homeSquidClock = 0;
-  const glass = document.getElementById("homesetbtn");
-  const calm = squidCalm();
-  if ((calm && calm.matches) || !glass || typeof glass.animate !== "function"){ homeSquidLeave(); return; }
-  const fade = glass.animate([{ opacity: 1 }, { opacity: 0 }], { duration: HOME_SQUID_FADE_MS, easing: "ease", fill: "forwards" });
-  homeSquidFade = fade;
-  fade.addEventListener("finish", () => { if (homeSquidFade === fade) homeSquidLeave(); });
-}
-function homeSquidArrive(){
-  homeSquidLeave();
-  const box = homeSquidBox(), glass = document.getElementById("homesetbtn"), squid = document.getElementById("homemark");
-  // the squid is not there until the phone has its picture, and nothing is shown before the board is
-  if (!squidSpun || !box || !glass || !squid || !squid.classList.contains("on")) return;
-  box.classList.add("asbutton");
-  const calm = squidCalm();
-  if (!(calm && calm.matches)){
-    homeSquidTurn = squidPlay(squid, calm);
-    if (typeof glass.animate === "function")
-      homeSquidFade = glass.animate([{ opacity: 0 }, { opacity: 1 }], { duration: HOME_SQUID_FADE_MS, easing: "ease" });
-  }
-  homeSquidClock = setTimeout(homeSquidBack, HOME_SQUID_HOLD_MS);
+// the same turn, once, each time the person switches to the home page: the Mac's home button or its
+// key, and the phone's house row or its key (each page calls it from the press, after setHome, so a
+// page that opens on home, or is put back on it, is not a switch). before the board has been shown
+// (squidSpin not yet called) it does nothing, so a board that opens on home turns once, as the
+// opening turn; and a turn that is still playing is left to finish, never started over
+function squidHome(){
+  if (!squidSpun) return;
+  if (squidTurn && squidTurn.playState !== "finished" && squidTurn.playState !== "idle") return;
+  squidTurn = null;
+  squidPlay(squidCalm());
 }

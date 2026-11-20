@@ -171,7 +171,7 @@ function fixture({ eased = true, keyed = true, reduced = false } = {}): PhoneDra
     if (keyed) el.animate = (keyframes, options) => { const a = animation(el, keyframes, options); played.push(a); return a; };
     return el;
   }
-  for (const id of ["page", "pane", "tickets", "tikwin", "settings", "scrim", "setpage", "setsrc", "tikbtn", "setbtn", "homesetbtn", "tik-page-back", "tik-page"])
+  for (const id of ["page", "pane", "tickets", "tikwin", "settings", "scrim", "setpage", "setsrc", "tikbtn", "setbtn", "tik-page-back", "tik-page"])
     nodes[id] = element(id);
   nodes.tickets.dataset.side = "left";
   nodes.settings.dataset.side = "right";

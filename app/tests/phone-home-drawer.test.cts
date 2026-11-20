@@ -43,7 +43,7 @@ function element(id: string): PhoneHomeDrawerElement {
 
 function fixture() {
   const nodes = Object.fromEntries(["page", "pane", "tickets", "tikwin", "settings", "scrim", "setpage", "setsrc",
-    "tikbtn", "tikadd", "setbtn", "homesetbtn", "homeico", "cards", "tiksheet"].map(id => [id, element(id)]));
+    "tikbtn", "tikadd", "setbtn", "homeico", "cards", "tiksheet"].map(id => [id, element(id)]));
   nodes.tickets.dataset.side = "left";
   nodes.settings.dataset.side = "right";
   nodes.tiksheet.querySelector = () => element("section");
@@ -69,7 +69,7 @@ function fixture() {
     closeProjects: () => calls.push("close-projects"),
     dropResponseScroll: () => calls.push("stop-scroll"),
     unselectShown: () => calls.push("unselect"),
-    homeShow: () => calls.push("home-show"), homeSquidArrive() {}, homeSquidLeave() {}, renderTabs() {}, brandStart() {}, homeMake() {}, homeWarm() {}, homePause() {},
+    homeShow: () => calls.push("home-show"), renderTabs() {}, brandStart() {}, homeMake() {}, homeWarm() {}, homePause() {}, squidHome() {},
     paintViewTabs() {}, poolOf: () => [], viewFilterFor: () => true, syncSentView: () => null, releaseHeldOrder() {},
     paintPhonePane: () => { calls.push("paint-tickets"); return false; }, syncSpinner() {},
     tikTravelIntent: null, tikShownView: "todo", curView: () => "todo", moveTicketSheet() {},
