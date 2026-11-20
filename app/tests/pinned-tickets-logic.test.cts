@@ -1,7 +1,7 @@
 // Pinned tickets, the logic both pages share (card-logic.js) and the shape of both pages' sources, with
 // no browser and no board: which cards the strip holds and in what order (the open project's pinned
 // cards from any section, none in Done, the order they were pinned), which the sections keep, how a tap
-// is held on screen until the board answers it, the bar's pin, where a pointer pressing a row's pin is
+// is held on screen until the board answers it, where a pointer pressing a row's pin is
 // found, and that the pages draw the strip as the approved mock has it (one place under the names, the
 // thin line gone, the gap above it and the gap below it the one size) and add no keyboard shortcut.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -148,31 +148,6 @@ test("a second tap while the first is on its way is what goes, and a card in Don
   await settle();
 });
 
-test("the bar's pin is filled while the card is pinned, says what it does, and fades on a card in Done", () => {
-  const { sandbox } = logicWith([]);
-  const attrs: Record<string, string> = {}, tip: Record<string, string> = {}, classes = new Set<string>();
-  const pin = { classList: { contains: (c: string) => classes.has(c), toggle: (c: string, on: boolean) => { if (on) classes.add(c); else classes.delete(c); } },
-    setAttribute: (k: string, v: string) => { attrs[k] = v; }, removeAttribute: (k: string) => { delete attrs[k]; }, getAttribute: (k: string) => attrs[k] ?? null, dataset: tip };
-  const els = { pin } as object;
-  sandbox.paintSectionChips(els, card("a"));
-  assert.equal(classes.has("on"), false);
-  assert.equal(attrs["aria-pressed"], undefined, "an unpinned card's button is as built");
-  sandbox.paintSectionChips(els, card("a", { pinnedTs: 9 }));
-  assert.equal(classes.has("on"), true, "pinned: drawn filled");
-  assert.equal(attrs["aria-pressed"], "true");
-  assert.equal(attrs["aria-label"], "unpin this card");
-  assert.equal(tip.tip, "Unpin");
-  sandbox.paintSectionChips(els, card("a"));
-  assert.equal(classes.has("on"), false);
-  assert.equal(attrs["aria-label"], "pin this card");
-  assert.equal(tip.tip, "Pin");
-  assert.equal(attrs["aria-disabled"], undefined);
-  sandbox.paintSectionChips(els, card("a", { done: true, state: "done" }));
-  assert.equal(attrs["aria-disabled"], "true", "a card in Done cannot be pinned");
-  sandbox.paintSectionChips(els, card("a"));
-  assert.equal(attrs["aria-disabled"], undefined);
-});
-
 test("a press on a row's pin is found by where the pin stands, one pin and its gap left of the time", () => {
   const { sandbox } = logicWith([]);
   const row = { querySelector: (sel: string) => sel === ".tage" ? { getBoundingClientRect: () => ({ left: 400, top: 100, bottom: 116 }) } : null };
@@ -185,11 +160,11 @@ test("a press on a row's pin is found by where the pin stands, one pin and its g
   assert.equal(sandbox.pinZone({ querySelector: () => null }, 390, 108), false, "a row with no time");
 });
 
-test("the pin drawing is the one Lucide pin in the bar, the menu and the row", () => {
+test("the pin drawing is the one Lucide pin in the menu and the row", () => {
   const { sandbox } = logicWith([]);
   const d = (text: string) => [...text.matchAll(/ d='([^']+)'| d="([^"]+)"/g)].map(m => m[1] || m[2]);
   const mask = TOKENS.match(/--pin-mask:url\("([^"]+)"\)/)![1].replace(/%3C/g, "<").replace(/%3E/g, ">").replace(/%23/g, "#");
-  assert.deepEqual(d(mask), d(vm.runInContext("PIN_PATH", sandbox)), "the row's pin is the bar's");
+  assert.deepEqual(d(mask), d(vm.runInContext("PIN_PATH", sandbox)), "the row's pin is the menu's");
   const icon = vm.runInContext("PIN_ICON", sandbox), off = vm.runInContext("PIN_OFF_ICON", sandbox);
   assert.match(icon, /<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"/);
   assert.notEqual(off, icon, "Unpin has its own drawing in the menu");
@@ -230,12 +205,10 @@ for (const [name, html] of [["the Mac board", MAC], ["the phone", PHONE]] as con
   });
 }
 
-test("the Mac board offers the pin on hover, in a right click menu and in the bar, and the phone in a long press and the bar", () => {
+test("the Mac board offers the pin on hover and in a right click menu, and the phone in a long press", () => {
   assert.match(MAC, /<div id="pinmenu" class="qn-glass pinmenu" role="menu" aria-label="Pin"><\/div>/);
   assert.match(MAC, /list\?\.addEventListener\("contextmenu"/, "a right click on a ticket");
   assert.match(MAC, /function pinRowOf\(target\)\{[\s\S]*?donec/, "a card in Done offers nothing");
-  assert.match(MAC, /const pin = pinChip\("pinbtn", b\.id\);/);
-  assert.match(PHONE, /const pin = pinChip\("pinbtn", b\.id\);/);
   assert.match(PHONE, /const PIN_PRESS_MS = 480, PIN_SLOP = 10;/);
   assert.match(PHONE, /list\?\.addEventListener\("touchstart"/, "a finger held on a ticket");
   // the rows' pin is the time's ::before, and shows (fainter) under the pointer on the Mac only
@@ -244,13 +217,14 @@ test("the Mac board offers the pin on hover, in a right click menu and in the ba
   assert.match(TOKENS, /:where\(\.focus \.trow:hover:not\(\.pinned\)\) \.tage\{--pin-now:calc\(var\(--pin-op\) \* \.55\)\}/);
 });
 
-test("the bar of each page seats the pin on the sun's left, a step further than the chips stand from each other", () => {
-  assert.match(MAC, /grid-template-areas:"hist pin sun dock moon cross";/);
-  assert.match(MAC, /grid-template-columns:minmax\(0, 1fr\) calc\(var\(--bar-sq\) \+ var\(--pin-room\)\) repeat\(4, var\(--bar-sq\)\);/);
-  assert.match(MAC, /--pin-room:10px;/);
-  assert.match(PHONE, /grid-template-areas:"hist pin sun dock moon cross";/);
-  assert.match(PHONE, /grid-template-columns:minmax\(0, 1fr\) calc\(var\(--bar-sq\) \+ 10 \* var\(--u\)\) repeat\(4, var\(--bar-sq\)\);/);
-  assert.match(rule(TOKENS, ".pinbtn{"), /grid-area:pin; justify-self:start;/);
-  assert.match(rule(TOKENS, ".pinbtn svg{"), /width:calc\(var\(--chip-w\) - 1px\); height:calc\(var\(--chip-w\) - 1px\);/, "a pixel under the chips' marks");
+test("the top bar of each page has no pin: the history control and the four chips, as the bar was before pins", () => {
+  assert.match(MAC, /grid-template-areas:"hist sun dock moon cross";/);
+  assert.match(MAC, /grid-template-columns:minmax\(0, 1fr\) repeat\(4, var\(--bar-sq\)\);/);
+  assert.match(PHONE, /grid-template-areas:"hist sun dock moon cross";/);
+  assert.match(PHONE, /grid-template-columns:minmax\(0, 1fr\) repeat\(4, var\(--bar-sq\)\);/);
+  // no button, no seat for one, no style and no code for it on either page, in the shared logic or in the sheet
+  for (const [where, text] of [["the Mac board", MAC], ["the phone", PHONE], ["card-logic.js", LOGIC], ["card-tokens.css", TOKENS]] as const) {
+    assert.doesNotMatch(text, /pinbtn|pinChip|--pin-room|"hist pin|grid-area:pin\b/, where + " has a pin for the bar");
+  }
   assert.equal(TOKENS.match(/#432BFF/gi), null, "no purple in the new styles");
 });

@@ -2871,9 +2871,6 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     // the chip stands before the cross in the bar, the order the two corners
     // held: defer on the left of close
     topbar.insertBefore(arc, x);
-    // the pin on the sun's left, first of the bar's chips: pins the card to the top of the list
-    const pin = pinChip("pinbtn", b.id);
-    topbar.insertBefore(pin, arc);
     // and the sun before the moon, so the four read doing, docked, deferred, done
     // left to right, the order of the four sections
     const sun = sunChip("sunbtn", b.id);
@@ -3089,7 +3086,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
 
     els[b.id] = { box, reply, replyview, meta, metaNote, histctl, histPos, histUp, histDown,
                   ta, send, wstat, toc: entry, tage: entry.querySelector(".tage"), sec,
-                  titleEl, tocTitle: entry.querySelector(".ttitle"), sun, dock, arc, x, pin,
+                  titleEl, tocTitle: entry.querySelector(".ttitle"), sun, dock, arc, x,
                   topbar, cardSpin, branch, bname, wtpick, wtmenu, hasWt: false, hasHistory,
                   historyVersion: null,
                   // answ is null until the card shows a reply the board recorded
@@ -8906,10 +8903,9 @@ if (FOCUS){
 }
 
 // ---- pinning a ticket ---------------------------------------------------------------
-// three ways, besides the pin in the open card's bar: the pin that shows on a ticket's
-// right as the pointer comes over it (a press on it pins, and on a pinned row unpins),
-// and a right click on a ticket, which offers Pin or Unpin in a small menu at the
-// pointer. a card in Done cannot be pinned, so its rows show no pin and offer nothing.
+// two ways: the pin that shows on a ticket's right as the pointer comes over it (a press
+// on it pins, and on a pinned row unpins), and a right click on a ticket, which offers
+// Pin or Unpin in a small menu at the pointer. a card in Done cannot be pinned, so its rows show no pin and offer nothing.
 // the pin is the time's ::before and takes no press of its own (card-tokens.css), so the
 // list is listening for the pointer where the pin stands (pinZone, card-logic.js); the
 // click is taken before the row's own, which would open the card

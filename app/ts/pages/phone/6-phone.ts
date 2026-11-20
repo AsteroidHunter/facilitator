@@ -421,9 +421,6 @@ function makeBox(b: PhoneBox){
   // sun's own cell; apply() turns it on with the ticket's own green
   const cardSpin = makeCardSpinner();
   topbar.insertBefore(cardSpin, arc);
-  // the pin on the sun's left, first of the bar's chips: pins the card to the top of the list
-  const pin = pinChip("pinbtn", b.id);
-  topbar.insertBefore(pin, sun);
   box.appendChild(topbar);
 
   const head = h("div", "head");
@@ -644,7 +641,7 @@ function makeBox(b: PhoneBox){
     trayAdd(b.id, files);
   });
 
-  const card: PhoneCardParts = els[b.id] = { box, body, reply, replyview, meta, ta, twin, send, tick, titleEl, sun, dock, arc, x, pin, pendwrap, bottombar,
+  const card: PhoneCardParts = els[b.id] = { box, body, reply, replyview, meta, ta, twin, send, tick, titleEl, sun, dock, arc, x, pendwrap, bottombar,
                 cardSpin, histUp, histDown, histPos, clip, clipfile, field,
                 // the tray's files, in the order they were picked, and a send
                 // pressed while some were still uploading (trayAdd below)
@@ -2889,8 +2886,7 @@ function paintPhoneStrip(state: PhoneBoard, pool: HostBox[], touch: () => void){
 // where there is no room under), as a long press does in the apps the phone's rows are drawn
 // after. a finger that moves further than PIN_SLOP, or lifts, before PIN_PRESS_MS is a tap or a
 // scroll and gets nothing. the finger's lift then closes nothing and picks nothing: the click it
-// ends in is taken. a card in Done cannot be pinned, so its rows offer nothing. the pin in the
-// open card's bar is the other way (card-logic.js pinChip)
+// ends in is taken. a card in Done cannot be pinned, so its rows offer nothing
 const PIN_PRESS_MS = 480, PIN_SLOP = 10;
 let pinPress: { id: string; x: number; y: number; timer: number } | null = null;
 let pinMenu: { id: string; layer: HTMLElement } | null = null;

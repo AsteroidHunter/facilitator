@@ -9395,25 +9395,9 @@ function dockChip(cls: string, id: string){
   return dock;
 }
 
-// the pin on the card's bar, on the sun's left: pressed, it pins the card to the top of
-// the open project's list, or unpins it (togglePin); drawn filled while the card is pinned
-// (paintSectionChips). each page seats it and dresses it
-function pinChip(cls: string, id: string){
-  const pin = h("button", cls);
-  pin.type = "button";
-  pin.setAttribute("aria-label", "pin this card");
-  pin.setAttribute("aria-pressed", "false");
-  pin.dataset.tip = "Pin";
-  pin.innerHTML = PIN_ICON;
-  pin.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(pin)) togglePin(id); });
-  return pin;
-}
-
 // el.sun, el.dock, el.arc and el.x are the card's four chips under whatever classes the
-// surface gives them, and el.pin, where it has one, the bar's pin: filled while the card is
-// pinned and faded and switched off on a card in Done, which cannot be pinned. only a
-// chip whose state changes is written, so a poll that moves nothing leaves a hover where
-// it is
+// surface gives them. only a chip whose state changes is written, so a poll that
+// moves nothing leaves a hover where it is
 function paintSectionChips(el: Partial<CardParts>, b: HostBox){
   const here = SECTION_CHIPS[cardSection(b)];
   for (const name of ["sun", "dock", "arc", "x"] as const){
@@ -9421,20 +9405,6 @@ function paintSectionChips(el: Partial<CardParts>, b: HostBox){
     if (!chip || chipOff(chip) === (name === here)) continue;
     if (name === here) chip.setAttribute("aria-disabled", "true");
     else chip.removeAttribute("aria-disabled");
-  }
-  const pin = el && el.pin;
-  if (pin){
-    const on = pinnedCard(b), off = !pinnable(b);
-    if (pin.classList.contains("on") !== on){
-      pin.classList.toggle("on", on);
-      pin.setAttribute("aria-pressed", String(on));
-      pin.setAttribute("aria-label", on ? "unpin this card" : "pin this card");
-      pin.dataset.tip = on ? "Unpin" : "Pin";
-    }
-    if (chipOff(pin) !== off){
-      if (off) pin.setAttribute("aria-disabled", "true");
-      else pin.removeAttribute("aria-disabled");
-    }
   }
 }
 
@@ -9955,8 +9925,7 @@ function pinShown(id: string){
 function pinnable(b: HostBox){ return cardState(b) !== "done"; }
 function togglePin(id: string){ return setPin(id, !pinShown(id)); }
 // one card pinned or unpinned: true on screen at once and asked of the board after. The
-// hold is written before the page is drawn again, and the card's own parts (the bar's
-// pin) follow the strip through the same draw
+// hold is written before the page is drawn again, so the strip follows it in the same draw
 function setPin(id: string, want: boolean){
   const b = typeof lastState === "undefined" ? null : lastState?.boxes.find(x => x.id === id);
   if (!b || (want && !pinnable(b))) return;

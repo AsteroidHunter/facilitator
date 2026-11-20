@@ -19,8 +19,6 @@ interface CardParts {
   dock: HTMLElement;
   arc: HTMLElement;
   x: HTMLElement;
-  // the bar's pin, which pins the card to the top of its list (pinChip)
-  pin?: HTMLElement;
   pendwrap: HTMLElement;
   bottombar: HTMLElement;
   cardSpin: HTMLElement;

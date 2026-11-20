@@ -200,22 +200,6 @@
 .topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin:not(.timed){position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
 .topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin:not(.timed){position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
 
-/* The pin on the bar is the first of its chips, a seat of --bar-sq like theirs, on the
-   sun's left and a little further from it than the chips are from each other (each
-   page's grid gives its column the room). Its mark is the chips' size less a pixel,
-   drawn in the same ink, an outline that is filled while the card is pinned. On a card
-   in Done, which cannot be pinned, it fades as a chip does that names the card's own
-   section. Each page dresses its hover or press beside the other chips'. */
-.pinbtn{
-  grid-area:pin; justify-self:start; position:relative; flex:none;
-  width:var(--bar-sq); height:var(--bar-sq); padding:0; border:none; border-radius:var(--sq);
-  background:var(--card); color:#000; cursor:pointer;
-  display:inline-flex; align-items:center; justify-content:center;
-}
-.pinbtn svg{width:calc(var(--chip-w) - 1px); height:calc(var(--chip-w) - 1px); stroke-width:2.2; fill:none}
-.pinbtn.on svg{fill:currentColor}
-.pinbtn[aria-disabled="true"]{opacity:var(--chipoff); cursor:default}
-
 /* A pinned ticket wears a small grey pin just before its time, in the time's own grey
    and size (1em of it), and the pin keeps to the strip's rows: the strip holds the
    pinned cards and the sections the rest. It is the time's ::before, which takes no

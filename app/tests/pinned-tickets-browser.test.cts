@@ -1,7 +1,7 @@
 // Pinned tickets in the real pages, on the Mac (index.html) and the phone (m.html), against a copy of the
 // board: the strip under the names and over the list in every section; pinning and unpinning each way
-// (on the Mac the pin that shows under the pointer, a right click and the pin in the open card's bar; on
-// the phone a long press and the bar's pin); a pinned card from any section, in the order it was pinned;
+// (on the Mac the pin that shows under the pointer and a right click; on the phone a long press); the
+// open card's top bar with no pin of its own on either page; a pinned card from any section, in the order it was pinned;
 // the Mac and the phone agreeing, since the board keeps the pin; a card put in Done or in the Bin, or
 // deleted, leaving the strip; the list as it is with no pin; and the gap from the names to the strip and
 // from the strip to the list being the one size, as the approved mock has them.
@@ -273,30 +273,19 @@ test("Mac: a right click on a ticket offers Pin, on a pinned one Unpin, and on o
   await close({ page });
 });
 
-test("Mac: the pin in the open card's bar pins and unpins it, and fades on a card in Done", async () => {
+test("Mac: the open card's top bar has no pin, only the history control and the four chips", async () => {
   await unpinAll();
   const { page } = await mac();
   await openByClick(page, "Echo card");
-  const bar = () => page.evaluate(() => { const b = document.querySelector<HTMLElement>(".box.sel .pinbtn")!; const r = b.getBoundingClientRect(), sun = document.querySelector(".box.sel .sunbtn")!.getBoundingClientRect();
-    return { pressed: b.getAttribute("aria-pressed"), label: b.getAttribute("aria-label"), disabled: b.getAttribute("aria-disabled"), left: sun.left - r.left, w: r.width }; });
-  const before = await bar();
-  assert.equal(before.pressed, "false");
-  assert.equal(before.label, "pin this card");
-  assert.ok(before.left > 34 && before.left < 46, "the sun's seat starts about 40px on from the pin's: " + before.left);
-  await page.click(".box.sel .pinbtn");
-  await stripShown(page, ["Echo card"]);
-  assert.deepEqual(await bar(), { ...before, pressed: "true", label: "unpin this card" });
-  assert.deepEqual(await pinnedNames(), ["Echo card"]);
-  await page.click(".box.sel .pinbtn");
-  await stripShown(page, []);
-  assert.equal((await bar()).pressed, "false");
-  // the card put in Done: the pin fades and does nothing
-  await api(`/done?box=${cards["Echo card"]}&v=1`);
-  await page.waitForFunction(() => document.querySelector(".box.sel .pinbtn")?.getAttribute("aria-disabled") === "true", { timeout: 8000 });
-  await page.click(".box.sel .pinbtn");
-  await settle(500);
-  assert.deepEqual(await pins(), []);
-  await api(`/done?box=${cards["Echo card"]}&v=0`);
+  const bar = await page.evaluate(() => {
+    const top = document.querySelector<HTMLElement>(".box.sel .topbar")!;
+    return { kids: [...top.children].map(c => c.className.split(" ")[0]), pins: top.querySelectorAll(".pinbtn, [aria-label*='pin this card'], [aria-label*='unpin this card']").length,
+      areas: getComputedStyle(top).gridTemplateAreas, columns: getComputedStyle(top).gridTemplateColumns.split(" ").length };
+  });
+  assert.equal(bar.pins, 0, "no pin in the bar");
+  assert.ok(!bar.kids.includes("pinbtn"), "no pin among the bar's items: " + bar.kids);
+  assert.equal(bar.areas, '"hist sun dock moon cross"');
+  assert.equal(bar.columns, 5, "the history control's column and the four chips'");
   await close({ page });
 });
 
@@ -484,7 +473,7 @@ test("phone: a tap on Pin straight after the finger that held the ticket lifts i
   await close({ page });
 });
 
-test("phone: the pin in the open card's bar pins and unpins it", async () => {
+test("phone: the open card's top bar has no pin, only the history control and the four chips", async () => {
   await unpinAll();
   const { page } = await phone();
   const at = await pinSpot(page, "Bravo card");
@@ -492,16 +481,15 @@ test("phone: the pin in the open card's bar pins and unpins it", async () => {
   await settle(600);
   await page.evaluate(() => document.getElementById("tikbtn")!.click());   // the list is put away: the card alone
   await settle(1200);
-  const state = () => page.evaluate(() => { const b = document.querySelector<HTMLElement>(".box.sel .pinbtn")!; const r = b.getBoundingClientRect(), sun = document.querySelector(".box.sel .sunbtn")!.getBoundingClientRect();
-    return { pressed: b.getAttribute("aria-pressed"), left: Math.round(sun.left - r.left) }; });
-  const before = await state();
-  assert.equal(before.pressed, "false");
-  assert.ok(before.left > 38 && before.left < 48, "the pin stands a step before the sun: " + before.left);
-  await page.touchscreen.tap(...(await page.evaluate(() => { const r = document.querySelector(".box.sel .pinbtn")!.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] as [number, number]; })));
-  await page.waitForFunction(() => document.querySelector(".box.sel .pinbtn")!.getAttribute("aria-pressed") === "true", { timeout: 8000 });
-  assert.deepEqual(await pinnedNames(), ["Bravo card"]);
-  await page.touchscreen.tap(...(await page.evaluate(() => { const r = document.querySelector(".box.sel .pinbtn")!.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] as [number, number]; })));
-  await page.waitForFunction(() => document.querySelector(".box.sel .pinbtn")!.getAttribute("aria-pressed") === "false", { timeout: 8000 });
+  const bar = await page.evaluate(() => {
+    const top = document.querySelector<HTMLElement>(".box.sel .topbar")!;
+    return { kids: [...top.children].map(c => c.className.split(" ")[0]), pins: top.querySelectorAll(".pinbtn, [aria-label*='pin this card'], [aria-label*='unpin this card']").length,
+      areas: getComputedStyle(top).gridTemplateAreas, columns: getComputedStyle(top).gridTemplateColumns.split(" ").length };
+  });
+  assert.equal(bar.pins, 0, "no pin in the bar");
+  assert.ok(!bar.kids.includes("pinbtn"), "no pin among the bar's items: " + bar.kids);
+  assert.equal(bar.areas, '"hist sun dock moon cross"');
+  assert.equal(bar.columns, 5, "the history control's column and the four chips'");
   assert.deepEqual(await pins(), []);
   await close({ page });
 });
@@ -558,7 +546,7 @@ test("phone: the gap from the names to the strip and the gap from the strip to t
 test("the Mac and the phone agree: a pin made on one is on the other, in the order it was made, and an unpin too", async () => {
   await unpinAll();
   const m = await mac(), p = await phone();
-  // the Mac pins by its right click menu, the phone by its bar's pin, the other pin through the other's menu
+  // the Mac pins by its right click menu, the phone by its long press menu, each seen on the other
   const at = await pinSpot(m.page, "Alpha card");
   await m.page.mouse.click(at.title.x, at.title.y, { button: "right" });
   await settle(300);

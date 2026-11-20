@@ -798,9 +798,9 @@
   .topbar{
     --hist-cell:var(--bar-sq);
     display:grid; align-items:center; flex:none; position:relative;
-    grid-template-columns:minmax(0, 1fr) calc(var(--bar-sq) + 10 * var(--u)) repeat(4, var(--bar-sq));
+    grid-template-columns:minmax(0, 1fr) repeat(4, var(--bar-sq));
     grid-template-rows:minmax(0, 1fr);
-    grid-template-areas:"hist pin sun dock moon cross";
+    grid-template-areas:"hist sun dock moon cross";
     column-gap:var(--bar-gap);
     height:var(--cardbar-h); padding:0 var(--bar-tail) 0 calc(var(--pad-x)*2/3);
     background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line);
@@ -838,12 +838,6 @@
   .xbtn{grid-area:cross}
   :is(.arcbtn, .sunbtn, .dockbtn) svg{width:calc(var(--bar-mark) * var(--chip-scale)); height:calc(var(--bar-mark) * var(--chip-scale))}
   .sunbtn:active, .dockbtn:active, .arcbtn:active, .xbtn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
-  /* the pin (20261119) is the first chip, on the sun's left, 10 further from the
-     sun than the chips are from each other: its own column of the bar, that much wider
-     than a seat, holds the seat against the column's left. the press is the other
-     chips' (card-tokens.css draws the pin) */
-  .pinbtn:active{background:color-mix(in srgb, #000 var(--press), var(--card))}
-  .pinbtn[aria-disabled="true"]:active{background:var(--card)}
   /* the board has not answered the last tap on this chip: the mark is lighter
      until it has. the seat, the press and the tap are all untouched, because a
      tap still on its way has to stay reversible by another tap */
@@ -3106,9 +3100,6 @@ function makeBox(b){
   // sun's own cell; apply() turns it on with the ticket's own green
   const cardSpin = makeCardSpinner();
   topbar.insertBefore(cardSpin, arc);
-  // the pin on the sun's left, first of the bar's chips: pins the card to the top of the list
-  const pin = pinChip("pinbtn", b.id);
-  topbar.insertBefore(pin, sun);
   box.appendChild(topbar);
 
   const head = h("div", "head");
@@ -3329,7 +3320,7 @@ function makeBox(b){
     trayAdd(b.id, files);
   });
 
-  const card = els[b.id] = { box, body, reply, replyview, meta, ta, twin, send, tick, titleEl, sun, dock, arc, x, pin, pendwrap, bottombar,
+  const card = els[b.id] = { box, body, reply, replyview, meta, ta, twin, send, tick, titleEl, sun, dock, arc, x, pendwrap, bottombar,
                 cardSpin, histUp, histDown, histPos, clip, clipfile, field,
                 // the tray's files, in the order they were picked, and a send
                 // pressed while some were still uploading (trayAdd below)
@@ -5574,8 +5565,7 @@ function paintPhoneStrip(state, pool, touch){
 // where there is no room under), as a long press does in the apps the phone's rows are drawn
 // after. a finger that moves further than PIN_SLOP, or lifts, before PIN_PRESS_MS is a tap or a
 // scroll and gets nothing. the finger's lift then closes nothing and picks nothing: the click it
-// ends in is taken. a card in Done cannot be pinned, so its rows offer nothing. the pin in the
-// open card's bar is the other way (card-logic.js pinChip)
+// ends in is taken. a card in Done cannot be pinned, so its rows offer nothing
 const PIN_PRESS_MS = 480, PIN_SLOP = 10;
 let pinPress = null;
 let pinMenu = null;
