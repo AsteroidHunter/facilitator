@@ -15,6 +15,11 @@ that stands in for the npm registry. Nothing leaves this machine.
              link out of it, a device file and a folder-escaping symbolic link
              through an earlier link are refused and leave nothing
   limits     a tarball past its size or its time is refused
+  retries    a tarball whose connection is reset is downloaded again, up to
+             three more times, after waits that grow with a little randomness,
+             and the packages before it are not fetched again; a fourth drop
+             is refused; a checksum that does not match and a tarball that is
+             too slow are never tried again
   agents     through agents.install: the stamp is written last and is absent
              after a failure, two installs at once make one, a pin folder npm
              made with its stamp still counts, an agent answered no is never
@@ -24,12 +29,15 @@ that stands in for the npm registry. Nothing leaves this machine.
 """
 
 import base64
+import contextlib
 import hashlib
 import io
 import json
 import os
 import shutil
+import socket
 import stat
+import struct
 import sys
 import tarfile
 import tempfile
@@ -83,6 +91,7 @@ class Registry(unittest.TestCase):
         self.target = self.dir / "agents" / "fake" / "0123456789abcdef"
         self.served = {}        # path -> bytes
         self.sleep = 0
+        self.drops = {}         # path -> how many requests for it are reset half-way before one is answered
         self.asked = []
         owner = self
 
@@ -97,6 +106,14 @@ class Registry(unittest.TestCase):
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
+                if owner.drops.get(self.path):
+                    owner.drops[self.path] -= 1
+                    self.wfile.write(data[:len(data) // 2])
+                    self.wfile.flush()
+                    # a close with a zero linger sends a reset, as a connection that drops does
+                    self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                    self.connection.close()
+                    return
                 try:
                     self.wfile.write(data)
                 except OSError:
@@ -396,7 +413,76 @@ class Limits(Registry):
         began = time.monotonic()
         self.refused("could not be downloaded", seconds=1)
         self.assertLess(time.monotonic() - began, 3)
+        self.assertEqual(self.asked, ["/acp.tgz"])      # too slow is not a drop: never tried again
         self.nothing_left()
+
+
+class Retries(Registry):
+    def two(self):
+        """Two packages, the first of which is fetched whole before the second's connection drops."""
+        a = self.put("a", tarball({"index.js": "// a\n" * 3000}))
+        b = self.put("b", tarball({"index.js": "// b\n" * 3000}))
+        self.lock({"node_modules/a": dict(a, version="1.0.0"), "node_modules/b": dict(b, version="1.0.0")})
+
+    @contextlib.contextmanager
+    def not_waited_for(self):
+        """The waits the installer makes, recorded and not waited for (the stand-in registry's own pause is 0)."""
+        waits = []
+        with mock.patch.object(fetch.time, "sleep", side_effect=lambda seconds: seconds and waits.append(seconds)):
+            yield waits
+
+    def installs_with(self, drops, **given):
+        """install, with the waits it made."""
+        self.drops = {"/b.tgz": drops}
+        with self.not_waited_for() as waits:
+            self.install(**given)
+        return waits
+
+    def test_a_connection_that_drops_is_tried_again_and_the_install_finishes(self):
+        self.two()
+        waits = self.installs_with(3)       # reset three times: the three tries more are all it needs
+        self.assertEqual((self.target / "node_modules/b/index.js").read_text(), "// b\n" * 3000)
+        self.assertEqual(self.asked.count("/b.tgz"), 4)
+        self.assertEqual(self.asked.count("/a.tgz"), 1, "a package already fetched was fetched again")
+        self.assertEqual(len(waits), 3)
+        for before, after in zip(waits, waits[1:]):
+            self.assertGreater(after, before, "the waits did not grow")
+        for wait, base in zip(waits, (2, 4, 8)):
+            self.assertTrue(0.75 * base <= wait <= 1.25 * base, (wait, base))
+        self.assertEqual([p for p in self.target.parent.iterdir() if p.name.startswith(".fetch-")], [])
+
+    def test_the_waits_are_not_the_same_every_time(self):
+        self.two()
+        firsts = set()
+        for _ in range(5):
+            firsts.add(self.installs_with(1)[0])
+            self.drops = {}
+        self.assertGreater(len(firsts), 1)
+
+    def test_a_fourth_drop_is_refused_as_a_network_failure_and_leaves_nothing(self):
+        self.two()
+        with self.assertRaises(fetch.FetchError) as got:
+            self.installs_with(4)       # the waits are not waited for
+        self.assertEqual(got.exception.why, "network")
+        self.assertEqual(self.asked.count("/b.tgz"), 4)
+        self.nothing_left()
+
+    def test_a_checksum_that_does_not_match_is_never_tried_again(self):
+        data = self.put("acp", tarball({"index.js": "x"}))
+        data["integrity"] = integrity(b"something else")
+        self.lock({"node_modules/acp": dict(data, version="1.0.0")})
+        with self.not_waited_for() as waits:
+            self.refused(r"did not match its checksum")
+        self.assertEqual(waits, [])
+        self.assertEqual(self.asked, ["/acp.tgz"])
+
+    def test_an_error_the_server_answers_with_is_not_a_drop(self):
+        self.lock({"node_modules/acp": dict(self.put("acp", tarball({"index.js": "x"})), version="1.0.0")})
+        del self.served["/acp.tgz"]
+        with self.not_waited_for() as waits:
+            self.refused("the server said 404")
+        self.assertEqual(waits, [])
+        self.assertEqual(self.asked, ["/acp.tgz"])
 
 
 class ThroughAgents(Registry):

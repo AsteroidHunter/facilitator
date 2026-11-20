@@ -24,6 +24,12 @@ where its name says: Codex's platform packages are npm aliases. The first folder
 of every path in a tarball is dropped, as npm does. Executable bits are kept.
 No bin link is made and no script is run.
 
+A tarball whose connection drops, or that nothing answers for (not one that is too
+slow, which is refused as before), is downloaded again up to RETRIES times, after
+waits that grow (RETRY_WAIT, doubled each time, give or take a quarter); the
+packages already unpacked stay. Nothing else is tried again: a tarball that does
+not match its integrity is never fetched a second time.
+
 registry is the address a package must resolve under. Production never sets it,
 so only the npm registry is used; a test passes the address of its own server.
 
@@ -59,6 +65,7 @@ import hashlib
 import http.client
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -85,6 +92,8 @@ NODE_VERSION = re.compile(r"22\.\d+\.\d+")
 RELEASE_FOLDER = re.compile(r"v\d+\.\d+\.\d+")     # a Node release's folder in node/
 SHA256 = re.compile(r"[0-9a-f]{64}")
 EXACT = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
+RETRIES = 3                         # more tries of one tarball whose connection dropped
+RETRY_WAIT = 2.0                    # seconds before the first of them; each wait is twice the one before, give or take a quarter
 SIZE_SECONDS = 20                   # for the registry's answers about the size of every tarball
 SIZE_AT_ONCE = 8                    # size requests in flight at once
 FULL = (errno.ENOSPC, errno.EDQUOT)  # a disk with no room left, or past its quota
@@ -95,11 +104,13 @@ class FetchError(Exception):
     says which kind of trouble it was: "network" (nothing answered, or the
     connection broke or was too slow), "server" (the registry answered with an
     error), "checksum" (a tarball did not match its integrity), "disk" (no room
-    left to write), or None for anything else."""
+    left to write), or None for anything else. dropped is True when a connection
+    dropped mid-way, which install_pin tries the same tarball again for."""
 
-    def __init__(self, message, why=None):
+    def __init__(self, message, why=None, dropped=False):
         super().__init__(message)
         self.why = why
+        self.dropped = dropped
 
 
 def disk_full(problem):
@@ -134,7 +145,14 @@ def install_pin(source, target, machine=None, registry=None, seconds=SECONDS, pr
         brought = 0     # bytes of the tarballs before this one
         for key, entry in packages:
             told = None if progress is None else (lambda got, past=brought: progress(past + got))
-            brought += _one(key, entry, target, tmp, seconds, told)
+            for attempt in range(RETRIES + 1):      # a dropped connection starts this tarball again; the ones before stay
+                try:
+                    brought += _one(key, entry, target, tmp, seconds, told)
+                    break
+                except FetchError as problem:
+                    if not problem.dropped or attempt == RETRIES:       # never a checksum that did not match
+                        raise
+                    time.sleep(RETRY_WAIT * 2 ** attempt * random.uniform(0.75, 1.25))
     except BaseException:
         shutil.rmtree(str(room), ignore_errors=True)
         raise
@@ -259,7 +277,8 @@ def _download(key, url, path, seconds, progress=None):
         lost = isinstance(problem, (urllib.error.URLError, ConnectionError, socket.timeout, http.client.HTTPException))
         raise FetchError("%s could not be downloaded (%s)" % (key, getattr(reason, "strerror", None)
                                                               or type(reason).__name__),
-                         disk_full(reason) or ("network" if lost else None))
+                         disk_full(reason) or ("network" if lost else None),
+                         dropped=lost and not isinstance(reason, socket.timeout))     # too slow is not a drop
     return sha.digest(), size
 
 
