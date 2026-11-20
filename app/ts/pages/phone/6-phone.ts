@@ -421,6 +421,9 @@ function makeBox(b: PhoneBox){
   // sun's own cell; apply() turns it on with the ticket's own green
   const cardSpin = makeCardSpinner();
   topbar.insertBefore(cardSpin, arc);
+  // the pin on the sun's left, first of the bar's chips: pins the card to the top of the list
+  const pin = pinChip("pinbtn", b.id);
+  topbar.insertBefore(pin, sun);
   box.appendChild(topbar);
 
   const head = h("div", "head");
@@ -641,7 +644,7 @@ function makeBox(b: PhoneBox){
     trayAdd(b.id, files);
   });
 
-  const card: PhoneCardParts = els[b.id] = { box, body, reply, replyview, meta, ta, twin, send, tick, titleEl, sun, dock, arc, x, pendwrap, bottombar,
+  const card: PhoneCardParts = els[b.id] = { box, body, reply, replyview, meta, ta, twin, send, tick, titleEl, sun, dock, arc, x, pin, pendwrap, bottombar,
                 cardSpin, histUp, histDown, histPos, clip, clipfile, field,
                 // the tray's files, in the order they were picked, and a send
                 // pressed while some were still uploading (trayAdd below)
@@ -2674,9 +2677,10 @@ function pickTicket(id: string){
   lastTicketTap = drawerOpen() && !twice ? { id, project: activeProject, view: curView(), at } : null;
   if (twice) closeDrawer();
 }
-function phoneRow(b: HostBox, marks: number, age: string, eng: string): PhoneRowParts{
+function phoneRow(b: HostBox, marks: number, age: string, eng: string, short = false): PhoneRowParts{
   const r = h("div", "trow" + (b.id === selectedId ? " on" : "") +
-              ROW_MARKS.map((name, i) => (marks & (1 << i) ? " " + name : "")).join(""));
+              ROW_MARKS.map((name, i) => (marks & (1 << i) ? " " + name : "")).join("") +
+              (short ? " short pinned" : ""));
   const inner = h("div", "trowin");
   appendOmniRowArt(r, inner, b);
   const ttl = h("div", "ttl", b.title);
@@ -2685,7 +2689,7 @@ function phoneRow(b: HostBox, marks: number, age: string, eng: string): PhoneRow
   const ageEl = h("span", "tage", age), engEl = h("span", "teng", eng);
   engEl.title = eng;   // the whole name on hover: the label cuts a long one short
   meta.appendChild(ageEl);
-  meta.appendChild(engEl);
+  if (!short) meta.appendChild(engEl);   // the pinned strip's short row names no agent
   inner.appendChild(meta);
   r.appendChild(inner);
   r.dataset.id = b.id;
@@ -2721,20 +2725,118 @@ function renderTickets(state: PhoneBoard, action = "state", shown = ticketsShown
         trace = tracePhone("begin", "phase", { action, part: "tickets" });
       };
       const pool = poolOf(state);
+      // the pinned strip over the sections, then the sections without the cards it holds
+      const strip = paintPhoneStrip(state, pool, touch);
+      if (strip.spin) spin = true;
       for (const name of TICKET_VIEWS){
         const pane = sheet.querySelector('.tikpane[data-view="' + name + '"]');
-        if (pane && paintPhonePane(pane, pool.filter(b => viewFilterFor(b, name)) as PhoneBox[], name, state, touch)) spin = true;
+        if (pane && paintPhonePane(pane, pool.filter(b => viewFilterFor(b, name) && !strip.held.has(b.id)) as PhoneBox[], name, state, touch)) spin = true;
       }
       // rows that came, went or moved are marked again; until the rows' size is known none is marked
       if (farStride) markAllFarRows(began);
       else measureFarRowsLater();
       if (spin) syncSpinner();
+      if (strip.glide) glideRows(strip.glide);
       if (began) endPhoneTrace(trace, { action, part: "tickets" });
     }
     // keep the sheet on the current section without motion on a poll or first draw;
     // a tab tap owns its own travel
     if (tikTravelIntent == null && tikShownView !== curView()) moveTicketSheet(curView(), false);
   } finally { if (timing) tracePhone("jobEnd", timing); }
+}
+// ---- the pinned strip -----------------------------------------------------------------
+// the cards the reader pinned (pinnedPool, card-logic.js), one short row each in the order they
+// were pinned, in #tikpins over the sections, drawn again only when what its rows show changes.
+// held is their ids, which the sections leave out; spin says a pinned card is working, for the
+// list's spinner; glide is where the rows stood before, when the cards in the strip are not the
+// ones it held and the list is out and still, for glideRows to move the rows that stay on the
+// page to where they now stand. a section whose every card is pinned says nothing of being empty
+function paintPhoneStrip(state: PhoneBoard, pool: HostBox[], touch: () => void){
+  const strip = document.getElementById("tikpins"), list = document.getElementById("tiklist");
+  const none = { held: new Set<string>(), spin: false, glide: null as Record<string, number> | null };
+  if (!strip || !list) return none;
+  const pinned = pinnedPool(state, pool);
+  const held = new Set(pinned.map(b => b.id));
+  const shown = pinned.map(b => {
+    const s = queueState(b);
+    const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
+    return { b, busy, marks: rowMarks(b, s, busy), age: busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)) };
+  });
+  const ids = pinned.map(b => b.id).join(",");
+  const sig = shown.map(r => r.b.id + "." + r.marks + "." + (r.busy ? "~" : r.age) + "." + r.b.title + (r.b.id === selectedId ? "!" : "")).join("|");
+  let glide = null;
+  if (strip.dataset.sig !== sig){
+    touch();
+    if (strip.dataset.ids !== ids && tickets.classList.contains("drawer-settled")) glide = rowTops();
+    strip.dataset.sig = sig;
+    strip.dataset.ids = ids;
+    const keep = strip.scrollTop;
+    strip.textContent = "";
+    for (const r of shown) strip.appendChild(phoneRow(r.b, r.marks, r.age, "", true).row);
+    strip.scrollTop = keep;
+    strip.classList.toggle("on", shown.length > 0);
+    list.classList.toggle("pins", shown.length > 0);
+  }
+  for (const pane of document.querySelectorAll<HTMLElement>("#tiksheet > .tikpane")){
+    const all = pool.filter(b => viewFilterFor(b, pane.dataset.view!));
+    pane.classList.toggle("allpinned", all.length > 0 && all.every(b => held.has(b.id)));
+  }
+  return { held, spin: shown.some(r => r.busy), glide };
+}
+// ---- pinning a ticket -------------------------------------------------------------------
+// a finger held on a ticket in the list lifts it over a dim, with Pin or Unpin under it (over it
+// where there is no room under), as a long press does in the apps the phone's rows are drawn
+// after. a finger that moves further than PIN_SLOP, or lifts, before PIN_PRESS_MS is a tap or a
+// scroll and gets nothing. the finger's lift then closes nothing and picks nothing: the click it
+// ends in is taken. a card in Done cannot be pinned, so its rows offer nothing. the pin in the
+// open card's bar is the other way (card-logic.js pinChip)
+const PIN_PRESS_MS = 480, PIN_SLOP = 10;
+let pinPress: { id: string; x: number; y: number; timer: number } | null = null;
+let pinMenu: { id: string; layer: HTMLElement } | null = null;
+function pinPressEnd(){
+  if (!pinPress) return;
+  clearTimeout(pinPress.timer);
+  pinPress = null;
+}
+function pinMenuShut(){
+  if (!pinMenu) return;
+  pinMenu.layer.remove();
+  pinMenu = null;
+}
+function pinRowAt(target: EventTarget | null){
+  const row = (target as Element | null)?.closest?.<HTMLElement>("#tiklist .trow");
+  return row && row.dataset.id && !row.classList.contains("donec") ? row : null;
+}
+function pinMenuOpen(row: HTMLElement){
+  pinMenuShut();
+  const id = row.dataset.id!, on = pinShown(id);
+  const rect = row.getBoundingClientRect();
+  const layer = h("div", "pinlayer");
+  const shade = h("div", "pinshade");
+  const lift = h("div", "pinlift");
+  lift.style.cssText = "left:" + rect.left + "px; top:" + rect.top + "px; width:" + rect.width + "px; height:" + rect.height + "px";
+  const copy = row.cloneNode(true) as HTMLElement;
+  copy.classList.remove("on", "pinhot", "drawer-pick");
+  copy.style.width = rect.width + "px";
+  copy.style.height = rect.height + "px";
+  lift.appendChild(copy);
+  const menu = h("div", "qn-glass pinmenu on");
+  menu.setAttribute("role", "menu");
+  const item = h("button", "pinrow");
+  item.type = "button";
+  item.setAttribute("role", "menuitem");
+  item.innerHTML = (on ? PIN_OFF_ICON : PIN_ICON) + "<span>" + (on ? "Unpin" : "Pin") + "</span>";
+  menu.appendChild(item);
+  layer.append(shade, lift, menu);
+  document.body.appendChild(layer);
+  const mh = menu.getBoundingClientRect().height, mw = menu.getBoundingClientRect().width;
+  const below = rect.bottom + 10 + mh < innerHeight - 20;
+  menu.style.left = Math.max(10, Math.min(rect.left, innerWidth - mw - 10)) + "px";
+  menu.style.top = (below ? rect.bottom + 10 : Math.max(10, rect.top - 10 - mh)) + "px";
+  pinMenu = { id, layer };
+  requestAnimationFrame(() => layer.classList.add("on"));
+  shade.addEventListener("click", () => pinMenuShut());
+  item.addEventListener("click", () => { pinMenuShut(); setPin(id, !on); });
 }
 // ---- the rows far from where a section is scrolled -----------------------------------
 // every row of all four sections stays in the page, and drawing them all is what made the
@@ -7420,6 +7522,49 @@ if (macHost) {
   macHost.connect(window, adapter);
   // a page reloading itself onto new code (restartCover) says so, and the view stays up
   addEventListener("pagehide", () => macHost.lost(window, restart.reloading()));
+}
+
+// ---- pinning a ticket: the list listens for the press (pinMenuOpen, above) ---------------------
+{
+  const list = document.getElementById("tiklist");
+  // the lift of the finger that opened the menu ends in a click on the ticket: taken, so it
+  // neither opens the card nor shuts the list
+  const swallow = () => {
+    const take = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+    document.addEventListener("click", take, { capture: true, once: true });
+    setTimeout(() => document.removeEventListener("click", take, true), 700);
+  };
+  list?.addEventListener<"touchstart", Targeted<TouchEvent, MaybeElement>>("touchstart", e => {
+    pinPressEnd();
+    if (e.touches.length !== 1) return;
+    const row = pinRowAt(e.target);
+    if (!row) return;
+    const t = e.touches[0];
+    pinPress = { id: row.dataset.id!, x: t.clientX, y: t.clientY, timer: setTimeout(() => {
+      pinPress = null;
+      swallow();
+      pinMenuOpen(row);
+    }, PIN_PRESS_MS) };
+  }, { passive: true });
+  list?.addEventListener("touchmove", e => {
+    const t = e.touches[0];
+    if (pinPress && t && Math.hypot(t.clientX - pinPress.x, t.clientY - pinPress.y) > PIN_SLOP) pinPressEnd();
+  }, { passive: true });
+  for (const type of ["touchend", "touchcancel"]) list?.addEventListener(type, pinPressEnd, { passive: true });
+  // a phone's long press is no contextmenu on every browser, and where it is (Android, a
+  // desktop browser's right click) it opens the same menu, and the browser's own stays shut
+  list?.addEventListener("contextmenu", e => {
+    const row = pinRowAt(e.target);
+    if (!row) return;
+    e.preventDefault();
+    pinPressEnd();
+    if (!pinMenu) pinMenuOpen(row);
+  });
+  addEventListener("keydown", e => {
+    if (e.key !== "Escape" || !pinMenu) return;
+    e.preventDefault(); e.stopPropagation();
+    pinMenuShut();
+  }, true);
 }
 
 // ---- the board's live line ------------------------------------------------------

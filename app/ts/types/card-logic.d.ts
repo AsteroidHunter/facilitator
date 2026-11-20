@@ -899,6 +899,28 @@ interface FlagAnswer {
   parked?: boolean;
   done?: boolean;
 }
+// a tap on a card's pin this page stands behind until the board answers it (pinHolds,
+// setPin): the card, the value wanted and, when it is a pin, the board's time it was
+// made at, the card's own pin as the last reading that spoke of it carried it (the time,
+// 0 for none), the reading's card the hold wrote into, the attempt on its way, whether the
+// board has answered it, when it gives up, and the moment before which no reading may
+// judge it
+interface PinHold {
+  id: string;
+  want: boolean;
+  at: number;
+  truth: number;
+  boxRef: StateCard | null;
+  sending: number;
+  settled: boolean;
+  until: number;
+  guard: number;
+}
+// the board's answer to a pin (POST /pin)
+interface PinAnswer {
+  ok?: boolean;
+  pinnedTs?: number;
+}
 // a card's answer as the reader's caret stands in it (replyCaret, readOnlyReply): an
 // element of the page, kept read only from the first time the caret goes in
 type CaretReply = PageElement & { readOnlyKept?: boolean };

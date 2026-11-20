@@ -2519,6 +2519,12 @@ function fitTicketList(){
   if (!pane) return;
   const cs = getComputedStyle(pane), rows = pane.children, first = rows[0];
   let need = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+  // the pinned strip stands over the sections in the same list, margins and all
+  const pins = document.getElementById("tikpins");
+  if (pins && pins.classList.contains("on")){
+    const ps = getComputedStyle(pins);
+    need += parseFloat(ps.height) + parseFloat(ps.marginTop) + parseFloat(ps.marginBottom);
+  }
   if (first){
     // the rows share one height, so one read stands for all of them. a question
     // card's row stands in a wrapper (.qkid) exactly as tall as the row and is never
@@ -2887,6 +2893,9 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     // the chip stands before the cross in the bar, the order the two corners
     // held: defer on the left of close
     topbar.insertBefore(arc, x);
+    // the pin on the sun's left, first of the bar's chips: pins the card to the top of the list
+    const pin = pinChip("pinbtn", b.id);
+    topbar.insertBefore(pin, arc);
     // and the sun before the moon, so the four read doing, docked, deferred, done
     // left to right, the order of the four sections
     const sun = sunChip("sunbtn", b.id);
@@ -3102,7 +3111,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
 
     els[b.id] = { box, reply, replyview, meta, metaNote, histctl, histPos, histUp, histDown,
                   ta, send, wstat, toc: entry, tage: entry.querySelector(".tage"), sec,
-                  titleEl, tocTitle: entry.querySelector(".ttitle"), sun, dock, arc, x,
+                  titleEl, tocTitle: entry.querySelector(".ttitle"), sun, dock, arc, x, pin,
                   topbar, cardSpin, branch, bname, wtpick, wtmenu, hasWt: false, hasHistory,
                   historyVersion: null,
                   // answ is null until the card shows a reply the board recorded
@@ -3854,7 +3863,7 @@ function drawClock(state: BoardReading, gone = 0){
     const el = els[b.id];
     if (el && el.tage) writeAge(el, b);
   }
-  for (const pane of document.querySelectorAll<TicketPane>("#tiksheet .tikpane")){
+  for (const pane of document.querySelectorAll<TicketPane>("#tikpins, #tiksheet .tikpane")){
     for (const row of pane.ages || []){
       const b = cards.get(row.id);
       const text = b ? shortAge(ticketTs(b)) : row.text;
@@ -8540,45 +8549,9 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
   }
   // each row's age as drawn, which a reading that brings only the clock moves
   // on in place (drawClock); a working row shows its spinner instead
-  const ages = [];
+  const ages: PaneAge[] = [];
   for (const [i, b] of pool.entries()){
-    const s = queueState(b);   // working covers claimed and a worker's job behind it
-    // quirks kept: a claimed done row still pulses, and an untouched row
-    // falls in with yours or queued by where the ball sits
-    const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
-    const read = seenReplies[b.id] || 0;
-    const isYours = s === "yours" || (s === "new" && b.ball === "you");
-    const isMatch = selectedTask && b.task === selectedTask;
-    const isTest = testReady(b);
-    const r = h("div", "trow" + (b.id === selectedId ? " on" : "") + (busy ? " working" : "") +
-                (s === "yours" && read >= (b.replies || 0) ? " seen" : "") +
-                (isYours ? " yours" : "") +
-                (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
-                (s === "done" && !busy ? " donec" : "") +
-                (isMatch ? " match" : "") +
-                (isTest ? " testc" : ""));
-    const inner = h("div", "trowin");
-    const omni = appendOmniRowArt(r, inner, b);
-    const ttl = h("div", "ttl", b.title);
-    inner.appendChild(ttl);
-    const meta = h("div", "tmeta");
-    const ageText = busy ? null : shortAge(ticketTs(b));
-    const ageSpan = h("span", "tage", busy ? spinGlyph(b.id, b) : ageText!);
-    meta.appendChild(ageSpan);
-    if (!busy) ages.push({ span: ageSpan, id: b.id, text: ageText! });
-    // the tag is the agent whose reply landed on the card; a card no agent
-    // has answered shows the lane's live agent
-    const ag = state.agents?.[b.project!];
-    const engTag = h("span", "teng", agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : ""));
-    engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
-    meta.appendChild(engTag);
-    inner.appendChild(meta);
-    r.appendChild(inner);
-    r.dataset.id = b.id;
-    // a click on the folded corner unfolds the ticket and leaves the selection
-    // where it is; anywhere else on the row opens the card. the fold is read
-    // off the row, since a row kept below may have taken a new face
-    r.addEventListener("click", e => { if (r.classList.contains("testc") && onFold(r, e)) unfoldTicket(b.id); else select(b.id); });
+    const r = ticketRow(b, state, ages);
     const node = questionNode(r, shape?.get(b.id) || null);
     if (!inPlace){ pane.appendChild(node); continue; }
     const old = kept[i];
@@ -8613,6 +8586,49 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
   if (selectedBefore !== selectedId && view === curView())
     pane.querySelector(".trow.on")?.scrollIntoView({ block: "nearest" });
 }
+// one ticket's row: its fill from the card's state, its title, its time (or the
+// spinner while the card works) and the agent that answered it, or, for the pinned
+// strip's short, pinned row (short), no agent. ages is where the time is kept for drawClock
+function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = false){
+  const s = queueState(b);   // working covers claimed and a worker's job behind it
+  // quirks kept: a claimed done row still pulses, and an untouched row
+  // falls in with yours or queued by where the ball sits
+  const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
+  const read = seenReplies[b.id] || 0;
+  const isYours = s === "yours" || (s === "new" && b.ball === "you");
+  const isMatch = selectedTask && b.task === selectedTask;
+  const isTest = testReady(b);
+  const r = h("div", "trow" + (b.id === selectedId ? " on" : "") + (busy ? " working" : "") +
+              (s === "yours" && read >= (b.replies || 0) ? " seen" : "") +
+              (isYours ? " yours" : "") +
+              (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
+              (s === "done" && !busy ? " donec" : "") +
+              (isMatch ? " match" : "") +
+              (isTest ? " testc" : "") + (short ? " short pinned" : ""));
+  const inner = h("div", "trowin");
+  const omni = appendOmniRowArt(r, inner, b);
+  const ttl = h("div", "ttl", b.title);
+  inner.appendChild(ttl);
+  const meta = h("div", "tmeta");
+  const ageText = busy ? null : shortAge(ticketTs(b));
+  const ageSpan = h("span", "tage", busy ? spinGlyph(b.id, b) : ageText!);
+  meta.appendChild(ageSpan);
+  if (!busy) ages.push({ span: ageSpan, id: b.id, text: ageText! });
+  // the tag is the agent whose reply landed on the card; a card no agent
+  // has answered shows the lane's live agent
+  const ag = state.agents?.[b.project!];
+  const engTag = h("span", "teng", agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : ""));
+  engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
+  if (!short) meta.appendChild(engTag);
+  inner.appendChild(meta);
+  r.appendChild(inner);
+  r.dataset.id = b.id;
+  // a click on the folded corner unfolds the ticket and leaves the selection
+  // where it is; anywhere else on the row opens the card. the fold is read
+  // off the row, since a row kept below may have taken a new face
+  r.addEventListener("click", e => { if (r.classList.contains("testc") && onFold(r, e)) unfoldTicket(b.id); else select(b.id); });
+  return r;
+}
 function renderCarousel(state: BoardReading){
   const intent = enterAgain, heldView = intent && enterViewKey(intent.id);
   const followed = syncSentView(state);
@@ -8627,11 +8643,19 @@ function renderCarousel(state: BoardReading){
   // every section is drawn, so the middle group is really there to be passed on a
   // two-section jump; each is its own group's pool
   if (sheet){
+    // the pinned strip over the sections, then the sections without the cards it holds;
+    // a card that goes to the strip or comes back glides to its new place
+    const glide = paintPinStrip(state);
     for (const name of TICKET_VIEWS){
       if (tikShownOnly && name !== curView()) continue;   // a close's own draw (closeCardNow)
       const pane = sheet.querySelector<TicketPane>('.tikpane[data-view="' + name + '"]');
-      if (pane) paintTicketPane(pane, viewPoolFor(state, name), name, state, laneSig);
+      if (!pane) continue;
+      const all = viewPoolFor(state, name), rest = unpinnedPool(all);
+      paintTicketPane(pane, rest, name, state, laneSig);
+      // a section whose every card is pinned has nothing to say it is empty
+      pane.classList.toggle("allpinned", all.length > 0 && !rest.length);
     }
+    if (glide) glideRows(glide);
     // place the sheet at the current section with no motion on a poll, the first
     // render or a project change; a tab press owns its own travel below
     if (tikTravelIntent == null && tikShownView !== curView()) moveTicketSheet(curView(), false);
@@ -8670,6 +8694,36 @@ function renderCarousel(state: BoardReading){
   binCanFollow();
 }
 
+// ---- the pinned strip -----------------------------------------------------------
+// the cards the reader pinned (pinnedPool, card-logic.js), one short row each in the
+// order they were pinned, in #tikpins over the sections. drawn again only when what
+// its rows show changes. when the cards in it are not the ones it held, the places
+// the rows stood in (the strip's and the section on show's) are returned, for
+// glideRows to move the rows that stay on the page from them to where they now stand
+function paintPinStrip(state: BoardReading){
+  const strip = document.getElementById("tikpins") as TicketPane | null;
+  const list = document.getElementById("tiklist");
+  if (!strip || !list) return null;
+  const pool = pinnedPool(state);
+  const ids = pool.map(b => b.id).join(",");
+  const sig = ids + "|" + pool.map(b => b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.pending || 0) + queueState(b) +
+    ((seenReplies[b.id] || 0) >= (b.replies || 0) ? "r" : "") + (b.id === selectedId ? "!" : "") + (b.task || "") + b.title +
+    (testReady(b) ? "T" : "") + shortAge(ticketTs(b)) + (b.agent || "")).join(",") + "|" + selectedTask;
+  if (strip.dataset.sig === sig) return null;
+  const moved = strip.dataset.ids !== ids;
+  const was = moved ? rowTops() : null;
+  strip.dataset.sig = sig;
+  strip.dataset.ids = ids;
+  const keepScroll = strip.scrollTop;
+  strip.textContent = "";
+  const ages: PaneAge[] = [];
+  for (const b of pool) strip.appendChild(ticketRow(b, state, ages, true));
+  strip.ages = ages;
+  strip.scrollTop = keepScroll;
+  strip.classList.toggle("on", pool.length > 0);
+  list.classList.toggle("pins", pool.length > 0);
+  return was;
+}
 // ---- the garbage can ----------------------------------------------------------
 // a small can fades in just left of the ticket the pointer is over, or over the
 // paper beside it, and fades out when the pointer leaves. a click deletes that
@@ -8771,6 +8825,87 @@ if (FOCUS){
   document.documentElement.addEventListener("pointerleave", () => { binCanPointer = null; binCanFollow(); });
   addEventListener("blur", () => { binCanPointer = null; binCanFollow(); });
   document.getElementById("tiksheet")?.addEventListener("scroll", binCanFollow, { capture: true, passive: true });
+}
+
+// ---- pinning a ticket ---------------------------------------------------------------
+// three ways, besides the pin in the open card's bar: the pin that shows on a ticket's
+// right as the pointer comes over it (a press on it pins, and on a pinned row unpins),
+// and a right click on a ticket, which offers Pin or Unpin in a small menu at the
+// pointer. a card in Done cannot be pinned, so its rows show no pin and offer nothing.
+// the pin is the time's ::before and takes no press of its own (card-tokens.css), so the
+// list is listening for the pointer where the pin stands (pinZone, card-logic.js); the
+// click is taken before the row's own, which would open the card
+const pinMenuEl = document.getElementById("pinmenu");
+let pinMenuId: string | null = null;
+function shutPinMenu(){
+  if (!pinMenuEl || pinMenuId == null) return;
+  pinMenuId = null;
+  pinMenuEl.classList.remove("on");
+  pinMenuEl.textContent = "";
+}
+function openPinMenu(id: string, x: number, y: number){
+  if (!pinMenuEl) return;
+  shutPinMenu();
+  const on = pinShown(id);
+  const item = h("button", "pinrow");
+  item.type = "button";
+  item.setAttribute("role", "menuitem");
+  item.innerHTML = (on ? PIN_OFF_ICON : PIN_ICON) + "<span>" + (on ? "Unpin" : "Pin") + "</span>";
+  item.addEventListener("click", () => { shutPinMenu(); setPin(id, !on); });
+  pinMenuEl.appendChild(item);
+  pinMenuEl.classList.add("on");
+  pinMenuId = id;
+  const r = pinMenuEl.getBoundingClientRect();
+  pinMenuEl.style.left = Math.max(6, Math.min(x, innerWidth - r.width - 6)) + "px";
+  pinMenuEl.style.top = Math.max(6, Math.min(y, innerHeight - r.height - 6)) + "px";
+}
+// the row under an event in the list, when it may be pinned: any ticket but one in Done
+function pinRowOf(target: EventTarget | null){
+  const row = (target as Element | null)?.closest?.<HTMLElement>("#tiklist .trow");
+  return row && row.dataset.id && !row.classList.contains("donec") ? row : null;
+}
+if (FOCUS){
+  const list = document.getElementById("tiklist");
+  let hot: Element | null = null;
+  const heat = (row: Element | null) => {
+    if (row === hot) return;
+    hot?.classList.remove("pinhot");
+    hot = row;
+    hot?.classList.add("pinhot");
+  };
+  list?.addEventListener("pointermove", e => {
+    if (e.pointerType === "touch") return;
+    const row = pinRowOf(e.target);
+    heat(row && pinZone(row, e.clientX, e.clientY) ? row : null);
+  }, { passive: true });
+  list?.addEventListener("pointerleave", () => heat(null));
+  list?.addEventListener("click", e => {
+    const row = pinRowOf(e.target);
+    if (!row || e.button !== 0 || !pinZone(row, e.clientX, e.clientY)) return;
+    e.stopPropagation();
+    e.preventDefault();
+    togglePin(row.dataset.id!);
+  }, true);
+  list?.addEventListener("contextmenu", e => {
+    const row = pinRowOf(e.target);
+    if (!row || document.body.matches(".editmode, .choosing, .setopen")) return;
+    e.preventDefault();
+    openPinMenu(row.dataset.id!, e.clientX, e.clientY);
+  });
+  // Escape shuts the menu wherever the keys are; a press anywhere else shuts it, and so do
+  // the list's own scroll and the window moving under it
+  addEventListener("keydown", e => {
+    if (e.key !== "Escape" || pinMenuId == null) return;
+    e.preventDefault(); e.stopPropagation();
+    shutPinMenu();
+  }, true);
+  addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
+    if (pinMenuId == null || e.target.closest?.("#pinmenu")) return;
+    shutPinMenu();
+  }, true);
+  document.getElementById("tiksheet")?.addEventListener("scroll", shutPinMenu, { capture: true, passive: true });
+  addEventListener("resize", shutPinMenu);
+  addEventListener("blur", shutPinMenu);
 }
 
 // one card to the Bin: gone from the list at once, and when it was the card on

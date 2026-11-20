@@ -388,6 +388,21 @@ Endpoints:
                                The pages send v=0 when the reader unfolds the
                                ticket.
                                It adds no reply, consumes no claim and moves no card
+  POST /pin?box=ID&v=1|0    -> pin a card to the top of its project's ticket list,
+                               or unpin it (v=1 pins, v=0 unpins). A pin is the
+                               reader's own mark, kept on the card by the board
+                               (pinned_ts, the time it was pinned), so the Mac and
+                               the phone always agree on it. Every reading carries
+                               it as pinnedTs, 0 for a card that is not pinned; the
+                               pages draw the pinned cards of the open project in one
+                               strip above the list, whichever section each is in,
+                               in the order they were pinned. A card put in Done or
+                               in the Bin leaves the strip for good (its pin is
+                               dropped there), and a card in Done cannot be pinned
+                               (409). Pinning a pinned card or unpinning one that is
+                               not changes nothing and answers unchanged. It moves
+                               no card, adds no reply or history row and touches no
+                               claim. {ok, pinnedTs}
   POST /doing?box=ID        -> the lane's agent brings a card back to Doing when its
                                reply needs the person: a move it asked for and has
                                not made yet is let go, and a card in Done, Docked or
@@ -5501,6 +5516,7 @@ def _mark_box_done(box: dict) -> str:
     box["docked"] = False
     box["parked"] = False
     box["testing"] = False   # a closed card is not awaiting a test
+    box.pop("pinned_ts", None)   # a card put away leaves the pinned strip for good
     _stamp_rest(box, time.time())
     _log("done", box["id"], "")
     return "done"
@@ -5593,6 +5609,8 @@ def _bin_box(box: dict) -> None:
     # a card in the Bin is green nowhere, so what it counted its green from
     # goes too; one restored under a live flag counts from its return
     box.pop("green_ts", None)
+    # and so does its pin: a card brought back from the Bin comes back unpinned
+    box.pop("pinned_ts", None)
     _bin_entries().insert(0, {"card": box, "ts": time.time(), "at": at})
     _log("bin", bid, box["title"])
 
@@ -8088,6 +8106,9 @@ def _phone_box(b: dict) -> dict:
         # the card's magic box, only on a card that has one, as the board's
         # reading carries it: the phone shows it in the card list's drawer
         **({"magic": b["magic"]} if b.get("magic") else {}),
+        # when the reader pinned the card to the top of its list, 0 while it is not
+        # pinned (POST /pin): kept by the board, so the phone and the Mac agree
+        "pinnedTs": b.get("pinned_ts", 0),
         # the ready-to-test marker, a durable per-card flag; the page paints it
         # only while the card is actually awaiting the reader
         "testing": bool(b.get("testing", False)),
@@ -8453,6 +8474,9 @@ def _ui_state() -> dict:
                 # the ready-to-test marker, a durable per-card flag; the page
                 # paints it only while the card is actually awaiting the reader
                 "testing": bool(b.get("testing", False)),
+                # when the reader pinned the card to the top of its list, 0 while
+                # it is not pinned (POST /pin)
+                "pinnedTs": b.get("pinned_ts", 0),
                 "queuePos": qpos.get(b["id"], 0),
                 # the card's magic box, only on a card that has one: whether it
                 # is open, what kind it holds and its revision. what it holds
@@ -15481,6 +15505,33 @@ def _post_testing(q: Query, text: str):
         return 200, {"ok": True, "testing": want}
 
 
+def _post_pin(q: Query, text: str):
+    # The pinned strip: the reader pins a card to the top of its project's list
+    # and unpins it again. The pin is one time on the card itself (pinned_ts), so
+    # every page reads the same strip, in the order the cards were pinned. v=1
+    # pins, v=0 unpins; a card in Done cannot be pinned, since a card put in Done
+    # leaves the strip (_mark_box_done). Asking for what is already so changes
+    # nothing. No section, claim or history row is touched, and no transcript row
+    # is written, so the card's changed time stays where it was.
+    bid = q.one("box")
+    want = q.one("v", "1") == "1"
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": "bad box"}
+        held = bool(box.get("pinned_ts"))
+        if want and box.get("done"):
+            return 409, {"error": "a card in Done cannot be pinned", "pinnedTs": box.get("pinned_ts", 0)}
+        if held == want:
+            return 200, {"ok": True, "pinnedTs": box.get("pinned_ts", 0), "unchanged": True}
+        if want:
+            box["pinned_ts"] = time.time()
+        else:
+            box.pop("pinned_ts", None)
+        _save()
+        return 200, {"ok": True, "pinnedTs": box.get("pinned_ts", 0)}
+
+
 # ---- the order of each page's own section commands ----------------------------
 # Dock, park, done and close share a stream so a late request cannot undo a
 # newer move to a different section. The _park names are retained for callers
@@ -20869,6 +20920,7 @@ ROUTES = [
     Route("/worker-card/take", _state_endpoint(_post_worker_card_take, "text"), methods=["POST"]),
     Route("/ping", _state_endpoint(_post_ping, "text"), methods=["POST"]),
     Route("/testing", _state_endpoint(_post_testing, "text"), methods=["POST"]),
+    Route("/pin", _state_endpoint(_post_pin, "text"), methods=["POST"]),
     Route("/park", _state_endpoint(_post_park, "text"), methods=["POST"]),
     Route("/dock", _state_endpoint(_post_dock, "text"), methods=["POST"]),
     Route("/worktree", _state_endpoint(_post_worktree, "text"), methods=["POST"]),

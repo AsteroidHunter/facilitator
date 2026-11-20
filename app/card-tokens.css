@@ -200,6 +200,62 @@
 .topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin:not(.timed){position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
 .topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin:not(.timed){position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
 
+/* The pin on the bar is the first of its chips, a seat of --bar-sq like theirs, on the
+   sun's left and a little further from it than the chips are from each other (each
+   page's grid gives its column the room). Its mark is the chips' size less a pixel,
+   drawn in the same ink, an outline that is filled while the card is pinned. On a card
+   in Done, which cannot be pinned, it fades as a chip does that names the card's own
+   section. Each page dresses its hover or press beside the other chips'. */
+.pinbtn{
+  grid-area:pin; justify-self:start; position:relative; flex:none;
+  width:var(--bar-sq); height:var(--bar-sq); padding:0; border:none; border-radius:var(--sq);
+  background:var(--card); color:#000; cursor:pointer;
+  display:inline-flex; align-items:center; justify-content:center;
+}
+.pinbtn svg{width:calc(var(--chip-w) - 1px); height:calc(var(--chip-w) - 1px); stroke-width:2.2; fill:none}
+.pinbtn.on svg{fill:currentColor}
+.pinbtn[aria-disabled="true"]{opacity:var(--chipoff); cursor:default}
+
+/* A pinned ticket wears a small grey pin just before its time, in the time's own grey
+   and size (1em of it), and the pin keeps to the strip's rows: the strip holds the
+   pinned cards and the sections the rest. It is the time's ::before, which takes no
+   room, so the row is laid out as one that is not pinned, and a time written anew
+   (the clock, the spinner) leaves it where it is. The Mac also shows it, fainter, on
+   the row the pointer is over, and darker while the pointer is on it itself (.pinhot,
+   set by the list's own pointer script, which is also what finds a press on it, since
+   a ::before takes none): a press there pins or unpins. The phone has no pointer: its
+   rows take a long press instead. --pin-op is how strong it draws. */
+:root{
+  --pin-op:.75;
+  --pin-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 17v5'/%3E%3Cpath d='M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'/%3E%3C/svg%3E");
+}
+.trow .tage{position:relative}
+.trow.pinned .tage::before, :where(.focus .trow:hover:not(.donec)) .tage::before{
+  content:""; position:absolute; right:calc(100% + .36em); top:50%;
+  width:1em; height:1em; margin-top:-.5em; pointer-events:none;
+  background-color:currentColor; opacity:var(--pin-now, var(--pin-op));
+  -webkit-mask:var(--pin-mask) center / contain no-repeat; mask:var(--pin-mask) center / contain no-repeat;
+}
+:where(.focus .trow:hover:not(.pinned)) .tage{--pin-now:calc(var(--pin-op) * .55)}
+.trow.pinhot .tage{--pin-now:1}
+.trow.pinhot .tage::before{color:var(--ink)}
+
+/* The menu a right click on a Mac ticket, or a long press on a phone one, brings up:
+   Pin or Unpin, in the board's glass (.qn-glass) a little whiter than its project
+   list, with the pin's drawing before the word. Each page seats it. */
+.pinmenu{display:none}
+.pinmenu.on{
+  display:flex; flex-direction:column; position:fixed; z-index:46;
+  --qn-tint:.86; padding:5px; border-radius:12px; min-width:150px;
+}
+.pinrow{
+  display:flex; align-items:center; gap:9px; width:100%; min-height:30px; padding:0 12px 0 10px;
+  border:none; background:none; border-radius:8px; text-align:left; cursor:pointer;
+  font:400 14px/17px var(--sans); color:var(--ink);
+}
+.pinrow:is(:hover, :focus-visible){background:color-mix(in srgb, var(--ink) 6%, transparent); outline:none}
+.pinrow svg{flex:none; width:15px; height:15px; color:var(--sub)}
+
 /* The head and the ticket border boxes share the pane's side insets. Each
    triangle points at that edge from inside the box. Exclude the head's top
    padding from vertical centring.

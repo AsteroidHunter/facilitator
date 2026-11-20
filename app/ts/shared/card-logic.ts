@@ -8749,9 +8749,25 @@ function dockChip(cls: string, id: string){
   return dock;
 }
 
+// the pin on the card's bar, on the sun's left: pressed, it pins the card to the top of
+// the open project's list, or unpins it (togglePin); drawn filled while the card is pinned
+// (paintSectionChips). each page seats it and dresses it
+function pinChip(cls: string, id: string){
+  const pin = h("button", cls);
+  pin.type = "button";
+  pin.setAttribute("aria-label", "pin this card");
+  pin.setAttribute("aria-pressed", "false");
+  pin.dataset.tip = "Pin";
+  pin.innerHTML = PIN_ICON;
+  pin.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(pin)) togglePin(id); });
+  return pin;
+}
+
 // el.sun, el.dock, el.arc and el.x are the card's four chips under whatever classes the
-// surface gives them. only a chip whose state changes is written, so a poll that
-// moves nothing leaves a hover where it is
+// surface gives them, and el.pin, where it has one, the bar's pin: filled while the card is
+// pinned and faded and switched off on a card in Done, which cannot be pinned. only a
+// chip whose state changes is written, so a poll that moves nothing leaves a hover where
+// it is
 function paintSectionChips(el: Partial<CardParts>, b: HostBox){
   const here = SECTION_CHIPS[cardSection(b)];
   for (const name of ["sun", "dock", "arc", "x"] as const){
@@ -8759,6 +8775,20 @@ function paintSectionChips(el: Partial<CardParts>, b: HostBox){
     if (!chip || chipOff(chip) === (name === here)) continue;
     if (name === here) chip.setAttribute("aria-disabled", "true");
     else chip.removeAttribute("aria-disabled");
+  }
+  const pin = el && el.pin;
+  if (pin){
+    const on = pinnedCard(b), off = !pinnable(b);
+    if (pin.classList.contains("on") !== on){
+      pin.classList.toggle("on", on);
+      pin.setAttribute("aria-pressed", String(on));
+      pin.setAttribute("aria-label", on ? "unpin this card" : "pin this card");
+      pin.dataset.tip = on ? "Unpin" : "Pin";
+    }
+    if (chipOff(pin) !== off){
+      if (off) pin.setAttribute("aria-disabled", "true");
+      else pin.removeAttribute("aria-disabled");
+    }
   }
 }
 
@@ -9043,7 +9073,7 @@ function holdFlags<S extends HostState>(state: S): S{
   if (!state || !Array.isArray(state.boxes)) return state;
   const asked = state.fetchedAt || 0;
   flagDrawing = true;
-  try { holdFlagsPass(state, asked); } finally { flagDrawing = false; }
+  try { holdFlagsPass(state, asked); holdPinsPass(state, asked); } finally { flagDrawing = false; }
   return state;
 }
 function holdFlagsPass(state: HostState, asked: number){
@@ -9147,6 +9177,150 @@ function serverNow(){
   const state = typeof lastState === "undefined" ? null : lastState;
   if (!state || typeof state.now !== "number" || !state.fetchedAt) return 0;
   return state.now + (Date.now() - state.fetchedAt) / 1000;
+}
+
+// ---- pinned tickets --------------------------------------------------------------
+// the reader pins a card to the top of the open project's ticket list. A pin is one
+// time on the card (pinnedTs, POST /pin), kept by the board, so the Mac and the phone
+// read the same strip. Both pages draw it above the list's sections: one short row for
+// each pinned card of the open project, whichever section it is in, in the order they
+// were pinned. The sections list the cards that are not pinned, so a card stands in one
+// place. A card put in Done is no longer pinned (the board drops its pin there, and a
+// reading that still carries one is not believed), so Done holds every card it ever did.
+// A tap is held on screen until the board has answered it, as a flag's tap is (holdFlags
+// calls holdPins), so a reading asked before the board answered cannot put the strip back
+const PIN_PATH = '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>';
+const PIN_OFF_PATH = '<path d="M12 17v5"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89"/><path d="m2 2 20 20"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/>';
+function pinSvg(paths: string, width = 2){
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + width +
+    '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
+}
+const PIN_ICON = pinSvg(PIN_PATH);
+const PIN_OFF_ICON = pinSvg(PIN_OFF_PATH);
+const PIN_HOLD_MS = 20000;   // the longest an unanswered pin may stand on screen
+const pinHolds: Record<string, PinHold> = {};   // card id -> the tap this page is standing behind
+
+// when the card was pinned, 0 while it is not
+function pinnedAt(b: HostBox){ return typeof b.pinnedTs === "number" && b.pinnedTs > 0 ? b.pinnedTs : 0; }
+// a card the strip holds: pinned and not in Done
+function pinnedCard(b: HostBox){ return pinnedAt(b) > 0 && cardState(b) !== "done"; }
+// the open project's pinned cards, in the order they were pinned: of the cards the page has
+// already put in order (the phone's list draws from them), or of the project's own
+function pinnedPool<B extends HostBox>(state: HostState, pool?: B[]){
+  return (pool || poolOf(state, true) as B[]).filter(pinnedCard).sort((a, b) => pinnedAt(a) - pinnedAt(b));
+}
+// a section's cards without the ones the strip holds
+function unpinnedPool<B extends HostBox>(pool: B[]){ return pool.filter(b => !pinnedCard(b)); }
+// whether the card is pinned as the page shows it this moment
+function pinShown(id: string){
+  const b = typeof lastState === "undefined" ? null : lastState?.boxes.find(x => x.id === id);
+  return !!b && pinnedCard(b);
+}
+// a card that may be pinned: any but one in Done
+function pinnable(b: HostBox){ return cardState(b) !== "done"; }
+function togglePin(id: string){ return setPin(id, !pinShown(id)); }
+// one card pinned or unpinned: true on screen at once and asked of the board after. The
+// hold is written before the page is drawn again, and the card's own parts (the bar's
+// pin) follow the strip through the same draw
+function setPin(id: string, want: boolean){
+  const b = typeof lastState === "undefined" ? null : lastState?.boxes.find(x => x.id === id);
+  if (!b || (want && !pinnable(b))) return;
+  if (!pinHolds[id] && pinShown(id) === want) return;
+  const hold = pinHolds[id] || (pinHolds[id] = { id, want, at: 0, truth: pinnedAt(b), boxRef: null, sending: 0, settled: false, until: 0, guard: Infinity });
+  hold.want = want;
+  hold.at = want ? (serverNow() || Date.now() / 1000) : 0;
+  hold.until = Date.now() + PIN_HOLD_MS;
+  hold.settled = false;
+  hold.guard = Infinity;
+  flagRepaint();
+  if (!hold.sending) sendPin(id);
+}
+async function sendPin(id: string){
+  const hold = pinHolds[id];
+  if (!hold || hold.sending) return;
+  const want = hold.want, tap = ++flagTaps;
+  hold.sending = tap;
+  let status = 0, body: PinAnswer | null = null, lost = false;
+  try {
+    const r = await fetch("/pin?box=" + encodeURIComponent(id) + "&v=" + (want ? 1 : 0), { method: "POST", signal: flagDeadline() });
+    status = r.status;
+    body = await r.json().catch((): null => null);
+  } catch (err){ lost = true; }
+  if (pinHolds[id] !== hold || hold.sending !== tap) return;
+  hold.sending = 0;
+  if (hold.want !== want){ sendPin(id); return; }   // tapped again meanwhile: that is what goes
+  if (lost){ hold.guard = Date.now(); poll(); return; }   // it may have landed: the readings settle it
+  if (status >= 200 && status < 300 && body && body.ok === true){
+    hold.settled = true;
+    hold.guard = Date.now();
+  } else {
+    // the board refused it: the card goes back to the board's word
+    dropPin(id);
+    flagRepaint();
+  }
+  poll();
+}
+// a hold ends: the card shows the board's last word again
+function dropPin(id: string){
+  const hold = pinHolds[id];
+  if (!hold) return;
+  if (hold.boxRef) hold.boxRef.pinnedTs = hold.truth;
+  delete pinHolds[id];
+}
+// every reading is laid under the pins this page holds: a card's hold ends when the
+// board agrees with it, or has since said something newer, or when its window is over
+function holdPinsPass(state: HostState, asked: number){
+  for (const id of Object.keys(pinHolds)){
+    const hold = pinHolds[id];
+    if (!hold) continue;
+    const b = state.boxes.find(x => x.id === id);
+    if (!b){ delete pinHolds[id]; continue; }
+    const fresh = hold.boxRef !== b;
+    if (fresh) hold.truth = pinnedAt(b);
+    if (fresh && !hold.sending && asked >= hold.guard){
+      if ((hold.truth > 0) === hold.want || hold.settled || Date.now() >= hold.until){ delete pinHolds[id]; continue; }
+    }
+    b.pinnedTs = hold.want ? hold.at : 0;
+    hold.boxRef = b;
+  }
+}
+// where each row of the strip and of the section on show stands now, by card (both pages
+// have the strip over the sections, #tikpins, and the sections' rows the same way)
+function rowTops(){
+  const tops: Record<string, number> = {};
+  const rows = document.querySelectorAll<HTMLElement>('#tikpins > .trow, #tiksheet .tikpane[data-view="' + curView() + '"] .trow');
+  for (const row of rows) if (row.dataset.id) tops[row.dataset.id] = row.getBoundingClientRect().top;
+  return tops;
+}
+// the rows that stood somewhere (rowTops) and stand elsewhere now glide there, as the
+// section's own rows do when they are sorted again (paintTicketPane), the translate
+// moving and the transform left to the selected row's lift. a row already gliding is left
+function glideRows(was: Record<string, number>){
+  if (window.matchMedia as typeof matchMedia | undefined && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const rows = document.querySelectorAll<HTMLElement>('#tikpins > .trow, #tiksheet .tikpane[data-view="' + curView() + '"] .trow');
+  for (const row of rows){
+    const from = row.dataset.id ? was[row.dataset.id] : undefined;
+    if (from == null || row.style.transition) continue;
+    const dy = from - row.getBoundingClientRect().top;
+    if (Math.abs(dy) < 2) continue;
+    row.style.transition = "none";
+    row.style.translate = "0 " + dy + "px";
+    void row.offsetHeight;
+    row.style.transition = "translate 220ms cubic-bezier(0.25, 1, 0.5, 1)";
+    row.style.translate = "";
+    row.addEventListener("transitionend", () => { row.style.transition = ""; }, { once: true });
+  }
+}
+// the pin drawn left of a row's time is the time's ::before (card-tokens.css) and no
+// element of its own, so a press on it is found by where it stands: one pin and its
+// gap to the left of the time's box, a few pixels wider on every side to be hit by
+const PIN_GAP = .36, PIN_HIT = 7;
+function pinZone(row: Element, x: number, y: number){
+  const tage = row.querySelector(".tage");
+  if (!tage) return false;
+  const r = tage.getBoundingClientRect(), size = parseFloat(getComputedStyle(tage).fontSize) || 12.5;
+  const right = r.left - size * PIN_GAP, left = right - size;
+  return x >= left - PIN_HIT && x <= right + PIN_HIT && y >= r.top - PIN_HIT && y <= r.bottom + PIN_HIT;
 }
 
 // ---- the card's title -----------------------------------------------------------

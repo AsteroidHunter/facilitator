@@ -59,8 +59,8 @@ test("both pages build the spinner after the sun and seat it in the sun's cell",
   assert.match(board, /topbar\.appendChild\(histctl\);/, "index.html: the arrows are not an item of the bar");
   const phone = await readFile(path.join(ROOT, "m.html"), "utf8");
   assert.match(phone, /topbar\.append\(histctl, sun, dock, arc, x\);\s*(\/\/[^\n]*\n\s*)*const cardSpin = makeCardSpinner\(\);\s*topbar\.insertBefore\(cardSpin, arc\);/, "m.html: the spinner is not built after the sun");
-  assert.match(phone, /grid-template-areas:"hist sun dock moon cross"/, "m.html: the bar has no cell for the sun");
-  assert.match(board, /grid-template-areas:\s*"hist sun dock moon cross"/, "index.html: the bar has no cell for the sun");
+  assert.match(phone, /grid-template-areas:"hist pin sun dock moon cross"/, "m.html: the bar has no cell for the sun");
+  assert.match(board, /grid-template-areas:\s*"hist pin sun dock moon cross"/, "index.html: the bar has no cell for the sun");
   for (const [name, html] of [["index.html", board], ["m.html", phone]]) {
     assert.match(html, /setCardSpinner\(el\.cardSpin, cardSpinning\(b\)\)/, `${name}: the spinner is not driven by the shared rule`);
   }

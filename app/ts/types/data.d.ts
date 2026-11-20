@@ -133,6 +133,8 @@ interface BoardBox {
   // show the time since it, in place of the spinner, once the card has been green two minutes
   greenTs: number;
   testing: boolean;
+  // when the reader pinned the card to the top of its list, 0 while it is not pinned (POST /pin)
+  pinnedTs?: number;
   queuePos: number;
   magic?: CardMagic;
 }
@@ -422,6 +424,8 @@ interface PhoneBox {
   greenTs: number;
   magic?: CardMagic;
   testing: boolean;
+  // as on the board's card (POST /pin)
+  pinnedTs?: number;
   queuePos: number;
 }
 
