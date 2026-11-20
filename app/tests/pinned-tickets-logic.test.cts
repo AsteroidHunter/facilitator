@@ -91,7 +91,7 @@ test("the arrows and a swipe walk the list as it shows: the strip first, from an
   // the Mac's arrows, the phone's swipe and keys, and the phone's keys down the open list all walk it
   assert.match(MAC, /const pool = walkOrder\(st, viewPool\(st\)\);/);
   assert.match(PHONE, /const pool = lastState \? walkOrder\(lastState, navigationPool\(lastState\)\) : \[\];/);
-  assert.match(PHONE, /const rows = \[\.\.\.document\.querySelectorAll\("#tikpins > \.trow"\), \.\.\.drawerRows\(\)\];/);
+  assert.match(PHONE, /const strip = document\.getElementById\("tikpins"\);\s*const rows = \[\.\.\.\(strip \? strip\.querySelectorAll\(":scope > \.trow"\) : \[\]\), \.\.\.drawerRows\(\)\];/);
 });
 
 test("a pin is shown on screen at once, sent once, and not taken back by a reading asked before the board answered", async () => {

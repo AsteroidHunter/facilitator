@@ -6594,7 +6594,8 @@ const menuShortcutActions: ShortcutActions = {
     if (!drawerOpen() || phoneShortcutTyping(e.target)) return;
     e.preventDefault();
     // the pinned strip's rows first, then the section's, as the list shows them
-    const rows = [...document.querySelectorAll<HTMLElement>("#tikpins > .trow"), ...drawerRows()];
+    const strip = document.getElementById("tikpins");
+    const rows = [...(strip ? strip.querySelectorAll<HTMLElement>(":scope > .trow") : []), ...drawerRows()];
     if (!rows.length) return;
     const at = rows.findIndex(r => r.dataset.id === selectedId);
     const to = at < 0 ? (shortcut.value > 0 ? 0 : rows.length - 1)

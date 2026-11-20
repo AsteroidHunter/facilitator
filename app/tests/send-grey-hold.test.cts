@@ -527,7 +527,8 @@ test("phone: after a reply on the second card, with the board's reading late, le
 });
 
 test("the grey is kept through the shared step beside holdFlags, and the pages feed it from their own sends", () => {
-  assert.match(LOGIC, /try \{ holdFlagsPass\(state, asked\); holdSendsPass\(state, asked\); \}/);
+  // (the pinned strip's own pass, holdPinsPass, follows it in the same step)
+  assert.match(LOGIC, /try \{ holdFlagsPass\(state, asked\); holdSendsPass\(state, asked\);( holdPinsPass\(state, asked\);)? \}/);
   assert.match(PHONE, /sendHoldPress\(id, op\.id\);[^\n]*\n\s*runOps\(laneOf\(op\)\);/);
   for (const name of ["sentLaunch", "sentLanded", "sentFailed", "sentRetry", "sentAway"])
     assert.match(between(LOGIC, "function " + name + "(", "\n}\n"), /sendHold(Press|Done)\(/, name);
