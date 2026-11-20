@@ -8599,7 +8599,7 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
                       // which rebuilt the whole section while nothing shown changed
                       shortAge(ticketTs(b)) + (b.agent || "") +
                       // a question card's step-in, and whether it is the last under its card
-                      (shape?.get(b.id) ? (shape.get(b.id)!.last ? "K" : "k") : "")).join(",") +
+                      (shape?.get(b.id) ? (shape.get(b.id)!.last ? "K" : "k") + (shape.get(b.id)!.short ? "s" : "") : "")).join(",") +
               "|" + selectedTask;
   if (pane.dataset.sig === sig) return;
   pane.dataset.sig = sig;
@@ -8626,8 +8626,9 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
   // on in place (drawClock); a working row shows its spinner instead
   const ages: PaneAge[] = [];
   for (const [i, b] of pool.entries()){
-    const r = ticketRow(b, state, ages);
-    const node = questionNode(r, shape?.get(b.id) || null);
+    const kid = shape?.get(b.id) || null;
+    const r = ticketRow(b, state, ages, !!kid?.short, false);
+    const node = questionNode(r, kid);
     if (!inPlace){ pane.appendChild(node); continue; }
     const old = kept[i];
     if (!old.style.transition){ pane.replaceChild(node, old); continue; }
@@ -8663,8 +8664,9 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
 }
 // one ticket's row: its fill from the card's state, its title, its time (or the
 // spinner while the card works) and the agent that answered it, or, for the pinned
-// strip's short, pinned row (short), no agent. ages is where the time is kept for drawClock
-function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = false){
+// strip's short, pinned row (short), no agent; a question card the reader has answered is a short row
+// that is not pinned. ages is where the time is kept for drawClock
+function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = false, pinned = short){
   const s = queueState(b);   // working covers claimed and a worker's job behind it
   // quirks kept: a claimed done row still pulses, and an untouched row
   // falls in with yours or queued by where the ball sits
@@ -8679,7 +8681,7 @@ function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = fal
               (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
               (s === "done" && !busy ? " donec" : "") +
               (isMatch ? " match" : "") +
-              (isTest ? " testc" : "") + (short ? " short pinned" : ""));
+              (isTest ? " testc" : "") + (short ? " short" : "") + (pinned ? " pinned" : ""));
   const inner = h("div", "trowin");
   const omni = appendOmniRowArt(r, inner, b);
   const ttl = h("div", "ttl", b.title);

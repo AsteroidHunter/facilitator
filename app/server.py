@@ -2017,9 +2017,10 @@ Endpoints:
                                /progress were removed.
                                A first line asks for:: [[Title]] marks the card
                                as a question card about the card named: the
-                               open question shows in both readings as asks on
-                               it, and a title that names no other card of the
-                               card's project on the board is refused (409,
+                               question shows in both readings as asks on it,
+                               and stays after the person answers, until the
+                               card is done. A title that names no other card
+                               of the card's project on the board is refused (409,
                                nothing stored). Only an agent's reply asks
                                (see question cards).
                                The typing sign comes before every reply, the
@@ -5635,6 +5636,7 @@ def _mark_box_done(box: dict) -> str:
     box["parked"] = False
     box["testing"] = False   # a closed card is not awaiting a test
     box.pop("pinned_ts", None)   # a card put away leaves the pinned strip for good
+    _end_asks(box)   # a question card put away is no longer nested (see question cards)
     _stamp_rest(box, time.time())
     _log("done", box["id"], "")
     return "done"
@@ -5807,12 +5809,12 @@ def _section_name(card: dict) -> str:
 #
 # question cards. A link may carry "asked", the time an agent's reply on the card
 # it starts from asked the person about the card it points at (asks for::, see
-# cards named in messages), and "answered", the time of the person's next message
-# on that card. The question is open while asked is set and answered is missing or
-# older. The readings carry the open question as asks: {to, ts} on the card that
-# asks (_asks_reading), and the pages draw that card stepped in under the card it
-# asks about. Nothing else reads the two times, and /links, /links/all and the
-# graph are unchanged.
+# cards named in messages). The question card stays nested under the card it asks
+# about after the person answers it: the join is kept while asked is set and ends
+# when the question card is marked Done (_end_asks). The readings carry it as
+# asks: {to, ts} on the card that asks (_asks_reading), and the pages draw that
+# card stepped in under the card it asks about while both are in Doing. Nothing
+# else reads the time, and /links, /links/all and the graph are unchanged.
 LINK_KINDS = ("continues", "split", "merge")
 
 
@@ -5863,32 +5865,31 @@ def _add_link(card: dict, dst: str, agent: str, ts: float, kind: str | None = No
     return made
 
 
-def _asked_open(link: dict) -> bool:
-    """Whether a link holds a question the person has not answered yet."""
-    asked, answered = link.get("asked"), link.get("answered")
-    return _a_time(asked) and not (_a_time(answered) and answered >= asked)
+def _asked_set(link: dict) -> bool:
+    """Whether a link holds a question an agent's reply asked (see question
+    cards); it stays set after the person answers."""
+    return _a_time(link.get("asked"))
 
 
 def _ask_links(box: dict, refs: dict, asked: set, ts: float, agent: str) -> None:
     """An agent's reply on box asked the person about each card named after
     asks for::: stamp the link to it (made just before by _link_refs) as asked
-    now, answered or not before. Caller holds _lock and saves."""
+    now. Caller holds _lock and saves."""
     for title in sorted(asked):
         dst = refs.get(title)
         link = next((l for l in _card_links(box) if l["to"] == dst), None) if dst else None
         if link is None:
             continue
         link["asked"] = ts
-        link.pop("answered", None)
         _log("ask", box["id"], "", log_fields={"to": dst}, to=dst, agent=agent)
 
 
-def _asks_answered(box: dict, ts: float) -> None:
-    """The person wrote on box: every question it holds open is answered.
-    Caller holds _lock and saves."""
+def _end_asks(box: dict) -> None:
+    """The question card box is marked Done: the join to every card it asks
+    about ends for good. Caller holds _lock and saves."""
     for link in _card_links(box):
-        if _asked_open(link):
-            link["answered"] = ts
+        link.pop("asked", None)
+        link.pop("answered", None)
 
 
 # ---- cards named in messages --------------------------------------------------------
@@ -6246,12 +6247,12 @@ def _card_refs_reading(b: dict) -> dict:
 
 
 def _asks_reading(b: dict) -> dict:
-    """{asks: {to, ts}} for a card with an open question about a card on the board,
-    the first it holds (see question cards): the card it asks about and when it
-    asked. Nothing for every other card, so a card reads as it always did. Caller
+    """{asks: {to, ts}} for a card that asked a question about a card on the board,
+    the first it holds (see question cards), answered or not: the card it asks
+    about and when it asked. Nothing for every other card, so a card reads as it always did. Caller
     holds _lock."""
     for link in _card_links(b):
-        if _asked_open(link) and _box(link["to"]) is not None:
+        if _asked_set(link) and _box(link["to"]) is not None:
             return {"asks": {"to": link["to"], "ts": link["asked"]}}
     return {}
 
@@ -8672,7 +8673,7 @@ def _ui_state() -> dict:
                 # {title: id} as they were found when each was written, only on
                 # a card that has any (_card_refs_reading)
                 **_card_refs_reading(b),
-                # the open question the card asks about another card, {to, ts},
+                # the question the card asks about another card, {to, ts},
                 # only on a card that has one (_asks_reading)
                 **_asks_reading(b),
                 **_reply_report_reading(b),
@@ -11513,7 +11514,6 @@ def _post_magic_send(q: Query, text: str):
             return 500, {"error": "the widget could not be written"}
         msg = {"wid": wid, "widget": name, "about": about, "text": words, "ts": ts, **({"op": op} if op else {})}
         box.setdefault("widget_pending", []).append(msg)
-        _asks_answered(box, ts)
         box["magic"]["wrev"] = int(box["magic"].get("wrev", 0)) + 1
         lane = box.get("project", "facilitator")
         if bid not in _state["inbox"] and _state["busy"].get(lane) != bid:
@@ -12257,10 +12257,6 @@ def _post_send(q: Query, text: str):
         if stay:
             msg["stay"] = True
         box["pending"].append(msg)
-        # the reader's own words answer the question the card asks about another
-        # card (see question cards); a message an agent sends answers nothing
-        if not by:
-            _asks_answered(box, msg["ts"])
         # a message takes the card back to Doing from Docked and Deferred, unless
         # the page says the reader put it there after pressing send (stay)
         if not stay:
