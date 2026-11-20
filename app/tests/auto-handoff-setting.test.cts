@@ -335,6 +335,7 @@ function macPage(stored: Record<string, string> = {}) {
     fetch: async () => ({ ok: false }),
     feedbackBox: () => ({ setReady() {} }),
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),
+    glassPress: () => ({ press() {}, release() {} }),   // the home squid's press, tested in home-squid.test.cts
     settingsPick: () => ({ show() {}, close() {} }),
     orchestratorPicks: () => ({ show() {}, close() {} }),     // the harness, model and effort picks, tested in orchestrator-picks.test.cts
     handoffField: (input: unknown, opts: { save: Save }) => {

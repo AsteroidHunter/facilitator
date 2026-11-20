@@ -85,7 +85,7 @@ function fixture({ reduced = false, rows = { todo: 2, docked: 0, deferred: 12, d
     };
     return el;
   }
-  for (const id of ["page", "pane", "tickets", "tikwin", "settings", "scrim", "setpage", "setsrc", "tikbtn", "setbtn"]) nodes[id] = element(id);
+  for (const id of ["page", "pane", "tickets", "tikwin", "settings", "scrim", "setpage", "setsrc", "tikbtn", "setbtn", "homesetbtn"]) nodes[id] = element(id);
   nodes.tikhead = element("tikhead", nodes.tickets);
   for (const id of ["tik-page-back", "tik-page"]) nodes[id] = element(id, nodes.tikhead);
   for (const name of VIEWS) nodes["tv-" + name] = element("tv-" + name, nodes.tikhead);
