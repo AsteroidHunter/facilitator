@@ -390,7 +390,9 @@ test("no terminal file opens a port, serves a page or names a route; the board's
   // moment the downloaded update's pop-up comes up (agent_operator.py, lanes.py); and the
   // daily usage counts' module (usage_counts.py), which counts and posts no terminal route;
   // and the magic box's own sheet (card-tokens.css) and the agent door's list of the magic
-  // routes an agent may call (operator_link.py), which change with the box and carry no terminal route
+  // routes an agent may call (operator_link.py), which change with the box and carry no terminal route;
+  // and the optional in-process search's package list (requirements-search-transformers.txt),
+  // versions and fingerprints for a hand-run install, which serves nothing
   const server = fs.readFileSync(path.join(WORKTREE, "app", "server.py"), "utf8");
   assert.ok(!/Route\("\/(terminal|pty|shell)/.test(server));
   const base = spawnSync("git", ["-C", WORKTREE, "merge-base", "HEAD", "premain"], { encoding: "utf8" });
