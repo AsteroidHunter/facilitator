@@ -22,6 +22,8 @@ reply lands, on the Mac board's reading and the phone's.
             own sign; two cards of one lane are both named, as a list
   routes    the hold is the endpoint's: no thread sleeps in it and the board's lock
             is free for every other request while a reply waits
+  restart   a real copy of the board stopped as a restart stops it, mid-wait: the
+            reply is answered, and the board started again holds it once
 
     python3 -B -m unittest tests/test_reply_sign.py -v
 """
@@ -343,6 +345,76 @@ class TheBoardStaysFree(Sign):
 
     def test_the_boards_own_minimum_is_a_second_and_a_half(self):
         self.assertEqual(self.default, 1.5)
+
+
+class ARestartMidWait(unittest.TestCase):
+    """A real copy of the board, in a sandbox of its own (test_card_search_board's),
+    stopped as a restart stops it (SIGTERM) while a reply waits under the sign: the
+    stop gives open requests GRACEFUL_STOP_TIMEOUT, longer than the sign's minimum,
+    so the reply lands and is answered, and the board started again on the same
+    folder holds it once."""
+
+    def test_a_reply_held_when_the_board_stops_lands_once_and_is_there_after_the_start(self):
+        import http.client
+        import json
+        import threading
+        import urllib.error
+        import urllib.request
+        from test_card_search_board import Sandbox
+
+        self.assertLess(S.REPLY_SIGN_MIN, S.GRACEFUL_STOP_TIMEOUT)
+        box = Sandbox(self, search=False)
+        box.start()
+
+        def ask(method, route, body=None, person=False):
+            headers = {"Origin": f"http://127.0.0.1:{box.port}", "Sec-Fetch-Site": "same-origin"} if person else {}
+            request = urllib.request.Request(f"http://127.0.0.1:{box.port}{route}", method=method,
+                                             data=None if body is None else body.encode(), headers=headers)
+            try:
+                with urllib.request.urlopen(request, timeout=15) as answer:
+                    return answer.status, json.loads(answer.read() or b"null")
+            except urllib.error.HTTPError as error:
+                with error:
+                    return error.code, json.loads(error.read() or b"null")
+
+        def card(cid):
+            return next(b for b in ask("GET", "/state")[1]["boxes"] if b["id"] == cid)
+
+        status, made = ask("POST", "/create?project=facilitator", "Held across a stop")
+        self.assertEqual(status, 200)
+        cid = made["id"]
+        self.assertEqual(ask("POST", f"/send?box={cid}", "A message for the agent", person=True)[0], 200)
+        self.assertTrue(card(cid)["pending"])
+        # a page listening, so the reply is held for the sign
+        line = http.client.HTTPConnection("127.0.0.1", box.port, timeout=10)
+        self.addCleanup(line.close)
+        line.request("GET", "/events", headers={"Accept": "text/event-stream"})
+        listening = line.getresponse()      # kept, since a response let go closes the line
+        self.assertEqual(listening.status, 200)
+
+        answered = {}
+
+        def post():
+            started = time.monotonic()
+            answered["reply"] = ask("POST", f"/reply?box={cid}", "The answer, held across the stop.")
+            answered["took"] = time.monotonic() - started
+        poster = threading.Thread(target=post)
+        poster.start()
+        deadline = time.monotonic() + 1.0
+        while ask("GET", "/state")[1].get("agentTyping", {}).get("facilitator") != cid:
+            self.assertLess(time.monotonic(), deadline, "the reply was not held under the sign")
+            time.sleep(0.02)
+        self.assertEqual(card(cid)["replies"], 0)
+        box.child.terminate()           # the stop a restart sends, mid-wait
+        poster.join(15)
+        self.assertFalse(poster.is_alive())
+        self.assertEqual(answered["reply"][0], 200, answered["reply"])
+        self.assertGreaterEqual(answered["took"], S.REPLY_SIGN_MIN - 0.3, "the reply landed before its sign had stood")
+        box.child.wait(15)
+        box.stop()
+        box.start()                     # the board again, on the same folder
+        after = card(cid)
+        self.assertEqual((after["replies"], after["reply"]), (1, "The answer, held across the stop."))
 
 
 if __name__ == "__main__":
