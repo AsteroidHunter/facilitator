@@ -324,7 +324,8 @@ def handoff_percent(value) -> int:
 # underscore.
 #
 # The forms names had before are still read, and accepted wherever a name is read, and the
-# person is shown them as they are stored: {model class}-{month code}-{day}-{number},
+# person is shown them short too (shown_name makes opus-irm-19-3 opus-19-3):
+# {model class}-{month code}-{day}-{number},
 # opus-irm-19-1 (its subagents' too, opus-irm-19-1/sonnet-irm-19-3), and before that
 # {model class}-{month code}{day}, opus-irm15, for the first orchestrator of a model on a
 # day and {model class}-{month code}{day}.{number}, opus-irm15.2, for a later one, with a
@@ -504,20 +505,21 @@ def is_code_name(name) -> bool:
 def shown_name(name) -> str:
     """The name the person sees for an agent's real name, the one the board stores
     and the agents use: the class of the model, the day and the number, so
-    claude-opus-5-5-xhigh-irm-19-1 is shown opus-19-1. A subagent's path is shown
-    part by part (claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-xhigh-irm-19-3 is
-    opus-19-1/sonnet-19-3). A name in an older form (opus-irm-19-1, opus-irm15,
-    opus-irm15.2, opus-irm15/sonnet-irm15.2), a class (opus) and any other name
-    are shown as they are stored; so is a part of a path that is in no form of
-    the one now. Empty for what is no string. The page code has the same rule,
-    shownName in card-logic.ts, and one list of cases (tests/fixtures/
-    shown-names.json) checks the two against each other."""
+    claude-opus-5-5-xhigh-irm-19-1 is shown opus-19-1. A name in an older form is
+    shown short too (opus-irm-19-3 is opus-19-3, opus-irm15.2 is opus-15-2, and
+    opus-irm15, the first of its day, is opus-15-1). A subagent's path is shown part
+    by part (claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-xhigh-irm-19-3 is
+    opus-19-1/sonnet-19-3, opus-irm-19-3/sonnet-irm-19-4 is opus-19-3/sonnet-19-4).
+    A class (opus) and any other name are shown as they are stored; so is a part
+    of a path that is in no form of an agent's name. Empty for what is no string.
+    The page code has the same rule, shownName in card-logic.ts, and one list of
+    cases (tests/fixtures/shown-names.json) checks the two against each other."""
     if not isinstance(name, str):
         return ""
 
     def part(each):
-        found = _FULL.fullmatch(each)
-        return "%s-%s-%s" % (_class_of(found.group(1)), found.group(4), found.group(5)) if found else each
+        parts = _parts(each)
+        return "%s-%s-%d" % (parts[0], parts[2], parts[3]) if parts else each
     return "/".join(part(each) for each in name.split("/"))
 
 

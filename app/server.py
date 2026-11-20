@@ -4141,8 +4141,9 @@ def _lane_agent(lane: str) -> str:
 def _agent_shown(name) -> str:
     """The name the person sees for an agent's real name (agent_names.shown_name):
     the model's class, the day and the number, opus-19-1 for
-    claude-opus-5-5-xhigh-irm-19-1, a worker's path part by part, and a name in an
-    older form or no code name as it is stored. Every reading the pages take sends it
+    claude-opus-5-5-xhigh-irm-19-1, a worker's path part by part, a name in an
+    older form short too (opus-irm-19-3 is opus-19-3), and a name that is no code
+    name as it is stored. Every reading the pages take sends it
     beside the real name, which is what the board stores and what an agent names
     itself by on the board's calls, in a field named for the real one's with Shown
     after it (agentShown, nameShown; data.d.ts). A copy of the board without

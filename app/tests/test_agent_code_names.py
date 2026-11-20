@@ -27,7 +27,8 @@ opus-19-1 (shown_name).
              keeps the date, takes the next free number of the new model's class, and
              gives an old name the new form when its class changes
   shown      shown_name gives opus-19-1 for claude-opus-5-5-xhigh-irm-19-1 and shows
-             an older form as stored, on the cases the page code's twin is run on too
+             an older form short too (opus-irm-19-3 is opus-19-3, opus-irm15.2 is
+             opus-15-2), on the cases the page code's twin is run on too
              (fixtures/shown-names.json, agent-shown-name.test.cts)
 
     python3 -B -m unittest tests/test_agent_code_names.py -v
@@ -446,8 +447,12 @@ class ShownName(unittest.TestCase):
         for real, shown in (("claude-opus-5-5-xhigh-irm-19-1", "opus-19-1"),
                             ("claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-xhigh-irm-19-3", "opus-19-1/sonnet-19-3"),
                             ("gpt-6-astra-high-irm-19-1", "astra-19-1"),
-                            ("opus-irm-19-1", "opus-irm-19-1"), ("opus-irm18", "opus-irm18"), ("opus-irm18.2", "opus-irm18.2"),
-                            ("opus-irm18.2/sonnet-irm19.7", "opus-irm18.2/sonnet-irm19.7")):
+                            ("opus-irm-19-1", "opus-19-1"), ("opus-irm-19-3", "opus-19-3"), ("opus-irm18", "opus-18-1"),
+                            ("opus-irm18.2", "opus-18-2"), ("opus-irm15.2", "opus-15-2"),
+                            ("opus-irm18.2/sonnet-irm19.7", "opus-18-2/sonnet-19-7"),
+                            ("opus-irm-19-3/sonnet-irm-19-4", "opus-19-3/sonnet-19-4"),
+                            ("opus", "opus"), ("Claude Sonnet 4.6", "Claude Sonnet 4.6"),
+                            ("facilitator-opus-20261106_221351Z", "facilitator-opus-20261106_221351Z")):
             self.assertEqual(agent_names.shown_name(real), shown)
 
     def test_what_is_no_string_is_shown_as_nothing(self):
@@ -474,7 +479,17 @@ class ShownName(unittest.TestCase):
     def test_a_worker_path_is_shown_part_by_part(self):
         self.assertEqual(agent_names.shown_name("claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-high-irm-19-3/gpt-6-astra-low-irm-19-2"),
                          "opus-19-1/sonnet-19-3/astra-19-2")
-        self.assertEqual(agent_names.shown_name("claude-opus-5-5-xhigh-irm-19-1/sonnet-irm-19-3"), "opus-19-1/sonnet-irm-19-3")
+        self.assertEqual(agent_names.shown_name("claude-opus-5-5-xhigh-irm-19-1/sonnet-irm-19-3"), "opus-19-1/sonnet-19-3")
+        self.assertEqual(agent_names.shown_name("opus-irm-19-3/sonnet-irm-19-4"), "opus-19-3/sonnet-19-4")
+
+    def test_an_older_form_is_shown_short_and_is_a_code_name_as_much_as_before(self):
+        for real in ("opus-irm-19-3", "opus-irm15", "opus-irm15.2", "opus-irm15/sonnet-irm15.2", "opus-irm-19-3/sonnet-irm-19-4"):
+            self.assertTrue(agent_names.is_code_name(real), real)
+            self.assertNotIn("irm", agent_names.shown_name(real), real)
+        # a name that is no agent's name is not made short
+        for other in ("opus-irm-19-0", "opus-irm-32-4", "opus-irm32", "Opus-irm-19-3", "facilitator-opus-20261106_221351Z"):
+            self.assertFalse(agent_names.is_code_name(other), other)
+            self.assertEqual(agent_names.shown_name(other), other)
 
 
 if __name__ == "__main__":

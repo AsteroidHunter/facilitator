@@ -3627,8 +3627,9 @@ function ticketTs(b: HostBox){
 // An agent's real name, which the board stores and the agents use on its calls, is
 // claude-opus-5-5-xhigh-irm-19-1: its model's id, its effort, the month code, the day and a
 // number. The person is shown opus-19-1, the model's class, the day and the number, and a
-// worker's path part by part (opus-19-1/sonnet-19-3). A name in an older form
-// (opus-irm-19-1, opus-irm15.2), a class (opus) and any other name are shown as stored.
+// worker's path part by part (opus-19-1/sonnet-19-3). A name in an older form is shown
+// short too: opus-irm-19-3 as opus-19-3, opus-irm15.2 as opus-15-2, and opus-irm15, the
+// first of its day, as opus-15-1. A class (opus) and any other name are shown as stored.
 // This is the twin of agent_names.shown_name in app/agent_names.py: one list of cases
 // (app/tests/fixtures/shown-names.json) is run through both. The server sends the shown
 // name beside every real one (agentShown, nameShown; data.d.ts), which a page prefers
@@ -3639,6 +3640,10 @@ const AGENT_NAME_CLASSES: [string, string[]][] = [["opus", ["opus"]], ["sonnet",
 // words that count only as a whole word, so "console" or "terraform" is no model's
 const AGENT_NAME_WHOLE = ["sol", "terra", "luna"];
 const AGENT_NAME_FULL = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)-(low|medium|high|xhigh|max|default)-([0-9a-z]{3,})-(0[1-9]|[12][0-9]|3[01])-([1-9][0-9]*)$/;
+// the forms before: the class, the month code, the day and the number (opus-irm-19-3), and before that the
+// class, the month code and the day, then for a later one of its day a dot and its number (opus-irm15, opus-irm15.2)
+const AGENT_NAME_OLD = /^([a-z][a-z0-9]*)-[0-9a-z]{3,}-(0[1-9]|[12][0-9]|3[01])-([1-9][0-9]*)$/;
+const AGENT_NAME_OLDEST = /^([a-z][a-z0-9]*)-[0-9a-z]{3}(0[1-9]|[12][0-9]|3[01])(?:\.([0-9]+))?$/;
 
 // the class a model id says (opus of claude-opus-5-5), else its first word that is no
 // harness's prefix, else agent
@@ -3652,7 +3657,11 @@ function shownName(name: unknown){
   if (typeof name !== "string") return "";
   return name.split("/").map(part => {
     const found = AGENT_NAME_FULL.exec(part);
-    return found ? agentNameClass(found[1]) + "-" + found[4] + "-" + found[5] : part;
+    if (found) return agentNameClass(found[1]) + "-" + found[4] + "-" + found[5];
+    const before = AGENT_NAME_OLD.exec(part);
+    if (before) return before[1] + "-" + before[2] + "-" + before[3];
+    const oldest = AGENT_NAME_OLDEST.exec(part);
+    return oldest ? oldest[1] + "-" + oldest[2] + "-" + String(oldest[3] === undefined ? 1 : Number(oldest[3])) : part;
   }).join("/");
 }
 

@@ -2,8 +2,8 @@
 // the board's agent_names.shown_name (app/agent_names.py), on the same cases
 // (fixtures/shown-names.json), with no browser. claude-opus-5-5-xhigh-irm-19-1, the real
 // name the board stores and the agents use, is shown opus-19-1; a worker's path is shown part
-// by part; a name in an older form (opus-irm-19-1, opus-irm15.2), a class and any other
-// name are shown as stored. The Python side runs the same file (test_agent_code_names.py),
+// by part; a name in an older form is shown short too (opus-irm-19-3 is opus-19-3, opus-irm15.2
+// is opus-15-2); a class and any other name are shown as stored. The Python side runs the same file (test_agent_code_names.py),
 // and here the Python rule itself is asked each case too, so a case changed on one side
 // only fails on the other. agentShown prefers the shown name the server sent beside the
 // real one, and makes it from the real one for a board that sent none.
@@ -62,6 +62,9 @@ test("agentShown takes the shown name the server sent, else makes it from the re
   // a board from before the shown field sends none
   assert.equal(agentShown(undefined, "claude-opus-5-5-xhigh-irm-19-1"), "opus-19-1");
   assert.equal(agentShown(undefined, "claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-xhigh-irm-19-3"), "opus-19-1/sonnet-19-3");
-  assert.equal(agentShown(undefined, "opus-irm15.2"), "opus-irm15.2");
+  // and an older form is made short too
+  assert.equal(agentShown(undefined, "opus-irm15.2"), "opus-15-2");
+  assert.equal(agentShown(undefined, "opus-irm-19-3"), "opus-19-3");
+  assert.equal(agentShown(undefined, "opus-irm-19-3/sonnet-irm-19-4"), "opus-19-3/sonnet-19-4");
   assert.equal(agentShown(undefined, undefined), "");
 });

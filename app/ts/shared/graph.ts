@@ -79,7 +79,11 @@ function model(answer: AllLinksAnswer | null, lanes: { id: string; name?: string
     seen.add(key);
     edges.push({ from: l.from, to: l.to, ts: isTime(l.ts) ? l.ts : null,
       agent: typeof l.agent === "string" ? l.agent : "",
-      agentShown: typeof l.agentShown === "string" ? l.agentShown : typeof l.agent === "string" ? l.agent : "",
+      // the name the board sent for the person; from a board that sent none, card-logic.js's shownName when
+      // the page has it (the tests load this file alone), else the real name
+      agentShown: typeof l.agentShown === "string" ? l.agentShown
+        : typeof l.agent !== "string" ? ""
+        : typeof (root as { shownName?: unknown }).shownName === "function" ? shownName(l.agent) : l.agent,
       step: edges.length + 1, mutual: false, at: null });
   }
   const adj = new Map(nodes.map(n => [n.id, new Set<string>()]));

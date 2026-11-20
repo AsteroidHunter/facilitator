@@ -528,14 +528,14 @@ class SetUp(unittest.TestCase):
         self.assertEqual(both[0], renamed_text.replace("claude-sonnet-5-5-xhigh-irm-15-1", "claude-sonnet-5-5-xhigh-irm-16-1")
                          .replace("fable-15-1/sonnet-15-1", "fable-15-1/sonnet-16-1") + " " + day_text)
         # a conversation told before the form of the date code changed (irm15, and a name like opus-irm15.2) is told
-        # the day once, in the form it has now, and its old name is kept as it is and shown as it is
+        # the day once, in the form it has now, and its old name is kept as it is and shown short (opus-15-2)
         mine.name = "opus-irm15.2"
         self.assertEqual(lead(nov15, told={"name": "opus-irm15.2", "day": "irm15"}),
                          ("Today's date code is irm-15: use it in the names of workers you start today, written as "
                           "opus-irm15.2/claude-sonnet-5-5-xhigh-irm-15-1 "
-                          "(opus-irm15.2/sonnet-15-1 to the person), the number among the workers you started: "
+                          "(opus-15-2/sonnet-15-1 to the person), the number among the workers you started: "
                           + rule + ". In words the person reads, such as a reply or a note, name yourself and your "
-                          "workers by the shown form (opus-irm15.2 for you); the code name is for the board's calls, "
+                          "workers by the shown form (opus-15-2 for you); the code name is for the board's calls, "
                           "your briefs and file names.",
                           {"name": "opus-irm15.2", "day": "irm-15"}))
         mine.name = fable

@@ -214,13 +214,15 @@ test("a card's reading carries the name the person sees beside the agent's real 
   assert.equal(rows[0].agent_kind, "claude");
 });
 
-test("a card nobody has answered shows no name, and an older form is shown as it is stored", async () => {
+test("a card nobody has answered shows no name, an older form is shown short and what is no code name as it is stored", async () => {
   const none = await create("Shown nobody");
   assert.deepEqual([(await boxOf(none)).agent, (await boxOf(none)).agentShown], ["", ""]);
-  for (const name of ["opus-irm-19-1", "opus-irm18.2", "opus-irm18.2/sonnet-irm19.7", "opus", "Claude Sonnet 4.6"]) {
+  for (const [name, shown] of [["opus-irm-19-1", "opus-19-1"], ["opus-irm-19-3", "opus-19-3"], ["opus-irm18.2", "opus-18-2"],
+    ["opus-irm18.2/sonnet-irm19.7", "opus-18-2/sonnet-19-7"], ["opus-irm-19-3/sonnet-irm-19-4", "opus-19-3/sonnet-19-4"],
+    ["opus", "opus"], ["Claude Sonnet 4.6", "Claude Sonnet 4.6"]]) {
     const id = await ask("Shown as stored " + name);
     await answerAs(name, id);
-    assert.deepEqual([(await boxOf(id)).agent, (await boxOf(id)).agentShown], [name, name]);
+    assert.deepEqual([(await boxOf(id)).agent, (await boxOf(id)).agentShown], [name, shown]);
   }
 });
 
@@ -298,7 +300,7 @@ test("the name the person sees is made for a string alone: a stored name that is
     "print(json.dumps([m._agent_shown(n) for n in names]))",
   ].join("\n");
   const { stdout } = await execFileAsync(PYTHON, ["-c", code, ROOT]);
-  assert.deepEqual(JSON.parse(stdout), ["", "", "", "", "", "", "opus-19-1", "opus-irm-19-1", "opus"]);
+  assert.deepEqual(JSON.parse(stdout), ["", "", "", "", "", "", "opus-19-1", "opus-19-1", "opus"]);
 });
 
 test("class names: opus, sonnet, astra, haiku and codex are found in the name; the rest stay", async () => {

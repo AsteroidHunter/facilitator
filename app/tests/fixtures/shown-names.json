@@ -108,37 +108,37 @@
   },
   {
    "real": "claude-opus-5-5-xhigh-irm-19-1/sonnet-irm-19-3",
-   "shown": "opus-19-1/sonnet-irm-19-3",
-   "why": "a worker named in the form before"
+   "shown": "opus-19-1/sonnet-19-3",
+   "why": "a worker named in the form before, shown short too"
   },
   {
    "real": "opus-irm18.2/claude-sonnet-5-5-xhigh-irm-19-3",
-   "shown": "opus-irm18.2/sonnet-19-3",
+   "shown": "opus-18-2/sonnet-19-3",
    "why": "an old orchestrator's worker in the form now"
   },
   {
    "real": "opus-irm-19-1",
-   "shown": "opus-irm-19-1",
+   "shown": "opus-19-1",
    "why": "the form with no model id"
   },
   {
    "real": "opus-irm-19-1/sonnet-irm-19-3",
-   "shown": "opus-irm-19-1/sonnet-irm-19-3",
+   "shown": "opus-19-1/sonnet-19-3",
    "why": "its worker"
   },
   {
    "real": "opus-irm18",
-   "shown": "opus-irm18",
-   "why": "the first form"
+   "shown": "opus-18-1",
+   "why": "the first form: the first of its day is number 1"
   },
   {
    "real": "opus-irm18.2",
-   "shown": "opus-irm18.2",
+   "shown": "opus-18-2",
    "why": "the first form, a later one of its day"
   },
   {
    "real": "opus-irm18.2/sonnet-irm19.7",
-   "shown": "opus-irm18.2/sonnet-irm19.7",
+   "shown": "opus-18-2/sonnet-19-7",
    "why": "the first form's worker"
   },
   {
@@ -210,6 +210,91 @@
    "real": "claude-opus-5-5_xhigh-irm-19-1",
    "shown": "claude-opus-5-5_xhigh-irm-19-1",
    "why": "an underscore is no hyphen"
+  },
+  {
+   "real": "opus-irm-19-3",
+   "shown": "opus-19-3",
+   "why": "the form with no model id, the third of its day"
+  },
+  {
+   "real": "opus-irm-19-2",
+   "shown": "opus-19-2",
+   "why": "the form with no model id, the second of its day"
+  },
+  {
+   "real": "opus-irm15.2",
+   "shown": "opus-15-2",
+   "why": "the first form, the second of its day"
+  },
+  {
+   "real": "opus-irm-19-3/sonnet-irm-19-4",
+   "shown": "opus-19-3/sonnet-19-4",
+   "why": "a worker of the form with no model id, part by part"
+  },
+  {
+   "real": "opus-irm-19-3/sonnet-irm-19-4/haiku-irm-19-1",
+   "shown": "opus-19-3/sonnet-19-4/haiku-19-1",
+   "why": "a worker's worker of that form"
+  },
+  {
+   "real": "opus-irm15/sonnet-irm15.2",
+   "shown": "opus-15-1/sonnet-15-2",
+   "why": "the first form, an orchestrator and its worker"
+  },
+  {
+   "real": "sonnet-irm-05-12",
+   "shown": "sonnet-05-12",
+   "why": "the day keeps its leading zero and the number has two digits"
+  },
+  {
+   "real": "opus-irm-19-3/helper",
+   "shown": "opus-19-3/helper",
+   "why": "a part of a path that is no agent's name stays as it is"
+  },
+  {
+   "real": "opus-irm-19-3/claude-sonnet-5-5-xhigh-irm-19-4",
+   "shown": "opus-19-3/sonnet-19-4",
+   "why": "an old orchestrator's worker in the form now"
+  },
+  {
+   "real": "opus-irm-19-0",
+   "shown": "opus-irm-19-0",
+   "why": "a number from 1, in the form before"
+  },
+  {
+   "real": "opus-irm-32-4",
+   "shown": "opus-irm-32-4",
+   "why": "a day from 01 to 31, in the form before"
+  },
+  {
+   "real": "opus-irm-9-4",
+   "shown": "opus-irm-9-4",
+   "why": "a day of two digits, in the form before"
+  },
+  {
+   "real": "opus-ir-19-4",
+   "shown": "opus-ir-19-4",
+   "why": "a month code of at least three characters, in the form before"
+  },
+  {
+   "real": "Opus-irm-19-3",
+   "shown": "Opus-irm-19-3",
+   "why": "upper case is no code name, in the form before"
+  },
+  {
+   "real": "opus-irm-19-3 ",
+   "shown": "opus-irm-19-3 ",
+   "why": "a trailing space is part of a name that is no code name, in the form before"
+  },
+  {
+   "real": "opus-irm32",
+   "shown": "opus-irm32",
+   "why": "a day from 01 to 31, in the first form"
+  },
+  {
+   "real": "opus-irm15.",
+   "shown": "opus-irm15.",
+   "why": "a dot with no number, in the first form"
   }
  ]
 }

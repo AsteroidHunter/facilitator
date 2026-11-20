@@ -9,7 +9,8 @@
 // and beside it, in a field named for the real one's with Shown after it, the name the
 // person sees (opus-19-1, a worker's opus-19-1/sonnet-19-3; server.py _agent_shown, which is
 // agent_names.shown_name). A page shows the shown one and never the real one; a name in an
-// older form (opus-irm-19-1, opus-irm15.2) or no code name at all is shown as it is stored.
+// older form is made short too (opus-irm-19-3 is opus-19-3, opus-irm15.2 is opus-15-2), and
+// a name that is no code name at all is shown as it is stored.
 // A board from before the shown fields sends none, and the page then makes the shown name
 // itself (shownName, card-logic.ts, the same rule)
 
