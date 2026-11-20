@@ -387,7 +387,8 @@ Endpoints:
                                and every other card of the lane's down, so
                                the operator, not the agent, decides which
                                cards are green. A card under the lane's claim
-                               is green by the claim and is not on the list.
+                               is green by the claim, once /ack confirms it,
+                               and is not on the list.
                                The body is JSON, {"run": 16 to 64 hex
                                characters, made once per operator start,
                                "seq": a whole number from 1, counted per lane
@@ -1941,8 +1942,9 @@ Endpoints:
                                409 with a short reason. A provisional claim
                                nobody confirms within 90 seconds is released: the
                                box goes back to the FRONT of its lane's queue and
-                               the card falls back to the queued grey, exactly
-                               like an unpicked card, never yellow. That clock is
+                               the card, which a claim turns green only once it
+                               is confirmed, stays as it was, the queued grey
+                               of an unpicked card, never yellow. That clock is
                                swept wherever the 15 minute steal-back is swept,
                                on every reading and every second by the board
                                clock, so it runs with no /wait open and no page
@@ -4694,8 +4696,9 @@ def _seed_state() -> dict:
         "claimed": {lane: [] for lane in LANES},  # message ids in each current claim
         "busy_ts": {lane: 0.0 for lane in LANES},
         # confirmed delivery bookkeeping, one slot per lane beside the claim
-        # itself: {box, token, ts, confirmed} for the claim in play, None when
-        # the lane holds nothing
+        # itself: {box, token, ts, confirmed} for the claim in play, and doing
+        # while the claim's move to Doing waits for its ack (_claim_brings),
+        # None when the lane holds nothing
         "ack": {lane: None for lane in LANES},
         "next_mid": 1,
         "next_bid": 1,
@@ -6725,8 +6728,9 @@ def _pages(project: str) -> list:
 # "you" -> yours, else rest. Expiry is swept every second by the board clock
 # and again at /state and /wait, beside the unacked-claim clock, by /working
 # and /live-work themselves and when a quiet lane is heard again (_heard).
-# A card that turns green, by its raised flag or its lane's claim, leaves
-# Done, Docked or Deferred for Doing in that same move (_lit), and stays in
+# A card that turns green, by its raised flag or its lane's claim (once /ack
+# confirms it), leaves Done, Docked or Deferred for Doing in that same move
+# (_lit, _claim_brings), and stays in
 # Doing when its flag's green ends. The person's own press always works: a
 # card they put in a section while it is green moves there at once and stays
 # green there, and a card they put away after their last words stays there
@@ -6815,20 +6819,41 @@ def _green(b: dict) -> None:
 
 
 def _green_now(b: dict) -> bool:
-    """Whether the card is green this moment, as both pages paint it: its
-    working flag is live (_flag_live) or its lane holds the claim on it.
-    Callers hold _lock."""
+    """Whether work holds the card this moment: its working flag is live
+    (_flag_live) or its lane holds the claim on it, confirmed or not. Every
+    rule about a green card's moves asks this; what the pages paint is
+    _claim_paints's question too, since a claim paints only once /ack
+    confirms it. Callers hold _lock."""
     return _flag_live(b) or _state["busy"].get(b.get("project", "facilitator")) == b["id"]
+
+
+def _claim_paints(b: dict) -> bool:
+    """Whether the lane's claim on the card paints it green and marks it as
+    held (the mask in _shown, and the reading's writing). The claim paints
+    only once POST /ack confirmed it, so the green and Delivered's flip to read
+    land in the same save; a claim still unconfirmed leaves the card as it was.
+    A card whose working flag is live is green from its own work and stays so
+    through any claim, confirmed or not. A claim with no ack record (state
+    older than confirmed delivery) counts as confirmed. _green_now is the other
+    question, whether the lane holds the card at all. The claim's move to Doing
+    waits for the same ack (_claim_brings, _post_ack), so a card never stands
+    in Doing ungreen on its way. Callers hold _lock."""
+    lane = b.get("project", "facilitator")
+    if _state["busy"].get(lane) != b["id"]:
+        return False
+    rec = (_state.get("ack") or {}).get(lane)
+    return _flag_live(b) or not rec or rec.get("box") != b["id"] or bool(rec.get("confirmed"))
 
 
 def _green_shown(b: dict) -> bool:
     """Whether the pages paint the card green: their ticketGreen, read from the
     board's own facts. A card in Done or Deferred is green only while its work
-    runs (_green_now), as the pages recompute it from the flags; any other card
+    runs, its flag live or its lane's claim confirmed (_claim_paints), as the
+    pages recompute it from the flags; any other card
     is green in the state it is shown in, working or note (_shown), which
     includes the card the lane holds. Callers hold _lock."""
     if b["done"] or b.get("parked", False):
-        return _green_now(b)
+        return _flag_live(b) or _claim_paints(b)
     return _shown(b) in ("working", "note")
 
 
@@ -6872,47 +6897,57 @@ def _section_of(b: dict) -> str | None:
 SECTION_STAMPS = {"done": "done_ts", "deferred": "parked_ts", "docked": "docked_ts"}
 
 
-def _lit(b: dict, was: bool, claim: bool = False) -> None:
+def _lit(b: dict, was: bool) -> None:
     """The one rule for a card that turns green: it comes to Doing. was is
     whether the card was green (_green_now) before the move that may have lit
     it; a card that was not and is now leaves Done, Docked or Deferred the way
     those sections' own routes take it out (_to_doing).
 
-    A card turns green in three places, and each calls this: its flag raised
-    (/working v=1; a flag raised on a card that was green already moves
-    nothing, so a card the person put away while it worked stays where they
-    put it), its lane's claim on it (/wait, which a reminder or a follow-up
-    handed over with it included), and its return from the Bin with a live
-    flag. A reply or a message under a live flag keeps a green the card
-    already had, so neither lights it. The person's own press is the one thing
-    that keeps a green card out of Doing: it moves the card at once, green or
-    not (_green_move), and the card stays green in its new section until the
-    work ends.
-
-    claim is the lane's claim, which counts a card already green too, since a
-    claim is also what hands over what the person wrote last. A card the
-    person put in a section after writing to it was filed on purpose, so the
-    claim leaves it where it is, green; the agent hears the section (filed, in
-    /wait and /fresh) and decides when it replies whether the reply needs the
-    person. Everything else the claim takes comes to Doing: a reminder or a
-    follow-up, and a message or a widget message written after the card was put
-    away, which the person's page reopens a Done card for. A message sent with
-    stay says the card was put away after it was written, and counts as written
-    before. A card with no stamp for its section, which the board cannot date,
-    counts as put away after the person's words. Callers hold _lock and save."""
-    if not _green_now(b):
-        return
-    if claim:
-        section = _section_of(b)
-        if section and not b.get("reminder_pending"):
-            filed = b.get(SECTION_STAMPS[section])
-            filed = filed if isinstance(filed, (int, float)) else None
-            written = [*b["pending"], *(b.get("widget_pending") or [])]
-            if filed is None or all(m.get("stay") or m.get("ts", 0) <= filed for m in written):
-                return
-    elif was:
+    A card turns green in three places: its flag raised (/working v=1; a flag
+    raised on a card that was green already moves nothing, so a card the
+    person put away while it worked stays where they put it) and its return
+    from the Bin with a live flag, which call this, and its lane's claim on it
+    (/wait, which a reminder or a follow-up handed over with it included),
+    which turns it green when /ack confirms it (_claim_paints) and moves it
+    then, by its own rule (_claim_brings). A reply or a message under a live
+    flag keeps a green the card already had, so neither lights it. The
+    person's own press is the one thing that keeps a green card out of Doing:
+    it moves the card at once, green or not (_green_move), and the card stays
+    green in its new section until the work ends. Callers hold _lock and
+    save."""
+    if not _green_now(b) or was:
         return
     _to_doing(b)
+
+
+def _claim_brings(b: dict) -> bool:
+    """Whether the lane's claim on the card brings it to Doing: _lit's rule for
+    the claim, which counts a card already green too, since a claim is also
+    what hands over what the person wrote last. /wait asks it as it claims and
+    the move is made when /ack confirms the claim, the moment the claim turns
+    the card green (_post_ack); a move of the card's in between is newer and
+    lets it go (_green_move), and a claim never confirmed moves nothing.
+
+    A card the person put in a section after writing to it was filed on
+    purpose, so the claim leaves it where it is, green; the agent hears the
+    section (filed, in /wait and /fresh) and decides when it replies whether
+    the reply needs the person. Everything else the claim takes comes to
+    Doing: a reminder or a follow-up, and a message or a widget message written
+    after the card was put away, which the person's page reopens a Done card
+    for. A message sent with stay says the card was put away after it was
+    written, and counts as written before. A card with no stamp for its
+    section, which the board cannot date, counts as put away after the
+    person's words. A card in Doing has nowhere to come from. Callers hold
+    _lock."""
+    section = _section_of(b)
+    if not section:
+        return False
+    if b.get("reminder_pending"):
+        return True
+    filed = b.get(SECTION_STAMPS[section])
+    filed = filed if isinstance(filed, (int, float)) else None
+    written = [*b["pending"], *(b.get("widget_pending") or [])]
+    return not (filed is None or all(m.get("stay") or m.get("ts", 0) <= filed for m in written))
 
 
 # what the agent's own move of a green card out of Doing is answered under a live
@@ -6937,7 +6972,8 @@ def _green_move(q: Query, b: dict, to: str | None):
     section at once and stays green there while the work runs, and a press on
     Doing brings it back. Every move call lets go of a move pending on the
     card, since it is newer: the person's, the agent's next one, a move back to
-    Doing, which is also how an agent keeps a card in Doing. The agent's move
+    Doing, which is also how an agent keeps a card in Doing; so is the claim's
+    move to Doing still waiting for its ack (_claim_brings). The agent's move
     of a green card is held on the card as move_after under its claim, or while
     its lane's operator's list keeps it green (_live_listed), saved with it,
     and made the moment the card stops being green: when its reply is posted
@@ -6947,6 +6983,11 @@ def _green_move(q: Query, b: dict, to: str | None):
     stand (_section_fields), since that flag is the agent's own to turn off
     first. Callers hold _lock."""
     dropped = b.pop("move_after", None) is not None
+    # and so does the claim's move to Doing still waiting for its ack
+    # (_claim_brings, _post_ack): this move is newer
+    rec = (_state.get("ack") or {}).get(b.get("project", "facilitator"))
+    if rec and rec.get("box") == b["id"] and rec.pop("doing", None):
+        dropped = True
     answer = None
     if to is not None and q.agent and _green_now(b):
         working = _flag_live(b)
@@ -7015,12 +7056,12 @@ def _rest(b: dict) -> str:
 
 def _shown(b: dict) -> str:
     """The one value a card's color and sort come from: the masks first (the
-    the person's shelf, then the lane's held claim), then the machine state. deferred
+    the person's shelf, then the lane's confirmed claim: _claim_paints), then the machine state. deferred
     wears working's green, rest wears queued grey, and note stays explicit for
     the page to paint with working's green. Docked adds no mask: it keeps these
     colors, and an older page that ignores the flag still puts it in Doing."""
     s = ("done" if b["done"] else "parked" if b.get("parked", False)
-         else "working" if _state["busy"].get(b.get("project", "facilitator")) == b["id"]
+         else "working" if _claim_paints(b)
          else b["state"])
     return {"deferred": "working", "rest": "queued"}.get(s, s)
 
@@ -7412,9 +7453,10 @@ def _release_unacked() -> None:
     """The short clock behind confirmed delivery: a claim whose token never came
     back through /ack went into a dead connection, so after ACK_GRACE the box
     goes back to the FRONT of its lane's queue, the same move the 15 minute
-    steal-back makes. The card falls back to the queued grey the moment the
-    claim mask lifts: beneath a claim the state is the "queued" a message from the reader
-    put it in, never yellow.
+    steal-back makes. The card was never painted by the claim, which paints
+    only once confirmed (_claim_paints), and never moved by it (_claim_brings):
+    it stays in the "queued" grey a message from the reader put it in, never
+    yellow, in its own section.
 
     Only the claim a token was minted for can be released by it: a record left
     behind by a claim that already ended is stale bookkeeping, not a release.
@@ -7445,7 +7487,8 @@ def _sweep(persist: bool = True) -> bool:
     (_expire_lists) takes its lane's flags down, a flag whose lane's agent has
     gone quiet (_lane_flags_live) comes down, and a card whose flag is not live
     leaves the green states, deferred handing its turn over on the way out (a
-    claim still held keeps showing green through _shown's mask regardless).
+    confirmed claim still held keeps showing green through _shown's mask
+    regardless).
     Runs every second on the board clock and at /state and /wait, exactly
     where the ack clock is swept, so a drop or an expiry lands within about a
     second whether or not anything reads the board, inside /working and
@@ -8289,7 +8332,7 @@ def _phone_box(b: dict) -> dict:
         "replyId": b.get("reply_id", ""),
         "replyTs": b.get("reply_ts", 0),
         "answered": _answered_out(b.get("answered"), b.get("project", "facilitator")),
-        "writing": _state["busy"].get(lane) == b["id"],
+        "writing": _claim_paints(b),
         "bg": _flag_live(b), "state": _shown(b),
         # when the card turned green, 0 while it is not: the pages show the time
         # since it, in place of the spinner, after the spinner's first two minutes
@@ -8667,7 +8710,7 @@ def _ui_state() -> dict:
                 "turnTs": b.get("turn_ts", 0),
                 **_sound_reading(b),
                 "engine": b.get("engine", "claude"),
-                "writing": st["busy"].get(b.get("project", "facilitator")) == b["id"],
+                "writing": _claim_paints(b),
                 # green only while the flag is up and the lane's agent is
                 # in touch: an agent that stopped cannot keep a card green
                 "bg": _flag_live(b),
@@ -10537,11 +10580,12 @@ def _wait_poll(project: str):
             if bid is not None:
                 _state["inbox"].remove(bid)
                 box = _box(bid)
-                was = _green_now(box)
                 _state["busy"][project] = bid
-                # the claim turns the card green, which brings it to Doing, unless
-                # the person put it away after writing to it, or on a reminder
-                _lit(box, was, claim=True)
+                # the claim brings the card to Doing, unless the person put it
+                # away after writing to it, and always on a reminder. It moves
+                # as the claim turns it green, which is once /ack confirms the
+                # claim (_claim_paints), so the move waits on the ack record
+                doing = _claim_brings(box)
                 _state["claimed"][project] = [m["mid"] for m in box["pending"]]
                 # and the widget messages waiting on it, which the claim hands
                 # over beside them and never among them
@@ -10580,7 +10624,8 @@ def _wait_poll(project: str):
                 # record per lane says everything about it
                 token = secrets.token_hex(6)
                 _state["ack"][project] = {"box": bid, "token": token,
-                                        "ts": time.time(), "confirmed": False}
+                                        "ts": time.time(), "confirmed": False,
+                                        **({"doing": True} if doing else {})}
                 # that a receipt was minted, never the receipt itself
                 _debug("claim", bid, project=_lane_word(project), token=bool(token))
                 _save()
@@ -10617,7 +10662,8 @@ def _wait_poll(project: str):
                 # where it stays while the agent answers: the agent decides
                 # whether its reply needs them and brings the card back to
                 # Doing when it does. Only on a claim on a card in a section
-                filed = _section_of(box)
+                # that it stays in, never on one the ack brings to Doing
+                filed = None if doing else _section_of(box)
                 if filed:
                     payload["filed"] = filed
                 # what the person typed in the card's widget, in a list of its
@@ -12294,7 +12340,8 @@ def _post_send(q: Query, text: str):
 # never see a post: the transcript keeps each as a row of its own kind,
 # reminder, which none of them reads. The card keeps its section and its colour
 # while a post waits; the claim that hands it over turns the card green as any
-# claim does, and so brings it to Doing from Done, Docked or Deferred (_lit).
+# claim does, once confirmed, and so brings it to Doing from Done, Docked or
+# Deferred then (_claim_brings).
 # The agent's reply to that claim brings it to Doing again if it left Doing
 # meanwhile (_to_doing), and then makes any move the agent asked for under the
 # claim (_move_after). A board from before kept a reminder's post among the
@@ -15065,7 +15112,9 @@ def _post_ack(q: Query, text: str):
     # the other half of the hand-off: the token /wait handed out
     # comes back here and the provisional claim becomes a real one.
     # Nothing else about the claim changes, so a confirmed claim is
-    # exactly what /fresh, /reply and the steal-back always saw
+    # exactly what /fresh, /reply and the steal-back always saw. The
+    # card turns green here (_claim_paints), in the same save as its
+    # messages turn read, and the claim's move to Doing lands with it
     lane = q.one("project", "facilitator")
     if lane not in LANES:
         return 400, {"error": "unknown project"}
@@ -15082,6 +15131,12 @@ def _post_ack(q: Query, text: str):
             # the 90 second clock, stolen back, replied to or dismissed
             return 409, {"error": "claim no longer held"}
         rec["confirmed"] = True
+        # the move /wait decided on (_claim_brings), unless a move of the
+        # card's since let it go (_green_move)
+        if rec.pop("doing", None):
+            box = _box(rec["box"])
+            if box is not None:
+                _to_doing(box)
         _debug("ackok", rec["box"], project=_lane_word(lane), token=bool(token))
         _log("ack", rec["box"], f"{lane} confirmed delivery")
         _save()
