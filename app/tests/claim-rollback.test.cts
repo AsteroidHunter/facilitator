@@ -229,7 +229,10 @@ test("a card handed to a listener that never reads comes back, and its token goe
     });
   });
   const claimed = await stateUntil(s => s.busy.facilitator === "m2", 3000, "the deaf listener was never handed the card");
-  assert.equal(claimed.boxes.find(b => b.id === "m2")!.state, "working");
+  // a claim paints its card green only once /ack confirms it (server.py _claim_paints):
+  // the hand-off nobody confirmed leaves the card in the queued grey all along
+  const held = claimed.boxes.find(b => b.id === "m2")!;
+  assert.deepEqual([held.state, held.writing], ["queued", false], "an unconfirmed claim painted the card green");
   const back = await stateUntil(s => s.busy.facilitator === null && s.boxes.find(b => b.id === "m2")!.queuePos === 1,
     (ACK_GRACE_S + 6) * 1000, "the unconfirmed hand-off never came back");
   assert.equal(back.boxes.find(b => b.id === "m2")!.state, "queued", "the card came back yellow or green rather than queued grey");
