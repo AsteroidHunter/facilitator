@@ -3218,8 +3218,8 @@ function questionRows(pool: HostBox[]){
 // the node a ticket row stands in the list as: the row itself, or for a question card
 // a .qkid holding it (card-tokens.css draws the step-in and the line). node is the
 // one it stood in before, kept when it is still a .qkid. the .qkid carries the row's
-// data-id, so the Mac's glide moves it, line and all, and each page's .trow keeps
-// its clipping while the line is drawn outside it
+// data-id, so the Mac's glide moves it, line and all, and the line is the .qkid's
+// own drawing, outside the row
 function questionNode(row: HTMLElement, kid: { last: boolean } | null, node: HTMLElement | null = null): HTMLElement {
   if (!kid) return row;
   const wrap = node && node.classList.contains("qkid") ? node : document.createElement("div");

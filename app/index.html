@@ -3061,10 +3061,13 @@
   .ccard.wait{background:var(--green-bg); border-color:var(--line)}  /* answered: theirs */
   .ccard.donec{background:var(--green-bg); border-color:var(--line); opacity:.7}
   /* the working shimmer, kept identical to the iterated version: a
-     full width soft wash crossing the row, transform driven, only while green */
+     full width soft wash crossing the row, transform driven, only while green.
+     the row clips nothing (the pin stands in the margin), so the row's inner box
+     clips the wash. it takes no z-index, so the open row's shade above it still
+     falls over it, as it did when the wash was the row's own ::after */
   .trow.working > .trowin{position:relative; overflow:hidden; border-radius:inherit}
   .trow.working > .trowin::after{
-    content:""; position:absolute; inset:0; z-index:1;
+    content:""; position:absolute; inset:0;
     background:linear-gradient(90deg, transparent 0%, rgba(255,255,255,.55) 50%, transparent 100%);
     animation:ticket-working-shimmer 1.6s linear infinite;
     will-change:transform; pointer-events:none;
@@ -13841,7 +13844,7 @@ if (FOCUS){
     if (!row || e.button !== 0) return;
     if (!pinZone(row, e.clientX, e.clientY)){
       // the paper between the pin and the ticket opens nothing
-      if (e.target.closest?.(".pinmark")){ e.stopPropagation(); e.preventDefault(); }
+      if ((e.target).closest?.(".pinmark")){ e.stopPropagation(); e.preventDefault(); }
       return;
     }
     e.stopPropagation();

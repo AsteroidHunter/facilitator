@@ -201,11 +201,12 @@
 .topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin:not(.timed){position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
 
 /* A pinned ticket wears a small grey pin in the paper just left of it, centred on the
-   ticket's middle, which is also its title's middle. The pin is the row's .pinmark, a
-   box that reaches from the pin to the ticket's edge so the pointer going to the pin
-   stays on the row (on the Mac it takes the pointer, which no ticket in Done lets it), and the pin is its ::before. The row takes no room for it, and a
-   row clips nothing at its edge (the working shimmer and the Omni light are clipped by
-   their own boxes), so the pin shows in the margin. The Mac also shows it, fainter,
+   ticket's middle, which is also its title's middle. The pin is the ::before of the
+   row's .pinmark, a box that reaches from the pin to the ticket's edge so the pointer
+   going to the pin stays on the row (on the Mac it takes the pointer, which no ticket
+   in Done lets it). The row takes no room for it, and a row clips nothing at its edge
+   (the working shimmer and the Omni light are clipped by their own boxes), so the pin
+   shows in the margin. The Mac also shows it, fainter,
    on the row the pointer is over (a ticket in Done never wears one: its bin is what
    shows in that paper), and darker while the pointer is on it itself (.pinhot, set by
    the list's own pointer script, which also finds a press on it): a press there pins
@@ -355,7 +356,7 @@
    shade in the hole along the crease, drawn by the row's .trowin::before since
    the row's own two pseudo elements are the ticket and the flap.
    a ready-to-test row is never a working row, so these never meet the working
-   shimmer that also draws in ::after */
+   shimmer, which draws in the inner box's ::after */
 :root{--fold:16px}
 .trow.testc{
   -webkit-background-clip:text; background-clip:text;
