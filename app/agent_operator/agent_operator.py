@@ -167,7 +167,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "49"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "50"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
                                 # the app puts in its folder; one before it kept them in the app's agent host
@@ -657,6 +657,8 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
         if connected is not True:
             note(rec, "connected to the board")
             write_state(rec, True)
+            if lanes is not None:
+                lanes.live_resend()     # the board may have forgotten every list of cards with work running
         connected = True
         asks = said.get("asks") if isinstance(said.get("asks"), list) else []
         answers = []

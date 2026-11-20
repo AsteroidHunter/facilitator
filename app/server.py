@@ -338,7 +338,12 @@ Endpoints:
                                expires on its own and the flag goes with it.
                                v=0 and that expiry are also where a turn
                                deferred by a reply under the flag is handed
-                               over
+                               over. Kept for agents and operators from
+                               before /live-work: on a lane whose operator
+                               sends its list of cards with work running it
+                               changes nothing and says so ({ok, ignored:
+                               true, why}), since that list keeps the
+                               green; it works as above on every other lane
   POST /worker-card?project=LANE&box=ID&agent=NAME -> the lane's agent names
                                the card the next subagent it starts is for,
                                one call right before it starts one: the
@@ -373,10 +378,47 @@ Endpoints:
                                key. Counts as the lane in touch, and is sealed
                                for this Mac's operator
                                (operator_link.SEALED_ROUTES)
+  POST /live-work?project=LANE -> the lane's operator tells the board, whole,
+                               which cards of the lane have work running (a
+                               subagent tied to the card, a finished
+                               subagent's result not posted yet, a message
+                               turn of the agent's own that holds no claim):
+                               the board makes exactly those cards' flags up
+                               and every other card of the lane's down, so
+                               the operator, not the agent, decides which
+                               cards are green. A card under the lane's claim
+                               is green by the claim and is not on the list.
+                               The body is JSON, {"run": 16 to 64 hex
+                               characters, made once per operator start,
+                               "seq": a whole number from 1, counted per lane
+                               within a run, "cards": [ids, at most 500; an
+                               empty list is none]}. Answers {"ok": true,
+                               "cards": [the ids it took: cards of the lane on
+                               the board, sorted]}, or {"ok": true, "stale":
+                               true} for the same run with a seq no higher
+                               than the last one taken, which changes
+                               nothing. A lane that has had a list is listed:
+                               its cards' green follows the list, which
+                               lapses LANE_QUIET after the last one (the
+                               operator sends again at every change and every
+                               30 seconds), and /working changes nothing
+                               there. Kept in memory only: a restart of the
+                               board forgets it until the next one comes.
+                               400 for no project, a project not on the
+                               board or a body of another shape; 403 for a
+                               page, for an agent without the operator's mark
+                               once the board asks for its key, and on the
+                               board's own port for a project that lives on a
+                               paired server. Counts as the lane in touch,
+                               and is sealed for this Mac's operator
+                               (operator_link.SEALED_ROUTES); the agent door
+                               lets it through by project=
   POST /ping?box=ID         -> kept for agents from before the lane rule: it
                                changes nothing on the card and, like any
                                request an agent makes on its lane's cards,
-                               keeps the lane in touch
+                               keeps the lane in touch (on a lane whose
+                               operator sends /live-work that no longer
+                               matters to a card's green)
   POST /testing?box=ID&v=1|0 -> raise or lower the ready-to-test marker: a
                                durable per-card flag the agent sets once a
                                delivered change is actually available for the
@@ -3555,6 +3597,9 @@ OP_KEEP = 4000                  # the soft cap the count is trimmed toward, olde
 OP_ASK_MAX = 32                 # receipts one reading of the board may ask after
 OP_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
 LANE_QUIET = 600.0   # seconds a lane's agent may go unheard before its working cards stop counting as green
+LIVE_WORK_MAX = 500     # cards one /live-work list may name
+LIVE_ID_MAX = 64        # characters of a card id in a /live-work list
+LIVE_RUN = re.compile(r"[0-9a-f]{16,64}")   # a /live-work run: once per operator start, the same for all its lanes
 # view pages a project may hold at once. A page is four short fields, so the cap
 # is not about disk: it is what keeps the switcher at the foot of the workspace a
 # row of dots a hand can hit rather than a strip nobody can aim at
@@ -3672,6 +3717,12 @@ AGENT_MAX = 200
 # the lane's operator takes it as a subagent starts (POST /worker-card/take). Runtime only: a board
 # restart forgets it, and that subagent keeps the card of the turn it started in
 _worker_cards: dict = {}
+# lane -> {"run", "seq", "at"}: the last list of cards with work running the lane's operator sent (POST
+# /live-work), with the clock it came on (_lane_now). A lane that has an entry is listed: the green of its
+# cards follows the list (_flag_live), which lapses LANE_QUIET after the last one (_expire_lists). Runtime
+# only, like _lane_heard: a board restart forgets it, and each lane falls back to its cards' saved flags and
+# the lane being in touch until its operator sends its list again
+_live_work: dict = {}
 # the listeners that keep listening through their agent's turn (/wait keep=ACK, the
 # operator's), per lane and per claim they name by its receipt: how many such
 # /waits are open ({ack: count}), and when the last one ended ({ack: time}, on
@@ -3721,7 +3772,7 @@ LANE_ROUTES = {
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
     "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/snooze": "box", "/schedule/edit": "box", "/schedules/all": "project",
     "/work-done": "box", "/crash": "box", "/worker-card": "project", "/worker-card/take": "project",
-    "/sound": "box",
+    "/live-work": "project", "/sound": "box",
 }
 
 
@@ -4246,7 +4297,7 @@ def _sync_lane_registries() -> None:
         if lane and lane not in kept:
             kept.append(lane)
     LANES = tuple(kept)
-    for registry in (_waiters, _last_wait, _agent_names, _lane_heard, _keepers, _keep_ended):
+    for registry in (_waiters, _last_wait, _agent_names, _lane_heard, _keepers, _keep_ended, _live_work):
         for lane in [lane for lane in registry if lane not in LANES]:
             del registry[lane]
     for lane in LANES:
@@ -6582,28 +6633,41 @@ def _pages(project: str) -> list:
 #                           moment the work ends (green)
 #                 yours     an unanswered reply awaits the reader (yellow)
 #                 rest      nothing pending either way (grey)
+# The flag is the lane's operator's to raise and lower, not the agent's: it
+# sends the whole list of the lane's cards with work running (POST /live-work,
+# _post_live_work) at every change and every 30 seconds, and the board makes
+# exactly those cards' flags up (_raise_flag) and the rest of the lane's down.
+# A lane whose operator never sent a list keeps the old rule (/working, and the
+# flag held while the lane's agent is in touch), so an older operator works.
 # event           /send                    -> clears parked, then queued; a
 #                                          live flag keeps its
 #                                          green, and a deferred turn dies:
 #                                          the reader has answered
 #                 /reply                   -> yours; flag still live ->
 #                                          deferred; leftover msgs -> queued
-#                 /working v=1             -> working (note/deferred stay)
-#                 flag drop, or the lane   -> deferred hands its turn over and
-#                 quiet for LANE_QUIET        lands yours; working/note land at _rest
+#                 flag raised (the list, or -> working (note/deferred stay)
+#                 /working v=1 on a lane
+#                 with no list)
+#                 flag drop (the list leaves -> deferred hands its turn over and
+#                 the card, /working v=0 on   lands yours; working/note land at _rest
+#                 a lane with no list), or
+#                 the list lapsed, or an
+#                 unlisted lane quiet for
+#                 LANE_QUIET
 #                 /dismiss                 -> _rest, a live flag excepted
 # _rest, the landing rule: pending -> queued, never touched -> new, ball
 # "you" -> yours, else rest. Expiry is swept every second by the board clock
 # and again at /state and /wait, beside the unacked-claim clock, by /working
-# itself and when a quiet lane is heard again (_heard).
+# and /live-work themselves and when a quiet lane is heard again (_heard).
 # A card that turns green, by its raised flag or its lane's claim, leaves
 # Done, Docked or Deferred for Doing in that same move (_lit), and stays in
 # Doing when its flag's green ends. The person's own press always works: a
 # card they put in a section while it is green moves there at once and stays
 # green there, and a card they put away after their last words stays there
 # when the claim takes it (_lit). Only the agent's move of a green card waits:
-# held under its claim and made after its reply, refused under a live flag
-# (_green_move, _move_after). A reply that lands on a card in a section is the
+# held under its claim and made after its reply, held too while its lane's list
+# keeps it green and made when it leaves the list, refused under a live flag of
+# a lane with no list (_green_move, _move_after). A reply that lands on a card in a section is the
 # agent's to judge: it brings the card back to Doing when the reply needs the
 # person (/doing, or doing=1 on /reply).
 
@@ -6612,13 +6676,69 @@ def _pages(project: str) -> list:
 GREEN = ("working", "note", "deferred")
 
 
+def _lane_flags_live(lane: str) -> bool:
+    """Whether the flags of the lane's cards count now. On a lane whose
+    operator sends its list of cards with work running (_live_work, POST
+    /live-work) they count while that list is in force: it came within
+    LANE_QUIET, which the operator's next one, at every change and every 30
+    seconds, renews. On every other lane they count while its agent is in touch
+    (_lane_in_touch). Callers hold _lock."""
+    listed = _live_work.get(lane)
+    if listed is not None:
+        return _lane_now() - listed["at"] < LANE_QUIET
+    return _lane_in_touch(lane)
+
+
+def _live_listed(lane: str) -> bool:
+    """The lane's operator has sent its list of cards with work running, and
+    it is in force (_lane_flags_live): the lane's green follows that list, so
+    the agent raises and lowers no flag (/working changes nothing) and its move
+    of a green card is held, never refused. Callers hold _lock."""
+    listed = _live_work.get(lane)
+    return listed is not None and _lane_now() - listed["at"] < LANE_QUIET
+
+
 def _flag_live(b: dict) -> bool:
-    """The card's working flag is on and its lane's agent is in touch
-    (_lane_in_touch): what keeps a card green. A lane quiet for LANE_QUIET
-    takes the flag down with the green (_sweep), so an agent that joins the
-    lane later cannot turn green a card it never worked on; only /working
-    raises it. Callers hold _lock."""
-    return bool(b.get("flag")) and _lane_in_touch(b.get("project", "facilitator"))
+    """The card's working flag is on and counts (_lane_flags_live): what keeps
+    a card green. On a lane with its operator's list the list raises and
+    lowers the flag and keeps it while it is in force; on any other the flag
+    is the agent's (/working), and a lane quiet for LANE_QUIET takes it down
+    with the green (_sweep), so an agent that joins the lane later cannot turn
+    green a card it never worked on. Callers hold _lock."""
+    return bool(b.get("flag")) and _lane_flags_live(b.get("project", "facilitator"))
+
+
+def _expire_lists() -> bool:
+    """A lane's list that no newer one followed for LANE_QUIET lapses: the
+    operator stopped without saying so (Quit sends the empty list at once). The
+    list is forgotten and every flag of the lane comes down, as a quiet lane's
+    do, so the lane's green ends and falls back to today's rule until its
+    operator sends again. True when a flag came down. Callers hold _lock."""
+    lapsed = [lane for lane, one in _live_work.items() if _lane_now() - one["at"] >= LANE_QUIET]
+    for lane in lapsed:
+        del _live_work[lane]
+    moved = False
+    for b in _state["boxes"]:
+        if b.get("flag") and b.get("project", "facilitator") in lapsed:
+            b["flag"] = False
+            moved = True
+    return moved
+
+
+def _raise_flag(b: dict) -> None:
+    """Raise the card's flag, whoever asked (/working v=1 on a lane with no
+    list, the lane's list): the card turns green, a card that was not green
+    comes to Doing and one that was green already, under the claim or an
+    earlier flag, stays where the person put it. The agent has chosen to work
+    on the card, so a move it asked for while it held the card by its claim
+    alone is let go (_green_move); the flag keeps the card green from here.
+    Callers hold _lock and save."""
+    was = _green_now(b)
+    b["flag"] = True
+    _green(b)
+    b.pop("move_after", None)
+    _lit(b, was)
+    _log("working", b["id"], "")
 
 
 def _green(b: dict) -> None:
@@ -6730,7 +6850,8 @@ def _lit(b: dict, was: bool, claim: bool = False) -> None:
 
 
 # what the agent's own move of a green card out of Doing is answered under a live
-# working flag, which refuses it; under its claim alone the move is held. The
+# working flag of a lane with no list from its operator, which refuses it; under
+# its claim alone, or while its lane's list keeps it green, the move is held. The
 # person's move is never held or refused
 GREEN_FLAG_STAYS = ("the card is green: your own move is refused while its working flag is up, "
                     "so turn the flag off first")
@@ -6751,23 +6872,28 @@ def _green_move(q: Query, b: dict, to: str | None):
     Doing brings it back. Every move call lets go of a move pending on the
     card, since it is newer: the person's, the agent's next one, a move back to
     Doing, which is also how an agent keeps a card in Doing. The agent's move
-    of a green card is held on the card as move_after under its claim, saved
-    with it, and made the moment the card stops being green: when its reply is
-    posted or its claim ends without one (_move_after). Under a live working
-    flag (_flag_live) the agent's move is refused with a 409, green true and
-    the card's sections as they stand (_section_fields), since the flag is the
-    agent's own to turn off first. Callers hold _lock."""
+    of a green card is held on the card as move_after under its claim, or while
+    its lane's operator's list keeps it green (_live_listed), saved with it,
+    and made the moment the card stops being green: when its reply is posted
+    or its claim ends without one, or when it leaves the list (_move_after).
+    Under a live working flag (_flag_live) of a lane with no list the agent's
+    move is refused with a 409, green true and the card's sections as they
+    stand (_section_fields), since that flag is the agent's own to turn off
+    first. Callers hold _lock."""
     dropped = b.pop("move_after", None) is not None
     answer = None
     if to is not None and q.agent and _green_now(b):
-        if _flag_live(b):
+        working = _flag_live(b)
+        if working and not _live_listed(b.get("project", "facilitator")):
             answer = 409, {"error": GREEN_FLAG_STAYS, "green": True, **_section_fields(b)}
         else:
             b["move_after"] = {"to": to, "ts": time.time()}
             dropped = True   # the card changed: saved below
+            stays, ends = ("while its work runs", "that work ends") if working \
+                else ("while you answer it", "your answer is posted")
             answer = 200, {"ok": True, "pending": "done" if to == "close" else to,
-                           "note": f"the card stays where it is while you answer it: it moves to "
-                                   f"{MOVE_SECTIONS[to]} when your answer is posted", **_section_fields(b)}
+                           "note": f"the card stays where it is {stays}: it moves to "
+                                   f"{MOVE_SECTIONS[to]} when {ends}", **_section_fields(b)}
     # a pending move let go is saved here, whatever the route does next
     if dropped:
         _save()
@@ -7249,20 +7375,21 @@ def _release_unacked() -> None:
 
 
 def _sweep(persist: bool = True) -> bool:
-    """The lazy clock behind green: a flag whose lane's agent has gone quiet
-    (_lane_in_touch) comes down, and a card whose flag is not live leaves the
-    green states, deferred handing its turn over on the way out (a claim still
-    held keeps showing green through _shown's mask regardless). Runs every
-    second on the board clock and at /state and /wait, exactly where the ack
-    clock is swept, so a drop or an expiry lands within about a second whether
-    or not anything reads the board, inside /working itself, and when a quiet
-    lane is heard again (_heard). Callers hold _lock. Ordinarily it saves and
-    notifies when it moves anything; a route that is already building a
-    larger mutation passes persist=False and includes the sweep in its one
-    final save."""
-    moved = False
+    """The lazy clock behind green: a list a lane's operator sent that lapsed
+    (_expire_lists) takes its lane's flags down, a flag whose lane's agent has
+    gone quiet (_lane_flags_live) comes down, and a card whose flag is not live
+    leaves the green states, deferred handing its turn over on the way out (a
+    claim still held keeps showing green through _shown's mask regardless).
+    Runs every second on the board clock and at /state and /wait, exactly
+    where the ack clock is swept, so a drop or an expiry lands within about a
+    second whether or not anything reads the board, inside /working and
+    /live-work themselves, and when a quiet lane is heard again (_heard).
+    Callers hold _lock. Ordinarily it saves and notifies when it moves
+    anything; a route that is already building a larger mutation passes
+    persist=False and includes the sweep in its one final save."""
+    moved = _expire_lists()
     for b in _state["boxes"]:
-        if b.get("flag") and not _lane_in_touch(b.get("project", "facilitator")):
+        if b.get("flag") and not _lane_flags_live(b.get("project", "facilitator")):
             b["flag"] = False
             moved = True
         if b["state"] in GREEN and not _flag_live(b):
@@ -15360,36 +15487,118 @@ def _post_doing(q: Query, text: str):
         return 200, {"ok": True, "doing": True, **_section_fields(box)}
 
 
+WORKING_IGNORED = ("Facilitator's operator keeps this card green while work for it runs, so this call changes "
+                   "nothing and is no longer needed")
+
+
 def _post_working(q: Query, text: str):
-    # a job runs behind this card: green without a claim, so the
-    # lane stays free, for as long as the lane's agent stays in
-    # touch with the board (_lane_in_touch)
+    """The agent's own flag, kept for agents and operators from before
+    /live-work: a job runs behind this card, green without a claim, so the lane
+    stays free, for as long as the lane's agent stays in touch with the board
+    (_lane_in_touch). On a lane whose operator sends its list of cards with
+    work running (_live_listed) the list raises and lowers every flag, so
+    this changes nothing there, for v=1 and v=0 alike, and says so."""
     bid = q.one("box")
     with _lock:
         box = _box(bid)
         if box is None:
             return 400, {"error": "bad box"}
-        was = _green_now(box)
-        box["flag"] = q.one("v", "1") == "1"
-        if box["flag"]:
-            _green(box)
+        # a list that lapsed is let go first, so a call on its lane works as it does with no list
+        if _expire_lists():
+            _save()
+        if _live_listed(box.get("project", "facilitator")):
+            return 200, {"ok": True, "ignored": True, "why": WORKING_IGNORED}
+        want = q.one("v", "1") == "1"
+        if want:
             # raised, the flag brings a card that was not green to Doing; one
             # that was green already, under the claim or an earlier flag, stays
             # where the person put it. The agent has chosen to work on the card,
             # so a move it asked for while it held the card by its claim alone
             # is let go (_green_move). The flag keeps the card green from here,
             # and the agent's move out of Doing is refused until it is off
-            box.pop("move_after", None)
-            _lit(box, was)
+            _raise_flag(box)
+        else:
+            box["flag"] = False
         # v=0 is one of the two ways out of green, so the sweep runs
         # right here and a deferred turn is handed over at once. v=1
         # raises the flag again, so a deferred card just keeps
         # waiting, which is what raising it again should mean. This
         # route saves once below, including anything this sweep moves.
         _sweep(persist=False)
-        _log("working" if box["flag"] else "workdone", bid, "")
+        if not want:
+            _log("workdone", bid, "")
         _save()
         return 200, {"ok": True}
+
+
+def _post_live_work(q: Query, text: str):
+    """The lane's operator tells the board, whole, which cards of the lane have
+    work running (POST /live-work, the endpoint text at the top): the cards on
+    the list get their flag raised (_raise_flag, so one in Done, Docked or
+    Deferred comes to Doing and one already green stays where it is), every
+    other card of the lane gets its flag lowered, and the sweep that follows
+    ends the green of each, handing over the turn a reply deferred under it.
+    Ids that are not on the board, are of another lane or are in the Bin are
+    left alone. A list is kept for the lane with its run and seq (_live_work);
+    one of the same run with a seq no higher than the last taken is stale and
+    changes nothing, so a message that arrives late or twice cannot undo a
+    newer one. Saved once, and only when something moved: the operator sends
+    the same list again every 30 seconds, which must not save the board. The
+    operator's alone: its mark is the nonce this Mac's operator sends with its
+    calls (Query.operator), the lane's own key at the agent door; on this
+    board's own port a project that lives on a paired server is refused, as its
+    list comes through its door."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    if not q.operator and _board_lock:
+        return 403, {"error": "only Facilitator's operator tells the board which cards have work running"}
+    project = q.one("project")
+    if not project:
+        return 400, {"error": "name your project with project=YOURLANE"}
+    if project not in LANES:
+        return 400, {"error": f"there is no project {project} on this board"}
+    if q.remote_lane is not None:
+        if q.remote_lane != project:
+            return 403, {"error": "this key is for another project"}
+    elif _lane_server(project):
+        return 403, {"error": "that project's operator is on its server: its list comes through the agent door"}
+    try:
+        told = json.loads(text)
+    except ValueError:
+        told = None
+    run, seq, ids = (told.get("run"), told.get("seq"), told.get("cards")) if isinstance(told, dict) else (None,) * 3
+    if not (isinstance(run, str) and LIVE_RUN.fullmatch(run)):
+        return 400, {"error": "run is 16 to 64 hex characters, made once each time the operator starts"}
+    if not (isinstance(seq, int) and not isinstance(seq, bool) and seq >= 1):
+        return 400, {"error": "seq is a whole number from 1, counted for the lane within one run"}
+    if not isinstance(ids, list) or not all(isinstance(i, str) and 0 < len(i) <= LIVE_ID_MAX for i in ids):
+        return 400, {"error": "cards is the list of the lane's card ids that have work running"}
+    if len(ids) > LIVE_WORK_MAX:
+        return 400, {"error": f"cards names at most {LIVE_WORK_MAX} cards"}
+    listed = set(ids)
+    with _lock:
+        last = _live_work.get(project)
+        if last is not None and last["run"] == run and seq <= last["seq"]:
+            return 200, {"ok": True, "stale": True}
+        _live_work[project] = {"run": run, "seq": seq, "at": _lane_now()}
+        taken, moved = [], False
+        for b in _state["boxes"]:
+            if b.get("project", "facilitator") != project:
+                continue
+            if b["id"] in listed:
+                taken.append(b["id"])
+                if not b.get("flag"):
+                    _raise_flag(b)
+                    moved = True
+            elif b.get("flag"):
+                b["flag"] = False
+                _log("workdone", b["id"], "")
+                moved = True
+        # the sweep ends the green of each card taken off, handing over a deferred turn
+        moved = _sweep(persist=False) or moved
+        if moved:
+            _save()
+        return 200, {"ok": True, "cards": sorted(taken)}
 
 
 def _post_worker_card(q: Query, text: str):
@@ -21012,6 +21221,7 @@ ROUTES = [
     Route("/working", _state_endpoint(_post_working, "text"), methods=["POST"]),
     Route("/worker-card", _state_endpoint(_post_worker_card, "text"), methods=["POST"]),
     Route("/worker-card/take", _state_endpoint(_post_worker_card_take, "text"), methods=["POST"]),
+    Route("/live-work", _state_endpoint(_post_live_work, "text"), methods=["POST"]),
     Route("/ping", _state_endpoint(_post_ping, "text"), methods=["POST"]),
     Route("/testing", _state_endpoint(_post_testing, "text"), methods=["POST"]),
     Route("/park", _state_endpoint(_post_park, "text"), methods=["POST"]),
