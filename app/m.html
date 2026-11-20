@@ -418,7 +418,7 @@
      list, so the ring is the top edge as it is the sides', and the rest of the
      stack, the bottom rim, the inner glow and the outer shadow, is the glass's
      own */
-  #dock .dockbtn, #projmenu, #homesetbtn{
+  #dock .dockbtn, #projmenu{
     box-shadow:
       inset 0 -1px 0 rgba(255,255,255,calc(.45 * var(--qn-edge))),
       inset 0 0 0 1px var(--qn-ring),
@@ -444,9 +444,6 @@
   @property --qn-edge{syntax:"<number>"; inherits:true; initial-value:2}
   #dock .dockbtn.pressed{transform:scale(1.06); --qn-tint:.95; --qn-edge:3;
     transition:transform .3s cubic-bezier(.22,.7,.3,1), --qn-tint .3s cubic-bezier(.22,.7,.3,1), --qn-edge .3s cubic-bezier(.22,.7,.3,1)}
-  #homesetbtn.pressed{transform:scale(1.06); --qn-tint:.95; --qn-edge:3;
-    transition:transform .3s cubic-bezier(.22,.7,.3,1), --qn-tint .3s cubic-bezier(.22,.7,.3,1), --qn-edge .3s cubic-bezier(.22,.7,.3,1)}
-  #homesetbtn.pressed + #homemark{transform:scale(1.06); transition:opacity .3s var(--gentle), transform .3s cubic-bezier(.22,.7,.3,1)}
   /* the open project's name, or Home, centred, cut short with an ellipsis */
   #dock #projbtn{flex:1 1 auto; min-width:0; padding:0 calc(16 * var(--u));
     font:500 calc(15 * var(--u))/1.2 var(--sans)}
@@ -746,20 +743,9 @@
      above the word is taken off the top, so it is the ink that stands centred */
   #homebrand{display:flex; align-items:center; justify-content:center; gap:calc(5 * var(--u)); margin:calc(-4 * var(--u)) 0 calc(16 * var(--u)); padding-bottom:calc(11 * var(--u));
     font:700 calc(36 * var(--u))/1.1 var(--inter); letter-spacing:-.02em; color:var(--ink)}
-  /* the squid's box, the squid's own size, so the word keeps its place whatever the squid does. each time home is
-     switched to, the squid turns and the Settings button's glass comes round it (homeSquidArrive, card-logic.js),
-     and ten seconds on the glass goes again. the glass is one round button, 1.6 times the squid's drawn height as
-     the dock's is (48px round a 30px squid), in the dock's glass, centred on the squid and under it; it is hidden,
-     and takes no press, until the box is .asbutton */
-  #homemarkbox{position:relative; flex:none; display:block; width:calc(37 * var(--u)); height:calc(29 * var(--u))}
-  #homemark{position:relative; display:block; width:100%; height:100%; background:center / contain no-repeat;
-    opacity:0; transition:opacity .3s var(--gentle), transform .5s var(--gentle); pointer-events:none}
+  #homemark{flex:none; width:calc(37 * var(--u)); height:calc(29 * var(--u)); background:center / contain no-repeat;
+    opacity:0; transition:opacity .3s var(--gentle)}
   #homemark.on{opacity:1}
-  #homesetbtn{--home-set:calc(42 * var(--u)); position:absolute; box-sizing:border-box; margin:0; padding:0;
-    width:var(--home-set); height:var(--home-set); left:calc(50% - var(--home-set) / 2); top:calc(50% - var(--home-set) / 2);
-    border-radius:50%; cursor:pointer; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; visibility:hidden; pointer-events:none;
-    transition:transform .5s var(--gentle), --qn-tint .5s var(--gentle), --qn-edge .5s var(--gentle)}
-  #homemarkbox.asbutton #homesetbtn{visibility:visible; pointer-events:auto}
   #homebrandcopy{position:relative; display:inline-block}
   #homebrandname{display:block}
   #homeversion{position:absolute; top:calc(100% - 1px); left:1px; font:500 calc(10 * var(--u))/1.1 var(--inter);
@@ -2391,7 +2377,7 @@ for (const type of ["gesturestart", "gesturechange"])
          reserves its finished size even before its first reading; the limits box
          is drawn from its last kept reading and is only as tall as its rows -->
     <section id="home" aria-label="Home"><div id="homestack">
-      <div id="homebrand"><span id="homemarkbox"><button id="homesetbtn" class="qn-glass" type="button" aria-label="Settings" aria-haspopup="true"></button><span id="homemark" aria-hidden="true"></span></span><span id="homebrandcopy"><span id="homebrandname">Facilitator</span><span id="homeversion"></span></span></div>
+      <div id="homebrand"><span id="homemark" aria-hidden="true"></span><span id="homebrandcopy"><span id="homebrandname">Facilitator</span><span id="homeversion"></span></span></div>
       <div id="homeplot"></div><div id="homelimits" hidden></div>
     </div></section>
   </main>
@@ -4929,7 +4915,7 @@ function glassPress(btn){
   };
 }
 const rowPresses = [];
-for (const btn of document.querySelectorAll("#dock .dockbtn, #homesetbtn")){
+for (const btn of document.querySelectorAll("#dock .dockbtn")){
   const glass = glassPress(btn);
   rowPresses.push(glass);
   btn.addEventListener("pointerdown", glass.press);
@@ -5144,7 +5130,6 @@ function brandVersion(version){
   brandPaint(b);
 }
 function setHome(on){
-  const switched = !!on && !homeOpen;   // the person has come to home, not stayed on it
   homeOpen = !!on;
   try {
     if (homeOpen) localStorage.setItem(HOME_KEY, "1");
@@ -5154,10 +5139,6 @@ function setHome(on){
   syncMenuAvailability();
   house.classList.toggle("on", homeOpen);
   house.setAttribute("aria-pressed", String(homeOpen));
-  // the home page's squid turns into the Settings button for ten seconds after each switch to home
-  // (homeSquidArrive, card-logic.js), and is the plain squid the moment home is left
-  if (switched) homeSquidArrive();
-  else if (!homeOpen) homeSquidLeave();
   clearInterval(homeTimer);
   homeTimer = null;
   clearInterval(limitsTimer);
@@ -5177,9 +5158,11 @@ function setHome(on){
   if (!homeOpen) cardTrailSaw();   // the card the board comes back to is a step; home is none
 }
 // the house is a place, like a tab: pressing it while home is up changes
-// nothing, unless the panel could not be loaded, when it asks again
+// nothing, unless the panel could not be loaded, when it asks again. coming to
+// home turns the squid in the dock once (squidHome, card-logic.js); only this
+// press does, so a page that loads on home or is put back on it does not
 house.addEventListener("click", () => {
-  if (!homeOpen) setHome(true);
+  if (!homeOpen){ setHome(true); squidHome(); }
   else if (!homePanel) homeShow();
 });
 // put back once the whole script has run, as the board does, unless a
@@ -5965,12 +5948,10 @@ page.addEventListener("click", e => {
   if (e.target === page && drawerOpen() && !suppressCardDrawerClick) closeDrawer();
 });
 // the two circles at the ends of the row: the ticket brings the card list, as
-// a pull from the left edge does, and again shuts it; the squid brings the
-// settings, which nothing else does but the home page's own squid, for the ten
-// seconds after home is switched to, while it is the same button
+// a pull from the left edge does, and again shuts it; the gear brings the
+// settings, which nothing else does
 document.getElementById("tikbtn").addEventListener("click", () => { if (drawerOpen()) closeDrawer(); else openDrawer(); });
 document.getElementById("setbtn").addEventListener("click", () => showMenu(settings));
-document.getElementById("homesetbtn").addEventListener("click", () => showMenu(settings));
 let cancelMenuDrag;
 {
   const EDGE = 28;    // how far in from an edge a pull may begin

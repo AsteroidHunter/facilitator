@@ -92,7 +92,6 @@ function macPage(stored: Record<string, string> = {}) {
     fetch: async () => ({ ok: false }),   // the Profile section's reading, not under test here
     feedbackBox: () => ({ setReady() {} }),   // the feedback box above the switch, tested in feedback-box.test.cts
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),   // the bar's bug and its sheet, tested there too
-    glassPress: () => ({ press() {}, release() {} }),   // the home squid's press, tested in home-squid.test.cts
     controlShiftEnter: () => false, bareControlEnter: () => false,
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},   // the curse words switch, tested in curse-words-switch.test.cts
     settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }),   // the Default orchestrator section's picks and auto-handoff field, not under test here

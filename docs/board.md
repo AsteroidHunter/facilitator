@@ -51,7 +51,7 @@ In either view a click on a card closes the sheet and shows that card, in its pr
 
 The Home button at the left of the top bar opens the home page, above every project. A board with no project open starts there. The phone has the same page, opened from Home at the top of its project list.
 
-Each time you switch to the home page, the big squid beside "Facilitator" turns around as the squid in the top bar does and becomes a Settings button where it stands: the same round glass around it. Click or tap it to open Settings, as the one in the bar does. Ten seconds after you switched to home the glass fades away and it is the plain squid again; going from home to a project and back to home starts the ten seconds over. With reduced motion asked for in your system, nothing turns or fades: it is the button at once and the plain squid again after the ten seconds. A page that loads on the home page shows the plain squid until you switch to home.
+The squid on the Settings button (at the right end of the top bar, and in the bottom row on the phone) turns around once as the board opens, and again each time you switch to the home page: with the Home button or its key (Command + 0), or on the phone with Home at the top of the project list. A turn that is still playing is not started over, a board that opens on the home page turns it once, and with reduced motion asked for in your system it does not turn. The big squid beside "Facilitator" on the home page stays still.
 
 The left half lists your projects. Click one to open its board (a closed one opens again). "Open a new folder" opens the board's folder picker and adds the folder you choose as a project.
 
