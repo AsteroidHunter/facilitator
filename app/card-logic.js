@@ -6903,7 +6903,9 @@ function dropSent(el){
 
 // ---- the agent writing ---------------------------------------------------------------------
 // while the card's agent is writing words for it (the board's agentTyping names the
-// card: the words of the agent's message are coming in through the operator), a sign
+// card: the words of the agent's message are coming in through the operator, or the board
+// holds the agent's own reply back for the sign's minimum, REPLY_SIGN_MIN in server.py,
+// so a reply posted by the agent itself shows it too), a sign
 // stands under the reader's last message, the newest bubble at the foot, as a
 // messaging app shows the other side typing: a symbol turning through · ✢ ✳ ✶ ✻ ✽ and
 // back, a word and an ellipsis, as "✻ Drafting …", the same on the desktop and on the
@@ -6928,7 +6930,11 @@ function dropSent(el){
 // reading gives it
 function agentTypingOn(state, b){
   const named = state ? state.agentTyping : null;
-  return !!named && typeof named === "object" && named[b.project || "facilitator"] === b.id;
+  if (!named || typeof named !== "object") return false;
+  // a lane names the one card its agent writes on by its id, and a list of them when the
+  // board holds the replies of more than one card back to show the sign
+  const on = named[b.project || "facilitator"];
+  return Array.isArray(on) ? on.includes(b.id) : on === b.id;
 }
 function sentTyping(el, on, b){
   if (!el) return;

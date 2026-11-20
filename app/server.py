@@ -1949,6 +1949,19 @@ Endpoints:
                                card's project on the board is refused (409,
                                nothing stored). Only an agent's reply asks
                                (see question cards).
+                               The typing sign comes before every reply, the
+                               operator's and an agent's own alike: while a
+                               page listens and the card has the reader's
+                               message waiting, the call is answered once the
+                               sign has stood for REPLY_SIGN_MIN seconds (the
+                               pages draw it from agentTyping, as for the
+                               operator's words), counted from the operator's
+                               first words under the claim or from the call;
+                               a reply that finds it stood long enough is
+                               answered at once, and replies in a row on one
+                               card keep their order and share one wait. The
+                               whole request is checked again when the wait
+                               is over (see _reply_sign_step).
   POST /release?box=ID[&claim=ACK] -> the lane's claim on the card is let go
                                with nothing posted, for an agent the operator
                                runs whose turn ended with no reply to post.
@@ -1969,7 +1982,9 @@ Endpoints:
                                name the card (agentTyping) until
                                AGENT_TYPING_HOLD passes with no word more,
                                which the pages draw as a turning symbol and
-                               a word under the person's last message. claim
+                               a word under the person's last message; the
+                               board names a card the same way while it holds
+                               a reply back for that sign (see /reply). claim
                                is the claim's receipt, as on /release.
                                Nothing is saved. 409
                                (held false) when the lane holds no claim on the
@@ -3667,14 +3682,47 @@ _keep_ended: dict = {}
 LISTENER_TOUCH = 60.0   # seconds after such a /wait ends that its listener still counts as in touch
 KEEP_MAX = 64           # characters of a receipt a /wait names; a receipt is 12
 # the card each lane's agent is writing words on, the receipt of the claim it was
-# said under, and when the operator last said so (POST /agent-typing): {lane: (card,
-# receipt, epoch seconds)}, runtime only. The readings name the card for
+# said under, when the operator last said so (POST /agent-typing) and, on the
+# monotonic clock, when it first said so under that claim: {lane: (card, receipt,
+# epoch seconds, since)}, runtime only. The readings name the card for
 # AGENT_TYPING_HOLD after that, while that claim is still the lane's
 # (_agent_typing_reading). The operator says it at most once a second while the
 # words come (lanes.py, TYPING_EVERY), so the hold rides over the gaps between its
 # calls and runs out soon after the last word
 _agent_typing: dict = {}
 AGENT_TYPING_HOLD = 2.0
+
+# the sign before every reply. A reply reaches a card two ways: the operator
+# posts the agent's last message of a turn, after the words came in (the sign
+# stood while they did), and an agent posts one itself with POST /reply, which
+# used to land at once with no sign. Both are POST /reply, so the board holds
+# the step itself (_reply_sign_step): a reply for a card with the reader's
+# message waiting lands only once the sign has stood for REPLY_SIGN_MIN seconds,
+# counted from the operator's first words under the claim, or from the reply's
+# own arrival when none came. The sign is the one the pages draw for the
+# operator's words (the reading's agentTyping, _agent_typing_reading), so the
+# Mac board and the phone show it, and turn the page when the reply lands,
+# the same either way. The hold is kept in the endpoint (_endpoint), which asks
+# the route again after the wait, so no thread sleeps and the board's lock is
+# never held across it. Replies on one card land in the order they came, each
+# as soon as the sign's minimum is over and the ones before it have landed, so
+# a run of quick replies shares one sign and one wait. Nothing is held when no
+# page is listening (_streams_open), or no message of the reader's waits on the
+# card (the pages have no bubble to stand the sign under).
+REPLY_SIGN_MIN = 1.5      # seconds the sign stands, at least, before a reply lands
+REPLY_SIGN_POLL = 0.05    # seconds a reply behind another on its card waits before asking again
+REPLY_SIGN_LEASE = 30.0   # seconds past its end that a sign nobody asks under is dropped (requests cut off)
+# {card: {"since": monotonic seconds the sign first stood, "line": [place, ...]}}: the
+# cards whose reply is being held back, and the places of the requests waiting
+# on each, in the order they came. Runtime only
+_reply_signs: dict = {}
+
+
+class _Hold:
+    """What a route answers to be asked again after seconds: the endpoint
+    waits without holding a thread or the board's lock, then runs it again."""
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
 
 
 # ---- the lane's agent in touch ---------------------------------------------------
@@ -8144,15 +8192,30 @@ def _agent_typing_reading() -> dict:
     ago, under the claim the lane holds now. The reply landing ends that claim,
     so the sign goes with the reply, and a claim made on the card after it has a
     receipt of its own, so what was said under the last one shows nothing.
-    Callers hold _lock."""
+    The cards whose reply the board holds back to show the sign (_reply_signs)
+    are named too, whoever is posting them and whether or not the lane holds the
+    card: a lane with more than one such card names a list of them, in the order
+    they were put in, where one card is named by its id alone. Callers hold
+    _lock."""
     now = time.time()
-    out = {}
-    for lane, (bid, claim, at) in list(_agent_typing.items()):
+    out: dict = {}
+    for lane, (bid, claim, at, _since) in list(_agent_typing.items()):
         if now - at >= AGENT_TYPING_HOLD:
             del _agent_typing[lane]
         elif _held_under(lane, bid, claim):
-            out[lane] = bid
-    return out
+            out[lane] = [bid]
+    if _reply_signs:
+        standing = time.monotonic()
+        for bid, sign in list(_reply_signs.items()):
+            box = _box(bid)
+            if box is None or standing - sign["since"] >= REPLY_SIGN_MIN + REPLY_SIGN_LEASE:
+                # the card is gone, or the requests that waited under the sign were cut
+                del _reply_signs[bid]
+                continue
+            named = out.setdefault(box.get("project", "facilitator"), [])
+            if bid not in named:
+                named.append(bid)
+    return {lane: named[0] if len(named) == 1 else named for lane, named in out.items()}
 
 
 def _held_under(lane: str, bid: str, claim: str | None) -> bool:
@@ -8689,6 +8752,7 @@ class Query(dict):
     operator: bool = False
     remote_lane: str | None = None
     remote_server: str | None = None      # the id of the server whose agent door the request came through
+    sign_place: object | None = None      # the request's place in its card's line of held replies (_reply_sign_step)
 
     def one(self, name: str, default: str = "") -> str:
         values = self.get(name)
@@ -14845,6 +14909,68 @@ def _post_ack(q: Query, text: str):
         return 200, {"ok": True, "box": rec["box"]}
 
 
+def _reply_sign_step(q: Query, box: dict, lane: str, bid: str):
+    """The one step every reply goes through before it is stored, whoever posts
+    it: None when it may land now, or a _Hold telling the endpoint how long to
+    wait before asking the route again (see the sign before every reply).
+
+    A reply for a card with the reader's message waiting, while a page listens,
+    lands once the sign has stood for REPLY_SIGN_MIN seconds. The sign has stood
+    since the operator's first words under the lane's claim on the card, and a
+    reply that finds it stood long enough lands at once, as an operator's reply
+    after a long message does; one with none standing puts it up now, and the
+    pages hear of it at once (_ring_quiet). The requests waiting on a card keep
+    their order, each in its own place in the card's line, and all of them go by
+    the one sign: the first lands when it has stood long enough, the next as
+    soon as that one has, so a run of quick replies never waits more than once.
+    The place is taken off when the reply lands, in the same hold of the lock
+    that stores it, so a reading carries the reply and no sign at once; the
+    endpoint takes it off for a request that ended some other way
+    (_reply_sign_leave). Callers hold _lock."""
+    now = time.monotonic()
+    sign = _reply_signs.get(bid)
+    place = q.sign_place
+    if place is not None and (sign is None or place not in sign["line"]):
+        place = q.sign_place = None      # the sign was dropped under it: it is a new arrival
+    if place is None:
+        if sign is None:
+            if REPLY_SIGN_MIN <= 0 or not _streams_open or not box["pending"]:
+                return None
+            since = now
+            typing = _agent_typing.get(lane)
+            if typing is not None and typing[0] == bid and _held_under(lane, bid, typing[1]) \
+                    and time.time() - typing[2] < AGENT_TYPING_HOLD:
+                since = typing[3]        # the sign has stood since the operator's first words
+            if now - since >= REPLY_SIGN_MIN:
+                return None
+            sign = _reply_signs[bid] = {"since": since, "line": []}
+        place = q.sign_place = object()
+        sign["line"].append(place)
+        _ring_quiet()
+    left = sign["since"] + REPLY_SIGN_MIN - now
+    if sign["line"][0] is not place:
+        return _Hold(REPLY_SIGN_POLL)
+    if left > 0:
+        return _Hold(min(left, REPLY_SIGN_MIN))
+    _reply_sign_leave(q)
+    return None
+
+
+def _reply_sign_leave(q: Query) -> None:
+    """The request's place in its card's line, taken off: its reply lands, or
+    it ended without one. The sign goes with the last place on its card, and the
+    pages hear of it. Callers hold _lock, or the board is not running yet."""
+    place, q.sign_place = q.sign_place, None
+    if place is None:
+        return
+    for bid, sign in list(_reply_signs.items()):
+        if place in sign["line"]:
+            sign["line"].remove(place)
+            if not sign["line"]:
+                del _reply_signs[bid]
+            _ring_quiet()
+
+
 def _post_reply(q: Query, text: str):
     bid = q.one("box")
     with _lock:
@@ -14943,6 +15069,12 @@ def _post_reply(q: Query, text: str):
         refused = _asks_refused(box, refs, asked) if asked else ""
         if refused:
             return 409, {"error": refused}
+        # every reply goes by the sign before it lands, the operator's and an
+        # agent's own alike (_reply_sign_step): held back, it is asked for again
+        # once the sign has stood long enough, and checked all over then
+        hold = _reply_sign_step(q, box, lane, bid)
+        if hold is not None:
+            return hold
         _last_wait[lane] = time.time()  # a reply proves that agent is alive too
         _set_reply_variants(box, text, short)
         if refs:
@@ -15266,7 +15398,10 @@ def _post_agent_typing(q: Query, text: str):
         lane = box.get("project", "facilitator")
         if not _held_under(lane, bid, claim):
             return 409, {"error": "the lane holds no such claim on this card", "held": False}
-        _agent_typing[lane] = (bid, claim, time.time())
+        now = time.time()
+        before = _agent_typing.get(lane)
+        same = before is not None and before[:2] == (bid, claim) and now - before[2] < AGENT_TYPING_HOLD
+        _agent_typing[lane] = (bid, claim, now, before[3] if same else time.monotonic())
         _ring_quiet()
         return 200, {"ok": True}
 
@@ -20053,6 +20188,12 @@ def _endpoint(fn, body: str = "none", cap: int = MAX_TEXT_BODY,
         try:
             if stateful:
                 outcome = await run_in_threadpool(_run_state_request, work, q, payload)
+                # a route that answers _Hold is asked again after the wait, the
+                # whole request checked afresh, with no thread or lock held in
+                # the meantime (the sign before every reply: _reply_sign_step)
+                while isinstance(outcome, _Hold):
+                    await asyncio.sleep(outcome.seconds)
+                    outcome = await run_in_threadpool(_run_state_request, work, q, payload)
             else:
                 outcome = await run_in_threadpool(work, q, payload)
         except SaveFailed:
@@ -20060,6 +20201,13 @@ def _endpoint(fn, body: str = "none", cap: int = MAX_TEXT_BODY,
             # snapshot. This answer is the difference between a page that can
             # say something went wrong and one that hangs on a socket.
             return _answer(500, {"error": "the board could not save its state"}, route=route, box=box)
+        finally:
+            if q.sign_place is not None:
+                # the request ended without its reply landing (the board refused
+                # it when asked again, or it was cut off), so it leaves its
+                # card's line, and the sign with it when it was the last
+                with _lock:
+                    _reply_sign_leave(q)
         if isinstance(outcome, Response):
             return outcome
         return _answer(*outcome, route=route, box=box)
