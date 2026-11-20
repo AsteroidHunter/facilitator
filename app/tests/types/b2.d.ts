@@ -373,8 +373,6 @@ declare var emptied: any;
 declare var docSelect: any;
 // index.html's fileNavList() (file-navigator-regressions.test.cts)
 declare var fileNavList: any;
-// index.html's shownId, the card the page is showing (new-layout-browser.test.cts)
-declare var shownId: any;
 // the frames the fourth test's sampler keeps on the window (limits-at-once.test.cts)
 declare var __frames: any;
 // index.html's tabClosed(project, state) (home-picker.test.cts)

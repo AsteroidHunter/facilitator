@@ -2135,7 +2135,7 @@ function draftWords(el: CardParts){
 // a reload gives them back in the row. the phone's sent list holds only what
 // the board confirmed; its own unsent messages are its operations' to keep
 function draftUnsent(el: CardParts){
-  return [...(el.sentItems || []).filter(sentUndelivered), ...(el.sentHeld || [])].map(m => m.text);
+  return [...(el.sentItems || []).filter(sentUndelivered), ...(el.sentHeld || [])].filter(m => !m.durable).map(m => m.text);
 }
 // a card just built takes its kept draft back: the words, when the row is
 // empty, with the caret at their end, and the files into its tray. nothing is
@@ -3623,6 +3623,55 @@ function ticketTs(b: HostBox){
   return at;
 }
 
+// ---- the name the person sees for an agent --------------------------------------
+// An agent's real name, which the board stores and the agents use on its calls, is
+// claude-opus-5-5-xhigh-irm-19-1: its model's id, its effort, the month code, the day and a
+// number. The person is shown opus-19-1, the model's class, the day and the number, and a
+// worker's path part by part (opus-19-1/sonnet-19-3). A name in an older form is shown
+// short too: opus-irm-19-3 as opus-19-3, opus-irm15.2 as opus-15-2, and opus-irm15, the
+// first of its day, as opus-15-1. A class (opus) and any other name are shown as stored.
+// This is the twin of agent_names.shown_name in app/agent_names.py: one list of cases
+// (app/tests/fixtures/shown-names.json) is run through both. The server sends the shown
+// name beside every real one (agentShown, nameShown; data.d.ts), which a page prefers
+// (agentShown below); shownName is for a board from before those fields
+const AGENT_NAME_CLASSES: [string, string[]][] = [["opus", ["opus"]], ["sonnet", ["sonnet"]], ["astra", ["astra"]],
+  ["haiku", ["haiku"]], ["fable", ["fable"]], ["sol", ["sol"]], ["terra", ["terra"]], ["luna", ["luna"]],
+  ["codex", ["codex", "gpt"]]];
+// words that count only as a whole word, so "console" or "terraform" is no model's
+const AGENT_NAME_WHOLE = ["sol", "terra", "luna"];
+const AGENT_NAME_FULL = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)-(low|medium|high|xhigh|max|default)-([0-9a-z]{3,})-(0[1-9]|[12][0-9]|3[01])-([1-9][0-9]*)$/;
+// the forms before: the class, the month code, the day and the number (opus-irm-19-3), and before that the
+// class, the month code and the day, then for a later one of its day a dot and its number (opus-irm15, opus-irm15.2)
+const AGENT_NAME_OLD = /^([a-z][a-z0-9]*)-[0-9a-z]{3,}-(0[1-9]|[12][0-9]|3[01])-([1-9][0-9]*)$/;
+const AGENT_NAME_OLDEST = /^([a-z][a-z0-9]*)-[0-9a-z]{3}(0[1-9]|[12][0-9]|3[01])(?:\.([0-9]+))?$/;
+
+// the class a model id says (opus of claude-opus-5-5), else its first word that is no
+// harness's prefix, else agent
+function agentNameClass(slug: string){
+  for (const [name, words] of AGENT_NAME_CLASSES)
+    if (words.some(w => AGENT_NAME_WHOLE.includes(w) ? (slug.match(/[a-z]+/g) || ([] as string[])).includes(w) : slug.includes(w))) return name;
+  return slug.split("-").find(w => /^[a-z]+$/.test(w) && w !== "claude" && w !== "gpt") || "agent";
+}
+
+function shownName(name: unknown){
+  if (typeof name !== "string") return "";
+  return name.split("/").map(part => {
+    const found = AGENT_NAME_FULL.exec(part);
+    if (found) return agentNameClass(found[1]) + "-" + found[4] + "-" + found[5];
+    const before = AGENT_NAME_OLD.exec(part);
+    if (before) return before[1] + "-" + before[2] + "-" + before[3];
+    const oldest = AGENT_NAME_OLDEST.exec(part);
+    // the count with no leading zeros, as Python's int reads it, and every digit kept however long it is
+    return oldest ? oldest[1] + "-" + oldest[2] + "-" + (oldest[3] === undefined ? "1" : oldest[3].replace(/^0+(?=[0-9])/, "")) : part;
+  }).join("/");
+}
+
+// the name to show for an agent: the shown name the server sent beside the real one, else
+// the one shownName makes from the real one
+function agentShown(shown: string | undefined, real: string | undefined){
+  return typeof shown === "string" ? shown : shownName(real);
+}
+
 // ---- the card's row ---------------------------------------------------------------
 function attachmentNotice(ta: HTMLElement, text: string){
   const parent = ta.closest(".pendwrap") || ta.closest(".c3bar") || ta.parentElement!;
@@ -3691,21 +3740,48 @@ function wireAttachmentTransfer(ta: CardTextarea, pick: (files: File[]) => unkno
 // it did not. a file the board refuses wears the mark and is not tried again;
 // one that did not get through is tried again on its own a few times, then wears
 // the mark and waits for a tap. the message carries
-// the files the way the board keeps them, as /uploads lines ahead of the words,
-// and a send pressed while a file is still on its way waits for it in the row:
-// nothing goes without its files, and nothing leaves the row before it can go.
+// the files the way the board keeps them, as /uploads lines ahead of the words.
+// a send pressed while a file is still on its way does not wait for it in the
+// row: the message leaves at once and stands in the card with its files under
+// their marks, and goes to the board when its files are there (the sends that
+// wait on their files, below). a large file goes up a piece at a time, so a
+// try that is cut loses a piece and never the file, and one that is not
+// finished is picked up again from where the board holds it, after the network
+// has gone and come back and after the page was reloaded.
 // the tray moves on one beat, 400ms on a curve that leaves fast and settles
 // slowly: a square slides a short way in from the left as it arrives, one taken
 // out shrinks and fades while the rest close the gap, and the tray eases shut
 // under the last one.
 // a try that did not get through, which says nothing about the file, is tried
-// again on its own, on the same backoff the messages use, a few times, and at
-// once when the app comes back to the screen or back online. before a file is
-// sent again the board is asked whether the last try landed after all, under
-// the file's operation id, so a reply lost on the way never costs the whole
-// file again, and never leaves a second copy on the board. the phone and the
-// desktop board draw and run it from here, each on its own card's row
-const TRAY_TRIES = 5;                 // tries in a round before the file waits for a tap
+// again on its own, on the same backoff the messages use (exponential, with
+// jitter), more times for a larger file, and at once when the app comes back to
+// the screen or back online. a try counts only when nothing came of it: a piece
+// the board took starts the count again. before a file is sent again the board
+// is asked how much of it landed, under the file's operation id, so a reply lost
+// on the way never costs the whole file again, and never leaves a second copy on
+// the board. the phone and the desktop board draw and run it from here, each on
+// its own card's row
+const UP_PIECE = 2 * 1024 * 1024;     // a file larger than this goes up in pieces of this size
+const UP_TRIES_BASE = 5;              // failed tries in a row before a small file waits for a tap
+const UP_TRIES_MAX = 20;
+const UP_TRIES_STEP = 8 * 1024 * 1024;   // one more try for each this much of the file
+function upTries(total: number){ return Math.min(UP_TRIES_MAX, UP_TRIES_BASE + Math.floor((total || 0) / UP_TRIES_STEP)); }
+const OUTBOX_DB = "facilitator-outbox";
+const OUTBOX: OutboxSend[] = [];      // the sends waiting on their files, in the order they were pressed
+let outboxSeq = 0;
+let outboxStoreP: Promise<OutboxStore> | null = null;
+// what the page does about a send waiting on its files, which only the page can: the
+// layout its records are of ("phone" for the phone's page, which is also the Mac's
+// narrow view, "desk" for the Mac board's), how its bubble is drawn again, how a
+// send whose files are all in is posted, and how a record read back after a reload
+// is shown ("yes" once it is, "wait" for a card not built yet, "drop" for one the
+// page has no use for)
+const outboxPage: OutboxPage = {
+  layout: "desk",
+  redraw(){},
+  ready(){},
+  restored: () => "wait",
+};
 const TRAY_QUIET_MS = 75000;          // no progress this long and the try is given up
 const TRAY_MS = 400;
 const TRAY_EASE = "cubic-bezier(.22,1,.36,1)";
@@ -3722,6 +3798,9 @@ function trayBeat(){
 }
 function trayMoving(it: TrayItem){ return it.state === "up" || it.state === "queued" || it.state === "wait"; }
 function trayBusy(el: CardParts | null){ return !!el && el.trayItems!.some(trayMoving); }
+// a file the message waits on at the press: one still on its way, or one whose tries ran out in the
+// tray, which goes with the message on a new round rather than being left behind (outboxStart)
+function trayOwed(el: CardParts | null){ return !!el && el.trayItems!.some(it => trayMoving(it) || it.state === "failed"); }
 // something in the tray can go with a message: uploaded, or still on its way
 function traySendable(el: CardParts | null){ return !!el && el.trayItems!.some(it => it.state === "done" || trayMoving(it)); }
 // sizes the way the phone's own Files app writes them: KB under a megabyte
@@ -3739,7 +3818,7 @@ function trayAdd(id: string, files: File[] | FileList){
     const info = CardMarkdown.attachmentFile(file);
     const it: TrayItem = { key: newOpId(), file, name: info.name, kind: info.kind || "document",
       ext: (info.ext || (/\.([a-z0-9]+)$/i.exec(info.name) || [])[1] || "file").toUpperCase(),
-      total: file.size, sent: 0, tries: 0, measured: false, urls: [],
+      total: file.size, sent: 0, tries: 0, measured: false, urls: [], owner: trayOwner(el),
       state: info.error ? "refused" : "queued" };
     el.trayItems!.push(it);
     traySquare(el, it);
@@ -3768,7 +3847,7 @@ function trayRestore(el: CardParts, files: DraftFile[] | null){
     const total = Number(f.total) || 0;
     const it: TrayItem = { key: newOpId(), file: null, name: f.name, kind: f.kind || "document",
       ext: String(f.ext || "file").toUpperCase(), total, sent: total, tries: 0, measured: true,
-      urls: [], state: "done", url: f.url };
+      urls: [], state: "done", url: f.url, owner: trayOwner(el) };
     el.trayItems!.push(it);
     traySquare(el, it);
     trayHeldNote(el, f.url);
@@ -3803,7 +3882,9 @@ function trayOpen(el: CardParts){
   tray.classList.add("on");
 }
 
-function traySquare(el: CardParts, it: TrayItem){
+// a file's square: its face with the kind and the size, the shade, the ring and
+// the mark, which the tray over a card's row and a sent message's own files wear
+function trayParts(it: TrayItem){
   const sq = h("div", "tsq");
   const face = h("div", "tsqface");
   const kind = h("span", "tsqkind", it.ext);
@@ -3817,16 +3898,21 @@ function traySquare(el: CardParts, it: TrayItem){
   const bang = h("span", "tsqbang", "!");
   bang.setAttribute("aria-hidden", "true");
   face.append(kind, veil, ring, bang);
+  sq.append(face);
+  sq.setAttribute("role", "img");
+  return { sq, face, veil, arc: ring.querySelector(".arc") as SVGElement };
+}
+function traySquare(el: CardParts, it: TrayItem){
+  const { sq, face, veil, arc } = trayParts(it);
   const x = h("button", "tsqx");
   x.type = "button"; x.setAttribute("aria-label", "take " + it.name + " out");
   x.innerHTML = TRAY_X;
-  sq.append(face, x);
-  sq.setAttribute("role", "img");
+  sq.append(x);
   // a tap inside the row keeps the keyboard where it is, as the plus does
   x.addEventListener("pointerdown", e => { if (ComposeFormat.focused(el.ta)) e.preventDefault(); });
   x.addEventListener("click", e => { e.stopPropagation(); trayRemove(el, it); });
   face.addEventListener("click", () => trayRetry(el, it));
-  Object.assign(it, { sq, face, veil, arc: ring.querySelector(".arc") });
+  Object.assign(it, { sq, face, veil, arc });
   el.tray!.appendChild(sq);
 }
 
@@ -3898,64 +3984,116 @@ function trayKeep(it: TrayItem, url: string, width?: number, height?: number){
     if (!img.naturalWidth){ URL.revokeObjectURL(url); return; }
     it.still = { url, width: width || img.naturalWidth, height: height || img.naturalHeight, img };
     sentStillFor(it);
+    // a file that has left the tray with its send shows the picture in its square under the words
+    if (it.owner && it.owner.durable) it.owner.redraw();
   };
   (img.decode ? img.decode() : Promise.resolve()).then(keep, keep);
 }
 
-// one upload at a time per card, in the order the files were picked
-function trayPump(el: CardParts){
-  if (el.trayItems!.some(it => it.state === "up")) return;
-  const next = el.trayItems!.find(it => it.state === "queued");
-  if (next) trayUpload(el, next);
+// one upload at a time for each owner of files (a card's tray, or a sent message
+// waiting on its files), in the order the files were picked. the owner is who the
+// files report to: it draws them, hears when a try has ended, and is woken with
+// the page. a file keeps its upload going when it changes hands (the press of a
+// send takes it out of the tray, see outboxStart)
+function trayOwner(el: CardParts): UploadOwner{
+  if (!el.trayOwn) el.trayOwn = {
+    durable: false,
+    items: () => el.trayItems!,
+    redraw: () => trayDraw(el),
+    settled: it => {
+      el.tick!();
+      // an uploaded file is kept with the words before a held send can take both
+      if (it.state === "done"){ trayHeldNote(el, it.url!); draftSave(draftCardOf(el)); }
+      trayRelease(el);
+    },
+    pump: () => trayPump(el),
+    wake: () => upWakeItems(el.trayOwn!, false),
+  };
+  return el.trayOwn;
+}
+function trayPump(el: CardParts){ upPump(trayOwner(el)); }
+function upPump(owner: UploadOwner){
+  const items = owner.items();
+  if (items.some(it => it.state === "up")) return;
+  const next = items.find(it => it.state === "queued");
+  if (next) upGo(next);
 }
 
-function trayUpload(el: CardParts, it: TrayItem){
-  it.state = "up"; it.sent = 0; it.measured = false; it.tries++;
-  if (it.posted) trayAsk(el, it);
-  else trayPost(el, it);
+function upGo(it: TrayItem){
+  it.state = "up"; it.measured = false;
+  if (it.posted) upAsk(it);
+  else upPost(it, 0);
 }
 
-// the board is asked whether the file's last try landed after all: its
-// receipt answers with the stored file, and only a board with no record of it
-// is sent the file again
-async function trayAsk(el: CardParts, it: TrayItem){
-  trayDraw(el);
+// a board that does not take a file in pieces (one still running from before pieces, which a page
+// it has just been given the new code for can meet until it is started again) keeps the first piece
+// as a whole file of its own, and says so. that file is not this one: it goes again whole, as files
+// went before pieces, under an upload id of its own, so the board's receipt for the piece is never
+// taken for the file; every large file after it goes whole too, for as long as the page is open
+let upWhole = false;
+function upOp(it: TrayItem){ return it.op || it.key; }
+function upNoPieces(it: TrayItem){
+  upWhole = true;
+  it.op = newOpId(); it.posted = false; it.sent = 0; it.measured = false; it.skew = 0;
+  upPost(it, 0);
+}
+
+// the board is asked whether the file's last try landed after all, and how much
+// of it the board holds: its receipt answers with the stored file, or with how
+// many bytes of a large one have come, and only a board with no record of it is
+// sent the file again from the start
+async function upAsk(it: TrayItem){
+  it.owner!.redraw();
   let answer: Response | null = null, body: UploadAnswer | null = null;
   try {
-    answer = await fetch("/upload?op=" + encodeURIComponent(it.key), { signal: AbortSignal.timeout(8000) });
+    answer = await fetch("/upload?op=" + encodeURIComponent(upOp(it)), { signal: AbortSignal.timeout(8000) });
     body = await answer.json();
   } catch (e) {}
   if (it.gone || it.state !== "up" || it.xhr) return;
-  if (answer && answer.ok && body && body.url) trayLanded(el, it, 200, body);
-  else if (answer && answer.ok && body && body.arriving) trayLanded(el, it, 409, null);
-  else if (answer && answer.status === 404) trayPost(el, it);
-  else trayLanded(el, it, answer ? answer.status : 0, body);
+  // a stored file smaller than this one is a piece a board that does not take pieces kept as a file
+  if (answer && answer.ok && body && body.url && typeof body.size === "number" && body.size < it.total) upNoPieces(it);
+  else if (answer && answer.ok && body && body.url) upLanded(it, 200, body);
+  else if (answer && answer.ok && body && body.arriving) upLanded(it, 409, null);
+  else if (answer && answer.ok && body && typeof body.received === "number" && it.total > UP_PIECE && body.received < it.total){
+    it.sent = body.received;
+    upPost(it, body.received);
+  } else if (answer && answer.status === 404) upPost(it, 0);
+  else upLanded(it, answer ? answer.status : 0, body);
 }
 
 // an XMLHttpRequest and not a fetch: it is the one way a page can hear how
 // much of a body has gone. the operation id names this file's upload, so the
-// board can tell a second try of it from a new file. once progress has been
-// heard, a try that hears none for TRAY_QUIET_MS is given up, since a link can
-// die without either end being told
-function trayPost(el: CardParts, it: TrayItem){
+// board can tell a second try of it from a new file. a file of UP_PIECE or less
+// goes as one request; a larger one goes a piece at a time, each from where the
+// board's copy ends, so a try that is cut loses a piece and never the file. once
+// progress has been heard, a request that hears none for TRAY_QUIET_MS is given
+// up, since a link can die without either end being told
+function upPost(it: TrayItem, offset: number){
+  const file = it.file;
+  if (!file){ it.lost = true; upLanded(it, 400, null); return; }
+  const pieces = it.total > UP_PIECE && !upWhole;
+  const end = pieces ? Math.min(it.total, offset + UP_PIECE) : it.total;
   const xhr = new XMLHttpRequest();
   it.xhr = xhr;
   it.posted = true;
-  xhr.open("POST", "/upload?name=" + encodeURIComponent(it.name) + "&op=" + encodeURIComponent(it.key));
+  xhr.open("POST", "/upload?name=" + encodeURIComponent(it.name) + "&op=" + encodeURIComponent(upOp(it)) +
+    (pieces ? "&offset=" + offset + "&total=" + it.total : ""));
   const landed = (status: number, body: UploadAnswer | null) => {
     if (it.xhr !== xhr) return;
     it.xhr = null;
     clearTimeout(it.quiet);
-    trayLanded(el, it, status, body);
+    // a piece short of the file's end answered with a stored file: the board kept the piece as a file
+    if (pieces && end < it.total && status === 200 && body && body.url){ if (!it.gone) upNoPieces(it); return; }
+    upAnswered(it, status, body, offset);
   };
   xhr.upload.onprogress = e => {
     if (it.xhr !== xhr) return;
-    it.sent = e.loaded;
-    if (e.lengthComputable && e.total) it.total = e.total;
+    it.sent = pieces ? Math.min(it.total, offset + e.loaded) : e.loaded;
+    if (!pieces && e.lengthComputable && e.total) it.total = e.total;
     it.measured = true;
     clearTimeout(it.quiet);
     it.quiet = setTimeout(() => { if (it.xhr === xhr){ xhr.abort(); landed(0, null); } }, TRAY_QUIET_MS);
-    trayDraw(el);
+    it.owner!.redraw();
   };
   xhr.onload = () => {
     let body: UploadAnswer | null = null;
@@ -3963,59 +4101,97 @@ function trayPost(el: CardParts, it: TrayItem){
     landed(xhr.status, body);
   };
   xhr.onerror = () => landed(0, null);
-  xhr.send(it.file);
-  trayDraw(el);
+  xhr.send(pieces ? file.slice(offset, end) : file);
+  it.owner!.redraw();
+}
+
+// the board's answer to one request. a piece taken is progress, which is what
+// makes the tries that went before it forgotten, and the next piece goes at
+// once; a piece that did not follow on says where the board's copy ends, and
+// the file goes on from there
+function upAnswered(it: TrayItem, status: number, body: UploadAnswer | null, offset: number){
+  if (it.gone) return;
+  if (status === 200 && body && typeof body.received === "number" && !body.url){
+    it.sent = body.received; it.tries = 0; it.skew = 0; it.measured = true;
+    it.owner!.redraw();
+    if (it.state === "up") upPost(it, body.received);
+    return;
+  }
+  if (status === 409 && body && typeof body.received === "number" && body.received !== offset &&
+      body.received < it.total && (it.skew = (it.skew || 0) + 1) <= 3){
+    it.sent = body.received;
+    if (it.state === "up") upPost(it, body.received);
+    return;
+  }
+  upLanded(it, status, body);
 }
 
 // how a try ended: stored; refused for good; or not got through, which says
 // nothing about the file and is tried again on the messages' backoff until the
-// round's tries are spent, then waits for a tap
-function trayLanded(el: CardParts, it: TrayItem, status: number, body: UploadAnswer | null){
+// round's tries are spent (more of them for a larger file), then waits for a tap
+function upLanded(it: TrayItem, status: number, body: UploadAnswer | null){
   if (it.gone) return;
+  const owner = it.owner!;
   if (status === 200 && body && body.url){
-    it.state = "done"; it.url = body.url; it.sent = it.total;
-    trayHeldNote(el, it.url);
+    it.state = "done"; it.url = body.url; it.sent = it.total; it.tries = 0;
     sentStillFor(it);
   } else if (TRAY_REFUSED.has(status)){
     it.state = "refused";
   } else {
-    if (it.tries < TRAY_TRIES){
+    it.tries++;
+    if (it.tries < upTries(it.total)){
       it.state = "wait";
       clearTimeout(it.timer);
-      it.timer = setTimeout(() => trayAgain(el, it), backoffMs(it.tries));
-    } else it.state = "failed";
+      it.timer = setTimeout(() => upAgain(it), backoffMs(it.tries));
+    } else { it.state = "failed"; it.failedAt = Date.now(); }
   }
-  trayDraw(el);
-  el.tick!();
-  // an uploaded file is kept with the words before a held send can take both
-  if (it.state === "done") draftSave(draftCardOf(el));
-  trayRelease(el);
-  trayPump(el);
+  owner.redraw();
+  owner.settled(it);
+  owner.pump();
 }
-function trayAgain(el: CardParts, it: TrayItem){
+// the tray's own name for it, as the rail's tests and the draft store call it
+function trayLanded(el: CardParts, it: TrayItem, status: number, body: UploadAnswer | null){
+  if (!it.owner) it.owner = trayOwner(el);
+  upLanded(it, status, body);
+}
+function upAgain(it: TrayItem){
   clearTimeout(it.timer);
   if (it.gone || it.state !== "wait") return;
   it.state = "queued";
-  trayDraw(el);
-  trayPump(el);
+  it.owner!.redraw();
+  it.owner!.pump();
 }
 
 // a tap on a file that did not get through starts another round of tries; a
 // tap on one waiting out its backoff tries it now
-function trayRetry(el: CardParts, it: TrayItem){
+function upRetry(it: TrayItem){
   if (it.gone) return;
-  if (it.state === "wait"){ trayAgain(el, it); return; }
+  if (it.state === "wait"){ upAgain(it); return; }
   if (it.state !== "failed") return;
-  it.state = "queued"; it.tries = 0;
-  trayDraw(el);
-  el.tick!();
-  trayPump(el);
+  it.state = "queued"; it.tries = 0; it.failedAt = 0;
+  it.owner!.redraw();
+  it.owner!.pump();
+}
+function trayRetry(el: CardParts, it: TrayItem){
+  if (!it.owner) it.owner = trayOwner(el);
+  const was = it.state;
+  upRetry(it);
+  if (was === "failed") el.tick!();
 }
 // the app is on screen again, or the network is back: every file waiting out
-// a backoff is tried now, as the messages are
-function trayWake(){
-  for (const el of Object.values(els))
-    for (const it of el.trayItems || []) if (it.state === "wait") trayAgain(el, it);
+// a backoff is tried now, as the messages are. a file of a sent message that
+// gave up in this very page is given another round, since the message is the
+// reader's and nothing but a mark says it has not gone; one kept from before
+// a reload waits for the reader, as it was left
+function upWakeItems(owner: UploadOwner, again: boolean){
+  for (const it of owner.items()){
+    if (it.state === "wait") upAgain(it);
+    else if (again && it.state === "failed" && it.failedAt && !it.lost) upRetry(it);
+  }
+}
+function upWake(){
+  for (const el of Object.values(els)) if (el.trayItems && el.trayItems.length) trayOwner(el).wake();
+  for (const rec of OUTBOX) rec.owner.wake();
 }
 // hung on the first file picked and not before, so a page that never picks one
 // (and a sandbox that loads this file bare) carries no listener for it
@@ -4023,9 +4199,9 @@ let trayListening = false;
 function trayListen(){
   if (trayListening) return;
   trayListening = true;
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) trayWake(); });
-  window.addEventListener("pageshow", trayWake);
-  window.addEventListener("online", trayWake);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) upWake(); });
+  window.addEventListener("pageshow", upWake);
+  window.addEventListener("online", upWake);
 }
 
 // the cross: the file leaves the tray, and an upload of it still going is let go
@@ -4092,8 +4268,9 @@ function trayRelease(el: CardParts){
 // the message's text: the pictures on one line and in a paragraph of their
 // own, which is what makes two to four of them stand as the card's grid, then
 // every other file on a line of its own, then the words
-function trayMessage(el: CardParts, typed: string){
-  const done = el.trayItems!.filter(it => it.state === "done");
+function trayMessage(el: CardParts, typed: string){ return trayLayout(el.trayItems!, typed); }
+function trayLayout(items: TrayItem[], typed: string){
+  const done = items.filter(it => it.state === "done");
   const pics = done.filter(it => it.kind === "image").map(it => it.url).join(" ");
   const files = done.filter(it => it.kind !== "image").map(it => it.url).join("\n");
   return [pics, files, typed].filter(Boolean).join("\n\n");
@@ -4158,16 +4335,17 @@ function trayLeave(el: CardParts, leaving: TrayItem[]){
 
 // every square's dress from its file's state
 function trayDraw(el: CardParts){
-  for (const it of el.trayItems!){
-    for (const state of ["up", "queued", "wait", "done", "failed", "refused"])
-      it.sq!.classList.toggle(state, it.state === state);
-    it.sq!.classList.toggle("indet", it.state === "up" && !it.measured);
-    it.sq!.classList.toggle("tappable", it.state === "failed" || it.state === "wait");
-    const measured = it.state === "done" || (it.state === "up" && it.measured);
-    it.arc!.style.strokeDashoffset = !measured ? ""
-      : String(TRAY_RING * (1 - (it.total ? Math.min(1, it.sent / it.total) : 0)));
-    it.sq!.setAttribute("aria-label", it.name + ": " + trayWords(it));
-  }
+  for (const it of el.trayItems!) trayPaint(it, it.sq!, it.arc!);
+}
+function trayPaint(it: TrayItem, sq: HTMLElement, arc: SVGElement){
+  for (const state of ["up", "queued", "wait", "done", "failed", "refused"])
+    sq.classList.toggle(state, it.state === state);
+  sq.classList.toggle("indet", it.state === "up" && !it.measured);
+  sq.classList.toggle("tappable", it.state === "failed" || it.state === "wait");
+  const measured = it.state === "done" || (it.state === "up" && it.measured);
+  arc.style.strokeDashoffset = !measured ? ""
+    : String(TRAY_RING * (1 - (it.total ? Math.min(1, it.sent / it.total) : 0)));
+  sq.setAttribute("aria-label", it.name + ": " + trayWords(it));
 }
 function trayWords(it: TrayItem){
   return it.state === "done" ? "uploaded" : it.state === "refused" ? "not attached" : it.state === "failed" ? "not uploaded"
@@ -4187,6 +4365,380 @@ function trayDrop(el: CardParts){
 // the pace of a try that did not get through, shared by the rail and the phone's messages
 const RETRY_MIN_MS = 1500, RETRY_MAX_MS = 30000;
 function backoffMs(tries: number){ return Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Math.max(0, tries - 1)) * (0.8 + Math.random() * 0.4); }
+
+// ---- a message that leaves before its files have gone ------------------------------
+// a send pressed while files were still on their way does not wait in the row for
+// them: the words leave the row and stand in the card as a message at once, with a
+// square for each file under the words that shows how far it has gone, and the
+// message goes to the board once its files are stored there, as the one message with
+// its files it always was. the files, and the words with them, are kept in this
+// browser's IndexedDB as long as the message has not gone (the file itself is kept
+// only until it has been stored on the board), so a reload, a closed app or a dead
+// phone picks the message up where it was left: a file goes on from the byte the
+// board holds (upAsk), and a message whose files are in is sent. every message of
+// the card keeps its order: while one waits on its files, the card's later sends
+// stand behind it and go after it, whatever they hold, so an agent is never told
+// "see the video above" before the video. other cards are not held. a message
+// whose files could not be sent after the tries (upTries) stays in the card marked
+// as not sent, across reloads, until the reader tries it again or takes it back:
+// the words and the files go back in the typing row. the message's own send is one
+// operation under an id made at the press, which the board answers from its receipt
+// when the same send comes twice (/send, op), so a retry never lands it twice.
+// the pages say how a record is drawn and sent (outboxPage): the phone makes its
+// operation at the press and lets it go when the files are in, the Mac board
+// draws a message of its own and posts it as a send that waited for its last words
+
+function outboxMemoryStore(): OutboxStore{
+  const sends = new Map<string, OutboxSaved>(), blobs = new Map<string, Blob>();
+  return {
+    all: async () => [...sends.values()].map(s => JSON.parse(JSON.stringify(s)) as OutboxSaved),
+    put: async rec => { sends.set(rec.op, JSON.parse(JSON.stringify(rec))); return true; },
+    del: async op => { sends.delete(op); },
+    putBlob: async (key, blob) => { blobs.set(key, blob); return true; },
+    getBlob: async key => blobs.get(key) || null,
+    delBlob: async key => { blobs.delete(key); },
+  };
+}
+function outboxIdbStore(db: IDBDatabase): OutboxStore{
+  const ask = <T>(store: string, mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T>) =>
+    new Promise<{ ok: boolean; value?: T }>(resolve => {
+      try {
+        const tx = db.transaction(store, mode);
+        const req = work(tx.objectStore(store));
+        tx.oncomplete = () => resolve({ ok: true, value: req.result });
+        tx.onerror = () => resolve({ ok: false });
+        tx.onabort = () => resolve({ ok: false });
+      } catch (e) { resolve({ ok: false }); }
+    });
+  return {
+    all: async () => (await ask<OutboxSaved[]>("sends", "readonly", s => s.getAll())).value || [],
+    put: async rec => (await ask("sends", "readwrite", s => s.put(rec))).ok,
+    del: async op => { await ask("sends", "readwrite", s => s.delete(op)); },
+    putBlob: async (key, blob) => (await ask("blobs", "readwrite", s => s.put(blob, key))).ok,
+    getBlob: async key => (await ask<Blob | undefined>("blobs", "readonly", s => s.get(key))).value || null,
+    delBlob: async key => { await ask("blobs", "readwrite", s => s.delete(key)); },
+  };
+}
+// the page's own storage, opened once. a browser that will not give one (private
+// browsing, a sandbox) keeps the sends in memory for as long as the page lives,
+// which is the most it can promise
+function outboxStoreOpen(): Promise<OutboxStore>{
+  if (outboxStoreP) return outboxStoreP;
+  outboxStoreP = new Promise<OutboxStore>(resolve => {
+    const memory = () => resolve(outboxMemoryStore());
+    try {
+      if (typeof indexedDB === "undefined" || !indexedDB){ memory(); return; }
+      const open = indexedDB.open(OUTBOX_DB, 1);
+      open.onupgradeneeded = () => {
+        const db = open.result;
+        if (!db.objectStoreNames.contains("sends")) db.createObjectStore("sends", { keyPath: "op" });
+        if (!db.objectStoreNames.contains("blobs")) db.createObjectStore("blobs");
+      };
+      open.onsuccess = () => resolve(outboxIdbStore(open.result));
+      open.onerror = memory;
+      open.onblocked = memory;
+    } catch (e) { memory(); }
+  });
+  return outboxStoreP;
+}
+// a store of the caller's own, in place of the browser's: a page that has none,
+// and the tests, which keep one between two "pages" to stand for a reload
+function outboxStoreUse(store: OutboxStore){ outboxStoreP = Promise.resolve(store); }
+
+// what is written down of a send: its words, its files as the board has them or as
+// they stand, and nothing of a file's bytes, which are kept beside under its key
+function outboxSaved(rec: OutboxSend): OutboxSaved{
+  return { op: rec.op, box: rec.box, typed: rec.typed, layout: rec.layout, at: rec.at, seq: rec.seq, state: rec.state,
+    ...(rec.why ? { why: rec.why } : {}), extra: rec.extra,
+    files: rec.items.map(it => ({ key: it.key, name: it.name, kind: it.kind, ext: it.ext, total: it.total,
+      state: it.state === "done" || it.state === "failed" || it.state === "refused" ? it.state : "pending",
+      ...(it.url ? { url: it.url } : {}), ...(it.lost ? { lost: true } : {}) })) };
+}
+function outboxWrite(rec: OutboxSend){
+  const saved = JSON.stringify(outboxSaved(rec));
+  if (rec.written === saved) return;
+  rec.written = saved;
+  outboxStoreOpen().then(store => store.put(JSON.parse(saved) as OutboxSaved));
+}
+// a file's bytes are kept until the board has stored the file, and not a moment
+// longer; one that could not be kept is a file that cannot be picked up again
+// after the page is gone, which is only known when it is gone
+function outboxWriteFiles(rec: OutboxSend){
+  for (const it of rec.items){
+    if (it.state === "done" || !it.file || it.kept !== undefined) continue;
+    it.kept = false;
+    const file = it.file;
+    outboxStoreOpen().then(store => store.putBlob(it.key, file)).then(ok => {
+      it.kept = ok;
+      // it landed on the board while it was being kept
+      if (ok && it.state === "done") outboxStoreOpen().then(store => store.delBlob(it.key));
+    });
+  }
+}
+
+function outboxOwner(rec: OutboxSend): UploadOwner{
+  const owner: UploadOwner = {
+    durable: true,
+    items: () => rec.items,
+    redraw: () => outboxDraw(rec),
+    settled: it => {
+      if (it.state === "done" && it.kept) outboxStoreOpen().then(store => store.delBlob(it.key));
+      outboxSettle(rec);
+    },
+    pump: () => upPump(owner),
+    wake: () => { upWakeItems(owner, true); outboxSettle(rec); },
+  };
+  return owner;
+}
+function outboxNew(op: string, box: string, typed: string, extra: OutboxExtra): OutboxSend{
+  const rec = { op, box, typed, layout: outboxPage.layout, at: Date.now(), seq: ++outboxSeq, items: [] as TrayItem[],
+    state: "up" as OutboxSend["state"], extra } as OutboxSend;
+  rec.owner = outboxOwner(rec);
+  return rec;
+}
+
+// the press: the card's files that are stored or still on their way leave its
+// tray for the new record, their uploads going on as they were, and the record
+// is written down at once. one whose tries ran out in the tray goes too, on a new
+// round of tries, so the words never leave without it; one the board refused stays
+// in the tray under its mark. a send pressed behind another of its card, with no
+// file moving, is a record too (it goes after the one before it)
+function outboxStart(el: CardParts, id: string, op: string, typed: string, extra: OutboxExtra = {}): OutboxSend{
+  trayListen();
+  const rec = outboxNew(op, id, typed, extra);
+  rec.items = el.trayItems!.filter(it => it.state === "done" || it.state === "failed" || trayMoving(it));
+  for (const it of rec.items){
+    it.owner = rec.owner;
+    if (it.state === "failed"){ it.state = "queued"; it.tries = 0; it.failedAt = 0; }
+  }
+  OUTBOX.push(rec);
+  trayHandOff(el, rec.items);
+  outboxSettle(rec);
+  outboxWriteFiles(rec);
+  upPump(rec.owner);
+  return rec;
+}
+// the page has drawn the message, so a record that is ready may be let go (outboxPump)
+function outboxAttached(rec: OutboxSend){
+  rec.attached = true;
+  outboxPump(rec.box);
+}
+// a record whose files the page has lost (a send kept past a browser that did not keep their
+// bytes): it is marked not sent, with the cross to take its words back, and nothing to try again
+function outboxLost(op: string, box: string, typed: string){
+  const rec = outboxNew(op, box, typed, {});
+  rec.state = "failed"; rec.why = "lost"; rec.attached = true; rec.written = "lost";
+  OUTBOX.push(rec);
+  outboxDraw(rec);
+  return rec;
+}
+// the files leave the tray with the press, as they do with any send, and are not
+// let go: the squares shrink away and the uploads go on under the record
+function trayHandOff(el: CardParts, items: TrayItem[]){
+  if (!items.length) return;
+  el.trayItems = el.trayItems!.filter(it => !items.includes(it));
+  trayLeave(el, items);
+  trayDraw(el);
+  el.tick!();
+}
+
+// where a record stands, from its files: not sent when one failed or was refused,
+// ready when every file is stored, on its way otherwise. a change is written
+// down, and a record that is ready is let go when it is its turn. a record marked
+// not sent is a send nobody is trying, so its card is given back as the board has
+// it, and one tried again is grey again, as any send is (sendHolds)
+function outboxSettle(rec: OutboxSend){
+  const bad = rec.items.find(it => it.state === "failed" || it.state === "refused");
+  const was = rec.state;
+  if (bad){
+    rec.state = "failed";
+    rec.why = bad.lost ? "lost" : bad.state === "refused" ? "refused" : "upload";
+  } else {
+    delete rec.why;
+    rec.state = rec.items.every(it => it.state === "done") ? "ready" : "up";
+  }
+  outboxWrite(rec);
+  if (rec.state === "failed" && was !== "failed") sendHoldDone(rec.box, rec.op, false);
+  else if (was === "failed" && rec.state !== "failed") sendHoldPress(rec.box, rec.op);
+  if (rec.state !== was) outboxDraw(rec);
+  if (rec.state === "ready") outboxPump(rec.box);
+}
+// the card's first send that has not gone is the one that may be let go, and only
+// when its files are all in: the ones behind it wait for it, ready or not
+function outboxPump(box: string){
+  const first = OUTBOX.find(r => r.box === box);
+  if (!first || !first.attached || first.state !== "ready" || first.released) return;
+  first.released = true;
+  outboxPage.ready(first, outboxText(first));
+}
+function outboxAhead(box: string){ return OUTBOX.some(r => r.box === box); }
+function outboxOf(op: string | undefined){ return op ? OUTBOX.find(r => r.op === op) || null : null; }
+
+// the message as the board keeps it, once every file is stored: the page's own way
+// of putting the files with the words (trayMessage and deskMessage)
+function outboxText(rec: OutboxSend){
+  return rec.layout === "phone" ? trayLayout(rec.items, rec.typed)
+    : [rec.typed, ...rec.items.filter(it => it.state === "done").map(it => it.url)].filter(Boolean).join("\n");
+}
+
+// the send has gone to the board (or been let go to the page's own operation, which
+// keeps it from here): nothing of it is kept
+function outboxDone(op: string){
+  const at = OUTBOX.findIndex(r => r.op === op);
+  if (at < 0) return;
+  const rec = OUTBOX.splice(at, 1)[0];
+  for (const it of rec.items) clearTimeout(it.timer);
+  outboxStoreOpen().then(store => {
+    store.del(rec.op);
+    for (const it of rec.items) if (it.kept !== undefined) store.delBlob(it.key);
+  });
+  outboxPump(rec.box);
+  // what waited for the card to have nothing ahead of it goes now
+  if (!outboxAhead(rec.box)){
+    const later = OUTBOX_AFTER[rec.box];
+    delete OUTBOX_AFTER[rec.box];
+    for (const run of later || []) run();
+  }
+}
+// a send that has no record of its own (one waiting for the last spoken words) goes when the
+// card has no send ahead of it that is waiting on its files
+const OUTBOX_AFTER: Record<string, (() => void)[]> = {};
+function outboxWhenClear(box: string, run: () => void){
+  if (!outboxAhead(box)){ run(); return; }
+  (OUTBOX_AFTER[box] ||= []).push(run);
+}
+// the reader's cross, or a card that has gone: the uploads stop, and nothing is kept
+function outboxForget(op: string){
+  const rec = outboxOf(op);
+  if (!rec) return;
+  for (const it of rec.items) trayForget(it);
+  outboxDone(op);
+}
+// the arrow: every file that failed is tried again from where the board holds it,
+// with a round of tries of its own. a file the board refused, or one the page no
+// longer has, is not tried again
+function outboxRetry(rec: OutboxSend){
+  if (!outboxRetriable(rec)) return;
+  for (const it of rec.items) if (it.state === "failed") upRetry(it);
+  outboxSettle(rec);
+  outboxDraw(rec);
+}
+function outboxRetriable(rec: OutboxSend){
+  return rec.state === "failed" && rec.items.some(it => it.state === "failed") &&
+    !rec.items.some(it => it.state === "refused");
+}
+// the cross: what the reader sent goes back where it came from. the words and
+// the files that are stored come back for the page to put in the row and the
+// tray, and the files that are not come back as the files themselves
+function outboxTakeBack(rec: OutboxSend): OutboxBack{
+  const back: OutboxBack = { typed: rec.typed, stored: rec.items.filter(it => it.state === "done" && it.url).map(draftFile),
+    files: rec.items.filter(it => it.state !== "done" && it.file).map(it => it.file!) };
+  outboxForget(rec.op);
+  return back;
+}
+// the page asks of a mark's press (the arrow or the cross on a message's row): whether
+// the record is the message of the row, so the press is answered here. a record that
+// has been let go (outboxPump) is a send of the page's own from then on: the marks of
+// one that did not get through are the send's, and the page answers them
+function outboxAct(op: string, act: string, page: { back(rec: OutboxSend, back: OutboxBack): void }){
+  const rec = outboxOf(op);
+  if (!rec || rec.released) return false;
+  if (act === "retry") outboxRetry(rec);
+  else if (act === "cross") page.back(rec, outboxTakeBack(rec));
+  return true;
+}
+
+// what the cross puts back where the message came from: its words after what the row holds
+// now, never over it, its stored files in the tray as they were, and the files that had
+// not gone as the files themselves, which are sent again from the start
+function outboxReturn(el: CardParts, id: string, back: OutboxBack){
+  const draft = el.ta.value;
+  if (back.typed) el.ta.value = draft.trim() ? draft.trimEnd() + "\n\n" + back.typed : back.typed;
+  trayRestore(el, back.stored);
+  if (back.files.length) trayAdd(id, back.files);
+  el.tick!();
+  draftSave(draftCardOf(el));
+}
+
+// a record is drawn whenever one of its files moves or changes. a change in what
+// the bubble holds (a file's state, a new picture, the record's own) is the page's
+// to draw again; progress alone is painted in the squares standing
+function outboxKey(rec: OutboxSend){
+  return rec.state + "/" + (rec.why || "") + "/" + rec.items.map(it => it.key + ":" + it.state + ":" + (it.still ? "s" : "")).join(",");
+}
+function outboxDraw(rec: OutboxSend){
+  const key = outboxKey(rec);
+  if (key !== rec.drawn){ rec.drawn = key; outboxPage.redraw(rec); }
+  outboxPaint(rec);
+}
+function outboxPaint(rec: OutboxSend){
+  if (typeof document === "undefined" || !document.querySelectorAll) return;
+  for (const msg of document.querySelectorAll(".answmsg[data-op=\"" + rec.op + "\"]")) answeredPending(msg, rec);
+}
+// ---- after a reload -------------------------------------------------------------------
+// every record this page's layout wrote is read back with its files' bytes: a
+// stored file is stored, one with its bytes goes on from where the board holds
+// it, one whose bytes were not kept is lost, and the record says so. a record
+// that was marked not sent stays so until the reader acts. the page then draws
+// each (outboxPage.restored), as soon as the card it belongs to is there
+let outboxLoading: Promise<void> | null = null;
+function outboxLoad(){
+  if (outboxLoading) return outboxLoading;
+  outboxLoading = (async () => {
+    const store = await outboxStoreOpen();
+    const saved = (await store.all()).filter(s => s && s.layout === outboxPage.layout && typeof s.op === "string" && Array.isArray(s.files));
+    saved.sort((a, b) => a.seq - b.seq);
+    for (const s of saved){
+      outboxSeq = Math.max(outboxSeq, s.seq || 0);
+      if (OUTBOX.some(r => r.op === s.op)) continue;
+      const rec = outboxNew(s.op, s.box, s.typed, s.extra || {});
+      rec.at = s.at; rec.seq = s.seq;
+      for (const f of s.files){
+        const it: TrayItem = { key: f.key, file: null, name: f.name, kind: f.kind, ext: f.ext, total: f.total,
+          sent: 0, tries: 0, measured: false, urls: [], state: "queued", posted: true, owner: rec.owner };
+        if (f.url){ it.state = "done"; it.url = f.url; it.sent = f.total; }
+        else if (f.lost || f.state === "refused"){ it.state = "refused"; it.lost = !!f.lost; }
+        else {
+          const blob = await store.getBlob(f.key);
+          if (blob){
+            it.file = typeof File === "function" && !(blob instanceof File) ? new File([blob], f.name, { type: blob.type }) : blob as File;
+            it.kept = true;
+            // one the reader was told had failed waits for the reader
+            if (f.state === "failed") it.state = "failed";
+          } else { it.state = "refused"; it.lost = true; }
+        }
+        rec.items.push(it);
+      }
+      OUTBOX.push(rec);
+      outboxSettle(rec);
+      upPump(rec.owner);
+    }
+    outboxAttach();
+    trayListen();
+  })();
+  return outboxLoading;
+}
+// the records the page has not drawn yet are drawn when their card stands (the page
+// calls this after each reading): "wait" is a card not made yet, "drop" a record
+// the page has no use for. a record the page sent itself is attached from the press
+function outboxAttach(){
+  for (const rec of [...OUTBOX]){
+    if (rec.attached) continue;
+    const state = outboxPage.restored(rec);
+    if (state === "drop"){ outboxForget(rec.op); continue; }
+    if (state === "yes"){
+      rec.attached = true;
+      // drawn as at the press, which turned its card grey: one marked not sent is a send nobody is trying
+      if (rec.state === "failed") sendHoldDone(rec.box, rec.op, false);
+      outboxDraw(rec);
+      outboxPump(rec.box);
+    }
+  }
+}
+// the cards that are on the board: a record of a card that was deleted has nowhere to go
+function outboxCards(onBoard: Set<string>){
+  for (const rec of [...OUTBOX]) if (!onBoard.has(rec.box)) outboxForget(rec.op);
+}
 
 // the send square's seat. it is bottom aligned in the row, the way the chat
 // panel pins its arrow to the pill's bottom edge so it holds still while the
@@ -4591,6 +5143,8 @@ function answeredShade(panel: AnsweredPanel){
 const ANSWERED_JOINERS = String.fromCharCode(0x200b, 0x200c, 0x200d, 0x2060, 0xfeff);
 const ANSWERED_BLANK = new RegExp("^[\\s" + ANSWERED_JOINERS + "]*$");
 const ANSWERED_TAIL = new RegExp("[\\s" + ANSWERED_JOINERS + "]+$");
+// a sent message with files still on their way has something to show whatever its words are
+function sentBlank(m: PanelMessage){ return !m.pend && ANSWERED_BLANK.test(answeredText(m)); }
 // the things in a message that are seen without being text
 const ANSWERED_SEEN = new Set(["IMG", "VIDEO", "AUDIO", "CANVAS", "IFRAME", "HR"]);
 
@@ -4685,7 +5239,12 @@ function fitAnswered(panel: AnsweredPanel){
   // or a small inline box is not another line, and it is more than half a line
   // past the cut that makes a long batch. a line that cannot be read leaves
   // the sheet's own cut to say
-  const more = line > 0 ? end > cut + line / 2 : end > cut + 1;
+  // a bubble with a message that has not gone yet is never cut: its files and the line that says how far
+  // they have gone are what it is there to show, and they stand whole, at the height they have
+  // (the ink is measured in the screen's pixels, which on the Mac board's scaled stage are not the
+  // sheet's, so no height is written for it)
+  const pending = !!panel.querySelector(".answmsg[data-pend]");
+  const more = !pending && (line > 0 ? end > cut + line / 2 : end > cut + 1);
   let stop = 0;
   if (more){
     // the line the cut dissolves is the last line of the preview: it stands
@@ -4695,7 +5254,8 @@ function fitAnswered(panel: AnsweredPanel){
     const through = ink.some(box => box.bottom > cut - line / 2 && box.top <= cut - line / 2 + 1);
     if (!through) stop = ink.reduce((low, box) => box.bottom <= cut + 1 ? Math.max(low, box.bottom) : low, 0);
   } else if (end && Math.abs(end - cut) > 1) stop = end;
-  if (stop) clip.style.setProperty("--answ-stop", Math.round(stop * 100) / 100 + "px");
+  if (pending) clip.style.setProperty("--answ-stop", "none");
+  else if (stop) clip.style.setProperty("--answ-stop", Math.round(stop * 100) / 100 + "px");
   panel.classList.toggle("more", more);
   return more !== long || gap !== gapped || clip.style.getPropertyValue("--answ-stop") !== had;
 }
@@ -4883,9 +5443,112 @@ function answeredVia(msg: Element, on: boolean){
   const at = answeredWords(msg);
   if (at && at.parentNode) at.parentNode.insertBefore(h("span", "answvia"), at);
 }
+// the two drawings a file of a message that was not sent wears, Lucide's rotate-cw and x (ISC
+// license), their geometry unchanged: a 24 grid, a 2 stroke, round caps and joins, in the
+// square's own colour (card-tokens.css), as the board's other icons are drawn
+const PEND_ICON = (body: string) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+  'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + '</svg>';
+const PEND_RETRY = PEND_ICON('<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>');
+const PEND_CROSS = PEND_ICON('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>');
+// the files of a message that has not gone yet, as squares at the head of its row, each
+// with the tray's ring while it goes up. there is not a word of it on the screen: a file
+// that did not go has its ring turned into the arrow that sends the message again, and
+// beside it the cross that takes the message back (a file the board refused, or the page
+// lost, keeps its red mark in the arrow's place); a message whose files are gone altogether
+// has the mark and the cross on a row of their own. what the marks say is for a screen
+// reader only (aria-label), and on the Mac a hover label (data-tip). none of it is a word of the message: the row's words are the
+// typed ones until the files are in, when the row is drawn again with the files as the board
+// keeps them and these are gone. the squares wear what the tray's squares wore, and are
+// drawn again on every pass and at every step of an upload (outboxPaint)
+function answeredActs(parent: HTMLElement, cls: string, acts: string){
+  let pair = parent.querySelector<HTMLElement>(":scope > ." + cls);
+  if (!acts){
+    if (pair) pair.remove();
+    return;
+  }
+  if (!pair){ pair = h("span", cls); parent.appendChild(pair); }
+  if (pair.dataset.acts === acts) return;
+  pair.dataset.acts = acts;
+  for (const button of [...pair.querySelectorAll("button")]) button.remove();
+  for (const [act, label, icon] of [["retry", "Send again", PEND_RETRY], ["cross", "Remove", PEND_CROSS]]){
+    if (!acts.includes(act)) continue;
+    const button = h("button", "answact");
+    button.type = "button"; button.dataset.act = act;
+    button.setAttribute("aria-label", label);
+    // the Mac's hover label (hover-labels.js, which the phone never loads) may name it; nothing shows otherwise
+    button.dataset.tip = label.replace(/\b[a-z]/g, c => c.toUpperCase());
+    button.innerHTML = icon;
+    pair.appendChild(button);
+  }
+}
+function answeredPending(msg: Element, rec: OutboxSend | null | undefined){
+  if (!rec && !msg.dataset.pend) return;
+  let files = msg.querySelector<HTMLElement>(":scope > .answfiles");
+  let note = msg.querySelector<HTMLElement>(":scope > .answup");
+  if (!rec || (!rec.items.length && rec.state !== "failed")){
+    if (files) files.remove();
+    if (note) note.remove();
+    delete msg.dataset.pend;
+    return;
+  }
+  msg.dataset.pend = "1";
+  if (!rec.items.length){
+    if (files) files.remove();
+    files = null;
+  } else if (!files){
+    files = h("div", "answfiles");
+    msg.insertBefore(files, msg.firstChild);
+  }
+  if (files){
+    const standing = new Map<string, HTMLElement>();
+    for (const sq of [...files.children] as HTMLElement[]) standing.set(sq.dataset.key!, sq);
+    for (const it of rec.items){
+      let sq = standing.get(it.key);
+      if (!sq){
+        sq = trayParts(it).sq;
+        sq.dataset.key = it.key;
+        // it holds buttons when a file did not go, which an image's role would hide
+        sq.setAttribute("role", "group");
+        files.appendChild(sq);
+      }
+      standing.delete(it.key);
+      // the picture the square wore in the tray, as soon as it has one
+      if (it.still && !sq.querySelector(".tsqpic")){
+        const pic = new Image();
+        pic.alt = ""; pic.src = it.still.url; pic.className = "tsqpic";
+        pic.setAttribute("aria-hidden", "true");
+        const face = sq.querySelector(".tsqface")!;
+        face.insertBefore(pic, face.querySelector(".tsqveil"));
+        sq.classList.add("drawn");
+      }
+      trayPaint(it, sq, sq.querySelector(".arc") as SVGElement);
+      // a file that did not go: the arrow where the ring was, when sending again can help, and the cross
+      const out = rec.state === "failed" && (it.state === "failed" || it.state === "refused");
+      const acts = !out ? "" : it.state === "failed" && outboxRetriable(rec) ? "retry cross" : "cross";
+      sq.classList.toggle("retry", acts.includes("retry"));
+      answeredActs(sq, "tsqpair", acts);
+    }
+    for (const sq of standing.values()) sq.remove();
+  }
+  // a message with no file left to show: its mark, and the cross that takes it back
+  if (rec.items.length){
+    if (note) note.remove();
+    return;
+  }
+  if (!note){
+    note = h("div", "answup");
+    note.setAttribute("role", "group");
+    note.setAttribute("aria-label", "Not sent");
+    const bang = h("span", "tsqbang", "!");
+    bang.setAttribute("aria-hidden", "true");
+    note.appendChild(bang);
+    msg.insertBefore(note, msg.firstChild);
+  }
+  answeredActs(note, "answacts", "cross");
+}
 function stackAnswered(panel: AnsweredPanel, batch: PanelMessage[]){
   const stack = panel.querySelector(".answstack")!;
-  const want = batch.filter(m => !ANSWERED_BLANK.test(answeredText(m)));
+  const want = batch.filter(m => !sentBlank(m));
   const have = [...stack.children];
   let keep = 0;
   while (keep < have.length && keep < want.length && have[keep].dataset.text === answeredText(want[keep])) keep++;
@@ -4903,6 +5566,7 @@ function stackAnswered(panel: AnsweredPanel, batch: PanelMessage[]){
       // the same words, now with the cards they name: drawn again in place
       answeredFill(msg, answeredText(m), panel.classList.contains("sent"), m.refs);
     }
+    answeredPending(msg, m.pend);
     for (const state of ANSWERED_STATES) msg.classList.toggle(state, m.state === state);
     msg.classList.toggle("undelivered", sentUndelivered(m));
     // a message an agent sent for the reader wears the robot before its first
@@ -6241,16 +6905,17 @@ function sentRefsFor(text: string, id: string | null){
 // draft and given back. dictated says words speech to text put in the box were
 // still in it at the press (ComposeFormat.dictated): the bubble wears the
 // microphone from the press, and the route already says so to the board
-function sentLaunch(el: Partial<CardParts>, text: string, route: string, dictated?: boolean): SentItem{
+function sentLaunch(el: Partial<CardParts>, text: string, route: string, dictated?: boolean, extra?: Partial<SentItem>): SentItem{
   const saved = route ? sentCurseFree(text) : null;
   const refs = route ? sentRefsFor(saved !== null ? saved : text, draftCardOf(el)) : null;
   const item: SentItem = { text, stage: "local", op: newOpId(), ts: Date.now(), route, ...(saved !== null ? { saved } : {}),
-    ...(refs ? { refs } : {}), ...(dictated ? { via: "dictation" as const } : {}) };
+    ...(refs ? { refs } : {}), ...(dictated ? { via: "dictation" as const } : {}), ...extra };
   el.sentItems = [...el.sentItems!, item];
   el.sendsOut = (el.sendsOut || 0) + 1;
   el.sendGuard = Infinity;
   syncSent(el, el.sentItems, true);
   draftSave(draftCardOf(el));   // kept until the board has it (draftUnsent)
+  sendHoldPress(sentBox(item), item.op);   // the card goes grey now, as the board will turn it
   return item;
 }
 // a send pressed while speech to text still had words for the box is drawn at the press with the
@@ -6261,7 +6926,10 @@ function sentLaunch(el: Partial<CardParts>, text: string, route: string, dictate
 // its flight is in the air. The draft is saved with them. False for an item that is no longer in
 // the card's list, which the caller then launches as a send of its own
 function sentFill(el: Partial<CardParts>, item: SentItem, text: string, dictated: boolean, route: string){
-  if (!(el.sentItems || []).includes(item)) return false;
+  if (!(el.sentItems || []).includes(item)){
+    sendHoldDone(sentBox(item), item.op, false);   // that send is over; the one the caller launches holds the grey
+    return false;
+  }
   const saved = route ? sentCurseFree(text) : null;
   const refs = route ? sentRefsFor(saved !== null ? saved : text, draftCardOf(el)) : null;
   item.text = text;
@@ -6270,6 +6938,8 @@ function sentFill(el: Partial<CardParts>, item: SentItem, text: string, dictated
   if (refs) item.refs = refs; else delete item.refs;
   if (dictated) item.via = "dictation"; else delete item.via;
   delete item.held;
+  // a send that waited on its files has them in its words now (outboxPage.ready)
+  delete item.pend;
   syncSent(el, el.sentItems!);
   draftSave(draftCardOf(el));
   return true;
@@ -6281,6 +6951,7 @@ function sentAway(el: Partial<CardParts>, item: SentItem){
   sentSettled(el);
   syncSent(el, el.sentItems);
   draftSave(draftCardOf(el));
+  sendHoldDone(sentBox(item), item.op, false);
 }
 function sentSettled(el: Partial<CardParts>){
   el.sendsOut = Math.max(0, (el.sendsOut || 0) - 1);
@@ -6294,6 +6965,7 @@ function sentLanded(el: Partial<CardParts>, item: SentItem){
   sentSettled(el);
   syncSent(el, el.sentItems!);
   draftSave(draftCardOf(el));
+  sendHoldDone(sentBox(item), item.op, true);   // the grey stays until a reading asked for after this
   // the next send's saved words are worked out on the board's list as it is now
   if (item.route) sentCursesRead();
 }
@@ -6304,7 +6976,20 @@ function sentLanded(el: Partial<CardParts>, item: SentItem){
 // no answer within OP_TRY_MS included, and says nothing about whether the words
 // landed
 const SENT_REFUSED = new Set([400, 409, 413]);
+// a send of the outbox is tried again on its own, a few times on the messages' backoff, before it
+// is marked as not sent: its files are stored by then, and what is left is a board that did not
+// answer. the id is the same on every try, so a try that landed after all is answered from the
+// board's receipt and the message is never there twice
+const SENT_TRIES = 8;
 async function sentTry(item: SentItem){
+  let result = await sentTryOnce(item);
+  for (let n = 1; item.durable && result === "failed" && n < SENT_TRIES; n++){
+    await new Promise<void>(resolve => setTimeout(resolve, backoffMs(n)));
+    result = await sentTryOnce(item);
+  }
+  return result;
+}
+async function sentTryOnce(item: SentItem){
   let r: Response;
   try {
     r = await fetch(item.route + "&op=" + encodeURIComponent(item.op!),
@@ -6328,6 +7013,7 @@ function sentFailed(el: Partial<CardParts>, item: SentItem, refused: boolean){
   el.sentHeld = [...(el.sentHeld || []), item];
   sentSettled(el);
   syncSent(el, el.sentItems);
+  sendHoldDone(sentBox(item), item.op, false);   // not sent: the card is back as the board has it
 }
 function sentHeldOut(el: Partial<CardParts>, item: SentItem){
   el.sentHeld = (el.sentHeld || []).filter(m => m !== item);
@@ -6342,6 +7028,7 @@ async function sentRetry(el: Partial<CardParts>, item: SentItem){
   el.sendsOut = (el.sendsOut || 0) + 1;
   el.sendGuard = Infinity;
   syncSent(el, el.sentItems);
+  sendHoldPress(sentBox(item), item.op);   // sent again: grey again
   const result = await sentTry(item);
   if (result === "landed"){
     sentLanded(el, item);
@@ -6363,6 +7050,8 @@ function sentHeldLanded(el: Partial<CardParts>, item: SentItem){
 // over it, and the message leaves the panel
 function sentBack(el: Partial<CardParts>, item: SentItem){
   sentHeldOut(el, item);
+  // a send of the outbox is kept until it has gone; taken back, nothing of it is
+  if (item.durable) outboxForget(item.op!);
   const draft = el.ta!.value;
   el.ta!.value = draft.trim() ? draft.trimEnd() + "\n\n" + item.text : item.text;
   el.tick!();
@@ -6507,7 +7196,7 @@ function sentMarks(panel: AnsweredPanel, shown: PanelMessage[], live: boolean){
 // the press on a badge's arrow or cross. the page says what each does to the
 // message it belongs to (sentMarkAct), the panel's own press is not given it
 function sentBadgePress(el: Partial<CardParts>, e: Targeted<Event, MaybeElement>){
-  const button = e.target && e.target.closest && e.target.closest(".answmark button");
+  const button = e.target && e.target.closest && e.target.closest(".answmark button, .answfiles button, .answup button");
   const row = button && button.closest(".answmsg[data-op]");
   if (!row) return;
   e.stopPropagation();
@@ -6648,11 +7337,11 @@ function sentDropPanel(panel: AnsweredPanel){
 // state, the badge, the stage, the sender of each and how it came
 function sentKeyOf(msgs: PanelMessage[]){
   return JSON.stringify(msgs.map(m => [answeredText(m), m.op || "", m.state || "", m.badge || "", m.stage || "", sentBy(m),
-    refsKey(m.refs), sentVia(m)]));
+    refsKey(m.refs), sentVia(m), m.pend ? outboxKey(m.pend) : ""]));
 }
 function syncSent(el: Partial<CardParts>, batch: PanelMessage[] | null, arrive?: boolean){
   if (!el || !el.sentwrap) return;
-  const shown = (batch || []).concat(el.sentHeld || []).filter(m => !ANSWERED_BLANK.test(answeredText(m)));
+  const shown = (batch || []).concat(el.sentHeld || []).filter(m => !sentBlank(m));
   if (!shown.length){ dropSent(el); return; }
   // a pass bringing the same again touches no dom, but for the agent's sign when the
   // answer it stood for has landed over these same bubbles (sentTyping)
@@ -6663,7 +7352,7 @@ function syncSent(el: Partial<CardParts>, batch: PanelMessage[] | null, arrive?:
   }
   el.sentKey = key;
   const room = el.sentRoom || null;
-  const own = arrive ? (batch || []).filter(m => !ANSWERED_BLANK.test(answeredText(m))).at(-1) || null : null;
+  const own = arrive ? (batch || []).filter(m => !sentBlank(m)).at(-1) || null : null;
   const standing = sentPanels(el);
   const groups = sentGroups(standing.map(panel => panel.sentMsgs || []), shown, own);
   // a merge in the middle of its fall goes on under a pass that leaves the
@@ -6846,7 +7535,9 @@ function dropSent(el: Partial<CardParts> | null){
 
 // ---- the agent writing ---------------------------------------------------------------------
 // while the card's agent is writing words for it (the board's agentTyping names the
-// card: the words of the agent's message are coming in through the operator), a sign
+// card: the words of the agent's message are coming in through the operator, or the board
+// holds the agent's own reply back for the sign's minimum, REPLY_SIGN_MIN in server.py,
+// so a reply posted by the agent itself shows it too), a sign
 // stands under the reader's last message, the newest bubble at the foot, as a
 // messaging app shows the other side typing: a symbol turning through · ✢ ✳ ✶ ✻ ✽ and
 // back, a word and an ellipsis, as "✻ Drafting …", the same on the desktop and on the
@@ -6869,9 +7560,13 @@ function dropSent(el: Partial<CardParts> | null){
 // the bubbles over it glide up as they do to make room for a new message, and closes
 // the same way as it fades out. on is the page's last reading, b the card as that
 // reading gives it
-function agentTypingOn(state: { agentTyping?: Record<string, string> } | null, b: { id: string; project?: string }){
+function agentTypingOn(state: { agentTyping?: Record<string, string | string[]> } | null, b: { id: string; project?: string }){
   const named = state ? state.agentTyping : null;
-  return !!named && typeof named === "object" && named[b.project || "facilitator"] === b.id;
+  if (!named || typeof named !== "object") return false;
+  // a lane names the one card its agent writes on by its id, and a list of them when the
+  // board holds the replies of more than one card back to show the sign
+  const on = named[b.project || "facilitator"];
+  return Array.isArray(on) ? on.includes(b.id) : on === b.id;
 }
 function sentTyping(el: Partial<CardParts> | null, on: boolean, b: { id: string; replyId?: string; writing?: boolean }){
   if (!el) return;
@@ -8994,7 +9689,7 @@ function holdFlags<S extends HostState>(state: S): S{
   if (!state || !Array.isArray(state.boxes)) return state;
   const asked = state.fetchedAt || 0;
   flagDrawing = true;
-  try { holdFlagsPass(state, asked); } finally { flagDrawing = false; }
+  try { holdFlagsPass(state, asked); holdSendsPass(state, asked); holdPinsPass(state, asked); } finally { flagDrawing = false; }
   return state;
 }
 function holdFlagsPass(state: HostState, asked: number){
@@ -9030,6 +9725,88 @@ function holdFlagsPass(state: HostState, asked: number){
     b.state = cardState({ ...b, state: !b.done && !b.parked ? live : null });
     hold.boxRef = b;
   }
+}
+
+// ---- a card kept grey from the press of a send ---------------------------------------
+// A card waiting on the reader turns grey the moment a send is pressed, as the board will turn it
+// when it has the message, and no reading may take the grey away before that is true: the board
+// saves the message in a moment, but a reading of it can take seconds on a slow link, and one asked
+// for before the board had the message knows nothing of it and would bring the yellow back. The
+// card keeps the grey from the press until a reading asked for after the board confirmed the message
+// has been drawn, and that reading's word is the card's from then on, whatever it is: the agent may
+// have answered by then. While a send is still being tried the board has not confirmed it, so no
+// reading ends the hold (the phone keeps trying while it is offline); a send the board refused, or
+// that nobody is trying any more, gives the card back at once. Only a card that was waiting on the
+// reader turns grey: one already grey, green, done or deferred is left as the board has it.
+// Grey is the whole of what the board writes at a send, because the lists sort by it too: the card
+// is queued, the ball is with the agent, the message is pending and the card's turn stamp is the
+// moment of the send. So the card also sorts among the grey ones from the press, and an arrow
+// stepped from the card next to it passes over it as it will once the board has caught up, rather
+// than landing on it and then watching it drop to the foot of the list under the reader
+// The sends out are kept by their operation ids, the same ones the board answers to
+const sendHolds: Record<string, SendHold> = {};   // card id -> the sends this page has out for it
+function holdSendsPass(state: HostState, asked: number){
+  for (const id of Object.keys(sendHolds)){
+    const hold = sendHolds[id];
+    const b = state.boxes.find(x => x.id === id);
+    if (!b){ delete sendHolds[id]; continue; }   // the card is gone and so is the grey
+    // a card this page has not already written into is the reading's own word for it; a redraw
+    // of the same cards carries none, and a hold is never judged by a word its reading did not bring
+    if (hold.boxRef !== b){
+      if (!hold.out.size && asked >= hold.guard){ delete sendHolds[id]; continue; }   // the board's word, asked for after it had the message
+      hold.truth = { state: b.state, pending: b.pending, ball: b.ball, ts: b.ts };
+      hold.seen = asked;
+      const shown = cardState(b);
+      hold.grey = shown === "yours" || shown === "new";
+    }
+    if (hold.grey){
+      b.state = "queued";
+      b.ball = "me";
+      if (!(b.pending! > 0)) b.pending = 1;   // the board counts the message it is holding for the agent
+      b.ts = Math.max(b.ts || 0, hold.stamp);   // and stamps the card with the moment of the send
+    }
+    hold.boxRef = b;
+  }
+}
+// the send is pressed: the card goes grey on screen now. The card keeps its place in the list
+// (holdListOrder) from a copy taken before this, so it is called after it
+function sendHoldPress(id: string | null, op: string | undefined){
+  if (!id || !op) return;
+  const hold = sendHolds[id] || (sendHolds[id] = { id, out: new Set(), guard: 0, seen: 0, grey: false, stamp: 0, truth: null, boxRef: null });
+  const fresh = !hold.out.size && !hold.guard && !hold.boxRef;
+  hold.out.add(op);
+  hold.stamp = serverNow() || Date.now() / 1000;   // the board's clock, as the board stamps a send
+  if (hold.grey && hold.boxRef) hold.boxRef.ts = hold.stamp;
+  if (fresh) sendHoldRepaint();
+}
+// the send is over, one way or the other: confirmed by the board (landed), which starts the wait for a
+// reading asked for after this moment, or never to be (refused, taken back, no longer tried), which
+// gives the card back at once unless another send of it has reached the board and the board's word
+// since then is still to come. A reading asked for after that send was confirmed may already have
+// been drawn while this one was out (seen): it is the board's word on the card, an answer from the
+// agent included, and the card is given back to it at once, since a board standing still sends no
+// later reading
+function sendHoldDone(id: string | null, op: string | undefined, landed: boolean){
+  const hold = id && op ? sendHolds[id] : null;
+  if (!hold || !hold.out.delete(op!)) return;
+  if (landed) hold.guard = Date.now();
+  if (hold.out.size || hold.seen < hold.guard) return;
+  delete sendHolds[id!];
+  const b = hold.boxRef;
+  if (b && hold.grey && hold.truth){
+    b.state = hold.truth.state; b.pending = hold.truth.pending; b.ball = hold.truth.ball; b.ts = hold.truth.ts;
+  }
+  sendHoldRepaint();
+}
+// the card on screen and the list drawn again, the sections off screen left to the next reading as a close does
+function sendHoldRepaint(){
+  tikShownOnly = true;
+  try { flagRepaint(); } finally { tikShownOnly = false; }
+}
+// the card a send is for, as its route names it (/send?box=ID); none for the onboarding's own, which has no route
+function sentBox(item: SentItem){
+  const found = /[?&]box=([^&]*)/.exec(item.route || "");
+  return found ? decodeURIComponent(found[1]) : null;
 }
 
 // Closing participates in the same ordering as docking and deferring.
@@ -9098,6 +9875,156 @@ function serverNow(){
   const state = typeof lastState === "undefined" ? null : lastState;
   if (!state || typeof state.now !== "number" || !state.fetchedAt) return 0;
   return state.now + (Date.now() - state.fetchedAt) / 1000;
+}
+
+// ---- pinned tickets --------------------------------------------------------------
+// the reader pins a card to the top of the open project's ticket list. A pin is one
+// time on the card (pinnedTs, POST /pin), kept by the board, so the Mac and the phone
+// read the same strip. Both pages draw it above the list's sections: one short row for
+// each pinned card of the open project, whichever section it is in, in the order they
+// were pinned. The sections list the cards that are not pinned, so a card stands in one
+// place. A card put in Done is no longer pinned (the board drops its pin there, and a
+// reading that still carries one is not believed), so Done holds every card it ever did.
+// A tap is held on screen until the board has answered it, as a flag's tap is (holdFlags
+// calls holdPins), so a reading asked before the board answered cannot put the strip back
+const PIN_PATH = '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>';
+const PIN_OFF_PATH = '<path d="M12 17v5"/><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89"/><path d="m2 2 20 20"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/>';
+function pinSvg(paths: string, width = 2){
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + width +
+    '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
+}
+const PIN_ICON = pinSvg(PIN_PATH);
+const PIN_OFF_ICON = pinSvg(PIN_OFF_PATH);
+const PIN_HOLD_MS = 20000;   // the longest an unanswered pin may stand on screen
+const pinHolds: Record<string, PinHold> = {};   // card id -> the tap this page is standing behind
+
+// when the card was pinned, 0 while it is not
+function pinnedAt(b: HostBox){ return typeof b.pinnedTs === "number" && b.pinnedTs > 0 ? b.pinnedTs : 0; }
+// a card the strip holds: pinned and not in Done
+function pinnedCard(b: HostBox){ return pinnedAt(b) > 0 && cardState(b) !== "done"; }
+// the open project's pinned cards, in the order they were pinned: of the cards the page has
+// already put in order (the phone's list draws from them), or of the project's own
+function pinnedPool<B extends HostBox>(state: HostState, pool?: B[]){
+  return (pool || poolOf(state, true) as B[]).filter(pinnedCard).sort((a, b) => pinnedAt(a) - pinnedAt(b));
+}
+// a section's cards without the ones the strip holds
+function unpinnedPool<B extends HostBox>(pool: B[]){ return pool.filter(b => !pinnedCard(b)); }
+// the cards the arrows and a swipe across the card walk, in the order the list shows them: the
+// strip first, whichever section each of its cards is in, then the section's cards it does not
+// hold (pool, the section's cards in their order), so a step never jumps from the list up into
+// the strip and back down again
+function walkOrder<B extends HostBox>(state: HostState, pool: B[]){
+  return [...pinnedPool<B>(state), ...unpinnedPool(pool)];
+}
+// whether the card is pinned as the page shows it this moment
+function pinShown(id: string){
+  const b = typeof lastState === "undefined" ? null : lastState?.boxes.find(x => x.id === id);
+  return !!b && pinnedCard(b);
+}
+// a card that may be pinned: any but one in Done
+function pinnable(b: HostBox){ return cardState(b) !== "done"; }
+function togglePin(id: string){ return setPin(id, !pinShown(id)); }
+// one card pinned or unpinned: true on screen at once and asked of the board after. The
+// hold is written before the page is drawn again, so the strip follows it in the same draw
+function setPin(id: string, want: boolean){
+  const b = typeof lastState === "undefined" ? null : lastState?.boxes.find(x => x.id === id);
+  if (!b || (want && !pinnable(b))) return;
+  if (!pinHolds[id] && pinShown(id) === want) return;
+  const hold = pinHolds[id] || (pinHolds[id] = { id, want, at: 0, truth: pinnedAt(b), boxRef: null, sending: 0, settled: false, until: 0, guard: Infinity });
+  hold.want = want;
+  hold.at = want ? (serverNow() || Date.now() / 1000) : 0;
+  hold.until = Date.now() + PIN_HOLD_MS;
+  hold.settled = false;
+  hold.guard = Infinity;
+  flagRepaint();
+  if (!hold.sending) sendPin(id);
+}
+async function sendPin(id: string){
+  const hold = pinHolds[id];
+  if (!hold || hold.sending) return;
+  const want = hold.want, tap = ++flagTaps;
+  hold.sending = tap;
+  let status = 0, body: PinAnswer | null = null, lost = false;
+  try {
+    const r = await fetch("/pin?box=" + encodeURIComponent(id) + "&v=" + (want ? 1 : 0), { method: "POST", signal: flagDeadline() });
+    status = r.status;
+    body = await r.json().catch((): null => null);
+  } catch (err){ lost = true; }
+  if (pinHolds[id] !== hold || hold.sending !== tap) return;
+  hold.sending = 0;
+  if (hold.want !== want){ sendPin(id); return; }   // tapped again meanwhile: that is what goes
+  if (lost){ hold.guard = Date.now(); poll(); return; }   // it may have landed: the readings settle it
+  if (status >= 200 && status < 300 && body && body.ok === true){
+    hold.settled = true;
+    hold.guard = Date.now();
+  } else {
+    // the board refused it: the card goes back to the board's word
+    dropPin(id);
+    flagRepaint();
+  }
+  poll();
+}
+// a hold ends: the card shows the board's last word again
+function dropPin(id: string){
+  const hold = pinHolds[id];
+  if (!hold) return;
+  if (hold.boxRef) hold.boxRef.pinnedTs = hold.truth;
+  delete pinHolds[id];
+}
+// every reading is laid under the pins this page holds: a card's hold ends when the
+// board agrees with it, or has since said something newer, or when its window is over
+function holdPinsPass(state: HostState, asked: number){
+  for (const id of Object.keys(pinHolds)){
+    const hold = pinHolds[id];
+    if (!hold) continue;
+    const b = state.boxes.find(x => x.id === id);
+    if (!b){ delete pinHolds[id]; continue; }
+    const fresh = hold.boxRef !== b;
+    if (fresh) hold.truth = pinnedAt(b);
+    if (fresh && !hold.sending && asked >= hold.guard){
+      if ((hold.truth > 0) === hold.want || hold.settled || Date.now() >= hold.until){ delete pinHolds[id]; continue; }
+    }
+    b.pinnedTs = hold.want ? hold.at : 0;
+    hold.boxRef = b;
+  }
+}
+// where each row of the strip and of the section on show stands now, by card (both pages
+// have the strip over the sections, #tikpins, and the sections' rows the same way)
+function rowTops(){
+  const tops: Record<string, number> = {};
+  const rows = document.querySelectorAll<HTMLElement>('#tikpins > .trow, #tiksheet .tikpane[data-view="' + curView() + '"] .trow');
+  for (const row of rows) if (row.dataset.id) tops[row.dataset.id] = row.getBoundingClientRect().top;
+  return tops;
+}
+// the rows that stood somewhere (rowTops) and stand elsewhere now glide there, as the
+// section's own rows do when they are sorted again (paintTicketPane), the translate
+// moving and the transform left to the selected row's lift. a row already gliding is left
+function glideRows(was: Record<string, number>){
+  if (window.matchMedia as typeof matchMedia | undefined && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const rows = document.querySelectorAll<HTMLElement>('#tikpins > .trow, #tiksheet .tikpane[data-view="' + curView() + '"] .trow');
+  for (const row of rows){
+    const from = row.dataset.id ? was[row.dataset.id] : undefined;
+    if (from == null || row.style.transition) continue;
+    const dy = from - row.getBoundingClientRect().top;
+    if (Math.abs(dy) < 2) continue;
+    row.style.transition = "none";
+    row.style.translate = "0 " + dy + "px";
+    void row.offsetHeight;
+    row.style.transition = "translate 220ms cubic-bezier(0.25, 1, 0.5, 1)";
+    row.style.translate = "";
+    row.addEventListener("transitionend", () => { row.style.transition = ""; }, { once: true });
+  }
+}
+// the pin drawn left of a row's time is the time's ::before (card-tokens.css) and no
+// element of its own, so a press on it is found by where it stands: one pin and its
+// gap to the left of the time's box, a few pixels wider on every side to be hit by
+const PIN_GAP = .36, PIN_HIT = 7;
+function pinZone(row: Element, x: number, y: number){
+  const tage = row.querySelector(".tage");
+  if (!tage) return false;
+  const r = tage.getBoundingClientRect(), size = parseFloat(getComputedStyle(tage).fontSize) || 12.5;
+  const right = r.left - size * PIN_GAP, left = right - size;
+  return x >= left - PIN_HIT && x <= right + PIN_HIT && y >= r.top - PIN_HIT && y <= r.bottom + PIN_HIT;
 }
 
 // ---- the card's title -----------------------------------------------------------
@@ -15206,3 +16133,91 @@ function alertLoudest(list: { level: AlertLevel }[]){
   return best;
 }
 // ---- end of the sound a card's finished work asks for ---------------------------------
+
+// ---- the squid turning once, as the board first opens ----------------------------------
+// The settings button's squid (#setbtn .squidmark, at the bar's right end on the Mac and in
+// the dock on the phone) turns once about its own middle each time a board page loads, as
+// the board shows: the Mac's page calls squidSpin as its startup curtain goes, and the
+// phone's as its curtain goes (or, in a browser tab with none, as the board is first drawn).
+// It turns once a page load as the board opens, so a page brought back from the background,
+// drawn again or asked again does not turn it again, and only the squid turns, never the glass
+// circle around it. It turns once more each time the person switches to the home page
+// (squidHome, below), the same motion, and not while a turn is already playing. A person who
+// asks for reduced motion is not shown it, or has it stopped if they ask while it turns, and a
+// page that loaded in a tab nobody is looking at turns it when the tab is first shown.
+//
+// THE MOTION IS squidAt AND THE THREE NUMBERS BELOW IT, for the Mac and the phone alike
+// ("Catches the light", feel.html of the squid's mock): to change how the squid moves,
+// change them and nothing else. squidAt says what the squid shows at t, from 0 to 1 over the
+// length: its angle about the up-down line through its middle (two full turns, quick at
+// first and then a long glide, so it ends on the angle it began on), its size (a little
+// toward the viewer at mid-turn) and its light, which follows the angle and not the clock,
+// dimmest as it turns side-on. squidFrames cuts that into stops the browser draws straight
+// between, close enough that the light follows the angle on a fast first turn as it does in
+// the mock.
+const SQUID_SPIN_MS = 1250;
+const SQUID_SPIN_STOPS = 240;   // the stops it is cut into
+const SQUID_SPIN_DEPTH = 6.95;  // the perspective, in squid heights: feel.html's 520px around a squid 74.8px tall
+function squidCurve(x1: number, y1: number, x2: number, y2: number){
+  const cx = 3*x1, bx = 3*(x2-x1)-cx, ax = 1-cx-bx, cy = 3*y1, by = 3*(y2-y1)-cy, ay = 1-cy-by;
+  const X = (t: number) => ((ax*t+bx)*t+cx)*t, Y = (t: number) => ((ay*t+by)*t+cy)*t, dX = (t: number) => (3*ax*t+2*bx)*t+cx;
+  return (x: number) => { if (x <= 0) return 0; if (x >= 1) return 1; let t = x;
+    for (let i = 0; i < 8; i++){ const e = X(t)-x, d = dX(t); if (Math.abs(e) < 1e-6 || Math.abs(d) < 1e-6) break; t -= e/d; }
+    t = Math.min(1, Math.max(0, t)); return Y(t); };
+}
+const squidFlick = squidCurve(.16, 1, .3, 1);
+function squidAt(t: number){
+  const turn = 720 * squidFlick(t);
+  return { turn, scale: 1 + 0.07 * Math.sin(Math.PI * t), light: 0.68 + 0.32 * Math.abs(Math.cos(turn * Math.PI / 180)) };
+}
+// the stops for a squid this many pixels tall: the perspective is a share of its own height,
+// so it foreshortens the same at the Mac bar's size and the phone dock's
+function squidFrames(height: number){
+  const frames: { offset: number; transform: string; filter: string }[] = [];
+  for (let i = 0; i <= SQUID_SPIN_STOPS; i++){
+    const t = i / SQUID_SPIN_STOPS, at = squidAt(t);
+    frames.push({ offset: t,
+      transform: "perspective(" + (height * SQUID_SPIN_DEPTH).toFixed(1) + "px) rotateY(" + at.turn.toFixed(2) + "deg) scale(" + at.scale.toFixed(4) + ")",
+      filter: "brightness(" + at.light.toFixed(4) + ")" });
+  }
+  return frames;
+}
+let squidSpun = false;
+let squidTurn: Animation | null = null;   // the turn that is playing, until it finishes or is stopped
+// plays the turn once on the Settings button's squid: nothing where reduced motion is asked for, the
+// squid has no size, or the browser cannot animate it. asking for reduced motion while it turns stops
+// it, and the listener goes when the turn is over
+function squidPlay(calm: MediaQueryList | null){
+  const mark = document.querySelector<HTMLElement>("#setbtn .squidmark");
+  if ((calm && calm.matches) || !mark || !mark.offsetHeight || typeof mark.animate !== "function") return;
+  const anim = mark.animate(squidFrames(mark.offsetHeight), { duration: SQUID_SPIN_MS, easing: "linear" });
+  squidTurn = anim;
+  const stop = () => { if (calm && calm.matches) anim.cancel(); };
+  const over = () => {
+    if (squidTurn === anim) squidTurn = null;
+    if (calm) calm.removeEventListener("change", stop);
+  };
+  if (calm) calm.addEventListener("change", stop);
+  anim.addEventListener("finish", over);
+  anim.addEventListener("cancel", over);
+}
+const squidCalm = () => typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+function squidSpin(){
+  if (squidSpun) return;
+  squidSpun = true;
+  const calm = squidCalm();
+  const turn = () => squidPlay(calm);
+  if (document.visibilityState === "hidden") document.addEventListener("visibilitychange", turn, { once: true });
+  else turn();
+}
+// the same turn, once, each time the person switches to the home page: the Mac's home button or its
+// key, and the phone's house row or its key (each page calls it from the press, after setHome, so a
+// page that opens on home, or is put back on it, is not a switch). before the board has been shown
+// (squidSpin not yet called) it does nothing, so a board that opens on home turns once, as the
+// opening turn; and a turn that is still playing is left to finish, never started over
+function squidHome(){
+  if (!squidSpun) return;
+  if (squidTurn && squidTurn.playState !== "finished" && squidTurn.playState !== "idle") return;
+  squidTurn = null;
+  squidPlay(squidCalm());
+}

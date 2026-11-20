@@ -164,7 +164,9 @@ end_turn without one while later prompts were open keeps those prompts' turns
 The client also keeps what the operator needs to tell whether the agent is
 quiet (Lanes: an agent goes off after QUIET_SECONDS with nothing running): the
 tool calls seen starting whose end has not come (open_calls, a subagent's and a
-background terminal's included), when the last session/update came (idle_seconds),
+background terminal's included; open_call_tags names the turn each was started in,
+so a command that runs on after its turn is known for its card, which the card
+list the operator tells the board is made of), when the last session/update came (idle_seconds),
 and, for an agent whose background shells it is not told the end of, the
 processes below it (by parent process id, so a shell in a session of its own counts) that were not there when it was ready (mark_ready,
 new_processes) and are its work. A process is work when the one at the head
@@ -322,9 +324,9 @@ class AcpClosed(AcpError):
 
 # What tells that an agent's own plan has run out, read from the pinned adapters' installed code. Both
 # answer a failed session/prompt with a plain JSON-RPC error, since the operator declares no AIR
-# sessionFailure capability. Claude Code's (claude-agent-acp 0.106.0): code -32603 and the message
+# sessionFailure capability. Claude Code's (claude-agent-acp 0.109.0): code -32603 and the message
 # "Internal error: " followed by Claude Code's own words, which for a usage limit start with one of the
-# SDK's USAGE_LIMIT_ERROR_PREFIXES (sdk.d.ts line 10419 of claude-agent-sdk 0.3.322), copied exactly below;
+# SDK's USAGE_LIMIT_ERROR_PREFIXES (sdk.d.ts line 10748 of claude-agent-sdk 0.3.328), copied exactly below;
 # a pin change that alters that list is a one-line update here, and test_operator_acp.py fails whenever the
 # pinned SDK is not the one named in CLAUDE_LIMIT_PREFIXES_CHECKED_SDK, so no pin moves without a re-check
 # of the list. Its errorKind "rate_limit" alone is not
@@ -333,7 +335,7 @@ class AcpClosed(AcpError):
 # bar on the home page is no sign either: with usage credits an agent keeps working past it.
 INTERNAL_ERROR = -32603
 INTERNAL_ERROR_WORDS = "Internal error: "       # before the words of Claude Code's own in the Claude agent's error
-CLAUDE_LIMIT_PREFIXES_CHECKED_SDK = "0.3.322"   # the claude-agent-sdk version the list below was last checked against
+CLAUDE_LIMIT_PREFIXES_CHECKED_SDK = "0.3.328"   # the claude-agent-sdk version the list below was last checked against
 CLAUDE_LIMIT_PREFIXES = (
     "You've hit your",
     "You've reached your",
@@ -1798,6 +1800,17 @@ class Client:
                 return len(self._open)
             idents = list(self._open)
         return sum(1 for ident in idents if self._worker_of(ident) is None)
+
+    def open_call_tags(self, workers=True):
+        """The tag of the turn each tool call that was seen starting and not
+        ending was started in (None when that is not known, as for a call
+        started with no turn open), one for each call, oldest first: what says
+        which card a command that runs on after its turn is for (open_calls
+        counts them). workers=False leaves out a worker's own steps (and those
+        of subagents below it), as open_calls does."""
+        with self._lock:
+            tags = [(ident, self._tags.get(ident)) for ident in self._open]
+        return [tag for ident, tag in tags if workers or self._worker_of(ident) is None]
 
     def idle_seconds(self):
         """Seconds since the agent's last session/update (or since it was ready)."""

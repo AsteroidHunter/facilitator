@@ -200,6 +200,46 @@
 .topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin:not(.timed){position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
 .topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin:not(.timed){position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
 
+/* A pinned ticket wears a small grey pin just before its time, in the time's own grey
+   and size (1em of it), and the pin keeps to the strip's rows: the strip holds the
+   pinned cards and the sections the rest. It is the time's ::before, which takes no
+   room, so the row is laid out as one that is not pinned, and a time written anew
+   (the clock, the spinner) leaves it where it is. The Mac also shows it, fainter, on
+   the row the pointer is over, and darker while the pointer is on it itself (.pinhot,
+   set by the list's own pointer script, which is also what finds a press on it, since
+   a ::before takes none): a press there pins or unpins. The phone has no pointer: its
+   rows take a long press instead. --pin-op is how strong it draws. */
+:root{
+  --pin-op:.75;
+  --pin-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 17v5'/%3E%3Cpath d='M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z'/%3E%3C/svg%3E");
+}
+.trow .tage{position:relative}
+.trow.pinned .tage::before, :where(.focus .trow:hover:not(.donec)) .tage::before{
+  content:""; position:absolute; right:calc(100% + .36em); top:50%;
+  width:1em; height:1em; margin-top:-.5em; pointer-events:none;
+  background-color:currentColor; opacity:var(--pin-now, var(--pin-op));
+  -webkit-mask:var(--pin-mask) center / contain no-repeat; mask:var(--pin-mask) center / contain no-repeat;
+}
+:where(.focus .trow:hover:not(.pinned)) .tage{--pin-now:calc(var(--pin-op) * .55)}
+.trow.pinhot .tage{--pin-now:1}
+.trow.pinhot .tage::before{color:var(--ink)}
+
+/* The menu a right click on a Mac ticket, or a long press on a phone one, brings up:
+   Pin or Unpin, in the board's glass (.qn-glass) a little whiter than its project
+   list, with the pin's drawing before the word. Each page seats it. */
+.pinmenu{display:none}
+.pinmenu.on{
+  display:flex; flex-direction:column; position:fixed; z-index:46;
+  --qn-tint:.86; padding:5px; border-radius:12px; min-width:150px;
+}
+.pinrow{
+  display:flex; align-items:center; gap:9px; width:100%; min-height:30px; padding:0 12px 0 10px;
+  border:none; background:none; border-radius:8px; text-align:left; cursor:pointer;
+  font:400 14px/17px var(--sans); color:var(--ink);
+}
+.pinrow:is(:hover, :focus-visible){background:color-mix(in srgb, var(--ink) 6%, transparent); outline:none}
+.pinrow svg{flex:none; width:15px; height:15px; color:var(--sub)}
+
 /* The head and the ticket border boxes share the pane's side insets. Each
    triangle points at that edge from inside the box. Exclude the head's top
    padding from vertical centring.
@@ -867,6 +907,32 @@
 .answretry{width:calc(18 * var(--u)); height:calc(18 * var(--u)); background:#ff3b30}
 .answcross{width:calc(16 * var(--u)); height:calc(16 * var(--u)); background:rgba(33,29,23,.72)}
 .answretry::after, .answcross::after{content:""; position:absolute; inset:calc(-6 * var(--u)) calc(-3 * var(--u))}
+/* the files of a message that has not gone yet (card-logic.js: answeredPending): the
+   tray's own 64px squares at the head of its row, each with its ring while it goes up.
+   there are no words on it. a file that did not go has its ring turned into Lucide's
+   arrow that sends the message again, and the cross that takes it back beside the arrow,
+   18px drawings on a 30px press each, in the notes' grey, or in white over a picture, as
+   the ring is. a file the board refused keeps the red mark where the arrow would stand.
+   the words of the row are faded as any unsent message's are; the squares keep their
+   full strength, since they are what says where the message stands */
+.answfiles{display:flex; flex-wrap:wrap; gap:var(--sp-s); margin:0 0 calc(var(--answ-line) / 2); white-space:normal}
+.answmsg.undelivered > :is(.answfiles, .answup){opacity:1}
+/* no pointer-events here: the sent bubble's moving copy (.sentmorph, pointer-events:none) holds a copy of these
+   buttons, and one that asked for pointer-events itself would take the press the real button is waiting for */
+.tsqpair, .answacts{display:grid; grid-template-columns:repeat(2, calc(30 * var(--u))); justify-content:center}
+.tsqpair{position:absolute; left:0; right:0; top:50%; height:calc(30 * var(--u)); margin-top:calc(-15 * var(--u))}
+.tsq:not(.drawn) .tsqpair{top:62%}
+.answact{position:relative; width:calc(30 * var(--u)); height:calc(30 * var(--u)); padding:0; border:none; background:none;
+  color:var(--sub); display:grid; place-items:center; cursor:pointer}
+.answact[data-act=cross]{grid-column:2}
+.answact svg{width:calc(18 * var(--u)); height:calc(18 * var(--u)); display:block}
+.tsq.drawn .answact{color:#fff}
+.answact:active{opacity:.6}
+@media (hover:hover){ .tsq:not(.drawn) .answact:hover{color:var(--ink)} }
+.answfiles .tsq.retry .tsqbang{display:none}
+.answfiles .tsq:is(.failed,.refused):not(.retry) .tsqbang{margin-left:calc(-26 * var(--u))}
+.answup{display:flex; align-items:center; margin:calc(2 * var(--u)) 0; white-space:normal}
+.answup .tsqbang{position:static; display:block; flex:none; margin:0 calc(4 * var(--u))}
 .answered[data-mark], .answered.kept{margin-bottom:var(--answ-tag)}
 .answered.sent{margin-bottom:var(--answ-tag)}
 /* a bubble that follows another stands a step further down: the word's room

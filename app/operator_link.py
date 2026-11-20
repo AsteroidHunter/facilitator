@@ -180,11 +180,12 @@ PAIR_TARGET = "/remote/pair"
 # as a subagent starts, which card the agent named for it (/worker-card/take): the
 # operator acts on no answer it cannot check, so an unsealed one would tie nothing.
 # The agent's own call that names the card (/worker-card) is not sealed, as no call
-# an agent makes is
+# an agent makes is. Its list of the lane's cards with work running (/live-work) is
+# sealed too: an answer it could not check as the board's is one it sends again
 SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST", "/ack"),
                            ("GET", "/fresh"), ("POST", "/reply"), ("POST", "/release"),
                            ("POST", "/agent-typing"), ("GET", "/state"), ("GET", "/unread"), ("POST", "/crash"),
-                           ("POST", "/worker-card/take")})
+                           ("POST", "/worker-card/take"), ("POST", "/live-work")})
 
 # what an agent on a server may ask with its lane's key, and how the lane it
 # names is read: from project=, from the card box= names, or the key's own lane
@@ -218,6 +219,8 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # (/worker-card/take, by project=); the agent makes that naming call itself
 # (/worker-card, by project=, so a card of another project or a missing card
 # reaches the route and gets its plain refusal there, not this door's),
+# and tells the board, whole, which of the lane's cards have work running, which
+# is what keeps them green (/live-work, by project=),
 # and reads its own lane's cards (/remote/cards, "cards", which the door answers itself)
 # where this Mac's reads the board's whole state, which stays refused here
 AGENT_ROUTES = {
@@ -234,6 +237,7 @@ AGENT_ROUTES = {
     ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box", ("POST", "/release"): "box",
     ("POST", "/agent-typing"): "box", ("POST", "/crash"): "box",
     ("POST", "/worker-card"): "project", ("POST", "/worker-card/take"): "project",
+    ("POST", "/live-work"): "project",
     ("POST", "/sound"): "box",
     ("GET", "/schedules/all"): "project", ("GET", "/schedules/history"): "own",
     ("GET", "/titles"): "own", ("GET", "/remote/cards"): "cards",

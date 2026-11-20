@@ -176,6 +176,7 @@ test("the list is as tall as its section needs, up to the height it had", () => 
     const ctx = vm.createContext({
       curView: () => "todo",
       document: { getElementById: () => ({ style: { getPropertyValue: k => style[k] || "", setProperty: (k, v) => { style[k] = v; } },
+        classList: { contains: () => false },
         querySelector: sel => sel === '.tikpane[data-view="todo"]' ? pane : null } satisfies NewCardPlusFitElement) },
       getComputedStyle: el => el.kind === "pane" ? { paddingTop: pad[0] + "px", paddingBottom: pad[1] + "px", rowGap: gapPx + "px" } : { height: rowH + "px" },
     } satisfies { getComputedStyle(el: { kind: string }): object; [name: string]: unknown });

@@ -182,6 +182,7 @@ from board import (BOARD_NONCE_HEADER, BOARD_PROOF_HEADER, NONCE_HEADER, SEAL_HE
 MORE_ROUNDS = 5         # most times new words or a refused reply go back to the agent, per card
 TYPING_TIMEOUT = 5      # seconds the board's answer to the word that the agent is writing may take
 WORKER_CARD_TIMEOUT = 10    # seconds the board's answer to the ask which card a subagent is for may take
+LIVE_TIMEOUT = 10           # seconds the board's answer to a lane's list of cards with work running may take
 
 VIA_WORDS = {"mini": "typed in the small card", "voice": "spoken",
              "dictation": "dictated with speech to text",
@@ -362,7 +363,7 @@ UNKNOWN_CARD = "not known"      # in place of a card id, for a worker whose card
 # the line of that message that tells the writer its code name (agent_names.py)
 HANDOFF_NAME = ("Your code name is %s. Name yourself by it as the author in the doc's description, and name earlier "
                 "conversations and workers by their code names (a worker's begins with its conversation's, as in "
-                "opus-irm-15-1/sonnet-irm-15-2).")
+                "claude-opus-5-5-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-2).")
 
 # what a conversation is asked in the operator's own turn to write its handoff doc (lanes.py, the handoff
 # turn): the person's handoff skill writes the doc, into the one file the operator names in the project's
@@ -1515,6 +1516,38 @@ def take_worker_card(board, lane, agent, timeout=WORKER_CARD_TIMEOUT):
         return None, False
     box = said.get("box") if status == 200 and _ok(said) else None
     return (box if isinstance(box, str) and box else None), True
+
+
+def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT):
+    """Tell the board, whole, which cards of the lane have work running
+    (POST /live-work): the board makes exactly those cards' flags up and every
+    other card of the lane's down, so which cards are green is the operator's
+    to say. run is made once for each start of the operator, seq counted for
+    each lane within it, so the board takes a message that arrives late or
+    twice for what it is (stale). (said, known): said is the board's answer
+    when it took the list, {"ok": true, "cards": [the ids it took]}, or
+    {"ok": true, "stale": true}; known is False, with no answer, for a 404 or a
+    403, sealed or not (an Unsealed with that status too): a board older than
+    this operator, or a door that does not let the route through, which then
+    gets the list at the 30-second rounds only. Raises Refused when the board
+    turns the list down (a 400, as for a project that is gone from it), and
+    BoardError when it cannot be reached, answers something else or the answer
+    cannot be checked as the board's."""
+    body = json.dumps({"run": run, "seq": seq, "cards": sorted(ids)}).encode("utf-8")
+    try:
+        status, said = board.call("POST", "/live-work", {"project": lane}, body=body, timeout=timeout)
+    except Unsealed as unsealed:
+        if unsealed.status in (404, 403):
+            return None, False
+        raise
+    if status in (404, 403):
+        return None, False
+    if status == 400:
+        problem = said.get("error") if isinstance(said, dict) else None
+        raise Refused("the board turned down the list of cards with work running: %s" % (problem or status))
+    if status != 200 or not _ok(said):
+        raise BoardError("the board answered %s to the list of cards with work running" % status)
+    return said, True
 
 
 def _line(board, card, text, op=None, doing=False):

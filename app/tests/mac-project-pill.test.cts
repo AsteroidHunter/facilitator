@@ -371,7 +371,7 @@ test("the round glass Home button is back at the bar's left as it was, pressed w
   assert.match(html, /document\.getElementById\("homeico"\)\.setAttribute\("aria-pressed", String\(homeOpen\)\)/);
   // Command + 0 clicks it, and a press on it opens Home
   assert.match(html, /if \(!homeOpen\) document\.getElementById\("homeico"\)\.click\(\)/);
-  assert.match(html, /document\.getElementById\("homeico"\)\.addEventListener\("click", \(\) => \{ if \(!homeOpen\) setHome\(true\); \}\)/);
+  assert.match(html, /document\.getElementById\("homeico"\)\.addEventListener\("click", \(\) => \{ if \(!homeOpen\)\{ setHome\(true\); squidHome\(\); \} \}\)/);
 });
 
 test("a project's own window shows its name on a pill that opens nothing, and no faint names", () => {

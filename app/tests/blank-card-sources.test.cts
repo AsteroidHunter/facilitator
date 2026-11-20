@@ -79,6 +79,7 @@ function phone(kept: KeptOp[] = []) {
     tracePhone() { return null; }, endPhoneTrace() {}, phoneTraceState: () => ({}),
     phoneEnterAgain: null, clearPhoneEnterAgain() {}, letGoTitleCatch() {},
     lastRev: null, poll() {},
+    sendHoldPress() {}, sendHoldDone() {},   // the card's grey while a send is out (send-grey-hold.test.cts)
     els: { 1: { sentItems: [] } },
     homeOpen: false, activeProject: "facilitator",
     macHost: false,   // a phone, not the Mac's narrow view: a send names no device

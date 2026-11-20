@@ -423,6 +423,7 @@ test("both pages let the card go as the card on screen changes, and the phone's 
   assert.doesNotMatch(body(phone, "function runMenu(panel, v, release, speed = 0){"), /releaseHeldOrder/,
     "m.html: opening a menu lets the held card go");
   // the step reads its card off the list before select shows it
-  assert.match(body(board, "function nav(dx, dy, opts){"), /const pool = viewPool\(st\);[^]*select\(pick\.id, opts\)[^]*browse\(pick\.id\)/);
+  // (the pinned strip's cards first, walkOrder, then the section's in its held order)
+  assert.match(body(board, "function nav(dx, dy, opts){"), /const pool = walkOrder\(st, viewPool\(st\)\);[^]*select\(pick\.id, opts\)[^]*browse\(pick\.id\)/);
   assert.match(body(phone, "function cardStepTarget(dir){"), /navigationPool\(lastState\)/);
 });

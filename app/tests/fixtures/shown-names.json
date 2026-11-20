@@ -1,0 +1,310 @@
+{
+ "about": "agent_names.shown_name (app/agent_names.py) and shownName (app/ts/shared/card-logic.ts) are one rule: each is run over these cases, in tests/test_agent_code_names.py and tests/agent-shown-name.test.cts",
+ "cases": [
+  {
+   "real": "claude-opus-5-5-xhigh-irm-19-1",
+   "shown": "opus-19-1",
+   "why": "an Opus conversation"
+  },
+  {
+   "real": "claude-opus-5-5-high-irm-19-2",
+   "shown": "opus-19-2",
+   "why": "a second one on the day, at another effort"
+  },
+  {
+   "real": "claude-sonnet-5-5-high-irm-19-12",
+   "shown": "sonnet-19-12",
+   "why": "a two-digit number"
+  },
+  {
+   "real": "claude-haiku-5-5-low-irm-05-3",
+   "shown": "haiku-05-3",
+   "why": "the day keeps its leading zero"
+  },
+  {
+   "real": "claude-fable-5-2-max-irn-01-2",
+   "shown": "fable-01-2",
+   "why": "another month code"
+  },
+  {
+   "real": "claude-opus-5-5-medium-100-31-1",
+   "shown": "opus-31-1",
+   "why": "a month code of three digits"
+  },
+  {
+   "real": "claude-opus-5-5-default-irm-19-1",
+   "shown": "opus-19-1",
+   "why": "the model's own effort"
+  },
+  {
+   "real": "gpt-6-astra-high-irm-19-1",
+   "shown": "astra-19-1",
+   "why": "a Codex model"
+  },
+  {
+   "real": "gpt-6-1-sol-xhigh-irm-19-1",
+   "shown": "sol-19-1",
+   "why": "the dot of 6.1 is a hyphen"
+  },
+  {
+   "real": "gpt-6-1-terra-medium-irm-19-4",
+   "shown": "terra-19-4",
+   "why": "terra"
+  },
+  {
+   "real": "gpt-6-luna-max-irm-19-1",
+   "shown": "luna-19-1",
+   "why": "luna"
+  },
+  {
+   "real": "gpt-5-mini-medium-irm-19-1",
+   "shown": "codex-19-1",
+   "why": "a gpt model with no class of its own is codex"
+  },
+  {
+   "real": "codex-default-irm-19-1",
+   "shown": "codex-19-1",
+   "why": "codex"
+  },
+  {
+   "real": "opus-xhigh-irm-19-1",
+   "shown": "opus-19-1",
+   "why": "a class word as the model"
+  },
+  {
+   "real": "claude-xyz-5-xhigh-irm-19-1",
+   "shown": "xyz-19-1",
+   "why": "a model the board does not know: its first word after the prefix"
+  },
+  {
+   "real": "agent-default-irm-19-4",
+   "shown": "agent-19-4",
+   "why": "no model at all"
+  },
+  {
+   "real": "console-5-xhigh-irm-19-1",
+   "shown": "console-19-1",
+   "why": "sol, terra and luna count only as a whole word"
+  },
+  {
+   "real": "terraform-1-high-irm-19-1",
+   "shown": "terraform-19-1",
+   "why": "terraform is no terra"
+  },
+  {
+   "real": "claude-opus-5-5-sol-high-irm-19-1",
+   "shown": "opus-19-1",
+   "why": "the first class of the table wins"
+  },
+  {
+   "real": "claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-xhigh-irm-19-3",
+   "shown": "opus-19-1/sonnet-19-3",
+   "why": "a worker"
+  },
+  {
+   "real": "claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-high-irm-19-3/gpt-6-astra-low-irm-19-2",
+   "shown": "opus-19-1/sonnet-19-3/astra-19-2",
+   "why": "a worker's worker"
+  },
+  {
+   "real": "claude-opus-5-5-xhigh-irm-19-1/sonnet-irm-19-3",
+   "shown": "opus-19-1/sonnet-19-3",
+   "why": "a worker named in the form before, shown short too"
+  },
+  {
+   "real": "opus-irm18.2/claude-sonnet-5-5-xhigh-irm-19-3",
+   "shown": "opus-18-2/sonnet-19-3",
+   "why": "an old orchestrator's worker in the form now"
+  },
+  {
+   "real": "opus-irm-19-1",
+   "shown": "opus-19-1",
+   "why": "the form with no model id"
+  },
+  {
+   "real": "opus-irm-19-1/sonnet-irm-19-3",
+   "shown": "opus-19-1/sonnet-19-3",
+   "why": "its worker"
+  },
+  {
+   "real": "opus-irm18",
+   "shown": "opus-18-1",
+   "why": "the first form: the first of its day is number 1"
+  },
+  {
+   "real": "opus-irm18.2",
+   "shown": "opus-18-2",
+   "why": "the first form, a later one of its day"
+  },
+  {
+   "real": "opus-irm18.2/sonnet-irm19.7",
+   "shown": "opus-18-2/sonnet-19-7",
+   "why": "the first form's worker"
+  },
+  {
+   "real": "opus",
+   "shown": "opus",
+   "why": "a class"
+  },
+  {
+   "real": "claude",
+   "shown": "claude",
+   "why": "a harness"
+  },
+  {
+   "real": "Claude Sonnet 4.6",
+   "shown": "Claude Sonnet 4.6",
+   "why": "any words"
+  },
+  {
+   "real": "facilitator-opus-20261106_221351Z",
+   "shown": "facilitator-opus-20261106_221351Z",
+   "why": "the form before code names"
+  },
+  {
+   "real": "",
+   "shown": "",
+   "why": "no name"
+  },
+  {
+   "real": "claude-opus-5-5-xhigh-irm-19-1 ",
+   "shown": "claude-opus-5-5-xhigh-irm-19-1 ",
+   "why": "a trailing space is part of a name that is no code name"
+  },
+  {
+   "real": "CLAUDE-OPUS-5-5-XHIGH-IRM-19-1",
+   "shown": "CLAUDE-OPUS-5-5-XHIGH-IRM-19-1",
+   "why": "upper case is no code name"
+  },
+  {
+   "real": "claude-opus-5-5-xhigh-irm-19-0",
+   "shown": "claude-opus-5-5-xhigh-irm-19-0",
+   "why": "a number from 1"
+  },
+  {
+   "real": "claude-opus-5-5-xhigh-irm-32-1",
+   "shown": "claude-opus-5-5-xhigh-irm-32-1",
+   "why": "a day from 01 to 31"
+  },
+  {
+   "real": "claude-opus-5-5-xhigh-irm-9-1",
+   "shown": "claude-opus-5-5-xhigh-irm-9-1",
+   "why": "a day of two digits"
+  },
+  {
+   "real": "claude-opus-5-5-ultra-irm-19-1",
+   "shown": "claude-opus-5-5-ultra-irm-19-1",
+   "why": "an effort that is no level"
+  },
+  {
+   "real": "claude-opus-5-5-irm-19-1",
+   "shown": "claude-opus-5-5-irm-19-1",
+   "why": "no effort"
+  },
+  {
+   "real": "claude-opus-5-5-xhigh-ir-19-1",
+   "shown": "claude-opus-5-5-xhigh-ir-19-1",
+   "why": "a month code of at least three characters"
+  },
+  {
+   "real": "claude-opus-5-5_xhigh-irm-19-1",
+   "shown": "claude-opus-5-5_xhigh-irm-19-1",
+   "why": "an underscore is no hyphen"
+  },
+  {
+   "real": "opus-irm-19-3",
+   "shown": "opus-19-3",
+   "why": "the form with no model id, the third of its day"
+  },
+  {
+   "real": "opus-irm-19-2",
+   "shown": "opus-19-2",
+   "why": "the form with no model id, the second of its day"
+  },
+  {
+   "real": "opus-irm15.2",
+   "shown": "opus-15-2",
+   "why": "the first form, the second of its day"
+  },
+  {
+   "real": "opus-irm-19-3/sonnet-irm-19-4",
+   "shown": "opus-19-3/sonnet-19-4",
+   "why": "a worker of the form with no model id, part by part"
+  },
+  {
+   "real": "opus-irm-19-3/sonnet-irm-19-4/haiku-irm-19-1",
+   "shown": "opus-19-3/sonnet-19-4/haiku-19-1",
+   "why": "a worker's worker of that form"
+  },
+  {
+   "real": "opus-irm15/sonnet-irm15.2",
+   "shown": "opus-15-1/sonnet-15-2",
+   "why": "the first form, an orchestrator and its worker"
+  },
+  {
+   "real": "sonnet-irm-05-12",
+   "shown": "sonnet-05-12",
+   "why": "the day keeps its leading zero and the number has two digits"
+  },
+  {
+   "real": "opus-irm-19-3/helper",
+   "shown": "opus-19-3/helper",
+   "why": "a part of a path that is no agent's name stays as it is"
+  },
+  {
+   "real": "opus-irm-19-3/claude-sonnet-5-5-xhigh-irm-19-4",
+   "shown": "opus-19-3/sonnet-19-4",
+   "why": "an old orchestrator's worker in the form now"
+  },
+  {
+   "real": "opus-irm-19-0",
+   "shown": "opus-irm-19-0",
+   "why": "a number from 1, in the form before"
+  },
+  {
+   "real": "opus-irm-32-4",
+   "shown": "opus-irm-32-4",
+   "why": "a day from 01 to 31, in the form before"
+  },
+  {
+   "real": "opus-irm-9-4",
+   "shown": "opus-irm-9-4",
+   "why": "a day of two digits, in the form before"
+  },
+  {
+   "real": "opus-ir-19-4",
+   "shown": "opus-ir-19-4",
+   "why": "a month code of at least three characters, in the form before"
+  },
+  {
+   "real": "Opus-irm-19-3",
+   "shown": "Opus-irm-19-3",
+   "why": "upper case is no code name, in the form before"
+  },
+  {
+   "real": "opus-irm-19-3 ",
+   "shown": "opus-irm-19-3 ",
+   "why": "a trailing space is part of a name that is no code name, in the form before"
+  },
+  {
+   "real": "opus-irm32",
+   "shown": "opus-irm32",
+   "why": "a day from 01 to 31, in the first form"
+  },
+  {
+   "real": "opus-irm15.",
+   "shown": "opus-irm15.",
+   "why": "a dot with no number, in the first form"
+  },
+  {
+   "real": "opus-irm15.007",
+   "shown": "opus-15-7",
+   "why": "the first form's count is read as a number, with no leading zeros"
+  },
+  {
+   "real": "opus-irm15.12345678901234567890",
+   "shown": "opus-15-12345678901234567890",
+   "why": "the first form's count keeps every digit, however long it is"
+  }
+ ]
+}

@@ -150,7 +150,7 @@ Endpoints:
                                by states who sent it, apart from how: by=agent
                                is an agent that put the message on the card for
                                the reader (a voice or text assistant), and agent
-                               is its name, cut to 100 characters (printable ones,
+                               is its name, cut to 200 characters (printable ones,
                                trimmed). Every send an
                                agent makes (_agent_request: one with the agent
                                key, or through the agent door) is
@@ -338,7 +338,12 @@ Endpoints:
                                expires on its own and the flag goes with it.
                                v=0 and that expiry are also where a turn
                                deferred by a reply under the flag is handed
-                               over
+                               over. Kept for agents and operators from
+                               before /live-work: on a lane whose operator
+                               sends its list of cards with work running it
+                               changes nothing and says so ({ok, ignored:
+                               true, why}), since that list keeps the
+                               green; it works as above on every other lane
   POST /worker-card?project=LANE&box=ID&agent=NAME -> the lane's agent names
                                the card the next subagent it starts is for,
                                one call right before it starts one: the
@@ -373,10 +378,47 @@ Endpoints:
                                key. Counts as the lane in touch, and is sealed
                                for this Mac's operator
                                (operator_link.SEALED_ROUTES)
+  POST /live-work?project=LANE -> the lane's operator tells the board, whole,
+                               which cards of the lane have work running (a
+                               subagent tied to the card, a finished
+                               subagent's result not posted yet, a message
+                               turn of the agent's own that holds no claim):
+                               the board makes exactly those cards' flags up
+                               and every other card of the lane's down, so
+                               the operator, not the agent, decides which
+                               cards are green. A card under the lane's claim
+                               is green by the claim and is not on the list.
+                               The body is JSON, {"run": 16 to 64 hex
+                               characters, made once per operator start,
+                               "seq": a whole number from 1, counted per lane
+                               within a run, "cards": [ids, at most 500; an
+                               empty list is none]}. Answers {"ok": true,
+                               "cards": [the ids it took: cards of the lane on
+                               the board, sorted]}, or {"ok": true, "stale":
+                               true} for the same run with a seq no higher
+                               than the last one taken, which changes
+                               nothing. A lane that has had a list is listed:
+                               its cards' green follows the list, which
+                               lapses LANE_QUIET after the last one (the
+                               operator sends again at every change and every
+                               30 seconds), and /working changes nothing
+                               there. Kept in memory only: a restart of the
+                               board forgets it until the next one comes.
+                               400 for no project, a project not on the
+                               board or a body of another shape; 403 for a
+                               page, for an agent without the operator's mark
+                               once the board asks for its key, and on the
+                               board's own port for a project that lives on a
+                               paired server. Counts as the lane in touch,
+                               and is sealed for this Mac's operator
+                               (operator_link.SEALED_ROUTES); the agent door
+                               lets it through by project=
   POST /ping?box=ID         -> kept for agents from before the lane rule: it
                                changes nothing on the card and, like any
                                request an agent makes on its lane's cards,
-                               keeps the lane in touch
+                               keeps the lane in touch (on a lane whose
+                               operator sends /live-work that no longer
+                               matters to a card's green)
   POST /testing?box=ID&v=1|0 -> raise or lower the ready-to-test marker: a
                                durable per-card flag the agent sets once a
                                delivered change is actually available for the
@@ -388,6 +430,21 @@ Endpoints:
                                The pages send v=0 when the reader unfolds the
                                ticket.
                                It adds no reply, consumes no claim and moves no card
+  POST /pin?box=ID&v=1|0    -> pin a card to the top of its project's ticket list,
+                               or unpin it (v=1 pins, v=0 unpins). A pin is the
+                               reader's own mark, kept on the card by the board
+                               (pinned_ts, the time it was pinned), so the Mac and
+                               the phone always agree on it. Every reading carries
+                               it as pinnedTs, 0 for a card that is not pinned; the
+                               pages draw the pinned cards of the open project in one
+                               strip above the list, whichever section each is in,
+                               in the order they were pinned. A card put in Done or
+                               in the Bin leaves the strip for good (its pin is
+                               dropped there), and a card in Done cannot be pinned
+                               (409). Pinning a pinned card or unpinning one that is
+                               not changes nothing and answers unchanged. It moves
+                               no card, adds no reply or history row and touches no
+                               claim. {ok, pinnedTs}
   POST /doing?box=ID        -> the lane's agent brings a card back to Doing when its
                                reply needs the person: a move it asked for and has
                                not made yet is let go, and a card in Done, Docked or
@@ -509,9 +566,23 @@ Endpoints:
                                arriving and UPLOAD_TIME_LIMIT in all (408). ID is
                                the caller's operation id: a repeat under the same
                                ID is answered with the file already stored
+  POST /upload?name=F&op=ID&offset=N&total=T -> one piece of a large attachment, the
+                               body being bytes N up to the next piece of T in all
+                               (a piece is at most UPLOAD_PIECE_MAX). ID is
+                               required. The pieces gather in a hidden part file
+                               named for ID, and a piece is kept only whole, so the
+                               file is always a clean prefix. {"received": n} while
+                               more is needed; once the last piece is in, the same
+                               checks as the single request and {"url": ...}. A piece
+                               that does not start where the part file ends is
+                               answered 409 with {"received": n}, so the caller goes
+                               on from there. A part file is kept UPLOAD_PART_KEEP
+                               since its last piece
   GET  /upload?op=ID        -> the receipt of that upload: {"url": ...} once
                                stored, {"arriving": true} while it is still coming,
-                               404 when this server run has no record of it
+                               {"received": n} when pieces have come and more are
+                               needed (a caller resumes at n), 404 when this server
+                               run has no record of it
   GET  /uploads/<file>      -> a previously uploaded attachment: served from
                                data/uploads/, falling back to data/uploads-old/ for
                                images saved in the repo before attachments moved out
@@ -914,9 +985,8 @@ Endpoints:
                                looks for updates (updatecheck, "0" when off),
                                whether the cards
                                waiting on the reader are listed newest first
-                               (waitnewest, "1" when so), whether the project
-                               tabs wear the new layout (newlayout, "1" when
-                               so), whether the reader's curse words are saved
+                               (waitnewest, "1" when so), whether the
+                               reader's curse words are saved
                                as [expletive] (expletives, "1" when so), the
                                model the operators' agents run on (agentmodel,
                                a value of agent_names.MODELS, none for
@@ -1781,10 +1851,11 @@ Endpoints:
                                queued box of P (facilitator or a project
                                lane; defaults to facilitator) + its pending
                                messages. agent= states the caller's name, kept
-                               whole (100 characters at most; the operator's
+                               whole (200 characters at most; the operator's
                                listen names the agent by its code name,
-                               opus-irm-15-1, which the card's ticket then shows
-                               on every card the agent answers); the card
+                               claude-opus-5-5-xhigh-irm-19-1, which the card's
+                               ticket then shows as opus-19-1 on every card the
+                               agent answers); the card
                                rows' little tag shows the lane's live name or
                                offline, never a stored guess. keep= names a
                                claim by the receipt (ack) it was handed over
@@ -1949,6 +2020,19 @@ Endpoints:
                                card's project on the board is refused (409,
                                nothing stored). Only an agent's reply asks
                                (see question cards).
+                               The typing sign comes before every reply, the
+                               operator's and an agent's own alike: while a
+                               page listens and the card has the reader's
+                               message waiting, the call is answered once the
+                               sign has stood for REPLY_SIGN_MIN seconds (the
+                               pages draw it from agentTyping, as for the
+                               operator's words), counted from the operator's
+                               first words under the claim or from the call;
+                               a reply that finds it stood long enough is
+                               answered at once, and replies in a row on one
+                               card keep their order and share one wait. The
+                               whole request is checked again when the wait
+                               is over (see _reply_sign_step).
   POST /release?box=ID[&claim=ACK] -> the lane's claim on the card is let go
                                with nothing posted, for an agent the operator
                                runs whose turn ended with no reply to post.
@@ -1969,7 +2053,9 @@ Endpoints:
                                name the card (agentTyping) until
                                AGENT_TYPING_HOLD passes with no word more,
                                which the pages draw as a turning symbol and
-                               a word under the person's last message. claim
+                               a word under the person's last message; the
+                               board names a card the same way while it holds
+                               a reply back for that sign (see /reply). claim
                                is the claim's receipt, as on /release.
                                Nothing is saved. 409
                                (held false) when the lane holds no claim on the
@@ -3486,6 +3572,8 @@ MAX_UPLOAD_BODY = 100 * 1024 * 1024   # bytes of one attachment
 UPLOAD_STALL_TIMEOUT = 60.0     # seconds an upload may go with no bytes arriving
 UPLOAD_TIME_LIMIT = 3600.0      # seconds a whole upload may take
 UPLOAD_RECEIPTS = 256           # finished uploads remembered by operation id, newest kept
+UPLOAD_PIECE_MAX = 8 * 1024 * 1024    # bytes of one piece of a resumable upload
+UPLOAD_PART_KEEP = 24 * 3600.0  # seconds the part file of a resumable upload waits for its next piece
 MAX_IMG_PREVIEW = 25 * 1024 * 1024    # bytes of an in-root image the navigator will preview inline
 # a card's magic box: the box beside the card an agent fills. What it
 # holds lives here, beside state.json and as private as it, one file per card
@@ -3539,6 +3627,9 @@ OP_KEEP = 4000                  # the soft cap the count is trimmed toward, olde
 OP_ASK_MAX = 32                 # receipts one reading of the board may ask after
 OP_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
 LANE_QUIET = 600.0   # seconds a lane's agent may go unheard before its working cards stop counting as green
+LIVE_WORK_MAX = 500     # cards one /live-work list may name
+LIVE_ID_MAX = 64        # characters of a card id in a /live-work list
+LIVE_RUN = re.compile(r"[0-9a-f]{16,64}")   # a /live-work run: once per operator start, the same for all its lanes
 # view pages a project may hold at once. A page is four short fields, so the cap
 # is not about disk: it is what keeps the switcher at the foot of the workspace a
 # row of dots a hand can hit rather than a strip nobody can aim at
@@ -3649,12 +3740,19 @@ _last_wait = {lane: 0.0 for lane in LANES}
 # the name each lane's agent last stated on its /wait call; None until stated
 _agent_names: dict = {lane: None for lane in LANES}
 # the characters of an agent's name the board keeps, wherever a call names one (agent=): an operator's
-# code name, opus-irm-15-1, and a worker's, opus-irm-15-1/sonnet-irm-15-1, fit with room to spare
-AGENT_MAX = 100
+# code name, claude-opus-5-5-xhigh-irm-19-1, and a worker's or its worker's, a slash and another such
+# name after it each, fit with room to spare
+AGENT_MAX = 200
 # (lane, agent) -> the card that agent named for the next subagent it starts (POST /worker-card), until
 # the lane's operator takes it as a subagent starts (POST /worker-card/take). Runtime only: a board
 # restart forgets it, and that subagent keeps the card of the turn it started in
 _worker_cards: dict = {}
+# lane -> {"run", "seq", "at"}: the last list of cards with work running the lane's operator sent (POST
+# /live-work), with the clock it came on (_lane_now). A lane that has an entry is listed: the green of its
+# cards follows the list (_flag_live), which lapses LANE_QUIET after the last one (_expire_lists). Runtime
+# only, like _lane_heard: a board restart forgets it, and each lane falls back to its cards' saved flags and
+# the lane being in touch until its operator sends its list again
+_live_work: dict = {}
 # the listeners that keep listening through their agent's turn (/wait keep=ACK, the
 # operator's), per lane and per claim they name by its receipt: how many such
 # /waits are open ({ack: count}), and when the last one ended ({ack: time}, on
@@ -3666,14 +3764,47 @@ _keep_ended: dict = {}
 LISTENER_TOUCH = 60.0   # seconds after such a /wait ends that its listener still counts as in touch
 KEEP_MAX = 64           # characters of a receipt a /wait names; a receipt is 12
 # the card each lane's agent is writing words on, the receipt of the claim it was
-# said under, and when the operator last said so (POST /agent-typing): {lane: (card,
-# receipt, epoch seconds)}, runtime only. The readings name the card for
+# said under, when the operator last said so (POST /agent-typing) and, on the
+# monotonic clock, when it first said so under that claim: {lane: (card, receipt,
+# epoch seconds, since)}, runtime only. The readings name the card for
 # AGENT_TYPING_HOLD after that, while that claim is still the lane's
 # (_agent_typing_reading). The operator says it at most once a second while the
 # words come (lanes.py, TYPING_EVERY), so the hold rides over the gaps between its
 # calls and runs out soon after the last word
 _agent_typing: dict = {}
 AGENT_TYPING_HOLD = 2.0
+
+# the sign before every reply. A reply reaches a card two ways: the operator
+# posts the agent's last message of a turn, after the words came in (the sign
+# stood while they did), and an agent posts one itself with POST /reply, which
+# used to land at once with no sign. Both are POST /reply, so the board holds
+# the step itself (_reply_sign_step): a reply for a card with the reader's
+# message waiting lands only once the sign has stood for REPLY_SIGN_MIN seconds,
+# counted from the operator's first words under the claim, or from the reply's
+# own arrival when none came. The sign is the one the pages draw for the
+# operator's words (the reading's agentTyping, _agent_typing_reading), so the
+# Mac board and the phone show it, and turn the page when the reply lands,
+# the same either way. The hold is kept in the endpoint (_endpoint), which asks
+# the route again after the wait, so no thread sleeps and the board's lock is
+# never held across it. Replies on one card land in the order they came, each
+# as soon as the sign's minimum is over and the ones before it have landed, so
+# a run of quick replies shares one sign and one wait. Nothing is held when no
+# page is listening (_streams_open), or no message of the reader's waits on the
+# card (the pages have no bubble to stand the sign under).
+REPLY_SIGN_MIN = 1.5      # seconds the sign stands, at least, before a reply lands
+REPLY_SIGN_POLL = 0.05    # seconds a reply behind another on its card waits before asking again
+REPLY_SIGN_LEASE = 30.0   # seconds past its end that a sign nobody asks under is dropped (requests cut off)
+# {card: {"since": monotonic seconds the sign first stood, "line": [place, ...]}}: the
+# cards whose reply is being held back, and the places of the requests waiting
+# on each, in the order they came. Runtime only
+_reply_signs: dict = {}
+
+
+class _Hold:
+    """What a route answers to be asked again after seconds: the endpoint
+    waits without holding a thread or the board's lock, then runs it again."""
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
 
 
 # ---- the lane's agent in touch ---------------------------------------------------
@@ -3704,7 +3835,7 @@ LANE_ROUTES = {
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
     "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/snooze": "box", "/schedule/edit": "box", "/schedules/all": "project",
     "/work-done": "box", "/crash": "box", "/worker-card": "project", "/worker-card/take": "project",
-    "/sound": "box",
+    "/live-work": "project", "/sound": "box",
 }
 
 
@@ -4131,10 +4262,34 @@ def _lane_agent(lane: str) -> str:
     """The name the lane's listener last said it was, whole (_agent_cut), or
     empty when none has said. This is the name a card's ticket shows for the
     agent that answered it, stored on the card: the operator's listen call
-    names the agent by its code name (opus-irm-15-1), and an older operator, or a
+    names the agent by its code name (claude-opus-5-5-xhigh-irm-15-1), and an older operator, or a
     listener the person started by hand, names its model's class (opus) or
     whatever it likes, which is stored as it said it."""
     return _agent_cut(_agent_names.get(lane))
+
+
+def _agent_shown(name) -> str:
+    """The name the person sees for an agent's real name (agent_names.shown_name):
+    the model's class, the day and the number, opus-19-1 for
+    claude-opus-5-5-xhigh-irm-19-1, a worker's path part by part, a name in an
+    older form short too (opus-irm-19-3 is opus-19-3), and a name that is no code
+    name as it is stored. Every reading the pages take sends it
+    beside the real name, which is what the board stores and what an agent names
+    itself by on the board's calls, in a field named for the real one's with Shown
+    after it (agentShown, nameShown; data.d.ts). A copy of the board without
+    agent_names.py, as the tests' fixtures make, shows the name as it is. A stored
+    name that is not a string (a hand-edited file) is shown as an empty string."""
+    return _agent_shown_of(name) if isinstance(name, str) else ""
+
+
+@functools.lru_cache(maxsize=4096)
+def _agent_shown_of(name: str) -> str:
+    """_agent_shown of a string, kept: it is made for every card of every reading."""
+    try:
+        import agent_names
+    except ImportError:
+        return name
+    return agent_names.shown_name(name)
 
 
 # ---- waking the listeners --------------------------------------------------------
@@ -4205,7 +4360,7 @@ def _sync_lane_registries() -> None:
         if lane and lane not in kept:
             kept.append(lane)
     LANES = tuple(kept)
-    for registry in (_waiters, _last_wait, _agent_names, _lane_heard, _keepers, _keep_ended):
+    for registry in (_waiters, _last_wait, _agent_names, _lane_heard, _keepers, _keep_ended, _live_work):
         for lane in [lane for lane in registry if lane not in LANES]:
             del registry[lane]
     for lane in LANES:
@@ -4688,7 +4843,7 @@ def _answered_out(value, project: str | None = None) -> list | None:
         ts = rec.get("ts", 0)
         refs = _refs_out(rec, project=project)
         out.append({"text": rec.get("text", ""),
-                    "ts": ts if isinstance(ts, (int, float)) else 0, **_sender(rec),
+                    "ts": ts if isinstance(ts, (int, float)) else 0, **_sender_out(rec),
                     **_dictated(rec), **({"refs": refs} if refs else {})})
     return out
 
@@ -5476,6 +5631,7 @@ def _mark_box_done(box: dict) -> str:
     box["docked"] = False
     box["parked"] = False
     box["testing"] = False   # a closed card is not awaiting a test
+    box.pop("pinned_ts", None)   # a card put away leaves the pinned strip for good
     _stamp_rest(box, time.time())
     _log("done", box["id"], "")
     return "done"
@@ -5568,6 +5724,8 @@ def _bin_box(box: dict) -> None:
     # a card in the Bin is green nowhere, so what it counted its green from
     # goes too; one restored under a live flag counts from its return
     box.pop("green_ts", None)
+    # and so does its pin: a card brought back from the Bin comes back unpinned
+    box.pop("pinned_ts", None)
     _bin_entries().insert(0, {"card": box, "ts": time.time(), "at": at})
     _log("bin", bid, box["title"])
 
@@ -6389,8 +6547,8 @@ def _card_prop(card: dict, name: str) -> dict | None:
     if not isinstance(prop, dict) or not isinstance(prop.get("value"), str) or not prop["value"]:
         return None
     ts, agent = prop.get("ts", 0), prop.get("agent", "")
-    return {"value": prop["value"], "ts": ts if _a_time(ts) else 0,
-            "agent": agent if isinstance(agent, str) else ""}
+    agent = agent if isinstance(agent, str) else ""
+    return {"value": prop["value"], "ts": ts if _a_time(ts) else 0, "agent": agent, "agentShown": _agent_shown(agent)}
 
 
 def _card_times(card: dict) -> tuple:
@@ -6541,28 +6699,41 @@ def _pages(project: str) -> list:
 #                           moment the work ends (green)
 #                 yours     an unanswered reply awaits the reader (yellow)
 #                 rest      nothing pending either way (grey)
+# The flag is the lane's operator's to raise and lower, not the agent's: it
+# sends the whole list of the lane's cards with work running (POST /live-work,
+# _post_live_work) at every change and every 30 seconds, and the board makes
+# exactly those cards' flags up (_raise_flag) and the rest of the lane's down.
+# A lane whose operator never sent a list keeps the old rule (/working, and the
+# flag held while the lane's agent is in touch), so an older operator works.
 # event           /send                    -> clears parked, then queued; a
 #                                          live flag keeps its
 #                                          green, and a deferred turn dies:
 #                                          the reader has answered
 #                 /reply                   -> yours; flag still live ->
 #                                          deferred; leftover msgs -> queued
-#                 /working v=1             -> working (note/deferred stay)
-#                 flag drop, or the lane   -> deferred hands its turn over and
-#                 quiet for LANE_QUIET        lands yours; working/note land at _rest
+#                 flag raised (the list, or -> working (note/deferred stay)
+#                 /working v=1 on a lane
+#                 with no list)
+#                 flag drop (the list leaves -> deferred hands its turn over and
+#                 the card, /working v=0 on   lands yours; working/note land at _rest
+#                 a lane with no list), or
+#                 the list lapsed, or an
+#                 unlisted lane quiet for
+#                 LANE_QUIET
 #                 /dismiss                 -> _rest, a live flag excepted
 # _rest, the landing rule: pending -> queued, never touched -> new, ball
 # "you" -> yours, else rest. Expiry is swept every second by the board clock
 # and again at /state and /wait, beside the unacked-claim clock, by /working
-# itself and when a quiet lane is heard again (_heard).
+# and /live-work themselves and when a quiet lane is heard again (_heard).
 # A card that turns green, by its raised flag or its lane's claim, leaves
 # Done, Docked or Deferred for Doing in that same move (_lit), and stays in
 # Doing when its flag's green ends. The person's own press always works: a
 # card they put in a section while it is green moves there at once and stays
 # green there, and a card they put away after their last words stays there
 # when the claim takes it (_lit). Only the agent's move of a green card waits:
-# held under its claim and made after its reply, refused under a live flag
-# (_green_move, _move_after). A reply that lands on a card in a section is the
+# held under its claim and made after its reply, held too while its lane's list
+# keeps it green and made when it leaves the list, refused under a live flag of
+# a lane with no list (_green_move, _move_after). A reply that lands on a card in a section is the
 # agent's to judge: it brings the card back to Doing when the reply needs the
 # person (/doing, or doing=1 on /reply).
 
@@ -6571,13 +6742,69 @@ def _pages(project: str) -> list:
 GREEN = ("working", "note", "deferred")
 
 
+def _lane_flags_live(lane: str) -> bool:
+    """Whether the flags of the lane's cards count now. On a lane whose
+    operator sends its list of cards with work running (_live_work, POST
+    /live-work) they count while that list is in force: it came within
+    LANE_QUIET, which the operator's next one, at every change and every 30
+    seconds, renews. On every other lane they count while its agent is in touch
+    (_lane_in_touch). Callers hold _lock."""
+    listed = _live_work.get(lane)
+    if listed is not None:
+        return _lane_now() - listed["at"] < LANE_QUIET
+    return _lane_in_touch(lane)
+
+
+def _live_listed(lane: str) -> bool:
+    """The lane's operator has sent its list of cards with work running, and
+    it is in force (_lane_flags_live): the lane's green follows that list, so
+    the agent raises and lowers no flag (/working changes nothing) and its move
+    of a green card is held, never refused. Callers hold _lock."""
+    listed = _live_work.get(lane)
+    return listed is not None and _lane_now() - listed["at"] < LANE_QUIET
+
+
 def _flag_live(b: dict) -> bool:
-    """The card's working flag is on and its lane's agent is in touch
-    (_lane_in_touch): what keeps a card green. A lane quiet for LANE_QUIET
-    takes the flag down with the green (_sweep), so an agent that joins the
-    lane later cannot turn green a card it never worked on; only /working
-    raises it. Callers hold _lock."""
-    return bool(b.get("flag")) and _lane_in_touch(b.get("project", "facilitator"))
+    """The card's working flag is on and counts (_lane_flags_live): what keeps
+    a card green. On a lane with its operator's list the list raises and
+    lowers the flag and keeps it while it is in force; on any other the flag
+    is the agent's (/working), and a lane quiet for LANE_QUIET takes it down
+    with the green (_sweep), so an agent that joins the lane later cannot turn
+    green a card it never worked on. Callers hold _lock."""
+    return bool(b.get("flag")) and _lane_flags_live(b.get("project", "facilitator"))
+
+
+def _expire_lists() -> bool:
+    """A lane's list that no newer one followed for LANE_QUIET lapses: the
+    operator stopped without saying so (Quit sends the empty list at once). The
+    list is forgotten and every flag of the lane comes down, as a quiet lane's
+    do, so the lane's green ends and falls back to today's rule until its
+    operator sends again. True when a flag came down. Callers hold _lock."""
+    lapsed = [lane for lane, one in _live_work.items() if _lane_now() - one["at"] >= LANE_QUIET]
+    for lane in lapsed:
+        del _live_work[lane]
+    moved = False
+    for b in _state["boxes"]:
+        if b.get("flag") and b.get("project", "facilitator") in lapsed:
+            b["flag"] = False
+            moved = True
+    return moved
+
+
+def _raise_flag(b: dict) -> None:
+    """Raise the card's flag, whoever asked (/working v=1 on a lane with no
+    list, the lane's list): the card turns green, a card that was not green
+    comes to Doing and one that was green already, under the claim or an
+    earlier flag, stays where the person put it. The agent has chosen to work
+    on the card, so a move it asked for while it held the card by its claim
+    alone is let go (_green_move); the flag keeps the card green from here.
+    Callers hold _lock and save."""
+    was = _green_now(b)
+    b["flag"] = True
+    _green(b)
+    b.pop("move_after", None)
+    _lit(b, was)
+    _log("working", b["id"], "")
 
 
 def _green(b: dict) -> None:
@@ -6689,7 +6916,8 @@ def _lit(b: dict, was: bool, claim: bool = False) -> None:
 
 
 # what the agent's own move of a green card out of Doing is answered under a live
-# working flag, which refuses it; under its claim alone the move is held. The
+# working flag of a lane with no list from its operator, which refuses it; under
+# its claim alone, or while its lane's list keeps it green, the move is held. The
 # person's move is never held or refused
 GREEN_FLAG_STAYS = ("the card is green: your own move is refused while its working flag is up, "
                     "so turn the flag off first")
@@ -6710,23 +6938,28 @@ def _green_move(q: Query, b: dict, to: str | None):
     Doing brings it back. Every move call lets go of a move pending on the
     card, since it is newer: the person's, the agent's next one, a move back to
     Doing, which is also how an agent keeps a card in Doing. The agent's move
-    of a green card is held on the card as move_after under its claim, saved
-    with it, and made the moment the card stops being green: when its reply is
-    posted or its claim ends without one (_move_after). Under a live working
-    flag (_flag_live) the agent's move is refused with a 409, green true and
-    the card's sections as they stand (_section_fields), since the flag is the
-    agent's own to turn off first. Callers hold _lock."""
+    of a green card is held on the card as move_after under its claim, or while
+    its lane's operator's list keeps it green (_live_listed), saved with it,
+    and made the moment the card stops being green: when its reply is posted
+    or its claim ends without one, or when it leaves the list (_move_after).
+    Under a live working flag (_flag_live) of a lane with no list the agent's
+    move is refused with a 409, green true and the card's sections as they
+    stand (_section_fields), since that flag is the agent's own to turn off
+    first. Callers hold _lock."""
     dropped = b.pop("move_after", None) is not None
     answer = None
     if to is not None and q.agent and _green_now(b):
-        if _flag_live(b):
+        working = _flag_live(b)
+        if working and not _live_listed(b.get("project", "facilitator")):
             answer = 409, {"error": GREEN_FLAG_STAYS, "green": True, **_section_fields(b)}
         else:
             b["move_after"] = {"to": to, "ts": time.time()}
             dropped = True   # the card changed: saved below
+            stays, ends = ("while its work runs", "that work ends") if working \
+                else ("while you answer it", "your answer is posted")
             answer = 200, {"ok": True, "pending": "done" if to == "close" else to,
-                           "note": f"the card stays where it is while you answer it: it moves to "
-                                   f"{MOVE_SECTIONS[to]} when your answer is posted", **_section_fields(b)}
+                           "note": f"the card stays where it is {stays}: it moves to "
+                                   f"{MOVE_SECTIONS[to]} when {ends}", **_section_fields(b)}
     # a pending move let go is saved here, whatever the route does next
     if dropped:
         _save()
@@ -6951,6 +7184,15 @@ def _sender(m: dict) -> dict:
     out = {"by": m["by"]}
     if isinstance(m.get("agent"), str) and m["agent"]:
         out["agent"] = m["agent"]
+    return out
+
+
+def _sender_out(m: dict) -> dict:
+    """_sender, for a reading the pages take: the agent's real name (agent) and the
+    name the person sees for it beside it (agentShown, _agent_shown)."""
+    out = _sender(m)
+    if out.get("agent"):
+        out["agentShown"] = _agent_shown(out["agent"])
     return out
 
 
@@ -7199,20 +7441,21 @@ def _release_unacked() -> None:
 
 
 def _sweep(persist: bool = True) -> bool:
-    """The lazy clock behind green: a flag whose lane's agent has gone quiet
-    (_lane_in_touch) comes down, and a card whose flag is not live leaves the
-    green states, deferred handing its turn over on the way out (a claim still
-    held keeps showing green through _shown's mask regardless). Runs every
-    second on the board clock and at /state and /wait, exactly where the ack
-    clock is swept, so a drop or an expiry lands within about a second whether
-    or not anything reads the board, inside /working itself, and when a quiet
-    lane is heard again (_heard). Callers hold _lock. Ordinarily it saves and
-    notifies when it moves anything; a route that is already building a
-    larger mutation passes persist=False and includes the sweep in its one
-    final save."""
-    moved = False
+    """The lazy clock behind green: a list a lane's operator sent that lapsed
+    (_expire_lists) takes its lane's flags down, a flag whose lane's agent has
+    gone quiet (_lane_flags_live) comes down, and a card whose flag is not live
+    leaves the green states, deferred handing its turn over on the way out (a
+    claim still held keeps showing green through _shown's mask regardless).
+    Runs every second on the board clock and at /state and /wait, exactly
+    where the ack clock is swept, so a drop or an expiry lands within about a
+    second whether or not anything reads the board, inside /working and
+    /live-work themselves, and when a quiet lane is heard again (_heard).
+    Callers hold _lock. Ordinarily it saves and notifies when it moves
+    anything; a route that is already building a larger mutation passes
+    persist=False and includes the sweep in its one final save."""
+    moved = _expire_lists()
     for b in _state["boxes"]:
-        if b.get("flag") and not _lane_in_touch(b.get("project", "facilitator")):
+        if b.get("flag") and not _lane_flags_live(b.get("project", "facilitator")):
             b["flag"] = False
             moved = True
         if b["state"] in GREEN and not _flag_live(b):
@@ -8033,7 +8276,8 @@ def _phone_box(b: dict) -> dict:
         **_card_refs_reading(b),
         **_asks_reading(b),
         **_reply_report_reading(b),
-        "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
+        "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "agentShown": _agent_shown(b.get("agent", "")),
+        "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
         **_sound_reading(b),
         # the card's last COMPLETED reply: its own name, when it was completed,
         # and the messages it was given, which is what the box above the answer
@@ -8053,6 +8297,9 @@ def _phone_box(b: dict) -> dict:
         # the card's magic box, only on a card that has one, as the board's
         # reading carries it: the phone shows it in the card list's drawer
         **({"magic": b["magic"]} if b.get("magic") else {}),
+        # when the reader pinned the card to the top of its list, 0 while it is not
+        # pinned (POST /pin): kept by the board, so the phone and the Mac agree
+        "pinnedTs": b.get("pinned_ts", 0),
         # the ready-to-test marker, a durable per-card flag; the page paints it
         # only while the card is actually awaiting the reader
         "testing": bool(b.get("testing", False)),
@@ -8086,6 +8333,7 @@ def _live_section() -> dict:
         "listenerGap": {lane: round(now - _last_wait.get(lane, 0.0), 1) for lane in LANES},
         "agents": {lane: {
             "name": _agent_names.get(lane) or "claude",
+            "nameShown": _agent_shown(_agent_names.get(lane) or "claude"),
             "alive": _waiters.get(lane, 0) > 0 or (now - _last_wait.get(lane, 0.0)) < 900 or bool(_state["busy"].get(lane))
                      or _operator_holds(lane, connected),
         } for lane in LANES},
@@ -8108,15 +8356,30 @@ def _agent_typing_reading() -> dict:
     ago, under the claim the lane holds now. The reply landing ends that claim,
     so the sign goes with the reply, and a claim made on the card after it has a
     receipt of its own, so what was said under the last one shows nothing.
-    Callers hold _lock."""
+    The cards whose reply the board holds back to show the sign (_reply_signs)
+    are named too, whoever is posting them and whether or not the lane holds the
+    card: a lane with more than one such card names a list of them, in the order
+    they were put in, where one card is named by its id alone. Callers hold
+    _lock."""
     now = time.time()
-    out = {}
-    for lane, (bid, claim, at) in list(_agent_typing.items()):
+    out: dict = {}
+    for lane, (bid, claim, at, _since) in list(_agent_typing.items()):
         if now - at >= AGENT_TYPING_HOLD:
             del _agent_typing[lane]
         elif _held_under(lane, bid, claim):
-            out[lane] = bid
-    return out
+            out[lane] = [bid]
+    if _reply_signs:
+        standing = time.monotonic()
+        for bid, sign in list(_reply_signs.items()):
+            box = _box(bid)
+            if box is None or standing - sign["since"] >= REPLY_SIGN_MIN + REPLY_SIGN_LEASE:
+                # the card is gone, or the requests that waited under the sign were cut
+                del _reply_signs[bid]
+                continue
+            named = out.setdefault(box.get("project", "facilitator"), [])
+            if bid not in named:
+                named.append(bid)
+    return {lane: named[0] if len(named) == 1 else named for lane, named in out.items()}
 
 
 def _held_under(lane: str, bid: str, claim: str | None) -> bool:
@@ -8376,9 +8639,12 @@ def _ui_state() -> dict:
                 "worktree": b.get("worktree", ""),
                 "agentTs": b.get("agent_ts", 0),
                 # the name the agent gave whose reply last landed on the card
-                # (its code name, opus-irm-15-1; an older operator's was its
-                # model's class), empty for a card no named agent has answered
+                # (its code name, claude-opus-5-5-xhigh-irm-15-1; an older
+                # operator's was opus-irm-15-1 or its model's class), empty for
+                # a card no named agent has answered
                 "agent": b.get("agent", ""),
+                # the name the person sees for it (_agent_shown), beside the real one
+                "agentShown": _agent_shown(b.get("agent", "")),
                 # the card's last COMPLETED reply, which is what the box over
                 # the answer is drawn from: the board's own name for it, when
                 # it was completed, and the exact messages it was given. the
@@ -8414,6 +8680,9 @@ def _ui_state() -> dict:
                 # the ready-to-test marker, a durable per-card flag; the page
                 # paints it only while the card is actually awaiting the reader
                 "testing": bool(b.get("testing", False)),
+                # when the reader pinned the card to the top of its list, 0 while
+                # it is not pinned (POST /pin)
+                "pinnedTs": b.get("pinned_ts", 0),
                 "queuePos": qpos.get(b["id"], 0),
                 # the card's magic box, only on a card that has one: whether it
                 # is open, what kind it holds and its revision. what it holds
@@ -8511,6 +8780,8 @@ def _agents_reading() -> dict:
     connected = _operator_connected()
     return {lane: {
         "name": _agent_names.get(lane) or "claude",
+        # the name the person sees for it (_agent_shown), beside the real one
+        "nameShown": _agent_shown(_agent_names.get(lane) or "claude"),
         "alive": _waiters.get(lane, 0) > 0
                  or (time.time() - _last_wait.get(lane, 0.0)) < 900
                  or bool(st["busy"].get(lane))
@@ -8648,6 +8919,7 @@ class Query(dict):
     operator: bool = False
     remote_lane: str | None = None
     remote_server: str | None = None      # the id of the server whose agent door the request came through
+    sign_place: object | None = None      # the request's place in its card's line of held replies (_reply_sign_step)
 
     def one(self, name: str, default: str = "") -> str:
         values = self.get(name)
@@ -9099,7 +9371,7 @@ def _get_thread(q: Query, _):
                     if e["kind"] == "user":
                         # a message an agent sent for the reader says so here
                         # too, and so does one sent with dictated words in it
-                        item.update(_sender(e))
+                        item.update(_sender_out(e))
                         item.update(_dictated(e))
                         refs = _refs_out(e, project=thread_lane)
                     else:
@@ -10441,6 +10713,8 @@ UPLOAD_WORDS = {
     "op": "That upload id is not one this board can use.",
     "other": "That upload id belongs to another file.",
     "arriving": "That upload is still arriving.",
+    "piece": "That piece does not follow the ones the board has.",
+    "size": "That piece does not fit the size the upload said.",
 }
 # the operation ids of finished uploads, oldest first, and the ones still
 # coming in. Both are this server run's alone and touched only on the loop: an
@@ -11130,8 +11404,11 @@ def _get_magic_widget(q: Query, _):
         if error:
             return status, error
         rec = _widget_read(box["id"], name)
+        # an agent's message carries the name the person sees for it (agentShown, _agent_shown) beside the real one
+        thread = [{**m, "agentShown": _agent_shown(m["agent"])} if isinstance(m.get("agent"), str) and m["agent"] else m
+                  for m in rec["thread"]]
         out = {"box": box["id"], "widget": name, "rev": box["magic"]["rev"], "wrev": box["magic"].get("wrev", 0),
-               "thread": rec["thread"], "trev": rec["trev"], "state": rec["state"], "srev": rec["srev"]}
+               "thread": thread, "trev": rec["trev"], "state": rec["state"], "srev": rec["srev"]}
     return Response(json.dumps(out).encode(), media_type="application/json",
                     headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
@@ -11549,14 +11826,24 @@ def _post_magic_store(q: Query, text: str):
         return 200, {"ok": True}
 
 
+_parts_swept = 0.0   # when the part files were last looked over (time.monotonic)
+
+
 def _sweep_upload_parts() -> None:
     """Part files an upload left behind when the server stopped under it. One
     still younger than an upload may take could belong to a server starting
-    beside this one, so only older ones go."""
+    beside this one, so only older ones go. The part file of a resumable upload
+    (named for its operation id) waits much longer for its next piece, since
+    the sender picks it up again when its network comes back. Run at the start
+    and again while the board runs (_post_upload_piece), since a part whose
+    message was taken back is never asked for again."""
+    global _parts_swept
+    _parts_swept = time.monotonic()
     try:
         for part in UPLOADS.glob(".*.part"):
+            keep = UPLOAD_PART_KEEP if part.name.startswith(".up-") else UPLOAD_TIME_LIMIT
             try:
-                if time.time() - part.stat().st_mtime > UPLOAD_TIME_LIMIT:
+                if time.time() - part.stat().st_mtime > keep:
                     part.unlink()
             except OSError:
                 pass
@@ -14801,6 +15088,68 @@ def _post_ack(q: Query, text: str):
         return 200, {"ok": True, "box": rec["box"]}
 
 
+def _reply_sign_step(q: Query, box: dict, lane: str, bid: str):
+    """The one step every reply goes through before it is stored, whoever posts
+    it: None when it may land now, or a _Hold telling the endpoint how long to
+    wait before asking the route again (see the sign before every reply).
+
+    A reply for a card with the reader's message waiting, while a page listens,
+    lands once the sign has stood for REPLY_SIGN_MIN seconds. The sign has stood
+    since the operator's first words under the lane's claim on the card, and a
+    reply that finds it stood long enough lands at once, as an operator's reply
+    after a long message does; one with none standing puts it up now, and the
+    pages hear of it at once (_ring_quiet). The requests waiting on a card keep
+    their order, each in its own place in the card's line, and all of them go by
+    the one sign: the first lands when it has stood long enough, the next as
+    soon as that one has, so a run of quick replies never waits more than once.
+    The place is taken off when the reply lands, in the same hold of the lock
+    that stores it, so a reading carries the reply and no sign at once; the
+    endpoint takes it off for a request that ended some other way
+    (_reply_sign_leave). Callers hold _lock."""
+    now = time.monotonic()
+    sign = _reply_signs.get(bid)
+    place = q.sign_place
+    if place is not None and (sign is None or place not in sign["line"]):
+        place = q.sign_place = None      # the sign was dropped under it: it is a new arrival
+    if place is None:
+        if sign is None:
+            if REPLY_SIGN_MIN <= 0 or not _streams_open or not box["pending"]:
+                return None
+            since = now
+            typing = _agent_typing.get(lane)
+            if typing is not None and typing[0] == bid and _held_under(lane, bid, typing[1]) \
+                    and time.time() - typing[2] < AGENT_TYPING_HOLD:
+                since = typing[3]        # the sign has stood since the operator's first words
+            if now - since >= REPLY_SIGN_MIN:
+                return None
+            sign = _reply_signs[bid] = {"since": since, "line": []}
+        place = q.sign_place = object()
+        sign["line"].append(place)
+        _ring_quiet()
+    left = sign["since"] + REPLY_SIGN_MIN - now
+    if sign["line"][0] is not place:
+        return _Hold(REPLY_SIGN_POLL)
+    if left > 0:
+        return _Hold(min(left, REPLY_SIGN_MIN))
+    _reply_sign_leave(q)
+    return None
+
+
+def _reply_sign_leave(q: Query) -> None:
+    """The request's place in its card's line, taken off: its reply lands, or
+    it ended without one. The sign goes with the last place on its card, and the
+    pages hear of it. Callers hold _lock, or the board is not running yet."""
+    place, q.sign_place = q.sign_place, None
+    if place is None:
+        return
+    for bid, sign in list(_reply_signs.items()):
+        if place in sign["line"]:
+            sign["line"].remove(place)
+            if not sign["line"]:
+                del _reply_signs[bid]
+            _ring_quiet()
+
+
 def _post_reply(q: Query, text: str):
     bid = q.one("box")
     with _lock:
@@ -14899,6 +15248,12 @@ def _post_reply(q: Query, text: str):
         refused = _asks_refused(box, refs, asked) if asked else ""
         if refused:
             return 409, {"error": refused}
+        # every reply goes by the sign before it lands, the operator's and an
+        # agent's own alike (_reply_sign_step): held back, it is asked for again
+        # once the sign has stood long enough, and checked all over then
+        hold = _reply_sign_step(q, box, lane, bid)
+        if hold is not None:
+            return hold
         _last_wait[lane] = time.time()  # a reply proves that agent is alive too
         _set_reply_variants(box, text, short)
         if refs:
@@ -15222,7 +15577,10 @@ def _post_agent_typing(q: Query, text: str):
         lane = box.get("project", "facilitator")
         if not _held_under(lane, bid, claim):
             return 409, {"error": "the lane holds no such claim on this card", "held": False}
-        _agent_typing[lane] = (bid, claim, time.time())
+        now = time.time()
+        before = _agent_typing.get(lane)
+        same = before is not None and before[:2] == (bid, claim) and now - before[2] < AGENT_TYPING_HOLD
+        _agent_typing[lane] = (bid, claim, now, before[3] if same else time.monotonic())
         _ring_quiet()
         return 200, {"ok": True}
 
@@ -15288,36 +15646,118 @@ def _post_doing(q: Query, text: str):
         return 200, {"ok": True, "doing": True, **_section_fields(box)}
 
 
+WORKING_IGNORED = ("Facilitator's operator keeps this card green while work for it runs, so this call changes "
+                   "nothing and is no longer needed")
+
+
 def _post_working(q: Query, text: str):
-    # a job runs behind this card: green without a claim, so the
-    # lane stays free, for as long as the lane's agent stays in
-    # touch with the board (_lane_in_touch)
+    """The agent's own flag, kept for agents and operators from before
+    /live-work: a job runs behind this card, green without a claim, so the lane
+    stays free, for as long as the lane's agent stays in touch with the board
+    (_lane_in_touch). On a lane whose operator sends its list of cards with
+    work running (_live_listed) the list raises and lowers every flag, so
+    this changes nothing there, for v=1 and v=0 alike, and says so."""
     bid = q.one("box")
     with _lock:
         box = _box(bid)
         if box is None:
             return 400, {"error": "bad box"}
-        was = _green_now(box)
-        box["flag"] = q.one("v", "1") == "1"
-        if box["flag"]:
-            _green(box)
+        # a list that lapsed is let go first, so a call on its lane works as it does with no list
+        if _expire_lists():
+            _save()
+        if _live_listed(box.get("project", "facilitator")):
+            return 200, {"ok": True, "ignored": True, "why": WORKING_IGNORED}
+        want = q.one("v", "1") == "1"
+        if want:
             # raised, the flag brings a card that was not green to Doing; one
             # that was green already, under the claim or an earlier flag, stays
             # where the person put it. The agent has chosen to work on the card,
             # so a move it asked for while it held the card by its claim alone
             # is let go (_green_move). The flag keeps the card green from here,
             # and the agent's move out of Doing is refused until it is off
-            box.pop("move_after", None)
-            _lit(box, was)
+            _raise_flag(box)
+        else:
+            box["flag"] = False
         # v=0 is one of the two ways out of green, so the sweep runs
         # right here and a deferred turn is handed over at once. v=1
         # raises the flag again, so a deferred card just keeps
         # waiting, which is what raising it again should mean. This
         # route saves once below, including anything this sweep moves.
         _sweep(persist=False)
-        _log("working" if box["flag"] else "workdone", bid, "")
+        if not want:
+            _log("workdone", bid, "")
         _save()
         return 200, {"ok": True}
+
+
+def _post_live_work(q: Query, text: str):
+    """The lane's operator tells the board, whole, which cards of the lane have
+    work running (POST /live-work, the endpoint text at the top): the cards on
+    the list get their flag raised (_raise_flag, so one in Done, Docked or
+    Deferred comes to Doing and one already green stays where it is), every
+    other card of the lane gets its flag lowered, and the sweep that follows
+    ends the green of each, handing over the turn a reply deferred under it.
+    Ids that are not on the board, are of another lane or are in the Bin are
+    left alone. A list is kept for the lane with its run and seq (_live_work);
+    one of the same run with a seq no higher than the last taken is stale and
+    changes nothing, so a message that arrives late or twice cannot undo a
+    newer one. Saved once, and only when something moved: the operator sends
+    the same list again every 30 seconds, which must not save the board. The
+    operator's alone: its mark is the nonce this Mac's operator sends with its
+    calls (Query.operator), the lane's own key at the agent door; on this
+    board's own port a project that lives on a paired server is refused, as its
+    list comes through its door."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    if not q.operator and _board_lock:
+        return 403, {"error": "only Facilitator's operator tells the board which cards have work running"}
+    project = q.one("project")
+    if not project:
+        return 400, {"error": "name your project with project=YOURLANE"}
+    if project not in LANES:
+        return 400, {"error": f"there is no project {project} on this board"}
+    if q.remote_lane is not None:
+        if q.remote_lane != project:
+            return 403, {"error": "this key is for another project"}
+    elif _lane_server(project):
+        return 403, {"error": "that project's operator is on its server: its list comes through the agent door"}
+    try:
+        told = json.loads(text)
+    except ValueError:
+        told = None
+    run, seq, ids = (told.get("run"), told.get("seq"), told.get("cards")) if isinstance(told, dict) else (None,) * 3
+    if not (isinstance(run, str) and LIVE_RUN.fullmatch(run)):
+        return 400, {"error": "run is 16 to 64 hex characters, made once each time the operator starts"}
+    if not (isinstance(seq, int) and not isinstance(seq, bool) and seq >= 1):
+        return 400, {"error": "seq is a whole number from 1, counted for the lane within one run"}
+    if not isinstance(ids, list) or not all(isinstance(i, str) and 0 < len(i) <= LIVE_ID_MAX for i in ids):
+        return 400, {"error": "cards is the list of the lane's card ids that have work running"}
+    if len(ids) > LIVE_WORK_MAX:
+        return 400, {"error": f"cards names at most {LIVE_WORK_MAX} cards"}
+    listed = set(ids)
+    with _lock:
+        last = _live_work.get(project)
+        if last is not None and last["run"] == run and seq <= last["seq"]:
+            return 200, {"ok": True, "stale": True}
+        _live_work[project] = {"run": run, "seq": seq, "at": _lane_now()}
+        taken, moved = [], False
+        for b in _state["boxes"]:
+            if b.get("project", "facilitator") != project:
+                continue
+            if b["id"] in listed:
+                taken.append(b["id"])
+                if not b.get("flag"):
+                    _raise_flag(b)
+                    moved = True
+            elif b.get("flag"):
+                b["flag"] = False
+                _log("workdone", b["id"], "")
+                moved = True
+        # the sweep ends the green of each card taken off, handing over a deferred turn
+        moved = _sweep(persist=False) or moved
+        if moved:
+            _save()
+        return 200, {"ok": True, "cards": sorted(taken)}
 
 
 def _post_worker_card(q: Query, text: str):
@@ -15435,6 +15875,33 @@ def _post_testing(q: Query, text: str):
         _log("testmark" if want else "testclear", bid, "")
         _save()
         return 200, {"ok": True, "testing": want}
+
+
+def _post_pin(q: Query, text: str):
+    # The pinned strip: the reader pins a card to the top of its project's list
+    # and unpins it again. The pin is one time on the card itself (pinned_ts), so
+    # every page reads the same strip, in the order the cards were pinned. v=1
+    # pins, v=0 unpins; a card in Done cannot be pinned, since a card put in Done
+    # leaves the strip (_mark_box_done). Asking for what is already so changes
+    # nothing. No section, claim or history row is touched, and no transcript row
+    # is written, so the card's changed time stays where it was.
+    bid = q.one("box")
+    want = q.one("v", "1") == "1"
+    with _lock:
+        box = _box(bid)
+        if box is None:
+            return 400, {"error": "bad box"}
+        held = bool(box.get("pinned_ts"))
+        if want and box.get("done"):
+            return 409, {"error": "a card in Done cannot be pinned", "pinnedTs": box.get("pinned_ts", 0)}
+        if held == want:
+            return 200, {"ok": True, "pinnedTs": box.get("pinned_ts", 0), "unchanged": True}
+        if want:
+            box["pinned_ts"] = time.time()
+        else:
+            box.pop("pinned_ts", None)
+        _save()
+        return 200, {"ok": True, "pinnedTs": box.get("pinned_ts", 0)}
 
 
 # ---- the order of each page's own section commands ----------------------------
@@ -15687,7 +16154,8 @@ def _get_links(q: Query, _):
             return {"id": other["id"], "title": other.get("title", ""),
                     "project": other.get("project", "facilitator"), "section": _section_name(other),
                     "ts": ts if isinstance(ts, (int, float)) else 0,
-                    "agent": link.get("agent", ""), **({"kind": kind} if kind else {})}
+                    "agent": link.get("agent", ""), "agentShown": _agent_shown(link.get("agent", "")),
+                    **({"kind": kind} if kind else {})}
         links = []
         for link in _card_links(card):
             other = _box(link["to"])
@@ -15715,8 +16183,9 @@ def _get_links_all(q: Query, _):
                 if link["to"] not in board:
                     continue
                 ts, agent, kind = link.get("ts", 0), link.get("agent", ""), _link_kind(link)
+                agent = agent if isinstance(agent, str) else ""
                 links.append({"from": card["id"], "to": link["to"], "ts": ts if _a_time(ts) else 0,
-                              "agent": agent if isinstance(agent, str) else "",
+                              "agent": agent, "agentShown": _agent_shown(agent),
                               **({"kind": kind} if kind else {})})
                 touched.update((card["id"], link["to"]))
         cards = []
@@ -17638,7 +18107,7 @@ SETTINGS_KEYS_MAX = 4000        # keys in the whole store
 SETTINGS_KEY = re.compile(
     r"(?:(?:layoutbak\.)?(?:pos|size)|hide|show)\.[^\x00-\x1f\x7f]{1,200}\.[A-Za-z0-9_-]{1,64}"
     r"|doc\.tasks\.[^\x00-\x1f\x7f]{1,200}"
-    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|newlayout|expletives|agentmodel"
+    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|expletives|agentmodel"
     r"|agentharness|agenteffort|autohandoff|home\.chart|folderview"
     r"|magicrename\.1|layoutsync\.1|hideseed\.1|layoutvisibility\.[12]|navrestore\.1")
 SPOTIFY_FIELDS = frozenset({"access", "refresh", "expires", "scopes"})
@@ -19513,7 +19982,9 @@ def _post_update_app(q: Query, _):
 # When this Mac's operator starts and a copy of an agent the person uses is missing (a
 # new pin after an update, a board moved into the app, a download cut short), it
 # downloads it ahead (lanes.Lanes.finish_installs), and no agent of that kind starts
-# until it is there. Each of its polls says how that stands (operator_link.setup_of),
+# until it is there; except that a copy of an agent with an older working copy on disk (a
+# new pin after an update) is downloaded without telling the board: it covers nothing, and
+# the agents start on the older copy meanwhile. Each of its polls says how that stands (operator_link.setup_of),
 # and every reading carries it as setup while the operator is connected: {by, the
 # operator's own mark, which a run of an operator that replaced it differs by, run, state:
 # running, ready or failed, now: the copy downloading now or null, items: [{agent,
@@ -20005,6 +20476,12 @@ def _endpoint(fn, body: str = "none", cap: int = MAX_TEXT_BODY,
         try:
             if stateful:
                 outcome = await run_in_threadpool(_run_state_request, work, q, payload)
+                # a route that answers _Hold is asked again after the wait, the
+                # whole request checked afresh, with no thread or lock held in
+                # the meantime (the sign before every reply: _reply_sign_step)
+                while isinstance(outcome, _Hold):
+                    await asyncio.sleep(outcome.seconds)
+                    outcome = await run_in_threadpool(_run_state_request, work, q, payload)
             else:
                 outcome = await run_in_threadpool(work, q, payload)
         except SaveFailed:
@@ -20012,6 +20489,13 @@ def _endpoint(fn, body: str = "none", cap: int = MAX_TEXT_BODY,
             # snapshot. This answer is the difference between a page that can
             # say something went wrong and one that hangs on a socket.
             return _answer(500, {"error": "the board could not save its state"}, route=route, box=box)
+        finally:
+            if q.sign_place is not None:
+                # the request ended without its reply landing (the board refused
+                # it when asked again, or it was cut off), so it leaves its
+                # card's line, and the sign with it when it was the last
+                with _lock:
+                    _reply_sign_leave(q)
         if isinstance(outcome, Response):
             return outcome
         return _answer(*outcome, route=route, box=box)
@@ -20101,6 +20585,43 @@ async def _upload_to_part(request: Request, part: Path, got: dict) -> bytes:
     return bytes(head)
 
 
+async def _upload_store(part: Path, safe: str, ext: str, head: bytes, size: int, stamp: int, op: str) -> str:
+    """The finished part file put in place under its kept name, once its first
+    bytes are the kind its name says; the address it is served at. Raises
+    _UploadRefused for a file that may not be kept, and the part is left for the
+    caller to remove."""
+    if not size:
+        raise _UploadRefused(400, UPLOAD_WORDS["empty"])
+    wrong = _upload_kind_error(ext, head)
+    if wrong:
+        raise _UploadRefused(415, wrong)
+    if ext == ".svg" and await run_in_threadpool(_svg_carries_script, part):
+        raise _UploadRefused(415, UPLOAD_WORDS["script"])
+    # the kept name is taken with an exclusive create, so two uploads
+    # stamped alike stay two files, and the part is then renamed over it
+    # in one step, so no reader ever sees half a file under that name
+    for bump in range(8):
+        fname = f"{stamp + bump}-{safe}"
+        try:
+            os.close(os.open(UPLOADS / fname, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise _UploadRefused(409, "Another upload took that name; try again.")
+    try:
+        os.replace(part, UPLOADS / fname)
+    except OSError:
+        (UPLOADS / fname).unlink(missing_ok=True)
+        raise
+    url = "/uploads/" + quote(fname)
+    if op:
+        _upload_receipts[op] = {"url": url, "name": safe, "size": size}
+        while len(_upload_receipts) > UPLOAD_RECEIPTS:
+            del _upload_receipts[next(iter(_upload_receipts))]
+    return url
+
+
 async def _post_upload(request: Request) -> Response:
     q = _query(request.scope)
     route = q.path
@@ -20110,6 +20631,8 @@ async def _post_upload(request: Request) -> Response:
     # first, and the connection is closed with its unread bytes
     if ext not in UPLOAD_TYPES:
         return _answer(415, {"error": UPLOAD_WORDS["type"]}, route=route, close=True)
+    if q.one("total"):
+        return await _post_upload_piece(request, q, safe, ext)
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > MAX_UPLOAD_BODY:
         return _answer(413, {"error": UPLOAD_WORDS["large"]}, route=route, close=True)
@@ -20135,35 +20658,7 @@ async def _post_upload(request: Request) -> Response:
             # the retry of an upload already stored: its bytes are let go and
             # the answer is the one its first try was given
             return _answer(200, {"url": kept["url"], "replayed": True}, route=route)
-        if not size:
-            raise _UploadRefused(400, UPLOAD_WORDS["empty"])
-        wrong = _upload_kind_error(ext, head)
-        if wrong:
-            raise _UploadRefused(415, wrong)
-        if ext == ".svg" and await run_in_threadpool(_svg_carries_script, part):
-            raise _UploadRefused(415, UPLOAD_WORDS["script"])
-        # the kept name is taken with an exclusive create, so two uploads
-        # stamped alike stay two files, and the part is then renamed over it
-        # in one step, so no reader ever sees half a file under that name
-        for bump in range(8):
-            fname = f"{stamp + bump}-{safe}"
-            try:
-                os.close(os.open(UPLOADS / fname, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-                break
-            except FileExistsError:
-                continue
-        else:
-            raise _UploadRefused(409, "Another upload took that name; try again.")
-        try:
-            os.replace(part, UPLOADS / fname)
-        except OSError:
-            (UPLOADS / fname).unlink(missing_ok=True)
-            raise
-        url = "/uploads/" + quote(fname)
-        if op:
-            _upload_receipts[op] = {"url": url, "name": safe, "size": size}
-            while len(_upload_receipts) > UPLOAD_RECEIPTS:
-                del _upload_receipts[next(iter(_upload_receipts))]
+        url = await _upload_store(part, safe, ext, head, size, stamp, op)
         _info("upload", route=route, bytes=size, ms=round((time.monotonic() - started) * 1000))
         return _answer(200, {"url": url}, route=route)
     except _UploadRefused as refused:
@@ -20180,10 +20675,108 @@ async def _post_upload(request: Request) -> Response:
         part.unlink(missing_ok=True)
 
 
+async def _upload_piece_body(request: Request) -> bytes:
+    """One piece of a resumable upload, whole in memory (it is at most
+    UPLOAD_PIECE_MAX) and only once all of it has come: a piece cut off by the
+    sender going away adds nothing, so the part file only ever grows by whole
+    pieces. The same silence clock as a single request."""
+    loop = asyncio.get_running_loop()
+    ends = loop.time() + UPLOAD_TIME_LIMIT
+    piece = bytearray()
+    try:
+        async with asyncio.timeout(min(UPLOAD_STALL_TIMEOUT, UPLOAD_TIME_LIMIT)) as clock:
+            async for chunk in request.stream():
+                clock.reschedule(min(loop.time() + UPLOAD_STALL_TIMEOUT, ends))
+                piece += chunk
+                if len(piece) > UPLOAD_PIECE_MAX:
+                    raise _UploadRefused(413, UPLOAD_WORDS["large"])
+    except TimeoutError:
+        raise _UploadRefused(408, UPLOAD_WORDS["late" if loop.time() >= ends - 1 else "stalled"])
+    return bytes(piece)
+
+
+def _append_piece(part: Path, piece: bytes, offset: int) -> int:
+    """The piece onto the end of the part file, which must be exactly offset
+    bytes long; the new length. Runs on a thread."""
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "ab") as target:
+        if os.fstat(target.fileno()).st_size != offset:
+            raise _UploadRefused(409, UPLOAD_WORDS["piece"])
+        target.write(piece)
+    return offset + len(piece)
+
+
+async def _post_upload_piece(request: Request, q: Query, safe: str, ext: str) -> Response:
+    route = q.path
+    op = q.one("op")
+    if not INCIDENT_OP.fullmatch(op):
+        return _answer(400, {"error": UPLOAD_WORDS["op"]}, route=route, close=True)
+    offset, total = q.one("offset", "0"), q.one("total")
+    if not (offset.isdigit() and total.isdigit() and len(total) < 12 and len(offset) < 12):
+        return _answer(400, {"error": UPLOAD_WORDS["size"]}, route=route, close=True)
+    offset, total = int(offset), int(total)
+    if total > MAX_UPLOAD_BODY:
+        return _answer(413, {"error": UPLOAD_WORDS["large"]}, route=route, close=True)
+    if not total:
+        return _answer(400, {"error": UPLOAD_WORDS["empty"]}, route=route, close=True)
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > UPLOAD_PIECE_MAX:
+        return _answer(413, {"error": UPLOAD_WORDS["large"]}, route=route, close=True)
+    kept = _upload_receipts.get(op)
+    if kept is not None:
+        if kept["name"] != safe:
+            return _answer(409, {"error": UPLOAD_WORDS["other"]}, route=route, close=True)
+        return _answer(200, {"url": kept["url"], "replayed": True}, route=route, close=True)
+    if op in _uploads_arriving:
+        return _answer(409, {"error": UPLOAD_WORDS["arriving"]}, route=route, close=True)
+    UPLOADS.mkdir(parents=True, exist_ok=True)
+    part = UPLOADS / f".up-{op}.part"
+    started = time.monotonic()
+    _uploads_arriving.add(op)
+    try:
+        try:
+            have = part.stat().st_size
+        except FileNotFoundError:
+            have = 0
+        if offset != have:
+            return _answer(409, {"error": UPLOAD_WORDS["piece"], "received": have}, route=route, close=True)
+        try:
+            piece = await _upload_piece_body(request)
+        except ClientDisconnect:
+            _info("uploadcut", route=route, bytes=offset, ms=round((time.monotonic() - started) * 1000))
+            return Response(status_code=400)
+        if not piece or offset + len(piece) > total:
+            return _answer(400, {"error": UPLOAD_WORDS["size"]}, route=route, close=True)
+        received = await run_in_threadpool(_append_piece, part, piece, offset)
+        if not offset and time.monotonic() - _parts_swept > UPLOAD_TIME_LIMIT:
+            # a new part is when the ones given up on are looked for, at most
+            # once in UPLOAD_TIME_LIMIT, so a board that runs for days lets
+            # each go after its keep and not only at its next start
+            await run_in_threadpool(_sweep_upload_parts)
+        if received < total:
+            return _answer(200, {"received": received}, route=route)
+        with part.open("rb") as source:
+            head = source.read(UPLOAD_HEAD)
+        try:
+            url = await _upload_store(part, safe, ext, head, received, time.time_ns(), op)
+        except BaseException:
+            # a whole file that cannot be kept is not asked for again; a piece
+            # refused on the way leaves the part for the sender to continue
+            part.unlink(missing_ok=True)
+            raise
+        _info("upload", route=route, bytes=received, ms=round((time.monotonic() - started) * 1000))
+        return _answer(200, {"url": url}, route=route)
+    except _UploadRefused as refused:
+        return _answer(refused.status, {"error": refused.words}, route=route, close=True)
+    finally:
+        _uploads_arriving.discard(op)
+
+
 async def _get_upload_receipt(request: Request) -> Response:
     """Whether an upload under this operation id is stored, still coming in,
-    or unknown to this server run. On the loop, like the upload itself, so the
-    two never read the receipts from different threads."""
+    partly in (how many bytes a resumable upload has), or unknown to this
+    server run. On the loop, like the upload itself, so the two never read the
+    receipts from different threads."""
     q = _query(request.scope)
     op = q.one("op")
     if not INCIDENT_OP.fullmatch(op):
@@ -20191,9 +20784,15 @@ async def _get_upload_receipt(request: Request) -> Response:
     if op in _uploads_arriving:
         return _answer(200, {"arriving": True}, route=q.path)
     kept = _upload_receipts.get(op)
-    if kept is None:
-        return _plain(404, {"error": "no upload under that id"})
-    return _answer(200, {"url": kept["url"], "size": kept["size"]}, route=q.path)
+    if kept is not None:
+        return _answer(200, {"url": kept["url"], "size": kept["size"]}, route=q.path)
+    try:
+        have = (UPLOADS / f".up-{op}.part").stat().st_size
+    except OSError:
+        have = 0
+    if have:
+        return _answer(200, {"received": have}, route=q.path)
+    return _plain(404, {"error": "no upload under that id"})
 
 
 # -- the agent's long poll ----------------------------------------------------------
@@ -20821,8 +21420,10 @@ ROUTES = [
     Route("/working", _state_endpoint(_post_working, "text"), methods=["POST"]),
     Route("/worker-card", _state_endpoint(_post_worker_card, "text"), methods=["POST"]),
     Route("/worker-card/take", _state_endpoint(_post_worker_card_take, "text"), methods=["POST"]),
+    Route("/live-work", _state_endpoint(_post_live_work, "text"), methods=["POST"]),
     Route("/ping", _state_endpoint(_post_ping, "text"), methods=["POST"]),
     Route("/testing", _state_endpoint(_post_testing, "text"), methods=["POST"]),
+    Route("/pin", _state_endpoint(_post_pin, "text"), methods=["POST"]),
     Route("/park", _state_endpoint(_post_park, "text"), methods=["POST"]),
     Route("/dock", _state_endpoint(_post_dock, "text"), methods=["POST"]),
     Route("/worktree", _state_endpoint(_post_worktree, "text"), methods=["POST"]),

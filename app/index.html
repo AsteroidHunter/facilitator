@@ -1347,7 +1347,7 @@
   body.focus .box.sel .clipbtn:active::before{opacity:1}
   /* the record button: while the card's reply box listens (dictation.js) its
      paperclip wears .rec, and the paperclip fades out as the microphone fades
-     in at its place, in either layout, a plain cross-fade with nothing moved or
+     in at its place, a plain cross-fade with nothing moved or
      resized; the other way when the listening ends. with reduced motion the
      two swap at once. from the hold's end until the last words have landed it
      wears .coming instead: the paperclip and the microphone are both out, and
@@ -1494,6 +1494,7 @@
      after it adds nothing to the column, so that most is the height the list
      had before it followed its tickets. with no --tik-fit it fills the holder */
   #tiklist{--listfade:22px; --list-side:20px;
+    --pane-top:calc(var(--edge-drawn) + var(--ch)*0.012);
     position:relative; flex:0 1 var(--tik-fit, 100%); min-height:0; overflow:clip;
     display:flex; flex-direction:column;
     margin:0 calc(var(--list-side)*-1) calc(var(--list-air)*-1)}
@@ -1513,7 +1514,7 @@
   .tikpane{flex:0 0 100%; min-width:0; height:100%; overflow-y:auto; overflow-x:hidden;
     display:flex; flex-direction:column; gap:var(--tik-gap);
     --q-row:calc(var(--ch)*0.072);
-    padding:calc(var(--edge-drawn) + var(--ch)*0.012)
+    padding:var(--pane-top)
             calc(var(--list-side) + var(--tik-inset-r))
             calc(var(--ch)*0.0096)
             calc(var(--list-side) + var(--tik-inset-l));
@@ -1586,6 +1587,40 @@
     transform:translateY(-1px); z-index:1;
     box-shadow:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10);
   }
+  /* the pinned strip (20261119): the cards the reader has pinned, from every
+     section of the open project, in one strip under the names and over the list, a
+     short row each, in the order they were pinned. it is the list's first part
+     (#tikpins in #tiklist), so everything that reaches the rows by #tiklist reaches
+     these too. with no pin it is not drawn and the list stands exactly as it did.
+     the thin line under the names is not drawn while the strip shows, and the clear
+     air from the names to the strip equals the clear air from the strip to the first
+     ticket below it, --pins-sep, 2.5 of a ticket gap. the names' own foot stands 8px
+     under their baseline, so the strip starts --pins-sep under that baseline, and the
+     list's first ticket starts --pins-sep under the strip's last row, each as the
+     picture shows it (the approved mock was measured the same way). the strip and
+     the list that follows it reach --pins-air past their rows so a lifted row's shade
+     is not cut (the margins take the same air back). the selected row rises 1px, and
+     the strip and the list take that back so both clear airs stay equal whichever
+     row is open. the strip may take most of a quarter of the window's height and
+     scrolls inside it past that. the pin on a row is drawn by card-tokens.css */
+  #tikpins{display:none}
+  #tiklist.pins{
+    --pins-air:12px; --pins-sep:calc(var(--tik-gap) * 2.5);
+    margin-top:calc(var(--pins-sep) - 15px - var(--pins-air));
+  }
+  #tiklist.pins:has(> #tikpins > .trow.on:first-child){margin-top:calc(var(--pins-sep) - 14px - var(--pins-air))}
+  #tikpins.on{
+    display:flex; flex-direction:column; flex:none; position:relative; z-index:1;
+    gap:var(--tik-gap); max-height:calc(var(--ch)*0.26); overflow-x:hidden; overflow-y:auto;
+    padding:var(--pins-air) calc(var(--list-side) + var(--tik-inset-r)) var(--pins-air) calc(var(--list-side) + var(--tik-inset-l));
+    margin-bottom:calc(var(--pins-sep) - var(--pane-top) - var(--pins-air) - 1px);
+  }
+  #tikpins > .trow.on:last-child{margin-bottom:-1px}
+  #tiklist.pins #tiksheet .tikpane > .trow.on:first-child{margin-top:1px}
+  #tikhead:has(+ #tiklist.pins)::after{display:none}
+  #tikpins .trow.short{height:calc(var(--ch)*0.072*.62)}
+  #tikpins .trow.short .ttl{-webkit-line-clamp:1; display:block; white-space:nowrap; text-overflow:ellipsis}
+  .tikpane.allpinned .tempty{display:none}
   /* the garbage can (binCanAt below): in the paper left of the ticket the
      pointer is over or beside, faded in and out over .2s. it hangs off the
      holder, outside the list's clip, and takes no room in it, so no row, name
@@ -4153,9 +4188,6 @@
      card-logic.js, which says why it is not a :has() on the body) */
   .sentmorph{transition:z-index 0s linear .3s}
   body:is(.projopen, .searchopen, .mbup, .overlayup) > .sentmorph{z-index:37; transition:none}
-  /* the New layout switch shows only in developer mode (MAC_DEVELOPER_KEY in
-     the script) */
-  body:not(.mac-developer-mode) #setlayoutrow{display:none}
   /* the settings page's Bin: the line saying how long cards are kept, then a
      row to a deleted card, its title over its project and when it was
      deleted, and Restore on the right */
@@ -4172,62 +4204,6 @@
   .sp-mac .binrow:hover .binrestore, .sp-mac .binrow:focus-within .binrestore{opacity:1}
   .sp-mac .binrow .binrestore:hover{background:color-mix(in srgb, #000 var(--press), transparent)}
   .sp-mac .binrow .binrestore:disabled{opacity:.4; cursor:default}
-
-  /* ---- the new layout (Settings, Appearance) ----------------------------- */
-  /* the card on the left, the ticket list at the upper right and the card's
-     typing row out of the card, in a box of its own under the list. the script
-     places all three as shares of the window (fitNewLayout) and hands the
-     box's place down from the stage as --nl-x, --nl-y, --nl-w and --nl-h, in
-     the stage's pixels. the box is the card's own tray and row, so typing,
-     sending, attaching, drafts and every key work as they do in the card.
-     with the setting off the holder lays out nothing of its own, and the tray
-     and the row stand in the card's foot exactly as they always have */
-  .composebox{display:contents}
-  /* front to back: the list, the typing box, the card. the box is laid from
-     inside the card, so it stands over the card by being positioned in it */
-  body.focus.newlayout #tickets{z-index:2}
-  body.focus.newlayout #tickets .ttl{font-size:calc(19px * var(--ts))}
-  /* the box is paratrooper's typing field, a rounded rectangle rather than a
-     pill: its glass face (an almost white tint over a blur), its hairline and
-     white rim drawn inside the edge, its lift and its soft shadow under, its
-     18px corner, and its text inset and type. the type is the board's 18. the
-     paperclip stands outside the field at its left, on its floor, where
-     paratrooper's plus stands; the send square stands inside at its bottom
-     right, where paratrooper's arrow stands */
-  body.focus.newlayout .box.sel .composebox{
-    display:flex; flex-direction:column; position:fixed; box-sizing:border-box;
-    left:var(--nl-x); top:var(--nl-y); width:var(--nl-w); height:var(--nl-h);
-    border-radius:18px; background-color:rgba(120,120,128,.03);
-    backdrop-filter:blur(16px) saturate(180%); -webkit-backdrop-filter:blur(16px) saturate(180%);
-    box-shadow:inset 0 0 0 .5px rgba(255,255,255,.55), inset 0 1px 0 rgba(255,255,255,.9),
-      inset 0 0 0 1px #C7C7CC, inset 0 0 2px rgba(255,255,255,.35),
-      0 1px 3px rgba(0,0,0,.07), 0 8px 20px rgba(0,0,0,.06), 0 6px 33px rgba(0,0,0,.068);
-    isolation:isolate;
-  }
-  body.focus.newlayout .box.sel .composebox .tray{margin:0 40px 0 14px; background:none}
-  body.focus.newlayout .box.sel .composebox .bottombar{
-    flex:1 1 auto; min-height:0; margin:0; border-top:none; background:none; align-items:stretch;
-  }
-  body.focus.newlayout .box.sel .composebox .compose{align-items:stretch}
-  /* the field fills the box, so a click anywhere in it is a click in the words,
-     and the words scroll inside it once they pass its foot */
-  body.focus.newlayout .box.sel .composebox :is(textarea, .cffield){
-    flex:1 1 auto; align-self:stretch; height:auto !important; min-height:0; max-height:none; margin:0;
-    font:calc(18px * var(--ts))/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
-    color:#000;
-  }
-  body.focus.newlayout .box.sel .composebox textarea,
-  body.focus.newlayout .box.sel .composebox .cffield .cm-scroller{padding:8px 40px 8px 14px}
-  body.focus.newlayout .box.sel .composebox .cffield .cm-scroller{
-    height:100% !important; min-height:0; max-height:none; font:inherit;
-  }
-  /* paratrooper leaves the placeholder in the browser's own grey */
-  body.focus.newlayout .box.sel .composebox textarea::placeholder,
-  body.focus.newlayout .box.sel .composebox .cffield .cm-placeholder{color:#757575}
-  body.focus.newlayout .box.sel .composebox .sendbtn{position:absolute; right:5px; bottom:5px; margin:0 !important}
-  body.focus.newlayout .box.sel .composebox .clipbtn{
-    position:absolute; left:-42px; bottom:2.5px; width:34px; height:34px;
-  }
 </style>
 <link rel="stylesheet" href="/card-tokens.css">
 <link id="homesheet" rel="stylesheet" href="/home-widgets.css">
@@ -4659,11 +4635,6 @@
         <small id="setwaitnote" class="sethelp" role="status" aria-live="polite">Oldest first</small></label>
       <input type="checkbox" role="switch" id="setwait" aria-describedby="setwaitnote">
     </div>
-    <div class="setrow" id="setlayoutrow">
-      <label class="setlabel" for="setlayout"><span>New layout</span>
-        <small class="sethelp">Projects show the card on the left, the ticket list at the upper right and the composer in its own box under the list.</small></label>
-      <input type="checkbox" role="switch" id="setlayout">
-    </div>
   </div>
   <div data-section="editor" data-label="Editor">
     <div class="setrow">
@@ -4786,7 +4757,7 @@
 </div>
 
 <div id="chips"></div>
-<div id="tickets"><div id="tikhead"><div id="tiknames"><div id="tiklabels"><div class="tikpair"><button id="tv-todo" class="ptab tvb on">Doing</button><button id="tv-docked" class="ptab tvb" type="button">Docked</button></div><div class="tikpair"><button id="tv-deferred" inert aria-hidden="true" class="ptab tvb">Deferred</button><button id="tv-done" inert aria-hidden="true" class="ptab tvb">Done</button></div></div></div><button id="tik-page-back" class="qn-glass tik-page back" type="button" aria-label="show Doing and Docked" data-tip="Doing And Docked" aria-disabled="true" tabindex="-1"></button><button id="tik-page" class="qn-glass tik-page" type="button" aria-label="show Deferred and Done" data-tip="Deferred And Done"></button></div><div id="tiklist"><div id="tiksheet"><div class="tikpane" data-view="todo"></div><div class="tikpane" data-view="docked"></div><div class="tikpane" data-view="deferred"></div><div class="tikpane" data-view="done"></div></div></div><div id="tikfoot"><button id="tiknew" type="button" aria-label="New card" data-tip="New Card (Cmd + T)"></button></div></div>
+<div id="tickets"><div id="tikhead"><div id="tiknames"><div id="tiklabels"><div class="tikpair"><button id="tv-todo" class="ptab tvb on">Doing</button><button id="tv-docked" class="ptab tvb" type="button">Docked</button></div><div class="tikpair"><button id="tv-deferred" inert aria-hidden="true" class="ptab tvb">Deferred</button><button id="tv-done" inert aria-hidden="true" class="ptab tvb">Done</button></div></div></div><button id="tik-page-back" class="qn-glass tik-page back" type="button" aria-label="show Doing and Docked" data-tip="Doing And Docked" aria-disabled="true" tabindex="-1"></button><button id="tik-page" class="qn-glass tik-page" type="button" aria-label="show Deferred and Done" data-tip="Deferred And Done"></button></div><div id="tiklist"><div id="tikpins" aria-label="Pinned cards"></div><div id="tiksheet"><div class="tikpane" data-view="todo"></div><div class="tikpane" data-view="docked"></div><div class="tikpane" data-view="deferred"></div><div class="tikpane" data-view="done"></div></div></div><div id="tikfoot"><button id="tiknew" type="button" aria-label="New card" data-tip="New Card (Cmd + T)"></button></div></div>
 <div id="magic1">magic box 1</div>
 <div id="magic2">magic box 2</div>
 <div id="magic3">magic box 3</div>
@@ -4845,7 +4816,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.47</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.66</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -4885,6 +4856,7 @@
      UI is hidden. The menu and deletion confirmation stay with that code. -->
 <div id="pagepill" class="off" role="group" aria-label="Pages in this project"></div>
 <div id="pagemenu" role="menu" aria-label="Page actions"></div>
+<div id="pinmenu" class="qn-glass pinmenu" role="menu" aria-label="Pin"></div>
 <div id="pagewarn">
   <div id="pagewarnbox" role="alertdialog" aria-modal="true"
        aria-labelledby="pagewarnq" aria-describedby="pagewarnkept">
@@ -4958,21 +4930,11 @@ let lastState = null;
 const FOCUS = document.body.classList.contains("focus");
 // developer mode belongs to this browser, not the board's shared settings, the
 // way the phone's belongs to the phone (m.html): seven quick clicks on the
-// home page's version turn it on or off (the listener by homeversion below).
-// while it is off, Settings shows no New layout switch
+// home page's version turn it on or off (the listener by homeversion below)
 const MAC_DEVELOPER_KEY = "macDeveloperMode";
 let macDeveloperMode = false;
 try { macDeveloperMode = localStorage.getItem(MAC_DEVELOPER_KEY) === "on"; } catch (_) {}
 document.body.classList.toggle("mac-developer-mode", macDeveloperMode);
-// the new layout (Settings, Appearance): the project tabs show the card on the
-// left, the ticket list at the upper right and the card's typing row in a box
-// of its own under the list (fitNewLayout). it is the board's newlayout
-// setting, "1" for on, and it is drawn only in developer mode; with that off
-// the board keeps today's layout and the setting waits as it was kept. the
-// class goes on with the page's first lines, so a page opened in it never
-// draws the other layout first
-const newLayoutWanted = () => macDeveloperMode && settingsStore.getItem("newlayout") === "1";
-document.body.classList.toggle("newlayout", FOCUS && newLayoutWanted());
 let selectedId = localStorage.getItem("selbox") || null;
 let shownId = null;   // the card the page is actually showing, so a selection
                       // that changed without a click can be noticed
@@ -6152,13 +6114,11 @@ document.getElementById("homemark").src = document.getElementById("npmark").src;
 document.getElementById("homeversion").textContent = document.getElementById("npversion").textContent;
 // seven clicks on the home page's version, each within a second of the last,
 // turn developer mode on or off (MAC_DEVELOPER_KEY), as seven taps on the
-// phone's do, and the layout follows at once. another window of this browser
-// turning it is heard too
+// phone's do. another window of this browser turning it is heard too
 let developerClicks = 0, developerClickAt = -Infinity;
 function setMacDeveloperMode(on){
   macDeveloperMode = on;
   document.body.classList.toggle("mac-developer-mode", on);
-  applyNewLayout();
 }
 document.getElementById("homeversion").addEventListener("click", () => {
   const now = performance.now();
@@ -6522,8 +6482,10 @@ function setHome(on){
   handMadeMoved();
   if (!homeOpen) cardTrailSaw();   // the card the board comes back to is a step; home is none
 }
-// the house is a place, like a tab: pressing it while home is up changes nothing
-document.getElementById("homeico").addEventListener("click", () => { if (!homeOpen) setHome(true); });
+// the house is a place, like a tab: pressing it while home is up changes nothing. coming to home turns
+// the Settings squid once (squidHome, card-logic.js); only this press does, so a board that loads on
+// home or is put back on it does not
+document.getElementById("homeico").addEventListener("click", () => { if (!homeOpen){ setHome(true); squidHome(); } });
 // the Mac app's first load of a board its setup box has just moved in from an
 // older cloned Facilitator asks for home (?home, desktop/electron main.js): what
 // was open before stays in that board's browser. it is kept as any visit to home
@@ -7145,7 +7107,7 @@ function nav(dx, dy, opts){
     const oi = Math.min(Math.max(projects.indexOf(activeProject) + dy, 0), projects.length - 1);
     if (projects[oi] !== activeProject) setTab(projects[oi]);
   } else if (dx){
-    const pool = viewPool(st);
+    const pool = walkOrder(st, viewPool(st));   // the pinned strip first, as the list shows it
     if (!pool.length) return;
     const i = pool.findIndex(b => b.id === selectedId);
     const pick = pool[(i + dx + pool.length) % pool.length];
@@ -7416,6 +7378,12 @@ function fitTicketList(){
   if (!pane) return;
   const cs = getComputedStyle(pane), rows = pane.children, first = rows[0];
   let need = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+  // the pinned strip stands over the sections in the same list, margins and all
+  const pins = document.getElementById("tikpins");
+  if (pins && pins.classList.contains("on")){
+    const ps = getComputedStyle(pins);
+    need += parseFloat(ps.height) + parseFloat(ps.marginTop) + parseFloat(ps.marginBottom);
+  }
   if (first){
     // the rows share one height, so one read stands for all of them. a question
     // card's row stands in a wrapper (.qkid) exactly as tall as the row and is never
@@ -7846,12 +7814,7 @@ function makeBox(b, i, state){
     send.innerHTML = SEND_ICON;
     compose.append(ta, send);
     bottombar.append(clipfile, clip, compose);
-    // the tray and the row together: a box of their own under the ticket list
-    // in the new layout, and in the other one nothing at all, so the two lay
-    // out in the card's foot as they always have (.composebox)
-    const composebox = h("div", "composebox");
-    composebox.append(tray, bottombar);
-    pendwrap.append(meta, sentwrap, composebox);
+    pendwrap.append(meta, sentwrap, tray, bottombar);
     // the column: the scroller holding the answered panel over the answer, and laid
     // over the answer at the card's floor the sent panel and the row the reader types in
     replyview.append(answwrap, reply);
@@ -8034,11 +7997,6 @@ function makeBox(b, i, state){
     // answer under the title, and the row the reader types in under the bar's hairline
     watchRise(replyview);
     watchRise(ta);
-    // in the new layout the tray stands over the words in the typing box, so
-    // its opening and shutting moves them, and the block caret is laid again
-    if (window.ResizeObserver) new ResizeObserver(() => {
-      if (document.body.classList.contains("newlayout")) queueFatCaret();
-    }).observe(tray);
 
     // Tab on the card walks the title, the text box and the card and nothing else (cardTab),
     // and no other part of the card is a stop of the browser's own Tab (quietStops); a
@@ -8225,9 +8183,9 @@ function composerArrow(id){
   if (arrowAgainFor(id) && askEnterAdvance(id, "arrow")) return;
   const el = els[id];
   if (!el?.ta.value.trim() && !traySendable(el) && !speechHeard(id)) return;
-  // a send held for a file still on its way arms no second press: it goes by
-  // itself once the file lands
-  const intent = trayBusy(el) ? null : armEnterAgain(id, "arrow");
+  // a send that waits on its files arms no second press: it goes by itself once
+  // the files are stored
+  const intent = trayOwed(el) ? null : armEnterAgain(id, "arrow");
   doSend(id, { advance: false, enterIntent: intent });
 }
 function composerEnter(e, id){
@@ -8245,7 +8203,7 @@ function composerEnter(e, id){
     if (now) boardAdvance(id);
     return;
   }
-  const intent = trayBusy(el) ? null : armEnterAgain(id);
+  const intent = trayOwed(el) ? null : armEnterAgain(id);
   doSend(id, { advance: false, enterIntent: intent });
   if (intent && now) askEnterAdvance(id);
 }
@@ -8288,11 +8246,37 @@ async function doSend(id, opts){
   if (late && !el) return;
   const typed = late ? "" : ComposeFormat.outgoing(el.ta.value);
   if (!late && !typed && !traySendable(el) && !speechHeard(id)) return;
-  // a file still on its way holds the send: the words stay in the row and go
-  // with their files the moment the last one lands (trayLanded)
-  if (!late && trayBusy(el)){ trayHoldSend(id, opts); return; }
   const to = { box: id, ta: el.ta };
-  if (!late && dictation && dictation.waits(to)){
+  const speech = !late && !!dictation && dictation.waits(to);
+  // a file still on its way and words still to come from speech to text: the words stay in the
+  // row and go with their files the moment the last one lands (trayLanded)
+  if (speech && trayBusy(el)){ trayHoldSend(id, opts); return; }
+  if (!late && !speech && (trayOwed(el) || outboxAhead(id))){
+    // a file still on its way does not hold the message. it leaves the row at once and stands in
+    // the sent panel with its files under their marks, faded until the board has it, and is
+    // posted as a send that waited for its last words when its files are stored (deskRelease).
+    // a send pressed while an earlier one of this card still waits on its files stands behind
+    // it, with no files of its own to wait for, and goes after it: the card's messages keep the
+    // order they were pressed in. the files leave the tray with the words, their uploads going on
+    const place = sectionShown(id);
+    const followView = captureSentView(id);
+    const dictated = ComposeFormat.dictated(el.ta);
+    holdListOrder(id);   // the card keeps its place on screen while the reader is on it
+    const motion = armSentMotion(el);
+    el.ta.value = "";
+    composeTurn(id, el);   // a send gives the empty box its next line
+    const rec = outboxStart(el, id, newOpId(), typed, { dictated });
+    draftClear(id);     // and the kept draft with them
+    el.tick();
+    queueFatCaret();
+    const item = sentLaunch(el, typed, deskRoute(id, dictated, false), dictated,
+      { op: rec.op, pend: rec, durable: true, held: true });
+    rec.press = { place, followView, advance: opts.advance !== false };
+    motion?.play();
+    outboxAttached(rec);
+    return;
+  }
+  if (speech){
     // speech to text still has words for the box, or an earlier send of this card is
     // waiting for its words: the box clears now, as at any send, and the message is
     // drawn at once as it stands (the faint words in it as black ones, the last words
@@ -8310,7 +8294,8 @@ async function doSend(id, opts){
     // armed while the row and its faint words still show, played once the bubble stands
     const motion = /\S/.test(press.text) ? armSentMotion(el) : null;
     let item = null, came = null;
-    const finish = (words) => { doSend(id, { ...opts, late: { held, words, place, item: item, followView } }); };
+    // a message of the card's that waits on its files goes first
+    const finish = (words) => { outboxWhenClear(id, () => doSend(id, { ...opts, late: { held, words, place, item: item, followView } })); };
     dictation.wait(to, words => { if (item) finish(words); else came = words; });
     el.ta.value = "";
     composeTurn(id, el);   // a send gives the empty box its next line
@@ -8369,6 +8354,7 @@ async function doSend(id, opts){
   const sentItem = stood && late.item ? late.item : sentLaunch(el, text, route, dictated);
   motion?.play();
   sentItem.landed = () => {
+    if (sentItem.durable) outboxDone(sentItem.op);   // the board has it: nothing of it is kept
     if (followView()) renderCarousel(lastState);
     if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
     if (reopen) undone(id);   // the message is in; the flip rides behind it
@@ -8399,9 +8385,58 @@ async function doSend(id, opts){
     el.send.disabled = false;
   }
 }
+// where a send of the large card is posted, without its id
+function deskRoute(id, dictated, stays){
+  return "/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : "") + (stays ? "&stay=1" : "");
+}
+// a send that waited on its files has them all stored: it is posted as a send that waited for its
+// last words, as the message it always was, its files after its words. the bubble it was drawn
+// as at the press takes the finished message in place. it keeps the record until the board has it
+function deskRelease(rec, text){
+  const el = els[rec.box];
+  // its card is not there: it waits for it (outboxAttach), and nothing is let go
+  if (!el){ rec.attached = false; rec.released = false; return; }
+  if (!el.sentItems.some(m => m.op === rec.op)) deskRestored(rec);
+  const item = el.sentItems.find(m => m.op === rec.op);
+  if (!item){ rec.attached = false; rec.released = false; return; }
+  const press = rec.press || { place: sectionShown(rec.box), followView: captureSentView(rec.box), advance: false };
+  const held = { row: rec.typed, at: rec.typed.length, dictated: !!rec.extra.dictated, build: () => text };
+  doSend(rec.box, { advance: press.advance, late: { held, words: "", place: press.place, item, followView: press.followView } });
+}
+// the cross on a send that was waiting on its files: its bubble goes, and the words and the files go
+// back in the typing row, after what is there and never over it
+function deskBack(rec, back){
+  const el = els[rec.box];
+  if (!el) return;
+  const item = el.sentItems.find(m => m.op === rec.op);
+  if (item) sentAway(el, item);
+  outboxReturn(el, rec.box, back);
+}
+// a send kept from before a reload is drawn as at the press, faded under its files, and is posted
+// again when its files are stored. its card must be there
+function deskRestored(rec) {
+  const el = els[rec.box];
+  if (!el) return "wait";
+  if (el.sentItems.some(m => m.op === rec.op)) return "yes";
+  const dictated = !!rec.extra.dictated;
+  sentLaunch(el, rec.typed, deskRoute(rec.box, dictated, false), dictated, { op: rec.op, pend: rec, durable: true, held: true });
+  rec.press = { place: sectionShown(rec.box), followView: captureSentView(rec.box), advance: false };
+  return "yes";
+}
+Object.assign(outboxPage, {
+  layout: "desk",
+  redraw: (rec) => { const own = els[rec.box]; if (own && own.sentItems.some(m => m.op === rec.op)) syncSent(own, own.sentItems); },
+  ready: deskRelease,
+  restored: deskRestored,
+});
+// the sends that were waiting on their files when the page last went are read back with their
+// files, and go on where they were
+outboxLoad();
 // the arrow and the cross on a message of this page that did not get through,
 // on the large card and on the small one alike (sentRetry, sentCross)
 function sentMarkAct(el, id, act){
+  // the arrow and the cross of a send that is waiting on its files are the files' own
+  if (outboxAct(id, act, { back: deskBack })) return;
   const item = (el.sentHeld || []).find(m => m.op === id);
   if (!item) return;
   if (act === "retry") sentRetry(el, item);
@@ -8501,6 +8536,8 @@ function* applyPass(state){
   }
   // and so does its kept draft, after the row's last word on the way out
   draftKeep(onBoard);
+  // and a send still waiting on its files, which has nowhere to land
+  if (onBoard.size) outboxCards(onBoard);
   // a project on a server whose link has been down for 30 seconds is faded,
   // on every reading and at once on a switch to it or away
   showRemoteFade(remoteFaded(state, activeProject));
@@ -8717,6 +8754,8 @@ function* applyPass(state){
   document.body.classList.toggle("phoneoff", !!phoneOff);
   const phoneLine = document.getElementById("phoneoff");
   if (phoneLine.textContent !== phoneOff) phoneLine.textContent = phoneOff;
+  // the sends kept from before a reload are drawn as soon as their cards stand
+  outboxAttach();
 }
 
 // listener presence, per agent: each is either long-polling (listening),
@@ -8761,7 +8800,7 @@ function drawClock(state, gone = 0){
     const el = els[b.id];
     if (el && el.tage) writeAge(el, b);
   }
-  for (const pane of document.querySelectorAll("#tiksheet .tikpane")){
+  for (const pane of document.querySelectorAll("#tikpins, #tiksheet .tikpane")){
     for (const row of pane.ages || []){
       const b = cards.get(row.id);
       const text = b ? shortAge(ticketTs(b)) : row.text;
@@ -9965,14 +10004,13 @@ function magicPlace(){
   const { S, rect, fit, most } = room;
   if (!most.shown){ MB.el.style.visibility = "hidden"; return; }
   // what it shows asks for, in stage pixels: the view's want (card-logic.js)
-  const at = MagicBox.place(rect, fit, MB.view.want(most, S), room.side);
+  const at = MagicBox.place(rect, fit, MB.view.want(most, S));
   Object.assign(MB.el.style, { left: at.left + "px", top: at.top + "px", width: at.width + "px",
     height: at.height + "px", visibility: MB.view.waiting() ? "hidden" : "" });
   if (MB.el.style.visibility === "hidden") return;
   // shown: its line to the card, and the rise if it is new on the card
   magicLine(rect, at);
   boxRise(MB);
-  if (room.side === "left") magicLineLeft(rect, at);
 }
 // the box expanded by its green button, over the dimmed board: nine tenths of
 // the window's width and height in its middle (MagicBox.grow), a site that
@@ -10146,9 +10184,7 @@ if (MB.el) addEventListener("keydown", e => {
   if (magicEscape()){ e.preventDefault(); e.stopImmediatePropagation(); }
 });
 // the card's rectangle on the stage, the fit's edges and the largest box
-// there is room for beside it, or null with no card laid out to stand beside.
-// the box stands right of the card, and left of it in the new layout, where
-// the room on the right is the ticket list's and the typing box's (side)
+// there is room for beside it, or null with no card laid out to stand beside
 function magicRoom(){
   const card = document.querySelector("main"), stage = document.getElementById("stage");
   if (!card || !stage) return null;
@@ -10157,9 +10193,7 @@ function magicRoom(){
   const lim = frameLimits();
   const rect = { left: (r.left - sr.x) / S, top: (r.top - sr.y) / S, width: r.width / S, height: r.height / S };
   const fit = { scale: S, tx: stageTx, right: lim.right + FRAME_CLEAR, clear: FRAME_CLEAR };
-  const side = document.body.classList.contains("newlayout") ? "left" : undefined;
-  if (side) fit.left = lim.left - FRAME_CLEAR;
-  return { S, sr, rect, fit, side, most: MagicBox.place(rect, fit, undefined, side) };
+  return { S, sr, rect, fit, most: MagicBox.place(rect, fit) };
 }
 // the line from the card to its box, the one every box draws, as the person
 // chose it in m1497 (views.html, view 5: one middle line). one level solid
@@ -10184,19 +10218,6 @@ function magicLine(card, box){
   const ink = getComputedStyle(document.querySelector("main")).borderTopColor;
   // in a group, which wears the shadow (#mbline.on > g)
   MB.line.innerHTML = '<g><path d="M' + mid.from.toFixed(2) + ' ' + mid.y.toFixed(2) + 'L' + mid.to.toFixed(2) + ' ' +
-    mid.y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + LINE.width + '" stroke-linecap="butt"/></g>';
-  MB.line.classList.add("on");
-}
-// the same line for a box left of the card, where the new layout stands it
-// (magicRoom): the card and the box are turned over so magicMiddle measures
-// them as it measures a box on the right, and the line is turned back, from
-// the card's left edge to the box's right edge
-function magicLineLeft(card, box){
-  const turn = r => ({ left: -(r.left + r.width), top: r.top, width: r.width, height: r.height });
-  const mid = magicMiddle(turn(card), turn(box));
-  if (!mid) return;
-  const ink = getComputedStyle(document.querySelector("main")).borderTopColor;
-  MB.line.innerHTML = '<g><path d="M' + (-mid.from).toFixed(2) + ' ' + mid.y.toFixed(2) + 'L' + (-mid.to).toFixed(2) + ' ' +
     mid.y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + LINE.width + '" stroke-linecap="butt"/></g>';
   MB.line.classList.add("on");
 }
@@ -13208,6 +13229,25 @@ function renderMiniCards(state){
       // which went when the last words were in, has had its answer
       const fire = async (late) => {
         const to = { box: b.id, ta };
+        // a send of this card that is waiting on its files goes first. the words leave the box at the
+        // press all the same and stand in the sent panel, faded, as the large card's do, and go once it has gone
+        if (!late && outboxAhead(b.id) && !(dictation && dictation.waits(to))){
+          const held = wordsHeldTake(ta, typed => typed);
+          const press = wordsHeldMessage(held, "");
+          if (!press.text) return null;
+          const place = sectionShown(b.id);
+          const stands = miniEls[b.id];
+          holdListOrder(b.id);
+          const motion = stands ? armSentMotion(stands) : null;
+          ta.value = ""; stands.tick();
+          composeTurn(b.id, stands);
+          queueFatCaret();
+          const item = sentLaunch(stands, press.text, "/send?box=" + encodeURIComponent(b.id) +
+            "&via=" + (press.dictated ? "mini-dictation" : "mini"), press.dictated);
+          item.held = true;   // not tried until the send ahead of it has gone
+          motion?.play();
+          return new Promise(resolve => outboxWhenClear(b.id, () => { resolve(fire({ held, words: "", place, item })); }));
+        }
         const text0 = late ? "" : ComposeFormat.outgoing(ta.value);
         if (!late && !text0 && !(dictation && dictation.pending(to))) return null;
         if (!late && dictation && dictation.waits(to)){
@@ -13467,43 +13507,7 @@ function paintTicketPane(pane, pool, view, state, laneSig){
   // on in place (drawClock); a working row shows its spinner instead
   const ages = [];
   for (const [i, b] of pool.entries()){
-    const s = queueState(b);   // working covers claimed and a worker's job behind it
-    // quirks kept: a claimed done row still pulses, and an untouched row
-    // falls in with yours or queued by where the ball sits
-    const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
-    const read = seenReplies[b.id] || 0;
-    const isYours = s === "yours" || (s === "new" && b.ball === "you");
-    const isMatch = selectedTask && b.task === selectedTask;
-    const isTest = testReady(b);
-    const r = h("div", "trow" + (b.id === selectedId ? " on" : "") + (busy ? " working" : "") +
-                (s === "yours" && read >= (b.replies || 0) ? " seen" : "") +
-                (isYours ? " yours" : "") +
-                (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
-                (s === "done" && !busy ? " donec" : "") +
-                (isMatch ? " match" : "") +
-                (isTest ? " testc" : ""));
-    const inner = h("div", "trowin");
-    const omni = appendOmniRowArt(r, inner, b);
-    const ttl = h("div", "ttl", b.title);
-    inner.appendChild(ttl);
-    const meta = h("div", "tmeta");
-    const ageText = busy ? null : shortAge(ticketTs(b));
-    const ageSpan = h("span", "tage", busy ? spinGlyph(b.id, b) : ageText);
-    meta.appendChild(ageSpan);
-    if (!busy) ages.push({ span: ageSpan, id: b.id, text: ageText });
-    // the tag is the agent whose reply landed on the card; a card no agent
-    // has answered shows the lane's live agent
-    const ag = state.agents?.[b.project];
-    const engTag = h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : ""));
-    engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
-    meta.appendChild(engTag);
-    inner.appendChild(meta);
-    r.appendChild(inner);
-    r.dataset.id = b.id;
-    // a click on the folded corner unfolds the ticket and leaves the selection
-    // where it is; anywhere else on the row opens the card. the fold is read
-    // off the row, since a row kept below may have taken a new face
-    r.addEventListener("click", e => { if (r.classList.contains("testc") && onFold(r, e)) unfoldTicket(b.id); else select(b.id); });
+    const r = ticketRow(b, state, ages);
     const node = questionNode(r, shape?.get(b.id) || null);
     if (!inPlace){ pane.appendChild(node); continue; }
     const old = kept[i];
@@ -13538,6 +13542,49 @@ function paintTicketPane(pane, pool, view, state, laneSig){
   if (selectedBefore !== selectedId && view === curView())
     pane.querySelector(".trow.on")?.scrollIntoView({ block: "nearest" });
 }
+// one ticket's row: its fill from the card's state, its title, its time (or the
+// spinner while the card works) and the agent that answered it, or, for the pinned
+// strip's short, pinned row (short), no agent. ages is where the time is kept for drawClock
+function ticketRow(b, state, ages, short = false){
+  const s = queueState(b);   // working covers claimed and a worker's job behind it
+  // quirks kept: a claimed done row still pulses, and an untouched row
+  // falls in with yours or queued by where the ball sits
+  const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
+  const read = seenReplies[b.id] || 0;
+  const isYours = s === "yours" || (s === "new" && b.ball === "you");
+  const isMatch = selectedTask && b.task === selectedTask;
+  const isTest = testReady(b);
+  const r = h("div", "trow" + (b.id === selectedId ? " on" : "") + (busy ? " working" : "") +
+              (s === "yours" && read >= (b.replies || 0) ? " seen" : "") +
+              (isYours ? " yours" : "") +
+              (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
+              (s === "done" && !busy ? " donec" : "") +
+              (isMatch ? " match" : "") +
+              (isTest ? " testc" : "") + (short ? " short pinned" : ""));
+  const inner = h("div", "trowin");
+  const omni = appendOmniRowArt(r, inner, b);
+  const ttl = h("div", "ttl", b.title);
+  inner.appendChild(ttl);
+  const meta = h("div", "tmeta");
+  const ageText = busy ? null : shortAge(ticketTs(b));
+  const ageSpan = h("span", "tage", busy ? spinGlyph(b.id, b) : ageText);
+  meta.appendChild(ageSpan);
+  if (!busy) ages.push({ span: ageSpan, id: b.id, text: ageText });
+  // the tag is the agent whose reply landed on the card; a card no agent
+  // has answered shows the lane's live agent
+  const ag = state.agents?.[b.project];
+  const engTag = h("span", "teng", agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : ""));
+  engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
+  if (!short) meta.appendChild(engTag);
+  inner.appendChild(meta);
+  r.appendChild(inner);
+  r.dataset.id = b.id;
+  // a click on the folded corner unfolds the ticket and leaves the selection
+  // where it is; anywhere else on the row opens the card. the fold is read
+  // off the row, since a row kept below may have taken a new face
+  r.addEventListener("click", e => { if (r.classList.contains("testc") && onFold(r, e)) unfoldTicket(b.id); else select(b.id); });
+  return r;
+}
 function renderCarousel(state){
   const intent = enterAgain, heldView = intent && enterViewKey(intent.id);
   const followed = syncSentView(state);
@@ -13552,11 +13599,19 @@ function renderCarousel(state){
   // every section is drawn, so the middle group is really there to be passed on a
   // two-section jump; each is its own group's pool
   if (sheet){
+    // the pinned strip over the sections, then the sections without the cards it holds;
+    // a card that goes to the strip or comes back glides to its new place
+    const glide = paintPinStrip(state);
     for (const name of TICKET_VIEWS){
       if (tikShownOnly && name !== curView()) continue;   // a close's own draw (closeCardNow)
       const pane = sheet.querySelector('.tikpane[data-view="' + name + '"]');
-      if (pane) paintTicketPane(pane, viewPoolFor(state, name), name, state, laneSig);
+      if (!pane) continue;
+      const all = viewPoolFor(state, name), rest = unpinnedPool(all);
+      paintTicketPane(pane, rest, name, state, laneSig);
+      // a section whose every card is pinned has nothing to say it is empty
+      pane.classList.toggle("allpinned", all.length > 0 && !rest.length);
     }
+    if (glide) glideRows(glide);
     // place the sheet at the current section with no motion on a poll, the first
     // render or a project change; a tab press owns its own travel below
     if (tikTravelIntent == null && tikShownView !== curView()) moveTicketSheet(curView(), false);
@@ -13595,6 +13650,36 @@ function renderCarousel(state){
   binCanFollow();
 }
 
+// ---- the pinned strip -----------------------------------------------------------
+// the cards the reader pinned (pinnedPool, card-logic.js), one short row each in the
+// order they were pinned, in #tikpins over the sections. drawn again only when what
+// its rows show changes. when the cards in it are not the ones it held, the places
+// the rows stood in (the strip's and the section on show's) are returned, for
+// glideRows to move the rows that stay on the page from them to where they now stand
+function paintPinStrip(state){
+  const strip = document.getElementById("tikpins");
+  const list = document.getElementById("tiklist");
+  if (!strip || !list) return null;
+  const pool = pinnedPool(state);
+  const ids = pool.map(b => b.id).join(",");
+  const sig = ids + "|" + pool.map(b => b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.pending || 0) + queueState(b) +
+    ((seenReplies[b.id] || 0) >= (b.replies || 0) ? "r" : "") + (b.id === selectedId ? "!" : "") + (b.task || "") + b.title +
+    (testReady(b) ? "T" : "") + shortAge(ticketTs(b)) + (b.agent || "")).join(",") + "|" + selectedTask;
+  if (strip.dataset.sig === sig) return null;
+  const moved = strip.dataset.ids !== ids;
+  const was = moved ? rowTops() : null;
+  strip.dataset.sig = sig;
+  strip.dataset.ids = ids;
+  const keepScroll = strip.scrollTop;
+  strip.textContent = "";
+  const ages = [];
+  for (const b of pool) strip.appendChild(ticketRow(b, state, ages, true));
+  strip.ages = ages;
+  strip.scrollTop = keepScroll;
+  strip.classList.toggle("on", pool.length > 0);
+  list.classList.toggle("pins", pool.length > 0);
+  return was;
+}
 // ---- the garbage can ----------------------------------------------------------
 // a small can fades in just left of the ticket the pointer is over, or over the
 // paper beside it, and fades out when the pointer leaves. a click deletes that
@@ -13696,6 +13781,86 @@ if (FOCUS){
   document.documentElement.addEventListener("pointerleave", () => { binCanPointer = null; binCanFollow(); });
   addEventListener("blur", () => { binCanPointer = null; binCanFollow(); });
   document.getElementById("tiksheet")?.addEventListener("scroll", binCanFollow, { capture: true, passive: true });
+}
+
+// ---- pinning a ticket ---------------------------------------------------------------
+// two ways: the pin that shows on a ticket's right as the pointer comes over it (a press
+// on it pins, and on a pinned row unpins), and a right click on a ticket, which offers
+// Pin or Unpin in a small menu at the pointer. a card in Done cannot be pinned, so its rows show no pin and offer nothing.
+// the pin is the time's ::before and takes no press of its own (card-tokens.css), so the
+// list is listening for the pointer where the pin stands (pinZone, card-logic.js); the
+// click is taken before the row's own, which would open the card
+const pinMenuEl = document.getElementById("pinmenu");
+let pinMenuId = null;
+function shutPinMenu(){
+  if (!pinMenuEl || pinMenuId == null) return;
+  pinMenuId = null;
+  pinMenuEl.classList.remove("on");
+  pinMenuEl.textContent = "";
+}
+function openPinMenu(id, x, y){
+  if (!pinMenuEl) return;
+  shutPinMenu();
+  const on = pinShown(id);
+  const item = h("button", "pinrow");
+  item.type = "button";
+  item.setAttribute("role", "menuitem");
+  item.innerHTML = (on ? PIN_OFF_ICON : PIN_ICON) + "<span>" + (on ? "Unpin" : "Pin") + "</span>";
+  item.addEventListener("click", () => { shutPinMenu(); setPin(id, !on); });
+  pinMenuEl.appendChild(item);
+  pinMenuEl.classList.add("on");
+  pinMenuId = id;
+  const r = pinMenuEl.getBoundingClientRect();
+  pinMenuEl.style.left = Math.max(6, Math.min(x, innerWidth - r.width - 6)) + "px";
+  pinMenuEl.style.top = Math.max(6, Math.min(y, innerHeight - r.height - 6)) + "px";
+}
+// the row under an event in the list, when it may be pinned: any ticket but one in Done
+function pinRowOf(target){
+  const row = (target)?.closest?.("#tiklist .trow");
+  return row && row.dataset.id && !row.classList.contains("donec") ? row : null;
+}
+if (FOCUS){
+  const list = document.getElementById("tiklist");
+  let hot = null;
+  const heat = (row) => {
+    if (row === hot) return;
+    hot?.classList.remove("pinhot");
+    hot = row;
+    hot?.classList.add("pinhot");
+  };
+  list?.addEventListener("pointermove", e => {
+    if (e.pointerType === "touch") return;
+    const row = pinRowOf(e.target);
+    heat(row && pinZone(row, e.clientX, e.clientY) ? row : null);
+  }, { passive: true });
+  list?.addEventListener("pointerleave", () => heat(null));
+  list?.addEventListener("click", e => {
+    const row = pinRowOf(e.target);
+    if (!row || e.button !== 0 || !pinZone(row, e.clientX, e.clientY)) return;
+    e.stopPropagation();
+    e.preventDefault();
+    togglePin(row.dataset.id);
+  }, true);
+  list?.addEventListener("contextmenu", e => {
+    const row = pinRowOf(e.target);
+    if (!row || document.body.matches(".editmode, .choosing, .setopen")) return;
+    e.preventDefault();
+    openPinMenu(row.dataset.id, e.clientX, e.clientY);
+  });
+  // Escape shuts the menu wherever the keys are; a press anywhere else shuts it, and so do
+  // the list's own scroll and the window moving under it
+  addEventListener("keydown", e => {
+    if (e.key !== "Escape" || pinMenuId == null) return;
+    e.preventDefault(); e.stopPropagation();
+    shutPinMenu();
+  }, true);
+  addEventListener("pointerdown", e => {
+    if (pinMenuId == null || e.target.closest?.("#pinmenu")) return;
+    shutPinMenu();
+  }, true);
+  document.getElementById("tiksheet")?.addEventListener("scroll", shutPinMenu, { capture: true, passive: true });
+  addEventListener("resize", shutPinMenu);
+  addEventListener("blur", shutPinMenu);
 }
 
 // one card to the Bin: gone from the list at once, and when it was the card on
@@ -13909,15 +14074,17 @@ let queueFatCaret = () => {};
 const curtain = document.getElementById("loading");
 const CURTAIN_FADE_MS = 260;
 let curtainDown = !curtain;   // lifting or gone: it never comes back
+// the squid in the bar turns once as the board shows (squidSpin, card-logic.js): as the
+// curtain goes, or on the first reading drawn where there is no curtain
 function curtainDrawn(){
-  if (curtainDown) return;
+  if (curtainDown){ if (!curtain) squidSpin(); return; }
   if (introRun.on){ introRun.drawn = true; return; }
   curtainDown = true;
   curtain.classList.remove("down");
   ComposeFormat.settled().then(() => requestAnimationFrame(() => setTimeout(() => {
     curtain.style.pointerEvents = "none";   // the fade must not eat the first click
     curtain.style.opacity = "0";
-    setTimeout(() => curtain.remove(), CURTAIN_FADE_MS);
+    setTimeout(() => { curtain.remove(); squidSpin(); }, CURTAIN_FADE_MS);
   }, 0)));
 }
 function curtainTrouble(){
@@ -14146,6 +14313,7 @@ function leaveOnboarding(open){
     curtain.remove();
     fade.cancel();
     curtain.classList.remove("over");
+    squidSpin();   // a first run's board is shown for the first time here
   }, () => {});
 }
 // ---- the board's reading, lean
@@ -14532,8 +14700,8 @@ async function poll(timed = false){
     seedSeenOnce(state);
     // and the settings, which have a revision of their own: another window's
     // arrangement is read when it moves, and used at the next tab switch or
-    // reload, as it was when the browser kept them. the new layout and the
-    // waiting order are drawn as soon as they are read (settingsStore.onChange)
+    // reload, as it was when the browser kept them. the waiting order is drawn
+    // as soon as it is read (settingsStore.onChange)
     if (settingsStore.notice) settingsStore.notice(state.settingsRev);
     const caretBefore = focusedCaretContext();
     // a card this page has just put in the Bin stays out of the reading
@@ -15059,7 +15227,6 @@ function fitStage(){
   if (!FOCUS) return;
   const stage = document.getElementById("stage");
   if (!stage) return;
-  if (document.body.classList.contains("newlayout")){ fitNewLayout(stage); return; }
   // fit inside the rounded app frame, not the raw window: the frame is inset from
   // every edge, so a region fitted to the window bottom lands past the frame line.
   const lim = frameLimits();
@@ -15126,94 +15293,6 @@ function fitStage(){
   applyRespNav();   // show or hide the pan arrow for the current mode and pane
   seatPagePill();   // the stage's foot has moved, and the pill sits against it
   magicSync();      // and the card's magic box follows the card, or goes in the phone view
-}
-
-// ---- the new layout ----------------------------------------------------------
-// the three boxes as the person sized them, each as percent of the window, its
-// outer edges: the card, the ticket list's holder and the typing box. their
-// places are rough. the fit keeps their sizes and the gaps between them, puts
-// the list's centre line on the typing box's, and then moves the three as one
-// so the smallest rectangle round them stands in the middle of the window
-const NEW_LAYOUT = {
-  card:     { left: 18,   top: 12, width: 31, height: 77 },
-  list:     { left: 54.5, top: 9,  width: 24, height: 52 },
-  composer: { left: 52.5, top: 66, width: 28, height: 25 },
-};
-// the stage's scale there: full size in a window this big, and in proportion
-// in any other, smaller or larger, so what is inside the boxes keeps its size
-// against the boxes. the window the layout was tuned in, 1512 by 949, draws it
-// at .94
-const NEW_LAYOUT_FULL = { w: 1605, h: 1010 };
-// the regions the new layout shows; every other one is put away while it is on
-const NEW_LAYOUT_REGIONS = new Set(["main", "tickets"]);
-let newLayoutFitH = null;   // innerHeight at the new layout's last fit
-function fitNewLayout(stage){
-  const W = innerWidth, H = innerHeight;
-  // the card and the ticket list and nothing else. the regions' own hides,
-  // places and sizes stay as this tab keeps them, for the other layout
-  // (applySavedLayout puts them back, and this takes them off again after it)
-  for (const id of FIT_REGIONS){
-    const el = id === "main" ? document.querySelector("main") : document.getElementById(id);
-    if (el) el.classList.toggle("region-off", !NEW_LAYOUT_REGIONS.has(id));
-  }
-  // the phone view takes a narrow window over as it does for the other layout
-  const phone = MacPhoneView.portrait(W, H, contentBounds(LEFT_MID_REGIONS).right, phoneWanted);
-  phoneWanted = phone;
-  window.macPhoneHost?.request(phone);
-  respMode = "wide";
-  respHasRight = false;
-  document.body.dataset.respMode = respMode;
-  const card = document.querySelector("main"), list = document.getElementById("tickets");
-  const head = document.getElementById("tikhead");
-  const bar = document.querySelector(".bar");
-  const num = v => parseFloat(v) || 0;
-  // every measure below is in the stage's pixels at the scale k0, counted from
-  // the window's top left corner
-  const k0 = Math.min(W / NEW_LAYOUT_FULL.w, H / NEW_LAYOUT_FULL.h);
-  const box = r => ({ x: r.left / 100 * W / k0, y: r.top / 100 * H / k0,
-                      w: r.width / 100 * W / k0, h: r.height / 100 * H / k0 });
-  const c = box(NEW_LAYOUT.card), l = box(NEW_LAYOUT.list), m = box(NEW_LAYOUT.composer);
-  // the list's names and rows stand in from its holder by the holder's own
-  // insets, the two not quite equal, so the line through the middle of what
-  // shows is the one put on the typing box's
-  const hs = head ? getComputedStyle(head) : null;
-  const inL = hs ? num(hs.marginLeft) : 0, inR = hs ? num(hs.marginRight) : 0;
-  l.x = m.x + m.w / 2 - (l.w + inL - inR) / 2;
-  const seen = [c, { x: l.x + inL, y: l.y, w: l.w - inL - inR, h: l.h }, m];
-  const left = Math.min(...seen.map(b => b.x)), right = Math.max(...seen.map(b => b.x + b.w));
-  const top = Math.min(...seen.map(b => b.y)), bottom = Math.max(...seen.map(b => b.y + b.h));
-  const midX = (left + right) / 2, midY = (top + bottom) / 2;
-  // centred, the group's top would only reach under the bar in a very short
-  // window. there the whole group is drawn smaller about the window's middle,
-  // so it still stands centred and clear of the bar
-  const barFoot = bar ? bar.getBoundingClientRect().bottom : STAGE_BAR;
-  const half = (bottom - top) * k0 / 2;
-  const k = k0 * Math.min(1, Math.max(0.1, (H / 2 - barFoot) / half));
-  // a point of the group, in the stage's own pixels: the stage stands at the
-  // window's left edge and under the bar (#stage), drawn at k
-  const sx = x => W / 2 / k + (x - midX);
-  const sy = y => (H / 2 - STAGE_BAR) / k + (y - midY);
-  const put = (el, b) => {
-    el.style.left = sx(b.x) + "px"; el.style.top = sy(b.y) + "px";
-    el.style.width = b.w + "px"; el.style.height = b.h + "px";
-  };
-  put(card, c);
-  put(list, l);
-  // the typing box is the card's own row, laid on the stage from inside the
-  // card (.composebox), so its place is handed down rather than written on it
-  stage.style.setProperty("--nl-x", sx(m.x) + "px");
-  stage.style.setProperty("--nl-y", sy(m.y) + "px");
-  stage.style.setProperty("--nl-w", m.w + "px");
-  stage.style.setProperty("--nl-h", m.h + "px");
-  stageScale = k; stageTx = 0; stageTy = 0;
-  stage.style.transform = `translate(0px, 0px) scale(${k})`;
-  lastFitW = W;
-  newLayoutFitH = H;
-  document.body.style.backgroundPosition =
-    `calc(0px - var(--step) / 2) calc(${STAGE_BAR}px - var(--step) / 2)`;
-  applyRespNav();
-  seatPagePill();
-  magicSync();
 }
 
 // the edge arrow that pans between the two panes. It only exists when the mode
@@ -15316,13 +15395,6 @@ try {
   if (fsq.addEventListener) fsq.addEventListener("change", onFs);
   else if (fsq.addListener) fsq.addListener(onFs);
 } catch (e) {}
-// the new layout stands in the middle of the window, so it follows the
-// window's height as well: the freeze above on a resize that only changes the
-// height is the other layout's. a resize that changed the width has already
-// been fitted by the time this hears it
-addEventListener("resize", () => {
-  if (FOCUS && document.body.classList.contains("newlayout") && innerHeight !== newLayoutFitH) fitStage();
-});
 
 // the copy button on fenced blocks: one click puts the block's text on the
 // clipboard; the icon is the standard two-sheets copy glyph, drawn inline
@@ -15559,31 +15631,11 @@ function applySavedLayout(){
   // freeze rule does not apply here.
   if (typeof fitStage === "function") fitStage(); else seatPagePill();
 }
-// the switch in Settings, or another window's turn of it read off the board:
-// the page takes the layout the setting names at once. the regions go back to
-// this tab's own arrangement first (applySavedLayout), and the new layout's fit
-// then places them, or the other layout's fit does. the typing row on screen is
-// measured again for the row it now stands in
-function applyNewLayout(){
-  const on = FOCUS && newLayoutWanted();
-  if (on === document.body.classList.contains("newlayout")) return;
-  if (on && editMode) setEditMode(false);
-  document.body.classList.toggle("newlayout", on);
-  if (!on){
-    const stage = document.getElementById("stage");
-    for (const v of ["--nl-x", "--nl-y", "--nl-w", "--nl-h"]) stage.style.removeProperty(v);
-  }
-  applySavedLayout();
-  const shown = els[shownId];
-  if (shown && shown.tick) shown.tick();
-  queueFatCaret();
-}
 // another window's turn of a setting, once this one has fetched it from the
-// board: the new layout and the order of the cards waiting on the reader are
-// the two taken at once, so they are drawn again with the new value
+// board: the order of the cards waiting on the reader is drawn again with the
+// new value
 if (settingsStore.onChange) settingsStore.onChange(keys => {
   try {
-    if (keys.includes("newlayout")) applyNewLayout();
     if (keys.includes("waitnewest") && lastState) renderCarousel(lastState);
   } catch (e) {
     if (typeof reportProblem === "function") reportProblem("render", e);
@@ -15594,8 +15646,7 @@ let dragEnabled = true;    // hold Option and drag a box to move it; snaps to th
 const mouse = { x: 0, y: 0 };   // the resize hotkey targets the box under the cursor
 addEventListener("pointermove", e => { mouse.x = e.clientX; mouse.y = e.clientY; });
 addEventListener("pointerdown", e => {
-  // the new layout places its boxes itself, so nothing on it is dragged
-  if (!FOCUS || !dragEnabled || !e.altKey || document.body.classList.contains("newlayout")) return;
+  if (!FOCUS || !dragEnabled || !e.altKey) return;
   const el = e.target.closest(REGION_SEL);
   if (!el) return;
   e.preventDefault();
@@ -15658,7 +15709,6 @@ const HANDLE_CURSOR = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize",
 function setEditMode(on){
   if (!FOCUS) return;
   if (on && !onBoardPage()) return;   // no board on this page, nothing to arrange
-  if (on && document.body.classList.contains("newlayout")) return;   // it places its own boxes
   editMode = on;
   document.body.classList.toggle("editmode", on);
   if (on){
@@ -15893,11 +15943,6 @@ activityStart();
     wait.checked = waitNewestFirst();
     waitNote.textContent = wait.checked ? "Newest first" : "Oldest first";
   };
-  // the new layout for the project tabs: the board's newlayout setting, "1"
-  // for on and absent for off. the switch puts it on or off at once
-  // (applyNewLayout)
-  const layout = document.getElementById("setlayout");
-  const layoutOn = () => settingsStore.getItem("newlayout") === "1";
   // whether the reader's curse words are saved as [expletive] (_curse_free in
   // server.py): the board's expletives setting, "1" for on and absent for
   // off, so every window and the phone's drawer show the same choice
@@ -16103,7 +16148,6 @@ activityStart();
       updateNow.reset();
       appLogin.read();
       showWait();
-      layout.checked = layoutOn();
       curses.checked = masking();
       showOrchestrator();
       readModels();
@@ -16141,12 +16185,6 @@ activityStart();
     else settingsStore.removeItem("waitnewest");
     showWait();
     if (lastState) renderCarousel(lastState);
-  });
-  layout.checked = layoutOn();
-  layout.addEventListener("change", () => {
-    if (layout.checked) settingsStore.setItem("newlayout", "1");
-    else settingsStore.removeItem("newlayout");
-    applyNewLayout();
   });
   curses.checked = masking();
   curses.addEventListener("change", () => {

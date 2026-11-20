@@ -191,8 +191,10 @@ interface HomeRows extends HTMLElement {
 // a page of the ticket drawer (#tiksheet .tikpane): its rows' ages, each row with the
 // card it stands for, written again on each reading (writeAges), the band tickBands
 // last set below its rows, and its rows themselves (paintTicketPane), each a div
+// a row's time as drawn, kept for the clock to move on (writeAge)
+interface PaneAge { id: string; span: HTMLElement; text: string }
 interface TicketPane extends HTMLElement {
-  ages?: { id: string; span: HTMLElement; text: string }[];
+  ages?: PaneAge[];
   _down?: number;
   readonly children: HTMLCollectionOf<HTMLElement>;
 }
