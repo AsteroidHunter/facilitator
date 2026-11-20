@@ -992,6 +992,22 @@ interface FlagHold {
   timer?: number | null;
   guard?: number;
 }
+// the grey a send gives its card, kept from the press until the board's own word can be had (sendHolds):
+// the card, the sends of this page still out for it by operation id, the moment the board last confirmed
+// one (0 while none has), when the last reading that spoke of the card was asked for (0 before one has),
+// whether the card was waiting on the reader and so is painted grey, the card's
+// own state, unread count, ball and turn stamp in the last reading that spoke of it, the board's clock at the
+// latest press (the stamp the card is painted with), and the card that reading was written into
+interface SendHold {
+  id: string;
+  out: Set<string>;
+  guard: number;
+  seen: number;
+  grey: boolean;
+  stamp: number;
+  truth: { state: CardShownState | null | undefined; pending: number | undefined; ball: HostBox["ball"]; ts: number | undefined } | null;
+  boxRef: StateCard | null;
+}
 // the board's answer to a flag's tap (POST /dock, /park, /done): taken or not, why it kept
 // what it had, and the flags as it holds them now
 interface FlagAnswer {

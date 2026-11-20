@@ -4139,7 +4139,7 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
     trayTake: (el: any) => { log.push("tray taken"); el.trayItems = el.trayItems.filter((it: any) => it.state !== "done"); },
     composeTurn: () => log.push("next line"), draftClear: () => log.push("draft cleared"),
     boxDone: () => shelf.place === "done", flagShown: shown(shelf), sentCurseFree: () => null, sentRefsFor: () => null,
-    captureSentView: () => () => false, holdListOrder() {},
+    captureSentView: () => () => false, holdListOrder() {}, sendHoldPress() {}, sendHoldDone() {},   // the card's grey while a send is out (send-grey-hold.test.cts)
     armSentMotion: () => ({ play: () => log.push("motion") }),
     // the bubbles as they stand in the card's panel after each drawing: the words of this card's operations
     drawSent: (_el: any, id: string, arrival?: boolean) => {
@@ -4551,6 +4551,7 @@ function sendStandIns(log: string[]) {
   let made = 0;
   return {
     newOpId: () => "op" + ++made, draftSave() {}, draftCardOf: () => "b1", sentCurseFree: () => null, sentRefsFor: () => null,
+    sentBox: () => null, sendHoldPress() {}, sendHoldDone() {},   // the card's grey while a send is out (send-grey-hold.test.cts)
     syncSent: (_el: any, _items: any[], arrival?: boolean) => log.push(arrival ? "bubble drawn" : "bubble changed"),
   };
 }

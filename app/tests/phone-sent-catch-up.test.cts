@@ -93,6 +93,7 @@ function page(): PhoneSentCatchUpPage{
     window: {}, phoneDeveloperMode: false,
     tracePhone: () => null, endPhoneTrace(){}, phoneTraceState: () => ({}), noteDoing(){},
     validateProjects(){}, holdFlags: state => state, renderTickets(){}, syncSelectedHistory(){},
+    sendHoldPress(){}, sendHoldDone(){},   // the card's grey while a send is out (send-grey-hold.test.cts)
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){},
     cardsMoving: () => false, listMoving: () => false, remoteFaded: () => false, showRemoteFade(){}, speechWatch(){},
     sentTyping(){}, agentTypingOn: () => false,

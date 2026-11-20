@@ -288,6 +288,7 @@ declare var seenReplies: any;
 declare var seenTotals: any;
 declare var select: any;
 declare var selectedId: any;
+declare var sendHolds: any;
 declare var sentCross: any;
 declare var setEditMode: any;
 declare var setHome: any;

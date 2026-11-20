@@ -44,6 +44,7 @@ function phone(kept: PhoneSendRetryKeptOp[] = [], macHost = false) {
     outboxOf: () => null, outboxAct: () => false, outboxDone() {}, sentCurseFree: () => null, sentRefsFor: () => null,
     phoneEnterAgain: null, clearPhoneEnterAgain() {}, letGoTitleCatch() {}, drawerNote() {},
     lastRev: null, poll() {},
+    sendHoldPress() {}, sendHoldDone() {},   // the card's grey while a send is out, which send-grey-hold.test.cts runs
     macHost,   // false on the phone itself; true in the Mac's narrow window, whose sends say so (&device=mac-narrow)
     els: { 1: { sentItems: [] } },
   } satisfies PhoneSendRetrySandbox) as PhoneSendRetryContext;
