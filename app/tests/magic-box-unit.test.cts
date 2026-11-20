@@ -2510,6 +2510,22 @@ test("the Mac's box hides every scrollbar and a page wider than it scrolls sidew
   assert.match(read("RUNBOOK.md"), /The box is narrow: on the Mac board a page is laid out between about 205 and 386 pixels wide \(386 when/);
 });
 
+test("on the phone the box's page is held still in its frame, so a drag over it scrolls the box", () => {
+  const MB = api();
+  // the page says where its words and pictures end, short of a last margin
+  // under them, so it stood a few pixels taller than the frame it is laid out
+  // in; on the iPhone a drag went to those pixels, sprang back, and the box
+  // stayed at its top (Nov 16 and Nov 19 recordings, reproduced in WebKit)
+  const still = "<style>html{overflow:hidden!important}</style>";
+  const tall = MB.pageDoc('<style>html{overflow-y:scroll}</style><p>x</p>', "w", false, true);
+  assert.ok(tall.includes(still), "the phone's page cannot scroll in its frame");
+  assert.ok(tall.indexOf(still) < tall.indexOf("<p>x</p>"), "it stands ahead of the agent's own page");
+  assert.ok(/!important/.test(still), "and an agent's own root scroll does not undo it");
+  // the Mac's page scrolls in its own frame as it always did, and a plain one is left alone
+  for (const doc of [MB.pageDoc("<p>x</p>", "w", true), MB.pageDoc("<p>x</p>", "w")])
+    assert.ok(!doc.includes("overflow:hidden"), "only the phone's page is held still");
+});
+
 test("on the phone a page taller than the box is laid out at its own height, takes a finger itself and the box scrolls it", () => {
   const MB = api();
   // the phone's page says its height and nothing more: no keys relayed, no calm
