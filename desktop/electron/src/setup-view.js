@@ -24,7 +24,8 @@
 // see it and to send it, and the report is built here from the run's own output, never
 // from the page. the installer's shell is ended like any terminal job when the app quits.
 // the same box also runs the phone's steps (Set up your phone, from the bar's round button and Settings; show(true)), laid
-// over the board as Settings is, which stays in view behind it under the board's ink at 24%, with no logo above the box:
+// over the board as Settings is: the installer's own page, logo, box and buttons as they are, on a panel in the middle, with the board in
+// view behind it under the board's ink at 24%:
 // in place of install.sh the folder's app/phone-setup.sh runs, `facilitator bridge setup` and then `facilitator
 // bridge on` with its QR code, or only the second for a phone already set up. there the box is the person's to put
 // away: it carries a Close at every moment, a run that ends well keeps the code on show with Done, any other end

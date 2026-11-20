@@ -107,8 +107,25 @@ test("the app's box gets the code and one line under it, with the name capitalis
   assert.ok(Math.abs(left - (59 - right)) <= 1, `the code is ${left} columns in and ${59 - right} from the edge`);
 });
 
+test("the app's box as wide as the installer's (47 columns) breaks the line under the code in two even lines, both in the middle, never one word alone", async () => {
+  const out = (await wayIn(true, 47)).split("\n");
+  assert.equal(out.pop(), "");
+  const lines = out.slice(-2);
+  assert.equal(out[out.length - 3], "", "one blank row between the code and its line");
+  assert.equal(lines.map(line => line.trim()).join(" "), "Scan the QR code to access Facilitator on your phone 🦑");
+  const width = (line: string) => line.length + (line.includes("🦑") ? 1 : 0);
+  for (const line of lines) {
+    const lead = line.length - line.trimStart().length;
+    assert.ok(lead + width(line.trim()) <= 47, `${JSON.stringify(line)} is wider than the box`);
+    assert.ok(Math.abs(lead - (47 - width(line.trim()) - lead)) <= 1, `${JSON.stringify(line)} is not in the middle`);
+  }
+  assert.ok(lines[0].trim().split(" ").length >= 3 && lines[1].trim().split(" ").length >= 3, "a word stands alone");
+  assert.ok(Math.abs(width(lines[0].trim()) - width(lines[1].trim())) <= 8, "the two lines are not of even width");
+});
+
 test("the app's box with no terminal size to go by draws the code two columns in, as before", async () => {
   const lines = await rendered();
   const out = (await wayIn(true, 0)).split("\n");
   assert.deepEqual(out.slice(0, lines.length), lines.map(line => "  " + line));
+  assert.equal(out[out.length - 2], "Scan the QR code to access Facilitator on your phone 🦑", "one line, not broken, where the width is not known");
 });

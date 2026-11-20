@@ -1214,9 +1214,22 @@ test("the phone's box: Close while the steps run and after a stop, Done alone af
   assert.equal(box.els.again.hidden, true);
 });
 
-test("the phone's box is wider than the installer's, for a line of 55 cells to stand on one row, its rows touch for the code, and the page is marked as the phone's", async () => {
+test("the phone's box is the installer's page as it is, over the board: the same box and type, the rows touching only while the code is on show", async () => {
   const box = await phoneBox();
-  assert.equal(box.properties["--boxw"], "646px");
-  assert.deepEqual(box.classes, ["phone"], "the page is the phone's: setup.css lays it over the board with no logo");
-  assert.equal(box.terminals[0].options.lineHeight, 1);
+  assert.deepEqual(box.classes, ["phone"], "the page is the phone's: setup.css lays it over the board, with the logo and the box as the installer has them");
+  assert.equal("--boxw" in box.properties, false, "no size of its own: the box is the installer's size");
+  const term = box.terminals[0];
+  assert.equal(term.options.lineHeight, 1.3, "the steps stand as the installer's do");
+  box.send({ type: "data", text: "The phone client puts your board on your phone.\r\n" });
+  assert.equal(term.options.lineHeight, 1.3);
+  // the steps clear the box just before the code: its half-blocks meet only where the rows have no space between them
+  box.send({ type: "data", text: "\x1b[2J\x1b[H  code\r\n" });
+  assert.equal(term.options.lineHeight, 1);
+  box.send({ type: "finished", button: "Done" });
+  assert.equal(term.options.lineHeight, 1, "the code stays as it is while Done is shown");
+  box.send({ type: "clear" });
+  assert.equal(term.options.lineHeight, 1.3, "the next run begins with the installer's spacing");
+  box.send({ type: "data", text: "\x1b[2J\x1b[H" });
+  box.send({ type: "stopped", button: "Try again", report: false });
+  assert.equal(term.options.lineHeight, 1.3, "a stop shows its words with the installer's spacing");
 });

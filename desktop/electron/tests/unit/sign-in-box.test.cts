@@ -153,15 +153,6 @@ test("the text block has the room under the bar the layout gives it, centred, an
   assert.deepEqual(b.calls.filter(c => c.name === "size").map(c => c.args), [[cols, b.term().rows]]);
 });
 
-test("the rows of a box stand 1.3 apart unless the page asks for another: the phone's box asks for 1 so that the code's half-blocks meet", () => {
-  const b = fakeBox();
-  const tell = { size() {}, keys() {}, open() {} };
-  const plain = b.window.FacilitatorSignInBox.makeBox(b.host, tell);
-  assert.equal(plain.term.options.lineHeight, 1.3);
-  const phone = b.window.FacilitatorSignInBox.makeBox(b.host, { ...tell, lineHeight: 1 });
-  assert.equal(phone.term.options.lineHeight, 1);
-});
-
 test("a box with no size, one Settings' section that is not showing, is not fitted and its program is told nothing", () => {
   const b = fakeBox();
   const room = b.part("sib-term");

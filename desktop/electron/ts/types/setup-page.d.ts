@@ -6,6 +6,7 @@ interface SetupTerminal {
   open: (element: HTMLElement) => void;
   resize: (cols: number, rows: number) => void;
   write: (text: string) => void;
+  options: { lineHeight: number };
   _core: { _renderService: { dimensions: { css: { cell: { width: number; height: number } } } } };
   reset: () => void;
   focus: () => void;
@@ -60,7 +61,6 @@ interface SetupBoxTell {
   open: (uri: string) => void;
   redraw?: () => void;
   fitted?: (side: number) => void;
-  lineHeight?: number;
 }
 interface SetupBoxPad { top: number; side: number; foot: number }
 interface SignInBoxOptions {

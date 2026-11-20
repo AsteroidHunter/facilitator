@@ -3450,6 +3450,26 @@ def box_columns():
         return 0
 
 
+def squid_width(text):
+    """How many columns a line of text takes: the squid is one character and two columns wide."""
+    return len(text) + text.count("🦑")
+
+
+def centred_lines(text, columns):
+    """The text as the lines that stand in the middle of a window columns wide:
+    one line when it fits, else two of the most even width, broken between words;
+    just the text where the width is not known (0)."""
+    words = text.split(" ")
+    lines = [text]
+    if not columns:
+        return lines
+    if squid_width(text) > columns and len(words) > 1:
+        cuts = [(max(squid_width(" ".join(words[:n])), squid_width(" ".join(words[n:]))), n) for n in range(1, len(words))]
+        n = min(cuts)[1]
+        lines = [" ".join(words[:n]), " ".join(words[n:])]
+    return [" " * (max(0, columns - squid_width(line)) // 2) + line for line in lines]
+
+
 def show_way_in(url):
     """Only the requested code and the instructions for the phone. In the
     app's box the code and the line under it stand in the middle of the box,
@@ -3464,10 +3484,9 @@ def show_way_in(url):
         return
     columns = box_columns()
     show_qr(url, columns)
-    words = "Scan the QR code to access Facilitator on your phone 🦑"
     print()
-    # the squid is one character and two columns wide
-    print(" " * (max(0, columns - (len(words) + 1)) // 2) + words)
+    for line in centred_lines("Scan the QR code to access Facilitator on your phone 🦑", columns):
+        print(line)
 
 
 def change_bridge(ts, command, action):

@@ -46,17 +46,14 @@
   // put away: its Close stands under the box from the start, the button appears only once the steps have ended (Try again, or
   // Done where they ended well, which puts the box away and stands alone: Close goes), and a run's clear brings Close back
   const phone = query.get("mode") === "phone";
-  // the rows of the phone's box touch: the code is drawn in half-blocks, which meet only where the rows have no space between them
-  const PHONE_LINE_HEIGHT = 1;
-  // and the box is wider than the installer's 520, for the line under the code to stand on one row: 59 cells of the type (the
-  // installer's has 47), an odd number, so that the code (29 across) and the line (55) stand exactly in the middle
-  const PHONE_BOX_PX = 646;
+  // the rows of the phone's box stand as the installer's do (1.3 of the type's height), except while the code is on show: it is
+  // drawn in half-blocks, which meet only where the rows have no space between them, so for the code they stand 1 apart
+  const ROWS_STEPS = 1.3, ROWS_CODE = 1;
   const closeButton = document.getElementById("close") as HTMLButtonElement;
   let finished = false;
   if (phone) {
-    // lies over the board, which shows through under the board's ink at 24%, and carries no logo (setup.css, html.phone)
+    // the installer's page as it is, laid over the board, which stays in view behind it under the board's ink at 24% (setup.css, html.phone)
     if (root && root.classList) root.classList.add("phone");
-    if (root && root.style) root.style.setProperty("--boxw", PHONE_BOX_PX + "px");
     closeButton.hidden = false;
     again.hidden = true;
     action.hidden = false;
@@ -382,9 +379,16 @@
       term.write("\x1b[?25l");
     };
     const install = shared.makeBox(document.getElementById("term")!, { size: (cols, rows) => bridge.resize(cols, rows), keys: text => bridge.write(text),
-                                                                      open: uri => bridge.open(uri), redraw,
-                                                                      lineHeight: phone ? PHONE_LINE_HEIGHT : undefined });
+                                                                      open: uri => bridge.open(uri), redraw });
     const { term, refit, wrap, box } = install;
+    // the phone's box draws the code with its rows touching and the steps' words with the installer's spacing
+    let touching = false;
+    const rowsTouch = (on: boolean) => {
+      if (!phone || on === touching) return;
+      touching = on;
+      term.options.lineHeight = on ? ROWS_CODE : ROWS_STEPS;
+      refit();
+    };
     (window as unknown as { setupLines: () => string[] }).setupLines = () => install.lines();
     (window as unknown as { signInLines: () => string[] }).signInLines = () => (sign ? sign.box.lines() : []);
     // the sign-in box's title, which stands in its bar and no longer among its lines
@@ -401,14 +405,18 @@
     // a click on the install box goes to the program that can be typed to: the sign-in's while its box is open
     box.addEventListener("click", () => (standing.open && sign ? sign.box.box.term : term).focus());
     bridge.on(message => {
-      if (message.type === "data") { keep(message.text); wrap.write(message.text); }
+      if (message.type === "data") {
+        // the phone's steps clear the box just before the code, which is when its rows come together
+        if (message.text.includes("\x1b[2J")) rowsTouch(true);
+        keep(message.text); wrap.write(message.text);
+      }
       else if (message.type === "clear") {
-        written = ""; ended = false; finished = false; wrap.reset(); term.reset();
+        written = ""; ended = false; finished = false; rowsTouch(false); wrap.reset(); term.reset();
         if (phone) { again.hidden = true; closeButton.hidden = false; } else action.hidden = true;
         again.disabled = false; reporting.reset(false); term.focus();
       }
       // the installer has stopped: its cursor is hidden (the clear before the next run shows it again)
-      else if (message.type === "stopped") { ended = true; term.write("\x1b[?25l"); again.textContent = message.button; again.hidden = false; action.hidden = false; again.disabled = false; reporting.reset(!!message.report); }
+      else if (message.type === "stopped") { ended = true; rowsTouch(false); term.write("\x1b[?25l"); again.textContent = message.button; again.hidden = false; action.hidden = false; again.disabled = false; reporting.reset(!!message.report); }
       // the phone's steps ended well, with the code on show: Done alone, which puts the box away
       else if (message.type === "finished") { ended = true; finished = true; closeButton.hidden = true; term.write("\x1b[?25l"); again.textContent = message.button; again.hidden = false; action.hidden = false; again.disabled = false; shared.focusRing(again); }
       else if (message.type === "signin-open") { ended = true; signingIn(message); }
