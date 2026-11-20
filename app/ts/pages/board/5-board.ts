@@ -49,21 +49,11 @@ let lastState: BoardReading | null = null;
 const FOCUS = document.body.classList.contains("focus");
 // developer mode belongs to this browser, not the board's shared settings, the
 // way the phone's belongs to the phone (m.html): seven quick clicks on the
-// home page's version turn it on or off (the listener by homeversion below).
-// while it is off, Settings shows no New layout switch
+// home page's version turn it on or off (the listener by homeversion below)
 const MAC_DEVELOPER_KEY = "macDeveloperMode";
 let macDeveloperMode = false;
 try { macDeveloperMode = localStorage.getItem(MAC_DEVELOPER_KEY) === "on"; } catch (_) {}
 document.body.classList.toggle("mac-developer-mode", macDeveloperMode);
-// the new layout (Settings, Appearance): the project tabs show the card on the
-// left, the ticket list at the upper right and the card's typing row in a box
-// of its own under the list (fitNewLayout). it is the board's newlayout
-// setting, "1" for on, and it is drawn only in developer mode; with that off
-// the board keeps today's layout and the setting waits as it was kept. the
-// class goes on with the page's first lines, so a page opened in it never
-// draws the other layout first
-const newLayoutWanted = () => macDeveloperMode && settingsStore.getItem("newlayout") === "1";
-document.body.classList.toggle("newlayout", FOCUS && newLayoutWanted());
 let selectedId: BoardCardId | null = localStorage.getItem("selbox") || null;
 let shownId: string | null = null;   // the card the page is actually showing, so a selection
                       // that changed without a click can be noticed
@@ -536,7 +526,7 @@ function boardFadeStop(){
 
 function setTab(project: string){
   if (!projectReady || !validActiveProjectIds.has(project)) return;
-  // a project whose folder the board does not trust yet asks Claude Code's question
+  // a project whose folder the board does not trust yet asks the trust question
   // first; on no the board stays where it was, home included
   if (trustHold(lastState, project, () => setTab(project), null, { kind: "panel", back: projPill })) return;
   // the board being left, for the crossfade; none when it is not on screen
@@ -1243,13 +1233,11 @@ document.getElementById<HTMLImageElement>("homemark")!.src = document.getElement
 document.getElementById("homeversion")!.textContent = document.getElementById("npversion")!.textContent;
 // seven clicks on the home page's version, each within a second of the last,
 // turn developer mode on or off (MAC_DEVELOPER_KEY), as seven taps on the
-// phone's do, and the layout follows at once. another window of this browser
-// turning it is heard too
+// phone's do. another window of this browser turning it is heard too
 let developerClicks = 0, developerClickAt = -Infinity;
 function setMacDeveloperMode(on: boolean){
   macDeveloperMode = on;
   document.body.classList.toggle("mac-developer-mode", on);
-  applyNewLayout();
 }
 document.getElementById("homeversion")!.addEventListener("click", () => {
   const now = performance.now();
@@ -1613,8 +1601,10 @@ function setHome(on: boolean){
   handMadeMoved();
   if (!homeOpen) cardTrailSaw();   // the card the board comes back to is a step; home is none
 }
-// the house is a place, like a tab: pressing it while home is up changes nothing
-document.getElementById("homeico")!.addEventListener("click", () => { if (!homeOpen) setHome(true); });
+// the house is a place, like a tab: pressing it while home is up changes nothing. coming to home turns
+// the Settings squid once (squidHome, card-logic.js); only this press does, so a board that loads on
+// home or is put back on it does not
+document.getElementById("homeico")!.addEventListener("click", () => { if (!homeOpen){ setHome(true); squidHome(); } });
 // the Mac app's first load of a board its setup box has just moved in from an
 // older cloned Facilitator asks for home (?home, desktop/electron main.js): what
 // was open before stays in that board's browser. it is kept as any visit to home
@@ -2937,12 +2927,7 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     send.innerHTML = SEND_ICON;
     compose.append(ta, send);
     bottombar.append(clipfile, clip, compose);
-    // the tray and the row together: a box of their own under the ticket list
-    // in the new layout, and in the other one nothing at all, so the two lay
-    // out in the card's foot as they always have (.composebox)
-    const composebox = h("div", "composebox");
-    composebox.append(tray, bottombar);
-    pendwrap.append(meta, sentwrap, composebox);
+    pendwrap.append(meta, sentwrap, tray, bottombar);
     // the column: the scroller holding the answered panel over the answer, and laid
     // over the answer at the card's floor the sent panel and the row the reader types in
     replyview.append(answwrap, reply);
@@ -3125,11 +3110,6 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     // answer under the title, and the row the reader types in under the bar's hairline
     watchRise(replyview);
     watchRise(ta);
-    // in the new layout the tray stands over the words in the typing box, so
-    // its opening and shutting moves them, and the block caret is laid again
-    if (window.ResizeObserver) new ResizeObserver(() => {
-      if (document.body.classList.contains("newlayout")) queueFatCaret();
-    }).observe(tray);
 
     // Tab on the card walks the title, the text box and the card and nothing else (cardTab),
     // and no other part of the card is a stop of the browser's own Tab (quietStops); a
@@ -3419,7 +3399,7 @@ async function doSend(id: string, opts: DeskSendOpts){
     const urls = el.trayItems!.filter(it => it.state === "done").map(it => it.url);
     const held = wordsHeldTake(el.ta, typed => [typed, ...urls].filter(Boolean).join("\n"));
     const grey = dictation.heard(to);   // before wait, which takes the faint words
-    const press = wordsHeldMessage(held, grey);
+    const press = wordsHeldMessage(held, grey, dictation.pending(to));
     // where the card stands at the press: the message goes where the card is put during the wait
     const place = sectionShown(id);
     const followView = captureSentView(id);
@@ -5137,14 +5117,13 @@ function magicPlace(){
   const { S, rect, fit, most } = room;
   if (!most.shown){ MB.el.style.visibility = "hidden"; return; }
   // what it shows asks for, in stage pixels: the view's want (card-logic.js)
-  const at = MagicBox.place(rect, fit, MB.view!.want(most, S), room.side);
+  const at = MagicBox.place(rect, fit, MB.view!.want(most, S));
   Object.assign(MB.el.style, { left: at.left + "px", top: at.top + "px", width: at.width + "px",
     height: at.height + "px", visibility: MB.view!.waiting() ? "hidden" : "" });
   if (MB.el.style.visibility === "hidden") return;
   // shown: its line to the card, and the rise if it is new on the card
   magicLine(rect, at);
   boxRise(MB);
-  if (room.side === "left") magicLineLeft(rect, at);
 }
 // the box expanded by its green button, over the dimmed board: nine tenths of
 // the window's width and height in its middle (MagicBox.grow), a site that
@@ -5318,9 +5297,7 @@ if (MB.el) addEventListener("keydown", e => {
   if (magicEscape()){ e.preventDefault(); e.stopImmediatePropagation(); }
 });
 // the card's rectangle on the stage, the fit's edges and the largest box
-// there is room for beside it, or null with no card laid out to stand beside.
-// the box stands right of the card, and left of it in the new layout, where
-// the room on the right is the ticket list's and the typing box's (side)
+// there is room for beside it, or null with no card laid out to stand beside
 function magicRoom(){
   const card = document.querySelector("main"), stage = document.getElementById("stage");
   if (!card || !stage) return null;
@@ -5329,9 +5306,7 @@ function magicRoom(){
   const lim = frameLimits();
   const rect = { left: (r.left - sr.x) / S, top: (r.top - sr.y) / S, width: r.width / S, height: r.height / S };
   const fit: MagicFit = { scale: S, tx: stageTx, right: lim.right + FRAME_CLEAR, clear: FRAME_CLEAR };
-  const side = document.body.classList.contains("newlayout") ? "left" : undefined;
-  if (side) fit.left = lim.left - FRAME_CLEAR;
-  return { S, sr, rect, fit, side, most: MagicBox.place(rect, fit, undefined, side) };
+  return { S, sr, rect, fit, most: MagicBox.place(rect, fit) };
 }
 // the line from the card to its box, the one every box draws, as the person
 // chose it in views.html (view 5: one middle line). one level solid
@@ -5356,19 +5331,6 @@ function magicLine(card: MagicRect, box: MagicRect){
   const ink = getComputedStyle(document.querySelector("main")!).borderTopColor;
   // in a group, which wears the shadow (#mbline.on > g)
   MB.line.innerHTML = '<g><path d="M' + mid.from.toFixed(2) + ' ' + mid.y.toFixed(2) + 'L' + mid.to.toFixed(2) + ' ' +
-    mid.y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + LINE.width + '" stroke-linecap="butt"/></g>';
-  MB.line.classList.add("on");
-}
-// the same line for a box left of the card, where the new layout stands it
-// (magicRoom): the card and the box are turned over so magicMiddle measures
-// them as it measures a box on the right, and the line is turned back, from
-// the card's left edge to the box's right edge
-function magicLineLeft(card: MagicRect, box: MagicRect){
-  const turn: (r: MagicRect) => MagicRect = r => ({ left: -(r.left + r.width), top: r.top, width: r.width, height: r.height });
-  const mid = magicMiddle(turn(card), turn(box));
-  if (!mid) return;
-  const ink = getComputedStyle(document.querySelector("main")!).borderTopColor;
-  MB.line.innerHTML = '<g><path d="M' + (-mid.from).toFixed(2) + ' ' + mid.y.toFixed(2) + 'L' + (-mid.to).toFixed(2) + ' ' +
     mid.y.toFixed(2) + '" fill="none" stroke="' + ink + '" stroke-width="' + LINE.width + '" stroke-linecap="butt"/></g>';
   MB.line.classList.add("on");
 }
@@ -8404,7 +8366,7 @@ function renderMiniCards(state: BoardReading){
         if (!late && dictation && dictation.waits(to)){
           const held = wordsHeldTake(ta, typed => typed);
           const grey = dictation.heard(to);   // before wait, which takes the faint words
-          const press = wordsHeldMessage(held, grey);
+          const press = wordsHeldMessage(held, grey, dictation.pending(to));
           // the section the card stands in at the press, to tell if it was moved while the send waited
           const place = sectionShown(b.id);
           const stands = miniEls[b.id];
@@ -8685,7 +8647,7 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
     // the tag is the agent whose reply landed on the card; a card no agent
     // has answered shows the lane's live agent
     const ag = state.agents?.[b.project!];
-    const engTag = h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : ""));
+    const engTag = h("span", "teng", agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : ""));
     engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
     meta.appendChild(engTag);
     inner.appendChild(meta);
@@ -9100,15 +9062,17 @@ let queueFatCaret = () => {};
 const curtain = document.getElementById("loading")!;
 const CURTAIN_FADE_MS = 260;
 let curtainDown = !curtain;   // lifting or gone: it never comes back
+// the squid in the bar turns once as the board shows (squidSpin, card-logic.js): as the
+// curtain goes, or on the first reading drawn where there is no curtain
 function curtainDrawn(){
-  if (curtainDown) return;
+  if (curtainDown){ if (!curtain) squidSpin(); return; }
   if (introRun.on){ introRun.drawn = true; return; }
   curtainDown = true;
   curtain.classList.remove("down");
   ComposeFormat.settled().then(() => requestAnimationFrame(() => setTimeout(() => {
     curtain.style.pointerEvents = "none";   // the fade must not eat the first click
     curtain.style.opacity = "0";
-    setTimeout(() => curtain.remove(), CURTAIN_FADE_MS);
+    setTimeout(() => { curtain.remove(); squidSpin(); }, CURTAIN_FADE_MS);
   }, 0)));
 }
 function curtainTrouble(){
@@ -9337,6 +9301,7 @@ function leaveOnboarding(open: () => void){
     curtain.remove();
     fade.cancel();
     curtain.classList.remove("over");
+    squidSpin();   // a first run's board is shown for the first time here
   }, () => {});
 }
 // ---- the board's reading, lean
@@ -9627,7 +9592,7 @@ async function poll(timed = false){
     if (++pollFails >= 3){   // the server itself, distinct from listener-offline
       document.body.classList.add("offline");
       document.getElementById("offline")!.textContent =
-        "The facilitator server is unreachable. Nothing sent now will arrive; ask in the terminal to restart it.";
+        "Your board isn't answering. Until it does, a message you send will not go through; its words stay on the card to send again.";
     }
     return;
   }
@@ -9723,8 +9688,8 @@ async function poll(timed = false){
     seedSeenOnce(state);
     // and the settings, which have a revision of their own: another window's
     // arrangement is read when it moves, and used at the next tab switch or
-    // reload, as it was when the browser kept them. the new layout and the
-    // waiting order are drawn as soon as they are read (settingsStore.onChange)
+    // reload, as it was when the browser kept them. the waiting order is drawn
+    // as soon as it is read (settingsStore.onChange)
     if (settingsStore.notice) settingsStore.notice(state.settingsRev);
     const caretBefore = focusedCaretContext();
     // a card this page has just put in the Bin stays out of the reading
@@ -10250,7 +10215,6 @@ function fitStage(){
   if (!FOCUS) return;
   const stage = document.getElementById("stage");
   if (!stage) return;
-  if (document.body.classList.contains("newlayout")){ fitNewLayout(stage); return; }
   // fit inside the rounded app frame, not the raw window: the frame is inset from
   // every edge, so a region fitted to the window bottom lands past the frame line.
   const lim = frameLimits();
@@ -10317,94 +10281,6 @@ function fitStage(){
   applyRespNav();   // show or hide the pan arrow for the current mode and pane
   seatPagePill();   // the stage's foot has moved, and the pill sits against it
   magicSync();      // and the card's magic box follows the card, or goes in the phone view
-}
-
-// ---- the new layout ----------------------------------------------------------
-// the three boxes as the person sized them, each as percent of the window, its
-// outer edges: the card, the ticket list's holder and the typing box. their
-// places are rough. the fit keeps their sizes and the gaps between them, puts
-// the list's centre line on the typing box's, and then moves the three as one
-// so the smallest rectangle round them stands in the middle of the window
-const NEW_LAYOUT = {
-  card:     { left: 18,   top: 12, width: 31, height: 77 },
-  list:     { left: 54.5, top: 9,  width: 24, height: 52 },
-  composer: { left: 52.5, top: 66, width: 28, height: 25 },
-};
-// the stage's scale there: full size in a window this big, and in proportion
-// in any other, smaller or larger, so what is inside the boxes keeps its size
-// against the boxes. the window the layout was tuned in, 1512 by 949, draws it
-// at .94
-const NEW_LAYOUT_FULL = { w: 1605, h: 1010 };
-// the regions the new layout shows; every other one is put away while it is on
-const NEW_LAYOUT_REGIONS = new Set(["main", "tickets"]);
-let newLayoutFitH: number | null = null;   // innerHeight at the new layout's last fit
-function fitNewLayout(stage: HTMLElement){
-  const W = innerWidth, H = innerHeight;
-  // the card and the ticket list and nothing else. the regions' own hides,
-  // places and sizes stay as this tab keeps them, for the other layout
-  // (applySavedLayout puts them back, and this takes them off again after it)
-  for (const id of FIT_REGIONS){
-    const el = id === "main" ? document.querySelector("main") : document.getElementById(id);
-    if (el) el.classList.toggle("region-off", !NEW_LAYOUT_REGIONS.has(id));
-  }
-  // the phone view takes a narrow window over as it does for the other layout
-  const phone = MacPhoneView.portrait(W, H, contentBounds(LEFT_MID_REGIONS).right, phoneWanted);
-  phoneWanted = phone;
-  window.macPhoneHost?.request(phone);
-  respMode = "wide";
-  respHasRight = false;
-  document.body.dataset.respMode = respMode;
-  const card = document.querySelector("main")!, list = document.getElementById("tickets")!;
-  const head = document.getElementById("tikhead");
-  const bar = document.querySelector(".bar");
-  const num: (v: string) => number = v => parseFloat(v) || 0;
-  // every measure below is in the stage's pixels at the scale k0, counted from
-  // the window's top left corner
-  const k0 = Math.min(W / NEW_LAYOUT_FULL.w, H / NEW_LAYOUT_FULL.h);
-  const box: (r: MagicRect) => P3Rect = r => ({ x: r.left / 100 * W / k0, y: r.top / 100 * H / k0,
-                      w: r.width / 100 * W / k0, h: r.height / 100 * H / k0 });
-  const c = box(NEW_LAYOUT.card), l = box(NEW_LAYOUT.list), m = box(NEW_LAYOUT.composer);
-  // the list's names and rows stand in from its holder by the holder's own
-  // insets, the two not quite equal, so the line through the middle of what
-  // shows is the one put on the typing box's
-  const hs = head ? getComputedStyle(head) : null;
-  const inL = hs ? num(hs.marginLeft) : 0, inR = hs ? num(hs.marginRight) : 0;
-  l.x = m.x + m.w / 2 - (l.w + inL - inR) / 2;
-  const seen = [c, { x: l.x + inL, y: l.y, w: l.w - inL - inR, h: l.h }, m];
-  const left = Math.min(...seen.map(b => b.x)), right = Math.max(...seen.map(b => b.x + b.w));
-  const top = Math.min(...seen.map(b => b.y)), bottom = Math.max(...seen.map(b => b.y + b.h));
-  const midX = (left + right) / 2, midY = (top + bottom) / 2;
-  // centred, the group's top would only reach under the bar in a very short
-  // window. there the whole group is drawn smaller about the window's middle,
-  // so it still stands centred and clear of the bar
-  const barFoot = bar ? bar.getBoundingClientRect().bottom : STAGE_BAR;
-  const half = (bottom - top) * k0 / 2;
-  const k = k0 * Math.min(1, Math.max(0.1, (H / 2 - barFoot) / half));
-  // a point of the group, in the stage's own pixels: the stage stands at the
-  // window's left edge and under the bar (#stage), drawn at k
-  const sx: (x: number) => number = x => W / 2 / k + (x - midX);
-  const sy: (y: number) => number = y => (H / 2 - STAGE_BAR) / k + (y - midY);
-  const put = (el: HTMLElement, b: P3Rect) => {
-    el.style.left = sx(b.x) + "px"; el.style.top = sy(b.y) + "px";
-    el.style.width = b.w + "px"; el.style.height = b.h + "px";
-  };
-  put(card, c);
-  put(list, l);
-  // the typing box is the card's own row, laid on the stage from inside the
-  // card (.composebox), so its place is handed down rather than written on it
-  stage.style.setProperty("--nl-x", sx(m.x) + "px");
-  stage.style.setProperty("--nl-y", sy(m.y) + "px");
-  stage.style.setProperty("--nl-w", m.w + "px");
-  stage.style.setProperty("--nl-h", m.h + "px");
-  stageScale = k; stageTx = 0; stageTy = 0;
-  stage.style.transform = `translate(0px, 0px) scale(${k})`;
-  lastFitW = W;
-  newLayoutFitH = H;
-  document.body.style.backgroundPosition =
-    `calc(0px - var(--step) / 2) calc(${STAGE_BAR}px - var(--step) / 2)`;
-  applyRespNav();
-  seatPagePill();
-  magicSync();
 }
 
 // the edge arrow that pans between the two panes. It only exists when the mode
@@ -10507,13 +10383,6 @@ try {
   if (fsq.addEventListener) fsq.addEventListener("change", onFs);
   else if (fsq.addListener) fsq.addListener(onFs);
 } catch (e) {}
-// the new layout stands in the middle of the window, so it follows the
-// window's height as well: the freeze above on a resize that only changes the
-// height is the other layout's. a resize that changed the width has already
-// been fitted by the time this hears it
-addEventListener("resize", () => {
-  if (FOCUS && document.body.classList.contains("newlayout") && innerHeight !== newLayoutFitH) fitStage();
-});
 
 // the copy button on fenced blocks: one click puts the block's text on the
 // clipboard; the icon is the standard two-sheets copy glyph, drawn inline
@@ -10528,6 +10397,13 @@ document.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click"
     b.innerHTML = COPIED_ICON;
     setTimeout(() => { b.innerHTML = COPY_ICON; }, 1200);
   }).catch(() => {});
+});
+// the download button on a picture, in a card's words or a box: one click saves the picture
+document.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
+  const b = e.target.closest?.(".dlbtn");
+  if (!b) return;
+  e.stopPropagation();
+  CardMarkdown.downloadPicture(b);
 });
 fitStage();
 
@@ -10743,31 +10619,11 @@ function applySavedLayout(){
   // freeze rule does not apply here.
   if (typeof fitStage === "function") fitStage(); else seatPagePill();
 }
-// the switch in Settings, or another window's turn of it read off the board:
-// the page takes the layout the setting names at once. the regions go back to
-// this tab's own arrangement first (applySavedLayout), and the new layout's fit
-// then places them, or the other layout's fit does. the typing row on screen is
-// measured again for the row it now stands in
-function applyNewLayout(){
-  const on = FOCUS && newLayoutWanted();
-  if (on === document.body.classList.contains("newlayout")) return;
-  if (on && editMode) setEditMode(false);
-  document.body.classList.toggle("newlayout", on);
-  if (!on){
-    const stage = document.getElementById("stage")!;
-    for (const v of ["--nl-x", "--nl-y", "--nl-w", "--nl-h"]) stage.style.removeProperty(v);
-  }
-  applySavedLayout();
-  const shown = els[shownId!];
-  if (shown && shown.tick) shown.tick();
-  queueFatCaret();
-}
 // another window's turn of a setting, once this one has fetched it from the
-// board: the new layout and the order of the cards waiting on the reader are
-// the two taken at once, so they are drawn again with the new value
+// board: the order of the cards waiting on the reader is drawn again with the
+// new value
 if (settingsStore.onChange) settingsStore.onChange(keys => {
   try {
-    if (keys.includes("newlayout")) applyNewLayout();
     if (keys.includes("waitnewest") && lastState) renderCarousel(lastState);
   } catch (e) {
     if (typeof reportProblem === "function") reportProblem("render", e);
@@ -10778,8 +10634,7 @@ let dragEnabled = true;    // hold Option and drag a box to move it; snaps to th
 const mouse = { x: 0, y: 0 };   // the resize hotkey targets the box under the cursor
 addEventListener("pointermove", e => { mouse.x = e.clientX; mouse.y = e.clientY; });
 addEventListener<"pointerdown", Targeted<PointerEvent>>("pointerdown", e => {
-  // the new layout places its boxes itself, so nothing on it is dragged
-  if (!FOCUS || !dragEnabled || !e.altKey || document.body.classList.contains("newlayout")) return;
+  if (!FOCUS || !dragEnabled || !e.altKey) return;
   const el = e.target.closest(REGION_SEL);
   if (!el) return;
   e.preventDefault();
@@ -10842,7 +10697,6 @@ const HANDLE_CURSOR: Record<string, string> = { nw: "nwse-resize", se: "nwse-res
 function setEditMode(on: boolean){
   if (!FOCUS) return;
   if (on && !onBoardPage()) return;   // no board on this page, nothing to arrange
-  if (on && document.body.classList.contains("newlayout")) return;   // it places its own boxes
   editMode = on;
   document.body.classList.toggle("editmode", on);
   if (on){
@@ -11031,6 +10885,32 @@ activityStart();
   // server.py): the board's updatecheck setting, on unless it says "0"
   const updateCheck = document.getElementById<HTMLInputElement>("setupdates")!;
   const checking = () => settingsStore.getItem("updatecheck") !== "0";
+  // and, under it, the Updates row, in the Facilitator app only: the version this copy is, as the home page's
+  // label has it, and the Check for Updates button, the app's own check, the one its menu's Check for Updates…
+  // runs, with its line shown under the version (updateCheckRow in card-logic.js)
+  const versionLabel = String(document.getElementById("npversion")!.textContent || "").trim();
+  if (versionLabel) document.getElementById("setversion")!.textContent = "You are on " + versionLabel;
+  const updateNow = updateCheckRow({
+    row: document.getElementById("setcheckrow")!,
+    button: document.getElementById<HTMLButtonElement>("setcheck")!,
+    note: document.getElementById("setchecknote")!,
+    check: window.facilitatorApp && window.facilitatorApp.checkForUpdates ? () => window.facilitatorApp!.checkForUpdates!() : null,
+  });
+  // Open at Login, the first row of General, in the Facilitator app only: the setting the app's Facilitator menu and
+  // its menu bar item carry, read from the app whenever Settings opens or this window comes to the front, and
+  // whenever one of those two items is pressed (loginRow in card-logic.js)
+  const appLogin = loginRow({
+    row: document.getElementById("setloginrow")!,
+    input: document.getElementById<HTMLInputElement>("setlogin")!,
+    allow: document.getElementById<HTMLButtonElement>("setloginallow")!,
+    note: document.getElementById("setloginnote")!,
+    login: window.facilitatorApp && window.facilitatorApp.login ? window.facilitatorApp.login : null,
+  });
+  window.addEventListener("facilitator-login-changed", () => { appLogin.read(); });
+  window.addEventListener("facilitator-window-focus", () => { if (setOpen) appLogin.read(); });
+  // and once now, so the switch and its line already stand as the app has them the first time Settings opens,
+  // with no slide from off as the veil fades in
+  appLogin.read();
   // the order of the cards waiting on the reader: the board's waitnewest
   // setting, "1" for newest first and absent for oldest first. the switch is on
   // for newest first, and the line under the name says which is chosen
@@ -11040,11 +10920,6 @@ activityStart();
     wait.checked = waitNewestFirst();
     waitNote.textContent = wait.checked ? "Newest first" : "Oldest first";
   };
-  // the new layout for the project tabs: the board's newlayout setting, "1"
-  // for on and absent for off. the switch puts it on or off at once
-  // (applyNewLayout)
-  const layout = document.getElementById<HTMLInputElement>("setlayout")!;
-  const layoutOn = () => settingsStore.getItem("newlayout") === "1";
   // whether the reader's curse words are saved as [expletive] (_curse_free in
   // server.py): the board's expletives setting, "1" for on and absent for
   // off, so every window and the phone's drawer show the same choice
@@ -11068,25 +10943,36 @@ activityStart();
     help: document.querySelector<HTMLElement>(".setspeech .sethelp")!,
     pick: choose => settingsPick(document.getElementById<HTMLButtonElement>("setspeechprov")!, { choose }),
   }, { changed: () => poll() }) : null;
-  // Agents, Model: the model the agents the board starts run on (the agentmodel setting, which
-  // the operators follow): a value of the board's list, absent for Default. the
-  // list is the board's (GET /agent-models), read when the page loads and again
-  // each time it opens, since it holds the models of the agents chosen at setup
-  const model = settingsPick(document.getElementById<HTMLButtonElement>("setmodel")!, {
-    choose: value => {
-      if (value) settingsStore.setItem("agentmodel", value);
-      else settingsStore.removeItem("agentmodel");
+  // Default orchestrator, Harness, Model and Effort: what the agents the board starts run on, for every
+  // project (the agentharness, agentmodel and agenteffort settings, which the operators follow), each a
+  // value of the board's lists, absent for Default (orchestratorPicks in card-logic.js). the lists are the
+  // board's (GET /agent-models), read when the page loads and again each time it opens, since they hold
+  // the harnesses and models chosen at setup
+  const orchestrator = orchestratorPicks({
+    harness: document.getElementById<HTMLButtonElement>("setharness")!,
+    model: document.getElementById<HTMLButtonElement>("setmodel")!,
+    effort: document.getElementById<HTMLButtonElement>("seteffort")!,
+  }, {
+    save: picks => {
+      for (const [key, value] of [["agentharness", picks.harness], ["agentmodel", picks.model], ["agenteffort", picks.effort]]){
+        if (value) settingsStore.setItem(key, value);
+        else settingsStore.removeItem(key);
+      }
     },
   });
-  let models: PickEntry[] | null = null;
-  const showModel = () => model.show(models, settingsStore.getItem("agentmodel"));
+  let orchestratorChoices: AgentChoices | null = null;
+  const showOrchestrator = () => orchestrator.show(orchestratorChoices, {
+    harness: settingsStore.getItem("agentharness") || "", model: settingsStore.getItem("agentmodel") || "",
+    effort: settingsStore.getItem("agenteffort") || "" });
   const readModels = () => fetch("/agent-models").then(r => (r.ok ? r.json() : null))
-    .then((answer: { models?: PickEntry[] } | null) => {
-      if (answer && Array.isArray(answer.models)) models = answer.models;
-      showModel();
+    .then((answer: AgentChoices | null) => {
+      if (answer && Array.isArray(answer.models) && Array.isArray(answer.harnesses) && answer.efforts) orchestratorChoices = answer;
+      showOrchestrator();
     }, () => {});
-  if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("agentmodel")) showModel(); });
-  // Agents, Auto-handoff: how full a conversation's context is when the operators hand it
+  if (settingsStore.onChange) settingsStore.onChange(keys => {
+    if (keys.some(key => key === "agentharness" || key === "agentmodel" || key === "agenteffort")) showOrchestrator();
+  });
+  // Default orchestrator, Auto-handoff: how full a conversation's context is when the operators hand it
   // off (the autohandoff setting, which they follow): the number's digits, absent for the
   // default (handoffField in card-logic.js)
   const handoff = handoffField(document.getElementById<HTMLInputElement>("sethandoff")!, {
@@ -11098,9 +10984,9 @@ activityStart();
   const showHandoff = () => handoff.show(settingsStore.getItem("autohandoff"));
   showHandoff();
   if (settingsStore.onChange) settingsStore.onChange(keys => { if (keys.includes("autohandoff")) showHandoff(); });
-  // Agents, one row for each agent above Model saying whether it is signed in (agentSignInRows in
+  // Default orchestrator, one row for each agent above Harness saying whether it is signed in (agentSignInRows in
   // card-logic.js; GET /agent-sign-ins asks the operator's own check). read when Settings opens on
-  // Agents and when Agents is chosen, and again after a sign-in; never on a timer. in the Mac app a row
+  // Default orchestrator and when it is chosen, and again after a sign-in; never on a timer. in the Mac app a row
   // that is not signed in has Sign in, which opens the app's sign-in box in the row (the app hands the
   // page facilitatorApp.signIn); in a browser the row says to sign in from the app. Settings closing
   // ends a sign-in under way
@@ -11236,10 +11122,11 @@ activityStart();
       format.checked = ComposeFormat.enabled();
       usage.checked = sharing();
       updateCheck.checked = checking();
+      updateNow.reset();
+      appLogin.read();
       showWait();
-      layout.checked = layoutOn();
       curses.checked = masking();
-      showModel();
+      showOrchestrator();
       readModels();
       showHandoff();
       if (view.page.shows("agents")) signIns.read();
@@ -11250,7 +11137,7 @@ activityStart();
     onSection(id){ if (id === "agents") signIns.read(); },
     onClose(){
       signIns.close();
-      model.close();
+      orchestrator.close();
       setOpen = false;
       document.body.classList.remove("setopen");
       btn.setAttribute("aria-expanded", "false");
@@ -11275,12 +11162,6 @@ activityStart();
     else settingsStore.removeItem("waitnewest");
     showWait();
     if (lastState) renderCarousel(lastState);
-  });
-  layout.checked = layoutOn();
-  layout.addEventListener("change", () => {
-    if (layout.checked) settingsStore.setItem("newlayout", "1");
-    else settingsStore.removeItem("newlayout");
-    applyNewLayout();
   });
   curses.checked = masking();
   curses.addEventListener("change", () => {

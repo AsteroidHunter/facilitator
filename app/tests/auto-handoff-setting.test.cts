@@ -1,5 +1,5 @@
-// The Auto-handoff row: a field in the Agents section of the Mac's settings page and of
-// the phone's settings drawer, under Model, for how full a conversation's context window
+// The Auto-handoff row: a field in the Default orchestrator section of the Mac's settings page and of
+// the phone's settings drawer, under Effort, for how full a conversation's context window
 // is, in percent, when the operator hands it off to a new conversation. It takes a whole
 // number from 10 to 80, and it is the board's autohandoff setting: the number's digits,
 // absent for the default, 67 (agent_names.py holds the same range, for the board and the
@@ -35,7 +35,7 @@ function between(source: string, from: string, to: string) {
 function agents(setsrc: string) {
   const found = [...setsrc.matchAll(/<div data-section="([^"]+)" data-label="([^"]+)">/g)];
   const at = found.findIndex(m => m[1] === "agents");
-  assert.ok(at >= 0, "no Agents section");
+  assert.ok(at >= 0, "no Default orchestrator section");
   return { label: found[at][2], html: setsrc.slice(found[at].index, at + 1 < found.length ? found[at + 1].index : undefined) };
 }
 
@@ -45,16 +45,16 @@ const VIEWS = {
 };
 
 for (const [name, setsrc] of Object.entries(VIEWS)) {
-  test(`the ${name} settings hold the Auto-handoff field in Agents, under Model, with a % and no other words`, () => {
+  test(`the ${name} settings hold the Auto-handoff field in Default orchestrator, under Effort, with a % and no other words`, () => {
     const section = agents(setsrc());
-    assert.equal(section.label, "Agents");
-    // the two agents' sign-in rows (agentSignInRows, settings-sign-in-rows.test.cts), then Model and Auto-handoff
-    assert.equal([...section.html.matchAll(/class="setrow/g)].length, 4, "Agents holds a row more or less than the two agents', Model and Auto-handoff");
+    assert.equal(section.label, "Default orchestrator");
+    // the two agents' sign-in rows (agentSignInRows, settings-sign-in-rows.test.cts), then Harness, Model, Effort and Auto-handoff
+    assert.equal([...section.html.matchAll(/class="setrow/g)].length, 6, "Default orchestrator holds a row more or less than the two agents', Harness, Model, Effort and Auto-handoff");
     assert.equal([...section.html.matchAll(/class="setrow agentrow"/g)].length, 2);
     assert.match(section.html, /<div class="setrow">\s*<label class="setlabel" for="sethandoff"><span>Auto-handoff<\/span><\/label>\s*<span class="setnum"><input type="text" id="sethandoff" class="setfield" inputmode="numeric" enterkeyhint="done" maxlength="2" autocomplete="off" spellcheck="false"><span class="setnumunit" aria-hidden="true">%<\/span><\/span>\s*<\/div>/,
       "the row is not a number field with its name and a % after it");
-    assert.ok(section.html.indexOf('id="setmodel"') < section.html.indexOf('id="sethandoff"'), "the row is not under Model");
-    assert.ok(section.html.indexOf('id="setagent-codex"') < section.html.indexOf('id="setmodel"'), "the agents' rows are not above Model");
+    assert.ok(section.html.indexOf('id="seteffort"') < section.html.indexOf('id="sethandoff"'), "the row is not under Effort");
+    assert.ok(section.html.indexOf('id="setagent-codex"') < section.html.indexOf('id="setharness"'), "the agents' rows are not above Harness");
     assert.doesNotMatch(section.html, /sethandofflabel|sethandoffname|setpick" aria-labelledby="sethandoff/, "the list's markup is left");
     // the agents' rows hold their words in card-logic.js, and no help paragraph
     assert.doesNotMatch(section.html, /sethelp|#432BFF|—|…/i);
@@ -325,8 +325,10 @@ function macPage(stored: Record<string, string> = {}) {
     document: { getElementById: element, body: { classList: { add() {}, remove() {} } } },
     settingsStore: { getItem: (k: string) => store.has(k) ? store.get(k) : null, setItem: (k: string, v: string) => store.set(k, String(v)),
                      removeItem: (k: string) => store.delete(k), onChange: (fn: (keys: string[]) => void) => changed.push(fn) },
-    window: {},
+    window: { addEventListener() {} },   // the page listens for the app's login and focus events
     agentSignInRows: () => ({ read() {}, close() {}, lines: () => [], begin() {}, press() {}, stop() {}, isOpen: () => false }),
+    // the Updates row and the Open at Login row of General (updateCheckRow, loginRow), tested in update-check-row.test.cts and general-section.test.cts
+    updateCheckRow: () => ({ reset() {}, running: () => false }), loginRow: () => ({ read() {} }),
     settingsOverlay: (host: unknown, source: unknown, opts: { onOpen(): void; onClose(): void }) => { hooks = opts; return { open: () => opts.onOpen(), page: { shows: () => false, focus() {} } }; },
     ComposeFormat: { enabled: () => false, setEnabled() {}, onChange() {}, preload() {} },
     waitNewestFirst: () => false, lastState: null, renderCarousel() {},
@@ -334,6 +336,7 @@ function macPage(stored: Record<string, string> = {}) {
     feedbackBox: () => ({ setReady() {} }),
     feedbackOverlay: () => ({ open() {}, close() {}, seat() {} }),
     settingsPick: () => ({ show() {}, close() {} }),
+    orchestratorPicks: () => ({ show() {}, close() {} }),     // the harness, model and effort picks, tested in orchestrator-picks.test.cts
     handoffField: (input: unknown, opts: { save: Save }) => {
       row.input = input;
       row.save = opts.save;
@@ -393,7 +396,7 @@ function phonePage({ values = {}, refuse = false }: { values?: Record<string, st
       return { ok: true, json: async () => ({ rev: 1, values: { ...board.values } }) };
     },
   });
-  vm.runInContext(between(PHONE, "// Agents, Auto-handoff:", "// the profile the Mac keeps"), context);
+  vm.runInContext(between(PHONE, "// Default orchestrator, Auto-handoff:", "// the profile the Mac keeps"), context);
   return { board, row, async openSection() { item.events.click(); await settle(); } };
 }
 
@@ -415,13 +418,13 @@ test("on the phone the field reads the board's setting and a number saved writes
   assert.equal(page.row.shown.at(-1), null);
 });
 
-test("on the phone a number saved on the Mac shows when Agents opens, and a refused one goes back", async () => {
+test("on the phone a number saved on the Mac shows when Default orchestrator opens, and a refused one goes back", async () => {
   const page = phonePage({ values: { autohandoff: "40" } });
   await settle();
   assert.equal(page.row.shown.at(-1), "40");
   page.board.values.autohandoff = "60";       // saved on the Mac
   await page.openSection();
-  assert.equal(page.row.shown.at(-1), "60", "opening Agents does not read the board again");
+  assert.equal(page.row.shown.at(-1), "60", "opening Default orchestrator does not read the board again");
 
   const refused = phonePage({ values: { autohandoff: "40" }, refuse: true });
   await settle();

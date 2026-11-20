@@ -9,10 +9,16 @@ and nothing heard is kept: no audio and no words are written anywhere, and a
 log line says only the provider, the card, how long, how many bytes and how a
 session ended. The one thing held at all is in the board's memory alone: the
 words a page has not said it has (a stall's last words, and the words of an end
-whose answer may have been lost), for STALL_KEEP seconds, then gone.
+whose answer may have been lost), for STALL_KEEP seconds (HOLD_END for a page
+that keeps every piece, below), then gone.
 
 Audio is always 16 kHz, 16-bit little-endian, mono PCM (AUDIO_RATE), which
-every provider takes, so the pages make one format whatever the provider.
+every provider takes, so the pages make one format whatever the provider. The
+providers are sent exactly that. A phone may send its audio as Opus, about a
+tenth the size, when the board agrees at the start (audio=opus, answered
+audio: "opus"); the board then turns each piece back into PCM before it goes on
+(opus_audio.py, with the decoder macOS already has), in order, once, so the
+provider gets what it would get from a page that sent PCM.
 
 A provider is one entry in PROVIDERS, with
 
@@ -55,15 +61,24 @@ import urllib.request
 
 import ws_client
 
+try:
+    import opus_audio
+except ImportError:
+    opus_audio = None
+
 AUDIO_RATE = 16000                  # samples a second, 16-bit, one channel
+TOTAL_END = 310.0                   # seconds of a session: the pages stop at five minutes (the sessions, below)
 HELD_AHEAD = 30 * AUDIO_RATE * 2    # bytes of audio a session holds ahead of a piece still on its way (the sessions, below)
-HELD_MAX = HELD_AHEAD + 15 * AUDIO_RATE * 2     # bytes a stream holds before the provider takes them: the
-                                    # audio held while its connection is made, and a backlog that comes at once
-                                    # when the piece it waited for does
+HELD_MAX = int(TOTAL_END * AUDIO_RATE * 2)      # bytes a stream holds before the provider takes them: a whole
+                                    # dictation, so that a backlog that comes faster than this Mac's own upload
+                                    # can pass it on (a phone that kept its pieces through a bad link, and sends
+                                    # them all at once) is never dropped; about 9.9 MB, two sessions at most
 CONNECT_TIMEOUT = 10.0              # seconds to open the provider's connection
 CHECK_TIMEOUT = 10.0                # seconds to check a key
 ERROR_CODE = re.compile(r"[a-z0-9_]{1,64}")
 FINISH = object()                   # the mark, in a stream's outgoing queue, that no more audio comes
+UNDECODED_END = 50                  # Opus packets in a row that give no sound (1 s of audio) before the session is
+                                    # ended as an audio error: the page then sends PCM from its next hold
 
 
 def _error_code(body) -> str | None:
@@ -546,6 +561,28 @@ PROVIDERS = {"cartesia": Cartesia(), "assemblyai": AssemblyAI()}
 # up to GAP_WAIT for the pieces before it, then up to END_WAIT for the
 # provider's last words.
 #
+# A page that keeps every piece until it is answered, and sends them in order
+# with a time limit and a resend, says so when it starts one (hold=1), and its
+# session holds: the end waits for the pieces before it for as long as audio
+# keeps coming within HOLD_END (an end that says skip, which a page sends when it
+# has given up, waits for none), the provider's last words are waited for up to
+# HOLD_LAST_WAIT, the session is ended for want of audio after HOLD_END and not
+# IDLE_END, its words are kept HOLD_END and not STALL_KEEP, and TOTAL_END caps
+# the audio it has taken, not the time it has been open (a link that carries half
+# of real time takes twice as long to carry a dictation, and the session ends as
+# a stall ends, its last words kept, never dropped). The page's own give-up is
+# inside that wait, and it is told the seconds. A session without it is
+# handled as it always was.
+#
+# A page that asks for it (audio=opus at the start) and is answered audio: "opus" sends
+# each piece as Opus packets, every packet led by its length in two bytes, in place of
+# PCM. The pieces keep their numbers and their order, and are decoded in that order, once,
+# when they are taken in order (_flush): the audio a piece stands for is counted in the
+# PCM it makes, so HELD_AHEAD, the cap and the log's bytes mean seconds of audio whatever
+# the format. A piece that cannot be decoded gives nothing and the packets after it
+# decode as they do; UNDECODED_END of them in a row end the session with the error kind
+# audio.
+#
 # A page that says which words it has (got, the highest word number it has
 # applied in unbroken order) is handed every word above it in each answer, so an
 # answer lost on the way loses no words: the page applies them by number and
@@ -567,18 +604,35 @@ PROVIDERS = {"cartesia": Cartesia(), "assemblyai": AssemblyAI()}
 
 MOST_SESSIONS = 2        # at once: the Mac and the phone
 IDLE_END = 30.0          # seconds without audio before a session is ended
-TOTAL_END = 310.0        # seconds a session may run in all: the pages stop at five minutes
 END_WAIT = 3.0           # seconds the provider is waited for at the end, for its last words
 GAP_WAIT = 8.0           # seconds /speech/end waits first for pieces still on their way
 STALL_KEEP = 30.0        # seconds the words a page may not have are kept
+HOLD_END = 120.0         # a holding session: seconds without audio before it is ended, and seconds its words are
+                         # kept. Cartesia reportedly hangs up a socket idle for about 3 minutes, and
+                         # a session that waits longer would end with its provider failing
+HOLD_LAST_WAIT = 30.0    # a holding session: seconds the provider is waited for at the end, for its last words,
+                         # in place of END_WAIT. A provider that was handed a backlog all at once (AssemblyAI
+                         # takes audio faster than real time at about 1.25 times it) is catching up when the
+                         # end comes, and answers with its last words later than usual; one that is healthy
+                         # answers in about half a second, so only a slow one is waited for
 REAP_EVERY = 1.0         # seconds between the reaper's looks
 
 
 class Session:
-    def __init__(self, sid: str, provider, box: str, stream: Stream, mark: str, now: float) -> None:
+    def __init__(self, sid: str, provider, box: str, stream: Stream, mark: str, now: float, hold: bool = False,
+                 decoder=None) -> None:
         self.id, self.provider, self.box, self.stream, self.mark = sid, provider, box, stream, mark
+        self.hold = hold                 # the page keeps every piece until it is answered (see above)
+        self.decoder = decoder           # turns Opus pieces into PCM, for a session that takes Opus
+        self.audio = "opus" if decoder is not None else "pcm"      # the format of the pieces the page sends
+        self.wire = 0                    # bytes of Opus taken, for a session that takes it
         self.next = 0                    # the seq of the piece wanted next
+        self.skipped = 0                 # pieces never received, given up on
+        self.gap_ms = 0                  # how long the end waited for the pieces before it
+        self.end_seq: int | None = None  # the seq of the end, once it has come
+        self.gave_up = False             # a holding end gave up waiting for the pieces before it
         self.held: dict[int, bytes] = {}
+        self.span: dict[int, int] = {}   # the bytes of PCM each held piece stands for
         self.started = self.heard = now
         self.bytes = 0
         self.count = 0                   # events handed out, which numbers them
@@ -635,33 +689,65 @@ class Sessions:
     def __init__(self, note, refused, *, most: int = MOST_SESSIONS, held_ahead: int = HELD_AHEAD,
                  idle: float = IDLE_END, total: float = TOTAL_END, end_wait: float = END_WAIT,
                  gap_wait: float = GAP_WAIT, reap_every: float = REAP_EVERY, keep: float = STALL_KEEP,
+                 hold_end: float = HOLD_END, hold_last_wait: float = HOLD_LAST_WAIT,
                  clock=time.monotonic) -> None:
         self.note, self.refused = note, refused
         self.most, self.held_ahead, self.idle, self.total = most, held_ahead, idle, total
         self.end_wait, self.gap_wait, self.reap_every, self.clock = end_wait, gap_wait, reap_every, clock
         self.keep = keep
+        self.hold_end, self.hold_last_wait = hold_end, hold_last_wait
         self.open: dict[str, Session] = {}
         self.stalled: dict[str, Stalled] = {}
         self._releases: set = set()
         self._reaper: asyncio.Task | None = None
         self._closing: set = set()
 
-    def start(self, provider, key: str, box: str) -> tuple[str | None, str | None]:
-        """(the new session's id, None), or (None, busy) with MOST_SESSIONS open."""
+    def start(self, provider, key: str, box: str, hold: bool = False,
+              audio: str = "pcm") -> tuple[str | None, str | None]:
+        """(the new session's id, None), or (None, busy) with MOST_SESSIONS open.
+        hold: the page keeps every piece until it is answered (see above).
+        audio: "opus" when the page sends Opus packets; the session takes them
+        only if a decoder can be made, and otherwise takes PCM, which the page
+        is told (the session's audio)."""
         if len(self.open) >= self.most:
             return None, "busy"
+        decoder = None
+        if audio == "opus" and opus_audio is not None:
+            try:
+                decoder = opus_audio.Decoder()
+            except Exception:
+                decoder = None
         sid = secrets.token_hex(16)
-        stream = provider.open(key)
-        session = Session(sid, provider.name, box, stream, key_mark(key), self.clock())
+        try:
+            stream = provider.open(key)
+        except BaseException:
+            if decoder is not None:
+                decoder.close()
+            raise
+        session = Session(sid, provider.name, box, stream, key_mark(key), self.clock(), hold, decoder)
         stream.on_fail = lambda kind, fields, s=session: self._failed(s, kind, fields)
         self.open[sid] = session
-        self.note("info", "speechstart", box, provider=provider.name)
+        self.note("info", "speechstart", box, provider=provider.name,
+                  **({"audio": "opus"} if decoder is not None else {}))
         if self._reaper is None or self._reaper.done():
             self._reaper = asyncio.ensure_future(self._reap())
         return sid, None
 
+    def fits(self, sid: str, body: bytes) -> bool:
+        """Whether a body is whole audio for the session it is sent to: 16-bit
+        samples (an even length) for one that takes PCM, whole length-led
+        packets for one that takes Opus. A session that is not open is answered
+        as it always is (410), whatever the body."""
+        session = self.open.get(sid)
+        if session is None:
+            return True
+        if session.decoder is not None:
+            return opus_audio.split(body) is not None
+        return len(body) % 2 == 0
+
     async def audio(self, sid: str, seq: int, pcm: bytes, got: int | None = None) -> tuple[int, dict]:
-        """One piece of audio, and the words heard since the last answer (got:
+        """One piece of audio (PCM, or Opus packets for a session that takes
+        them), and the words heard since the last answer (got:
         the highest word number the page has applied in unbroken order, when it
         says; the answer then carries every word above it). For a session that is
         gone: 410 {kind: ended}, with what is kept for the page (_gone)."""
@@ -671,11 +757,15 @@ class Sessions:
         self._take(session, seq, pcm)
         return 200, self._answer(session, got=got)
 
-    async def end(self, sid: str, seq: int, pcm: bytes, got: int | None = None) -> tuple[int, dict]:
+    async def end(self, sid: str, seq: int, pcm: bytes, got: int | None = None,
+                  skip: bool = False) -> tuple[int, dict]:
         """The last piece (perhaps empty), then the provider's last words,
         waited for up to END_WAIT after the pieces before it (up to GAP_WAIT),
-        and the session closed. An end sent again while the first is still being
-        answered waits for it and is then answered from what is kept (_gone)."""
+        and the session closed; for a holding session, up to HOLD_LAST_WAIT after
+        the pieces before it, waited for until none has come for HOLD_END. skip:
+        nothing more comes, the pieces before it are not waited for. An end sent
+        again while the first is still being answered waits for it and is then
+        answered from what is kept (_gone)."""
         session = self.open.get(sid)
         if session is None:
             return await self._gone(sid, got)
@@ -686,7 +776,7 @@ class Sessions:
             return await self._gone(sid, got)
         # the end runs in a task of its own: a page that hangs up on its end
         # (a frozen link) and sends it again must find it finished, not cut short
-        session.release = task = asyncio.ensure_future(self._release(session, seq, pcm, got))
+        session.release = task = asyncio.ensure_future(self._release(session, seq, pcm, got, skip))
         self._releases.add(task)
         task.add_done_callback(self._releases.discard)
         return await asyncio.shield(task)
@@ -729,23 +819,30 @@ class Sessions:
 
     # -- inside --------------------------------------------------------------
 
-    async def _release(self, session: Session, seq: int, pcm: bytes, got: int | None) -> tuple[int, dict]:
+    async def _release(self, session: Session, seq: int, pcm: bytes, got: int | None,
+                       skip: bool = False) -> tuple[int, dict]:
         """The end, run to its answer: the last piece taken, the pieces before it
-        waited for (GAP_WAIT), the provider told no more audio comes and its last
-        words waited for (END_WAIT), the session closed. For a page that says got
-        the events it was handed are kept, so an answer lost on the way can be
-        answered again (_gone)."""
+        waited for (GAP_WAIT; a holding session's, until none has come for
+        HOLD_END, as the reaper sees it; none, when the end says skip), the
+        provider told no more audio comes and its last words waited for (END_WAIT;
+        HOLD_LAST_WAIT for a holding session), the session closed. For a page that
+        says got the events it was handed are kept, so an answer lost on the way
+        can be answered again (_gone)."""
         session.ending = True
+        session.end_seq = seq
         self._take(session, seq, pcm)
         # pieces before this one still on their way get a moment to land
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(self.gap_wait):
-                while session.next <= seq and session.stream.failure is None:
-                    session.taken.clear()
-                    await session.taken.wait()
+        waited = self.clock()
+        if not skip:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(None if session.hold else self.gap_wait):
+                    while session.next <= seq and session.stream.failure is None and not session.gave_up:
+                        session.taken.clear()
+                        await session.taken.wait()
+        session.gap_ms = round((self.clock() - waited) * 1000)
         self._flush_held(session)
         began = self.clock()
-        ends = asyncio.get_running_loop().time() + self.end_wait
+        ends = asyncio.get_running_loop().time() + self._last_wait(session)
         session.stream.finish()
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout_at(ends):
@@ -772,19 +869,35 @@ class Sessions:
         if seq < session.next or seq in session.held:
             return      # a piece already taken, sent again
         session.held[seq] = pcm
+        session.span[seq] = self._span(session, pcm)
         if seq > session.next:
-            if sum(len(held) for held in session.held.values()) <= self.held_ahead:
+            if sum(session.span.values()) <= self.held_ahead:
                 return
             # more audio is held ahead of the missing piece than is kept: it
             # is not coming, and the session goes on without it
+            session.skipped += min(session.held) - session.next
             session.next = min(session.held)
         self._flush(session)
+
+    @staticmethod
+    def _span(session: Session, piece: bytes) -> int:
+        """The bytes of PCM a piece stands for: its own length, or for Opus the
+        16-bit samples its packets hold, so a time held ahead is counted in
+        audio whatever the format."""
+        if session.decoder is None:
+            return len(piece)
+        return 2 * sum(opus_audio.samples(packet) for packet in opus_audio.split(piece) or ())
 
     def _flush_held(self, session: Session) -> None:
         """Every piece held behind one that never came goes on to the provider."""
         while session.held:
+            session.skipped += min(session.held) - session.next
             session.next = min(session.held)
             self._flush(session)
+
+    def _last_wait(self, session: Session) -> float:
+        """Seconds the provider is waited for at the end, for its last words."""
+        return self.hold_last_wait if session.hold else self.end_wait
 
     async def _gone(self, sid: str, got: int | None = None) -> tuple[int, dict]:
         """The answer for a session that is not open: 410 {kind: ended}, and for
@@ -808,25 +921,27 @@ class Sessions:
             out["words"] = kept.words
         return 410, out
 
-    def _stall(self, session: Session) -> None:
-        """No audio has come for IDLE_END: the session ends as a release ends
-        it, so that its provider's last words are asked for and kept."""
+    def _stall(self, session: Session, why: str = "idle") -> None:
+        """No audio has come for IDLE_END (HOLD_END, for a holding session), or a
+        holding session has taken the most audio it may (why: cap): the session
+        ends as a release ends it, so that its provider's last words are asked
+        for and kept."""
         if self.open.get(session.id) is session:
             del self.open[session.id]
         session.ending = True
         kept = self.stalled[session.id] = Stalled()
-        kept.task = asyncio.ensure_future(self._finish_stalled(session, kept))
+        kept.task = asyncio.ensure_future(self._finish_stalled(session, kept, why))
         self._closing.add(kept.task)
         kept.task.add_done_callback(self._closing.discard)
 
-    async def _finish_stalled(self, session: Session, kept: Stalled) -> None:
+    async def _finish_stalled(self, session: Session, kept: Stalled, why: str = "idle") -> None:
         began = self.clock()
         drained = False
         try:
             self._flush_held(session)
             session.stream.finish()
             with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(self.end_wait):
+                async with asyncio.timeout(self._last_wait(session)):
                     await session.stream.ended.wait()
             drained = session.stream.ended.is_set()
             answer = self._answer(session, ending=True, got=session.got)
@@ -838,13 +953,16 @@ class Sessions:
             # the words are kept from here, and let go after STALL_KEEP
             self._keep(session, kept)
             kept.done.set()
-            await self._close(session, "idle", drain_ms=round((self.clock() - began) * 1000),
+            await self._close(session, why, drain_ms=round((self.clock() - began) * 1000),
                               drained=None if drained else False)
 
     def _keep(self, session: Session, kept: Stalled) -> None:
-        """Starts the keep of a session's words: they are let go after STALL_KEEP."""
+        """Starts the keep of a session's words: they are let go after STALL_KEEP,
+        or HOLD_END for a holding session, whose page may keep sending its end
+        again for as long as it is willing to wait."""
         if self.stalled.get(session.id) is kept:
-            kept.timer = asyncio.get_running_loop().call_later(self.keep, self._let_go, session.id, kept)
+            kept.timer = asyncio.get_running_loop().call_later(
+                self.hold_end if session.hold else self.keep, self._let_go, session.id, kept)
 
     def _let_go(self, sid: str, kept: Stalled) -> None:
         if self.stalled.get(sid) is kept:
@@ -853,7 +971,14 @@ class Sessions:
     def _flush(self, session: Session) -> None:
         while session.next in session.held:
             piece = session.held.pop(session.next)
+            session.span.pop(session.next, None)
             session.next += 1
+            if piece and session.decoder is not None:
+                # Opus carries state from packet to packet: each piece is decoded once, here, in order
+                session.wire += len(piece)
+                piece = session.decoder.decode(opus_audio.split(piece) or [])
+                if session.decoder.streak >= UNDECODED_END:
+                    session.error = session.error or "audio"
             if piece:
                 session.stream.send(piece)
                 session.bytes += len(piece)
@@ -912,7 +1037,14 @@ class Sessions:
         task.add_done_callback(self._closing.discard)
 
     async def _close(self, session: Session, why: str, **extra) -> None:
+        if session.decoder is not None:
+            extra = {"audio": "opus", "wire": session.wire, "undecoded": session.decoder.bad or None, **extra}
+            session.decoder.close()
         await session.stream.close()
+        if session.hold:
+            # how long the end waited for the pieces before it, and how many never came:
+            # a study of the audio that reached the board takes the wait off the seconds
+            extra = {"hold": True, "gap_ms": session.gap_ms, "skipped": session.skipped, **extra}
         self.note("info", "speechend", session.box, provider=session.provider,
                   seconds=round(self.clock() - session.started, 1), bytes=session.bytes,
                   dropped=session.stream.dropped or None, why=why,
@@ -923,7 +1055,21 @@ class Sessions:
             await asyncio.sleep(self.reap_every)
             now = self.clock()
             for session in list(self.open.values()):
-                if now - session.started >= self.total:
+                if session.hold:
+                    # capped by the audio it has taken, not by the time it has been open: a
+                    # link that carries half of real time takes twice as long, and the
+                    # session is ended as a stall ends it, its last words kept
+                    if not session.ending and session.bytes >= self.total * AUDIO_RATE * 2:
+                        self._stall(session, "cap")
+                    elif not session.ending and now - session.heard >= self.hold_end:
+                        self._stall(session)
+                    elif (session.ending and not session.gave_up and session.end_seq is not None
+                          and session.next <= session.end_seq and now - session.heard >= self.hold_end):
+                        # the end has waited for pieces that have not come for HOLD_END: it
+                        # goes on without them
+                        session.gave_up = True
+                        session.taken.set()
+                elif now - session.started >= self.total:
                     self._drop(session, "cap")
                 elif not session.ending and now - session.heard >= self.idle:
                     self._stall(session)

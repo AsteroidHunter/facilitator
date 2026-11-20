@@ -12,7 +12,7 @@ const { mayRegister, turnOnAtFirstLaunch, openedAtLogin, loginItem }: import("..
 const { trayTemplate, stateLine, boardStateAfter }: import("../../ts/pure/tray-menu").Api = require("../../src/pure/tray-menu");
 
 const on = { zoom: () => {}, board: () => {}, pageView: () => {}, find: () => {}, devTools: () => {}, terminal: () => {},
-             login: () => {} };
+             login: () => {}, checkForUpdates: () => {} };
 const template = buildMenuTemplate({ appName: "Facilitator", fullScreen: false, on });
 const items: ClickedItem[] = flatten(template);
 
@@ -43,6 +43,7 @@ test("the menu holds exactly E8's items and accelerators", () => {
   const got = items.map(i => [i.menu, i.role || i.label, i.accelerator || null]);
   assert.deepEqual(got, [
     ["Facilitator", "about", null],
+    ["Facilitator", "Check for Updates…", null],
     ["Facilitator", "Open at Login", null],
     ["Facilitator", "services", null],
     ["Facilitator", "hide", "Command+H"],
@@ -78,6 +79,26 @@ test("the menu holds exactly E8's items and accelerators", () => {
   ]);
   assert.deepEqual(template.map(m => m.label), ["Facilitator", "Shell", "Edit", "View", "Window"]);
   assert.equal(template[4].role, "window");
+});
+
+test("Check for Updates… sits right under About with no key, runs the app's check, and reads Checking for Updates… while one runs", () => {
+  const facilitator = template[0].submenu;
+  assert.deepEqual(facilitator.slice(0, 2).map(i => i.role || i.label), ["about", "Check for Updates…"]);
+  const item = items.find(i => i.id === "check-for-updates")!;
+  assert.equal(item.label, "Check for Updates…");
+  assert.equal(item.accelerator, undefined, "Check for Updates… carries a key");
+  assert.equal(item.enabled, true);
+  let asked = 0;
+  const wired: ClickedItem = flatten(buildMenuTemplate({ appName: "X", fullScreen: false, on: { ...on, checkForUpdates: () => { asked += 1; } } }))
+    .find(i => i.id === "check-for-updates")!;
+  wired.click!();
+  assert.equal(asked, 1);
+  const running: ClickedItem = flatten(buildMenuTemplate({ appName: "X", fullScreen: false, updateChecking: true, on }))
+    .find(i => i.id === "check-for-updates")!;
+  assert.equal(running.label, "Checking for Updates…");
+  assert.equal(running.enabled, false, "a second press while one runs");
+  // the item is in the Facilitator menu alone, and nothing in it is a Terminal command
+  assert.deepEqual(items.filter(i => /update/i.test(i.label || "")).map(i => i.menu), ["Facilitator"]);
 });
 
 test("the terminal's items: Show or Hide Terminal, and the Shell menu, its keys shown and not registered", () => {

@@ -1507,16 +1507,50 @@ function shortAge(ts: number){
 // green row and only lives while one exists; each rebuild stamps the current
 // frame itself (see the tage line below), so the ticker and the poll-driven
 // re-renders never fight over the text. ages return on the next quiet poll.
+// a row that has been green for GREEN_SPIN_SECS shows how long instead of the
+// frame, as the board's and the phone's rows do. this page loads no card-logic.js,
+// so GREEN_SPIN_SECS and greenTime are copied from it character for character
+// (tests/green-time-pages.test.cts keeps the two the same), counted from the
+// moment the board says the card turned green (its greenTs) and kept moving by
+// the same interval; a card the board gives no greenTs keeps its spinner.
 const SPIN_FRAMES = ["|","/","-","\\"];   // the classic terminal spinner, bolder than braille dots
+const GREEN_SPIN_SECS = 120;   // how long a green card shows the spinner before it shows the time
 let spinFrame = 0, spinTimer: number | null = null;
+const spinGreen = new Map<string, number>();    // card id -> the greenTs its last reading carried
+function spinNote(b: PageBox | null | undefined){
+  if (!b || !b.id) return;
+  if (typeof b.greenTs === "number"){
+    if (b.greenTs > 0) spinGreen.set(b.id, b.greenTs);
+    else spinGreen.delete(b.id);
+  }
+}
+// the time a card has been green, as the slot shows it: whole minutes ("2m",
+// "47m"), then hours and minutes ("1h 5m"). empty while the spinner still has
+// the slot (under GREEN_SPIN_SECS) and when the card has no start to count from.
+// since and now are seconds
+function greenTime(since: number | undefined, now: number){
+  if (!since || !(since > 0)) return "";
+  const sec = now - since;
+  if (!(sec >= GREEN_SPIN_SECS)) return "";
+  const min = Math.floor(sec / 60);
+  return min < 60 ? min + "m" : Math.floor(min / 60) + "h " + (min % 60) + "m";
+}
+// what a green row's slot shows: the time once it has been green long enough, else the frame
+function spinGlyph(id: string){
+  return greenTime(spinGreen.get(id), Date.now() / 1000) || SPIN_FRAMES[spinFrame];
+}
 function syncSpinner(){
   const has = document.querySelector("#tiklist .trow.working");
   if (has && spinTimer == null){
     spinTimer = setInterval(() => {
-      const ages = document.querySelectorAll("#tiklist .trow.working .tage");
-      if (!ages.length){ clearInterval(spinTimer); spinTimer = null; return; }
+      const rows = document.querySelectorAll<HTMLElement>("#tiklist .trow.working");
+      if (!rows.length){ clearInterval(spinTimer!); spinTimer = null; return; }
       spinFrame = (spinFrame + 1) % SPIN_FRAMES.length;
-      for (const a of ages) a.textContent = SPIN_FRAMES[spinFrame];
+      for (const r of rows){
+        const age = r.querySelector(".tage");
+        const text = spinGlyph(r.dataset.id!);
+        if (age && age.textContent !== text) age.textContent = text;
+      }
     }, 180);
   } else if (!has && spinTimer != null){
     clearInterval(spinTimer); spinTimer = null;
@@ -1527,6 +1561,10 @@ function renderCarousel(state: PageState){
   const chips = document.getElementById("chips")!;
   const w = curWs(state);
   const all = poolOf(state);    // every chat of the workspace, grouped and sorted
+  // each card's green date as the board gives it now, whether or not its row is drawn again
+  for (const b of all) spinNote(b);
+  const held = new Set(state.boxes.map(b => b.id));
+  for (const id of [...spinGreen.keys()]) if (!held.has(id)) spinGreen.delete(id);
   // this project's own tab, never the last project's: the buttons and the rows
   // below are drawn from the one read
   const view = curView();
@@ -1574,10 +1612,10 @@ function renderCarousel(state: PageState){
       const ttl = h("div", "ttl", b.title);
       inner.appendChild(ttl);
       const meta = h("div", "tmeta");
-      meta.appendChild(h("span", "tage", busy ? SPIN_FRAMES[spinFrame] : shortAge(b.agentTs)));
+      meta.appendChild(h("span", "tage", busy ? spinGlyph(b.id) : shortAge(b.agentTs)));
       // the agent whose reply landed on the card, else the lane's live agent
       const ag = state.agents?.[b.project];
-      const engTag = h("span", "teng", b.agent || (ag ? (ag.alive ? ag.name : "offline") : ""));
+      const engTag = h("span", "teng", (b.agentShown ?? b.agent) || (ag ? (ag.alive ? (ag.nameShown ?? ag.name) : "offline") : ""));
       engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short
       meta.appendChild(engTag);
       inner.appendChild(meta);
@@ -1687,7 +1725,7 @@ async function poll(){
     if (++pollFails >= 3){   // the server itself, distinct from listener-offline
       document.body.classList.add("offline");
       document.getElementById("offline")!.textContent =
-        "The facilitator server is unreachable. Nothing sent now will arrive; ask in the terminal to restart it.";
+        "Your board isn't answering. Until it does, a message you send will not go through; its words stay on the card to send again.";
     }
     return;
   }
@@ -1867,6 +1905,13 @@ document.addEventListener<"click", Targeted<PointerEvent>>("click", e => {
     b.innerHTML = COPIED_ICON;
     setTimeout(() => { b.innerHTML = COPY_ICON; }, 1200);
   }).catch(() => {});
+});
+// the download button on a picture: one click saves the picture
+document.addEventListener<"click", Targeted<PointerEvent>>("click", e => {
+  const b = e.target.closest?.(".dlbtn");
+  if (!b) return;
+  e.stopPropagation();
+  CardMarkdown.downloadPicture(b);
 });
 fitStage();
 

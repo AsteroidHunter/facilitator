@@ -67,7 +67,10 @@ folder.
             back to Doing; nothing the agent writes in answer is posted, no turn
             of it is recorded, and a card not put away is told nothing
   restart   a restart while a worker runs tells the agent, on that worker's card,
-            that the worker was ended
+            that the worker was ended; a record of names from before the number
+            form (opus-irm15.2, its workers' names of either form) keeps them
+            through a restart onto the form now, and the next card is told the
+            day in that form once
 
     python3 -B -m unittest tests/test_operator_workers.py -v
 """
@@ -1011,6 +1014,51 @@ class Workers(unittest.TestCase):
         want = self.told_of(card, [{"name": "alpha"}])
         self.assertIn("- alpha (its agent ID is in the result of the call that started it)", want)
         self.assertTrue(until(lambda: want in self.prompts_seen(), 30), self.prompts_seen()[-2:])
+
+    def test_a_restart_onto_the_new_name_form_keeps_old_names_and_names_old_and_new_workers_as_recorded(self):
+        mine, lane, folder = self.started("old-form")
+        first = self.worker(lane, "alpha", "First job")
+        second = self.worker(lane, "beta", "Second job")
+        mine.close_all()
+        # the record an operator from before the number form left: the conversation's name and the names the project
+        # had are of that form, it was last told the day in that form, and one worker's name is of each form
+        day = lanes.agent_names.date_code(lanes.local_time(LATER))
+        old_day = day.replace("-", "")
+        name = "haiku-%s.2" % old_day
+        workers = [self.one(first, "%s/sonnet-%s.1 alpha job" % (name, old_day), 1),
+                   self.one(second, "%s/sonnet-%s-2 beta job" % (name, day), 2)]
+        path = self.folder / "agents.json"
+        record = json.loads(path.read_text())
+        for item in record["agents"]:
+            item.update(name=name, names=["haiku-%s" % old_day, name], told={"name": name, "day": old_day},
+                        workers=workers)
+        path.write_text(json.dumps(record))
+        again = self.generation()
+        for thread in again.reload():
+            thread.join(60)
+        self.assertEqual(again.running(), [lane], again.notes)
+        # each worker is told of by the whole name the record keeps, in either form
+        want = [self.told_of(first, [workers[0]]), self.told_of(second, [workers[1]])]
+        self.assertTrue(until(lambda: all(t in self.prompts_seen() for t in want), 30), self.prompts_seen()[-3:])
+        self.assertIn("- %s/sonnet-%s.1 alpha job (agent ID a1)" % (name, old_day), want[0])
+        self.assertIn("- %s/sonnet-%s-2 beta job (agent ID a2)" % (name, day), want[1])
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
+        # the conversation keeps its name, nothing new is given, and the lane's listen call names it so
+        entry = self.entry(lane)
+        self.assertEqual((entry["name"], entry["names"]), (name, ["haiku-%s" % old_day, name]))
+        self.assertFalse([n for n in again.notes if "the code name" in n], again.notes)
+        self.assertTrue(until(lambda: self.board.state()["agents"][lane]["name"] == name, 20),
+                        self.board.state()["agents"][lane])
+        # its next card is told the day in the form it has now, once, with its own name kept
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            card = self.say(lane, "Next", "words of the next card")
+            self.assertEqual(self.reply_of(card), "ECHO: words of the next card")
+        self.assertTrue(self.prompts_seen()[-1].startswith(lanes.TOLD_DAY.format(**lanes.name_words(name, day))
+                                                           + "\n\nCard %s: Next" % card), self.prompts_seen()[-1])
+        self.assertTrue(until(lambda: self.entry(lane)["told"] == {"name": name, "day": day}, 10), self.entry(lane))
+        # the project's next conversation of that model that day takes the first number the old names left free
+        self.assertEqual(lanes.agent_names.code_name("haiku", None, lanes.local_time(LATER),
+                                                     lanes._taken(self.entry(lane))), "haiku-default-%s-3" % day)
 
     def test_the_card_the_lane_still_holds_gets_its_workers_in_the_same_hand_over_in_one_turn(self):
         mine, lane, folder = self.started("held", FAKE_ACP_TAKES="120")

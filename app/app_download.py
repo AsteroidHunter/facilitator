@@ -157,6 +157,37 @@ def team_id():
     return found if isinstance(found, str) and TEAM_ID.fullmatch(found) else None
 
 
+def image_name(version, chip, settings=None):
+    """The versioned disk image's name for the chip, from the feed's pattern: Facilitator-0.5.0.dmg
+    for Apple silicon, Facilitator-0.5.0-intel.dmg for Intel. The download below looks for this name
+    and the release job checks for it, so both ask here. KeyError, AttributeError or TypeError when
+    the feed cannot name it."""
+    settings = feed() if settings is None else settings
+    return settings["disk_image"].format(version=version, suffix=settings["suffixes"][chip])
+
+
+def fixed_image_name(chip, settings=None):
+    """The same image under the name with no version in it, which GitHub serves at
+    releases/latest/download/<name> and the README's links use: Facilitator.dmg or
+    Facilitator-intel.dmg."""
+    settings = feed() if settings is None else settings
+    return settings["fixed_disk_image"].format(suffix=settings["suffixes"][chip])
+
+
+def release_chips(settings=None):
+    """The kinds of Mac a release publishes disk images for, from the feed's disk_image_chips: the one
+    list the release job reads (.github/scripts/release_images.py). Taking a kind out of it stops
+    the job from requiring, and publishing, that kind's images. AppMoveError unless it is a
+    non-empty list of kinds the feed can name."""
+    settings = feed() if settings is None else settings
+    listed = settings.get("disk_image_chips")
+    suffixes = settings.get("suffixes")
+    if (not isinstance(listed, list) or not listed or not isinstance(suffixes, dict)
+            or any(chip not in MACHO_CPU or chip not in suffixes for chip in listed) or len(set(listed)) != len(listed)):
+        raise AppMoveError("the release feed's disk_image_chips is not a list of kinds of Mac it can name", "other")
+    return list(listed)
+
+
 # the requirement is TN3127's Developer ID form: Apple's anchor, the Developer ID
 # Application and Developer ID Certification Authority OIDs, and the publisher's Team ID in the
 # leaf's OU. They only make sense in the scope `anchor apple generic` sets
@@ -295,7 +326,7 @@ def find_asset(version, chip, source=None, opener=None):
         raise AppMoveError("the release feed holds no Team ID yet, so no app is downloaded", "other")
     try:
         tag = settings["tag"].format(version=version)
-        name = settings["disk_image"].format(version=version, suffix=settings["suffixes"][chip])
+        name = image_name(version, chip, settings)
         address = ("%s/releases/tags/%s" % (source, tag) if source
                    else settings["release_api"].format(repository=settings["repository"], tag=tag))
     except (KeyError, AttributeError, TypeError):
@@ -721,6 +752,28 @@ def board_version(folder):
     if not found:
         raise AppMoveError("this board's version label could not be read", "other")
     return found.group(1)
+
+
+def why_not_offered(folder, opener=None):
+    """None when the move into the app is on offer for this folder now, else one plain line saying
+    why not, for the log: it is never shown to a person. The move is on offer when the Facilitator
+    app is already in Applications (the job then downloads nothing and uses it as it is), or when
+    GitHub's answer for the release tagged v<this board's version> holds a disk image for this
+    Mac's chip. That is find_asset, the request and the checks the download makes, and not a
+    second way of reading a release. No release, no image for this chip, an answer that cannot be
+    used, or GitHub not reachable is no offer: nothing starts, nothing is shown, and the next
+    update, board start or daily look asks again. Never raises. opener is find_asset's, for a test."""
+    try:
+        version = board_version(folder)
+        found = existing_app(app_folders(), requirements()[0])
+        if found is not None and found[0] == "ours":
+            return None
+        find_asset(version, chip(), opener=opener)
+        return None
+    except AppMoveError as stop:
+        return str(stop)
+    except Exception as error:
+        return "%s: %s" % (type(error).__name__, str(error)[:200])
 
 
 def _processes():

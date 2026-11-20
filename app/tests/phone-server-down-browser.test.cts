@@ -1,5 +1,5 @@
 // The phone page when the board does not answer: a plain white screen with one
-// line, "Is the Facilitator server down?", and a knocked out face drawn as a line
+// line, "Your board isn't answering", and a knocked out face drawn as a line
 // icon, shown only while the app is being opened (the page loads, or comes back
 // on screen) and the first reading of the board is not answered. An app in use is
 // never covered, however long the board stays gone, and neither is one that has
@@ -23,7 +23,7 @@ const ROOT = path.resolve(__dirname, "..");
 const CHROME = process.env.CHROME_PATH ||
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const PHONE = { width: 375, height: 812, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
-const WORDS = "Is the Facilitator server down?";
+const WORDS = "Your board isn't answering";
 
 let browser: PhoneServerDownBrowser;
 let child: PhoneServerTestsChild;
@@ -602,10 +602,10 @@ test("the server stops and starts again: an app in use is never covered, an open
   assert.equal(shown.onTop, true, "it is over everything");
   assert.equal(shown.extras, 0, "no buttons, no links, no images");
   assert.deepEqual(shown.children, ["DIV"]);
-  assert.match(shown.retryWords, /^Retrying in (3 seconds|2 seconds|1 second)$/);
+  assert.match(shown.retryWords, /^Trying again in (3 seconds|2 seconds|1 second)$/);
   assert.equal(shown.retryBelow, true, "the count is not under the words");
-  assert.deepEqual(shown.letters.map(([letter]) => letter), ["I", "R"]);
-  assert.equal(shown.letters[0][1], shown.letters[1][1], "the R of Retrying does not stand under the I of Is");
+  assert.deepEqual(shown.letters.map(([letter]) => letter), ["Y", "T"]);
+  assert.equal(shown.letters[0][1], shown.letters[1][1], "the T of Trying does not stand under the Y of Your");
 
   await settle(1500);
   assert.equal(await isDown(page), true, "it stays while the board stays gone");

@@ -30,6 +30,14 @@ real services, and each key is an obviously fake one made for the run.
              up to 8 s for the pieces before it, the words are repeated until the
              page says it has them (got), and a lost answer to the end is answered
              again, once, from what is kept for 30 s
+  holds      a page that keeps every piece until it is answered (hold=1 at the start,
+             answered hold: 120) is waited for as long as audio keeps coming: open
+             without audio for 120 s, an end that waits for the pieces before it until
+             none has come for 120 s (one that says skip waits for none), the
+             provider's last words waited for up to 30 s, the words kept 120 s, the
+             cap counted in audio taken, a stream that holds a whole dictation, and
+             the end's log line saying hold, gap_ms and skipped; a page without it is
+             handled as it always was
   failures   the provider dropping mid-session, refusing the key, and out of
              credit, each answered as its kind, and refused marked only for a
              refusal, with the flag kept so the next hold says why
@@ -37,6 +45,15 @@ real services, and each key is an obviously fake one made for the run.
              keeps everything else; an old one without it reads as no key
   missing    a board without wsproto starts as before, with speech to text off
              and one warning line
+  opus       a phone that asks for its audio as Opus (audio=opus at the start) is
+             answered audio: "opus" when it comes through the phone's door, and a
+             page on this Mac, or one that does not ask, is not; the pieces are
+             length-led Opus packets, turned back into the same PCM, in order and
+             once each, before Cartesia or AssemblyAI gets them; a body that is not
+             whole packets is refused; a time held ahead of a missing piece is
+             counted in audio, not bytes; 1 s of packets that give no sound ends
+             the session with the error kind audio; the end's log line says audio,
+             wire and bytes, and a PCM session's line says nothing new
   provider   AssemblyAI beside Cartesia: its key checked with a temporary
              token and kept beside Cartesia's, the provider in use chosen by
              name, Cartesia the default; its socket opened with the key,
@@ -73,6 +90,9 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "fixtures"))
 sys.path.insert(0, str(APP))
 
+import bridge_auth  # noqa: E402
+import opus_audio  # noqa: E402
+import opus_packets  # noqa: E402
 import speech_to_text  # noqa: E402
 from fake_assemblyai import FakeAssemblyAI  # noqa: E402
 from fake_cartesia import FakeCartesia  # noqa: E402
@@ -155,6 +175,22 @@ class Board:
         except ValueError:
             return status, said
 
+    def sign_in_the_phone(self):
+        """The cookie of a phone signed in to this board's gate."""
+        auth = self.board.data / "bridge-auth.json"
+        with mock.patch.object(bridge_auth, "AUTH_FILE", auth), \
+                mock.patch.object(bridge_auth, "LOCK_FILE", auth.with_suffix(".lock")):
+            bridge_auth.set_password("Fixture-Bridge-7")
+            verdict, token = bridge_auth.login("Fixture-Bridge-7")
+        assert verdict == "ok", verdict
+        return "%s=%s" % (bridge_auth.COOKIE, token)
+
+    def phone(self, method, route, body=b"", cookie=""):
+        """A call through the phone's door, signed in as cookie says."""
+        base = f"http://127.0.0.1:{self.board.port + 1}"
+        return self.call(method, route, body, port=self.board.port + 1,
+                         headers={"Origin": base, "Sec-Fetch-Site": "same-origin", "Cookie": cookie})
+
     def add_key(self, key=KEY, provider="cartesia"):
         return self.call("POST", "/speech/key", json.dumps({"provider": provider, "key": key}))
 
@@ -178,8 +214,8 @@ class Board:
 class Helpers:
     """What a test of a session on the scratch board does, for any provider."""
 
-    def start(self, box="m1"):
-        status, said = self.b.call("POST", f"/speech/start?box={box}")
+    def start(self, box="m1", hold=False):
+        status, said = self.b.call("POST", f"/speech/start?box={box}" + ("&hold=1" if hold else ""))
         self.assertEqual(status, 200, said)
         self.assertRegex(said["session"], r"^[0-9a-f]{32}$")
         return said["session"]
@@ -473,6 +509,38 @@ class OnTheBoard(Helpers, unittest.TestCase):
                 self.assertEqual(self.b.call("POST", "/speech/audio?" + query, tone(9))[0], 400)
         self.assertEqual(self.b.call("POST", f"/speech/audio?session={sid}&seq=0&got=0", tone(0)), (200, {"events": []}))
         self.end(sid, 1)
+
+    def test_a_page_that_asks_for_hold_is_told_the_seconds_the_session_waits_and_one_that_does_not_is_answered_as_before(self):
+        self.b.add_key()
+        status, said = self.b.call("POST", "/speech/start?box=m1&hold=1")
+        self.assertEqual((status, set(said), said["resend"], said["hold"]), (200, {"session", "resend", "hold"}, True, 120))
+        self.assertEqual(said["hold"], int(speech_to_text.HOLD_END))
+        status, plain = self.b.call("POST", "/speech/start?box=m2")
+        self.assertEqual((status, set(plain), plain["resend"]), (200, {"session", "resend"}, True))
+        # only the value 1 asks
+        for sid in (said["session"], plain["session"]):
+            self.end(sid, 0)
+        status, other = self.b.call("POST", "/speech/start?box=m1&hold=0")
+        self.assertEqual((status, set(other)), (200, {"session", "resend"}))
+        self.end(other["session"], 0)
+
+    def test_an_end_that_says_skip_does_not_wait_for_missing_pieces_and_a_holding_sessions_line_says_so(self):
+        self.b.add_key()
+        for hold in (True, False):
+            sid = self.start("m1", hold=hold)
+            self.piece(sid, 0, tone(0))
+            self.piece(sid, 2, tone(2))      # 1 never comes
+            began = time.monotonic()
+            status, said = self.b.call("POST", f"/speech/end?session={sid}&seq=3&skip=1", tone(3))
+            self.assertEqual(status, 200, said)
+            self.assertLess(time.monotonic() - began, 5.0, "no wait for the missing piece (a holding session would wait 2 minutes)")
+            self.assertTrue(until(lambda: self.b.fake.sessions[-1]["ended"], 5))
+            self.assertEqual(bytes(self.b.fake.sessions[-1]["audio"]), tone(0) + tone(2) + tone(3))
+            line = self.b.lines("speechend")[-1]
+            if hold:
+                self.assertEqual((line["hold"], line["skipped"], line["gap_ms"]), (True, 1, 0))
+            else:
+                self.assertNotIn("hold", line)
 
     def test_words_are_repeated_until_the_page_says_it_has_them(self):
         self.b.add_key()
@@ -1019,6 +1087,320 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
             self.assertEqual(self.end(sid, 0)[0], 200)
 
 
+def framed_pieces(packets, per):
+    """packets as the bodies of pieces of per packets each, every packet led by its length."""
+    return [opus_packets.framed(packets[i:i + per]) for i in range(0, len(packets), per)]
+
+
+def decoded(packets):
+    """What the board's own decoder makes of packets, all at once."""
+    decoder = opus_audio.Decoder()
+    try:
+        return decoder.decode(packets)
+    finally:
+        decoder.close()
+
+
+class CompressedAudio(Helpers, unittest.TestCase):
+    """A phone that sends its audio as Opus (audio=opus at the start, answered audio: "opus"),
+    on the scratch board and its stand-ins: what the providers get is the same PCM a page that
+    sent PCM would have sent."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.b = Board({"FACILITATOR_SPEECH_IDLE_END": IDLE})
+        cls.b.start()
+        cls.cookie = cls.b.sign_in_the_phone()
+        cls.packets = opus_packets.packets(2)           # 2 s of made-up voice, 100 packets
+        cls.pcm = decoded(cls.packets)
+
+    @classmethod
+    def tearDownClass(cls):
+        said = cls.b.stop()
+        log = cls.b.log()
+        cls.b.remove()
+        for key in (KEY, ASSEMBLY_KEY):
+            assert key.encode() not in said, "the board wrote a key to stderr"
+            assert key not in log, "the board wrote a key to its log"
+
+    def setUp(self):
+        self.b.fake.reset()
+        self.b.fake.key = KEY
+        self.b.assembly.reset()
+        self.b.assembly.key = ASSEMBLY_KEY
+        for provider in ("cartesia", "assemblyai"):
+            self.assertEqual(self.b.remove_key(provider), (200, {"ok": True}))
+        self.assertEqual(self.b.add_key(), (200, {"ok": True}))
+
+    def phone_start(self, box="m1", query="&hold=1&audio=opus"):
+        status, said = self.b.phone("POST", f"/speech/start?box={box}{query}", cookie=self.cookie)
+        self.assertEqual(status, 200, said)
+        return said
+
+    def phone_piece(self, sid, seq, body=b""):
+        return self.b.phone("POST", f"/speech/audio?session={sid}&seq={seq}", body, cookie=self.cookie)
+
+    def phone_end(self, sid, seq, body=b""):
+        return self.b.phone("POST", f"/speech/end?session={sid}&seq={seq}", body, cookie=self.cookie)
+
+    # -- who is answered Opus --------------------------------------------------------
+
+    def test_the_phones_door_is_answered_opus_and_a_page_on_this_mac_or_one_that_does_not_ask_is_not(self):
+        phone = self.phone_start("m1")
+        self.assertEqual((phone["audio"], phone["hold"], phone["resend"]), ("opus", 120, True))
+        mac = self.b.call("POST", "/speech/start?box=m2&hold=1&audio=opus")[1]
+        self.assertEqual(mac["hold"], 120)
+        self.assertNotIn("audio", mac)
+        for sid in (phone["session"], mac["session"]):
+            self.assertEqual(self.end(sid, 0)[0], 200)
+        # the phone that does not ask, or asks for something else, is on PCM as it always was
+        for query in ("&hold=1", "", "&hold=1&audio=pcm", "&hold=1&audio=opus%20", "&hold=1&audio=OPUS"):
+            with self.subTest(query=query):
+                said = self.phone_start("m1", query)
+                self.assertNotIn("audio", said)
+                self.assertEqual(self.end(said["session"], 0)[0], 200)
+        # the log says which sessions are Opus
+        starts = self.b.lines("speechstart")
+        self.assertEqual([s.get("audio") for s in starts[-7:]], ["opus", None, None, None, None, None, None])
+
+    # -- the providers get the audio they always got --------------------------------
+
+    def test_an_opus_sessions_pieces_reach_cartesia_as_the_pcm_they_stand_for_and_the_words_come_back(self):
+        self.b.fake.script = [(3000, {"type": "turn.update", "transcript": "so the quokka"}),
+                              (30000, {"type": "turn.end", "transcript": "So the quokka sings."})]
+        self.b.fake.on_close = [{"type": "turn.end", "transcript": "And the last marmot."}]
+        sid = self.phone_start()["session"]
+        pieces = framed_pieces(self.packets, 20)
+        self.assertEqual(len(pieces), 5)
+        events = []
+        for seq, body in enumerate(pieces[:4]):
+            status, said = self.phone_piece(sid, seq, body)
+            self.assertEqual(status, 200, said)
+            events += said["events"]
+        self.assertTrue(self.heard(len(decoded(self.packets[:80]))))
+        # words come back in the answers to the empty pieces that follow, as with PCM
+        seq = 4
+        for _ in range(100):
+            status, said = self.phone_piece(sid, seq)
+            seq += 1
+            self.assertEqual(status, 200, said)
+            events += said["events"]
+            if any(e["kind"] == "final" for e in events):
+                break
+            time.sleep(0.1)
+        self.assertEqual([(e["kind"], e["text"]) for e in events][-1], ("final", "So the quokka sings."))
+        status, said = self.phone_end(sid, seq, pieces[4])
+        self.assertEqual(status, 200, said)
+        self.assertTrue(said["done"])
+        self.assertEqual([(e["kind"], e["text"]) for e in said["events"]], [("final", "And the last marmot.")])
+        record = self.b.fake.sessions[-1]
+        # the format Cartesia was opened for is the one it always is, and what it was sent is PCM
+        self.assertEqual(record["query"], {"model": ["ink-2"], "encoding": ["pcm_s16le"], "sample_rate": ["16000"],
+                                           "cartesia_version": ["2026-08-14"], "turn_end_timeout_ms": ["2000"]})
+        self.assertEqual(bytes(record["audio"]), self.pcm)
+        self.assertAlmostEqual(len(record["audio"]) / 32000, 2.0, delta=0.01)
+        self.assertTrue(record["close_command"])
+        self.assertNotIn("quokka", self.b.log())
+
+    def test_the_same_for_assemblyai_whose_100_ms_chunks_are_cut_from_the_decoded_audio(self):
+        self.assertEqual(self.b.add_key(ASSEMBLY_KEY, "assemblyai"), (200, {"ok": True}))
+        sid = self.phone_start()["session"]
+        pieces = framed_pieces(self.packets, 25)
+        for seq, body in enumerate(pieces[:-1]):
+            self.assertEqual(self.phone_piece(sid, seq, body)[0], 200)
+        status, said = self.phone_end(sid, len(pieces) - 1, pieces[-1])
+        self.assertEqual((status, said["done"]), (200, True))
+        record = self.b.assembly.sessions[-1]
+        self.assertEqual(record["query"], {"speech_model": ["universal-3-6-pro"], "encoding": ["pcm_s16le"],
+                                           "sample_rate": ["16000"]})
+        self.assertEqual(bytes(record["audio"]), self.pcm)
+        self.assertEqual(record["chunks"][:-1], [PIECE] * (len(self.pcm) // PIECE))
+        self.assertEqual(sum(record["chunks"]), len(self.pcm))
+        self.assertEqual(record["texts"], [{"type": "ForceEndpoint"}, {"type": "Terminate"}])
+
+    def test_pieces_that_come_late_or_twice_are_decoded_in_order_and_once(self):
+        sid = self.phone_start()["session"]
+        pieces = framed_pieces(self.packets, 25)
+        self.assertEqual(self.phone_piece(sid, 1, pieces[1])[0], 200)       # ahead of 0: held
+        time.sleep(0.2)
+        self.assertEqual(len(self.b.fake.sessions[-1]["audio"]) if self.b.fake.sessions else 0, 0)
+        self.assertEqual(self.phone_piece(sid, 0, pieces[0])[0], 200)
+        self.assertEqual(self.phone_piece(sid, 1, pieces[1])[0], 200)       # sent again: taken once
+        self.assertEqual(self.phone_piece(sid, 0, pieces[0])[0], 200)
+        self.assertEqual(self.phone_piece(sid, 3, pieces[3])[0], 200)
+        self.assertEqual(self.phone_piece(sid, 2, pieces[2])[0], 200)
+        self.assertEqual(self.phone_end(sid, 4)[0], 200)
+        self.assertEqual(self.phone_end(sid, 4)[0], 410)                    # an end sent again: answered from what is kept
+        self.assertEqual(bytes(self.b.fake.sessions[-1]["audio"]), self.pcm)
+
+    # -- whole packets ---------------------------------------------------------------
+
+    def test_a_body_of_whole_packets_is_taken_whatever_its_length_and_one_that_is_not_is_refused(self):
+        sid = self.phone_start()["session"]
+        body = next(opus_packets.framed(self.packets[:n]) for n in range(1, 30)
+                    if len(opus_packets.framed(self.packets[:n])) % 2)
+        self.assertEqual(len(body) % 2, 1)
+        self.assertEqual(self.phone_piece(sid, 0, body)[0], 200)             # odd: the packets' own lengths
+        whole = "audio comes in whole Opus packets"
+        for name, bad in (("a length past the end", b"\x09\x00abc"), ("a zero length", b"\x00\x00"),
+                          ("a stray last byte", opus_packets.framed(self.packets[:2]) + b"\x07"),
+                          ("a packet over 1,275 bytes", b"\xfc\x04" + b"q" * 1276),
+                          ("PCM", tone(0))):
+            with self.subTest(name):
+                self.assertEqual(self.phone_piece(sid, 1, bad), (400, {"error": whole}))
+                self.assertEqual(self.phone_end(sid, 1, bad), (400, {"error": whole}))
+        self.assertEqual(self.phone_piece(sid, 1, opus_packets.framed(self.packets[:2]))[0], 200)
+        self.assertEqual(self.phone_end(sid, 2)[0], 200)
+
+    def test_a_session_on_pcm_keeps_its_rule_of_whole_samples(self):
+        sid = self.start()
+        whole = "audio comes in whole 16-bit samples"
+        self.assertEqual(self.piece(sid, 0, b"\x00\x01\x02"), (400, {"error": whole}))
+        self.assertEqual(self.end(sid, 0, b"\x00"), (400, {"error": whole}))
+        self.assertEqual(self.piece(sid, 0, tone(0))[0], 200)
+        # a phone that asked for no Opus is on PCM with the same rule
+        other = self.phone_start("m2", "&hold=1")["session"]
+        self.assertEqual(self.phone_piece(other, 0, b"\x01"), (400, {"error": whole}))
+        self.assertEqual(self.phone_piece(other, 0, tone(1))[0], 200)
+        for sid in (sid, other):
+            self.assertEqual(self.end(sid, 1)[0], 200)
+
+    # -- logs ------------------------------------------------------------------------
+
+    def test_speechend_for_an_opus_session_says_audio_wire_and_the_decoded_bytes_and_a_pcm_sessions_line_says_nothing_new(self):
+        sid = self.phone_start()["session"]
+        pieces = framed_pieces(self.packets, 50)
+        self.assertEqual(self.phone_piece(sid, 0, pieces[0])[0], 200)
+        self.assertEqual(self.phone_end(sid, 1, pieces[1])[0], 200)
+        line = self.b.lines("speechend")[-1]
+        self.assertEqual((line["audio"], line["bytes"], line["wire"], line["why"]),
+                         ("opus", len(self.pcm), sum(map(len, pieces)), "released"))
+        self.assertNotIn("undecoded", line)
+        self.assertLess(line["wire"], line["bytes"] / 10)
+        # the study divides bytes by 32,000 for the seconds the provider got
+        self.assertAlmostEqual(line["bytes"] / 32000, 2.0, delta=0.01)
+        raw = self.start(hold=True)
+        self.assertEqual(self.piece(raw, 0, tone(0))[0], 200)
+        self.assertEqual(self.end(raw, 1, tone(1))[0], 200)
+        line = self.b.lines("speechend")[-1]
+        self.assertEqual(line["bytes"], 2 * PIECE)
+        for field in ("audio", "wire", "undecoded"):
+            self.assertNotIn(field, line)
+        self.assertNotIn("audio", self.b.lines("speechstart")[-1])
+
+    def test_one_second_of_packets_that_give_no_sound_is_answered_as_the_error_audio_and_ends_the_session(self):
+        sid = self.phone_start()["session"]
+        bad = b"\x06\x00\x49" + b"\x00" * 5            # code 1 with an odd length: no two equal frames
+        status, said = self.phone_piece(sid, 0, bad * 49)
+        self.assertEqual((status, said.get("error")), (200, None))       # 0.98 s: not yet
+        status, said = self.phone_piece(sid, 1, bad)
+        self.assertEqual((status, said["error"]), (200, "audio"))
+        self.assertEqual(self.phone_piece(sid, 2, bad)[0], 410)           # the session is over
+        self.assertTrue(until(lambda: (self.b.lines("speechend") or [{}])[-1].get("why") == "audio", 10))
+        line = self.b.lines("speechend")[-1]
+        self.assertEqual((line["audio"], line["undecoded"], line["bytes"]), ("opus", 50, 0))
+        self.assertEqual(self.b.fake.sessions[-1]["audio"], b"")
+
+    def test_packets_that_gave_no_sound_in_a_row_are_counted_from_the_last_one_that_did(self):
+        sid = self.phone_start()["session"]
+        bad = b"\x06\x00\x49" + b"\x00" * 5
+        good = opus_packets.framed(self.packets[:1])
+        for seq, body in enumerate([bad * 49, good, bad * 49, good, bad * 49]):
+            status, said = self.phone_piece(sid, seq, body)
+            self.assertEqual((status, said.get("error")), (200, None), seq)
+        self.assertEqual(self.phone_end(sid, 5)[0], 200)
+        line = self.b.lines("speechend")[-1]
+        self.assertEqual((line["why"], line["undecoded"]), ("released", 147))
+
+
+class OpusSessions(unittest.TestCase):
+    """The sessions' Opus side with no network: the provider a stand-in, the clock made-up."""
+
+    def run_session(self, body, last=(), delay=0.0, audio="opus", **options):
+        """body(sessions, provider, sid, advance, notes) runs on a session just started (holding, taking
+        Opus unless audio says otherwise). Answers body's result and the notes."""
+        notes = Notes()
+
+        async def go():
+            now = [0.0]
+            sessions = speech_to_text.Sessions(notes.note, notes.refused, reap_every=0.01, clock=lambda: now[0],
+                                               **options)
+            provider = StandIn(last, delay)
+            sid, _ = sessions.start(provider, KEY, "m1", hold=True, audio=audio)
+
+            async def advance(seconds):
+                now[0] += seconds
+                await asyncio.sleep(0.1)
+            try:
+                return await body(sessions, provider, sid, advance, notes)
+            finally:
+                await sessions.close_all()
+        return asyncio.run(asyncio.wait_for(go(), 30)), notes
+
+    def second(self):
+        """One second of made-up voice as a piece: 50 packets, led by their lengths."""
+        packets = opus_packets.packets(1)
+        return packets, opus_packets.framed(packets)
+
+    def test_the_time_held_ahead_of_a_missing_piece_counts_audio_not_bytes(self):
+        packets, piece = self.second()
+        self.assertLess(len(piece), speech_to_text.HELD_AHEAD // 100)       # 30 s of it is a few KB in bytes
+
+        def run(last_seq):
+            async def body(sessions, provider, sid, advance, notes):
+                await sessions.audio(sid, 0, piece)
+                for seq in range(2, last_seq + 1):
+                    self.assertEqual((await sessions.audio(sid, seq, piece))[0], 200)
+                await asyncio.sleep(0.05)
+                held = bytes(provider.streams[0].heard)
+                await sessions.audio(sid, 1, piece)                            # sent again: it comes
+                await asyncio.sleep(0.05)
+                return held, bytes(provider.streams[0].heard)
+            return self.run_session(body)[0]
+        # 29 s ahead of the missing 1 (pieces 2 to 30): held, and all of it goes in order when 1 comes
+        held, filled = run(30)
+        self.assertEqual(held, decoded(packets))
+        self.assertEqual(filled, decoded(packets * 31))
+        # 31 s ahead (2 to 32): the missing piece is given up on, and what came after it went on in order
+        held, filled = run(32)
+        self.assertEqual(held, decoded(packets * 32))
+        self.assertEqual(filled, held)                          # 1 came too late and is ignored
+
+    def test_pieces_are_decoded_once_in_order_and_a_missing_one_is_skipped(self):
+        packets, piece = self.second()
+
+        async def body(sessions, provider, sid, advance, notes):
+            session = sessions.open[sid]
+            for seq in (0, 2, 2, 1, 3, 0):
+                await sessions.audio(sid, seq, piece)
+            await asyncio.sleep(0.05)
+            ended = await sessions.end(sid, 4, b"")
+            return bytes(provider.streams[0].heard), session, ended
+        (heard, session, ended), notes = self.run_session(body)
+        self.assertEqual(ended[0], 200)
+        self.assertEqual(heard, decoded(packets * 4))
+        self.assertIsNone(session.decoder._ref.value or None)           # the decoder was disposed with the session
+        [line] = [f for _, kind, _, f in notes.lines if kind == "speechend"]
+        self.assertEqual((line["audio"], line["bytes"], line["wire"]), ("opus", len(heard), 4 * len(piece)))
+
+    def test_a_session_whose_decoder_cannot_be_made_is_on_pcm(self):
+        async def body(sessions, provider, sid, advance, notes):
+            self.assertEqual(sessions.open[sid].audio, "pcm")
+            self.assertTrue(sessions.fits(sid, b"\x00\x00"))
+            self.assertFalse(sessions.fits(sid, b"\x00"))
+            await sessions.audio(sid, 0, tone(0))
+            await asyncio.sleep(0.05)
+            return bytes(provider.streams[0].heard)
+        with mock.patch.object(speech_to_text.opus_audio, "Decoder", side_effect=OSError("no decoder")):
+            heard, notes = self.run_session(body)
+        self.assertEqual(heard, tone(0))
+        self.assertNotIn("audio", [f for _, kind, _, f in notes.lines if kind == "speechstart"][0])
+
+    def test_the_numbers(self):
+        self.assertEqual(speech_to_text.UNDECODED_END, 50)          # 50 packets of 20 ms: 1 s
+        self.assertEqual(opus_audio.PACKET_MAX, 1275)
+
+
 class AgentDoor(unittest.TestCase):
     def test_the_agent_door_lets_none_of_the_routes_through(self):
         import operator_link
@@ -1308,6 +1690,10 @@ class Freezes(unittest.TestCase):
         self.assertEqual((speech_to_text.IDLE_END, speech_to_text.GAP_WAIT, speech_to_text.END_WAIT,
                           speech_to_text.STALL_KEEP, speech_to_text.TOTAL_END), (30.0, 8.0, 3.0, 30.0, 310.0))
         self.assertEqual(speech_to_text.HELD_AHEAD, 30 * speech_to_text.AUDIO_RATE * 2)
+        # a holding session (hold=1): two minutes for audio and to keep its words, up to 30 s for the
+        # provider's last words, and a stream that holds a whole dictation (310 s of audio)
+        self.assertEqual((speech_to_text.HOLD_END, speech_to_text.HOLD_LAST_WAIT), (120.0, 30.0))
+        self.assertEqual(speech_to_text.HELD_MAX, 310 * speech_to_text.AUDIO_RATE * 2)
 
     def test_the_listening_at_5_05_58_a_freeze_of_13_seconds_mid_hold_loses_no_audio(self):
         # the phone's link froze 13 s while the finger was down: the board gave up at 5 s and threw
@@ -1478,6 +1864,221 @@ class Freezes(unittest.TestCase):
             {"kind": "update", "text": "let's ship the globe", "n": 1},
             {"kind": "update", "text": "let's ship the globe today", "n": 2},
             {"kind": "final", "text": "Let's ship the globe today.", "n": 3}]}))
+
+
+class Holds(unittest.TestCase):
+    """A session the page started with hold=1: it keeps every piece until it is
+    answered and sends them in order, so the board waits for it as long as audio
+    keeps coming: no audio for HOLD_END (120 s) ends it as a stall, the end waits
+    for the pieces before it until none has come for HOLD_END (an end that says
+    skip waits for none), the provider's last words are waited for up to
+    HOLD_LAST_WAIT, its words are kept HOLD_END, and the cap counts the audio it
+    has taken, not the time it has been open. A session without it is handled as
+    it always was. The clock is made-up and the provider a stand-in."""
+
+    def run_hold(self, body, last=(), delay=0.0, hold=True, **options):
+        """body(sessions, provider, sid, advance) runs on a session just started
+        (holding, unless hold is False); advance(seconds) moves the clock and
+        gives the reaper a look. Answers body's result and the notes."""
+        notes = Notes()
+
+        async def go():
+            now = [0.0]
+            sessions = speech_to_text.Sessions(notes.note, notes.refused, reap_every=0.01, clock=lambda: now[0],
+                                               **options)
+            provider = StandIn(last, delay)
+            sid, _ = sessions.start(provider, KEY, "m1", hold=hold)
+
+            async def advance(seconds):
+                now[0] += seconds
+                await asyncio.sleep(0.1)
+            try:
+                return await body(sessions, provider, sid, advance)
+            finally:
+                await sessions.close_all()
+        return asyncio.run(asyncio.wait_for(go(), 30)), notes
+
+    def ends(self, notes):
+        return [fields for _, kind, _, fields in notes.lines if kind == "speechend"]
+
+    def test_a_holding_session_is_open_after_thirty_one_seconds_without_audio_and_is_ended_as_a_stall_after_hold_end(self):
+        async def body(sessions, provider, sid, advance):
+            await sessions.audio(sid, 0, tone(0))
+            await advance(31)
+            open_at_31 = sid in sessions.open
+            piece = await sessions.audio(sid, 1, tone(1))       # the page's pieces still come
+            await advance(speech_to_text.HOLD_END - 1)
+            open_before = sid in sessions.open
+            await advance(2)
+            return open_at_31, piece[0], open_before, sid in sessions.open, await sessions.audio(sid, 2, tone(2))
+        (open_at_31, piece, open_before, open_after, gone), notes = self.run_hold(body, last=[("final", "The last.")])
+        self.assertEqual((open_at_31, piece, open_before, open_after), (True, 200, True, False))
+        self.assertEqual(gone[0], 410)
+        self.assertEqual([f["why"] for f in self.ends(notes)], ["idle"])
+        # a session that does not hold is ended at IDLE_END, as it always was
+        async def old(sessions, provider, sid, advance):
+            await sessions.audio(sid, 0, tone(0))
+            await advance(31)
+            return sid in sessions.open
+        still_open, _ = self.run_hold(old, hold=False)
+        self.assertFalse(still_open)
+
+    def test_the_end_of_a_holding_session_waits_for_a_missing_piece_past_gap_wait_while_pieces_still_come(self):
+        async def body(sessions, provider, sid, advance):
+            await sessions.audio(sid, 0, tone(0))
+            await sessions.audio(sid, 2, tone(2))               # 1 is on its way
+            ending = asyncio.ensure_future(sessions.end(sid, 3, tone(3)))
+            await asyncio.sleep(1.0)                            # past the gap_wait of this test
+            waiting = not ending.done()
+            await advance(60)                                   # a minute of the made-up clock
+            still_waiting = not ending.done()
+            await sessions.audio(sid, 1, tone(1))
+            status, said = await ending
+            return waiting, still_waiting, status, bytes(provider.streams[0].heard)
+        (waiting, still_waiting, status, heard), notes = self.run_hold(body, gap_wait=0.3)
+        self.assertEqual((waiting, still_waiting, status), (True, True, 200))
+        self.assertEqual(heard, b"".join(tone(seq) for seq in range(4)), "the provider heard every piece, in order")
+        line = self.ends(notes)[-1]
+        self.assertEqual((line["hold"], line["skipped"]), (True, 0))
+        self.assertGreaterEqual(line["gap_ms"], 60000, "the wait for the pieces before it is on the line")
+        # a session that does not hold gives up on the piece at gap_wait, as it did
+        async def old(sessions, provider, sid, advance):
+            await sessions.audio(sid, 0, tone(0))
+            await sessions.audio(sid, 2, tone(2))
+            began = asyncio.get_running_loop().time()
+            await sessions.end(sid, 3, tone(3))
+            return asyncio.get_running_loop().time() - began, bytes(provider.streams[0].heard)
+        (took, heard), _ = self.run_hold(old, hold=False, gap_wait=0.3)
+        self.assertLess(took, 2.0)
+        self.assertEqual(heard, tone(0) + tone(2) + tone(3))
+
+    def test_an_end_that_waited_hold_end_for_pieces_that_never_came_goes_on_without_them(self):
+        async def body(sessions, provider, sid, advance):
+            await sessions.audio(sid, 0, tone(0))
+            await sessions.audio(sid, 2, tone(2))
+            ending = asyncio.ensure_future(sessions.end(sid, 3, tone(3)))
+            await asyncio.sleep(0.05)                           # the end is running, at the made-up time 0
+            await advance(speech_to_text.HOLD_END - 1)
+            waiting = not ending.done()
+            await advance(2)
+            await asyncio.wait_for(ending, 5)
+            return waiting, bytes(provider.streams[0].heard)
+        (waiting, heard), notes = self.run_hold(body)
+        self.assertTrue(waiting)
+        self.assertEqual(heard, tone(0) + tone(2) + tone(3))
+        line = self.ends(notes)[-1]
+        self.assertEqual((line["hold"], line["skipped"], line["why"]), (True, 1, "released"))
+
+    def test_an_end_with_skip_answers_at_once_without_waiting_for_missing_pieces(self):
+        for hold in (True, False):
+            async def body(sessions, provider, sid, advance):
+                await sessions.audio(sid, 0, tone(0))
+                await sessions.audio(sid, 2, tone(2))
+                began = asyncio.get_running_loop().time()
+                answer = await sessions.end(sid, 3, tone(3), skip=True)
+                return answer[0], asyncio.get_running_loop().time() - began, bytes(provider.streams[0].heard)
+            (status, took, heard), notes = self.run_hold(body, hold=hold, gap_wait=5.0)
+            self.assertEqual(status, 200, hold)
+            self.assertLess(took, 2.0, hold)
+            self.assertEqual(heard, tone(0) + tone(2) + tone(3), hold)
+            if hold:
+                self.assertEqual(self.ends(notes)[-1]["skipped"], 1)
+                self.assertEqual(self.ends(notes)[-1]["gap_ms"], 0)
+
+    def test_a_holding_sessions_words_are_kept_for_hold_end_not_for_the_keep(self):
+        async def body(sessions, provider, sid, advance):
+            await sessions.audio(sid, 0, tone(0), got=0)
+            first = await sessions.end(sid, 1, tone(1), got=0)
+            await asyncio.sleep(0.6)                            # past the keep of 0.3, inside hold_end of 2
+            again = await sessions.end(sid, 1, tone(1), got=0)
+            await asyncio.sleep(2.0)
+            return first, again, await sessions.end(sid, 1, tone(1), got=0)
+        for hold, kept_at_0_6 in ((True, True), (False, False)):
+            (first, again, gone), _ = self.run_hold(body, last=[("final", "The last.")], hold=hold, keep=0.3, hold_end=2.0)
+            self.assertEqual([e["text"] for e in first[1]["events"]], ["The last."])
+            if kept_at_0_6:
+                self.assertEqual((again[0], again[1]["done"], [e["text"] for e in again[1]["events"]]), (410, True, ["The last."]))
+            else:
+                self.assertEqual(again, (410, {"kind": "ended"}))
+            self.assertEqual(gone, (410, {"kind": "ended"}))
+
+    def test_a_holding_session_is_capped_by_the_audio_it_has_taken_not_by_the_time_it_is_open(self):
+        second = 32000
+        async def body(sessions, provider, sid, advance):
+            for seq in range(8):                                 # 8 s open, a second of audio each: past total=5
+                await sessions.audio(sid, seq, tone(seq, second // 2))
+                await advance(1)
+            open_late = sid in sessions.open
+            for seq in range(8, 12):                             # 4 s more of audio: 8 s in all, past it
+                await sessions.audio(sid, seq, tone(seq, second))
+            await advance(1)
+            return open_late, sid in sessions.open, await sessions.audio(sid, 12, tone(12))
+        (open_late, open_after, gone), notes = self.run_hold(body, last=[("final", "The last.")], total=5.0)
+        self.assertTrue(open_late, "open past total seconds while audio still comes")
+        self.assertFalse(open_after, "ended once it has taken total seconds of audio")
+        self.assertEqual(gone[0], 410)
+        line = self.ends(notes)[-1]
+        self.assertEqual(line["why"], "cap")
+        self.assertIsNone(line["dropped"])
+        # a session that does not hold is dropped at the time it has been open, as it was
+        async def old(sessions, provider, sid, advance):
+            await sessions.audio(sid, 0, tone(0))
+            await advance(6)
+            return await sessions.audio(sid, 1, tone(1))
+        gone_old, notes_old = self.run_hold(old, hold=False, total=5.0, idle=100.0)
+        self.assertEqual(gone_old, (410, {"kind": "ended"}))
+        self.assertEqual([f["why"] for f in self.ends(notes_old)], ["cap"])
+
+    def test_the_last_words_of_a_cap_are_kept(self):
+        async def body(sessions, provider, sid, advance):
+            await sessions.audio(sid, 0, tone(0, 64000), got=0)         # 2 s of audio, total=2
+            await advance(1)
+            return await sessions.audio(sid, 1, tone(1), got=0)
+        gone, _ = self.run_hold(body, last=[("final", "The last.")], total=2.0)
+        self.assertEqual((gone[0], [e["text"] for e in gone[1]["events"]]), (410, ["The last."]))
+
+    def test_a_stream_holds_a_whole_dictation_and_a_two_minute_backlog_is_not_dropped(self):
+        second = 32000
+        stream = speech_to_text.Stream()
+        for _ in range(120):
+            stream.send(bytes(second))
+        self.assertEqual((stream.dropped, stream._queued), (0, 120 * second))
+        for _ in range(190):
+            stream.send(bytes(second))                      # 310 s in all: the most a session takes
+        self.assertEqual(stream.dropped, 0)
+        stream.send(bytes(second))
+        self.assertEqual(stream.dropped, second, "past it, as before, the excess is dropped")
+
+    def test_a_slow_provider_is_waited_for_up_to_hold_last_wait_and_an_old_session_stops_at_end_wait(self):
+        async def body(sessions, provider, sid, advance):
+            await sessions.audio(sid, 0, tone(0))
+            began = asyncio.get_running_loop().time()
+            answer = await sessions.end(sid, 1, tone(1))
+            return answer, asyncio.get_running_loop().time() - began
+        ((status, said), took), notes = self.run_hold(body, last=[("final", "The slow last.")], delay=1.2,
+                                                      end_wait=0.4, hold_last_wait=3.0)
+        self.assertEqual([(e["kind"], e["text"]) for e in said["events"]], [("final", "The slow last.")])
+        self.assertGreaterEqual(took, 1.2)
+        self.assertNotIn("drained", self.ends(notes)[-1], "the provider finished: nothing was cut")
+        ((status, said), took), notes = self.run_hold(body, last=[("final", "The slow last.")], delay=1.2,
+                                                      end_wait=0.4, hold_last_wait=3.0, hold=False)
+        self.assertEqual(said["events"], [], "an old session's wait is END_WAIT: the words are cut off")
+        self.assertLess(took, 1.0)
+        self.assertEqual(self.ends(notes)[-1]["drained"], False)
+
+    def test_a_holding_stall_waits_for_the_providers_last_words_as_the_end_does(self):
+        async def body(sessions, provider, sid, advance):
+            await sessions.audio(sid, 0, tone(0), got=0)
+            await advance(speech_to_text.HOLD_END + 1)
+            await asyncio.sleep(1.5)
+            return await sessions.audio(sid, 1, tone(1), got=0)
+        gone, _ = self.run_hold(body, last=[("final", "The slow last.")], delay=1.0, end_wait=0.3, hold_last_wait=3.0)
+        self.assertEqual((gone[0], [e["text"] for e in gone[1]["events"]]), (410, ["The slow last."]))
+
+    def test_the_numbers_a_holding_session_waits_by(self):
+        self.assertEqual((speech_to_text.HOLD_END, speech_to_text.HOLD_LAST_WAIT), (120.0, 30.0))
+        self.assertEqual(speech_to_text.HELD_MAX, int(speech_to_text.TOTAL_END * speech_to_text.AUDIO_RATE * 2))
+        self.assertGreater(speech_to_text.HELD_MAX, 120 * speech_to_text.AUDIO_RATE * 2)
 
 
 class SessionCaps(unittest.TestCase):

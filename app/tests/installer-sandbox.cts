@@ -262,7 +262,7 @@ if [ -n "$out" ]; then cat "${path.join(dir, "served-installer.sh")}" > "$out"; 
     // answers are the keys sent to the two agent questions first ("yn"); an empty
     // string sends none, for a test that answers them in its own steps
     async terminal(steps, args = [], { color = false, answers = "yn" } = {}) {
-      if (answers) steps = [["Do you use Claude Code? (y / n) ", answers[0]], ["Do you use Codex? (y / n) ", answers[1]], ...steps];
+      if (answers) steps = [["Do you have a paid Claude plan? (y / n) ", answers[0]], ["Do you have a ChatGPT plan? (y / n) ", answers[1]], ...steps];
       const job = JSON.stringify({ argv: ["bash", path.join(repo, "install.sh"), ...args], cwd: repo, env, steps, color });
       const { stdout } = await exec("python3", ["-c", DRIVER, job], { env: process.env, timeout: 120000, maxBuffer: 1 << 24 });
       return JSON.parse(stdout);

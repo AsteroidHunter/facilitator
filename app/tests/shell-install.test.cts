@@ -369,7 +369,7 @@ test('./install.sh sets up a fake checkout and exposes the real CLI command', as
     const first = await f.piped();
     assert.equal(first.code, 0, first.text);
     assert.match(first.text, /█████/);
-    const titles = ['1. Claude Code or Codex', '2. Python', '3. Mobile app'];
+    const titles = ['1. Your plan', '2. Python', '3. Mobile app'];
     const lines = first.text.split('\n');
     for (const title of titles) {
       const at = lines.indexOf(title);

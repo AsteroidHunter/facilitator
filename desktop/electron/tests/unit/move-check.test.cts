@@ -127,5 +127,5 @@ test("a command that cannot answer touches nothing and keeps the countdown", asy
 test("the check is a release build's start step alone: Facilitator Uno never asks it, so its old folder, the cloned one, never goes to the Trash", () => {
   assert.equal(startSteps("app").moveCheck, true);
   // main.js calls checkMoveFrom only when the steps say so (uno.test.cts reads that)
-  for (const layout of ["uno", "checkout", null] as Layout[]) assert.equal(startSteps(layout).moveCheck, false, String(layout));
+  for (const layout of ["uno", null] as Layout[]) assert.equal(startSteps(layout).moveCheck, false, String(layout));
 });

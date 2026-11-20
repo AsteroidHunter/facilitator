@@ -103,7 +103,8 @@ test("a page open of / or /m without the cookie gets the page saying to open it 
     assert.equal(r.status, 401, route);
     assert.match(r.headers["content-type"]!, /^text\/html/);
     assert.match(r.text, /Open the board in the Facilitator app/);
-    assert.match(r.text, /On this Mac, the board only opens in the Facilitator app\. Open the app, or run <code>facilitator run<\/code> on your terminal\./);
+    assert.match(r.text, /On this Mac, the board only opens in the Facilitator app\. Open Facilitator from your Applications folder\./);
+    assert.doesNotMatch(r.text, /terminal|facilitator run/i, "the page sends people only to the app");
     assert.doesNotMatch(r.text, /<script>/, "a page opened from this Mac opens itself again");
     assert.doesNotMatch(r.text, /Standing meta card|fixture board/, "the board's own page leaked");
     assert.equal(r.headers["x-frame-options"], "DENY");

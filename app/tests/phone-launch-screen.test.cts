@@ -390,15 +390,18 @@ test("signed in, /m carries the shared card sheet's own text in place of its lin
   assert.equal((await request(port + 1, "/card-tokens.css", { Cookie: cookie })).text, sheet);
   assert.ok((await request(port, "/")).text.includes(SHEET_LINK), "the desktop page stopped linking the sheet");
   const worker = await readFile(path.join(ROOT, "m-sw.js"), "utf8");
-  assert.doesNotMatch(worker, /const SHELL\b|"\/card-tokens\.css"/, "the phone's worker keeps or asks for the sheet itself");
-  // a page open is asked of the server every time; the worker keeps no copy of
-  // it and only stands the server-down screen in when the server cannot answer,
-  // or has not answered within its first silence
-  assert.match(worker, /if \(request\.mode === "navigate"\) \{\s*if \(url\.pathname === "\/m"\) event\.respondWith\(openPage\(request\)\);\s*return;\s*\}/,
+  assert.doesNotMatch(worker, /const SHELL\b/, "the phone's worker keeps a shell of the page");
+  // the sheet is also a file of its own that the worker keeps by mark, like the other shared files, and is
+  // answered from the kept copy only while the board lists the mark the copy carries
+  const kept = /const KEPT_FILES = \[([^\]]*)\];/.exec(worker);
+  assert.ok(kept && kept[1].includes('"/card-tokens.css"'), "the worker no longer keeps the sheet by its mark");
+  // a page open is asked of the server every time; the kept page is the answer only to the server's own 304,
+  // and the server-down screen stands in when the server cannot answer, or has not answered within its first silence
+  assert.match(worker, /if \(request\.mode === "navigate"\) \{\s*if \(url\.pathname === "\/m"\) \{\s*const box = cardAsked\(url\);\s*event\.respondWith\(box \? cardOrPage\(event, box\) : openPage\(event\)\);\s*\}\s*return;\s*\}/,
     "the worker does something other than ask the server for a page open");
-  const openPage = worker.slice(worker.indexOf("async function openPage"), worker.indexOf("function bounded"));
-  assert.ok(openPage.includes("answer = await Promise.race([fetch(request), silence]);") && !/caches/.test(openPage),
-    "the worker answers a page open from a kept copy");
+  const openPage = worker.slice(worker.indexOf("async function openPage"), worker.indexOf("async function keptFile"));
+  assert.ok(openPage.includes("Promise.race([fetch(asked), silence])") && openPage.includes("answer.status === 304 && held"),
+    "the worker answers a page open from a kept copy without the server's 304");
   // the served page's scripts still parse
   for (const code of inlineScripts(served.text)) new vm.Script(code, { filename: "m.html" });
 });
@@ -472,7 +475,10 @@ globalThis.__startup = { startupRendered,
   get lifted(){ return startupLifted; }, get still(){ return startupStill; } };`;
   const frames: (() => void)[] = [], timers: { fn: () => void; ms: number }[] = [];
   const curtain: PhoneLaunchScreenCurtain = { style: {}, classList: { add() {}, remove() {} }, removed: false,
+                    get isConnected() { return !this.removed; },
                     remove() { this.removed = true; } };
+  // the times the page asked for the squid in the dock to turn (squidSpin, card-logic.js)
+  const spins: number[] = [];
   const control: { faces?: (value?: unknown) => void; sheets?: (value?: unknown) => void } = {};
   const fonts = { ready: new Promise(resolve => { control.faces = resolve; }) };
   const context = vm.createContext({
@@ -483,6 +489,7 @@ globalThis.__startup = { startupRendered,
     requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     innerHeight: 812,
+    squidSpin: () => { spins.push(timers.length); },
   } satisfies PhoneLaunchScreenCurtainSandbox);
   context.window = context;
   context.webFontSheets = new Promise(resolve => { control.sheets = resolve; });
@@ -492,7 +499,7 @@ globalThis.__startup = { startupRendered,
     for (let i = 0; i < count; i++) { await flush(); for (const fn of frames.splice(0)) fn(); }
     await flush();
   };
-  return { section, curtain, timers, frame, control, startup: context.__startup };
+  return { section, curtain, timers, spins, frame, control, startup: context.__startup };
 }
 
 test("the curtain holds until the font sheets have answered and document.fonts.ready has, then lifts", async () => {
@@ -514,6 +521,11 @@ test("the curtain holds until the font sheets have answered and document.fonts.r
   assert.equal(t.startup.lifted, true);
   // no clock was added: the only timers are the minimum hold and the fade
   assert.deepEqual(t.timers.map(timer => timer.ms), [1000, 260]);
+  // the squid in the dock turns as the curtain goes, and not under it while it fades
+  assert.deepEqual(t.spins, [], "the squid turned under the fading curtain");
+  t.timers.find(timer => timer.ms === 260)!.fn();
+  assert.equal(t.curtain.removed, true);
+  assert.equal(t.spins.length, 1, "the squid did not turn once the curtain had gone");
 });
 
 test("the faces are waited for by readiness alone, and the typing row is fitted again on the same signal", async () => {

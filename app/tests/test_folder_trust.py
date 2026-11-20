@@ -1,5 +1,5 @@
 """Folder trust for agents the board starts (server.py, "folder trust"; the
-folder picker asks Claude Code's own question, folder-picker.js; this Mac's
+folder picker asks its own trust question, folder-picker.js; this Mac's
 operator starts no agent in a folder that is not trusted, lanes.py), driven
 through the board's own application with its files and its home in a
 temporary folder.
@@ -308,6 +308,39 @@ class FolderTrust(unittest.TestCase):
             under = {w["lane"]: w["trusted"] for w in S._wanted_lanes()}
         self.assertEqual(under, {"kept": True, "fresh": False, "cc": False}, "the board's record alone, under the lock")
         self.assertEqual({w["lane"]: w["trusted"] for w in S._wanted_now()}, {"kept": True, "fresh": False, "cc": True})
+
+    # -- readings
+    def test_the_readings_name_the_lanes_whose_folder_the_boards_record_trusts(self):
+        with S._lock:
+            S._state["projects"] = [{"id": n, "name": n.title(), "dir": str(self.home / n)} for n in ("kept", "fresh", "cc")]
+            S._state["projects"].append({"id": "lab", "name": "Lab", "dir": "/home/robin/lab", "server": "lab"})
+            S._trust("", str(self.home / "kept"), "accepted")
+            S._trust("lab", "/home/robin/lab", "accepted")
+            S._save()
+        self.claude({str(self.home / "cc"): {"hasTrustDialogAccepted": True}})
+
+        def named():
+            status, desk = self.call("GET", "/state")
+            self.assertEqual(status, 200, desk)
+            status, phone = self.call("GET", "/m/state")
+            self.assertEqual(status, 200, phone)
+            self.assertEqual(desk["trustedLanes"], phone["trustedLanes"], "the Mac and the phone are told the same")
+            return set(desk["trustedLanes"]), phone["rev"]
+
+        lanes_named, rev = named()
+        self.assertIn("kept", lanes_named)
+        self.assertIn("facilitator", lanes_named, "a built-in lane's folder, trusted since the record began")
+        self.assertNotIn("fresh", lanes_named)
+        self.assertNotIn("cc", lanes_named, "only Claude Code's record trusts it, which /trust reads and the reading does not")
+        self.assertNotIn("lab", lanes_named, "a server's folder is asked about through /trust, which asks the server")
+        self.assertTrue(self.trusted(self.home / "cc"))
+        # a yes on the page is a new revision, and a phone holding the reading before it hears of it
+        self.assertEqual(self.accept(self.home / "fresh")[0], 200)
+        self.assertIn("fresh", named()[0])
+        status, said = self.call("GET", "/m/state", "since=" + str(rev))
+        self.assertEqual(status, 200, said)
+        self.assertTrue(said["changed"])
+        self.assertIn("fresh", said["trustedLanes"])
 
     # -- sample
     def test_the_sample_folder_the_board_makes_is_trusted_and_one_it_found_is_not(self):

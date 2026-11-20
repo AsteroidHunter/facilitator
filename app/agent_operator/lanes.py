@@ -4,7 +4,7 @@ The board's answer to each poll of this Mac's operator names the projects whose
 agent the operator is to start by itself (wanted: a card or a reminder waits
 on a project of this Mac, with no agent listening on its lane; server.py,
 agents started by themselves). Each also says whether the board trusts the
-project's folder (trusted; server.py, folder trust): the person said yes to Claude Code's own question about it in the
+project's folder (trusted; server.py, folder trust): the person said yes to the board's question about it in the
 board's folder picker, or Claude Code trusts it, or it was a project before
 the board asked. The operator never starts an agent in a folder that is not
 trusted: it posts nothing on the card, and its log says so once for what waits.
@@ -23,8 +23,8 @@ on a thread of its own:
     and conversation for the next try;
   - otherwise chooses the agent (agents.choose: Claude Code when it is signed
     in with a Claude plan, else Codex when it is signed in with ChatGPT) and
-    starts it on the entry's defaults, or the agent and model the person
-    picked in Settings (below).
+    starts it on the entry's defaults, or the harness, model and effort the
+    person picked in Settings, Default orchestrator (below).
 
 A start that fails answers the card itself: the operator takes the lane's next
 card (a listen call and its confirmation, naming no agent, so the reply is
@@ -92,9 +92,9 @@ Starting one:
     card is handed over as soon as the board gives it, even while the agent's
     last turn is still open, since the Claude agent queues a prompt and ends a
     turn that is only held open for a worker. The listen call names the agent
-    by its code name (opus-irm15; agent_names.py beside this folder, the
-    board's own rule), which the board shows for the lane and on the cards the
-    agent answers.
+    by its code name (claude-opus-5-5-xhigh-irm-19-1; agent_names.py beside this
+    folder, the board's own rule), which the board stores for the lane and on the
+    cards the agent answers, and shows shortened (opus-19-1).
 
 Setting a session up, after session/new and after every resume or load, goes
 model, then mode, then effort: a model switch can change the mode the agent
@@ -119,49 +119,71 @@ edits when the model has no auto mode), is put in Manual mode (the entry's
 manual_mode: Claude's default, Codex's workspace-write), never one that
 accepts edits or skips the asking, and the first reply it posts says so in one
 line of the operator's own (cards.MANUAL_LINE); an agent that takes neither is
-not started. The effort is the one recorded, or the entry's default (xhigh),
-when the model offers it; when it does not, the model's own default stays,
-with a line in the log.
+not started. The effort is the one recorded, or the one the agent model
+setting picks (below), or else the entry's default (xhigh), when the model
+offers it; when it does not, the model's own default stays, with a line in
+the log.
 
-The agent's name is its code name: its model's class (opus, sonnet, haiku,
-fable, astra, ...; model_class) and the date code of the local day its
-conversation started, as opus-irm15 (agent_names.code_name; the date code is
-the months since year 0 in base 36, then the day, so irm is November 2026). It
-is made at the start, which opens a new conversation, and kept for as long as
-that conversation goes on: a reload, a pick-up, going off and a restart keep
-it, and a switch of its model (below) changes only its class (opus-irm15 is
-fable-irm15). A handoff, a switch to the other agent and a conversation the
-agent no longer knows each start a new conversation, which has a new name. A
-name is never given twice in a project: the record's names lists every one the
-project has had (the newest PAST_KEPT), and the second orchestrator of one
-model on one day takes agent_names.again's form. A conversation an earlier
-operator named (lane, class and a UTC time) is given its code name when it is
-picked up, from the day it started (_name_old), and its cards keep the label
-they stored. The agent is told its name, the date code of the day and how its
-workers are named (a worker's is its code name, a slash, its own model, the
-date code of the day it starts, a dot and its number:
-opus-irm15/sonnet-irm15.2) in INTRO; in a line above its next card when it was
-set up before the names (the record's told: the name and day it was last
-told), when its name changes with a switch of its model, and when a new day's
-date code comes, once each (_lead); a compaction of its conversation clears
-told, so the next card says it again. The operator does not make or check a
-worker's name: the agent gives it, as the first line of the worker's brief and
-the start of the call's description, which is what the operator keeps for the
-worker (below), so its wind-down, crash and late-work messages name workers by
-their code names.
+The agent's name is its code name, its real name: the full id of the model it
+runs on, lower case with each separator a hyphen (claude-opus-5-5, gpt-6-astra;
+for Default, the model it resolves to, agent_names.DEFAULT_MODELS), the effort the
+session is set to (xhigh; "default" while the model's own stays), the date code of
+the local day its conversation started and a number, as
+claude-opus-5-5-xhigh-irm-19-1 (agent_names.code_name; the date code is the months
+since year 0 in base 36, then the day, so irm is November 2026, and the number
+counts the project's conversations of that model's class, opus, sonnet, haiku,
+fable, astra, ... (model_class), on that day from 1, whatever their version or
+effort). It is made at the start, which opens a new conversation, and kept for as
+long as that conversation goes on: a reload, a pick-up, going off and a restart
+keep it, and a switch of its model or effort (below) renames it (agent_names.renamed):
+the new model and effort, the same day and the first free number of the new
+model's class (claude-opus-5-5-xhigh-irm-19-1 is claude-fable-5-2-xhigh-irm-19-1,
+or, for a change of effort alone, claude-opus-5-5-high-irm-19-2). A handoff, a
+switch to the other agent and a conversation the agent no longer knows each start a
+new conversation, which has a new name. A name is never given twice in a project:
+the record's names lists every one the project has had (the newest PAST_KEPT), and
+the number is the first of its class and day that none of them has, a name from
+before this form (opus-irm-19-1, opus-irm15, opus-irm15.2) having its own. A name
+already given keeps its form wherever it is read (agent_names.is_code_name); only a
+new name takes the form above. The person is shown the name shorter (opus-19-1;
+agent_names.shown_name): the board does that, the agent writes it in its replies.
+A conversation an earlier operator named (lane, class and a UTC time) is given its
+code name when it is picked up, from the day it started (_name_old), and its cards
+keep the label they stored. The agent is told its name, how it is shown, the date
+code of the day and how its workers are named (a worker's is its code name, a slash,
+then its own model's id, effort, the date code of the day it starts and its number
+among the workers it started: claude-opus-5-5-xhigh-irm-19-1/claude-sonnet-5-5-xhigh-irm-19-2)
+in INTRO; in a line above its next card when it was set up before the names (the
+record's told: the name and day it was last told), when its name changes with a
+switch of its model or effort, and when a new day's date code comes, once each
+(_lead); a compaction of its conversation clears told, so the next card says it
+again. The operator does not make or check a worker's name: the agent gives it, as
+the first line of the worker's brief and the start of the call's description, which
+is what the operator keeps for the worker (below), so its wind-down, crash and
+late-work messages name workers by their code names.
 
-The agent model setting. The board's answer to each poll carries the model the
-person picked in Settings (model: a value of agent_names.MODELS, or "" for
-Default, Facilitator's own choice), which the operator keeps (Lanes.follow).
-A pick names its agent; one of an agent the person did not say yes to at setup
-(agents/chosen.json), one not in the list, or one this operator's pinned agent
-does not know (agent_names.offered), counts as Default, whose agent is
-the first said yes to (Claude Code when both). A new conversation starts on the
-picked agent and model. A conversation set up before the setting changed (the
-record's follows is the setting it was set up by; Default for a record that has
-none) takes the new setting at the top of its next listen call once no turn of
-it is open and no request for the person's OK waits: a pick of its own agent,
-or Default with its own agent, switches the model of the conversation in place,
+The agent model setting. The board's answer to each poll carries what the person
+picked in Settings, Default orchestrator: the model (model: a value of
+agent_names.MODELS, or "" for Default, Facilitator's own choice), the harness
+(harness: claude or codex, "" for Default) and the effort (effort: a level of
+agent_names.EFFORTS, "" for Default, which is xhigh), which the operator keeps
+as one text (Lanes.follow; agent_names.setting_text, which is the model's value
+alone while no harness and no effort is picked). They are the board's, the same
+for every project: there is no harness of a project's own. A harness the person
+said yes to at setup (agents/chosen.json) names the agent; a model of another
+harness is then Default. With no harness picked, a model names its agent; one of
+an agent the person did not say yes to, one not in the list, or one this
+operator's pinned agent does not know (agent_names.offered), counts as Default,
+whose agent is the first said yes to (Claude Code when both). A harness picked
+with Default for its model is that agent on its own default model, and no other
+agent is tried for it. An effort is the one the model accepts
+(agent_names.EFFORT_LEVELS; one it does not is Default). A new conversation
+starts on the picked agent, model and effort. A conversation set up before the setting changed (the
+record's follows is the setting it was set up by, the text above; Default for a
+record that has none) takes the new setting at the top of its next listen call
+once no turn of it is open and no request for the person's OK waits: a pick of
+its own agent, or Default with its own agent, switches the model of the
+conversation in place (a change of the effort alone sets it again),
 model, mode and effort set again as above, and the next listen call names the
 new code name, with the model's class changed, so the card's ticket follows it.
 A turn open when the setting changes ends on the model it began on, and a card
@@ -202,9 +224,10 @@ id and when that process started (pid, pid_start: epoch seconds), by which an
 operator that starts finds the program a dead operator left running and ends it
 (Lanes.end_leftovers), the cards it has been handed (ids only), the cards whose
 turns are open now (working, ids only), when it started (epoch seconds), the
-model (by its name), the effort (None when the model's own default stays), the
-mode, the agent model setting it was set up by (follows), the workers running
-now (workers: each one's card, name and ID, below), the workers a quit cut off that
+model (by its name), and its id in the agent's list (model_id), by which a
+pick-up finds it when its name is gone, the effort (None when the model's own
+default stays), the mode, the agent model setting it was set up by (follows),
+the workers running now (workers: each one's card, name and ID, below), the workers a quit cut off that
 the agent has not been told of in a turn that ended (cut_off_workers, below), the last token use,
 whether it was told what it is (introduced), the
 code name and day it was last told (told), every code name the project has had
@@ -958,8 +981,8 @@ PAST_KEPT = 500                 # past conversation ids a record keeps
 AWAIT_COPIES_STEP = 0.5         # seconds between a waiting start's looks at the run of the downloads ahead
 # a conversation's own record fields, which a conversation started from a handoff keeps apart until it
 # answers (Orchestrator._keep_back, _answered), and which its mark holds a copy of (fresh's entry)
-OWN_FIELDS = ("name", "agent", "session", "program_folder", "started", "model", "effort", "mode", "follows", "usage",
-              "introduced", "told", "handoff", "workers", "cut_off_workers")
+OWN_FIELDS = ("name", "agent", "session", "program_folder", "started", "model", "model_id", "effort", "mode", "follows",
+              "usage", "introduced", "told", "handoff", "workers", "cut_off_workers")
 HANDOFF_GOES_AHEAD = True       # whether a handoff goes ahead at its safe moment (Lanes.hand_off). While it does
                                 # not, a due lane's listen calls wait as long as any (Orchestrator._listen_wait), so
                                 # it takes and answers its cards exactly as before (a test turns it off)
@@ -999,17 +1022,33 @@ INTRO = """You are the Facilitator orchestrator for the project "{project}" (boa
 
 The first card for you follows. Answer it by these rules."""
 
-# the three lines of INTRO that give an agent its code name (agent_names.py: its model's class, then the date code of
-# the day, opus-irm15), and the rule for the names of the workers it starts. Also what a conversation from before the
-# code names is told in a line above its next card (TOLD_NAMES). agent-facing
-NAMING = """- Your code name is {name}: your model, then the date code of the day (the months since year 0 in base 36, then the day). Today's date code is {day}. Use your code name wherever you name yourself, such as agent= on the board's calls.
-- A worker you start is named with your code name, a slash, its own model, the date code of the day it starts, a dot and its number among the workers you started, counting from 1 and never reusing one: {name}/sonnet-{day}.1. Put its code name on the first line of its brief ("Your code name is ...") and at the start of the call's short description (Claude Code's Agent call; for Codex the brief's first line is what the operator sees). A worker that starts workers names them the same way, one level down.
-- In a file or folder name, write each slash of a code name as an underscore and keep its dots: {name}_sonnet-{day}.1."""
+# the rule for the number in a worker's name, in every text that gives the rule (NAMING, TOLD_RENAMED, TOLD_DAY).
+# agent-facing. A conversation that started workers before today's names (or earlier in the day) has numbers in use
+# that it must not take again
+WORKER_COUNT = ("count from 1, never reuse a number, and carry on from the highest number used that day "
+                "(a worker you started earlier today counts, in whatever form its name has)")
+
+# the lines of INTRO that give an agent its code name (agent_names.py: the full id of its model, its effort, the date
+# code of the day and a number, claude-opus-5-5-xhigh-irm-19-1), the shorter form the person is shown for it
+# (agent_names.shown_name, opus-19-1), and the rule for the names of the workers it starts. Also what a conversation
+# from before the code names is told in a line above its next card (TOLD_NAMES). agent-facing. {worker} is a worker's
+# name as the rule makes it, and {worker_shown} and {file} that name as the person sees it and as a file is named
+NAMING = """- Your code name is {name}: your model's full id, then your effort, then the date code of the day (the months since year 0 in base 36, a hyphen, then the day), then a number, which counts the conversations of your model's class (opus, sonnet, ...) on this project that day from 1. Today's date code is {day}. Use your code name wherever you name yourself on the board's calls, such as agent= on them.
+- The person is shown a shorter form of a code name: the model's class, the day and the number. It is {shown} for you and {worker_shown} for the worker below. In words the person reads, such as a reply or a note, name yourself and your workers by that shown form. The code name is for the board's calls, your briefs and file names.
+- A worker you start is named with your code name, a slash, then its own name in the same form: its model's full id, its effort, the date code of the day it starts and its number among the workers you started, """ + WORKER_COUNT + """: {worker}. Put its code name on the first line of its brief ("Your code name is ...") and at the start of the call's short description (Claude Code's Agent call; for Codex the brief's first line is what the operator sees). A worker that starts workers names them the same way, one level down.
+- In a file or folder name, write each slash of a code name as an underscore: {file}."""
+# the model and effort a worker's name is shown as an example with, in NAMING
+EXAMPLE_WORKER = ("claude-sonnet-5-5", "xhigh")
 
 # above a later card of a conversation, from what its record's told says it was told last ({name, day}); agent-facing
 TOLD_NAMES = "Facilitator's operator now gives each conversation a code name.\n" + NAMING
-TOLD_RENAMED = "Your code name is now {name}, since this conversation now runs on {model}."
-TOLD_DAY = "Today's date code is {day}: use it in the names of workers you start today."
+TOLD_RENAMED = ("Your code name is now {name} (shown to the person as {shown}), since this conversation's model or "
+                "effort changed: it runs on {model} now. A worker you start now is named {worker} ({worker_shown} "
+                "to the person), its number among the workers you started: " + WORKER_COUNT + ".")
+TOLD_DAY = ("Today's date code is {day}: use it in the names of workers you start today, written as {worker} "
+            "({worker_shown} to the person), the number among the workers you started: " + WORKER_COUNT + ". In "
+            "words the person reads, such as a reply or a note, name yourself and your workers by the shown form "
+            "({shown} for you); the code name is for the board's calls, your briefs and file names.")
 
 # between INTRO and the handoff text on the first card of a conversation started from the previous one's
 # handoff (Lanes.start_fresh); agent-facing. previous_line puts the previous conversation's code name in
@@ -1046,10 +1085,21 @@ def previous_line(name=None):
     return PREVIOUS_LINE % (", %s," % name if agent_names.is_code_name(name) else "")
 
 
+def name_words(name, day):
+    """What NAMING, TOLD_RENAMED and TOLD_DAY are filled with for a conversation
+    named name on the day whose date code is day: the name and the day, the name
+    as the person sees it (agent_names.shown_name), and a worker's name made as the
+    rule makes it (EXAMPLE_WORKER, the day's date code, number 1) with that name
+    as the person sees it and as a file is named."""
+    worker = "%s/%s" % (name, agent_names.joined(*EXAMPLE_WORKER, day, 1))
+    return {"name": name, "day": day, "shown": agent_names.shown_name(name), "worker": worker,
+            "worker_shown": agent_names.shown_name(worker), "file": worker.replace("/", "_")}
+
+
 def intro_text(project, lane, name, day):
     """INTRO for a conversation of the project's lane, naming it (name) and
     today's date code (day)."""
-    return INTRO.format(project=project, lane=lane, naming=NAMING.format(name=name, day=day))
+    return INTRO.format(project=project, lane=lane, naming=NAMING.format(**name_words(name, day)))
 
 
 def local_time(at):
@@ -1320,6 +1370,9 @@ class Orchestrator:
         self.lane, self.agent, self.name, self.model = lane, agent, name, model
         self.folder, self.project = folder, project
         self.word = None                # its model's class, for the checks on the model (opus, sonnet, astra, ...)
+        self.model_id = None            # the id the agent lists the model under (its row's value), or None (_set_up)
+        self.full_model = None          # the full id of the model it runs on, claude-opus-5-5, which its code name carries
+        self.effort_set = None          # the effort the session was set to, or None while the model's own stays (_set_up)
         self._follows = None            # the agent model setting the session was set up by ("" for Default)
         self._named = None              # the id of the model the session was opened naming (_meta), or None
         self.notice = cards.Notice()    # a line the next reply posted carries
@@ -1424,17 +1477,19 @@ class Orchestrator:
             self._record_program()
             self.client.initialize()
             self.client.new_session(self.folder, meta=self._meta(entry, pick), directories=self._directories())
-            model, effort, mode = self._set_up(entry, self.model, entry.get("effort"), None, pick)
+            model, effort, mode = self._set_up(entry, self.model, self._effort(entry, self._follows, pick), None, pick)
             started = int(now())
             before = self.owner.record.get(self.lane) or {}
-            # the code name: its model's class and the date code of the day it starts, one the project has not had
-            self.name = agent_names.code_name(self.word, local_time(started), _taken(before))
+            # the code name: the full id of its model, its effort, the date code of the day it starts and the number of
+            # its model's class's conversation that day, one the project has not had
+            self.name = agent_names.code_name(self.full_model, effort, local_time(started), _taken(before))
             fresh = {
                 "name": self.name, "agent": self.agent, "session": self.client.session_id, "lane": self.lane,
                 "folder": self.folder, "program_folder": self.program_folder, "cards": [], "working": [],
-                "workers": [], "started": started, "model": model, "effort": effort, "mode": mode, "follows": self._follows,
-                "usage": None, "asking": None, "introduced": False, "told": None, "state": "running", "reason": None,
-                "names": _names_with(before, self.name), **self._program}
+                "workers": [], "started": started, "model": model, "model_id": self.model_id, "effort": effort,
+                "mode": mode, "follows": self._follows, "usage": None, "asking": None, "introduced": False,
+                "told": None, "state": "running", "reason": None, "names": _names_with(before, self.name),
+                **self._program}
             # the failures counted on a card go on into the new conversation, so a card the agent keeps
             # failing on is let go after FAILS_PER_CARD however often its conversation was lost
             failures = before.get("failures")
@@ -1699,40 +1754,79 @@ class Orchestrator:
                     continue
                 if due is None:
                     effort = entry["effort"] if "effort" in entry else known.get("effort")
-                    model, effort, mode = self._set_up(known, self.model, effort, entry.get("mode"))
-                    self._record_own(model=model, effort=effort, mode=mode)
+                    recorded = entry.get("model_id")
+                    if not (isinstance(recorded, str) and recorded and len(recorded) <= MODEL_MAX
+                            and not _control(recorded)):
+                        recorded = None     # a record from before the id, or a bad one: found by its name alone
+                    model, effort, mode = self._set_up(known, self.model, effort, entry.get("mode"),
+                                                       model_id=recorded)
+                    self._record_own(model=model, model_id=self.model_id, effort=effort, mode=mode)
                 else:
                     # set up by the setting now, as a switch would be after it, so a model the agent
                     # does not offer fails the pick-up, whose refusal answers the card
-                    model, effort, mode = self._set_up(known, "", known.get("effort"), entry.get("mode"), due[1])
+                    model, effort, mode = self._set_up(known, "", self._effort(known, due[0], due[1]), entry.get("mode"),
+                                                       due[1])
                     self._took(due[0], model, effort, mode)
                 self.reloaded_by = how
             except acp.AcpError as problem:
                 return Refusal(cards.START_STOPPED % (self._label(table), _short(problem)), "stopped")
             return None
 
-    def _set_up(self, entry, model, effort, was, pick=None):
+    def _effort(self, entry, setting, pick):
+        """The effort a session is set to by the agent model setting (setting,
+        the text agent_names.setting_text made; pick, the model it picks, as
+        Lanes.wanted gives it): the effort it picks when the model, the pick or
+        this agent's default, accepts it (agent_names.EFFORT_LEVELS), else the
+        entry's default."""
+        _, _, effort = agent_names.setting_parts(setting)
+        return agent_names.effort_picked(effort, self.agent, pick[0] if pick else None) or entry.get("effort")
+
+    def _set_up(self, entry, model, effort, was, pick=None, model_id=None):
         """Set the session up: the model (the one asked for, else the one the
         agent model setting picks, pick, an agent_names.MODELS entry, else the
         entry's default), then the mode, then the effort, as the top of this
         file says. was is the mode recorded before a reload (None at a start).
-        Returns the model's name, the effort set (None when the model's own
-        stays) and the mode. Raises AcpError when the model asked for, or the
-        one picked, is not offered or the agent takes neither mode."""
+        model_id is the id the model asked for was listed under when it was
+        recorded, by which it is found after its name and before any word
+        inside (acp.choose_model); the id of the model the session is set to is
+        kept in self.model_id. Returns the model's name, the effort set (None
+        when the model's own stays) and the mode. Raises AcpError when the
+        model asked for, or the one picked, is not offered or the agent takes
+        neither mode."""
         if model:
-            self.client.set_model(model)
+            self.client.set_model(model, model_id)
         else:
             self._ask_model(entry, pick)
         item = acp.current_item(self.client.config_options, "model") or {}
         self.word = model_class(item)
+        listed = item.get("value")
+        self.model_id = listed if isinstance(listed, str) and listed else None
+        self.full_model = self._full_model(item, pick, model)
         mode = self._mode(entry, was)
         if effort is not None and effort not in self.client.offers("thought_level"):
             self.owner.note("the model offers no %s effort, so its own default stays (lane %s)" % (effort, self.lane))
             effort = None
         if effort is not None:
             self.client.set_option("thought_level", effort)
+        self.effort_set = effort
         name = str(item.get("name") or item.get("value") or model or "")
         return name[:MODEL_MAX] or "default", effort, mode
+
+    def _full_model(self, item, pick, asked):
+        """The full id of the model the session runs on, which the code name
+        carries (claude-opus-5-5, gpt-6-astra), from what the operator knows of
+        it: the model the agent model setting picks (pick, an agent_names.MODELS
+        entry, whose value is the id), or for Default the agent's own default
+        (agent_names.DEFAULT_MODELS), unless a model was asked for by name
+        (asked); then the id and the name the agent lists the model under (item),
+        whatever of these says the class the agent reports (self.word) first.
+        The agent's own id when none of them does."""
+        listed = [one for one in (item.get("value"), item.get("name")) if isinstance(one, str) and one.strip()]
+        wanted = [] if asked else [pick[0]] if pick is not None else [agent_names.DEFAULT_MODELS.get(self.agent)]
+        for each in [one for one in wanted if isinstance(one, str) and one.strip()] + listed:
+            if agent_names.class_of(each) == self.word:
+                return each
+        return listed[0] if listed else self.word or "agent"
 
     def _ask_model(self, entry, pick):
         """The session set to the picked model, found in the agent's live list
@@ -1865,10 +1959,13 @@ class Orchestrator:
         The environment carries MARK_ENV, by which the skill's inspect knows the
         agent as one the operator started (see the top of this file)."""
         node_from = getattr(self.owner, "node_from", None)
+        downloads = getattr(self.owner, "downloads", None)     # the older copy stands in for one being downloaded
         try:
             argv, env, where = agents.launch_from(self.agent, table, environ=self.owner.environ,
                                                   folder=self.owner.folder, node_from=node_from,
-                                                  server=getattr(self.owner, "door", None) is not None)
+                                                  server=getattr(self.owner, "door", None) is not None,
+                                                  older=isinstance(downloads, agents.Downloads)
+                                                  and self.agent in downloads.standing())
         except agents.AgentUnavailable as refused:
             raise Refusal(str(refused), refused.kind, programs=refused.programs)
         self.program_folder = str(where) if where is not None else None
@@ -2183,7 +2280,7 @@ class Orchestrator:
         entry = self.table.get(self.agent) or {}
         before = self._own()
         try:
-            model, effort, mode = self._set_up(entry, "", entry.get("effort"), before.get("mode"), pick)
+            model, effort, mode = self._set_up(entry, "", self._effort(entry, setting, pick), before.get("mode"), pick)
         except acp.AcpError as problem:
             self._fail("switching the model failed: %s" % problem)
             return False
@@ -2203,17 +2300,21 @@ class Orchestrator:
 
     def _took(self, setting, model, effort, mode):
         """The session was set up by the agent model setting: recorded, with the
-        agent's code name now carrying the new model's class and keeping its
-        date part (opus-irm15 is fable-irm15), a name the project has not had,
-        which the next listen call names and the next card tells the agent of
-        (_lead). A name that is not a code name is left to _name_old."""
+        agent's code name now carrying the new model and effort and keeping its
+        date (claude-opus-5-5-xhigh-irm-19-1 is claude-fable-5-2-xhigh-irm-19-1,
+        and claude-opus-5-5-high-irm-19-2 when only the effort changed), a name
+        the project has not had, which the next listen call names and the next
+        card tells the agent of (_lead). A name that is not a code name is left
+        to _name_old."""
         self._follows = setting
         self.model = model
-        renamed = agent_names.renamed(self.name, self.word, _taken(self.owner.record.get(self.lane), self._own()))
+        renamed = agent_names.renamed(self.name, self.full_model, effort,
+                                      _taken(self.owner.record.get(self.lane), self._own()))
         if renamed is not None and renamed != self.name:
             self.name = renamed
             self._give()
-        self._record_own(name=self.name, model=model, effort=effort, mode=mode, follows=setting)
+        self._record_own(name=self.name, model=model, model_id=self.model_id, effort=effort, mode=mode,
+                         follows=setting)
         self.owner.note("switched an agent to %s, as the agent model setting asks (lane %s, as %s)"
                         % (model, self.lane, self.name))
 
@@ -2236,7 +2337,8 @@ class Orchestrator:
         started = entry.get("started")
         at = started if _whole(started) and started > 0 else int(now())
         old = self.name
-        self.name = agent_names.code_name(self.word, local_time(at), _taken(self.owner.record.get(self.lane), self._own()))
+        self.name = agent_names.code_name(self.full_model, self.effort_set, local_time(at),
+                                          _taken(self.owner.record.get(self.lane), self._own()))
         self._give()
         self._record_own(name=self.name)
         self.owner.note("gave the agent of lane %s, which had the name %s, the code name %s"
@@ -2405,12 +2507,12 @@ class Orchestrator:
             return text, told
         known = self._own().get("told")
         if not (isinstance(known, dict) and isinstance(known.get("name"), str) and isinstance(known.get("day"), str)):
-            return TOLD_NAMES.format(name=name, day=day), told
+            return TOLD_NAMES.format(**name_words(name, day)), told
         lines = []
         if known["name"] != name:
-            lines.append(TOLD_RENAMED.format(name=name, model=self.model))
+            lines.append(TOLD_RENAMED.format(**name_words(name, day), model=self.model))
         if known["day"] != day:
-            lines.append(TOLD_DAY.format(day=day))
+            lines.append(TOLD_DAY.format(**name_words(name, day)))
         return (" ".join(lines), told) if lines else (None, None)
 
     def _take_move(self):
@@ -4837,7 +4939,7 @@ class _Helper(Orchestrator):
         pick = self.owner.pick_for(self.agent, self._follows)
         self.client.new_session(self.folder, meta=self._meta(entry, pick), directories=self._directories())
         self._count_session()
-        self._set_up(entry, "", entry.get("effort"), None, pick)
+        self._set_up(entry, "", self._effort(entry, self._follows, pick), None, pick)
         handoffs, skill, why = self._handoff_places()
         if why is not None:
             return "failed", why
@@ -5232,7 +5334,7 @@ def _skill_file(owner):
 def _doc_path(folder, lane, name, at):
     """The path of a new handoff doc in the handoffs folder folder, at the
     epoch seconds at, local time: handoff-<yyyymmdd>-<lane>-<code name>-auto-<hhmm>.md
-    (handoff-20261115-facilitator-opus-irm15-auto-1802.md), with -2, -3, ...
+    (handoff-20261115-facilitator-claude-opus-5-5-xhigh-irm-15-1-auto-1802.md), with -2, -3, ...
     before .md when the name is taken; a slash in the name is written as an
     underscore. None when no name is free."""
     stamp = time.localtime(at)
@@ -5508,7 +5610,11 @@ class Lanes:
         it is tried again at the next start. A start of such an agent in the
         meantime waits for this run to end (_await_copies; a start that comes
         before the run is set out waits under the install lock, agents.install),
-        and if this one failed, makes its own try. The copies it downloads, the
+        and if this one failed, makes its own try; except for an agent that has
+        an older working copy on disk, whose copy is quiet (_run_of): the board
+        is not told of it, no start waits for it, and starts, new or brought back,
+        run on the older copy while it downloads and after it fails (agents.launch_from,
+        older); the next operator start tries it again. The copies it downloads, the
         bytes each is to bring (asked first, agents.download_size) and has
         brought, and how the run ended are kept in downloads (agents.Downloads),
         which each of the operator's polls tells the board, whose pages cover
@@ -5544,9 +5650,16 @@ class Lanes:
         return agents.lock_sha256(Path(agents.HERE) / self.table[name]["package"])
 
     def _run_of(self, missing):
-        """A new run of these copies (downloads.start), each one's pin kept as tried."""
+        """A new run of these copies (downloads.start), each one's pin kept as tried. A copy of an
+        agent with an older working copy on disk is quiet: the board is not told of it, no start
+        waits for it, and starts run on the older copy (_older_copy)."""
         self._tried.update((name, self._pin_of(name)) for name in missing)
-        self.downloads.start(missing)
+        self.downloads.start(missing, [n for n in missing if self._older_copy(n) is not None])
+
+    def _older_copy(self, name):
+        """The newest older fully installed copy of an agent whose copy of the current pin is not
+        installed (agents.installed), or None."""
+        return agents.installed(name, self.table[name], self.environ, folder=self.folder, older=True)
 
     def look_for_missing(self):
         """finish_installs, when the copy of an agent answered yes is missing for a
@@ -5867,13 +5980,16 @@ class Lanes:
         self._reload_one(self.record.get(lane))
 
     # -- the agent model setting
-    def follow(self, value):
-        """The agent model setting from the board's sealed answer to a poll: a
-        value of agent_names.MODELS, anything else being Default (""). Kept for
-        the starts and the agents (see the top of this file); when it changed,
-        each agent with no turn open has its listen call cut, so it takes the
-        setting before its next card (Orchestrator.nudge)."""
-        setting = value if agent_names.picked(value) is not None else ""
+    def follow(self, value, harness="", effort=""):
+        """The agent model setting from the board's sealed answer to a poll: the
+        model, a value of agent_names.MODELS, the harness, claude or codex, and the
+        effort, a level of agent_names.EFFORTS, anything else being Default ("");
+        an answer with no harness or effort (an older board's) leaves them Default.
+        Kept as one text (agent_names.setting_text) for the starts and the agents
+        (see the top of this file); when it changed, each agent with no turn open
+        has its listen call cut, so it takes the setting before its next card
+        (Orchestrator.nudge)."""
+        setting = agent_names.setting_text(value, harness, effort)
         with self._lock:
             changed, self.setting = setting != self.setting, setting
             mine = list(self._running.values())
@@ -5997,16 +6113,28 @@ class Lanes:
     def wanted(self, setting=None):
         """(agent, pick) for the agent model setting (setting, else the one the
         board sent last): pick is the agent_names.MODELS entry it names, or None
-        for Default; agent is the agent the pick runs on, or for Default the
-        first the person said yes to at setup (agents.wanted_names: Claude Code
-        when both), or None when the table holds neither. A pick of an agent the
+        for Default; agent is the harness the setting picks when the person said
+        yes to it at setup (agents.wanted_names), and then pick is None for a
+        model of the other harness; else the agent the pick runs on, or for
+        Default the first the person said yes to at setup (Claude Code when
+        both), or None when the table holds neither. A pick of an agent the
         person did not say yes to, one the table does not hold, or one its
         pinned version does not know (agent_names.picked), is Default."""
-        pick = agent_names.picked(self.setting if setting is None else setting)
+        model, harness, _ = agent_names.setting_parts(self.setting if setting is None else setting)
+        pick = agent_names.picked(model)
         names = agents.wanted_names(self.table, self.folder)
+        if harness in names:
+            return harness, (pick if pick is not None and pick[1] == harness else None)
         if pick is not None and pick[1] in names:
             return pick[1], pick
         return (names[0] if names else None), None
+
+    def harness_of(self, setting=None):
+        """The agent a harness the setting picks names, when the person said yes
+        to it at setup (agents.wanted_names), else None: Default, whose agent is
+        the one agents.choose finds that can start, or a model's."""
+        _, harness, _ = agent_names.setting_parts(self.setting if setting is None else setting)
+        return harness if harness in agents.wanted_names(self.table, self.folder) else None
 
     def pick_for(self, agent, setting=None):
         """The MODELS entry the setting picks for an agent of this kind, or None."""
@@ -6935,10 +7063,13 @@ class Lanes:
             _, pick = self.wanted()
             if pick is not None:
                 agent = pick[1]     # the agent model setting picks it: no other is tried
+            elif (harness := self.harness_of()) is not None:
+                agent = harness     # so does a harness it picks, on that agent's own model
             else:
                 try:
                     agent = agents.choose(self.table, environ=self.environ, folder=self.folder,
-                                          node_from=self.node_from, server=self.door is not None)
+                                          node_from=self.node_from, server=self.door is not None,
+                                          older=self.downloads.standing())
                 except agents.AgentUnavailable as refused:
                     raise Refusal(str(refused), refused.kind, programs=refused.programs)
         if agent not in self.table:
@@ -7000,6 +7131,10 @@ class Lanes:
             keep.update((_first_turn(e) or {}).get("program_folder") for e in self.record.all()
                         if e.get("state") == "running" and isinstance((_first_turn(e) or {}).get("program_folder"),
                                                                       str))
+            for n in self.downloads.standing():      # the older copy starts run on stays until the new one is in
+                spare = self._older_copy(n)
+                if spare is not None:
+                    keep.add(str(spare))
             for name, entry in sorted(self.table.items()):
                 if isinstance(entry, dict) and entry.get("package"):
                     for gone in agents.tidy(name, entry, self.folder, keep):

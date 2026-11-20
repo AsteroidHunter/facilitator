@@ -1,6 +1,18 @@
 // the server's json as the pages read it, by the server's own field names (app/server.py).
 // a field the server sometimes leaves out is optional. data shapes only: the tests'
 // project reads this file too. global, types only
+//
+// an agent's name comes in two fields wherever the server sends one: the real name, which
+// the board stores, the agents give on the board's calls (agent=) and the files and records
+// use (claude-opus-5-5-xhigh-irm-19-1: model id, effort, month code, day, number; a worker's is
+// its orchestrator's name, a slash, then its own name in the same form),
+// and beside it, in a field named for the real one's with Shown after it, the name the
+// person sees (opus-19-1, a worker's opus-19-1/sonnet-19-3; server.py _agent_shown, which is
+// agent_names.shown_name). A page shows the shown one and never the real one; a name in an
+// older form is made short too (opus-irm-19-3 is opus-19-3, opus-irm15.2 is opus-15-2), and
+// a name that is no code name at all is shown as it is stored.
+// A board from before the shown fields sends none, and the page then makes the shown name
+// itself (shownName, card-logic.ts, the same rule)
 
 // a card's colour and place, the machine's state through the shelf mask (_shown)
 type CardShownState = "new" | "queued" | "yours" | "working" | "note" | "done" | "parked";
@@ -11,10 +23,12 @@ type CardSection = "doing" | "docked" | "deferred" | "done";
 // where a queued message stands with the agent (_pending_states)
 type PendingState = "sent" | "delivered";
 
-// who sent a message when it was not the reader (_sender): only "agent" today
+// who sent a message when it was not the reader (_sender): only "agent" today, and the
+// agent's real name beside the name the person sees for it (_sender_out)
 interface MessageSender {
   by?: "agent";
   agent?: string;
+  agentShown?: string;
 }
 
 // how a message came, where its bubble shows it (_dictated): only "dictation" today, for
@@ -97,7 +111,10 @@ interface BoardBox {
   task: unknown;
   worktree: string;
   agentTs: number;
+  // the agent whose reply landed on the card: its real name, as it gave it, and the name
+  // the person sees for it (the card's ticket); both empty for a card no agent has answered
   agent: string;
+  agentShown?: string;
   replyKind: string;
   replyId: string;
   replyTs: number;
@@ -112,6 +129,9 @@ interface BoardBox {
   writing: boolean;
   bg: boolean;
   state: CardShownState;
+  // when the card turned green, in seconds, and 0 while it is not (_green_track): the pages
+  // show the time since it, in place of the spinner, once the card has been green two minutes
+  greenTs: number;
   testing: boolean;
   queuePos: number;
   magic?: CardMagic;
@@ -145,9 +165,11 @@ interface BoardTabs {
   closed: string[];
 }
 
-// a lane's agent as the row tag reads it
+// a lane's agent as the row tag reads it: the name it last stated, its real name, and the
+// name the person sees for it (claude when it stated none)
 interface LaneAgent {
   name: string;
+  nameShown?: string;
   alive: boolean;
   offrecord?: boolean;
   // the lane is this Mac's operator's, which starts its agent on the next card: not offline when only off
@@ -290,6 +312,7 @@ interface BoardState {
   pwd: string;
   pwds: Record<string, string>;
   projects: BoardProject[];
+  trustedLanes?: string[];
   folderTrouble?: Record<string, FolderTrouble>;
   remote: RemoteReading;
   phoneOff?: unknown;
@@ -380,7 +403,9 @@ interface PhoneBox {
   // where a reply that says a failure failed, and the raw error (_reply_report_reading)
   replyReport?: { step: string; error: string };
   agentTs: number;
+  // as on the board's card: the agent's real name and the name the person sees for it
   agent: string;
+  agentShown?: string;
   seen: number;
   turnTs: number;
   // as on the board's card (_sound_reading)
@@ -393,6 +418,8 @@ interface PhoneBox {
   writing: boolean;
   bg: boolean;
   state: CardShownState;
+  // as on the board's card (_green_track)
+  greenTs: number;
   magic?: CardMagic;
   testing: boolean;
   queuePos: number;
@@ -447,6 +474,7 @@ interface PhoneState {
   tabs?: BoardTabs;
   pwds?: Record<string, string>;
   projects?: BoardProject[];
+  trustedLanes?: string[];
   folderTrouble?: Record<string, FolderTrouble>;
   epoch?: string;
   page?: string;
@@ -455,13 +483,17 @@ interface PhoneState {
   gone?: string[];
   after?: Record<string, string>;
   ids?: string[];
+  // a mark of the board's order (server.py _order_mark), on a reading that brings only
+  // the changed cards, for the page to check the order it rebuilt by
+  orderMark?: string;
   ops?: Record<string, OpStatus>;
   boxes?: PhoneBox[];
   // speech to text, as the desk's reading carries it (BoardState's speech)
   speech?: SpeechFlag;
 }
 
-// what an agent holding a card is handed mid-work (_get_fresh)
+// what an agent holding a card is handed mid-work (_get_fresh). It is for the agent, not a
+// page: a sender's name is the real one alone, since the agent names itself by it
 interface FreshMessages {
   box?: string;
   messages: string[];
@@ -494,11 +526,13 @@ interface HistoryAnswer {
   replyMeta: ReplyMeta[];
 }
 
-// a property an agent set on a card (_card_prop)
+// a property an agent set on a card (_card_prop): the agent's real name and the name the
+// person sees for it
 interface CardProp {
   value: string;
   ts: number;
   agent: string;
+  agentShown?: string;
 }
 // one card's properties (_get_props)
 interface CardProps {
@@ -522,7 +556,9 @@ interface LinkRow {
   project: string;
   section: CardSection;
   ts: number;
+  // who made the link: the agent's real name and the name the person sees for it
   agent: string;
+  agentShown?: string;
   kind?: LinkKind;
 }
 interface LinksAnswer {
@@ -535,7 +571,7 @@ interface LinksAnswer {
 interface AllLinksAnswer {
   now: number;
   cards: (Omit<CardProps, "id"> & { id: string })[];
-  links: { from: string; to: string; ts: number; agent: string; kind?: LinkKind }[];
+  links: { from: string; to: string; ts: number; agent: string; agentShown?: string; kind?: LinkKind }[];
 }
 
 // what a page is told of the board's settings (_settings_answer), also written in
@@ -628,8 +664,9 @@ interface MagicBody {
 }
 
 // a widget's record, for the page showing it (_get_magic_widget): the card, the widget's
-// name, the box's revision and the record's, what was said in it and its revision, and
-// the widget's own memory and its revision
+// name, the box's revision and the record's, what was said in it (an agent's message carries
+// its agent's real name and, beside it, agentShown, the name the person sees) and its
+// revision, and the widget's own memory and its revision
 interface MagicWidgetRecord {
   box: string;
   widget: string;

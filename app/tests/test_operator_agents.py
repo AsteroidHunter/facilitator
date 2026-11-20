@@ -22,6 +22,11 @@ would.
             running agent was started from one, or an agent is still starting,
             and removed when the operator starts again with none of those; the
             npm-cache and npm-logs folders old installs left are removed once
+  older     while a new pin's copy downloads, or after its download failed, a start
+            (new, picked up or brought back) runs on the newest older copy that is
+            whole, with no download of its own, and the tidying keeps that copy
+            until the new one is in; with no run set out for it, or no older copy,
+            a start installs as before
   found     only the operator's own stamped install is used: not an app's copy,
             not a checkout's hand-made install
   chosen    the record of setup's answers: written whole and private; choose
@@ -475,10 +480,10 @@ class Found(Scratch):
         entry = agents.KNOWN["claude"]
         self.assertNotIn("install", entry)
         lock = json.loads((agents.HERE / entry["package"] / "package-lock.json").read_text())
-        self.assertEqual(lock["packages"]["node_modules/@agentclientprotocol/claude-agent-acp"]["version"], "0.106.0")
-        self.assertEqual(lock["packages"]["node_modules/@anthropic-ai/claude-agent-sdk"]["version"], "0.3.322")
+        self.assertEqual(lock["packages"]["node_modules/@agentclientprotocol/claude-agent-acp"]["version"], "0.109.0")
+        self.assertEqual(lock["packages"]["node_modules/@anthropic-ai/claude-agent-sdk"]["version"], "0.3.328")
         pinned = json.loads((agents.HERE / entry["package"] / "package.json").read_text())
-        self.assertEqual(pinned["dependencies"], {"@agentclientprotocol/claude-agent-acp": "0.106.0"})
+        self.assertEqual(pinned["dependencies"], {"@agentclientprotocol/claude-agent-acp": "0.109.0"})
         for key, package in lock["packages"].items():
             if key:
                 self.assertTrue(package["resolved"].startswith("https://registry.npmjs.org/"), key)
@@ -502,12 +507,12 @@ class SignIn(Scratch):
     def test_an_api_key_is_refused(self):
         self.assertEqual(agents.read_sign_in(self.claude(API_KEY), self.env),
                          'Claude Code is signed in with "api_key", not a Claude plan, and Facilitator never uses '
-                         "API keys. Sign in with a Claude plan: run claude auth login.")
+                         "API keys. Sign in with a Claude plan in Settings, under Default orchestrator.")
 
     def test_signed_out_is_refused(self):
         self.assertEqual(agents.read_sign_in(self.claude(SIGNED_OUT), self.env),
-                         "Claude Code is not signed in on this machine. Sign in with a Claude plan: "
-                         "run claude auth login.")
+                         "Claude Code is not signed in on this machine. Sign in with a Claude plan "
+                         "in Settings, under Default orchestrator.")
         # exit 1 is signed out, whatever it printed
         self.assertTrue(agents.read_sign_in(self.claude({"out": "", "code": 1}), self.env)
                         .startswith("Claude Code is not signed in on this machine."))
@@ -597,15 +602,17 @@ class CodexSignIn(Scratch):
 
     def test_an_api_key_is_refused_though_it_exits_0(self):
         self.assertEqual(self.read(CODEX_API_KEY), "Codex is signed in with an API key, not ChatGPT, and Facilitator "
-                                                   "never uses API keys. Sign in with ChatGPT: run codex login.")
+                                                   "never uses API keys. Sign in with ChatGPT in Settings, under "
+                                                   "Default orchestrator.")
 
     def test_another_way_of_signing_in_is_refused(self):
         self.assertEqual(self.read({"err": "Logged in using access token\n", "code": 0}),
-                         'Codex is signed in another way ("access token"), not with ChatGPT. Sign in with ChatGPT: '
-                         "run codex login.")
+                         'Codex is signed in another way ("access token"), not with ChatGPT. Sign in with ChatGPT '
+                         "in Settings, under Default orchestrator.")
 
     def test_signed_out_and_a_chatgpt_line_with_a_failing_exit_are_refused(self):
-        signed_out = "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login."
+        signed_out = ("Codex is not signed in on this machine. Sign in with ChatGPT in Settings, under "
+                      "Default orchestrator.")
         self.assertEqual(self.read(CODEX_SIGNED_OUT), signed_out)
         self.assertEqual(self.read({"err": "Logged in using ChatGPT\n", "code": 1}), signed_out)
         self.assertEqual(self.read({"err": "", "code": 1}), signed_out)
@@ -737,10 +744,10 @@ class Choice(Scratch):
             self.choose()
         self.assertEqual(str(refused.exception),
                          "Neither Claude Code nor Codex can start on this machine. One of them is enough:\n"
-                         "- Claude Code is not signed in on this machine. Sign in with a Claude plan: run claude auth "
-                         "login.\n"
+                         "- Claude Code is not signed in on this machine. Sign in with a Claude plan in Settings, under "
+                         "Default orchestrator.\n"
                          "- Codex is signed in with an API key, not ChatGPT, and Facilitator never uses API keys. Sign in "
-                         "with ChatGPT: run codex login.")
+                         "with ChatGPT in Settings, under Default orchestrator.")
         self.assertEqual(refused.exception.kind, "sign-in")
 
     def test_no_node_for_either_is_one_reason_naming_both(self):
@@ -817,7 +824,8 @@ class Chosen(Scratch):
         with self.assertRaises(agents.AgentUnavailable) as refused:
             self.choose()
         self.assertEqual(str(refused.exception),
-                         "Claude Code is not signed in on this machine. Sign in with a Claude plan: run claude auth login.")
+                         "Claude Code is not signed in on this machine. Sign in with a Claude plan in Settings, "
+                         "under Default orchestrator.")
         self.assertEqual(self.codex_runs(), [])
         self.assertEqual(len(self.install_calls()), 1)      # Claude Code's, none for Codex
 
@@ -996,7 +1004,7 @@ class Command(Scratch):
         self.assertEqual(seen, [("claude", both, 2, True), ("codex", both, 2, True)])
 
     def test_a_yes_that_is_not_signed_in_is_told_after_its_copy_is_downloaded_and_exits_3(self):
-        self.signed_in["codex"] = (True, "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login.")
+        self.signed_in["codex"] = (True, "Codex is not signed in on this machine. " + agents.CODEX_FIX)
         code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
         self.assertEqual(code, 3)
         self.assertEqual(lines[-1], "\N{WARNING SIGN} Codex is not signed in on this machine. Sign in with ChatGPT: "
@@ -1018,7 +1026,7 @@ class Command(Scratch):
 
     def test_in_the_apps_setup_window_a_yes_that_is_not_signed_in_prints_nothing_and_exits_3(self):
         self.signed_in = {"claude": (False, None),
-                          "codex": (True, "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login.")}
+                          "codex": (True, "Codex is not signed in on this machine. " + agents.CODEX_FIX)}
         with mock.patch.dict(os.environ, {"FACILITATOR_INSTALL_FROM_APP": "1"}):
             code, lines = self.run_command("--claude", "y", "--codex", "y", "--folder", str(self.operator))
         # only the downloads are said; the app signs the person in itself
@@ -1036,7 +1044,7 @@ class Command(Scratch):
         self.assertEqual(code, 0)
 
     def test_only_the_agents_answered_yes_are_checked(self):
-        self.signed_in["codex"] = (True, "Codex is not signed in on this machine. Sign in with ChatGPT: run codex login.")
+        self.signed_in["codex"] = (True, "Codex is not signed in on this machine. " + agents.CODEX_FIX)
         code, lines = self.run_command("--claude", "y", "--codex", "n", "--folder", str(self.operator))
         self.assertEqual(code, 0)
         self.assertEqual([name for name, _ in self.asked], ["claude"])
@@ -1665,6 +1673,94 @@ class Tidy(Scratch):
         self.assertFalse(self.first.exists())
         self.assertTrue((self.second / PROGRAM).is_file())
 
+    def moved_on(self):
+        """The pin moves again (a pull): the folder its copy is to be installed in, which no download made yet."""
+        (self.package / "package-lock.json").write_text('{"lockfileVersion": 3, "pin": 3}\n')
+        return agents.pin_folder("fake", self.operator, agents.lock_sha256(self.package))
+
+    def test_the_older_copy_is_the_newest_one_that_is_whole_and_only_when_asked_for(self):
+        third = self.moved_on()
+        entry = self.table["fake"]
+        look = dict(name="fake", entry=entry, base=self.checkout, folder=self.operator)
+        self.assertIsNone(agents.installed(**look))
+        self.assertEqual(agents.installed(older=True, **look), self.second)
+        os.utime(str(self.second / agents.STAMP), (1000, 1000))      # the first was installed after the second
+        os.utime(str(self.first / agents.STAMP), (2000, 2000))
+        self.assertEqual(agents.installed(older=True, **look), self.first)
+        # never one that is not whole: a stamp that is not its own pin's, none, or no program
+        for broken in ("stamp-of-another-pin", "no-stamp", "no-program"):
+            self.first.joinpath("x").mkdir(exist_ok=True)
+            if broken == "stamp-of-another-pin":
+                (self.first / agents.STAMP).write_text("f" * 64 + "\n")
+            elif broken == "no-stamp":
+                (self.first / agents.STAMP).unlink()
+            else:
+                (self.first / agents.STAMP).write_text(self.first.name + "0" * 48 + "\n")
+                (self.first / PROGRAM).unlink()
+            self.assertEqual(agents.installed(older=True, **look), self.second, broken)
+        (self.second / agents.STAMP).unlink()
+        self.assertIsNone(agents.installed(older=True, **look))
+        # the new copy, once it is there, is the one found
+        agents.install("fake", entry, self.operator, self.checkout)
+        self.assertEqual(agents.installed(older=True, **look), third)
+
+    def test_a_start_runs_on_the_older_copy_while_the_new_one_downloads_and_after_it_fails(self):
+        third = self.moved_on()
+        installs = len(self.install_calls())
+        self.lanes.downloads.start(["fake"], quiet=["fake"])           # the run the operator set out: quiet
+        mine = self.running_from(None, launched=False)
+        began = time.monotonic()
+        self.lanes._await_copies("fake")       # a start does not wait for it
+        self.assertLess(time.monotonic() - began, 0.4)
+        # while it downloads
+        mine._launch(self.table)
+        self.assertEqual(mine.program_folder, str(self.second))
+        self.lanes.downloads.begin("fake")
+        mine._launch(self.table)
+        self.assertEqual(mine.program_folder, str(self.second))
+        # after it failed
+        self.lanes.downloads.failed("fake", "network")
+        self.lanes.downloads.end()
+        mine._launch(self.table)
+        self.assertEqual(mine.program_folder, str(self.second))
+        with mock.patch.object(agents, "launch_from", return_value=([], {}, None)) as launch:    # choose passes it on
+            agents.choose({"claude": self.table["fake"], "codex": self.table["fake"]}, self.env, self.checkout,
+                          self.operator, older=["claude"])
+            self.assertEqual([(c.args[0], c.kwargs["older"]) for c in launch.call_args_list], [("claude", True)])
+            launch.reset_mock()
+            agents.choose({"claude": self.table["fake"], "codex": self.table["fake"]}, self.env, self.checkout,
+                          self.operator)
+            self.assertEqual([(c.args[0], c.kwargs["older"]) for c in launch.call_args_list], [("claude", False)])
+        self.assertEqual(len(self.install_calls()), installs, "a start downloaded the new copy itself")
+        self.assertFalse(third.exists())
+        # and the tidying after it keeps that copy, though no agent is recorded as running from it
+        self.lanes.tidy()
+        self.assertTrue((self.second / PROGRAM).is_file())
+        self.assertFalse(self.first.exists())       # the one before it is no use
+        # once the new copy is ready, a start uses it
+        agents.install("fake", self.table["fake"], self.operator, self.checkout)
+        mine._launch(self.table)
+        self.assertEqual(mine.program_folder, str(third))
+        self.lanes.tidy()
+        self.assertFalse(self.second.exists(), "the older copy was kept after the new one was in")
+
+    def test_without_a_run_for_it_a_start_installs_the_new_copy_as_before(self):
+        third = self.moved_on()
+        installs = len(self.install_calls())
+        mine = self.running_from(None, launched=False)
+        mine._launch(self.table)        # no run of finish_installs set out the copy: nothing is stood in for
+        self.assertEqual(mine.program_folder, str(third))
+        self.assertEqual(len(self.install_calls()), installs + 1)
+
+    def test_with_no_older_copy_a_start_installs_even_when_it_may_use_one(self):
+        third = self.moved_on()
+        shutil.rmtree(str(self.first))
+        shutil.rmtree(str(self.second))
+        installs = len(self.install_calls())
+        _, _, where = agents.launch_from("fake", self.table, self.env, self.checkout, self.operator, older=True)
+        self.assertEqual(where, third)
+        self.assertEqual(len(self.install_calls()), installs + 1)
+
     def test_a_start_that_installs_a_new_pin_leaves_a_running_agents_folder_alone(self):
         self.lanes._running["other"] = self.running_from(self.first)
         self.install_control(claude=self.claude_text(API_KEY))      # installed, then refused
@@ -1712,7 +1808,8 @@ class Operator(Scratch):
         self.assertEqual(self.install_calls()[0]["cwd"], str(self.pin_folder()))
         notes = "\n".join(self.notes)
         self.assertIn('did not start an agent (lane work): Claude Code is signed in with "api_key", not a Claude plan, '
-                      "and Facilitator never uses API keys. Sign in with a Claude plan: run claude auth login.", notes)
+                      "and Facilitator never uses API keys. Sign in with a Claude plan in Settings, under Default orchestrator.",
+                      notes)
         # the card it would answer is on a board that is not there here
         self.assertIn("could not answer a card with why the agent did not start (lane work)", notes)
         self.assertIsNone(self.lanes.record.get("work"))

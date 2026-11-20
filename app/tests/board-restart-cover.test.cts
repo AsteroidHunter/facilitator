@@ -19,6 +19,7 @@ const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 const BOARD = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
+const AWAY = ["Your board isn't answering", "Trying again …"];
 const RESTART = ["Your board is restarting …", "Back in a moment"];
 const UPDATED = ["Facilitator was updated.", "Reloading …"];
 
@@ -92,6 +93,9 @@ function board(){
   const body = node();
   const listeners: Record<string, (() => void)[]> = {};
   const kept = new Map<string, string>();
+  // the Mac's connection, which the browser says is gone only when it is, and the events it fires
+  const nav = { onLine: true };
+  const windowListeners: Record<string, (() => void)[]> = {};
   const answers: ({ fail: Error } | { run: string; code: string; same?: boolean; update?: { running: boolean } })[] = [];
   const state = { reloads: 0, narrow: false, unsaved: false, offline: false, update: "shut" };
   const offlineLine = { textContent: "" };
@@ -109,13 +113,15 @@ function board(){
     // the update's pop-up and progress (updateView): a reading saying an update runs puts the progress up
     updates: { mode: () => state.update, see(update: { running?: boolean } | undefined){ if (update?.running) state.update = "work"; } },
     onboard: { frame: null },
-    window: { macPhoneHost: { active: () => state.narrow } },
+    navigator: nav,
+    window: { macPhoneHost: { active: () => state.narrow }, addEventListener(type: string, fn: () => void){ (windowListeners[type] ||= []).push(fn); } },
     fileNavUnsaved: () => state.unsaved,
     h: (_tag: string, cls?: string | null, text?: string) => node(cls || "", text ?? ""),
     makeCardSpinner: () => node("cardspin"),
     SPIN_FRAMES: ["|", "/", "-", "\\"], SPIN_STEP_MS: 180,
     sessionStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, String(v)); } },
-    location: { reload: () => { state.reloads++; } },
+    // the Mac board is on the Mac's own address, which reaches the board with no network
+    location: { hostname: "127.0.0.1", reload: () => { state.reloads++; } },
     setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, setInterval: c.setInterval, clearInterval: c.clearInterval,
     Date: { now: c.now },
     noteDoing(){}, curtainTrouble(){}, curtainDrawn(){}, curtain: null, els: {}, miniEls: {}, sentAskHeld(){},
@@ -141,7 +147,8 @@ function board(){
   const p = ctx.probe as { restart: CoverApi; poll(): Promise<void>; BOARD_RELOAD_MARK: string; refused(): Error };
   const cover = () => body.kids.find(k => k.id === "restarting")!;
   return {
-    c, p, state, kept, document, watched, frame: () => new HTMLIFrameElement(),
+    c, p, state, kept, document, watched, nav, frame: () => new HTMLIFrameElement(),
+    windowFire: (type: string) => { for (const fn of windowListeners[type] || []) fn(); },
     on: () => cover().classList.contains("on"),
     lines: () => cover().firstElementChild!.kids.map(k => k.text),
     fire: (type: string) => { for (const fn of listeners[type] || []) fn(); },
@@ -159,7 +166,7 @@ test("the board's readings bring the cover up after two not answered, and a lock
   assert.equal(b.on(), false, "the lock's refusal was counted as the board away");
   await b.read({ fail: new TypeError("Failed to fetch") });
   assert.equal(b.on(), true);
-  assert.deepEqual(b.lines(), RESTART);
+  assert.deepEqual(b.lines(), AWAY);
   // the board's own line about it is unchanged: three in a row
   assert.equal(b.state.offline, true);
   b.c.advance(5000);
@@ -168,10 +175,55 @@ test("the board's readings bring the cover up after two not answered, and a lock
   // a restart quicker than two readings: an answer from another run
   await b.read({ run: "E2", code: "A" });
   assert.equal(b.on(), true, "a new run of the board went unseen");
+  assert.deepEqual(b.lines(), RESTART, "a run the page heard change was not named a restart");
   b.c.advance(1000);
   await b.read({ run: "E2", code: "A", same: true });
   assert.equal(b.on(), false);
   assert.equal(b.state.reloads, 0);
+});
+
+test("readings the board did not answer never say it is restarting: the page does not know why", async () => {
+  const b = board();
+  await b.read({ run: "E1", code: "A" });
+  for (let i = 0; i < 6; i++){
+    await b.read({ fail: new TypeError("Failed to fetch") });
+    if (i >= 1){
+      assert.equal(b.on(), true);
+      assert.deepEqual(b.lines(), AWAY);
+      assert.doesNotMatch(b.lines().join(" "), /restart/i, "a reason the page cannot know was given");
+    }
+  }
+  // the same run answers again: the cover fades on the words it had
+  b.c.advance(5000);
+  await b.read({ run: "E1", code: "A", same: true });
+  assert.equal(b.on(), false);
+  assert.deepEqual(b.lines(), AWAY, "the words changed as the cover went");
+  // the board's own page names a restart only where it knows of one: a reading that names another run
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  assert.deepEqual(b.lines(), AWAY);
+  await b.read({ run: "E2", code: "A" });
+  assert.deepEqual(b.lines(), RESTART);
+});
+
+test("a Mac with no Wi-Fi keeps the board's words: its page reaches the board on its own address, with no network", async () => {
+  const b = board();
+  await b.read({ run: "E1", code: "A" });
+  b.nav.onLine = false;
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  await b.read({ fail: new TypeError("Failed to fetch") });
+  assert.equal(b.on(), true);
+  assert.deepEqual(b.lines(), AWAY, "the board's page said the Mac was offline when it is the board that did not answer");
+  b.windowFire("offline");
+  assert.deepEqual(b.lines(), AWAY);
+  b.nav.onLine = true;
+  b.windowFire("online");
+  assert.deepEqual(b.lines(), AWAY);
+  // the board answers: the cover goes on its second, the connection coming and going changing nothing
+  b.c.advance(5000);
+  await b.read({ run: "E1", code: "A", same: true });
+  b.windowFire("online");
+  assert.equal(b.on(), false, "the connection returning kept the cover up");
 });
 
 test("a new mark of the board page's files reloads it once, after the lines, under a key of its own", async () => {

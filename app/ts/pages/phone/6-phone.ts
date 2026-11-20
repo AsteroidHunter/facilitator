@@ -6,12 +6,13 @@
 // long it takes and nothing keeps an older copy, so one missing here failed: the line
 // dropped part of the way through it, or the bridge answered with an error.
 // Starting without it only breaks, with the globe still turning over a page
-// nothing can take it down from, so the white "server down" screen takes the
-// page instead and counts to its next try. A try asks for the files that failed
+// nothing can take it down from, so the white screen (the board is not answering,
+// as its words say) takes the page instead and counts to its next try. A try asks for the files that failed
 // (or, when none did, for the page), and when the Mac answers it reloads, which
 // asks for every file again. An error thrown anywhere before the first board is
-// drawn puts up the same screen; once a board has been drawn the page works and
-// the screen goes. A picture or script that failed to load carries no message,
+// drawn puts up the same screen, saying the page did not start, since the board
+// that sent it answered; once a board has been drawn the page works and the screen
+// goes. A picture or script that failed to load carries no message,
 // and the browser's own ResizeObserver complaint is routine (card-report.js
 // lists it): neither is the page breaking. Rejected promises are not counted
 // either, since a call to the Mac that fails on a bad line is not an error in
@@ -22,6 +23,19 @@ const lostFiles = [
   ["/compose-format.js", typeof ComposeFormat],
 ].filter(([, kind]) => kind === "undefined").map(([file]) => file);
 let pageRetry: DownRetry | null = null;
+// what the page knows beyond the board not answering, for the white screen's words:
+// "page" (its own script threw before the first board), "signin" or "refused" (the
+// board answered and turned it away). null is the board not answering. the phone having
+// no connection comes before them all (downFace), since nothing else can be told then
+let downWhy: string | null = null;
+// whether the page has no connection and needs one to reach the board: the Mac's own address
+// (the Mac board's window, and the phone page in its narrow view) is reached with no network
+function downOffline(){
+  return navigator.onLine === false && !/^(localhost|127\.[\d.]+|\[::1\])$/.test(location.hostname);
+}
+function downFace(){
+  downWords(document.getElementById("serverdown")!, downOffline() ? "phone" : downWhy || "board");
+}
 // drewBoard is declared further down; until the script has got there it cannot
 // be read, and no board has been drawn
 function boardDrawn(){
@@ -45,6 +59,8 @@ function pageBroken(){
     document.addEventListener("visibilitychange", () => { if (!document.hidden) pageRetry!.now(); });
     addEventListener("online", () => pageRetry!.now());
   }
+  if (!lostFiles.length) downWhy = "page";
+  downFace();
   document.body.classList.add("down");
   pageRetry.start();
 }
@@ -52,11 +68,15 @@ function pageBroken(){
 function pageMended(){
   if (!pageRetry) return;
   pageRetry.stop();
+  downWhy = null;
   document.body.classList.remove("down");
 }
 addEventListener("error", event => {
   if (event.message && !/^ResizeObserver loop/.test(event.message)) pageBroken();
 });
+// the screen's words follow the connection while it is up
+addEventListener("online", downFace);
+addEventListener("offline", downFace);
 if (lostFiles.length){
   pageBroken();
   throw new Error("the page's shared files did not load: " + lostFiles.join(", "));
@@ -130,6 +150,8 @@ async function signOut(){
     } catch (_) {}
     try { for (const key of ["pendops", "selbox", "activeproj", "homeopen", LAST_CARDS_KEY]) localStorage.removeItem(key); } catch (_) {}
     try { for (const key of await caches.keys()) if (key.startsWith("facilitator-m-")) await caches.delete(key); } catch (_) {}
+    // and the cards kept between opens (THE CARDS KEPT BETWEEN OPENS, below), none kept again by this page
+    try { await copyEnd(); } catch (_) {}
     location.replace("/m");
   } catch (_) {
     note.textContent = "Could not sign out. Check your connection and try again.";
@@ -1629,7 +1651,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     const files = trayMessage(el, "");
     const held = wordsHeldTake(el.ta, typed => [files, typed].filter(Boolean).join("\n\n"));
     const grey = phoneDictation.heard(to);   // before wait, which takes the faint words
-    const press = wordsHeldMessage(held, grey);
+    const press = wordsHeldMessage(held, grey, phoneDictation.pending(to));
     // where the card stands at the press: the message goes where the card is put during the wait
     const place = sectionShown(id);
     const saved = sentCurseFree(press.text);
@@ -1810,8 +1832,12 @@ function createCard(e?: Event){
 // older replies: histList, histExit and histStep are shared with the desktop in
 // card-logic.js
 
-// Older servers omit olderReplies from the phone state. Ask for the selected
-// card's actual history once per revision of its replies, including notes.
+// The selected card's history is asked for as soon as the card is selected and
+// again whenever its replies change, including notes, the way the desktop does
+// (syncDesktopHistoryAvailability), so a press steps through a list the page
+// already holds rather than waiting on the board. The marks come from the
+// olderReplies count the board sends; older servers omit it, and then the list
+// itself is the count.
 function syncPhoneHistory(b: PhoneBox | undefined){
   const el = b && els[b.id];
   if (!el) return;
@@ -1824,13 +1850,13 @@ function syncPhoneHistory(b: PhoneBox | undefined){
   }
   if (Number.isFinite(b.olderReplies)) el.historyCount = b.olderReplies;
   el.box.classList.toggle("hashist", (el.historyCount || 0) > 0);
-  if (el.historyCount !== null || el.historyRequest || b.id !== selectedId) return;
+  if (el.historyCount === 0 || b.id in histCache || el.historyRequest || b.id !== selectedId) return;
   const request = histList(b.id);
   el.historyRequest = request;
   request.then(list => {
     if (els[b.id] !== el || el.historyRequest !== request) return;
     el.historyRequest = null;
-    if (list === HIST_UNKNOWN) return; // An unchanged successful poll can retry.
+    if (list === HIST_UNKNOWN || el.historyCount !== null) return; // A failed read is asked again on the next poll.
     el.historyCount = list.length;
     el.box.classList.toggle("hashist", list.length > 0);
   });
@@ -2600,9 +2626,11 @@ function setHome(on: boolean){
   if (!homeOpen) cardTrailSaw();   // the card the board comes back to is a step; home is none
 }
 // the house is a place, like a tab: pressing it while home is up changes
-// nothing, unless the panel could not be loaded, when it asks again
+// nothing, unless the panel could not be loaded, when it asks again. coming to
+// home turns the squid in the dock once (squidHome, card-logic.js); only this
+// press does, so a page that loads on home or is put back on it does not
 house.addEventListener("click", () => {
-  if (!homeOpen) setHome(true);
+  if (!homeOpen){ setHome(true); squidHome(); }
   else if (!homePanel) homeShow();
 });
 // put back once the whole script has run, as the board does, unless a
@@ -2658,7 +2686,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
     const marks = rowMarks(b, s, busy);
     const age = busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b));
     const ag = state.agents?.[b.project];
-    const eng = b.agent || (ag ? (ag.alive ? ag.name : "offline") : "");
+    const eng = agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : "");
     const kid = shape?.get(b.id) || null;
     let part = rows.get(b.id);
     if (!part){
@@ -2704,7 +2732,9 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
     kept.none = h("div", "tempty", view === "done" ? "no done chats yet" : view === "docked" ? "no docked chats yet" : view === "deferred" ? "no deferred chats yet" : "no open chats here");
     pane.appendChild(kept.none);
   }
-  if (keep != null) pane.scrollTop = keep;
+  // a section the sheet is not drawing (tikDrawSections, card-logic.js) is out of layout and
+  // reads 0 from its scroll place, which is not to be written back over the place it keeps
+  if (keep != null && (pane.classList.contains("tikon") || !pane.parentElement?.classList.contains("tikcut"))) pane.scrollTop = keep;
   return spin;
 }
 const phonePanes = new WeakMap<Element, PhonePane>();   // section -> { rows: card id -> the row's parts, none: its empty note }
@@ -2784,6 +2814,9 @@ function renderTickets(state: PhoneBoard, action = "state", shown = ticketsShown
         const pane = sheet.querySelector('.tikpane[data-view="' + name + '"]');
         if (pane && paintPhonePane(pane, pool.filter(b => viewFilterFor(b, name)) as PhoneBox[], name, state, touch)) spin = true;
       }
+      // rows that came, went or moved are marked again; until the rows' size is known none is marked
+      if (farStride) markAllFarRows(began);
+      else measureFarRowsLater();
       if (spin) syncSpinner();
       if (began) endPhoneTrace(trace, { action, part: "tickets" });
     }
@@ -2792,6 +2825,76 @@ function renderTickets(state: PhoneBoard, action = "state", shown = ticketsShown
     if (tikTravelIntent == null && tikShownView !== curView()) moveTicketSheet(curView(), false);
   } finally { if (timing) tracePhone("jobEnd", timing); }
 }
+// ---- the rows far from where a section is scrolled -----------------------------------
+// every row of all four sections stays in the page, and drawing them all is what made the
+// first trip to Done after a load slow: the style and layout of about 6,700 elements in one
+// frame. a row more than FAR_ABOVE list heights above where its section is scrolled to, or
+// more than FAR_BELOW below it, is marked .far, and the stylesheet (m.html) keeps what is
+// inside it out of style, layout and paint. the row keeps its box and its fixed size, so
+// everything that walks, measures or scrolls to rows reads what it always read. a row that
+// is not marked is drawn as it was, so a mark that is missed or late costs a drawing and
+// never leaves a ticket empty. a section's marks follow its scroll, its rows as they come,
+// go and move (renderTickets), the section about to be drawn (tikBeforeDraw,
+// card-logic.js), which is out of layout and is marked at the place it was left at, and
+// the list's height and the section once it is drawn, read before the frame is painted
+const FAR_ABOVE = 1.5, FAR_BELOW = 2.5;
+let farStride = 0, farPad = 0, farWell = 0, farWaiting = false;   // a row and its gap, a section's top padding and the list's height in px; 0 until measured
+const farPlace = new WeakMap<Element, number>();   // section -> where it was last seen scrolled to
+const farKept = new WeakMap<Element, string>();    // section -> the marks it holds: its first and last drawn row, and its row count
+// a section the sheet draws, or any section while the sheet is not cutting them (tikDrawSections, card-logic.js)
+function paneDrawn(pane: Element){
+  return pane.classList.contains("tikon") || !pane.parentElement?.classList.contains("tikcut");
+}
+// one section's marks. `again` marks every row, for rows that came, went or moved; without it a section
+// whose drawn stretch is the one it was marked for is left alone
+function markFarRows(pane: Element, again = false){
+  if (!farStride) return;
+  // a section out of layout reads 0 from its scroll place, so the place it was left at stands for it
+  if (paneDrawn(pane)) farPlace.set(pane, pane.scrollTop);
+  const at = farPlace.get(pane) || 0;
+  const first = Math.floor((at - FAR_ABOVE * farWell - farPad) / farStride);
+  const last = Math.ceil((at + FAR_BELOW * farWell - farPad) / farStride);
+  const nodes = pane.children, kept = first + " " + last + " " + nodes.length;
+  if (!again && farKept.get(pane) === kept) return;
+  farKept.set(pane, kept);
+  for (let i = 0; i < nodes.length; i++){
+    // in Doing a question card's row stands in a .qkid, the same height as the row
+    const row = nodes[i].classList.contains("trow") ? nodes[i] : nodes[i].firstElementChild;
+    if (!row || !row.classList.contains("trow")) continue;
+    const far = i < first || i > last;
+    if (row.classList.contains("far") !== far) row.classList.toggle("far", far);
+  }
+}
+function markAllFarRows(again = false){
+  for (const pane of document.querySelectorAll("#tiksheet > .tikpane")) markFarRows(pane, again);
+}
+// a row's pitch, a section's top padding and the list's height, read off a section that is drawn
+function measureFarRows(){
+  const well = document.getElementById("tiklist");
+  if (!well) return false;
+  const pane = Array.from(document.querySelectorAll<HTMLElement>("#tiksheet > .tikpane")).find(p => paneDrawn(p) && p.querySelector(".trow"));
+  const row = pane?.querySelector<HTMLElement>(".trow");
+  if (!pane || !row || !row.offsetHeight) return false;
+  // the row's size as laid out, a fraction of a pixel where the page is scaled, and not
+  // offsetHeight, which rounds it and puts the last of a thousand rows hundreds of pixels out
+  const style = getComputedStyle(pane);
+  farStride = (parseFloat(getComputedStyle(row).height) || row.offsetHeight) + (parseFloat(style.rowGap) || 0);
+  farPad = parseFloat(style.paddingTop) || 0;
+  farWell = well.clientHeight || innerHeight;
+  return true;
+}
+// the rows' size is read once the list has been drawn, after the work that drew it and
+// never in the middle of it: read there, it forced a whole layout in the middle of the
+// open's commit and made the first open about four times slower
+function measureFarRowsLater(){
+  if (farWaiting) return;
+  farWaiting = true;
+  setTimeout(() => {
+    farWaiting = false;
+    if (measureFarRows()) markAllFarRows(true);
+  }, 0);
+}
+// ---- end of the far rows ------------------------------------------------------------
 // each button writes the view of the project being looked at, and nothing else:
 // another project keeps whatever view was chosen for it, and one that has never
 // been given a view opens on doing
@@ -3500,6 +3603,37 @@ for (const pane of document.querySelectorAll<HTMLElement>(".tikpane")){
   read();
 }
 
+// ---- the far rows' wiring (their marks are made by the code beside renderTickets) ------
+for (const pane of document.querySelectorAll<HTMLElement>(".tikpane")){
+  pane.addEventListener("scroll", () => markFarRows(pane), { passive: true });
+}
+tikBeforeDraw = () => markAllFarRows();
+// a new window size or text size is a new pitch and a new list height. read at once, since
+// the marks made for the old ones could leave a row on screen undrawn; a list with nothing to
+// measure (a box face stands in it) draws every row again until it is measured
+addEventListener("resize", () => {
+  if (measureFarRows()){ markAllFarRows(true); return; }
+  farStride = 0;
+  for (const row of document.querySelectorAll("#tiksheet .trow.far")) row.classList.remove("far");
+});
+// read after the layout that made them and before the frame is painted: the list's own height,
+// which changes with no window resize of its own (a window resized while the list was shut is
+// fitted as the list opens, fitList), and a section as it comes into layout, which can stand at
+// another scroll place than the one it was left at (one that lost rows out of layout comes
+// back clamped to its new end). either, marked late, left tickets empty on screen. a list with
+// no height (a box face stands in it) keeps its marks until it is laid out again
+if (window.ResizeObserver){
+  const well = document.getElementById("tiklist");
+  const sized = new ResizeObserver(entries => {
+    const height = well ? well.clientHeight : 0;
+    if (!farStride || !height) return;
+    if (height !== farWell){ farWell = height; markAllFarRows(true); return; }
+    for (const entry of entries) if (entry.target !== well) markFarRows(entry.target);
+  });
+  if (well) sized.observe(well);
+  for (const pane of document.querySelectorAll(".tikpane")) sized.observe(pane);
+}
+
 // the list opens on the card on screen, by a tap on the ticket circle, a key
 // or a pull from the left edge, and whichever way the card was reached: a
 // [[link]], back or forward, a swipe or a notification. as the list comes on
@@ -3937,7 +4071,8 @@ function liftCurtain(){
   startupLifted = true;
   curtain.style.pointerEvents = "none";   // the fade must not eat the first tap
   curtain.style.opacity = "0";            // the sheet above states the transition this rides
-  setTimeout(() => curtain.remove(), LOAD_FADE_MS);
+  // the squid in the dock turns once, as the board shows (squidSpin, card-logic.js)
+  setTimeout(() => { curtain.remove(); squidSpin(); }, LOAD_FADE_MS);
 }
 // a reading failed. only the readings BEFORE the first drawn board are the
 // curtain's business: once a board is on screen the connection was made, and a
@@ -4066,6 +4201,10 @@ function webFacesLanded(){
 // still growing while its pictures decode and while the safe-area insets settle.
 // Runs once per load; later readings change the board, not the startup.
 async function startupRendered(){
+  // a browser tab has no curtain to wait for, so the squid in the dock turns as the
+  // board is first drawn; an installed window's turns as the curtain goes (liftCurtain).
+  // squidSpin turns it once a load, so the later readings that come here do nothing
+  if (!curtain || !curtain.isConnected) squidSpin();
   if (startupLifted || startupDrew || !curtain) return;
   startupDrew = true;
   // THE ROW THE READER WILL TYPE IN HAS TWO FACES. With the typed-formatting
@@ -4373,9 +4512,9 @@ let opening = true, openedAt = Date.now();
    that the worker's own down screen runs, kept as the same text
    (tests/phone-server-down-retry.test.cjs): change both.
 
-   Under the words the line reads "Retrying in 3 seconds", then 2, then
+   Under the words the line reads "Trying again in 3 seconds", then 2, then
    "1 second", a second apart. Just before zero the "in N seconds" fades out and
-   the spinner fades in to the left of "Retrying" (the CSS fade is FADE_MS), and
+   the spinner fades in to the left of "Trying again" (the CSS fade is FADE_MS), and
    at zero ask() makes the try. A try that is answered resolves true and the
    screen goes; one that is not resolves false and the count starts again, once
    the spinner has made at least one whole turn, so a try refused at once is
@@ -4412,6 +4551,36 @@ function downRetry(line: Element, ask: () => Promise<boolean>): DownRetry{
     now(){ if (on && !trying) run(); },
   };
 }
+/* THE WHITE SCREEN'S WORDS. A copy of the function in m-sw.js that the worker's own
+   down screen runs, kept as the same text (tests/phone-server-down-retry.test.cjs):
+   change both.
+
+   The screen says what its page knows and nothing more. mode is "board" (the board
+   did not answer, whatever the cause), "phone" (the device has no connection:
+   navigator.onLine is false, which says so for certain, on a page that reaches the
+   board over the network), "page" (the page's own script threw before its first
+   board, the board having sent it), "signin" (the board answered that the sign-in
+   is not taken, and a reopened app signs in again) or "refused" (a reading was
+   answered with a 403, which no route of the board gives a reading: what refused
+   it is not known, and nothing the person can do is known to help, so it says
+   only that, and goes on trying). A screen that waits on the person or the
+   connection, and not on a count, has no count and no spinner (.still). Lines that
+   wait end with "…" and no full stop. */
+function downWords(screen: Element, mode: string){
+  const again = "Trying again";
+  const words: Record<string, string[]> = {
+    board: ["Your board isn't answering", again],
+    phone: ["Your phone is offline", "Waiting for a connection …"],
+    page: ["This page didn't start", again],
+    signin: ["This phone needs to sign in again", "Close the app and open it again"],
+    refused: ["This phone's request was refused", again],
+  };
+  const says = words[mode] || words.board;
+  const first = screen.querySelector("p")!.lastChild!, second = screen.querySelector(".retry")!.childNodes[1];
+  first.textContent = says[0];
+  second.textContent = says[1];
+  screen.classList.toggle("still", mode === "phone" || mode === "signin");
+}
 // a try is one reading, answered when the screen has gone with it
 const downCount = downRetry(document.querySelector("#serverdown .retry")!,
   () => document.hidden ? Promise.resolve(false) : poll().then(() => !document.body.classList.contains("down")));
@@ -4438,15 +4607,35 @@ function signinEnded(){
 }
 function linkDown(asked: number, response: Response | null){
   if (response && response.status === 401 && signinEnded()) return;
-  // an answer that refuses is still an answer: the board is there
-  if (response && (response.status === 401 || response.status === 403)){ linkUp(asked); return; }
-  if (opening && asked >= openedAt && !document.body.classList.contains("down")){
-    document.body.classList.add("down");
-    downCount.start();
+  // an answer that refuses is still an answer: the board is there. but with no board drawn yet,
+  // a page the board turns away again (a sign-in it no longer takes after the page has opened
+  // itself once more, or a refusal) has nothing to show, so the white screen says which, and
+  // goes when a reading is taken
+  if (response && (response.status === 401 || response.status === 403)){
+    if (opening && asked >= openedAt && !macHost && !boardDrawn()){
+      downWhy = response.status === 401 ? "signin" : "refused";
+      downFace();
+      if (!document.body.classList.contains("down")){
+        document.body.classList.add("down");
+        downCount.start();
+      }
+      return;
+    }
+    linkUp(asked);
+    return;
+  }
+  if (downWhy === "signin" || downWhy === "refused") downWhy = null;
+  if (opening && asked >= openedAt){
+    downFace();
+    if (!document.body.classList.contains("down")){
+      document.body.classList.add("down");
+      downCount.start();
+    }
   }
 }
 function linkUp(asked: number){
   if (asked >= openedAt) opening = false;
+  if (downWhy !== "page") downWhy = null;
   document.body.classList.remove("down");
   downCount.stop();
 }
@@ -4498,8 +4687,13 @@ async function readingText(r: Response, abort: AbortController){
 // delta is that revision), brings the cards that changed since then and no
 // others: the ids gone since (gone), where each new card sits (after, its id
 // to the id before it, "" for the first), how many cards there are (count),
-// and the whole order (ids) only when the rest cannot rebuild it. The board
-// plays this same rebuild before it answers (server.py _phone_delta).
+// and the whole order (ids) only when the rest cannot rebuild it. The page holds
+// the reading it names either because it has drawn it, or because it kept the
+// cards of one between opens (THE CARDS KEPT BETWEEN OPENS, below). The board
+// keeps no order for each revision (server.py PhoneJournal): its cards are only
+// ever added and removed, so a new card is put after the card before it in the
+// board's order now, and the answer carries a mark of that order (orderMark)
+// which the order rebuilt here must match, as it must match the count.
 //
 // The page is handed a fresh copy of every card, as a whole reading always
 // handed it fresh cards: a pass writes into its cards (a tap held on a card,
@@ -4507,6 +4701,16 @@ async function readingText(r: Response, abort: AbortController){
 // cards kept here, as the board sent them, never see those writes. null when a
 // lean reading does not fit what is held: none of it is drawn, and the whole
 // board is asked for again
+//
+// A mark of the order of the cards, which the board works out the same way
+// over the same ids (server.py _order_mark): FNV-1a over the ids joined by a
+// line break
+function orderMark(ids: string[]){
+  const text = ids.join("\n");
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++){ h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
 function mergeReading(held: ServedCards | null, data: PhoneState): ServedCards | null{
   const list = Array.isArray(data.boxes) ? data.boxes : [];
   const epoch = typeof data.epoch === "string" ? data.epoch : null;
@@ -4527,6 +4731,10 @@ function mergeReading(held: ServedCards | null, data: PhoneState): ServedCards |
   for (const b of list){
     cards.set(b.id, b);
     if (Array.isArray(data.ids) || !Object.prototype.hasOwnProperty.call(after, b.id)) continue;
+    // a card the board says is new and the page holds (one that came back, or came on the
+    // board at a revision this page's reading was made at) is taken out and put where it now is
+    const was = order.indexOf(b.id);
+    if (was >= 0) order.splice(was, 1);
     const before = after[b.id];
     const at = before === "" ? 0 : order.indexOf(before) + 1;
     if (at === 0 && before !== "") return null;
@@ -4536,7 +4744,142 @@ function mergeReading(held: ServedCards | null, data: PhoneState): ServedCards |
   const count = data.count;
   if (order.length !== count || cards.size !== count || new Set(order).size !== count ||
       !order.every(id => cards.has(id))) return null;
+  if (typeof data.orderMark === "string" && orderMark(order) !== data.orderMark) return null;
   return { rev: data.rev, epoch, cards, order, boxes: order.map(id => ({ ...cards.get(id)! })) };
+}
+// THE CARDS KEPT BETWEEN OPENS, AND WHY NONE OF THEM IS EVER DRAWN ON THEIR OWN.
+//
+// An open of the app holds nothing, so its first reading was the whole board:
+// about 570 KB sent, seconds on a phone's link, of which almost every card is as
+// the last open left it. So the page keeps the cards of the reading it holds, as
+// the board sent them, text included, in the board's order, with the revision and
+// the board's run, in its own IndexedDB (COPY_DB), and the next open names that
+// reading to the board (held and delta in the query), which answers with the
+// cards that changed since it, from the journal it keeps of its run
+// (server.py PhoneJournal). The answer is laid over the kept cards by
+// mergeReading, and that is what is drawn: the same cards, fields, order and
+// sections a whole reading would have drawn. Nothing is drawn from the kept
+// copy itself, and the startup screen waits for the board's answer as it always
+// did, so a copy shortens the download and can never make a start look connected
+// when it is not.
+//
+// It is kept when the app goes to the background and when the page unloads
+// (keepCopy), not after each reading: the board can build on any reading its run
+// made, so a copy that is not the newest is no less right. It is written in one
+// transaction, so a half-written copy is never there to be read. It is the page's
+// own: sent nowhere, never written to a report (a failure here is reported in
+// fixed words and never by the text that failed), and wiped at sign out, when a
+// reading is answered with a 401 (the sign-in ended) or a 403, on the sign-in
+// page (m-gate.html), and with the rest of the page's data.
+//
+// Any doubt throws it away and reads the whole board: a copy of another page's
+// code (its format is made from the code that writes, reads and lays it over),
+// another address, or that does not parse or holds an id twice; a reading that
+// does not fit it; a write that failed. The Mac's narrow view keeps none: its
+// board is the Mac's own.
+const COPY_DB = "facilitator-m-copy", COPY_STORE = "board", COPY_KEY = "copy";
+const COPY_WAIT_MS = 400;   // the most the first reading waits for the kept copy to be read
+let heldCopy: KeptCopy | null = null;   // the copy the first reading is built on, until a reading has been answered
+let copyOff = false;                    // signed out, or refused: nothing is kept again until the page is opened anew
+let copySaved: ServedCards | null = null, copyAwaited = false;
+// the format: a mark of the code that makes a kept copy, reads it and lays a
+// reading over it, so a copy made by other code is never read by this
+function copyFormat(){
+  let h = 0x811c9dc5;
+  for (const text of [copyRecord, copyCards, mergeReading, orderMark].map(String))
+    for (let i = 0; i < text.length; i++){ h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return "1." + (h >>> 0).toString(16);
+}
+function copyRecord(s: ServedCards): KeptCopy{
+  return { format: copyFormat(), origin: location.origin, rev: s.rev, epoch: s.epoch!,
+           text: JSON.stringify(s.order.map(id => s.cards.get(id))) };
+}
+// the kept cards as a reading held, or null when they do not parse or are not a list of cards
+// with an id each, once each. a failure says nothing of the text it failed on
+function copyCards(rec: KeptCopy): ServedCards | null{
+  try {
+    const list: unknown = JSON.parse(rec.text);
+    if (!Array.isArray(list)) return null;
+    const cards = new Map<string, PhoneBox>(), order: string[] = [];
+    for (const b of list){
+      if (!b || typeof b !== "object" || typeof b.id !== "string" || cards.has(b.id)) return null;
+      cards.set(b.id, b); order.push(b.id);
+    }
+    return { rev: rec.rev, epoch: rec.epoch, cards, order, boxes: [] };
+  } catch (_) { return null; }
+}
+function copyUsable(rec: unknown): rec is KeptCopy{
+  const r = rec as Partial<KeptCopy> | null;
+  return !!r && typeof r === "object" && r.format === copyFormat() && r.origin === location.origin &&
+    Number.isSafeInteger(r.rev) && r.rev! >= 0 && typeof r.epoch === "string" && r.epoch !== "" &&
+    typeof r.text === "string";
+}
+function copyOpen(){
+  return new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open(COPY_DB, 1);
+    open.onupgradeneeded = () => { open.result.createObjectStore(COPY_STORE); };
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+    open.onblocked = () => reject(new Error("blocked"));
+  });
+}
+// one transaction on the copy's store: work gets the store and a setter for the value the call
+// answers with once the transaction has completed
+async function copyRun<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore, give: (value: T) => void) => void){
+  const db = await copyOpen();
+  try {
+    return await new Promise<T | undefined>((resolve, reject) => {
+      const tx = db.transaction(COPY_STORE, mode);
+      let result: T | undefined;
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+      work(tx.objectStore(COPY_STORE), value => { result = value; });
+    });
+  } finally { db.close(); }
+}
+// the copy thrown away: the whole database, so nothing of it is left. answers when it is gone,
+// or after two seconds, or when something else holds it open (it goes when that lets go)
+function copyDrop(){
+  return new Promise<void>(resolve => {
+    heldCopy = null;
+    if (typeof indexedDB === "undefined") return resolve();
+    try {
+      const del = indexedDB.deleteDatabase(COPY_DB);
+      del.onsuccess = del.onerror = del.onblocked = () => resolve();
+    } catch (_) { resolve(); }
+    setTimeout(resolve, 2000);
+  });
+}
+// the copy thrown away for good: the sign-in ended or the app was signed out, so none is
+// kept again by this page
+function copyEnd(){
+  copyOff = true;
+  return copyDrop();
+}
+async function copyLoad(){
+  if (macHost || typeof indexedDB === "undefined") return;
+  try {
+    const rec = await copyRun<unknown>("readonly", (store, give) => {
+      store.get(COPY_KEY).onsuccess = event => give((event.target as IDBRequest).result);
+    });
+    if (rec == null) return;
+    if (!copyUsable(rec)){ void copyDrop(); return; }
+    if (!copyOff) heldCopy = rec;
+  } catch (_) { void copyDrop(); }
+}
+const copyLoaded = copyLoad();
+// the cards held now, kept: when the app goes to the background and when the page unloads
+function keepCopy(){
+  const s = servedCards;
+  if (copyOff || macHost || typeof indexedDB === "undefined" || !s || !s.epoch || s === copySaved) return;
+  let rec: KeptCopy;
+  try { rec = copyRecord(s); } catch (_) { return; }
+  copySaved = s;
+  copyRun<void>("readwrite", store => { store.put(rec, COPY_KEY); }).catch(() => {
+    copySaved = null;
+    void copyDrop();
+  });
 }
 // A NEW VERSION OF THE BOARD. Every reading names the version the board shows
 // (#npversion in index.html). A new one does not reload the page: the page's own
@@ -4596,12 +4939,21 @@ function pageListens(on: boolean){
 // reported instead of being dressed up as one
 async function readBoard(){
   clearTimeout(pollTimer); pollTimer = null;
+  // the first reading waits a moment for the cards kept between opens to be read
+  if (!copyAwaited){
+    copyAwaited = true;
+    let timer = 0;
+    await Promise.race([copyLoaded, new Promise<void>(resolve => { timer = setTimeout(resolve, COPY_WAIT_MS); })]);
+    clearTimeout(timer);
+  }
   const asked = Date.now();   // when this state was asked for, which is what says
   // whether it can know about a message sent since
   noteDoing("poll");
   let data: PhoneState | null = null;
   const trace = tracePhone("begin", "request", { route: "/m/state" });
   let response = null;
+  // the cards kept between opens, for a page that holds no reading yet
+  const keptNow = lastRev == null && !servedCards ? heldCopy : null;
   try {
     const query = ["since=" + (lastRev == null ? "" : lastRev)];
     // holding the cards of the reading it names, the page can take only the
@@ -4609,6 +4961,9 @@ async function readBoard(){
     // them, as it always did
     if (lastRev != null && servedCards && servedCards.rev === lastRev && servedCards.epoch)
       query.push("delta=" + encodeURIComponent(servedCards.epoch));
+    // with no screen yet but cards kept from the last open, it names those: the board
+    // answers a changed reading whose cards are the ones that changed since them
+    else if (keptNow) query.push("held=" + keptNow.rev, "delta=" + encodeURIComponent(keptNow.epoch));
     const waiting = askIds();
     if (waiting.length) query.push("ops=" + waiting.map(encodeURIComponent).join(","));
     const headersTrace = tracePhone("begin", "phase", { action: "state", part: "fetch-headers" });
@@ -4631,6 +4986,8 @@ async function readBoard(){
   } catch (e) {
     pollFails++;
     pollGap = Math.min(POLL_BACKOFF_MAX_MS, pollGap * 2);
+    // the sign-in ended or the board refused: the cards kept between opens go
+    if (response && (response.status === 401 || response.status === 403)) void copyEnd();
     linkDown(asked, response);
     boardAway(response);
     startupTrouble();   // the board could not be reached: the startup globe stops, and reddens
@@ -4676,8 +5033,14 @@ async function readBoard(){
           reconcileOps(data.ops);
           endPhoneTrace(reconcileTrace, { action: "state", part: "reconcile" });
         }
-        const served = data.changed ? mergeReading(servedCards, data) : null;
+        // a reading answered is the end of the kept cards' turn: they were named to this one, or not
+        if (keptNow) heldCopy = null;
+        const base = keptNow && data.delta != null ? copyCards(keptNow) : servedCards;
+        const served = data.changed ? mergeReading(base, data) : null;
+        // a whole answer to the kept cards (the board started again, or does not know them) leaves them useless
+        if (keptNow && data.delta == null) void copyDrop();
         if (data.changed && !served){
+          if (keptNow) void copyDrop();
           // a lean reading that does not fit the cards held, which the board's
           // own check should make impossible: none of it is drawn, it is written
           // down, and the whole board is asked for at once
@@ -4695,6 +5058,7 @@ async function readBoard(){
           delete state.live; delete state.ops;
           // and the reading's own bookkeeping, which is no part of the board
           delete state.epoch; delete state.delta; delete state.gone; delete state.after; delete state.ids; delete state.count;
+          delete state.orderMark;
           validateProjects(state);
           // A REVISION IS ONLY HELD ONCE IT HAS BEEN DRAWN.
           //
@@ -4814,9 +5178,11 @@ poll();
 // copy of it that did not arrive costs the picture and never the boot
 if (typeof installStartupImage === "function") installStartupImage(SPLASH_LOGO);
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden){ clearTimeout(pollTimer); pollTimer = null; }
+  if (document.hidden){ clearTimeout(pollTimer); pollTimer = null; keepCopy(); }
   else { linkOpened(); resume(); }
 });
+// the page unloading is the other time the cards held are kept (keepCopy)
+window.addEventListener("pagehide", () => keepCopy());
 // the first pageshow is the load, which opened the app already; one that
 // brings a page back from the browser's back-forward cache is an opening of its own
 window.addEventListener("pageshow", e => { if (e.persisted) linkOpened(); resume(); });
@@ -5330,11 +5696,69 @@ function keyboardClosed(){
   trailPhone("closed");
   if (closeRetry) clearTimeout(closeRetry);
   shoveClears = 0;
+  settingsPutBack();
   correctionPass(false);
   closeRetry = setTimeout(() => {
     closeRetry = null;
     if (!obstructionUp) correctionPass(true);
   }, CLOSE_RETRY_MS);
+}
+// ---- the settings' fields, above the keyboard -----------------------------------------
+// The settings drawer stands over the whole layout viewport and the keyboard covers its foot, so a
+// field at the end of a section (Auto-handoff, with the number pad) was typed in behind the keyboard:
+// the phone's own pan to the field is the focus pan the shove above takes back, and the drawer's
+// scroller had no room to bring the field up. While the viewport is obstructed and a typing field in
+// the drawer is focused, the scroller gets as much room under its last row as it lacks to bring that
+// row above the keyboard and its toolbar (--set-room, drawn as the end of .sp-panes in the sheet), and
+// is scrolled until the field stands clear above both. The visual viewport's foot is where the
+// numbers say the keyboard begins, and the toolbar's band is the one the row of buttons already
+// measures (dockBand). Every text field in the drawer, the number, the speech key, the feedback box
+// and any a sign-in row opens, goes through the same two listeners. When the keyboard goes the
+// scroller is put back where it stood, unless a finger has moved it since
+const SETTINGS_FIELD_GAP_PX = 8;   // between the field and the edge it is held clear of
+let settingsLift: { pane: HTMLElement; from: number; to: number } | null = null;
+let settingsRoom = 0, settingsRevealTimer: number | null = null;
+function settingsField(): HTMLElement | null {
+  const a = document.activeElement as PageElement | null;
+  if (!a || !settings.contains(a)) return null;
+  const typed = a.isContentEditable || a.matches("textarea") ||
+    (a.matches("input") && !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/i.test((a as HTMLInputElement).type));
+  return typed ? a as HTMLElement : null;
+}
+function settingsRoomSet(px: number){
+  if (px === settingsRoom) return;
+  settingsRoom = px;
+  settings.style.setProperty("--set-room", px + "px");
+}
+function settingsReveal(){
+  const field = settingsField(), pane = field && field.closest<HTMLElement>(".sp-panes");
+  if (!field || !pane || !document.body.classList.contains("obstructed")) return;
+  const vv = window.visualViewport;
+  const seen = vv ? vv.offsetTop + vv.height : window.innerHeight;   // the foot of what the keyboard leaves
+  const room = pane.getBoundingClientRect();
+  const lowest = seen - ((dockBand || 0) + SETTINGS_FIELD_GAP_PX), highest = Math.max(room.top, vv ? vv.offsetTop : 0) + SETTINGS_FIELD_GAP_PX;
+  settingsRoomSet(Math.max(0, Math.round(room.bottom - lowest)));   // what the scroller lacks to bring its last row up to there
+  const box = field.getBoundingClientRect();
+  let by = box.bottom > lowest ? box.bottom - lowest : 0;
+  if (box.top - by < highest) by = box.top - highest;   // a field taller than the room shows its top
+  if (Math.abs(by) < 1) return;
+  const from = pane.scrollTop;
+  pane.scrollTop = from + by;
+  if (pane.scrollTop === from) return;
+  settingsLift = { pane, from: settingsLift && settingsLift.pane === pane ? settingsLift.from : from, to: pane.scrollTop };
+}
+function settingsRevealSoon(){
+  settingsReveal();
+  // the phone reports the keyboard's height when it has risen, and may report it twice
+  if (settingsRevealTimer) clearTimeout(settingsRevealTimer);
+  settingsRevealTimer = setTimeout(() => { settingsRevealTimer = null; settingsReveal(); }, LIFT_SETTLE_MS + 20);
+}
+function settingsPutBack(){
+  if (settingsRevealTimer){ clearTimeout(settingsRevealTimer); settingsRevealTimer = null; }
+  const lift = settingsLift;
+  settingsLift = null;
+  if (lift && lift.pane.scrollTop === lift.to) lift.pane.scrollTop = lift.from;
+  settingsRoomSet(0);
 }
 // ---- the row of buttons, while anything is typed -----------------------------------
 // the row fades out the moment a finger comes down on the typing row (or lifts
@@ -5653,6 +6077,11 @@ if (window.visualViewport){
   window.visualViewport.addEventListener("resize", reconcile);
   window.visualViewport.addEventListener("scroll", reconcile);
 }
+// the settings' fields come up above the keyboard (above), once reconcile has read the keyboard
+document.addEventListener<"focusin", Targeted<FocusEvent, MaybeElement>>("focusin", e => {
+  if (settings.contains(e.target)) settingsRevealSoon();
+});
+if (window.visualViewport) window.visualViewport.addEventListener("resize", () => { if (settingsField()) settingsRevealSoon(); });
 window.addEventListener("resize", () => {
   reconcile();
   const el = selectedId && els[selectedId];
@@ -6119,6 +6548,17 @@ document.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click"
   if (button) CardMarkdown.copyCodeBlock(button);
 });
 
+// the download button on a picture, in a card's words or a box: a tap saves the
+// picture, which the touch that comes just before the tap has already fetched
+document.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click", e => {
+  const button = e.target.closest?.(".dlbtn");
+  if (button) CardMarkdown.downloadPicture(button);
+});
+document.addEventListener<"touchstart", Targeted<TouchEvent, MaybeElement>>("touchstart", e => {
+  const button = e.target.closest?.(".dlbtn");
+  if (button) CardMarkdown.warmPicture(button);
+}, { capture: true, passive: true });
+
 // the copy button shows on a fenced block only while the block is scrolled
 // sideways or tapped, and goes about 2 seconds after the last of either; a
 // finger on a shown block holds it, and a tick on the button is waited out. The
@@ -6188,7 +6628,14 @@ if (!macHost && "serviceWorker" in navigator){
     .then(reg => { swReg = reg; identifyWorker(); })
     .catch(() => {});   // plain http off localhost has no worker, and the page works without one
   navigator.serviceWorker.addEventListener("controllerchange", identifyWorker);
-  navigator.serviceWorker.addEventListener("message", e => { if (e.data?.box) tapArrived(e.data.box, e.data.tap, "message"); });
+  // a card from a tap. when the worker is holding the tap's navigation for it, it
+  // hands a port too, and is answered once the card is taken, so the navigation
+  // is not loaded
+  navigator.serviceWorker.addEventListener("message", e => {
+    if (!e.data?.box) return;
+    tapArrived(e.data.box, e.data.tap, "message");
+    e.ports?.[0]?.postMessage(true);
+  });
 }
 // a page a notification opened by its address: the card is held in wantBox until
 // the first reading is drawn, and the log is told it arrived
@@ -6333,10 +6780,15 @@ activityStart();
 // has started once may be woken again later with no tap (WebKit, AudioContext.cpp,
 // willBeginPlayback), so the audio is made inside the page's first tap, press or key,
 // with a one-sample silent buffer started in that same event for older iPhones, and put
-// to sleep at once. A sound asked for wakes it with no tap, so a tap at any time since the
-// page opened is enough, the one that asked for the sound included; a tap while a sound
-// waits wakes it too. It is put to sleep as soon as no sound waits and the last one has
-// ended, so the page holds no audio open the rest of the time. The
+// to sleep at once. A ring wakes it with no tap, so a tap at any time since the page
+// opened is enough, the one that asked for the sound included; until the audio has run
+// once, a tap while a sound waits wakes it too. It sleeps the rest of the time, while a
+// sound waits as well, and goes back to sleep as soon as the last sound has ended, so the
+// page holds no audio open: the phone itself starts again any audio left awake the moment
+// the app comes back to the front (WebKit, MediaSessionManagerInterface.cpp,
+// applicationWillEnterForeground, and AudioContext.cpp, mayResumePlayback, which leaves
+// alone audio the page put to sleep), and that start took the phone's audio and stopped
+// the person's music as the app opened. The
 // phone's audio is left to the browser ("auto"): the sound follows the silent switch,
 // plays beside the person's music and takes nothing from it. The Mac's narrow window
 // (macHost) does nothing: the Mac board around its frame plays it
@@ -6347,6 +6799,7 @@ let alertCtx: AudioContext | null = null;
 let alertArmed = false;       // some card has a sound waiting
 let alertBusyUntil = 0;       // when the sound playing now ends, in ms
 let alertPending = 0;         // rings whose sound is still to be started
+let alertRan = false;         // the audio has run once, so a ring wakes it with no tap
 let alertRestTimer = 0;
 function alertEnsure(){
   try {
@@ -6368,18 +6821,21 @@ function alertWake(){
   if (!ctx || ctx.state === "running") return;
   try { Promise.resolve(ctx.resume()).then(alertRest, () => {}); } catch (_) {}
 }
-// the audio goes to sleep once nothing waits for it and the last sound has ended
+// the audio goes to sleep once no ring is about to play and the last sound has ended
 function alertRest(){
   if (alertRestTimer){ window.clearTimeout(alertRestTimer); alertRestTimer = 0; }
   const ctx = alertCtx;
-  if (!ctx || alertArmed || alertPending || ctx.state !== "running") return;
+  if (!ctx || ctx.state !== "running") return;
+  alertRan = true;
+  if (alertPending) return;
   const rest = alertBusyUntil - Date.now();
   if (rest > 0){ alertRestTimer = window.setTimeout(alertRest, rest); return; }
   try { ctx.suspend().catch(() => {}); } catch (_) {}
 }
 // plays at once if the audio runs, or when it wakes if that comes within 2 s; otherwise
-// the sound is dropped, never held for later
-function alertPlay(level: AlertLevel){
+// the sound is dropped, never held for later. What it answers settles once the sound
+// has started or been dropped, so the ring is about to play until then
+function alertPlay(level: AlertLevel): Promise<void> | undefined {
   const ctx = alertCtx;
   if (!ctx) return;
   const go = () => {
@@ -6392,27 +6848,27 @@ function alertPlay(level: AlertLevel){
   if (ctx.state === "running"){ go(); return; }
   const asked = Date.now();
   try {
-    Promise.resolve(ctx.resume()).then(() => {
+    return Promise.resolve(ctx.resume()).then(() => {
       if (ctx.state === "running" && Date.now() - asked < ALERT_WAIT_MS) go(); else alertRest();
     }).catch(() => {});
   } catch (_) {}
+  return;
 }
 // a ring: the speaker's state is read from the board first
 function alertHeard(level: AlertLevel){
   alertPending++;
-  soundRead().then(() => { if (!soundMuted) alertPlay(level); })
+  soundRead().then(() => (soundMuted ? undefined : alertPlay(level)))
     .finally(() => { alertPending--; alertRest(); });
 }
 if (!macHost){
   for (const type of ["pointerdown", "touchend", "keydown", "click"])
-    document.addEventListener(type, () => { if (!alertCtx || (alertArmed && alertCtx.state !== "running")) alertEnsure(); }, true);
+    document.addEventListener(type, () => { if (!alertCtx || (alertArmed && !alertRan)) alertEnsure(); }, true);
 }
 // every changed reading goes through here
 function alertWatch(state: PhoneBoardRaw){
   if (macHost) return;
   const boxes = state.boxes || [];
   alertArmed = boxes.some(b => !!b.sound);
-  if (alertArmed) alertWake();
   const level = alertLoudest(alertRings(boxes, state.now, alertSeen));
   if (level) alertHeard(level);
   alertRest();
@@ -6422,7 +6878,7 @@ function alertWatch(state: PhoneBoardRaw){
 // starts and again when its section is opened; a key added or taken away arms or
 // disarms the holds at the board's next reading, which is asked for at once. The
 // choice of provider above the key's field is settingsPick's (card-logic.js), as
-// the Agents section's model is
+// the Default orchestrator section's harness, model and effort are
 if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
   "Hold the space bar, or hold the paperclip, to talk into a reply box. Your voice goes through your Mac to Cartesia.";
 {
@@ -6446,6 +6902,46 @@ if (macHost) document.querySelector(".setspeech .sethelp")!.textContent =
   format.checked = ComposeFormat.enabled();
   format.addEventListener("change", () => ComposeFormat.setEnabled(format.checked));
   ComposeFormat.onChange(on => { format.checked = on; });
+}
+// General, the first section, holds the Mac board's General rows that mean something on a phone. Check for updates is the board's updatecheck setting, on unless it says "0", as the Mac's switch reads and
+// writes it: read from the board when the page starts and again when its section is opened, and a flip goes
+// straight back to the board; one the board does not take flips back. Under it the Updates row: the version
+// this phone's page is, as its heading shows it (#homeversion, which the board's own page names), and the
+// Check for Updates button, the Mac's row and words (updateCheckRow in card-logic.js). The Mac's button asks
+// the app, which asks the board for a look at once; a phone has no app and no way to the board's own look
+// (the update's routes are the Mac's), so this one asks the board's door for the phone (POST /update/check)
+// and the line is made of what it answers (updateLookLine in card-logic.js)
+{
+  const updates = document.getElementById<HTMLInputElement>("setupdates")!;
+  let asked = 0;
+  const shown: (answer: SettingsAnswer | null) => void = answer => { if (answer && answer.values) updates.checked = answer.values.updatecheck !== "0"; };
+  const read = () => {
+    const mine = ++asked;
+    fetch("/settings").then(r => r.ok ? r.json() : null)
+      .then(answer => { if (mine === asked) shown(answer); }, () => {});
+  };
+  updates.addEventListener("change", () => {
+    const on = updates.checked, mine = ++asked;
+    fetch("/settings", { method: "POST", body: JSON.stringify({ updatecheck: on ? null : "0" }) })
+      .then(r => r.ok ? r.json() : Promise.reject(r.status))
+      .then(answer => { if (mine === asked) shown(answer); },
+            () => { if (mine === asked) updates.checked = !on; });
+  });
+  const heading = document.getElementById("homeversion")!;
+  const version = document.getElementById("setversion")!;
+  const youAreOn = () => { const label = String(heading.textContent || "").trim(); if (label) version.textContent = "You are on " + label; };
+  new MutationObserver(youAreOn).observe(heading, { childList: true, characterData: true, subtree: true });
+  youAreOn();
+  const updateNow = updateCheckRow({
+    row: document.getElementById("setcheckrow")!,
+    button: document.getElementById<HTMLButtonElement>("setcheck")!,
+    note: document.getElementById("setchecknote")!,
+    check: () => fetch("/update/check", { method: "POST", body: "" })
+      .then(r => (r.ok ? r.json() : null), () => null)
+      .then(answer => ({ line: updateLookLine(answer) })),
+  });
+  document.querySelector('#setpage .sp-item[data-section="general"]')?.addEventListener("click", () => { updateNow.reset(); read(); });
+  read();
 }
 // the daily usage counts: the one switch here that is the board's setting and
 // not this phone's, since the Mac does the sending (usage_counts.py). It is
@@ -6543,41 +7039,50 @@ ComposeFormat.preload();
   sentCursesRead();
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sentCursesRead(); });
 }
-// Agents, Model: the model the agents the board starts run on, the board's agentmodel
-// setting, a value of the board's list (GET /agent-models) and absent for Default, so
-// the Mac and this phone show the same choice. Like the switches it is read from the
-// board when the page starts and again when its section is opened, and a choice goes
-// straight back to the board; one the board does not take goes back
+// Default orchestrator, Harness, Model and Effort: what the agents the board starts run on, for every
+// project, the board's agentharness, agentmodel and agenteffort settings, values of the board's
+// lists (GET /agent-models) and absent for Default (orchestratorPicks in card-logic.js), so the Mac
+// and this phone show the same choice. Like the switches they are read from the board when the page
+// starts and again when the section is opened, and a choice goes straight back to the board, the
+// three together; one the board does not take goes back
 {
-  const model = settingsPick(document.getElementById<HTMLButtonElement>("setmodel")!, {
-    choose: value => {
+  const picks = orchestratorPicks({
+    harness: document.getElementById<HTMLButtonElement>("setharness")!,
+    model: document.getElementById<HTMLButtonElement>("setmodel")!,
+    effort: document.getElementById<HTMLButtonElement>("seteffort")!,
+  }, {
+    save: change => {
       const mine = ++asked;
-      fetch("/settings", { method: "POST", body: JSON.stringify({ agentmodel: value || null }) })
+      fetch("/settings", { method: "POST", body: JSON.stringify({
+        agentharness: change.harness || null, agentmodel: change.model || null, agenteffort: change.effort || null }) })
         .then(r => r.ok ? r.json() : Promise.reject(r.status))
-        .then(answer => { if (mine === asked) shown(answer); }, () => { if (mine === asked) model.show(models, kept); });
+        .then(answer => { if (mine === asked) shown(answer); }, () => { if (mine === asked) picks.show(choices, kept); });
     },
   });
-  let models: PickEntry[] | null = null, kept = "", asked = 0;
+  let choices: AgentChoices | null = null, kept: OrchestratorPicks = { harness: "", model: "", effort: "" }, asked = 0;
+  const keep = (values: Record<string, string>) => {
+    kept = { harness: values.agentharness || "", model: values.agentmodel || "", effort: values.agenteffort || "" };
+  };
   const shown: (answer: SettingsAnswer | null) => void = answer => {
     if (!answer || !answer.values) return;
-    kept = answer.values.agentmodel || "";
-    model.show(models, kept);
+    keep(answer.values);
+    picks.show(choices, kept);
   };
   const read = () => {
     const mine = ++asked;
     Promise.all([fetch("/agent-models").then(r => r.ok ? r.json() : null).catch(() => null),
                  fetch("/settings").then(r => r.ok ? r.json() : null).catch(() => null)])
-      .then(([list, answer]: [{ models?: PickEntry[] } | null, SettingsAnswer | null]) => {
+      .then(([list, answer]: [AgentChoices | null, SettingsAnswer | null]) => {
         if (mine !== asked) return;
-        if (list && Array.isArray(list.models)) models = list.models;
-        if (answer && answer.values) kept = answer.values.agentmodel || "";
-        model.show(models, kept);
+        if (list && Array.isArray(list.models) && Array.isArray(list.harnesses) && list.efforts) choices = list;
+        if (answer && answer.values) keep(answer.values);
+        picks.show(choices, kept);
       });
   };
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", read);
   read();
 }
-// Agents, the rows saying whether each agent is signed in (agentSignInRows in card-logic.js; GET
+// Default orchestrator, the rows saying whether each agent is signed in (agentSignInRows in card-logic.js; GET
 // /agent-sign-ins asks the operator's own check), read from the board when the page starts and again
 // when the section is opened. the phone has no terminal to sign in in, so a row that is not signed in says
 // to sign in from the Facilitator app on the Mac and has no button
@@ -6586,7 +7091,7 @@ ComposeFormat.preload();
   document.querySelector('#setpage .sp-item[data-section="agents"]')?.addEventListener("click", () => { signIns.read(); });
   signIns.read();
 }
-// Agents, Auto-handoff: how full a conversation's context is when the operators hand it
+// Default orchestrator, Auto-handoff: how full a conversation's context is when the operators hand it
 // off, the board's autohandoff setting (handoffField in card-logic.js), so the Mac and this
 // phone show the same number. Read from the board when the page starts and again when
 // its section is opened, and a number saved goes straight back to the board; one the

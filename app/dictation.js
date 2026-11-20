@@ -26,7 +26,9 @@
  * which take the place of what its bubble shows, with every one of them in it
  * and none left to land in the box afterwards. Last words that come after the
  * page stopped waiting for them (END_MS) go into the box once, unless a send
- * took them (late).
+ * took them (late). Each phrase lands right after the one before it, so words
+ * typed after the dictated ones, which a hold's end is often followed by, never
+ * come between them (ComposeFormat.placeOf, insertWords).
  *
  * It is armed only while the board's reading says a speech to text key is
  * kept (speech, on /state and /m/state). Until then not one listener of this
@@ -42,6 +44,29 @@
  * carries the words heard since the post before it. The board names a problem
  * by its kind, and this file turns each kind into one line for the person
  * (LINES).
+ *
+ * The phone's audio may go as Opus, about a tenth the size, so that the rest of
+ * what it sends is not left waiting behind it. A page whose browser has an Opus
+ * encoder that passed its self-test (opusEncoder, checked once, when the page
+ * is first armed) asks for it at the start (audio=opus), and the board answers
+ * audio: "opus" when it agrees and can decode it: it is the phone's door that
+ * is answered yes, so the Mac's own pages, on the same computer as the board,
+ * keep sending 16-bit audio, as does any page the board does not answer. The
+ * pieces then carry packets, each led by its length in two bytes, in place of
+ * samples, with every rule of the pieces below unchanged: kept until answered,
+ * sent again with the same bytes, in order, two at a time, the end last, after
+ * the encoder's last packets (FLUSH_MS). The encoder a listening uses is made
+ * before it, while no microphone is open, and has already encoded a little
+ * silence (WARM_MS), so the browser builds its encoder with the microphone off:
+ * on an iPhone, an encoder built while the microphone was open left the hold
+ * with no sound at all. A hold that comes before one is ready asks for no Opus.
+ *
+ * The page keeps every piece until the board has answered it, so a connection
+ * that drops for a while makes the words arrive late, not never: each post has
+ * a time limit and is sent again (POST_MS), the pieces go in order, two at a
+ * time, the end last, and a board that says it holds (hold, in its start
+ * answer) is waited for up to two minutes, where an older one is given up on
+ * after 15 and 20 seconds (OFFLINE_MS, END_MS).
  *
  * A soft sound plays when the microphone turns on, the moment it listens, and
  * another when it turns off, however the listening ends (cues, playCue). The
@@ -65,24 +90,38 @@
   // a listening ends by itself after five minutes, so a key whose release never
   // arrives cannot keep the provider's meter running
   const CAP_MS = 5 * 60 * 1000;
-  // once a hold ends, the board's answer to the end, which carries the last
-  // words, is waited for this long. The board itself waits up to 8 seconds for
-  // the pieces before the end and then up to 3 for the provider's last words
-  // (GAP_WAIT and END_WAIT in speech_to_text.py), so this runs out only on an
-  // answer that a frozen link holds back for most of that, or loses; words
-  // arriving after it are put in the box by late, within KEEP_MS
+  // once a hold ends, with a board that does not hold (an older one), the board's
+  // answer to the end, which carries the last words, is waited for this long. That
+  // board itself waits up to 8 seconds for the pieces before the end and then up to
+  // 3 for the provider's last words (GAP_WAIT and END_WAIT in speech_to_text.py), so
+  // this runs out only on an answer that a frozen link holds back for most of that,
+  // or loses; words arriving after it are put in the box by late, within KEEP_MS.
+  // A board that holds is waited for with no clock of its own: the listening closes
+  // when the end is answered, or when the give-up clock (OFFLINE_MS, below) runs out
   const END_MS = 20000;
   // the board keeps the words a page may not have (the last words of a listening
   // it ended for want of audio, and the words of an end whose answer may have
   // been lost) this long (STALL_KEEP in speech_to_text.py), and answers each
-  // post on that session with them: words that come after it are dropped
+  // post on that session with them: words that come after it are dropped. A board
+  // that holds keeps them for the seconds it said (hold, in its start answer), and
+  // late waits as long
   const KEEP_MS = 30 * 1000;
   // a post that got no answer, or one a gateway answered 408, 502, 503 or 504 for the
   // board, is sent again, the same piece with the same number, after this long
   const RETRY_MS = 1000;
-  // posts that failed without a break for this long end the listening as the device
-  // being offline does: a link that froze for a few seconds loses nothing, one that
-  // is gone says so
+  // a post the board has not answered, its words included, within POST_MS is given up
+  // on and sent again; each try of the same piece is given twice the last one's time,
+  // up to POST_MAX_MS, the board's own limit for a body to arrive (BODY_READ_TIMEOUT in
+  // server.py). A 64 KiB piece at the slowest upload measured, 9 KB a second, needs about
+  // 7 seconds, so a link that is slow but moving gets through, and one that is dead is
+  // let go of in POST_MS
+  const POST_MS = 10000;
+  const POST_MAX_MS = 30000;
+  // posts that failed without a break for this long end the listening as the device being
+  // offline does: a link that froze for a few seconds loses nothing, one that is gone says
+  // so. A board that holds (it says so in its start answer) has a longer clock of its own:
+  // the seconds it waits for audio, less POST_MAX_MS, so the page gives up inside the
+  // board's wait
   const OFFLINE_MS = 15000;
   // a piece the board has not answered for this long is stuck: the record button
   // shows it (loading)
@@ -101,8 +140,22 @@
   const PIECE_MS = 200;
   const PIECE_MAX = 64 * 1024;
   const IN_FLIGHT = 2;
-  // the one audio format every provider takes: 16 kHz, 16-bit, one channel
+  // the one audio format every provider takes: 16 kHz, 16-bit, one channel, which is also what the
+  // Opus encoder is fed
   const RATE = 16000;
+  // the phone's audio as Opus (opusEncoder): 24 kbit/s at 16 kHz, packets of the encoder's own 20 ms,
+  // at most 3,000 bytes of audio a second and 100 of lengths. PACKET_MAX is the largest packet Opus
+  // has (RFC 6716), and FLUSH_MS how long the end waits for the encoder's last packets
+  const OPUS = { codec: "opus", sampleRate: RATE, numberOfChannels: 1, bitrate: 24000 };
+  const PACKET_MAX = 1275;
+  const FLUSH_MS = 100;
+  // the encoder's self-test is given this long to give its first packet
+  const CHECK_MS = 2000;
+  // the encoder a listening takes is made while the page is idle and fed this much silence, which
+  // has the browser build its encoder then (opusEncoder); the next is made this long after a
+  // listening is over
+  const WARM_MS = 100;
+  const SPARE_MS = 1000;
   // the audio thread's half (dictation-worklet.js), and the name it registers
   const WORKLET_URL = "/dictation-worklet.js";
   const WORKLET_NAME = "dictation-capture";
@@ -461,9 +514,8 @@
   // are asked for together; the words are listened for once both are open,
   // and only on a hold: nothing listens without one. A hold that brings the
   // browser's question about the microphone waits for its answer: allowed
-  // while the hold is still on, it listens on that hold. The phone's question
-  // takes the window's focus as it comes up, which ends the hold there, and
-  // answering it means lifting the finger: a hold that ended before the
+  // while the hold is still on, it listens on that hold. Answering the phone's
+  // question means lifting the finger, which ends the hold: a hold that ended before the
   // microphone opened, by the question or by letting go, listened for
   // nothing, so its Allow closes the microphone at once and says nothing, and
   // the next hold talks. Refused, the line says the microphone is off,
@@ -475,43 +527,80 @@
   // them, and two posts on their way may be answered in either order, so the
   // words are applied by their numbers, never by the order their answers came
   // in: an update replaces the faint words, a final goes into the box. At the
-  // end the microphone is closed at once and the rest of the audio goes with
-  // the end: when the board's start answer said resend, at once, in pieces of at
-  // most PIECE_MAX, without waiting for the answers to the posts on their way (the
-  // board puts the pieces in order and waits for a late one); for a board that did
-  // not, as before, behind them. A post is kept until the board has answered it and
-  // is sent again, with the same number and the same piece, after RETRY_MS when it
-  // got no answer or a gateway's 408, 502, 503 or 504, so a link that freezes
-  // for a few seconds loses no words; posts that fail without a break for
-  // OFFLINE_MS end the listening as the network dropping does. Each post carries
+  // end the microphone is closed at once and the rest of the audio goes on as it
+  // did, in pieces of at most PIECE_MAX, two at a time, the end last. No piece goes
+  // out further than IN_FLIGHT numbers past the oldest one the board has not answered,
+  // so the board is never handed audio far ahead of a piece still on its way. A post is
+  // kept until the board has answered it and is sent again, with the same number and
+  // the same piece, after RETRY_MS when it got no answer or a gateway's 408, 502, 503
+  // or 504, or when it got none within its time limit (POST_MS: a post that hangs is
+  // aborted and counted as no answer), so a link that freezes for a while loses no
+  // words. Posts that fail without a break for OFFLINE_MS end the listening as the
+  // network dropping does; a board that said it holds (hold, in its start answer: it
+  // waits that many seconds for audio) is given that long less POST_MAX_MS, and the
+  // window going offline stops nothing then: the microphone stays on and the pieces are
+  // kept (holds). Each post carries
   // the highest word number applied in unbroken order (got), and the board hands
   // every word again until it is acknowledged, so an answer lost on the way loses
   // none either. The listening lasts until the board has answered the end and
-  // every post before it, or END_MS has passed; from the end of a hold until it
-  // closes the record button shows its ring (loading). Every way out goes through
+  // every post before it, or, with a board that does not hold, END_MS has passed; from
+  // the end of a hold until it closes the record button shows its ring (loading).
+  // Every way out goes through
   // close, once, which puts in every final that has come, and then the words
   // heard so far in a phrase the provider did not finish, so no way of ending
   // takes away words that stood faint. The page is told a listening is open
   // (listens) from its start until close has put its words in.
-  // When the audio stopped reaching the board for 30 seconds and it ended the
-  // session, it asked the provider for its last words and answers the next post on
-  // that session with them (410 ended, words, or the word events above got): the
+  // When the audio stopped reaching the board for 30 seconds (for a board that holds,
+  // the seconds it said) and it ended the session, it asked the provider for its last
+  // words and answers the next post on that session with them (410 ended, words, or
+  // the word events above got): the
   // whole phrase, which stands in place of the faint words (finished), so what was
   // heard is in the box once. Where an answer comes after the listening is over (an
   // end answered after END_MS, or the board's kept words for a page whose answer was
   // lost), the faint words have already gone into the box (landed), and what the
   // words it carries add to them is put in after them (late), never the same words
   // again, and never for a listening a send took.
+  // The words land after one another: the first phrase of a listening where its caret
+  // stood as it began, each phrase after it right after the one before it while the
+  // words before that place are as they were (place). Typing after the dictated words,
+  // as is usual once a hold ends, does not move where the last words land; a phrase
+  // that finds the words before its place changed lands at the caret.
+  // A listening the board agreed to take as Opus (audio: "opus" in its start answer, to a page
+  // that asked, o.opus, which it does only while an encoder made beforehand is ready) is fed to
+  // that encoder (take), and its pieces are whole packets, oldest first, as
+  // many as stand for at most PIECE_MAX bytes of 16-bit audio (r.queued counts that size in both
+  // formats, so every rule above is the same): at the end the encoder is flushed, for at most
+  // FLUSH_MS, before the end is posted, so the end still goes last with every packet. An encoder
+  // that fails ends the listening as a dropped connection does (the words that came stay), and
+  // so does the board saying it could not decode (kind audio); from then on this page asks for
+  // no more Opus (opusOff).
   function session(o) {
     let cur = null;
+    // set when an encoder failed or the board could not decode: the rest of the page's life is 16-bit audio
+    let opusOff = false;
 
-    async function ask(path, body) {
-      let response;
-      try { response = await o.fetch(path, { method: "POST", body }); }
-      catch (error) { return null; }
-      let data = null;
-      try { data = await response.json(); } catch (error) { data = null; }
-      return { ok: response.ok, status: response.status, data };
+    // a POST, answered or not: null for a request that got no answer, whether the
+    // link failed, or the limit (when one is given) passed with the answer, its body
+    // included, not in. Aborting the request is what stops it, and the answer is not
+    // waited for past the limit whether or not the page's fetch honours the abort
+    async function ask(path, body, limit = 0) {
+      const control = limit > 0 && typeof AbortController === "function" ? new AbortController() : null;
+      let timer = 0;
+      const answer = (async () => {
+        let response;
+        try { response = await o.fetch(path, control ? { method: "POST", body, signal: control.signal } : { method: "POST", body }); }
+        catch (error) { return null; }
+        let data = null;
+        try { data = await response.json(); } catch (error) { data = null; }
+        if (control && control.signal.aborted) return null;
+        return { ok: response.ok, status: response.status, data };
+      })();
+      if (!control) return answer;
+      const given = new Promise(resolve => {
+        timer = o.clock.wait(limit, () => { timer = 0; control.abort(); resolve(null); });
+      });
+      try { return await Promise.race([answer, given]); }
+      finally { if (timer) o.clock.cancel(timer); }
     }
     // the kind a refusal names; one that names none is a listening the board
     // ended for a reason it did not give
@@ -537,18 +626,36 @@
       look(r, old ? "stuck" : null);
     }
 
+    // whether the box's caret is still where this listening's last words went in (or
+    // where it began, before any did): the faint words are drawn at the caret, and the
+    // words that land after the hold ended land at that place, so they are drawn only
+    // while the two are the same. A box that cannot say where its caret is has it there
+    function atPlace(r) {
+      if (!r.place || !o.compose.placeOf) return true;
+      const now = o.compose.placeOf(r.target.ta);
+      return !now || now.at === r.place.at;
+    }
     function show(r) {
       // the words of a listening a send has taken are no longer the box's to draw
-      if (cur === r && !r.claim) o.compose.listening(r.target.ta, { words: r.words, level: r.level });
+      if (cur !== r || r.claim) return;
+      // once the hold has ended, the person may have put the caret elsewhere, or typed: the
+      // words coming land at the place they were heard for, not where the caret now is
+      const drawn = r.state === "ending" && !atPlace(r) ? null : { words: r.words, level: r.level };
+      o.compose.listening(r.target.ta, drawn);
+    }
+    // the place a phrase landed or is to land at, for the next one: the box's answer
+    // to insertWords, which says where the phrase ended and the words before it
+    function placed(r, put) {
+      if (put && typeof put === "object") r.place = put;
     }
     // a finished phrase, put where it belongs: into the box as the reader's own
-    // words, or, once a send has taken the listening's words, among the words
-    // that send is waiting for
+    // words, after the phrase before it, or, once a send has taken the listening's
+    // words, among the words that send is waiting for
     function land(r, text) {
       if (r.claim) {
         const words = String(text || "").trim();
         if (words) r.taken.push(words);
-      } else o.compose.insertWords(r.target.ta, String(text || ""));
+      } else placed(r, o.compose.insertWords(r.target.ta, String(text || ""), r.place));
     }
     // a sound for the microphone: the page's, which never breaks a listening
     function cue(kind) {
@@ -575,6 +682,12 @@
     function clear(r) {
       for (const timer of [r.pump, r.cap, r.tail]) if (timer) o.clock.cancel(timer);
       r.pump = r.cap = r.tail = 0;
+    }
+    // the encoder of an Opus listening, closed once, wherever the listening ends
+    function closeEnc(r) {
+      const enc = r.enc;
+      r.enc = null;
+      if (enc) enc.close();
     }
     // one of the words the board heard, applied: an update stands faint, a
     // final goes into the box
@@ -620,12 +733,17 @@
       r.words = "";
       cur = null;
       clear(r);
+      if (r.alive) o.clock.cancel(r.alive);
+      r.alive = 0;
       for (const sent of r.sent.values()) if (sent.timer) o.clock.cancel(sent.timer);
       look(r, null);
       closeMic(r);
+      closeEnc(r);
+      // nothing more comes: the end says so (skip), so the board does not wait for the pieces
+      // this page no longer holds
       if (r.id && !r.endSent && kind !== "ended") {
         r.endSent = true;
-        ask(route(r, "end", r.seq), null).then(answer => late(r, answer));
+        ask(route(r, "end", r.seq) + "&skip=1", null).then(answer => late(r, answer));
       }
       o.compose.listening(r.target.ta, null);
       // the box as this listening left it: an answer that comes later adds to it
@@ -636,6 +754,8 @@
       const claim = r.claim;
       r.claim = null;
       if (claim) claim(r.taken.join(" "));
+      // the encoder for the next listening is made once this one is over
+      if (o.opus) o.opus.listening(false);
       if (o.listens) o.listens(false);
     }
 
@@ -677,13 +797,18 @@
     // since leave the words out) and the board still keeps the words
     function late(r, answer) {
       if (cur || r.landed === null || !answer) return;
-      if (o.clock.now() - r.closedAt > KEEP_MS) return;
+      // as long as the board keeps the words: the seconds it said it holds, else KEEP_MS
+      if (o.clock.now() - r.closedAt > (r.hold ? r.hold * 1000 : KEEP_MS)) return;
       const words = lateWords(r, answer);
       if (!words) return;
-      if (o.compose.shownText(r.target.ta) !== r.left) { r.landed = null; return; }
+      // the box still reads as the listening left it: the words before the place the
+      // listening's last words went in are as they were, whatever was typed after them
+      // (the whole box, for a listening that had no place)
+      const text = o.compose.shownText(r.target.ta);
+      if (r.place ? text.slice(0, r.place.at) !== r.place.before : text !== r.left) { r.landed = null; return; }
       const rest = after(words, r.landed);
       if (!rest) return;
-      o.compose.insertWords(r.target.ta, rest);
+      placed(r, o.compose.insertWords(r.target.ta, rest, r.place));
       r.landed = r.landed ? r.landed + " " + rest : rest;
       r.left = o.compose.shownText(r.target.ta);
     }
@@ -696,16 +821,23 @@
         queue: [], queued: 0, seq: 0, inFlight: 0, next: 1, ahead: new Map(), over: null,
         words: "", level: 0, pump: 0, cap: 0, tail: 0, endSent: false, micDone: false, rec: false,
         spoke: false, claim: null, taken: [], finished: "", landed: null, closedAt: 0, left: "",
-        resend: false, sent: new Map(), failing: null, look: null, seen: 0,
+        hold: 0, sent: new Map(), alive: 0, look: null, seen: 0, place: null,
+        opus: false, enc: null, packets: [], flushing: false,
       };
       cur = r;
+      // no encoder is made while a listening is open
+      if (o.opus) o.opus.listening(true);
       if (o.listens) o.listens(true);
       if (o.beforeMic) o.beforeMic();
       open(r);
     }
 
     async function open(r) {
-      const opened = ask("/speech/start?box=" + encodeURIComponent(r.target.box), null);
+      // hold=1 says this page keeps every piece until the board has answered it and sends
+      // them in order, which a board that holds (a newer one) answers by waiting for them
+      // audio=opus says this page can send its audio as Opus (the board answers it, or not)
+      const asked = !!(o.opus && o.opus.ok() && !opusOff);
+      const opened = ask("/speech/start?box=" + encodeURIComponent(r.target.box) + "&hold=1" + (asked ? "&audio=opus" : ""), null);
       let heard = null, refusal = "";
       try { heard = await o.mic(); r.micReady = true; }
       catch (error) {
@@ -730,17 +862,44 @@
       }
       r.mic = heard;
       r.id = id;
-      r.resend = !!(answer && answer.data && answer.data.resend === true);
+      // the seconds the board waits for audio, when it holds; none from an older board
+      const held = answer && answer.data ? answer.data.hold : 0;
+      r.hold = typeof held === "number" && Number.isFinite(held) && held > 0 ? held : 0;
       if (refusal) { close(r, refusal); return; }
       // the hold ended while the microphone and the session opened, the
       // question about the microphone having ended it or not: nothing was
       // listened for, the microphone closes now, and there is nothing to say
       if (r.state !== "opening") { close(r, ""); return; }
       if (!id) { close(r, answer ? kindOf(answer) : "offline"); return; }
+      // the board takes Opus: the audio goes through the encoder made for it beforehand. Not
+      // having it ends the listening, the board having agreed to what this page cannot send
+      if (asked && answer.data.audio === "opus") {
+        try {
+          r.enc = o.opus.take(
+            (bytes, pcm) => {
+              if (cur !== r || r.endSent) return;
+              r.packets.push({ bytes, pcm });
+              r.queued += pcm;
+            },
+            () => {
+              opusOff = true;
+              if (cur === r) close(r, "dropped");
+            });
+          r.opus = true;
+        } catch (error) {
+          opusOff = true;
+          close(r, "dropped");
+          return;
+        }
+      }
       // still held: this listens
       clear(r);
       r.state = "listening";
       r.spoke = true;
+      // the first phrase goes in where the caret stands as the listening begins, and so
+      // does every one after it, each after the one before: typing after the hold ends
+      // does not send the last words behind what was typed
+      if (o.compose.placeOf) r.place = o.compose.placeOf(r.target.ta);
       show(r);
       r.rec = true;
       if (o.recording) o.recording(r.target, true);
@@ -749,6 +908,7 @@
         if (cur !== r || r.state !== "listening") return;
         r.level = loud;
         if (o.sound) o.sound(loud);
+        if (r.enc) { r.enc.encode(pcm); return; }
         r.queue.push(pcm);
         r.queued += pcm.byteLength;
       });
@@ -766,8 +926,11 @@
       r.pump = o.clock.wait(PIECE_MS, () => tick(r));
     }
 
-    // up to PIECE_MAX bytes of the audio gathered, oldest first
+    // up to PIECE_MAX bytes of the audio gathered, oldest first. An Opus listening's piece is
+    // whole packets, oldest first, as many as stand for at most PIECE_MAX bytes of 16-bit audio
+    // (one at least), their bytes joined
     function piece(r) {
+      if (r.opus) return opusPiece(r);
       const size = Math.min(r.queued, PIECE_MAX);
       const out = new Int16Array(size / 2);
       let at = 0;
@@ -780,24 +943,39 @@
       return out.buffer;
     }
 
+    function opusPiece(r) {
+      let count = 0, audio = 0, size = 0;
+      while (count < r.packets.length && (count === 0 || audio + r.packets[count].pcm <= PIECE_MAX)) {
+        audio += r.packets[count].pcm;
+        size += r.packets[count].bytes.length;
+        count++;
+      }
+      const out = new Uint8Array(size);
+      let at = 0;
+      for (const packet of r.packets.splice(0, count)) { out.set(packet.bytes, at); at += packet.bytes.length; }
+      r.queued -= audio;
+      return out.buffer;
+    }
+
+    // whether another post may go: fewer than IN_FLIGHT are out, and none of them is
+    // IN_FLIGHT numbers behind it or more (r.sent holds them in the order they were
+    // numbered, so its first is the oldest the board has not answered). The board is then
+    // never more than one piece ahead of one still on its way, and a piece that is stuck
+    // holds the audio after it here, in order, until it is through
+    function room(r) {
+      if (r.inFlight >= IN_FLIGHT) return false;
+      for (const seq of r.sent.keys()) return r.seq - seq < IN_FLIGHT;
+      return true;
+    }
     // posts what there is room for: audio while listening, and once the hold
-    // has ended the rest of the audio with the end itself; nothing once the
-    // board has said the listening is over. Once the hold has ended, a board that
-    // said it holds late pieces (resend) is sent everything at once, the pieces and
-    // the end, without waiting for answers to the posts on their way: it puts them in
-    // order and waits for a piece that is late
+    // has ended the rest of the audio, in pieces of at most PIECE_MAX, and then the
+    // end itself, last; nothing once the board has said the listening is over
     function send(r) {
       if (r.over !== null) return;
-      if (cur === r && r.state === "ending" && r.resend) {
-        if (!r.endSent) {
-          while (r.queued > PIECE_MAX) post(r, "audio", piece(r));
-          post(r, "end", r.queued ? piece(r) : null);
-        }
-        return;
-      }
-      while (cur === r && r.inFlight < IN_FLIGHT && r.queued > 0 &&
+      while (cur === r && room(r) && r.queued > 0 &&
              (r.state === "listening" || r.queued > PIECE_MAX)) post(r, "audio", piece(r));
-      if (cur === r && r.state === "ending" && !r.endSent && r.inFlight < IN_FLIGHT && r.queued <= PIECE_MAX)
+      // the end goes last, and for an Opus listening after the encoder's last packets (finish)
+      if (cur === r && r.state === "ending" && !r.endSent && !r.flushing && room(r) && r.queued <= PIECE_MAX)
         post(r, "end", r.queued ? piece(r) : null);
     }
     // a post is kept until the board has answered it, so that a link that froze can be
@@ -805,7 +983,7 @@
     // same piece (the board ignores a piece it has taken)
     function post(r, name, body) {
       const seq = r.seq++;
-      const sent = { name, seq, body, at: o.clock.now(), timer: 0 };
+      const sent = { name, seq, body, at: o.clock.now(), timer: 0, tries: 0 };
       r.sent.set(seq, sent);
       r.inFlight++;
       if (name === "end") r.endSent = true;
@@ -813,22 +991,33 @@
       if (name === "audio" && o.talked) o.talked();
       go(r, sent);
     }
+    // each try of a post is given a time of its own, longer on each try of the same
+    // piece: POST_MS, twice that, and so on up to POST_MAX_MS
     function go(r, sent) {
-      ask(route(r, sent.name, sent.seq), sent.body).then(answer => answered(r, sent, answer));
+      sent.tries++;
+      const limit = Math.min(POST_MS * 2 ** (sent.tries - 1), POST_MAX_MS);
+      ask(route(r, sent.name, sent.seq), sent.body, limit).then(answer => answered(r, sent, answer));
+    }
+    // the give-up clock: posts that fail without a break for this long end the listening
+    // as the device being offline does. OFFLINE_MS; for a board that holds, the seconds it
+    // waits for audio less POST_MAX_MS, so that the page gives up inside the board's wait,
+    // which runs from the last piece it took, and that came before the first failure that
+    // starts this clock. An answer of any other kind stops it (a post that hangs fails when
+    // its time limit passes). It is not stopped when the hold ends, and is cancelled by close
+    function giveUp(r) {
+      return r.hold ? Math.max(r.hold * 1000 - POST_MAX_MS, OFFLINE_MS) : OFFLINE_MS;
     }
     // a post that got no answer, or a gateway's 408, 502, 503 or 504, is sent again
-    // after RETRY_MS, until posts have failed for OFFLINE_MS without a break, which ends
-    // the listening as the device being offline does
+    // after RETRY_MS, until the give-up clock runs out
     function answered(r, sent, answer) {
       if (cur !== r) { late(r, answer); return; }
       if (!answer || RETRY_STATUS.has(answer.status)) {
-        const now = o.clock.now();
-        if (r.failing === null) r.failing = now;
-        if (now - r.failing >= OFFLINE_MS) { close(r, "offline"); return; }
+        if (!r.alive) r.alive = o.clock.wait(giveUp(r), () => { r.alive = 0; close(r, "offline"); });
         sent.timer = o.clock.wait(RETRY_MS, () => { sent.timer = 0; if (cur === r) go(r, sent); });
         return;
       }
-      r.failing = null;
+      if (r.alive) o.clock.cancel(r.alive);
+      r.alive = 0;
       r.sent.delete(sent.seq);
       r.inFlight--;
       take(r, answer);
@@ -863,10 +1052,14 @@
       const over = answer.status === 410 && !data.done ? "ended" : !answer.ok && answer.status !== 410 ? kindOf(answer)
         : data.error ? data.error : data.done ? "" : null;
       if (over !== null && overRank(over) > overRank(r.over)) r.over = over;
+      // the board could not decode the packets (kind audio), or refused a piece of them as not
+      // whole: from the next hold this page sends 16-bit audio
+      if (over === "audio" || (r.opus && answer.status === 400)) opusOff = true;
       if (r.over !== null && r.state === "listening") {
         r.state = "ending";
         clear(r);
         closeMic(r);
+        closeEnc(r);
         r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
       }
       // the words in the board's order, as far as they run unbroken
@@ -890,8 +1083,20 @@
       closeMic(r);
       // the last words are coming: the record button says so until they land
       look(r, "coming");
-      r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
+      // a board that holds is waited for until it answers the end or the give-up clock runs out
+      if (!r.hold) r.tail = o.clock.wait(END_MS, () => { r.tail = 0; close(r, r.over || ""); });
       if (why === "cap") o.note(r.target, line("cap", o.platform));
+      // an Opus listening's last packets come from the encoder, which is flushed before the
+      // end is posted (send holds it back until then): the end must carry them
+      if (r.enc) {
+        r.flushing = true;
+        r.enc.flush().then(() => {
+          r.flushing = false;
+          closeEnc(r);
+          send(r);
+        });
+        return;
+      }
       send(r);
     }
 
@@ -951,10 +1156,11 @@
     // box at once, a listening still open ends as a letting go does, and from
     // now on none of its words go into the box. fn is called once, with every
     // word the listening has, joined, when its last words are in: when the
-    // board has answered the end (the board waits up to 3 seconds for the last
-    // words), or END_MS has passed or the page has gone out of sight, with the
-    // words as they stand, faint ones included. False, and nothing taken, where
-    // nothing is pending
+    // board has answered the end (the board waits for the pieces before it and then
+    // for the provider's last words), or the page has given up on the board (END_MS
+    // after the hold ended for a board that does not hold, or the give-up clock for one
+    // that does) or has gone out of sight, with the words as they stand, faint ones
+    // included. False, and nothing taken, where nothing is pending
     function takeWords(ta, fn) {
       const r = cur;
       if (!r || !pending(ta)) return false;
@@ -967,6 +1173,8 @@
     return {
       state: () => (cur ? cur.state : "idle"),
       start, end, pending, takeWords,
+      // whether the open listening's board holds: it waits for the audio this page keeps
+      holds: () => !!cur && cur.hold > 0,
       // the faint words standing in a reply box now, which a send takes at its press
       faintWords: (ta) => {
         const r = cur;
@@ -999,6 +1207,8 @@
       rest() {
         if (context && context.state !== "closed") context.suspend().catch(() => {});
       },
+      // whether it has been made and reads running: a press or a listening has it going
+      running: () => !!context && context.state === "running",
       context: made,
       worklet(c) {
         if (!loaded) loaded = c.audioWorklet.addModule(WORKLET_URL).catch(error => { loaded = null; throw error; });
@@ -1098,6 +1308,155 @@
     }
   }
 
+  // ---- the audio as Opus ---------------------------------------------------------
+  // The browser's own Opus encoder (WebCodecs AudioEncoder: Safari 26 and later, Chrome), fed the
+  // 16 kHz audio the page makes anyway. It answers packets of its own 20 ms, each as bytes led by
+  // its length in two bytes, little-endian, with the size in bytes of the 16-bit audio it stands for
+  // (640 for 20 ms), which the pieces and their limit are counted in (session). The encoding runs
+  // in the browser's own code, not in this page's script.
+  //
+  // check, run once for the page and by the page's wiring when it is first armed (never at load),
+  // says whether the browser has the encoder, takes the configuration and passes a self-test: 60 ms
+  // of silence encoded and flushed must give at least one packet of 1 to PACKET_MAX bytes and no
+  // error. Whatever throws is no.
+  //
+  // A listening never makes its own encoder: it takes one made beforehand (take), while the page
+  // is idle (no listening open and, as idle says, the microphone's audio at rest), and fed WARM_MS
+  // of silence, from which the browser builds its encoder (WebKit builds it from the first audio it
+  // is fed, AudioEncoderCocoa); an iPhone whose encoder was built while its microphone was open
+  // heard nothing for the whole hold. One is made once the check passes, and the next SPARE_MS
+  // after each listening is over (listening), or SPARE_MS later again while the page is not idle;
+  // one that failed is put away and made anew. It is ready once it has given a packet, and the
+  // packets it gives before it is taken are handed over with it, so the board decodes the stream
+  // from its first packet. ok says the check passed and one is ready, false until then, so a hold
+  // that comes first asks for no Opus.
+  function opusEncoder(win, clock, idle) {
+    let checked = null, good = false;
+    let spare = null, spareTimer = 0;
+    function make(onPacket, onError) {
+      let fed = 0, closed = false;
+      const fail = (error) => { if (!closed) onError(error); };
+      const encoder = new win.AudioEncoder({
+        output: chunk => {
+          if (closed) return;
+          let bytes;
+          try {
+            const size = chunk.byteLength;
+            if (size < 1 || size > PACKET_MAX) throw new RangeError("an Opus packet of " + size + " bytes");
+            bytes = new Uint8Array(2 + size);
+            bytes[0] = size & 255;
+            bytes[1] = size >> 8;
+            chunk.copyTo(bytes.subarray(2));
+          } catch (error) { fail(error); return; }
+          // the 16-bit audio the packet stands for: its length in microseconds at 2 bytes a sample
+          const span = typeof chunk.duration === "number" && chunk.duration > 0 ? chunk.duration : 20000;
+          onPacket(bytes, Math.round(span * RATE * 2 / 1e6));
+        },
+        error: error => fail(error),
+      });
+      encoder.configure(OPUS);
+      return {
+        encode(pcm) {
+          if (closed || !pcm.length) return;
+          try {
+            const data = new win.AudioData({
+              format: "s16", sampleRate: RATE, numberOfFrames: pcm.length, numberOfChannels: 1,
+              timestamp: Math.round(fed * 1e6 / RATE), data: pcm,
+            });
+            fed += pcm.length;
+            try { encoder.encode(data); } finally { data.close(); }
+          } catch (error) { fail(error); }
+        },
+        // resolves once the encoder has given every packet for what it was fed, or after ms (a
+        // flush that never answers, or an encoder already closed or failed, never holds the end back)
+        flush(ms = FLUSH_MS) {
+          return new Promise(resolve => {
+            let timer = 0, done = false;
+            const end = () => {
+              if (done) return;
+              done = true;
+              if (timer) clock.cancel(timer);
+              timer = 0;
+              resolve();
+            };
+            timer = clock.wait(ms, () => { timer = 0; end(); });
+            if (closed) { end(); return; }
+            try { encoder.flush().then(end, end); } catch (error) { end(); }
+          });
+        },
+        close() {
+          if (closed) return;
+          closed = true;
+          try { if (encoder.state !== "closed") encoder.close(); } catch (error) {}
+        },
+      };
+    }
+    // whether there is an encoder that is not failed, ready or still warming
+    const kept = () => !!spare && !spare.failed;
+    // the next listening's encoder, made now when the page is idle, and otherwise SPARE_MS later
+    function warm() {
+      if (!good || kept()) return;
+      if (idle && !idle()) { later(SPARE_MS); return; }
+      if (spare && spare.run) spare.run.close();
+      const s = { run: null, ready: false, failed: false, packets: [], onPacket: null, onError: null };
+      spare = s;
+      try {
+        s.run = make(
+          (bytes, pcm) => {
+            if (s.onPacket) { s.onPacket(bytes, pcm); return; }
+            s.packets.push({ bytes, pcm });
+            s.ready = true;
+          },
+          error => {
+            s.failed = true;
+            if (s.onError) s.onError(error);
+          });
+        s.run.encode(new Int16Array(RATE * WARM_MS / 1000));
+      } catch (error) { s.failed = true; }
+    }
+    function later(ms) {
+      if (spareTimer) clock.cancel(spareTimer);
+      spareTimer = clock.wait(ms, () => { spareTimer = 0; warm(); });
+    }
+    // a listening opens (on), when none is made, or is over, and the next is made SPARE_MS later
+    function listening(on) {
+      if (spareTimer) clock.cancel(spareTimer);
+      spareTimer = 0;
+      if (!on && good && !kept()) later(SPARE_MS);
+    }
+    // the ready encoder, handed to a listening with the packets it has given: throws when none is
+    function take(onPacket, onError) {
+      const s = spare;
+      if (!s || !s.run || !s.ready || s.failed) throw new Error("no Opus encoder is ready");
+      spare = null;
+      s.onPacket = onPacket;
+      s.onError = onError;
+      for (const packet of s.packets.splice(0)) onPacket(packet.bytes, packet.pcm);
+      return s.run;
+    }
+    function check() {
+      if (checked) return checked;
+      checked = (async () => {
+        try {
+          if (typeof win.AudioEncoder !== "function" || typeof win.AudioData !== "function") return false;
+          const support = await win.AudioEncoder.isConfigSupported(OPUS);
+          if (!support || !support.supported) return false;
+          const sizes = [];
+          let failed = false;
+          const probe = make(bytes => { sizes.push(bytes.length - 2); }, () => { failed = true; });
+          probe.encode(new Int16Array(RATE * 60 / 1000));
+          await probe.flush(CHECK_MS);
+          probe.close();
+          good = !failed && sizes.length > 0 && sizes.every(n => n >= 1 && n <= PACKET_MAX);
+        } catch (error) { good = false; }
+        warm();
+        return good;
+      })();
+      return checked;
+    }
+    return { ok: () => good && !!spare && spare.ready && !spare.failed, check, make, take, listening };
+  }
+
   // ---- the microphone's two sounds ---------------------------------------------
   // A soft sound when the microphone turns on and another when it turns off:
   // three sine tones each, a breath apart, each in the reply chime's shape, a
@@ -1162,7 +1521,7 @@
   // context merely started inside a press takes nothing. A sound made while the
   // microphone is open plays in the recording's session, which is left as it is.
   function cues(win, clock, page) {
-    let own = null, restTimer = 0, busyUntil = 0, backTimer = 0, took = false;
+    let own = null, restTimer = 0, busyUntil = 0, backTimer = 0, took = false, starting = 0, restAsked = false;
     const muted = () => {
       try { return !!(page.muted && page.muted()); } catch (error) { return false; }
     };
@@ -1201,17 +1560,33 @@
         if (session && session.type === "playback") session.type = "auto";
       } catch (error) {}
     }
+    // the own context is put to rest whatever its state reads, as the microphone's is (audioPrime):
+    // a start the press asked for may still be on its way, and the browser takes the two in the
+    // order asked. One left running is started again by the phone itself the moment the app comes
+    // back to the front (WebKit, MediaSessionManagerInterface.cpp, applicationWillEnterForeground),
+    // which takes the phone's audio from other apps' music as the app opens. A sound still waiting
+    // for its context to start is let play first, and a rest asked meanwhile is kept (restAsked) and
+    // made once the last start is over, so the context that sound woke is put to rest after it, too
     function settle() {
       unrest();
-      if (!own || own.state !== "running") return;
+      if (!own || own.state === "closed") return;
+      if (starting) { restAsked = true; return; }
+      restAsked = false;
       const rest = busyUntil - clock.now();
       if (rest > 0) { restTimer = clock.wait(rest, () => { restTimer = 0; settle(); }); return; }
       try { own.suspend().catch(() => {}); } catch (error) {}
     }
+    // a start a sound waited for is over, whether it played or was dropped: the rest asked while it
+    // was on its way is made now, unless a press or a newer sound has voided it
+    const startOver = () => {
+      starting--;
+      if (!starting && restAsked) settle();
+    };
     return {
       prime() {
         if (muted()) return;
         unrest();
+        restAsked = false;
         const c = context();
         if (c) started(c);
       },
@@ -1219,6 +1594,7 @@
         if (muted()) return;
         const c = context();
         if (!c) return;
+        restAsked = false;
         const go = () => {
           try {
             unrest();
@@ -1230,11 +1606,12 @@
         };
         if (c.state === "running") { go(); return; }
         const asked = clock.now();
+        starting++;
         try {
           Promise.resolve(c.resume()).then(() => {
             if (c.state === "running" && clock.now() - asked < CUE_WAIT_MS) go();
-          }).catch(() => {});
-        } catch (error) {}
+          }).catch(() => {}).then(startOver);
+        } catch (error) { startOver(); }
       },
       settle,
     };
@@ -1248,8 +1625,9 @@
   // has one (clipBox), for the reply box hold on a page that has one
   // (pressBox) and for the record button; the click after a hold, and the
   // mouse events and the menu that follow a hold on the reply box; and the
-  // window losing the focus, the page hidden or the device losing its network,
-  // which each stop a listening. Off, none of them is on the page at all.
+  // window losing the focus (but for a finger held on the reply box), the page
+  // hidden or the device losing its network, which each stop a listening. Off,
+  // none of them is on the page at all.
   function wire(page, env) {
     const doc = env ? env.doc : document, win = env ? env.win : window;
     const clock = {
@@ -1262,16 +1640,22 @@
     let using = "";
     const audio = audioPrime(win);
     const sounds = cues(win, clock, page);
+    // the browser's Opus encoder, looked at once, when the page is first armed (setOn). The page is
+    // idle for making a listening's encoder while none is open and the microphone's audio is at
+    // rest, so neither a listening nor a press that may become one has it going
+    const opus = opusEncoder(win, clock, () => talk.state() === "idle" && !audio.running());
     const talk = session({
       fetch: (url, init) => win.fetch(url, init),
       clock,
       platform: page.platform,
       mic: () => openMic(win, audio, clock),
+      opus,
       // the newest piece's loudness, for the record button's red (record)
       sound: loud => { heardRms = loud; heardAt = clock.now(); },
       compose: {
         listening: (ta, state) => compose().listening(ta, state),
-        insertWords: (ta, text) => compose().insertWords(ta, text),
+        insertWords: (ta, text, place) => compose().insertWords(ta, text, place),
+        placeOf: ta => { const c = compose(); return typeof c.placeOf === "function" ? c.placeOf(ta) : null; },
         shownText: ta => compose().shownText(ta),
       },
       note: (to, text, report) => page.note(to, text, report),
@@ -1537,13 +1921,25 @@
       if (clip) clip.click(event);
     };
     const follow = (event) => { if (quiet) keep(event); };
+    // A finger on the reply box is let go of by its own touch (pointerup, pointercancel),
+    // the page going out of sight, or a key, never by the window's focus: an iPhone takes
+    // the window's focus for a moment as a hold opens the microphone after it has been off
+    // a while (a blur and its focus 0.02 to 3 seconds apart, the finger still on the box,
+    // lifted by a touchend after it), and a hold that ended there heard nothing. The
+    // phone's question about the microphone is answered by lifting the finger, which ends
+    // the hold as before
     const blur = () => {
       if (space.state() === "held") stopper = true;
+      if (box && box.state() !== "idle") return;
       stopAll("blur");
     };
     const hidden = () => { if (doc.hidden) stopAll("hidden"); };
     const pagehide = () => stopAll("hidden");
-    const offline = () => stopAll("offline");
+    // the window says it is offline: with a board that holds, the pieces are kept and sent
+    // when the link is back, so the microphone stays on and the give-up clock decides. This
+    // is looked at before stopAll, which also stops the space, paperclip and reply box
+    // holds: one stopped while the listening goes on would never see the person let go
+    const offline = () => { if (!talk.holds()) stopAll("offline"); };
 
     // each listener with where it goes and whether it is in the capture pass
     const hooks = [
@@ -1572,6 +1968,7 @@
       // the page's own rules that hold only while it is armed (the phone's
       // reply box keeps its long press to itself while the keyboard is down)
       if (doc.body) doc.body.classList.toggle("speechon", want);
+      if (want) opus.check();
       if (!want) stopAll("off");
     }
 
@@ -1729,8 +2126,8 @@
   }
 
   return {
-    HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, RETRY_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, PIECE_MS, PIECE_MAX,
-    WAKE_MS, IN_FLIGHT, RATE, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
-    line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, session, wire, settings,
+    HOLD_MS, MOVE_PX, TAIL_MS, CAP_MS, END_MS, KEEP_MS, RETRY_MS, POST_MS, POST_MAX_MS, OFFLINE_MS, STUCK_MS, OPEN_MS, PIECE_MS, PIECE_MAX,
+    WAKE_MS, IN_FLIGHT, RATE, OPUS, FLUSH_MS, CHECK_MS, WARM_MS, SPARE_MS, PACKET_MAX, LINES, SETTINGS_WORDS, RECORD_LABEL, COMING_LABEL, FILL_BASE, FILL_RISE, FILL_FALL, FILL_STILL, QUIET_DB, LOUD_DB, HEARD_MS, CUE_LEVEL, CUE_NOTES,
+    line, playCue, resampler, toPcm16, level, loudness, fillStep, fillLevel, spaceHold, pressHold, opusEncoder, session, wire, settings,
   };
 });

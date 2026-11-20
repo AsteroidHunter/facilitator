@@ -37,7 +37,7 @@ fi
 # The Facilitator app runs this script in its own window with
 # FACILITATOR_INSTALL_FROM_APP=1 (internal, not in --help). The app carries the
 # board's Python, so there is no banner, no uv and no Python to fetch, and the
-# last lines are the app's. Exit status 3 means no to both agent questions, which
+# last lines are the app's. Exit status 3 means no to both plan questions, which
 # the window answers with its Check again button. Exit status 4 means every other
 # step is done and a yes whose agent is not signed in is left: the window signs the
 # person in itself, in a second box beside this one, and then starts the board. A
@@ -80,11 +80,12 @@ code_block() {
   if [ -t 2 ]; then printf '\033[48;2;245;244;241m %s \033[0m' "$1"; else printf '%s' "$1"; fi
 }
 
-# The official install pages shown in the app to a person who uses neither agent;
+# The plan pages shown to a person who has neither a Claude plan nor a ChatGPT plan, in
+# Terminal as whole addresses and in the app as links;
 # keep in step with LINKS in desktop/electron/ts/pure/setup.ts, the only addresses
 # the app's box opens.
-CLAUDE_CODE_URL='https://code.claude.com/docs/en/setup'
-CODEX_URL='https://learn.chatgpt.com/docs/codex/cli'
+CLAUDE_PLANS_URL='https://claude.com/pricing'
+CHATGPT_PLANS_URL='https://chatgpt.com/pricing'
 
 # web_link <address>: the address shown without its https://, so each fits one line of the
 # app's box, as a link (OSC 8) to the whole address, which the box opens in the default
@@ -359,27 +360,32 @@ if [ "$APP_MODE" -eq 1 ]; then
   if [ -n "$old" ]; then move_steps "$old"; fi
 fi
 
-section '1. Claude Code or Codex'
-say 'Facilitator currently works with Claude Code and Codex.'
+section '1. Your plan'
+say 'Facilitator works with a paid Claude plan or a ChatGPT plan.'
 printf '\n'
 # one key each, y or n; the input ending before a key stops the run here, before
-# anything is changed
+# anything is changed. a Claude plan runs Claude Code and a ChatGPT plan runs Codex;
+# Facilitator downloads and signs in to its own copy of each, so the person
+# installs no program
 USE_CLAUDE=''
 USE_CODEX=''
-ask_key yn 'Do you use Claude Code? (y / n) ' && USE_CLAUDE="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
-ask_key yn 'Do you use Codex? (y / n) ' && USE_CODEX="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
+ask_key yn 'Do you have a paid Claude plan? (y / n) ' && USE_CLAUDE="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
+ask_key yn 'Do you have a ChatGPT plan? (y / n) ' && USE_CODEX="$REPLY" || stop_plain 'No answer was read. Nothing was changed.'
 if [ "$USE_CLAUDE" = n ] && [ "$USE_CODEX" = n ]; then
-  # in the app, status 3, which the window answers with its Check again button, and
-  # the official install pages under the line, which the window opens in the browser
+  # in the app, status 3, which the window answers with its Check again button; the
+  # plan pages are under the line, and the window opens them in the browser
   if [ "$APP_MODE" -eq 1 ]; then
     STOP_STATUS=3
-    stop_plain 'Facilitator needs Claude Code or Codex. Press Check again once you use one of them.' \
+    stop_plain 'Facilitator needs a paid Claude plan or a ChatGPT plan. Press Check again once you have one.' \
       '' \
-      "Claude Code: $(web_link "$CLAUDE_CODE_URL")" \
-      "Codex: $(web_link "$CODEX_URL")" \
+      "Claude plans: $(web_link "$CLAUDE_PLANS_URL")" \
+      "ChatGPT plans: $(web_link "$CHATGPT_PLANS_URL")" \
       ''
   fi
-  stop_plain 'Facilitator needs Claude Code or Codex. Run setup again once you use one of them.'
+  stop_plain 'Facilitator needs a paid Claude plan or a ChatGPT plan. Run setup again once you have one.' \
+    '' \
+    "Claude plans: $CLAUDE_PLANS_URL" \
+    "ChatGPT plans: $CHATGPT_PLANS_URL"
 fi
 
 if [ "$APP_MODE" -eq 1 ]; then
@@ -440,8 +446,10 @@ if [ "$APP_MODE" -eq 1 ]; then
   exit 0
 fi
 printf '%sNext steps:%s\n\n' "$BOLD" "$RESET"
-# with this checkout's Facilitator app installed (facilitator app install), the
-# board is opened through the app; its record names a bundle that is there
+# with a Facilitator app installed for this folder, the board is opened through
+# the app; its record names a bundle that is there. A developer's folder (--dev)
+# builds no app of its own: facilitator app install does nothing there, and the
+# app a developer runs is Facilitator Uno, set up from this folder
 if "$PY" -c 'import json, os, sys
 try:
     bundle = json.load(open(sys.argv[1])).get("bundle")
@@ -450,6 +458,10 @@ except Exception:
 sys.exit(0 if isinstance(bundle, str) and os.path.isdir(bundle) else 1)' "$CLONE/data/desktop-app.json" 2>/dev/null; then
   printf '%s1.%s Open the Facilitator app, or run: facilitator run\n' "$BOLD" "$RESET"
   printf '%s2.%s Complete the quick onboarding to start using the Facilitator!\n\n' "$BOLD" "$RESET"
+elif [ -n "$DEV_FLAG" ]; then
+  printf '%s1.%s Open a new terminal window\n' "$BOLD" "$RESET"
+  printf '%s2.%s Start the board for your phone and agents: facilitator run\n' "$BOLD" "$RESET"
+  printf '%s3.%s To see it on your Mac, set up Facilitator Uno from this folder, as desktop/electron/README.md says\n\n' "$BOLD" "$RESET"
 else
   printf '%s1.%s Open a new terminal window\n' "$BOLD" "$RESET"
   printf '%s2.%s Install the Mac app: facilitator app install\n' "$BOLD" "$RESET"

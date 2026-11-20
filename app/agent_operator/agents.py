@@ -429,17 +429,40 @@ def pin_folder(name, folder, sha):
     return Path(folder) / "agents" / name / sha[:PIN_CHARS]
 
 
-def installed(name, entry, environ=None, base=None, folder=None):
+def installed(name, entry, environ=None, base=None, folder=None, older=False):
     """The folder the entry's package is installed in, or None: the operator
     folder's agents/<name>/<pin> for the pinned lockfile, when its stamp says so
-    and it holds the program. Nowhere else (see the top of this file)."""
+    and it holds the program. Nowhere else (see the top of this file). With older,
+    when that copy is not there, the newest older copy that is fully installed (a
+    pin the lockfile has moved past, its stamp saying so), which an agent may
+    start on while the new copy downloads or after its download failed."""
     program = entry["program"]
     wanted = lock_sha256(Path(base or HERE) / entry["package"])
     if folder is not None and wanted is not None:
         mine = pin_folder(name, folder, wanted)
         if (mine / program).is_file() and _stamp(mine) == wanted:
             return mine
+        if older:
+            return _older(name, folder, mine, program)
     return None
+
+
+def _older(name, folder, skip, program):
+    """The newest install of the agent in the operator folder other than skip's whose stamp says
+    it is whole (the full SHA-256 of the lockfile it came from, which its folder is named by) and
+    that holds the program, by when its stamp was written; None when there is none."""
+    made, found = 0, None
+    for child in sorted((Path(folder) / "agents" / name).glob("*")):
+        try:
+            stamp = _stamp(child)
+            if PIN_NAME.fullmatch(child.name) and child != skip and not child.is_symlink() and stamp \
+                    and len(stamp) == 64 and stamp.startswith(child.name) and (child / program).is_file():
+                when = (child / STAMP).stat().st_mtime
+                if found is None or when > made:
+                    made, found = when, child
+        except OSError:
+            continue
+    return found
 
 
 def install(name, entry, folder, base=None, seconds=INSTALL_SECONDS, progress=None):
@@ -575,7 +598,11 @@ class Downloads:
     brought; the copy downloading now; and how the run ended, ready or failed,
     with the first copy that failed and why (WHYS: fetch.FetchError's kinds, and
     "other"). A copy's bytes never go past what it is to bring: one that brings
-    more than it said is to bring as much as it brought. Each run is told with by,
+    more than it said is to bring as much as it brought. A copy of an agent that
+    has an older working copy on disk is quiet (start): it is downloaded like the
+    rest, but a run's report leaves it out, so the pages never cover the board for
+    an update, and no start waits for it (brings): a start runs on the older copy
+    (standing). Each run is told with by,
     this operator's own mark, new at each start, so a page can tell a run of an
     operator that replaced this one from a run of this one with the same number.
     Thread-safe."""
@@ -587,11 +614,13 @@ class Downloads:
         self._items = []        # [{agent, state, done, total, why}]
         self._state = None      # None before the first run; running, ready or failed
 
-    def start(self, names):
-        """A new run of these copies, all waiting; its number."""
+    def start(self, names, quiet=()):
+        """A new run of these copies, all waiting; its number. quiet: those of them
+        that have an older working copy on disk."""
         with self._lock:
             self._runs += 1
-            self._items = [{"agent": n, "state": "waiting", "done": 0, "total": None, "why": None} for n in names]
+            self._items = [{"agent": n, "state": "waiting", "done": 0, "total": None, "why": None,
+                            "quiet": n in quiet} for n in names]
             self._state = "running"
             return self._runs
 
@@ -665,27 +694,40 @@ class Downloads:
 
     def brings(self, name=None):
         """Whether the run that runs now is still to bring this copy (any copy,
-        for None): it is waiting or downloading."""
+        for None) that a start has to wait for: it is waiting or downloading, and
+        is not quiet."""
         with self._lock:
             return self._state == "running" and any(
-                i["state"] in ("waiting", "downloading") and name in (None, i["agent"]) for i in self._items)
+                i["state"] in ("waiting", "downloading") and not i["quiet"] and name in (None, i["agent"])
+                for i in self._items)
+
+    def standing(self):
+        """The agents whose copy for the current pin is quiet in the last run, so a
+        start runs on the older copy while it is not installed (launch_from), and
+        tidy keeps that one."""
+        with self._lock:
+            return {i["agent"] for i in self._items if i["quiet"]}
 
     def report(self):
         """The last run as a poll tells the board: {by, run, state, now, items:
         [{agent, state}], done, total} and, for a run that failed, failed and why; None
-        before the first run. done and total are bytes across all its copies,
-        total None while any copy's cannot be told."""
+        before the first run, and for a run of quiet copies only. done and total are
+        bytes across all its copies but the quiet ones, total None while any copy's
+        cannot be told."""
         with self._lock:
-            if self._state is None:
+            shown = [i for i in self._items if not i["quiet"]]
+            if self._state is None or not shown:
                 return None
-            totals = [i["total"] for i in self._items]
-            out = {"by": self._by, "run": self._runs, "state": self._state,
-                   "now": next((i["agent"] for i in self._items if i["state"] == "downloading"), None),
-                   "items": [{"agent": i["agent"], "state": i["state"]} for i in self._items],
-                   "done": sum(i["done"] for i in self._items),
+            totals = [i["total"] for i in shown]
+            first = next((i for i in shown if i["state"] == "failed"), None)
+            state = "running" if self._state == "running" and any(
+                i["state"] in ("waiting", "downloading") for i in shown) else "failed" if first else "ready"
+            out = {"by": self._by, "run": self._runs, "state": state,
+                   "now": next((i["agent"] for i in shown if i["state"] == "downloading"), None),
+                   "items": [{"agent": i["agent"], "state": i["state"]} for i in shown],
+                   "done": sum(i["done"] for i in shown),
                    "total": None if any(t is None for t in totals) else sum(totals)}
-            first = next((i for i in self._items if i["state"] == "failed"), None)
-            if self._state == "failed" and first is not None:
+            if state == "failed":
                 out["failed"], out["why"] = first["agent"], first["why"]
             return out
 
@@ -847,12 +889,17 @@ def sign_in_state(why):
     return "unread"
 
 
-# the sign-in refusals' fixes and their place, as a paired server's operator words them for a
-# card (server_words): the person signs in on that server, not on the Mac the card is read on,
-# and with Facilitator's own copy there, named by its path, since that copy is on no PATH there
-# and the person may have no claude or codex of their own on it
-CLAUDE_FIX = "Sign in with a Claude plan: run claude auth login."
-CODEX_FIX = "Sign in with ChatGPT: run codex login."
+# the sign-in refusals' fixes. On the Mac the person signs in from the app: Settings, under
+# Default orchestrator, has a Sign in button on each agent's row. The _TERMINAL words are the
+# same fix for setup run in Terminal (agent_operator.unsigned), where there is no Settings.
+# A paired server's operator words them again for a card (server_words): the person signs in
+# on that server, not on the Mac the card is read on, with no Settings there, and with
+# Facilitator's own copy, named by its path, since that copy is on no PATH there and the person
+# may have no claude or codex of their own on it
+CLAUDE_FIX = "Sign in with a Claude plan in Settings, under Default orchestrator."
+CODEX_FIX = "Sign in with ChatGPT in Settings, under Default orchestrator."
+CLAUDE_FIX_TERMINAL = "Sign in with a Claude plan: run claude auth login."
+CODEX_FIX_TERMINAL = "Sign in with ChatGPT: run codex login."
 CLAUDE_FIX_ON = "Log in to %s and sign in there with a Claude plan: run %s auth login."
 CODEX_FIX_ON = "Log in to %s and sign in there with ChatGPT: run %s login."
 HERE_WORDS = "on this machine"
@@ -897,14 +944,16 @@ def launch(name, table=None, environ=None, base=None, folder=None, node_from=Non
     return argv, env
 
 
-def launch_from(name, table=None, environ=None, base=None, folder=None, node_from=None, server=False):
+def launch_from(name, table=None, environ=None, base=None, folder=None, node_from=None, server=False, older=False):
     """launch's (argv, extra environment) and the folder the program is
     started from: the folder its package is installed in, or None for a
     program that is not an npm package. The operator keeps that folder while
     the agent runs, so tidy leaves it alone. node_from: an operator folder, a
     paired server's or the Mac's, whose own Node is the only one used. server:
     node_from is a paired server's, so a refusal for want of Node says so in a
-    server's words and not the Mac's."""
+    server's words and not the Mac's. older: when the pinned copy is not
+    installed, start on the newest older copy that is (installed) instead of
+    installing the new one now."""
     known = KNOWN if table is None else table
     entry = known.get(name) if isinstance(name, str) else None
     if not isinstance(entry, dict):
@@ -923,7 +972,7 @@ def launch_from(name, table=None, environ=None, base=None, folder=None, node_fro
             raise AgentUnavailable(_no_node(label, entry["node"], seen), "node")
         argv.append(node)
     if entry.get("package"):
-        where = installed(name, entry, environ, base, folder)
+        where = installed(name, entry, environ, base, folder, older)
         if where is None:
             if folder is None:
                 raise AgentUnavailable("%s is not installed here." % label)
@@ -1076,19 +1125,21 @@ def wanted_names(known, folder):
     return [name for name in CHOICE if name in known and said[name]]
 
 
-def choose(table=None, environ=None, base=None, folder=None, node_from=None, server=False):
+def choose(table=None, environ=None, base=None, folder=None, node_from=None, server=False, older=()):
     """The agent a project gets when none is named: the first of CHOICE in the
     table that can start here (launch_from, which installs it when it is not
     installed yet and reads its sign-in; node_from and server as there). Raises
     AgentUnavailable naming each one's reason, one to a line, when none can;
     when no Node new enough for any of them is found, that one reason, naming
     them all (on a paired server, the one reason its own Node gives). Its kind
-    is the reasons' when they are all of one kind."""
+    is the reasons' when they are all of one kind. older: the agents that may
+    start on an older copy while the pinned one is not installed (launch_from)."""
     known = KNOWN if table is None else table
     reasons = []
     for name in wanted_names(known, folder):
         try:
-            launch_from(name, known, environ, base, folder, node_from=node_from, server=server)
+            launch_from(name, known, environ, base, folder, node_from=node_from, server=server,
+                        older=name in older)
             return name
         except AgentUnavailable as refused:
             reasons.append((name, known[name].get("label") or name, refused))

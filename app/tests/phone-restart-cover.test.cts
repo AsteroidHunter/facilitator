@@ -1,9 +1,11 @@
 // The phone page while the board restarts, and when the page's own files change
 // under it (THE BOARD RESTARTING: restartCover in card-logic.js, and m.html's use
-// of it). The white screen over the whole page says "Your board is restarting …"
-// with "Back in a moment" under it after two readings in a row the board did not
-// answer, never after one, and when an answered reading names another run of the
-// board; it goes when a reading is answered, once it has stood a second. A new mark
+// of it). The white screen over the whole page says "Your board isn't answering"
+// with "Trying again …" under it after two readings in a row the board did not
+// answer, never after one, and never a reason, since the page does not know one;
+// it says "Your board is restarting …" with "Back in a moment" only when an answered
+// reading names another run of the board, which is a restart the page has heard of.
+// It goes when a reading is answered, once it has stood a second. A new mark
 // of the page's files reloads the page once nothing is being typed, no input method
 // is composing and no reply box listens, after "Facilitator was updated." and
 // "Reloading …", and only once for each new mark. A new version of the board does
@@ -29,6 +31,8 @@ const HTML = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
 const BOARD = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const SHEET = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
+const AWAY = ["Your board isn't answering", "Trying again …"];
+const OFFLINE = ["Your phone is offline", "Waiting for a connection …"];
 const RESTART = ["Your board is restarting …", "Back in a moment"];
 const UPDATED = ["Facilitator was updated.", "Reloading …"];
 
@@ -130,6 +134,9 @@ function fakes(kept = new Map<string, string>()){
   const c = clock();
   const body = node("body");
   const listeners: Record<string, Listener[]> = {};
+  // the device's connection, which the browser says is gone only when it is, and the events it fires
+  const navigator = { onLine: true };
+  const windowListeners: Record<string, Listener[]> = {};
   const history = { state: null as Record<string, unknown> | null, replaced: 0,
     replaceState(state: Record<string, unknown>){ this.state = state; this.replaced++; } };
   // the heading's version and mark (#homeversion, #homemark), and what the phone keeps for it
@@ -139,7 +146,11 @@ function fakes(kept = new Map<string, string>()){
   const say = () => cover().firstElementChild!;
   const spinner = () => say().kids.flatMap(p => p.kids).find(k => k.className === "cardspin") ?? null;
   const page = {
-    clock: c, kept, history, reloads: 0, body, cover, heading, brand,
+    clock: c, kept, history, reloads: 0, body, cover, heading, brand, navigator,
+    // the address the page is on: a phone reaches the board over the network, by a tailnet name
+    place: { hostname: "board.tail1234.ts.net", reload(){ page.reloads++; } },
+    window: { addEventListener(type: string, fn: Listener){ (windowListeners[type] ||= []).push(fn); } },
+    fireWindow(type: string){ for (const fn of windowListeners[type] || []) fn(event(type)); },
     on: () => cover().classList.contains("on"),
     said: () => cover().classList.contains("said"),
     // each line's words, the drawing beside the first, and the spinner: the line it
@@ -168,6 +179,7 @@ const FRAMES = ["|", "/", "-", "\\"];
 function sandbox(page: ReturnType<typeof fakes>, macHost: unknown = null){
   return {
     macHost,
+    navigator: page.navigator, window: page.window,
     markCovers(){},   // the body's mark for a full-screen overlay (markCovers, card-logic.js), which no test here reads
     h: (tag: string, cls?: string | null, text?: string) => node(tag, cls || "", text ?? ""),
     makeCardSpinner: () => { const spin = node("span", "cardspin"); spin.dataset.f = FRAMES[0]; return spin; },
@@ -179,7 +191,7 @@ function sandbox(page: ReturnType<typeof fakes>, macHost: unknown = null){
     localStorage: { getItem: (k: string) => page.brand.get(k) ?? null, setItem: (k: string, v: string) => { page.brand.set(k, String(v)); },
                     removeItem: (k: string) => { page.brand.delete(k); } },
     history: page.history,
-    location: { reload: () => { page.reloads++; } },
+    location: page.place,
     setTimeout: page.clock.setTimeout, clearTimeout: page.clock.clearTimeout,
     Date: { now: page.clock.now },
   };
@@ -191,18 +203,19 @@ function pageParts(kept?: Map<string, string>, macHost: unknown = null){
   const ctx = vm.createContext(sandbox(page, macHost));
   vm.runInContext(coverBlock() + "\n" + PHONE_BLOCK() + "\n" +
     "globalThis.probe = { boardAway, restart, versionSeen, brandStart, BRAND_KEY, AWAY_READS, COVER_MIN_MS, COVER_FADE_MS,\n" +
-    "  RELOAD_SAY_MS, RESTART_WORDS, UPDATED_WORDS, COVER_ICONS, PAGE_RELOAD_MARK };", ctx, { filename: "m.html" });
+    "  RELOAD_SAY_MS, AWAY_WORDS, RESTART_WORDS, UPDATED_WORDS, COVER_ICONS, PAGE_RELOAD_MARK };", ctx, { filename: "m.html" });
   const p = ctx.probe as {
     boardAway(response: { status: number } | null): void; restart: CoverApi; versionSeen(version: string): void;
     brandStart(): void; BRAND_KEY: string;
     AWAY_READS: number; COVER_MIN_MS: number; COVER_FADE_MS: number; RELOAD_SAY_MS: number;
-    RESTART_WORDS: string[]; UPDATED_WORDS: string[]; COVER_ICONS: Record<string, string>; PAGE_RELOAD_MARK: string;
+    AWAY_WORDS: string[]; RESTART_WORDS: string[]; UPDATED_WORDS: string[]; COVER_ICONS: Record<string, string>; PAGE_RELOAD_MARK: string;
   };
   return { page, p, answered: (run: string | null) => p.restart.answered(run), codeSeen: (mark: string) => p.restart.codeSeen(mark) };
 }
 
 test("the lines are the chosen ones, and the measures are as stated", () => {
   const { p } = pageParts();
+  assert.deepEqual([...p.AWAY_WORDS], AWAY);
   assert.deepEqual([...p.RESTART_WORDS], RESTART);
   assert.deepEqual([...p.UPDATED_WORDS], UPDATED);
   assert.equal(p.AWAY_READS, 2);
@@ -232,7 +245,7 @@ test("one reading not answered never brings the cover up, a second in a row does
   assert.equal(page.on(), false, "an answer between two failures did not start the count again");
   p.boardAway(null);
   assert.equal(page.on(), true);
-  assert.deepEqual(page.lines(), RESTART);
+  assert.deepEqual(page.lines(), AWAY);
   // a refusal is the board answering: it starts the count again
   const second = pageParts();
   second.p.boardAway(null);
@@ -282,6 +295,107 @@ test("an answered reading from another run of the board brings the cover up for 
   // a reading with no run named (an older board) says nothing of a restart
   answered(null);
   assert.equal(page.on(), false);
+});
+
+test("readings not answered say only that the board isn't answering, whatever else is guessed", () => {
+  const { page, p, answered } = pageParts();
+  answered("E1");
+  p.boardAway(null);
+  p.boardAway(null);
+  assert.deepEqual(page.lines(), AWAY);
+  for (let i = 0; i < 10; i++){
+    p.boardAway(i % 2 ? { status: 502 } : null);
+    assert.deepEqual(page.lines(), AWAY, "the words changed while the board stayed unanswered");
+  }
+  for (const line of page.lines()) assert.doesNotMatch(line, /restart|update|sign|server|down/i, "a reason the page cannot know was given");
+  // the board answers with the run it had: the cover goes on the words it had, never on a reason
+  page.clock.advance(20000);
+  answered("E1");
+  assert.equal(page.on(), false);
+  assert.deepEqual(page.lines(), AWAY);
+  // a board that answers as a new run is a restart the page has heard of, and says so
+  p.boardAway(null); p.boardAway(null);
+  assert.deepEqual(page.lines(), AWAY);
+  answered("E2");
+  assert.deepEqual(page.lines(), RESTART);
+  // and goes back to the plain words when it stops answering again
+  p.boardAway(null); p.boardAway(null);
+  assert.deepEqual(page.lines(), AWAY);
+  assert.equal(page.on(), true);
+});
+
+test("the cover is made of the same unanswered words on every page, and only the epoch names a restart", () => {
+  const away = /away\(\)\{[^}]*\}/.exec(coverBlock());
+  assert.ok(away, "the cover has no away()");
+  assert.match(away![0], /show\(offline\(\) \? OFFLINE_WORDS : AWAY_WORDS\)/);
+  assert.doesNotMatch(away![0], /RESTART_WORDS/, "unanswered readings name a restart");
+  const names = [...coverBlock().matchAll(/show\(RESTART_WORDS\)/g)];
+  assert.equal(names.length, 1, "the restart words are shown where more than a run changed");
+  assert.match(coverBlock(), /named !== run[^\n]*show\(RESTART_WORDS\)/);
+});
+
+test("a device with no connection says so, and the board's words come back with the connection", () => {
+  const { page, p, answered } = pageParts();
+  answered("E1");
+  p.boardAway(null);
+  page.navigator.onLine = false;
+  p.boardAway(null);
+  assert.equal(page.on(), true);
+  assert.deepEqual(page.lines(), OFFLINE);
+  assert.doesNotMatch(page.lines().join(" "), /restart/i);
+  // the connection comes back and the board still does not answer
+  page.navigator.onLine = true;
+  page.fireWindow("online");
+  assert.deepEqual(page.lines(), AWAY);
+  assert.equal(page.spinLine(), 1, "the words lost their spinner line in the change");
+  // and goes again
+  page.navigator.onLine = false;
+  page.fireWindow("offline");
+  assert.deepEqual(page.lines(), OFFLINE);
+  // a cover that comes up while the connection is out says it from the start
+  const second = pageParts();
+  second.page.navigator.onLine = false;
+  second.p.boardAway(null); second.p.boardAway(null);
+  assert.deepEqual(second.page.lines(), OFFLINE);
+  // the phone page in the Mac's narrow view is on the Mac's own address, which reaches the board with no
+  // network: the Mac having no Wi-Fi says nothing of the board, so the board's words stand
+  for (const hostname of ["127.0.0.1", "localhost", "[::1]"]) {
+    const narrow = pageParts(undefined, { listen(){} });
+    narrow.page.place.hostname = hostname;
+    narrow.page.navigator.onLine = false;
+    narrow.p.boardAway(null); narrow.p.boardAway(null);
+    assert.deepEqual(narrow.page.lines(), AWAY, `${hostname} said the device was offline`);
+    narrow.page.fireWindow("offline");
+    assert.deepEqual(narrow.page.lines(), AWAY, `${hostname} said the device was offline when it went`);
+  }
+});
+
+test("the words changing with the connection never hold a cover up, and the other words are left alone", () => {
+  const { page, p, answered } = pageParts();
+  answered("E1");
+  page.navigator.onLine = false;
+  p.boardAway(null); p.boardAway(null);
+  page.clock.advance(300);
+  // the board answers as the connection returns: the cover has its second to stand, and goes on it
+  answered("E1");
+  page.navigator.onLine = true;
+  page.fireWindow("online");
+  assert.equal(page.on(), true);
+  page.clock.advance(699);
+  assert.equal(page.on(), true);
+  page.clock.advance(1);
+  assert.equal(page.on(), false, "the connection returning kept a cover that had its answer");
+  // words that are not about the board away are not rewritten by the connection
+  answered("E2");
+  assert.deepEqual(page.lines(), RESTART);
+  page.navigator.onLine = false;
+  page.fireWindow("offline");
+  assert.deepEqual(page.lines(), RESTART, "a restart the page heard of was called an offline phone");
+  // no connection, no word of one: the cover for a page with no navigator at all is the board's
+  const bare = pageParts();
+  delete (bare.page.navigator as { onLine?: boolean }).onLine;
+  bare.p.boardAway(null); bare.p.boardAway(null);
+  assert.deepEqual(bare.page.lines(), AWAY);
 });
 
 test("the cover is the page's own child of the body, takes the touches on it and moves no focus", () => {
@@ -349,7 +463,7 @@ test("the two lines carry the drawing beside the first and the spinner beside th
   const { page, p, answered, codeSeen } = pageParts();
   answered("E1");
   p.boardAway(null); p.boardAway(null);
-  assert.deepEqual(page.lines(), RESTART);
+  assert.deepEqual(page.lines(), AWAY);
   assert.equal(page.icon()!.innerHTML, p.COVER_ICONS.restart);
   assert.equal(page.spinLine(), 1);
   assert.equal(page.said(), true, "the words were not put in with the white");
@@ -383,7 +497,7 @@ test("in the Mac's narrow view the cover is the phone's, over the whole window",
   assert.equal(page.cover().parent, page.body, "the narrow view's cover was put in the card");
   answered("E1");
   p.boardAway(null); p.boardAway(null);
-  assert.deepEqual(page.lines(), RESTART);
+  assert.deepEqual(page.lines(), AWAY);
   assert.equal(page.spinLine(), 1);
   // the rules it had in the card are gone
   assert.doesNotMatch(HTML, /#pane > #restarting/);
@@ -529,13 +643,18 @@ test("the page's readings bring the cover up and down and reload it onto new fil
   const page = fakes();
   const flags = { add(){}, remove(){}, toggle(){}, contains: () => false };
   const answers: (Record<string, unknown> | null)[] = [];
+  const whiteScreen = { querySelector: () => ({ lastChild: { textContent: "" }, childNodes: [{ textContent: "" }, { textContent: "" }] }),
+                        classList: { toggle(){} } };
   const reading = (epoch: string, mark: string) => ({ rev: 7, changed: false, now: 1, incidentSchema: 8, version: "v0.4.1",
     epoch, page: mark, live: {} });
   const ctx = vm.createContext({
     ...sandbox(page),
     console, TextDecoder, AbortController, AbortSignal, Response,
     document: { ...page.document, body: Object.assign(page.body, { classList: { ...page.body.classList, ...flags } }),
-                querySelector: () => ({ textContent: "", classList: flags, querySelector: () => ({ textContent: "" }) }) },
+                querySelector: () => ({ textContent: "", classList: flags, querySelector: () => ({ textContent: "" }) }),
+                // the white screen's words (downWords), which a reading not answered at the opening sets
+                getElementById: (id: string) => (id === "serverdown" ? whiteScreen : page.document.getElementById(id)) },
+    URLSearchParams,
     window: {}, phoneDeveloperMode: false,
     tracePhone: () => ({}), endPhoneTrace(){}, noteDoing(){}, askIds: () => [], reconcileOps(){},
     validateProjects(){}, holdFlags: (state: unknown) => state, apply(){}, renderTickets(){}, syncSelectedHistory(){},
@@ -554,7 +673,13 @@ test("the page's readings bring the cover up and down and reload it onto new fil
   });
   vm.runInContext(coverBlock() + "\n" + BRAND_BLOCK() + "\n" +
     "let lastState = null, pollFails = 0, wantBox = null, validProjects = new Set(), activeProject = \"facilitator\"," +
-    " selectedId = null, opsStarted = true;\n" + between(HTML, "// ---- reading the board", "// waking up: the phone was locked") +
+    " selectedId = null, opsStarted = true;\n" +
+    // what the guard block at the top of the page makes: the white screen's cause and words, no narrow view, no board drawn
+    "let downWhy = null; const macHost = null; const boardDrawn = () => false;\n" +
+    between(HTML, "function downOffline(){", "\n}\n") + "\n}\n" +
+    between(HTML, "function downFace(){", "\n}\n") + "\n}\n" +
+    between(HTML, "function downWords(screen, mode){", "\n}\n") + "\n}\n" +
+    between(HTML, "// ---- reading the board", "// waking up: the phone was locked") +
     "\nglobalThis.probe = { poll };", ctx, { filename: "m.html" });
   const poll = (ctx.probe as { poll(): Promise<void> }).poll;
   const read = async (answer: Record<string, unknown> | null) => { answers.push(answer); await poll(); };
@@ -566,7 +691,7 @@ test("the page's readings bring the cover up and down and reload it onto new fil
   assert.equal(on(), false, "one reading not answered brought the cover up");
   await read(null);
   assert.equal(on(), true);
-  assert.deepEqual(page.lines(), RESTART);
+  assert.deepEqual(page.lines(), AWAY);
   page.clock.advance(5000);
   await read(reading("E2", "A"));
   assert.equal(on(), false, "the board answered and the cover stayed");

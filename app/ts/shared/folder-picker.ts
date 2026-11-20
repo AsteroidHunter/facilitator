@@ -20,8 +20,8 @@
    the focus when it opens and gives it back to where it was when it closes.
 
    A chosen folder the board does not trust yet is asked about first, in the
-   picker's own frame, with Claude Code's own folder trust question word for
-   word (TRUST): "Yes, I trust this folder" records it (POST /trust) and goes on
+   picker's own frame, with a short question naming the Facilitator (TRUST):
+   "Yes, I trust this folder" records it (POST /trust) and goes on
    as Choose does, and "No, exit", the cross or Escape closes the picker with
    no folder, so no project is made.
 
@@ -41,19 +41,12 @@
   const SPIN = "|/-\\";
   const DROP_W = 504, DROP_H = 630, DROP_AIR = 10;   // mock C's size, and the phone list's gap over the capsule
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  // Claude Code's own question when it opens a folder for the first time, word for
-  // word, from its TrustDialog in Claude Code 2.1.316 (the build in the pinned
-  // adapter's @anthropic-ai/claude-agent-sdk 0.3.316; the installed 2.1.289 has the
-  // same): its title, then the folder, its two lines, its link, and its two options,
-  // the cancel first as it lists them. Its lines for a folder whose own settings
-  // pre-approve tools, add folders or mint headers are not shown here, nor its key
-  // hint line: the picker's own keys stand
+  // the question about a folder the board does not trust yet: its title, then
+  // the folder, the one line saying what the Facilitator will be able to do
+  // there, and the two options, the cancel first
   const TRUST = {
     title: "Accessing workspace:",
-    check: "Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known " +
-      "open source project, or work from your team). If not, take a moment to review what's in this folder first.",
-    able: "Claude Code'll be able to read, edit, and execute files here.",
-    guide: "Security guide", guideUrl: "https://code.claude.com/docs/en/security",
+    able: "Facilitator will be able to read, edit and run files here.",
     no: "No, exit", yes: "Yes, I trust this folder"
   };
 
@@ -193,7 +186,7 @@
       this.note = "";           // the line that says why something was refused
       this.edit = false;        // the drop's trail is a path field
       this.naming = null;       // a new folder being named: {name, at, value, sending}
-      this.trust = null;        // a chosen folder Claude Code's question is asked about: {folder, path, sending, focused}
+      this.trust = null;        // a chosen folder the trust question is asked about: {folder, path, sending, focused}
       this.waiting = 0;         // listings out
       this.loading = false;     // a listing has been out long enough to say so
       this.busy = false;        // a choice is being acted on
@@ -406,7 +399,7 @@
     }
 
     // Choose: the folder on show. the board is asked first whether it trusts
-    // the folder, and Claude Code's question is shown when it does not; then a
+    // the folder, and the trust question is shown when it does not; then a
     // page that gave choose is asked, and words from it are shown here with the
     // picker kept open
     async choose(){
@@ -542,18 +535,18 @@
         "</button>";
     }
 
-    // Claude Code's question about a chosen folder, in the picker's own frame:
-    // the drop's title bar with its title and the cross, the folder and its
-    // words where the folders stand (the panel's white well, the drop's glass),
-    // and its two options where Cancel and Choose stand, the cancel first
+    // the question about a chosen folder, in the picker's own frame:
+    // the drop's title bar with its title and the cross, the folder alone in
+    // its box (the panel's white well, the drop's field) with the line under
+    // it, outside the box, as plain words of the question, and its two
+    // options where Cancel and Choose stand, the cancel first
     drawTrust(){
       this.targets = [];
       const t = this.trust!, off = this.busy || t.sending;
       const note = this.note ? '<div class="' + (this.kind === "drop" ? "fp-err" : "fp-note fp-bad") + '" role="alert">' + esc(this.note) + "</div>" : "";
       return '<div class="fp-titlebar"><span class="fp-title">' + esc(TRUST.title) + "</span>" + this.cross() + "</div>" +
         '<div class="fp-trust"><div class="fp-tw"><div class="fp-tpath">' + esc(t.path) + "</div>" +
-        '<p class="fp-tp">' + esc(TRUST.check) + '</p><p class="fp-tp">' + esc(TRUST.able) + "</p>" +
-        '<a class="fp-tlink" href="' + TRUST.guideUrl + '" target="_blank" rel="noopener noreferrer">' + esc(TRUST.guide) + "</a></div>" +
+        '<p class="fp-tp">' + esc(TRUST.able) + "</p></div>" +
         note + "</div>" +
         '<div class="fp-ft"><span class="fp-sp"></span><button type="button" class="fp-btn" data-a="untrust">' + esc(TRUST.no) + "</button>" +
         '<button type="button" class="fp-btn fp-go" data-a="trust"' + (off ? " disabled" : "") + ">" + esc(TRUST.yes) + "</button></div>";
@@ -753,7 +746,8 @@
     bind(L);
     picker.onchange = () => { if (live === L) render(L); };
     render(L);
-    panel.focus({ preventScroll: true });
+    // the frame takes the focus, unless render gave it to the question's No, exit
+    if (!panel.contains(doc.activeElement)) panel.focus({ preventScroll: true });
     if (!asking) picker.start();
     return promise;
   }
@@ -786,8 +780,12 @@
     const w = Math.min(DROP_W, hi - lo);
     const centre = a ? a.left + a.width / 2 : wide / 2, top = a ? a.top : high - 8;
     const left = Math.max(lo, Math.min(centre - w / 2, hi - w));
+    // the question on a folder is a compact card: it keeps the drop's foot and
+    // width but stands only as tall as its words, never past the drop's top
+    const asking = !!L.picker.trust, room = top - DROP_AIR - DROP_H;
     Object.assign(L.panel.style, { left: left + "px", width: w + "px", bottom: (high - top + DROP_AIR) + "px",
-      top: "max(calc(env(safe-area-inset-top, 0px) + 12px), " + (top - DROP_AIR - DROP_H) + "px)" });
+      top: asking ? "auto" : "max(calc(env(safe-area-inset-top, 0px) + 12px), " + room + "px)",
+      maxHeight: asking ? "calc(" + (top - DROP_AIR) + "px - env(safe-area-inset-top, 0px) - 12px)" : "" });
   }
 
   function bind(L: FolderPickerLive<Picker>){
@@ -864,6 +862,11 @@
     const keepButton = inside && !keepField && active.dataset && /^(up|fwd|view|new|edit|menu|go|trust|untrust)$/.test(active.dataset.a || "")
       ? '[data-a="' + active.dataset.a + '"]' + (active.dataset.v ? '[data-v="' + active.dataset.v + '"]' : "") : null;
     const list = panel.querySelector(".fp-ls"), top = list && !p.fresh ? list.scrollTop : 0;
+    // the question on a folder has a frame that fits its words (.fp-ask); the
+    // drop is placed again when the question comes or goes
+    const asking = !!p.trust, wasAsking = panel.classList.contains("fp-ask");
+    panel.classList.toggle("fp-ask", asking);
+    if (asking !== wasAsking && p.kind === "drop") placeDrop(L);
     L.drawing = true;
     panel.innerHTML = p.kind === "drop" ? p.drawDrop() : p.drawPanel();
     L.drawing = false;
@@ -874,7 +877,7 @@
       try { field.setSelectionRange(keepField.start!, keepField.end!); } catch (_) {}
     } else if (button) button.focus({ preventScroll: true });
     else if (inside || active === panel || !active || active === doc.body) panel.focus({ preventScroll: true });
-    // Claude Code's question opens on its cancel, as Claude Code's does
+    // the trust question opens on its cancel, No, exit
     if (p.trust && !p.trust.focused){
       const no = panel.querySelector<HTMLButtonElement>("[data-a=untrust]");
       if (no){ no.focus({ preventScroll: true }); p.trust.focused = true; }
@@ -963,9 +966,8 @@
   // reached and Enter with none reached chooses the folder on show, Left goes
   // up, Escape shuts a pop-up, leaves the drop's path field, drops a folder
   // being named, and otherwise closes. a button keeps its own Enter and Space,
-  // a field its typing, and Tab stays inside. on Claude Code's question the
-  // arrows move between its two options, as its own list's do, and Escape
-  // closes, as its own Escape exits
+  // a field its typing, and Tab stays inside. on the trust question the
+  // arrows move between its two options, and Escape closes it
   function key(e: Targeted<KeyboardEvent, PickerKeyTarget>){
     const L = live;
     if (!L) return;

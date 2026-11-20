@@ -32,6 +32,8 @@ type CardRefs = Record<string, string>;
 type CardResolver = (title: string) => string | null;
 // what answers the title a named card has now, by its id, or null to draw the title as typed
 type CardTitles = (id: string) => string | null;
+// a picture's bytes as a download button has fetched them: the file once it is in, the fetch itself, and its address
+interface PictureEntry { file: File | null; done: Promise<File>; src: string }
 interface CardMarkdownApi {
   render(source: unknown, refs?: CardRefs | CardResolver | null, titles?: CardTitles | null): string;
   renderInline(source: unknown, depth?: number): string;
@@ -40,6 +42,10 @@ interface CardMarkdownApi {
   safeLinkTarget(raw: unknown): string | null;
   safeImageTarget(raw: unknown): string | null;
   copyCodeBlock(button: Element): Promise<void>;
+  downloadPicture(button: Element): Promise<void>;
+  warmPicture(button: Element): void;
+  downloadButton(name?: string): string;
+  pictureName(src: string, given: string | undefined, type: string): string;
   renderAttachment(raw: string, alt?: string, imageSyntax?: boolean): string;
   attachmentInfo(name: unknown): AttachmentInfo | null;
   attachmentFile(file: { name?: string; type?: string; size: number }): AttachmentChecked;
@@ -570,11 +576,19 @@ interface ComposeFormatApi {
   shownText(ta: unknown): string;
   heardHeight(ta: unknown): number;
   drawnScroll(ta: unknown): number;
-  insertWords(ta: unknown, text: string): boolean;
+  insertWords(ta: unknown, text: string, place?: ComposePlace | null): false | ComposePlace;
+  placeOf(ta: unknown): ComposePlace | null;
   caretOf(ta: unknown): number;
   withWords(text: string, at: number, words: string): string;
   unType(ta: unknown, ch: string): boolean;
   dictated(ta: unknown): boolean;
+}
+// a place in a reply box's words (ComposeFormat.placeOf, insertWords): where, and the words
+// before it, so a place is still where it was only while the words before it are the same;
+// insertWords answers the place at the end of the phrase it put in
+interface ComposePlace {
+  at: number;
+  before: string;
 }
 // what a reply box shows at its caret while it listens (ComposeFormat.listening): the
 // words heard so far in the phrase, and how loud the microphone hears them, 0 to 1,
@@ -713,8 +727,12 @@ interface SpeechEvent {
   text: string;
   n?: number;
 }
-// the body of a speech route's answer: a session (and resend, which says the board holds
-// late pieces, waits for the pieces before an end and answers an end sent again), the
+// the body of a speech route's answer: a session (and hold, when the page asked for it with
+// hold=1 and the board holds, the seconds it waits for audio: a board that holds keeps
+// every piece's place, waits for the pieces before an end and answers an end sent again;
+// resend, which says the same of an older board, is no longer read; and audio: "opus", when
+// the page asked with audio=opus and the board takes its pieces as Opus packets: no audio
+// says they are 16-bit samples), the
 // words heard, an error's kind, and whether the session is over; and, in the 410 for a
 // session the board no longer has, the last words its provider had (words), the whole
 // phrase in place of the faint ones, or for a page that says got the events above it, and
@@ -722,6 +740,8 @@ interface SpeechEvent {
 interface SpeechReply {
   session?: string;
   resend?: boolean;
+  hold?: number;
+  audio?: string;
   events?: SpeechEvent[];
   error?: string;
   kind?: string;
@@ -733,13 +753,51 @@ interface SpeechReply {
 // or neither (null)
 type DictationLook = "stuck" | "coming" | null;
 // a post on its way, kept until the board has answered it: its name (audio or end), its
-// number, its piece, when it was first sent and the timer of its next try
+// number, its piece, when it was first sent, the timer of its next try and how many tries
+// it has had (each is given a longer time, POST_MS up to POST_MAX_MS)
 interface DictationPost {
   name: string;
   seq: number;
   body: ArrayBuffer | null;
   at: number;
   timer: number;
+  tries: number;
+}
+// the browser's Opus encoder as a listening uses it (opusEncoder): its packets come to onPacket
+// as bytes led by their length in two bytes with the size in bytes of the 16-bit audio each
+// stands for, a failure to onError; encode takes 16 kHz 16-bit audio, flush resolves once every
+// packet for what was encoded has come (or after ms), and close ends it, once
+interface DictationOpusRun {
+  encode(pcm: Int16Array): void;
+  flush(ms?: number): Promise<void>;
+  close(): void;
+}
+// the page's Opus encoder: ok says whether this browser's passed its self-test (false until
+// check, which runs once and answers it, has) and an encoder made beforehand is ready, make an
+// encoder, take hands the ready one to a listening, and listening says one opened or is over
+interface DictationOpus {
+  ok(): boolean;
+  check(): Promise<boolean>;
+  make(onPacket: (bytes: Uint8Array, pcm: number) => void, onError: (error: unknown) => void): DictationOpusRun;
+  take(onPacket: (bytes: Uint8Array, pcm: number) => void, onError: (error: unknown) => void): DictationOpusRun;
+  listening(on: boolean): void;
+}
+// the encoder made for the next listening (opusEncoder): ready once it has given a packet, failed
+// once it has failed, the packets it gave before it was taken, and the listening's own two calls
+// once it is taken
+interface DictationOpusSpare {
+  run: DictationOpusRun | null;
+  ready: boolean;
+  failed: boolean;
+  packets: DictationPacket[];
+  onPacket: ((bytes: Uint8Array, pcm: number) => void) | null;
+  onError: ((error: unknown) => void) | null;
+}
+// one Opus packet of a listening waiting to be posted: its bytes, led by its length, and the
+// size in bytes of the 16-bit audio it stands for
+interface DictationPacket {
+  bytes: Uint8Array;
+  pcm: number;
 }
 // what a listening is handed (session): the page's fetch and clock, where it runs, how
 // to open the microphone, the reply box's two calls, where a line for a reply box
@@ -752,10 +810,16 @@ interface DictationSessionOptions {
   clock: DictationClock;
   platform: DictationPlatform;
   mic(): Promise<DictationMic>;
+  // the browser's Opus encoder, when the page has one: a page that has one that works asks the
+  // board for Opus (audio=opus) and sends its pieces as Opus when the board says it takes them
+  opus?: Pick<DictationOpus, "ok" | "take" | "listening">;
   // how loud each piece of the microphone's audio heard while listening is (its root
   // mean square, 0 to 1), which the record button's red follows
   sound?(level: number): void;
-  compose: Pick<ComposeFormatApi, "listening" | "insertWords" | "shownText">;
+  compose: Pick<ComposeFormatApi, "listening" | "shownText"> & {
+    insertWords(ta: unknown, text: string, place?: ComposePlace | null): boolean | ComposePlace;
+    placeOf?(ta: unknown): ComposePlace | null;
+  };
   note(target: DictationTarget, text: string, report?: string): void;
   shown?(target: DictationTarget): string | null;
   beforeMic?(): void;
@@ -785,6 +849,8 @@ interface DictationSession {
   pending(ta: unknown): boolean;
   takeWords(ta: unknown, fn: (words: string) => void): boolean;
   faintWords(ta: unknown): string;
+  // whether the open listening's board holds: it waits for the audio this page keeps
+  holds(): boolean;
 }
 // one listening, from its hold to its last words (session): its state and why it is
 // ending, the reply box, the board's session, the open microphone and whether it has
@@ -799,10 +865,14 @@ interface DictationSession {
 // waiting for, the last words the board handed back for a session it ended for want of
 // audio (finished), the faint words that went into the box when it closed (landed: null
 // where a send took them, or once an answer after it has been dealt with), when it
-// closed and the box's words as it left them (left), whether the board said it holds late
-// pieces (resend), the posts not yet answered by their numbers (sent), when posts began to
-// fail without a break (failing: null while they do not), the look the record button shows
-// (look) and the highest word number the listening applied when it closed (seen)
+// closed and the box's words as it left them (left), the seconds the board said it waits for
+// audio (hold: 0 for a board that does not hold), the posts not yet answered by their
+// numbers (sent), the give-up clock's timer (alive: 0 while no post is failing), the look the record
+// button shows (look), the highest word number the listening applied when it closed (seen) and
+// the place its last words went in, or where it began before any did (place), whether the board
+// takes its pieces as Opus (opus), its encoder while it has one (enc), the packets made and not
+// yet posted (packets, whose sizes queued counts in 16-bit audio, as it counts samples) and whether
+// the encoder's last packets are being waited for before the end goes (flushing)
 interface DictationRun {
   state: SessionState;
   why: string;
@@ -834,11 +904,16 @@ interface DictationRun {
   landed: string | null;
   closedAt: number;
   left: string;
-  resend: boolean;
+  hold: number;
   sent: Map<number, DictationPost>;
-  failing: number | null;
+  alive: number;
   look: DictationLook;
   seen: number;
+  place: ComposePlace | null;
+  opus: boolean;
+  enc: DictationOpusRun | null;
+  packets: DictationPacket[];
+  flushing: boolean;
 }
 // the page's audio processing, made at the first press and kept (audioPrime): started
 // at a press, put to rest after a tap or a listening, the context itself, and the
@@ -846,6 +921,7 @@ interface DictationRun {
 interface DictationAudio {
   prime(): void;
   rest(): void;
+  running(): boolean;
   context(): AudioContext;
   worklet(context: AudioContext): Promise<void>;
 }
@@ -931,6 +1007,8 @@ interface DictationApi {
   END_MS: number;
   KEEP_MS: number;
   RETRY_MS: number;
+  POST_MS: number;
+  POST_MAX_MS: number;
   OFFLINE_MS: number;
   STUCK_MS: number;
   OPEN_MS: number;
@@ -939,6 +1017,12 @@ interface DictationApi {
   PIECE_MAX: number;
   IN_FLIGHT: number;
   RATE: number;
+  OPUS: { codec: string; sampleRate: number; numberOfChannels: number; bitrate: number };
+  FLUSH_MS: number;
+  CHECK_MS: number;
+  WARM_MS: number;
+  SPARE_MS: number;
+  PACKET_MAX: number;
   LINES: Record<string, string>;
   SETTINGS_WORDS: Record<string, string>;
   RECORD_LABEL: string;
@@ -962,6 +1046,7 @@ interface DictationApi {
   fillLevel(voice: number): number;
   spaceHold(options: SpaceHoldOptions): SpaceHold;
   pressHold(options: PressHoldOptions): PressHold;
+  opusEncoder(win: Window & typeof globalThis, clock: DictationClock, idle?: () => boolean): DictationOpus;
   session(options: DictationSessionOptions): DictationSession;
   wire(page: DictationPage, env?: DictationEnv): DictationWiring;
   settings(parts: SpeechSettingsParts, options?: SpeechSettingsOptions): { read(): Promise<void> };
@@ -1153,7 +1238,9 @@ interface GraphEdge {
   from: string;
   to: string;
   ts: number | null;
+  // who made the link, by the agent's real name and by the name the person sees for it
   agent: string;
+  agentShown: string;
   step: number;
   mutual: boolean;
   at: number | null;

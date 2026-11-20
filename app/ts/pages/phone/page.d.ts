@@ -329,6 +329,18 @@ interface ServedCards {
   boxes: PhoneBox[];
 }
 
+// the cards the page keeps between opens (copyRecord, in the page's own IndexedDB): the
+// format of the code that made it, the address it belongs to, the revision and the board's
+// run of the reading it holds, and the cards in the board's order as one JSON text, so
+// that a copy that does not parse is thrown away whole
+interface KeptCopy {
+  format: string;
+  origin: string;
+  rev: number;
+  epoch: string;
+  text: string;
+}
+
 // an Enter as the developer trace reads it (notePhoneEnter): the key's press or the
 // input it makes, in the row, its editor or the page, each read only for the fields it
 // has
@@ -388,7 +400,7 @@ type PhoneMagicCard = PhoneBox & { magic: CardMagic };
 
 // a reading as readBoard lays it out, before it takes the reading's own bookkeeping off
 // (the deletes after it): the board as the phone draws it, still holding those fields
-type PhoneBoardRaw = PhoneBoard & Partial<Pick<PhoneState, "live" | "ops" | "epoch" | "delta" | "gone" | "after" | "ids" | "count">>;
+type PhoneBoardRaw = PhoneBoard & Partial<Pick<PhoneState, "live" | "ops" | "epoch" | "delta" | "gone" | "after" | "ids" | "count" | "orderMark">>;
 
 // the Mac board's white over a message waiting at the card's foot (waitAir, the board's
 // script): card-logic.js adds it to the band of a turn's picture (turnPicture) only after

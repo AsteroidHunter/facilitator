@@ -103,8 +103,14 @@ class Base(unittest.TestCase):
         self.work = self.home / "work"
         self.work.mkdir(parents=True)
         self.config.mkdir()
+        # the board's data folder and its checkout are the scratch folder's too: the real data folder holds
+        # run.config.json, whose lanes (a folder under the home, said with ~) would otherwise land in this
+        # home, and the real checkout's path would be named as the facilitator lane's folder
+        self.checkout = self.dir / "checkout"
+        self.checkout.mkdir()
         self.paths = mock.patch.multiple(
-            S, STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
+            S, DATA=self.dir, CLONE=self.checkout,
+            STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
             SEED_PATH=self.dir / "seed.json", MAGIC_DIR=self.dir / "magic-boxes",
             UPLOADS=self.dir / "uploads", OLD_UPLOADS=self.dir / "uploads-old",
             SETTINGS_PATH=self.dir / "settings.json", PROFILE_PATH=self.dir / "profile.json")
@@ -888,7 +894,7 @@ class FindFolder(Base):
         self.assertEqual((found["dir"], found["name"], found["folder_id"]), (str(other), "another", self.ident(other)))
         self.assertNotIn(self.lane, S._folder_trouble)
         self.assertEqual(self.trusted_dirs(), [], "the old path's entry is dropped and the new folder is not trusted yet")
-        self.assertFalse(self.trusted_here(other), "Claude Code's question runs when the project opens")
+        self.assertFalse(self.trusted_here(other), "the trust question runs when the project opens")
         self.claude({str(other): {"hasTrustDialogAccepted": True}})
         self.assertTrue(self.trusted_here(other), "unless Claude Code already trusts the folder")
 

@@ -16,6 +16,11 @@
              name, a board of its own in the app, the app not opening, closing or
              refusing the move); a state of running or opened with no job holding the
              lock and no marker becomes failed, closed
+  offer      the job is started only when the release for the board's version has a disk
+             image for this Mac's chip (or the app is already installed); with none, or with
+             GitHub not reachable, nothing starts, nothing is logged but one line, and a
+             wanted state with no job running is no reading, so no page is covered; a later
+             start or daily look asks again
   again      POST /app-move/again from the board's own page starts it once more for
              a failed state; 409 while one runs or nothing failed; 403 for an agent
              or another origin
@@ -49,6 +54,9 @@ try:
     import app_download  # noqa: E402
 except ImportError:      # seen failing first
     app_download = None
+from app_fixtures import StandIn  # noqa: E402
+
+REAL_WHY_NOT_OFFERED = getattr(app_download, "why_not_offered", None)
 
 
 class HandOver(unittest.TestCase):
@@ -135,6 +143,11 @@ class Board(unittest.TestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
+        # the look at GitHub is stubbed to "on offer": no test here reaches GitHub. The Offer tests
+        # below say otherwise, and one lets the real lookup ask a stand-in
+        gate = mock.patch.object(app_download, "why_not_offered", return_value=None)
+        self.gate = gate.start()
+        self.addCleanup(gate.stop)
 
     def state(self, **fields):
         return app_download.write_state(self.clone, **fields)
@@ -274,6 +287,76 @@ class Starting(Board):
             thread.join(5)
             S._STOPPING.clear()
         self.assertEqual(calls[:2], ["look", "move"])
+
+
+class Offer(Board):
+    """The job starts only when a download is on offer for this version and chip."""
+
+    def test_no_offer_starts_nothing_shows_nothing_and_leaves_the_state_as_it_is(self):
+        self.gate.return_value = "release v0.5.20 has no Facilitator-0.5.20.dmg"
+        for state, why in (("wanted", None), *(("failed", w) for w in app_download.AUTOMATIC)):
+            self.lines.clear()
+            self.state(run=1, state=state, why=why, stage=None, detail="")
+            before = app_download.read_state(self.clone)
+            S._app_move_at_start()
+            S._app_move_after_look()
+            self.assertEqual(self.fake.started, [], (state, why))
+            self.assertEqual(app_download.read_state(self.clone), before, "the state file is left as it is")
+            self.assertEqual([kind for kind, _ in self.lines], ["appmove", "appmove"], "one log line for each look")
+            self.assertEqual({fields["outcome"] for _, fields in self.lines}, {"notoffered"})
+        self.assertTrue((self.clone / "data" / "app-move.json").exists())
+
+    def test_a_download_on_offer_starts_it_as_before(self):
+        self.gate.return_value = None
+        self.state(run=1, state="wanted", stage=None)
+        S._app_move_at_start()
+        self.assertEqual(len(self.fake.started), 1)
+        self.gate.assert_called_once_with(self.clone)
+
+    def test_a_job_that_runs_is_not_looked_for_a_download_again(self):
+        self.state(run=1, state="wanted", stage=None)
+        S._app_move_at_start()
+        self.assertEqual(self.gate.call_count, 1)
+        S._app_move_after_look()
+        self.assertEqual(self.gate.call_count, 1, "no look at GitHub while a job runs")
+
+    def test_wanted_with_no_job_running_is_no_reading_and_a_job_running_makes_it_one(self):
+        self.state(run=1, state="wanted", stage=None)
+        self.assertIsNone(S._app_move_reading())
+        self.assertEqual(S._get_app_move(self.query(), None), (200, {"epoch": S.PHONE_EPOCH}))
+        self.assertTrue(S._app_move_start("test"))
+        self.assertEqual(S._app_move_reading()["state"], "wanted", "the job is starting: the cover may come up")
+        self.fake.running = False
+        self.assertIsNone(S._app_move_reading(), "the job is gone and the state is still wanted")
+        with mock.patch.object(app_download, "job_running", return_value=True):
+            self.assertEqual(S._app_move_reading()["state"], "wanted", "a job another process runs")
+
+    def test_a_failed_run_is_still_a_reading_whether_or_not_a_download_is_on_offer(self):
+        self.gate.return_value = "no release"
+        self.state(run=3, state="failed", why="network", stage=None)
+        S._app_move_at_start()
+        self.assertEqual(self.fake.started, [])
+        self.assertEqual(S._app_move_reading()["why"], "network")
+
+    def test_an_unreachable_github_is_no_offer_and_nothing_is_shown_or_raised(self):
+        # the real lookup, against a stand-in that is not there: not the stub
+        self.gate.side_effect = REAL_WHY_NOT_OFFERED
+        index = self.clone / "app" / "index.html"
+        index.parent.mkdir(parents=True)
+        index.write_text('<span id="npversion">v0.5.20</span>')
+        site = StandIn()
+        source = site.source
+        site.close()
+        env = {"FACILITATOR_APP_SOURCE": source, "FACILITATOR_APP_TEST_REQUIREMENT": 'cdhash H"00"',
+               "FACILITATOR_APP_FOLDER": str(self.dir / "Applications"), "FACILITATOR_APP_PROFILE": str(self.dir / "Profile")}
+        self.state(run=1, state="wanted", stage=None)
+        with mock.patch.dict(os.environ, env), mock.patch.object(app_download, "chip", return_value="arm64"):
+            S._app_move_at_start()
+            self.assertIsNone(S._app_move_reading())
+        self.assertEqual(self.fake.started, [])
+        self.assertEqual(app_download.read_state(self.clone)["state"], "wanted")
+        self.assertEqual([(kind, fields["outcome"]) for kind, fields in self.lines], [("appmove", "notoffered")])
+        self.assertIn("GitHub could not be reached", self.lines[0][1]["reason"])
 
 
 class Again(Board):

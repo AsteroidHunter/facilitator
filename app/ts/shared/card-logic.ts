@@ -2897,6 +2897,7 @@ let tikTravel: TicketTravel | null = null;   // the travel tikSheetAnim draws, n
 let tikShownView: string | null = null;      // the section the sheet rests at or is travelling to
 let tikTravelIntent: string | null = null;   // set while a tab press commits, so a render does not jump the sheet
 let tikShownOnly = false;     // set while a close draws (closeCardNow): the sections off screen wait
+let tikBeforeDraw: ((sheet: HTMLElement) => void) | null = null;   // a page's own work before the sheet draws sections: the phone marks its far rows (6-phone.ts)
 
 // the sheet's live translateX in sections (1 == one section to the left), read
 // off the composited transform so a redirect begins where the eye sees it
@@ -2907,6 +2908,23 @@ function tikSheetSection(sheet: HTMLElement){
   const tx = parseFloat(m[1].split(",")[4]) || 0;
   const w = sheet.getBoundingClientRect().width || 1;
   return -tx / w;
+}
+// the sections the sheet draws are marked .tikon, from section `lo` to `hi`, and the sheet .tikcut
+// from then on, so that the phone's stylesheet (m.html) keeps the others out of style and layout:
+// the list's open and shut would otherwise restyle every row of all four. at rest that is the
+// one section the sheet stands at, on a travel the ones it crosses. `grow` is a travel joined or
+// turned round mid-way: the sections already drawn stay, and every one between them and `lo`
+// to `hi` is drawn too. tikBeforeDraw, when a page sets it, runs first, while the sections
+// about to be drawn are still out of layout
+function tikDrawSections(sheet: HTMLElement, lo: number, hi: number, grow = false){
+  if (tikBeforeDraw) tikBeforeDraw(sheet);
+  const panes = sheet.children;
+  if (grow){
+    for (let k = 0; k < panes.length; k++)
+      if (panes[k].classList.contains("tikon")){ lo = Math.min(lo, k); hi = Math.max(hi, k); }
+  }
+  sheet.classList.toggle("tikcut", true);
+  for (let k = 0; k < panes.length; k++) panes[k].classList.toggle("tikon", k >= lo && k <= hi);
 }
 function moveTicketSheet(view: string, animate: boolean){
   const sheet = document.getElementById("tiksheet");
@@ -2919,14 +2937,20 @@ function moveTicketSheet(view: string, animate: boolean){
     tikTravel = null;
     sheet.style.transform = "translateX(" + targetPct + "%)";
     tikShownView = view;
+    tikDrawSections(sheet, i, i);
     return;
   }
-  if (tikJoinTravel(sheet, i)){ tikShownView = view; return; }
+  if (tikJoinTravel(sheet, i)){
+    tikShownView = view;
+    tikDrawSections(sheet, i, i, true);
+    return;
+  }
   const fromPct = -tikSheetSection(sheet) * 100;   // live, before the cancel below
   if (tikSheetAnim) tikSheetAnim.cancel();
   sheet.style.transform = "translateX(" + targetPct + "%)";   // the resting state after the run
   const dist = Math.abs(i - (-fromPct / 100)) || 1;
   const dur = Math.min(TIK_TRAVEL_MAX, TIK_TRAVEL_PER * dist) * 1000;
+  tikDrawSections(sheet, Math.floor(Math.min(-fromPct / 100, i)), Math.ceil(Math.max(-fromPct / 100, i)));
   const anim = tikSheetAnim = sheet.animate(
     [{ transform: "translateX(" + fromPct + "%)" }, { transform: "translateX(" + targetPct + "%)" }],
     { duration: dur, easing: TIK_EASE });
@@ -2936,7 +2960,13 @@ function moveTicketSheet(view: string, animate: boolean){
   tikShownView = view;
 }
 function tikSheetEnds(anim: Animation){
-  anim.addEventListener("finish", () => { if (tikSheetAnim === anim){ tikSheetAnim = null; tikTravel = null; } });
+  anim.addEventListener("finish", () => {
+    if (tikSheetAnim !== anim) return;
+    tikSheetAnim = null; tikTravel = null;
+    const at = Math.max(0, TICKET_VIEWS.indexOf(tikShownView as string));
+    const sheet = document.getElementById("tiksheet");
+    if (sheet) tikDrawSections(sheet, at, at);
+  });
 }
 // the board's ease (TIK_EASE) at progress p through a step: 0 before it, 1 after.
 // the curve's x is found by halving, and its y read off there
@@ -3593,6 +3623,55 @@ function ticketTs(b: HostBox){
   return at;
 }
 
+// ---- the name the person sees for an agent --------------------------------------
+// An agent's real name, which the board stores and the agents use on its calls, is
+// claude-opus-5-5-xhigh-irm-19-1: its model's id, its effort, the month code, the day and a
+// number. The person is shown opus-19-1, the model's class, the day and the number, and a
+// worker's path part by part (opus-19-1/sonnet-19-3). A name in an older form is shown
+// short too: opus-irm-19-3 as opus-19-3, opus-irm15.2 as opus-15-2, and opus-irm15, the
+// first of its day, as opus-15-1. A class (opus) and any other name are shown as stored.
+// This is the twin of agent_names.shown_name in app/agent_names.py: one list of cases
+// (app/tests/fixtures/shown-names.json) is run through both. The server sends the shown
+// name beside every real one (agentShown, nameShown; data.d.ts), which a page prefers
+// (agentShown below); shownName is for a board from before those fields
+const AGENT_NAME_CLASSES: [string, string[]][] = [["opus", ["opus"]], ["sonnet", ["sonnet"]], ["astra", ["astra"]],
+  ["haiku", ["haiku"]], ["fable", ["fable"]], ["sol", ["sol"]], ["terra", ["terra"]], ["luna", ["luna"]],
+  ["codex", ["codex", "gpt"]]];
+// words that count only as a whole word, so "console" or "terraform" is no model's
+const AGENT_NAME_WHOLE = ["sol", "terra", "luna"];
+const AGENT_NAME_FULL = /^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)-(low|medium|high|xhigh|max|default)-([0-9a-z]{3,})-(0[1-9]|[12][0-9]|3[01])-([1-9][0-9]*)$/;
+// the forms before: the class, the month code, the day and the number (opus-irm-19-3), and before that the
+// class, the month code and the day, then for a later one of its day a dot and its number (opus-irm15, opus-irm15.2)
+const AGENT_NAME_OLD = /^([a-z][a-z0-9]*)-[0-9a-z]{3,}-(0[1-9]|[12][0-9]|3[01])-([1-9][0-9]*)$/;
+const AGENT_NAME_OLDEST = /^([a-z][a-z0-9]*)-[0-9a-z]{3}(0[1-9]|[12][0-9]|3[01])(?:\.([0-9]+))?$/;
+
+// the class a model id says (opus of claude-opus-5-5), else its first word that is no
+// harness's prefix, else agent
+function agentNameClass(slug: string){
+  for (const [name, words] of AGENT_NAME_CLASSES)
+    if (words.some(w => AGENT_NAME_WHOLE.includes(w) ? (slug.match(/[a-z]+/g) || ([] as string[])).includes(w) : slug.includes(w))) return name;
+  return slug.split("-").find(w => /^[a-z]+$/.test(w) && w !== "claude" && w !== "gpt") || "agent";
+}
+
+function shownName(name: unknown){
+  if (typeof name !== "string") return "";
+  return name.split("/").map(part => {
+    const found = AGENT_NAME_FULL.exec(part);
+    if (found) return agentNameClass(found[1]) + "-" + found[4] + "-" + found[5];
+    const before = AGENT_NAME_OLD.exec(part);
+    if (before) return before[1] + "-" + before[2] + "-" + before[3];
+    const oldest = AGENT_NAME_OLDEST.exec(part);
+    // the count with no leading zeros, as Python's int reads it, and every digit kept however long it is
+    return oldest ? oldest[1] + "-" + oldest[2] + "-" + (oldest[3] === undefined ? "1" : oldest[3].replace(/^0+(?=[0-9])/, "")) : part;
+  }).join("/");
+}
+
+// the name to show for an agent: the shown name the server sent beside the real one, else
+// the one shownName makes from the real one
+function agentShown(shown: string | undefined, real: string | undefined){
+  return typeof shown === "string" ? shown : shownName(real);
+}
+
 // ---- the card's row ---------------------------------------------------------------
 function attachmentNotice(ta: HTMLElement, text: string){
   const parent = ta.closest(".pendwrap") || ta.closest(".c3bar") || ta.parentElement!;
@@ -4141,9 +4220,14 @@ function trayForget(it: TrayItem){
 function wordsHeldTake(ta: HTMLTextAreaElement, build: (typed: string) => string): WordsHeld{
   return { row: ta.value, at: ComposeFormat.caretOf!(ta), dictated: ComposeFormat.dictated!(ta), build };
 }
-function wordsHeldMessage(held: WordsHeld, words: string){
+// coming: at the press, speech to text still has words on their way for the
+// box (Dictation.wire's pending), so the message is drawn dictated from the
+// press, as it will be once they are in. drawn plain until they came, its
+// bubble took the microphone on in the air and the first line's words slid
+// over it
+function wordsHeldMessage(held: WordsHeld, words: string, coming = false){
   const typed = ComposeFormat.outgoing!(ComposeFormat.withWords!(held.row, held.at, words));
-  return { text: held.build(typed), dictated: held.dictated || /\S/.test(words) };
+  return { text: held.build(typed), dictated: held.dictated || /\S/.test(words) || coming };
 }
 
 // a send pressed while files were still on their way: the words stay in the
@@ -5816,7 +5900,11 @@ function sentInkClock(runs: Animation[], clock: Animation | null | undefined, ms
 // the page worked out for them (sentCurseFree), for its flight to start on:
 // its rows laid out with the typed words for as long as it takes to read its
 // box and copy it, and then given their own nodes back, all before anything
-// is drawn. {rect, copy}, or null for a bubble that shows the words typed
+// is drawn. a dictated row keeps its microphone (answeredVia), as the bubble
+// does: drawn without it, the copy's first line stood a microphone's width to
+// the left, so its words started on top of the bubble's microphone and slid
+// over off it, and a word pushed off that line rolled down to the next.
+// {rect, copy}, or null for a bubble that shows the words typed
 function sentTyped(panel: AnsweredPanel){
   const swaps: { row: Element; typed: string; kept: ChildNode[] }[] = [];
   for (const row of sentRows(panel)){
@@ -5830,6 +5918,7 @@ function sentTyped(panel: AnsweredPanel){
   for (const { row, typed } of swaps){
     row.replaceChildren();
     answeredFill(row, typed, panel.classList.contains("sent"));
+    answeredVia(row, row.classList.contains("dictated"));
   }
   const rect = panel.getBoundingClientRect(), copy = sentSnapshot(panel);
   for (const { row, kept } of swaps) row.replaceChildren(...kept);
@@ -10410,19 +10499,44 @@ function histFollow(id: string){
 // the card's own spinner (cardSpinner below) turns on the same clock: the
 // interval also lives while a card shows one, since a phone draws no rows while
 // its drawer is shut.
+// a card that has been green for GREEN_SPIN_SECS shows how long instead of the
+// frame, in whole minutes (greenTime), counted from the moment the board says
+// it turned green (its greenTs) and kept moving by the same interval. a card
+// that drops out of green and turns green again is counted again from there,
+// and one the board gives no greenTs keeps its spinner.
 const SPIN_FRAMES = ["|","/","-","\\"];   // the classic terminal spinner, bolder than braille dots
 const SPIN_STEP_MS = 180;
+const GREEN_SPIN_SECS = 120;   // how long a green card shows the spinner before it shows the time
 let spinTick = 0, spinTimer: number | null = null, spinNow = 0;
 const spinStarts = new Map<string, number>();   // card id -> the tick it was first drawn working (no ts)
 const spinTs = new Map<string, number>();       // card id -> the ts its last reading carried
+const spinGreen = new Map<string, number>();    // card id -> the greenTs its last reading carried
 function spinNote(b: HostBox | null | undefined){
-  if (b && b.id && typeof b.ts === "number" && b.ts > 0) spinTs.set(b.id, b.ts);
+  if (!b || !b.id) return;
+  if (typeof b.ts === "number" && b.ts > 0) spinTs.set(b.id, b.ts);
+  if (typeof b.greenTs === "number"){
+    if (b.greenTs > 0) spinGreen.set(b.id, b.greenTs);
+    else spinGreen.delete(b.id);
+  }
+}
+// the time a card has been green, as the slot shows it: whole minutes ("2m",
+// "47m"), then hours and minutes ("1h 5m"). empty while the spinner still has
+// the slot (under GREEN_SPIN_SECS) and when the card has no start to count from.
+// since and now are seconds
+function greenTime(since: number | undefined, now: number){
+  if (!since || !(since > 0)) return "";
+  const sec = now - since;
+  if (!(sec >= GREEN_SPIN_SECS)) return "";
+  const min = Math.floor(sec / 60);
+  return min < 60 ? min + "m" : Math.floor(min / 60) + "h " + (min % 60) + "m";
 }
 // the clock every frame is read from: the one the last tick took, so a row and
 // a card drawn between ticks still agree, and the present while no timer runs
 function spinClock(){ return spinTimer != null && spinNow ? spinNow : Date.now(); }
 function spinGlyph(id: string, b?: HostBox){
   spinNote(b);
+  const timed = greenTime(spinGreen.get(id), spinClock() / 1000);
+  if (timed) return timed;
   let ts = spinTs.get(id);
   if (ts === undefined && typeof lastState !== "undefined" && lastState && lastState.boxes){
     const known = lastState.boxes.find(x => x.id === id);
@@ -10444,7 +10558,9 @@ function spinCardId(el: Element){
 // each one that does. a card the board still reports green counts as working
 // even while no row or card on the page shows it. this walks every card the
 // board holds, so it runs when the page draws (syncSpinner), which is the only
-// time a card can stop working; the timer's step stamps alone (spinStamp)
+// time a card can stop working; the timer's step stamps alone (spinStamp). each
+// green card's reading is noted here too, so a row the page did not draw again
+// still counts from the date the board gives now
 function spinRefresh(){
   const rows = document.querySelectorAll("#tiklist .trow.working");
   const cards = document.querySelectorAll(".cardspin.on");
@@ -10452,23 +10568,33 @@ function spinRefresh(){
   for (const r of rows) live.add(r.dataset.id!);
   for (const c of cards) live.add(spinCardId(c));
   if (typeof lastState !== "undefined" && lastState && lastState.boxes){
-    for (const b of lastState.boxes) if (ticketGreen(b)) live.add(b.id);
+    for (const b of lastState.boxes) if (ticketGreen(b)){ live.add(b.id); spinNote(b); }
   }
   for (const id of [...spinStarts.keys()]) if (!live.has(id)) spinStarts.delete(id);
   for (const id of [...spinTs.keys()]) if (!live.has(id)) spinTs.delete(id);
+  for (const id of [...spinGreen.keys()]) if (!live.has(id)) spinGreen.delete(id);
   spinStamp(rows, cards);
 }
-// the frame of each row and card that shows a spinner, and nothing else
+// what the spinner's slot shows on each row and card that has one, and nothing
+// else: a frame, or the time once the card has been green long enough
 function spinStamp(rows = document.querySelectorAll("#tiklist .trow.working"),
                    cards = document.querySelectorAll(".cardspin.on")){
   for (const r of rows){
     const age = r.querySelector(".tage");
-    if (age && r.dataset.id) age.textContent = spinGlyph(r.dataset.id);
+    if (!age || !r.dataset.id) continue;
+    const text = spinGlyph(r.dataset.id);
+    if (age.textContent !== text) age.textContent = text;
   }
   for (const c of cards){
     const id = spinCardId(c);
-    if (id) c.dataset.f = spinGlyph(id);
+    if (id) cardFace(c, spinGlyph(id));
   }
+}
+// the card's own spinner shows the text in its data-f, and a time, which is
+// wider than a frame, in its own class (.timed, card-tokens.css)
+function cardFace(spin: Element, text: string){
+  if (spin.dataset.f !== text) spin.dataset.f = text;
+  spin.classList.toggle("timed", !SPIN_FRAMES.includes(text));
 }
 function syncSpinner(){
   const has = document.querySelector("#tiklist .trow.working, .cardspin.on");
@@ -10511,7 +10637,7 @@ function setCardSpinner(spin: HTMLElement | null, on: boolean){
   if (!spin || spin.classList.contains("on") === on) return;
   if (on){
     const id = spinCardId(spin);
-    spin.dataset.f = id ? spinGlyph(id) : SPIN_FRAMES[0];
+    cardFace(spin, id ? spinGlyph(id) : SPIN_FRAMES[0]);
   }
   spin.classList.toggle("on", on);
   spin.setAttribute("aria-hidden", on ? "false" : "true");
@@ -10874,6 +11000,7 @@ const SETTINGS_MARKS: Record<string, string> = {
 // the Mac page's little mark to the left of each section's name: one line
 // drawing to a section, on the same 24 grid and round ends as the marks above
 const SETTINGS_ICONS: Record<string, string> = {
+  general: '<path d="M4 7h9.5M18.5 7H20M4 17h1.5M10.5 17H20"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>',
   profile: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3"/><path d="M6.2 18.4c1.4-2.3 3.4-3.4 5.8-3.4s4.4 1.1 5.8 3.4"/>',
   appearance: '<path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.9-.8 1.9-1.7 0-.5-.2-.9-.5-1.3-.3-.4-.4-.8-.4-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.2-4-8-9-8z"/><path d="M7.5 11h.01M10 7.5h.01M14.5 7.5h.01"/>',
   editor: '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/><path d="M14.5 6.5l3 3"/>',
@@ -11146,8 +11273,8 @@ function settingsOverlay(host: HTMLElement, source: HTMLElement, opts: OverlayHo
   return { open: openOverlay, close, isOpen: () => open, page, root: veil };
 }
 
-// ---- Settings, Agents: where each agent's sign-in stands, and signing in again -----------
-// Agents holds a row for Claude Code and one for Codex, above Model, saying whether the agent is
+// ---- Settings, Default orchestrator: where each agent's sign-in stands, and signing in again -----------
+// Default orchestrator holds a row for Claude Code and one for Codex, above Harness, saying whether the agent is
 // signed in: the board's reading (GET /agent-sign-ins, which asks the operator's own check), the
 // same on the Mac board, in a browser and on the phone. a row that is not signed in has a Sign in
 // button in the Mac app only (the app has the terminal the sign-in runs in, and hands the page
@@ -11638,7 +11765,8 @@ function textSizeStart(control: HTMLElement | null, win: Window = window){
 }
 
 // ---- a pick from a list -----------------------------------------------------
-// Settings, Agents holds the Model row, the same on the Mac board and the phone:
+// Settings, Default orchestrator holds the Harness, Model and Effort rows (below), the
+// same on the Mac board and the phone, each one of these:
 // button is a field like the profile's that shows the name of the entry chosen, with the
 // settings page's own chevron turned down, and a press on it opens the list of entries
 // under it in the board's menu shape, the chosen one in the press shade held, as the
@@ -11804,8 +11932,76 @@ function settingsPick(button: HTMLButtonElement, opts: { choose: (value: string)
   };
 }
 
+// ---- the default orchestrator's harness, model and effort -----------------------
+// Settings, Default orchestrator holds the Harness, Model and Effort rows under the agents'
+// sign-in rows, the same on the Mac board and the phone: three picks from a list
+// (settingsPick) of the board's agentharness, agentmodel and agenteffort settings, which
+// the operators follow for every project (there is no harness of a project's own). Each
+// has Default first, no value saved. The Model list holds the models of the harness
+// shown (the harness Default is, first, while Default is shown), and the Effort list the
+// levels the harness's own default model, or the model picked, accepts; both come from the
+// board (GET /agent-models, agent_names.choices). A harness shown for a saved model of
+// another harness than Default's, with no harness saved, is that model's: a model saved
+// before the harness was runs on its own. A choice that leaves the model or the effort
+// shown one the new list has no entry for puts it back to Default, and every choice saves
+// all three together (opts.save) so the operators never read a half of it
+function orchestratorView(choices: AgentChoices | null, saved: OrchestratorPicks): OrchestratorView{
+  const kept = (list: PickEntry[], value: string) => (value && list.some(e => e.value === value) ? value : "");
+  if (!choices) return { harnesses: null, models: null, efforts: null, harness: "", model: "", effort: "" };
+  const own = (choices.models.find(m => m.value && m.value === saved.model) || { harness: "" }).harness || "";
+  let harness = kept(choices.harnesses, saved.harness);
+  if (!harness && !saved.harness && own && own !== choices.first) harness = kept(choices.harnesses, own);
+  const runs = harness || choices.first;
+  const models = choices.models.filter(m => !m.value || m.harness === runs);
+  const model = kept(models, saved.model);
+  const efforts = choices.efforts[model || runs] || [{ value: "", name: "Default" }];
+  return { harnesses: choices.harnesses, models, efforts, harness, model, effort: kept(efforts, saved.effort) };
+}
+function orchestratorPicks(buttons: { harness: HTMLButtonElement; model: HTMLButtonElement; effort: HTMLButtonElement },
+                           opts: { save: (picks: OrchestratorPicks) => void }): OrchestratorApi{
+  let choices: AgentChoices | null = null, saved: OrchestratorPicks = { harness: "", model: "", effort: "" };
+  const picks = {
+    harness: settingsPick(buttons.harness, { choose: value => choose("harness", value) }),
+    model: settingsPick(buttons.model, { choose: value => choose("model", value) }),
+    effort: settingsPick(buttons.effort, { choose: value => choose("effort", value) }),
+  };
+  function paint(){
+    const now = orchestratorView(choices, saved);
+    picks.harness.show(now.harnesses, now.harness);
+    picks.model.show(now.models, now.model);
+    picks.effort.show(now.efforts, now.effort);
+  }
+  function choose(which: keyof OrchestratorPicks, value: string){
+    const now = orchestratorView(choices, saved);
+    const to: OrchestratorPicks = { harness: now.harness, model: now.model, effort: now.effort };
+    to[which] = value;
+    // a harness chosen takes a model of another harness back to Default here, before the view
+    // would take the model's own harness for the one shown
+    if (which === "harness" && choices){
+      const own = choices.models.find(m => m.value && m.value === to.model);
+      if (!own || own.harness !== (value || choices.first)) to.model = "";
+    }
+    const next = orchestratorView(choices, to);
+    saved = { harness: next.harness, model: next.model, effort: next.effort };
+    paint();
+    opts.save(saved);
+  }
+  return {
+    show(next, kept){
+      if (next) choices = next;
+      saved = { harness: kept.harness || "", model: kept.model || "", effort: kept.effort || "" };
+      paint();
+    },
+    close(){
+      picks.harness.close();
+      picks.model.close();
+      picks.effort.close();
+    },
+  };
+}
+
 // ---- the auto-handoff threshold ---------------------------------------------
-// Settings, Agents holds the Auto-handoff row under Model, the same on the Mac board and
+// Settings, Default orchestrator holds the Auto-handoff row under Effort, the same on the Mac board and
 // the phone: how full a conversation's context window is, in percent, when the operator
 // hands the project's conversation off to a new one. It is a field for a whole number
 // from HANDOFF_LOWEST to HANDOFF_HIGHEST with a % after it (.setnum in card-tokens.css),
@@ -12375,6 +12571,34 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   // the page guard finds the view by its box, for a click on a picture in it (magicBoxPicture)
   el._view = view;
   const placed = () => { if (hooks.placed) hooks.placed(); };
+  // the button that saves a picture the body shows as its own (an image box's,
+  // and a picture of the words shown alone) stands right after the picture. It
+  // is set at the picture's own top right corner: the body's wherever the
+  // picture fills it, and where the box is expanded round a picture that does
+  // not (object-fit:scale-down, centred) the corner it is drawn with, found as
+  // the zoom finds its fit (zoomFit). The corner is read again as the box or
+  // the picture changes size
+  let saves: { img: HTMLImageElement; button: HTMLElement }[] = [];
+  const saveSet = () => {
+    for (const { img, button } of saves){
+      const W = img.offsetWidth, H = img.offsetHeight, w = img.naturalWidth || W, h = img.naturalHeight || H;
+      if (!W || !H){ button.style.top = ""; button.style.right = ""; continue; }
+      const s = Math.min(W / w, H / h, getComputedStyle(img).objectFit === "scale-down" ? 1 : Infinity);
+      const top = img.offsetTop + (H - h * s) / 2, right = view.body.clientWidth - img.offsetLeft - (W + w * s) / 2;
+      button.style.top = top > 0.5 ? "calc(" + top + "px + 6 * var(--u))" : "";
+      button.style.right = right > 0.5 ? "calc(" + right + "px + 8 * var(--u))" : "";
+    }
+  };
+  const saveAdd = (img: HTMLImageElement, name?: string) => {
+    img.insertAdjacentHTML("afterend", CardMarkdown.downloadButton(name));
+    saves.push({ img, button: img.nextElementSibling as HTMLElement });
+    img.addEventListener("load", saveSet);
+    saveSet();
+  };
+  const saveDrop = (img: HTMLImageElement) => {
+    const at = saves.findIndex(save => save.img === img);
+    if (at >= 0){ saves[at].button.remove(); saves.splice(at, 1); }
+  };
   const cross = el.querySelector(".mbclose");
   if (cross) cross.innerHTML = MAGIC_CROSS;
   const grow = el.querySelector(".mbgrow");
@@ -12402,7 +12626,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   };
   view.body.addEventListener("scroll", bands, { passive: true });
   // the box changing size lets go of a zoom (zoomResized, below)
-  const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => { bands(); zoomResized(); fitDesign(); }) : null;
+  const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => { bands(); zoomResized(); fitDesign(); saveSet(); }) : null;
   if (sized) sized.observe(view.body);
   // expanded, the picture the box shows (.mbimg: an image box's own, or one
   // from its words shown alone, view.solo) zooms and moves where it stands, as
@@ -12627,6 +12851,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   view.clear = () => {
     zoomOff(false);
     copyDone(false);
+    saves = [];
     if (view.page) keep(view.page);
     view.url = ""; view.page = null; view.natural = null; view.fade = null; view.lead = null; view.known = false;
     view.widget = null;
@@ -12758,6 +12983,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
       img.addEventListener("load", placed);
       img.src = seen && seen.src || box.src!;
       view.body.appendChild(img);
+      saveAdd(img, box.title || "picture");
       if (seen && seen.natural){ view.natural = seen.natural; view.known = true; return; }
       // the box takes the picture's own shape, read off a copy of it that is
       // never laid out: a drawing (SVG) on the page answers with the size it is
@@ -13306,7 +13532,12 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   // width is kept, and is the box's again as it comes back, until the page
   // says another; on the phone the height it was laid out at (--mb-page) comes
   // back with it. a picture zoomed in it goes back to its fit, carried there
-  // as the box shrinks, and expanded again it opens fitted
+  // as the box shrinks, and expanded again it opens fitted. words that are
+  // one picture and nothing else open on it shown alone (view.solo), as a tap
+  // on it opens them, so it stands in one place from the first frame: shown
+  // in the words it sat at their top, and the first tap on it moved it to the
+  // middle (view.picture). it gives way to the words as the box lands back,
+  // as a tapped one does
   view.big = false;
   view.expand = on => {
     on = !!on;
@@ -13314,6 +13545,8 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     view.big = on;
     zoomOff(!on);
     el.classList.toggle("big", on);
+    if (on && !view.alone){ const lone = lonePicture(); if (lone) view.solo!(lone); }
+    saveSet();
     if (grow){
       grow.innerHTML = on ? MAGIC_SHRINK : MAGIC_GROW;
       grow.setAttribute("aria-label", on ? "Reduce the magic box" : "Expand the magic box");
@@ -13330,23 +13563,45 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     }
     fitDesign();
   };
+  // the picture a markdown box's words are made of, with no word and nothing
+  // else drawn beside it but its download button, or null
+  const lonePicture = () => {
+    const words = view.body.querySelector<HTMLElement>(".mbtext");
+    if (!words || words.textContent!.trim()) return null;
+    const drawn = [...words.querySelectorAll<HTMLElement>("img, svg, video, audio, iframe, canvas, hr, input")].filter(n => !n.closest(".dlbtn"));
+    return drawn.length === 1 && drawn[0].matches("img.shot") ? drawn[0] as HTMLImageElement : null;
+  };
   // a picture in the words shown alone (img), edge to edge in the body as an
   // image box shows its own (.mbimg), where it zooms the same way; the words
   // stay under it, hidden, at the scroll they had (.alone in card-tokens.css),
-  // and have it again once it goes (null)
+  // and have it again once it goes (null). it is the words' own picture, moved
+  // out of them already loaded and decoded, so it is drawn the frame it is
+  // shown: a copy would be fetched again (the board sends pictures never to be
+  // kept) and the box would stand empty until it came. a copy at its size
+  // (stand) holds its place in the words, which are measured at their own
+  // height under it (view.want), and it goes back there as it goes
   view.alone = null;
+  let stand: HTMLImageElement | null = null;
   view.solo = img => {
-    const b = view.body, words = b.querySelector(".mbtext");
+    const b = view.body, words = b.querySelector(".mbtext"), was = view.alone;
     zoomOff(false);
+    if (was){
+      if (z.grow){ z.grow.cancel(); z.grow = null; }
+      saveDrop(was);
+      was.className = stand!.className; was.removeAttribute("draggable");
+      if (stand!.isConnected) stand!.replaceWith(was); else was.remove();
+      view.alone = stand = null;
+    }
     if (img && words){
-      if (view.alone) view.alone.remove();
-      else { view.wordsTop = b.scrollTop; b.classList.add("alone"); }
-      const pic = view.alone = h("img", "mbimg");
-      pic.alt = img.alt || ""; pic.draggable = false;
-      pic.src = img.currentSrc || img.src;
+      if (!was){ view.wordsTop = b.scrollTop; b.classList.add("alone"); }
+      stand = img.cloneNode() as HTMLImageElement;
+      if (img.naturalWidth){ stand.width = img.naturalWidth; stand.height = img.naturalHeight; stand.style.height = "auto"; }
+      img.replaceWith(stand);
+      const pic = view.alone = img;
+      pic.className = "mbimg"; pic.draggable = false;
       b.appendChild(pic);
-    } else if (view.alone){
-      view.alone.remove(); view.alone = null;
+      saveAdd(pic);
+    } else if (was){
       b.classList.remove("alone");
       b.scrollTop = view.wordsTop || 0;
     }
@@ -13433,9 +13688,12 @@ const trustAsking = new Set<string>();
 // holds the opening of a project's board until its folder is trusted. answers
 // true when the opening waits: go runs once the question is said yes to, and no,
 // if given, runs when it is said no to, the cross or Escape. answers false when
-// the board may open at once
+// the board may open at once. a lane the reading names as trusted (trustedLanes,
+// the board's own record) opens at once: asking the board about it would only
+// put a round trip, seconds on a slow phone connection, before the switch
 function trustHold(state: HostState | null, lane: string, go: () => void, no?: (() => void) | null, opts?: FolderPickerOptions){
   if (trustedProjects.has(lane)) return false;
+  if (state && Array.isArray(state.trustedLanes) && state.trustedLanes.includes(lane)) return false;
   const folder = projectFolder(state, lane);
   if (!folder) return false;
   if (trustAsking.has(lane)) return true;
@@ -13832,9 +14090,9 @@ function cardSearch({ ask, lane = null, later = setTimeout, cancel = clearTimeou
 // when something runs and restarts onto the new version; the box goes only when
 // the app does, and stays if the answer was Cancel. The error box has Close alone,
 // which keeps it down until the board's next day's look, as Remind me later does
-const UPDATE_WORDS: Record<string, string> = { downloading: "Downloading update", "setting-up": "Setting up", "updating-app": "Updating the app", restarting: "Restarting" };
+const UPDATE_WORDS: Record<string, string> = { downloading: "Downloading update", "setting-up": "Setting up", restarting: "Restarting" };
 // how far along the bar each stage stands; the last stretch fills as the page reloads
-const UPDATE_FILL: Record<string, number> = { downloading: .3, "setting-up": .62, "updating-app": .75, restarting: .88 };
+const UPDATE_FILL: Record<string, number> = { downloading: .3, "setting-up": .62, restarting: .88 };
 const UPDATE_ASK_MS = 400;
 const UPDATE_QUIET_MS = 90000;   // nothing answering for this long: the board did not come back
 const UPDATE_FILLED_MS = 350;    // the bar's last stretch, shown before the reload
@@ -14128,6 +14386,106 @@ function updateView(host: HTMLElement, opts: UpdateViewOptions): UpdateViewApi{
     mode: () => mode,
     root: veil,
   };
+}
+
+// ---- Settings, General: the Updates row, Check for Updates ---------------------------
+// a row with a Check for Updates button, and under its name the one line a check came to: the Facilitator app's
+// own words, from facilitatorApp.checkForUpdates, which runs the very check the app menu's Check for Updates…
+// runs (desktop/electron/ts/app-update.ts, checkNow). a newer version it finds goes the way any other does: the
+// app downloads it and the "Update ready" box (updateView) comes up when it is there. the row is there only where
+// the app's bridge has that call; in a browser, with no app to download anything, it stays out, but the phone's
+// page, which is one, makes the row with a check of its own (updateLookLine, below). while the check runs the
+// button is off and the line reads "Checking for updates", with no full stop, like the app's other lines of
+// work; an answer that never came says the check could not be made, in the app's words (kept equal by a test).
+// Settings takes the last line away whenever it opens
+const UPDATE_CHECK_RUNNING = "Checking for updates";
+const UPDATE_CHECK_FAILED = "Facilitator could not check for updates. Try again later.";
+function updateCheckRow(opts: UpdateCheckRowOptions): UpdateCheckRowApi{
+  const { row, button, note, check } = opts;
+  row.hidden = !check;
+  let running = false;
+  button.addEventListener("click", async () => {
+    if (running || !check) return;
+    running = true;
+    button.disabled = true;
+    note.textContent = UPDATE_CHECK_RUNNING;
+    let line = UPDATE_CHECK_FAILED;
+    try {
+      const answer = await check();
+      if (answer && typeof answer.line === "string" && answer.line) line = answer.line;
+    } catch (e) { /* the failed line stands */ }
+    running = false;
+    button.disabled = false;
+    note.textContent = line;
+  });
+  return { reset(){ if (!running) note.textContent = ""; }, running: () => running };
+}
+
+// ---- Settings, General: the phone's Check for Updates --------------------------------
+// the phone has no app to ask, and the board's look at once (POST /update/look) is the Mac's alone, so the phone's
+// page asks the board's one door to it (POST /update/check, server.py) and makes the line of what comes back, in the
+// Mac app's own words (CHECK_LINES in desktop/electron/ts/pure/app-update.ts, kept equal by a test) and in the order
+// its checkResult takes them. an answer that never came, or a look that failed or was not made, says the check could
+// not be made. a board that is not the downloaded app's (a Facilitator Uno board, a checkout, a server) says what the
+// Mac app of such a build says without asking, that it does not update itself. a look that found nothing newer says
+// Facilitator is up to date, with the version the board shows. a newer version says how far the app's download of
+// it stands, as the app told the board (answer.download), which is not yet begun for up to a minute, as the app
+// asks its board once a minute
+const UPDATE_NOT_APP = "This copy of Facilitator is not the downloaded app, so it does not update itself.";
+function updateLookLine(answer: UpdateLookAnswer | null | undefined): string{
+  if (!answer || answer.ok !== true) return UPDATE_CHECK_FAILED;
+  if (answer.app !== true) return UPDATE_NOT_APP;
+  if (answer.outcome !== "ok") return UPDATE_CHECK_FAILED;
+  const latest = typeof answer.latest === "string" && answer.latest ? answer.latest : null;
+  if (!latest){
+    const shown = typeof answer.version === "string" && /^\s*v?\d+\.\d+\.\d+\s*$/.test(answer.version) ? answer.version : null;
+    return shown ? "Facilitator is up to date. You have " + shown + "." : "Facilitator is up to date.";
+  }
+  const word = answer.download && answer.download.version === latest ? answer.download.state : null;
+  if (word === "downloaded") return "Facilitator " + latest + " is downloaded. Restart Facilitator to start using it.";
+  if (word === "checking" || word === "downloading")
+    return "Facilitator " + latest + " was found. It is downloading now, and Facilitator will tell you when it is ready.";
+  if (word === "failed") return "Facilitator " + latest + " was found, but it could not be downloaded. Facilitator will try again tomorrow.";
+  return "Facilitator " + latest + " was found. The download has not started yet.";
+}
+
+// ---- Settings, General: Open at Login --------------------------------------------------
+// the setting the Facilitator app's menu and its menu bar item carry (desktop/electron/ts/pure/login.ts), shown as a
+// switch in the first row of General and kept equal to them both ways: a press on the switch asks the app
+// for the setting wanted and shows the answer, and a press on either menu's item reaches the page as an event
+// that reads the setting again (as does Settings opening and the window coming to the front, since macOS
+// can change it out of the app's sight). while macOS waits for the person's approval the switch gives
+// way to a button that opens the Login Items pane, as the menus' item does; a copy that never registers
+// (a test or scratch run) shows the switch greyed out. the row is there only where the app's bridge
+// has the call: a browser has no app to log in. a late answer never puts back what a later one has shown
+const LOGIN_HELP = "Starts Facilitator when you log in to your Mac.";
+const LOGIN_WAITING = "macOS is waiting for you to allow Facilitator.";
+function loginRow(opts: LoginRowOptions): LoginRowApi{
+  const { row, input, allow, note, login } = opts;
+  row.hidden = !login;
+  let latest = 0;
+  let shown: AppLoginItem | null = null;
+  function paint(item: AppLoginItem){
+    shown = item;
+    const waiting = item.action === "settings";
+    input.checked = item.checked;
+    input.disabled = item.action === "skip";
+    input.hidden = waiting;
+    allow.hidden = !waiting;
+    note.textContent = waiting ? LOGIN_WAITING : LOGIN_HELP;
+  }
+  async function ask(call: (bridge: AppLoginBridge) => Promise<AppLoginItem | null>){
+    if (!login) return;
+    const mine = ++latest;
+    let item: AppLoginItem | null = null;
+    try { item = await call(login); } catch (e) { /* the page keeps what it shows */ }
+    if (mine !== latest) return;
+    if (item) paint(item);
+    else if (shown) paint(shown);
+  }
+  input.addEventListener("change", () => { const on = input.checked; return ask(bridge => bridge.set(on)); });
+  allow.addEventListener("click", () => ask(bridge => bridge.set(true)));
+  return { read: () => ask(bridge => bridge.get()) };
 }
 
 // ---- the downloads the agents wait on -----------------------------------------------
@@ -14945,12 +15303,22 @@ function appMoveView(host: HTMLElement, opts: AppMoveViewOptions): AppMoveViewAp
 // its readings say.
 //
 // While the board is away, a white screen over the whole page, or the whole window
-// on the Mac, buttons and all (#restarting, card-tokens.css), says "Your board is
-// restarting …" with "Back in a moment" under it, so a page that has stopped
-// working is seen to be waiting and not broken. It comes up after AWAY_READS
-// readings in a row have not been answered, never on one alone, and when an
-// answered reading names another run of the board (epoch) than the last one did:
-// a restart quicker than those readings. It goes when a reading is answered, and
+// on the Mac, buttons and all (#restarting, card-tokens.css), so a page that has
+// stopped working is seen to be waiting and not broken. It says only what the page
+// knows. It comes up after AWAY_READS readings in a row have not been answered,
+// never on one alone, and says "Your board isn't answering" with "Trying again …"
+// under it (AWAY_WORDS): a board that is restarting, a phone on a poor road and a
+// Mac that is asleep all look the same to the page, and nothing tells a page before
+// a restart. The one thing it can tell is that its own device has no connection
+// (navigator.onLine is false) and reaches the board over the network, as the phone does:
+// then it says "Your phone is offline" with "Waiting for a connection …" under it, and
+// goes back to the board's words when the connection is back, while the board still
+// does not answer. A page on the Mac's own address (127.0.0.1, localhost) reaches the
+// board with no network, so it never says so: the Mac having no Wi-Fi is no word on the board.
+// It says "Your board is restarting …" with "Back in a moment" under it
+// (RESTART_WORDS) only when an answered reading names another run of the board
+// (epoch) than the last one did: the board has restarted, quicker than those
+// readings. It goes when a reading is answered, and
 // once up it stays at least COVER_MIN_MS, so it is never a flicker. A refusal is
 // the board answering, and each page hands it on as an answer. The cover takes
 // every touch while it is up and no focus, so a reply box that has the caret
@@ -14987,6 +15355,10 @@ const AWAY_READS = 2;
 const COVER_MIN_MS = 1000;
 const COVER_FADE_MS = 300;
 const RELOAD_SAY_MS = 1000;
+const AWAY_WORDS = ["Your board isn't answering", "Trying again …"];
+const OFFLINE_WORDS = ["Your phone is offline", "Waiting for a connection …"];
+// the addresses a page reaches the board on with no network at all
+const LOOPBACK_HOST = /^(localhost|127\.[\d.]+|\[::1\])$/;
 const RESTART_WORDS = ["Your board is restarting …", "Back in a moment"];
 const UPDATED_WORDS = ["Facilitator was updated.", "Reloading …"];
 // the two line drawings, each on a 24 grid with a 2 stroke, round caps and joins,
@@ -15015,6 +15387,10 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
   cover.appendChild(say);
   o.root.appendChild(cover);
   const spin = makeCardSpinner();
+  // whether the device has no connection: false is the one answer the browser can be trusted
+  // with, and it means nothing to a page that reaches the board on the Mac's own address
+  const offline = () => typeof navigator !== "undefined" && navigator.onLine === false &&
+    !(typeof location !== "undefined" && LOOPBACK_HOST.test(location.hostname));
   let awayReads = 0, run: string | null = null;
   let shown: string[] | null = null, at = 0, timer: number | null = null, turn: number | null = null, faded: number | null = null;
   let mark: string | null = null, wanted: string | null = null, reloading = false, composing = false, listening = false;
@@ -15070,6 +15446,16 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
   const hold = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
   for (const type of ["touchstart", "mousedown", "click"]) cover.addEventListener(type, hold, { passive: false });
   cover.addEventListener("pointerdown", e => e.stopPropagation());
+  // the words follow the connection while the board does not answer: the device has none, or has it
+  // again. the cover's own timers are left as they are, so a cover that is going stays going
+  const connection = () => {
+    const now = offline() ? OFFLINE_WORDS : AWAY_WORDS;
+    if ((shown === AWAY_WORDS || shown === OFFLINE_WORDS) && shown !== now){ shown = now; write(now); }
+  };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function"){
+    window.addEventListener("online", connection);
+    window.addEventListener("offline", connection);
+  }
   document.addEventListener("compositionstart", () => { composing = true; }, true);
   document.addEventListener("compositionend", () => { composing = false; setTimeout(reloadNow, 0); }, true);
   document.addEventListener("focusout", () => setTimeout(reloadNow, 0));
@@ -15079,7 +15465,7 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
       awayReads++;
       if (awayReads < AWAY_READS || reloading) return;
       if (o.back?.()) hide();
-      else show(RESTART_WORDS);
+      else show(offline() ? OFFLINE_WORDS : AWAY_WORDS);
     },
     // a reading the board answered, and the run of the board it names
     answered(named){
@@ -15338,3 +15724,91 @@ function alertLoudest(list: { level: AlertLevel }[]){
   return best;
 }
 // ---- end of the sound a card's finished work asks for ---------------------------------
+
+// ---- the squid turning once, as the board first opens ----------------------------------
+// The settings button's squid (#setbtn .squidmark, at the bar's right end on the Mac and in
+// the dock on the phone) turns once about its own middle each time a board page loads, as
+// the board shows: the Mac's page calls squidSpin as its startup curtain goes, and the
+// phone's as its curtain goes (or, in a browser tab with none, as the board is first drawn).
+// It turns once a page load as the board opens, so a page brought back from the background,
+// drawn again or asked again does not turn it again, and only the squid turns, never the glass
+// circle around it. It turns once more each time the person switches to the home page
+// (squidHome, below), the same motion, and not while a turn is already playing. A person who
+// asks for reduced motion is not shown it, or has it stopped if they ask while it turns, and a
+// page that loaded in a tab nobody is looking at turns it when the tab is first shown.
+//
+// THE MOTION IS squidAt AND THE THREE NUMBERS BELOW IT, for the Mac and the phone alike
+// ("Catches the light", feel.html of the squid's mock): to change how the squid moves,
+// change them and nothing else. squidAt says what the squid shows at t, from 0 to 1 over the
+// length: its angle about the up-down line through its middle (two full turns, quick at
+// first and then a long glide, so it ends on the angle it began on), its size (a little
+// toward the viewer at mid-turn) and its light, which follows the angle and not the clock,
+// dimmest as it turns side-on. squidFrames cuts that into stops the browser draws straight
+// between, close enough that the light follows the angle on a fast first turn as it does in
+// the mock.
+const SQUID_SPIN_MS = 1250;
+const SQUID_SPIN_STOPS = 240;   // the stops it is cut into
+const SQUID_SPIN_DEPTH = 6.95;  // the perspective, in squid heights: feel.html's 520px around a squid 74.8px tall
+function squidCurve(x1: number, y1: number, x2: number, y2: number){
+  const cx = 3*x1, bx = 3*(x2-x1)-cx, ax = 1-cx-bx, cy = 3*y1, by = 3*(y2-y1)-cy, ay = 1-cy-by;
+  const X = (t: number) => ((ax*t+bx)*t+cx)*t, Y = (t: number) => ((ay*t+by)*t+cy)*t, dX = (t: number) => (3*ax*t+2*bx)*t+cx;
+  return (x: number) => { if (x <= 0) return 0; if (x >= 1) return 1; let t = x;
+    for (let i = 0; i < 8; i++){ const e = X(t)-x, d = dX(t); if (Math.abs(e) < 1e-6 || Math.abs(d) < 1e-6) break; t -= e/d; }
+    t = Math.min(1, Math.max(0, t)); return Y(t); };
+}
+const squidFlick = squidCurve(.16, 1, .3, 1);
+function squidAt(t: number){
+  const turn = 720 * squidFlick(t);
+  return { turn, scale: 1 + 0.07 * Math.sin(Math.PI * t), light: 0.68 + 0.32 * Math.abs(Math.cos(turn * Math.PI / 180)) };
+}
+// the stops for a squid this many pixels tall: the perspective is a share of its own height,
+// so it foreshortens the same at the Mac bar's size and the phone dock's
+function squidFrames(height: number){
+  const frames: { offset: number; transform: string; filter: string }[] = [];
+  for (let i = 0; i <= SQUID_SPIN_STOPS; i++){
+    const t = i / SQUID_SPIN_STOPS, at = squidAt(t);
+    frames.push({ offset: t,
+      transform: "perspective(" + (height * SQUID_SPIN_DEPTH).toFixed(1) + "px) rotateY(" + at.turn.toFixed(2) + "deg) scale(" + at.scale.toFixed(4) + ")",
+      filter: "brightness(" + at.light.toFixed(4) + ")" });
+  }
+  return frames;
+}
+let squidSpun = false;
+let squidTurn: Animation | null = null;   // the turn that is playing, until it finishes or is stopped
+// plays the turn once on the Settings button's squid: nothing where reduced motion is asked for, the
+// squid has no size, or the browser cannot animate it. asking for reduced motion while it turns stops
+// it, and the listener goes when the turn is over
+function squidPlay(calm: MediaQueryList | null){
+  const mark = document.querySelector<HTMLElement>("#setbtn .squidmark");
+  if ((calm && calm.matches) || !mark || !mark.offsetHeight || typeof mark.animate !== "function") return;
+  const anim = mark.animate(squidFrames(mark.offsetHeight), { duration: SQUID_SPIN_MS, easing: "linear" });
+  squidTurn = anim;
+  const stop = () => { if (calm && calm.matches) anim.cancel(); };
+  const over = () => {
+    if (squidTurn === anim) squidTurn = null;
+    if (calm) calm.removeEventListener("change", stop);
+  };
+  if (calm) calm.addEventListener("change", stop);
+  anim.addEventListener("finish", over);
+  anim.addEventListener("cancel", over);
+}
+const squidCalm = () => typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+function squidSpin(){
+  if (squidSpun) return;
+  squidSpun = true;
+  const calm = squidCalm();
+  const turn = () => squidPlay(calm);
+  if (document.visibilityState === "hidden") document.addEventListener("visibilitychange", turn, { once: true });
+  else turn();
+}
+// the same turn, once, each time the person switches to the home page: the Mac's home button or its
+// key, and the phone's house row or its key (each page calls it from the press, after setHome, so a
+// page that opens on home, or is put back on it, is not a switch). before the board has been shown
+// (squidSpin not yet called) it does nothing, so a board that opens on home turns once, as the
+// opening turn; and a turn that is still playing is left to finish, never started over
+function squidHome(){
+  if (!squidSpun) return;
+  if (squidTurn && squidTurn.playState !== "finished" && squidTurn.playState !== "idle") return;
+  squidTurn = null;
+  squidPlay(squidCalm());
+}

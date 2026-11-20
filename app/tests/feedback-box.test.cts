@@ -336,10 +336,13 @@ function macPage({ profile }: { profile: FeedbackBoxProfile }) {
     SETTINGS_PICTURES: {}, settingsZoneWords: () => "",
     // what a send's bubble shows of the curse words, tested in curse-words-switch.test.cts
     SENT_CURSES: { on: false, switch: null }, sentCursesRead() {},
-    settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }),   // the Agents section's model pick and auto-handoff field, not under test here
+    settingsPick: () => ({ show() {} }), handoffField: () => ({ show() {} }),   // the Default orchestrator section's picks and auto-handoff field, not under test here
+    orchestratorPicks: () => ({ show() {}, close() {} }),
     // the agents' sign-in rows, tested in settings-sign-in-rows.test.cts; no Mac app is behind this window
-    window: {},
+    window: { addEventListener() {} },   // the page listens for the app's login and focus events
     agentSignInRows: () => ({ read() {}, close() {}, lines: () => [], begin() {}, press() {}, stop() {}, isOpen: () => false }),
+    // the Updates row and the Open at Login row of General (updateCheckRow, loginRow), tested in update-check-row.test.cts and general-section.test.cts
+    updateCheckRow: () => ({ reset() {}, running: () => false }), loginRow: () => ({ read() {} }),
     // the board's block caret hands its queue over later (index.html), so the page must look it up when it is told
     queueFatCaret: () => { caret.queued++; },
     feedbackBox: (els: FeedbackBoxPageBuilt["els"], opts: FeedbackBoxTestOptions): { setReady(ready: boolean): void } => { Object.assign(built, { els, opts }); return { setReady: ready => gate.push(ready) }; },

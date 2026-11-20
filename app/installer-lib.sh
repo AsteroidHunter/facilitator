@@ -52,7 +52,7 @@ about() {
   # in the app's window the box begins with the first paragraph
   if [ "${FACILITATOR_INSTALL_FROM_APP:-}" != 1 ]; then printf '\n'; fi
   para 'Facilitator is an opinionated and minimalist interface for' \
-    'interacting with claude or codex on the terminal.'
+    'interacting with Claude Code or Codex.'
   printf '\n'
   para "Facilitator's UI is designed to help you ship more by atomizing your" \
     'builds and orchestrating several subagents.'

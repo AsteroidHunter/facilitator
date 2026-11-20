@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { app } = require("electron");
-const { chooseProfile, bakedCheckoutOf, layoutOf } = require("./pure/profile");
+const { chooseProfile, layoutOf } = require("./pure/profile");
 const { startSteps, releaseBlocked, unoFolder, appDataFor, STEP_ASIDE, NOT_SET_UP } = require("./pure/uno");
 
 // a test run never puts electron's error box up for an uncaught error: it says it
@@ -28,8 +28,7 @@ function readOr(file) {
 const bakedText = app.isPackaged ? readOr(path.join(process.resourcesPath, "facilitator-app.json")) : null;
 const layout = layoutOf(bakedText);
 const steps = startSteps(layout);
-const profile = chooseProfile({ envProfile: process.env.FACILITATOR_APP_PROFILE || "", isPackaged: app.isPackaged,
-                                bakedCheckout: bakedCheckoutOf(bakedText), layout });
+const profile = chooseProfile({ envProfile: process.env.FACILITATOR_APP_PROFILE || "", isPackaged: app.isPackaged, layout });
 
 if (stepAsideForUno()) {
   // this copy is quitting: nothing else runs
@@ -99,6 +98,7 @@ function run() {
   const { ProvenBoard, readState } = require("./pure/agent-key");
   const { WindowPass, lockRefusal, MISS_WINDOW_MS } = require("./window-pass");
   const { UpdateRestart } = require("./update-restart");
+  const { CHECK_LINES } = require("./pure/app-update");
   const { SettingsSignIn } = require("./settings-sign-in");
   const { Shells } = require("./shells");
 
@@ -176,6 +176,7 @@ function run() {
   let guard = null;
   let appUpdate = null;   // a release build's own update (app-update.js)
   let updateRestart = null;   // the person's Restart now on the "Update ready" pop-up (update-restart.js)
+  let updateCheck = null;   // the person's Check for Updates, while one runs (checkForUpdates)
   let settingsSignIn = null; // the person's Sign in on an agent's row in Settings (settings-sign-in.js)
   let windowPass = null;   // the app's way through the board's lock (window-pass.js)
   let loadSeq = 0;                  // each loadBoard, so that a later one leaves an earlier one's load undone
@@ -216,6 +217,25 @@ function run() {
     }
     setMenu(lastFullScreen);
     updateTray();
+    tellBoardLogin();
+  }
+
+  // the board's page is told the setting changed (the preload turns it into an event), for Settings' Open at
+  // Login to read it again: a press on either menu's item reaches the page's switch this way
+  function tellBoardLogin() {
+    const w = win();
+    if (w && !w.isDestroyed() && !w.webContents.isDestroyed()) w.webContents.send("facilitator-login");
+  }
+
+  // Settings' Open at Login (the page's facilitatorApp.login): the item as the menus show it, and the switch's
+  // press. a press wanting it on or off does what the menus' item does, when that is a change, so both
+  // places always show one setting; while macOS waits for approval, wanting it on opens the Login Items pane
+  // as the menus' item does. the answer is the item as it stands afterwards
+  function loginForBoard(want) {
+    const item = loginItem(loginSettingsNow(), profile.kind);
+    if (typeof want === "boolean" &&
+        ((item.action === "toggle" && item.checked !== want) || (item.action === "settings" && want))) toggleLogin();
+    return loginItem(loginSettingsNow(), profile.kind);
   }
 
   // the menu bar item's menu, built again from the board's state and the login setting
@@ -236,14 +256,44 @@ function run() {
     }));
   }
 
+  // Check for Updates…, from the app menu and from Settings (the page's facilitatorApp.checkForUpdates): the
+  // downloaded app's update looks at once and answers in one line (app-update.js, checkNow). a build that is not
+  // the downloaded app has no update to look with, and says so. one check at a time: a press while one runs
+  // gets that check's answer, and the menu item reads "Checking for Updates…" meanwhile
+  function checkForUpdates() {
+    if (!updateCheck) {
+      const failed = { kind: "failed", line: CHECK_LINES.failed };
+      const none = { kind: "none", line: CHECK_LINES.notTheApp };
+      const run = appUpdate ? appUpdate.checkNow().catch(() => failed) : Promise.resolve(none);
+      updateCheck = run.finally(() => { updateCheck = null; setMenu(lastFullScreen); });
+      setMenu(lastFullScreen);
+    }
+    return updateCheck;
+  }
+
+  // what the menu's check came to, as a sheet on the board's window while it is shown, or a box of its own. a
+  // test run puts none up: it only logs that it would have
+  async function showUpdateCheck(result) {
+    if (testRun) {
+      log({ kind: "update", event: "shown", found: result.kind });
+      return;
+    }
+    const { dialog } = require("electron");
+    const options = { type: "info", message: result.line, buttons: ["OK"], defaultId: 0, noLink: true };
+    if (boardWindow && boardWindow.alive() && win().isVisible()) await dialog.showMessageBox(win(), options);
+    else await dialog.showMessageBox(options);
+  }
+
   function setMenu(fullScreen) {
     lastFullScreen = fullScreen;
     Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate({
       appName: app.name,
       fullScreen,
       terminalShown,
+      updateChecking: updateCheck !== null,
       login: loginItem(loginSettingsNow(), profile.kind),
       on: {
+        checkForUpdates: () => { checkForUpdates().then(showUpdateCheck).catch(() => {}); },
         login: toggleLogin,
         terminal: name => { if (terminal) terminal.command(name); },
         zoom: direction => boardWindow && boardWindow.zoom(direction),
@@ -983,6 +1033,11 @@ function run() {
     const { ipcMain } = require("electron");
     ipcMain.handle("facilitator-update-restart", event =>
       (share.fromBoard(event) && updateRestart ? updateRestart.request() : "none"));
+    // Settings' Check for Updates: the same check as the app menu's, answered with its line, for the board's own page alone
+    ipcMain.handle("facilitator-update-check", event => (share.fromBoard(event) ? checkForUpdates() : null));
+    // Settings' Open at Login: the item the menus show, read and set for the board's own page alone
+    ipcMain.handle("facilitator-login-get", event => (share.fromBoard(event) ? loginForBoard(null) : null));
+    ipcMain.handle("facilitator-login-set", (event, want) => (share.fromBoard(event) ? loginForBoard(want) : null));
     // signing in again from Settings, in the agent's row (board/board-preload.js, settings-sign-in.js): the
     // program runs here, in shells of its own, and only the board's own page is answered. it ends when the
     // page leaves (a load of another address or a reload, the page's process ending) and when the app quits
@@ -1096,7 +1151,7 @@ function run() {
           share: () => (share ? share.last : null),
           // a test build's own start of the quit Restart now starts (startQuit above), with no
           // downloaded update to restart onto, so what that quit leaves running can be checked. a
-          // release or personal build has no such entry, even in a test run
+          // release or Uno build has no such entry, even in a test run
           ...(layout === null ? { updateQuit: () => { updateRestart.startQuit(); return { t: Date.now() }; } } : {}),
         },
         actions: {

@@ -80,6 +80,14 @@ interface DownRetryLine {
   readonly classList: { add(token: string): void; remove(token: string): void };
 }
 
+// the white screen as its words are set on it (downWords): the text after the face in its
+// first line, the text before the count in its second, and its class list. the worker
+// never runs it, as it never runs the count
+interface DownScreen {
+  querySelector(selectors: string): { lastChild: { textContent: string | null } | null; childNodes: ArrayLike<{ textContent: string | null }> } | null;
+  readonly classList: { toggle(token: string, force?: boolean): boolean };
+}
+
 // the time a notification was shown, in the browsers that still give it one; the push
 // handler writes its own in the notification's data
 interface Notification {

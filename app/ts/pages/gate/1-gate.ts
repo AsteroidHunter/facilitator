@@ -1,3 +1,7 @@
+  // the cards the phone page keeps between opens (6-phone.ts, THE CARDS KEPT BETWEEN OPENS) are
+  // wiped here: this is the page the board answers with when no sign-in stands (signed out, ended,
+  // or never made), so none of the board's cards stay on a phone that is not signed in
+  try { indexedDB.deleteDatabase("facilitator-m-copy"); } catch (_) {}
 
   // the launch picture first, before the steps begin. iOS copies the one this
   // page carries into the icon when it is added and never asks again, so it has
@@ -124,6 +128,6 @@
       if (!response.ok) { face.classList.add('bad'); note.textContent = answer.error || 'Could not sign in.'; return; }
       face.classList.add('good'); note.textContent = 'Connected';
       setTimeout(() => location.replace('/m'), 250);
-    } catch (_) { note.textContent = 'The bridge is not answering. Try again.'; }
+    } catch (_) { note.textContent = "Your board isn't answering. Try again."; }
     finally { button.disabled = false; }
   });

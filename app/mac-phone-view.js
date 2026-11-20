@@ -56,7 +56,7 @@
       frame.src = "/m?mac=1";
       frame.addEventListener("load", () => {
         if (!child) {
-          failed = true; note("Phone view could not load. Restart the updated server, then reload.");
+          failed = true; note("Phone view could not load. Reload to try again.");
           // a page that reloaded itself (lost) and did not come back gives the Mac back
           if (!active && !frame.hidden) show(false);
         }
@@ -96,7 +96,7 @@
       // the view turned off while its page reloaded itself: the Mac, which holds the words, comes back
       if (target === active) { if (reloading && !target) show(false); note(""); return; }
       if (!child) {
-        note(failed ? "Phone view could not load. Restart the updated server, then reload." : reloading ? "" : "Loading phone view…");
+        note(failed ? "Phone view could not load. Reload to try again." : reloading ? "" : "Loading phone view…");
         if (!failed) schedule();
         return;
       }

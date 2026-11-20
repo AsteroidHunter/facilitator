@@ -1,6 +1,6 @@
 // the decisions of the first-open setup, apart from electron so a test can read them.
 // how the installer's end is answered: it ended well (exit 0), the person answered no to
-// both agent questions (exit 3, the installer's own word for that), every other step is
+// both plan questions (exit 3, the installer's own word for that), every other step is
 // done and an agent the person said yes to is not signed in (exit 4: the app signs the
 // person in itself, in a second box beside the install box), or it stopped some other way
 // (a failure, a download of the agent copies that did not finish, Ctrl+C, a closed
@@ -38,7 +38,7 @@ const SIGN_IN_LAYOUT = {
   BAR_PX: 60,                              // the bar at its top that holds the title (and the x, in Settings)
   BOX_PAD: { top: 6, side: 18, foot: 16 }, // the text block's room under the bar: above it, at the least at each side, below it
   FADE_UNDER_BAR_PX: 12,                   // the white fade under the bar, once the output has scrolled
-  // the box in Settings' row (the Agents section, settings-sign-in.ts hands these over with the box's files)
+  // the box in Settings' row (the Default orchestrator section, settings-sign-in.ts hands these over with the box's files)
   ROW_GAP_PX: 16,                          // the space between the agent's line and the box
   ROW_BOX_SHARE: 0.52,                     // the box's height as a share of the section's height
   ROW_MIN_BOX_PX: 186,                     // the box is never shorter: the bar, 6 px, four rows of text and 16 px
@@ -126,9 +126,9 @@ function installLine(text: string): string {
 }
 
 // the only addresses the setup box opens, in the person's default browser and never in the
-// app's window: the official install pages install.sh shows in the app to a person who
-// answers no to both agent questions (keep in step with CLAUDE_CODE_URL and CODEX_URL there)
-const LINKS = ["https://code.claude.com/docs/en/setup", "https://learn.chatgpt.com/docs/codex/cli"];
+// app's window: the plan pages install.sh shows in the app to a person who answers no to
+// both plan questions (keep in step with CLAUDE_PLANS_URL and CHATGPT_PLANS_URL there)
+const LINKS = ["https://claude.com/pricing", "https://chatgpt.com/pricing"];
 
 // only a release build, outside a test run, that is not already in an Applications
 // folder (electron says so through app.isInApplicationsFolder) moves itself. electron's

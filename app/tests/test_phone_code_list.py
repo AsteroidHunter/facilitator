@@ -89,6 +89,22 @@ def listed() -> tuple:
     raise AssertionError("server.py has no PHONE_CODE")
 
 
+def kept_by_board() -> tuple:
+    """PHONE_KEPT_FILES, as server.py states it: the URL paths the installed app keeps by mark."""
+    tree = ast.parse((APP / "server.py").read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "PHONE_KEPT_FILES" for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError("server.py has no PHONE_KEPT_FILES")
+
+
+def kept_by_worker() -> list:
+    """KEPT_FILES, as the phone's worker states it."""
+    found = re.search(r"const KEPT_FILES = \[(.*?)\];", (APP / "m-sw.js").read_text(encoding="utf-8"), re.S)
+    assert found, "m-sw.js has no KEPT_FILES"
+    return re.findall(r"\"([^\"]+)\"", found.group(1))
+
+
 def named(text: str, ident: str):
     """What a name is set to where the text sets it: its string, "blob" when it is made from the
     page's own text, or None when that cannot be read."""
@@ -240,6 +256,33 @@ class PhoneCodeList(unittest.TestCase):
         self.assertRegex((APP / "board-line.js").read_text(encoding="utf-8"),
                          r"browserFeed\(hear,\s*page\.own\s*===\s*true\)",
                          "board-line.js no longer reads own as a line of the page's own")
+
+
+class PhoneKeptFiles(unittest.TestCase):
+    """The files the installed app keeps between starts (server.py PHONE_KEPT_FILES, the worker's
+    KEPT_FILES): the board lists a mark for each with every open, and the worker answers a file from
+    its kept copy only for a path it holds in its own list, so the two have to be the same list."""
+
+    def test_the_workers_kept_list_is_the_boards(self):
+        board, worker = kept_by_board(), kept_by_worker()
+        self.assertEqual(len(worker), len(set(worker)), "the worker's KEPT_FILES names a path twice")
+        self.assertEqual(sorted(worker), sorted(board),
+                         "m-sw.js KEPT_FILES and server.py PHONE_KEPT_FILES are not the same list: a file in only "
+                         "one is never kept by mark, or is kept and never listed")
+
+    def test_the_boards_kept_list_is_the_phone_code_without_the_page_and_the_worker_plus_the_squid(self):
+        board = kept_by_board()
+        self.assertEqual(len(board), len(set(board)), "PHONE_KEPT_FILES names a path twice")
+        expected = {"/" + name for name in listed() if name not in ("m.html", "m-sw.js")} | {"/m-splash-squid.png"}
+        self.assertEqual(set(board), expected,
+                         "PHONE_KEPT_FILES is PHONE_CODE less m.html (the open of /m answers for it) and m-sw.js "
+                         "(the browser asks for its worker itself), and with the squid")
+
+    def test_every_kept_path_is_a_file_the_board_serves(self):
+        source = (APP / "server.py").read_text()
+        for path in kept_by_board():
+            self.assertTrue(f'"{path}"' in source or path[1:] in source, f"server.py has no route for {path}")
+            self.assertTrue((APP / ("assets/" + path[1:] if path.endswith(".png") else path[1:])).is_file(), f"{path} is not there")
 
 
 class ScannerSees(unittest.TestCase):

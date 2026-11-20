@@ -127,6 +127,8 @@ function page(): PhoneSentCatchUpPage{
   vm.runInContext(
     `let lastState = null, pollFails = 0, wantBox = null, validProjects = new Set(), activeProject = "facilitator",` +
     ` selectedId = null, hist = null, browsing = false;\nconst els = {}, histCache = {};\n` +
+    // what the guard block at the top of the page makes: the white screen's cause and its words, no Mac narrow view, no board drawn
+    `let downWhy = null; const macHost = null; const boardDrawn = () => false; function downFace(){}\n` +
     // the page's own apply draws every built card from the reading; that is the part this needs
     `function apply(state){ for (const b of state.boxes) if (els[b.id]) drawCard(els[b.id], b, state); }\n` +
     `function ensureCard(id){ return els[id] || null; }\n` +

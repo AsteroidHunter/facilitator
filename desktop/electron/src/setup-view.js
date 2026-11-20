@@ -2,7 +2,7 @@
 // board's paper, with the logo and a white box in which the board folder's own install.sh
 // runs in a pseudo terminal, through the person's login shell, so that claude and codex
 // are found as in their Terminal. keys the person presses go to the installer, the y or n
-// of its two agent questions included; when it ends well the view goes and the board
+// of its two plan questions included; when it ends well the view goes and the board
 // starts; when it stops (exit status 3: no to both questions; anything else: a failure, a
 // download that did not finish, or Ctrl+C) the box stays and a button with the words for that
 // runs the whole installer again, both questions too. when it ends with status 4, every other

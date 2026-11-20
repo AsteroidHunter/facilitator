@@ -174,6 +174,7 @@ interface PhoneLaunchScreenCurtain {
   style: Record<string, string>;
   classList: { add(): void; remove(): void };
   removed: boolean;
+  readonly isConnected: boolean;
   remove(): void;
 }
 // the vm sandbox the curtain's rule runs in, in phone-launch-screen.test.cts
@@ -227,6 +228,27 @@ interface PhoneLeanReadsPageAnswer {
   ids: boolean;
   bytes: number;
   encoding: string;
+}
+// the stand-in IndexedDB's requests and transactions in phone-lean-reads.test.cts (FakeIdb): the
+// handlers the page sets on them, and what the stand-in answers those with
+interface FakeIdbRequest {
+  result?: unknown;
+  onsuccess?: (event?: { target: FakeIdbRequest }) => void;
+  onupgradeneeded?: () => void;
+}
+interface FakeIdbTransaction {
+  error?: unknown;
+  oncomplete?: () => void;
+  onabort?: () => void;
+  objectStore: () => { get(key: string): FakeIdbRequest; put(value: unknown, key: string): object };
+}
+// the cards a page keeps between opens, as the stand-in holds them (6-phone.ts KeptCopy)
+interface FakeIdbRecord {
+  format: string;
+  origin: string;
+  rev: number;
+  epoch: string;
+  text: string;
 }
 // the board m.html's mergeReading builds from a reading, in phone-lean-reads.test.cts
 // (pageMerge): the cards' order, the page's own copies of them, the kept cards by id,

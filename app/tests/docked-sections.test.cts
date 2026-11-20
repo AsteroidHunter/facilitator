@@ -8,7 +8,7 @@ const ROOT = path.resolve(__dirname, '..');
 const source: (name: string) => string = name => readFileSync(path.join(ROOT, name), 'utf8');
 function node(): DockedSectionsNode {
   const classes = new Set(), attrs = new Map();
-  return { style: {}, dataset: {}, hidden: false, listeners: {},
+  return { style: {}, dataset: {}, hidden: false, listeners: {}, children: [],
     classList: { contains: c => classes.has(c), add: (...cs) => cs.forEach(c => classes.add(c)),
       remove: (...cs) => cs.forEach(c => classes.delete(c)),
       toggle(c, on) { if (on) classes.add(c); else classes.delete(c); } },
@@ -149,7 +149,7 @@ test('Docked keeps working and reply colours and spinner, and a green card spins
     }
   }
   const css = source('card-tokens.css');
-  assert.match(css, /\.topbar:has\(> \.dockbtn\[aria-disabled="true"\]\) > \.cardspin\{grid-area:dock\}/);
+  assert.match(css, /\.topbar:has\(> \.dockbtn\[aria-disabled="true"\]\) > \.cardspin:not\(\.timed\)\{grid-area:dock\}/);
   // the sun keeps its mark in Docked, as in Deferred and Done (card-spinner-source.test.cts)
   assert.match(css, /\.topbar:has\(> :is\(\.dockbtn, \.arcbtn, \.xbtn\)\[aria-disabled="true"\]\) \.sunbtn svg\{opacity:1\}/);
 });

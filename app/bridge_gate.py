@@ -100,7 +100,8 @@ PAGE_OPENS = frozenset({"/m", "/"})
 # feedback mail, the onboarding, its picture and its sample project, filling,
 # reading back and reopening the cards' magic boxes, which only agents on the
 # Mac do, the Bin, which only the Mac board has, and the update, which only the
-# Mac board asks about and starts. A signed-in phone reads what a box holds and its picture, and closes
+# Mac board asks about and starts (the phone's Settings has its own door to the look, POST /update/check, which
+# is not listed here). A signed-in phone reads what a box holds and its picture, and closes
 # it, as the board does: those three routes pass, and so do a widget's own
 # (its record, the person's messages typed in it and its memory), a page's kept
 # store and the board page's answer to a page waiting to be checked. Its agent's
@@ -174,9 +175,11 @@ def _refused_route(path):
 
 
 def _renewing(send, token):
-    """Send the session cookie again, same value, on a page open that succeeds."""
+    """Send the session cookie again, same value, on a page open that succeeds: a
+    page answered whole (200), or a page the phone already holds that has not
+    changed (304), which is how the installed app opens on most starts."""
     async def renewed(message):
-        if message["type"] == "http.response.start" and message.get("status") == 200:
+        if message["type"] == "http.response.start" and message.get("status") in (200, 304):
             message = {**message, "headers": [*message.get("headers", []),
                                               (b"set-cookie", bridge_auth.session_cookie(token).encode())]}
         await send(message)

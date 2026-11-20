@@ -187,7 +187,7 @@ class Permissions(unittest.TestCase):
         self.assertEqual(self.asked(card), "The fake agent asks before going on: npm install\n\n1. Yes\n"
                                            "2. Yes, and don't ask again for npm commands\n3. No" + CLOSING)
         self.assertTrue(self.free(lane))
-        self.assertRegex(self.board.card(card)["agent"], r"^haiku-[0-9a-z]{3}\d{2}$")
+        self.assertRegex(self.board.card(card)["agent"], r"^haiku-default-[0-9a-z]{3}-\d{2}-[1-9]$")
         self.board.say(card, " 2 ")
         self.reply_is(card, "Picked allow_always. ECHO: run something please")
         self.assertTrue(self.free(lane))

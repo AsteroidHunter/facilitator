@@ -28,7 +28,7 @@ function between(text: string, start: string, end: string) {
 function node(parent: PhoneDrawerSectionKeysNode | null = null, flags: { cm?: boolean; field?: boolean } = {}): PhoneDrawerSectionKeysNode {
   const classes = new Set<string>(), attrs = new Map<string, string>(), listeners = new Map<string, ((e: { target: PhoneDrawerSectionKeysNode }) => void)[]>();
   return {
-    parent, style: {}, dataset: {}, inert: false, ...flags,
+    parent, style: {}, dataset: {}, inert: false, children: [], ...flags,
     classList: { contains: c => classes.has(c), add: (...cs) => cs.forEach(c => classes.add(c)),
       remove: (...cs) => cs.forEach(c => classes.delete(c)),
       toggle(c, on = !classes.has(c)) { on ? classes.add(c) : classes.delete(c); } },

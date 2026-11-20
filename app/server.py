@@ -68,7 +68,7 @@ Endpoints:
                                that differ, each whole, boxes: the cards that
                                differ}. Laid over the reading held, that is
                                the reading /state gives
-  GET  /m/state[?since=R][&delta=E][&ops=A,B] -> what the phone reads: {rev,
+  GET  /m/state[?since=R][&delta=E][&held=R][&ops=A,B] -> what the phone reads: {rev,
                                changed, live, epoch, page, ...}. epoch is this
                                server run's name for its readings and page the
                                mark of the phone page's own files
@@ -80,16 +80,24 @@ Endpoints:
                                the fields the phone draws, the title, the tabs
                                and the lanes as well. delta names the epoch of the reading
                                the phone holds: when it is this run's and the
-                               board still remembers the cards it sent at R
-                               (its last PHONE_KEPT readings), the answer has
-                               delta:R and only the cards that differ from
-                               that reading, with gone (ids no longer on the
+                               board still has the journal of what it sent at R
+                               (PhoneJournal: any reading this run made), the
+                               answer has delta:R and only the cards that
+                               differ from that reading, with gone (ids no longer on the
                                board), after (each new card's id mapped to the
                                id before it, "" for the first), count (cards on
                                the board) and, only when those cannot rebuild
-                               the order, ids (the whole order). Without delta,
+                               the order, ids (the whole order), and orderMark,
+                               a mark of the order for the phone to check its
+                               rebuild by. Without delta,
                                or with one that cannot be built on, every card
-                               comes, as it always did. An answer of
+                               comes, as it always did. held, with an empty
+                               since and delta, names the revision of the cards
+                               a phone kept from the last time it was open: the
+                               answer is a changed reading with the title, tabs
+                               and lanes as always, and only the cards that
+                               differ from that revision, as above. An old
+                               board ignores held and sends every card. An answer of
                                PHONE_GZIP_MIN bytes or more is gzip compressed
                                when Accept-Encoding takes gzip. ops names up
                                to 32 operation ids and each is answered
@@ -142,7 +150,7 @@ Endpoints:
                                by states who sent it, apart from how: by=agent
                                is an agent that put the message on the card for
                                the reader (a voice or text assistant), and agent
-                               is its name, cut to 100 characters (printable ones,
+                               is its name, cut to 200 characters (printable ones,
                                trimmed). Every send an
                                agent makes (_agent_request: one with the agent
                                key, or through the agent door) is
@@ -745,7 +753,12 @@ Endpoints:
                                m.html goes out with card-tokens.css's and
                                home-widgets.css's text in place of their links,
                                so the startup curtain's first frame needs no
-                               second file
+                               second file. It carries an ETag, the mark of the
+                               page as sent, and X-Phone-Files, the current
+                               mark of each file the installed phone app keeps
+                               (PHONE_KEPT_FILES); sent that ETag as If-None-Match it
+                               answers 304 with no body. The sign-in page
+                               carries neither
   GET  /auth/check          -> bridge session status and password setup status
   POST /auth/login          -> JSON {password}; sets a persistent HttpOnly cookie
   POST /auth/app-login      -> JSON {password}, from the native phone app (phone/)
@@ -762,8 +775,10 @@ Endpoints:
                                shape of what the app reads) and the board title
   GET  /m-manifest.json, /m-sw.js, /m-icon-<size>.png, /m-splash-squid.png, /m-splash.js
                             -> what makes the phone page installable: its web
-                               app manifest, its service worker (network
-                               first, shows the push notifications), its
+                               app manifest, its service worker (keeps the
+                               app's own code between starts by mark, shows
+                               the push notifications; answered no-cache with
+                               its ETag, and 304 to a caller that holds it), its
                                home screen icons, cut from the board's own mark,
                                the mark on its own with no background, which
                                the page paints this phone's home screen launch
@@ -913,13 +928,16 @@ Endpoints:
                                looks for updates (updatecheck, "0" when off),
                                whether the cards
                                waiting on the reader are listed newest first
-                               (waitnewest, "1" when so), whether the project
-                               tabs wear the new layout (newlayout, "1" when
-                               so), whether the reader's curse words are saved
+                               (waitnewest, "1" when so), whether the
+                               reader's curse words are saved
                                as [expletive] (expletives, "1" when so), the
                                model the operators' agents run on (agentmodel,
                                a value of agent_names.MODELS, none for
-                               Default; see /agent-models), the auto-handoff
+                               Default; see /agent-models), the harness they
+                               run on (agentharness, claude or codex, none for
+                               Default) and the effort they are set to
+                               (agenteffort, a level of agent_names.EFFORTS,
+                               none for Default), the auto-handoff
                                threshold (autohandoff, the digits of a whole
                                percent from 10 to 80, agent_names.handoff_percent,
                                none for the default), the home chart,
@@ -949,26 +967,33 @@ Endpoints:
                                value over SETTINGS_VALUE_MAX characters or a
                                store past SETTINGS_KEYS_MAX keys is a 400 with
                                nothing stored, and an agent's call that names
-                               agentmodel or autohandoff is a 403 with nothing
+                               agentmodel, agentharness, agenteffort or autohandoff is a 403 with nothing
                                stored: only the board's own pages and the
-                               signed-in phone choose the agent model and the
-                               auto-handoff threshold. seed=1 is a browser's one-time
+                               signed-in phone choose the agent model, harness
+                               and effort and the auto-handoff threshold. seed=1 is a browser's one-time
                                copy of what it already held: applied only
                                while the store is empty, and seeded says
                                whether it was. Answers {ok, rev, values}.
                                Never moves the board's revision, so a box
                                dragged on the desktop sends no phone a new board
-  GET  /agent-models        -> {models: [{value, name}]}: the list Settings
-                               shows for the agent model, Default first (value
-                               ""), then agent_names.MODELS of the agents the
-                               person said yes to at setup (both when setup
-                               never asked) that their pinned versions know
-                               (agent_names.offered). A change of agentmodel goes to the
-                               operators with their next poll's answer (model),
-                               at once, and so does one of autohandoff (handoff)
+  GET  /agent-models        -> {harnesses, first, models, efforts}: the lists
+                               Settings shows, Default first in each (value ""):
+                               harnesses [{value, name}], agent_names.HARNESSES
+                               the person said yes to at setup (both when setup
+                               never asked); first, the harness Default is;
+                               models [{value, name, harness}], agent_names.MODELS
+                               of those agents that their pinned versions know
+                               (agent_names.offered); and efforts {key: [{value,
+                               name}]}, the levels each harness's own default
+                               model (key the harness's name) and each model (key
+                               its value) accepts (agent_names.EFFORT_LEVELS). A
+                               change of agentmodel, agentharness or agenteffort
+                               goes to the operators with their next poll's answer
+                               (model, harness, effort), at once, and so does one
+                               of autohandoff (handoff)
   GET  /agent-sign-ins      -> {agents: [{name, label, state, used}]}: where
                                the sign-in of every agent stands, Claude Code
-                               first, for Settings, Agents: state is ok,
+                               first, for Settings, Default orchestrator: state is ok,
                                signed-out, api-key, other-way or unread, and
                                used says whether the board uses the agent (the
                                person said yes at setup, or was never asked).
@@ -1024,8 +1049,8 @@ Endpoints:
   GET  /update              -> {epoch, version, state}: this run's epoch, the
                                version the board shows now, and the update
                                this server started: idle (none), running with
-                               stage (downloading, setting-up, updating-app or
-                               restarting, the last its output named), done, or
+                               stage (downloading, setting-up or restarting,
+                               the last its output named), done, or
                                failed with message, the update's own one-line
                                reason, and command when that line ends in the
                                command to try again. Answered only to a page
@@ -1037,6 +1062,16 @@ Endpoints:
   POST /update/later        -> "Remind me later": the offer is left out of
                                /state until the next day's look. Answers {ok,
                                until}. Local only, as POST /update
+  POST /update/check        -> Check for Updates, from the phone's Settings,
+                               General: the one door the phone has to the look
+                               POST /update/look makes (which only the Mac and
+                               the agent key reach). In the downloaded app's
+                               board folder it answers that look's answer
+                               ({ok, outcome, version, latest, app: true,
+                               download}), which the page makes a line of; in
+                               any other board it looks at nothing and answers
+                               {ok, app: false}. From the Mac's own page or the
+                               signed-in phone, never an agent
   POST /setup/again         -> Try again, on the cover a failed download of a
                                copy the agents wait on leaves up: the next
                                answer to this Mac's operator's poll asks for
@@ -1111,20 +1146,38 @@ Endpoints:
                                no-key} when none is kept for it, and 400 for
                                any other body or a provider that is not one.
                                The reading's speech field names it at once
-  POST /speech/start?box=B  -> {session, resend: true}: listening starts for
-                               card B, its connection to the provider made
-                               in the background (a failure comes back on the
-                               next answer). resend says this board holds late
-                               pieces, waits for the pieces before an end and
-                               answers an end sent again, so a page may send an
-                               end at once and a piece again until it is
-                               answered; a board without it (an older one) is
-                               not sent that. 409 {kind: no-key} with no key
-                               kept, 429 {kind: busy} with two sessions open
+  POST /speech/start?box=B&hold=1&audio=opus -> {session, resend: true, hold: 120, audio: "opus"}:
+                               listening starts for card B, its connection to
+                               the provider made in the background (a failure
+                               comes back on the next answer). resend says this
+                               board holds late pieces, waits for the pieces
+                               before an end and answers an end sent again, so a
+                               piece may be sent again until it is answered; a
+                               board without it (an older one) is not sent that.
+                               hold=1 says the page keeps every piece until it
+                               is answered and sends them in order, two at a
+                               time, the end last; the answer then carries hold,
+                               the seconds this session waits for audio (120),
+                               for the pieces before an end, and keeps its words
+                               (see below). Without hold=1 (an older page) the
+                               answer has no hold, and the waits are the shorter
+                               ones below; an older board ignores hold=1.
+                               audio=opus says the page can send its audio as
+                               Opus; it is answered audio: "opus" only to the
+                               phone's door (the pages on this Mac send PCM, the
+                               size costing nothing on the same computer) and
+                               when this board can decode Opus (opus_audio.py,
+                               macOS's own decoder), and the pieces are then
+                               Opus packets (below); without the answer, and
+                               from an older board or page, they are PCM. 409
+                               {kind: no-key} with no key kept, 429 {kind: busy}
+                               with two sessions open
   POST /speech/audio?session=S&seq=N&got=G -> body = the next piece of audio,
                                16 kHz 16-bit mono PCM, at most 64 KiB, numbered
-                               from 0: {events: [{kind: update or final, text,
-                               n}], error: kind when the provider failed}. An
+                               from 0 (for a session that answered audio:
+                               "opus", see below): {events: [{kind: update or
+                               final, text, n}], error: kind when the provider
+                               failed}. An
                                update is the phrase heard so far, replacing the
                                one before; a final is a finished phrase; n
                                numbers them in the order heard. got is optional:
@@ -1139,10 +1192,13 @@ Endpoints:
                                answered: one already taken is ignored, a piece
                                ahead of one still on its way is held (30 s of
                                audio at most, past that the missing one is given
-                               up on); a session open 5 min 10 s is ended; one
-                               with no audio for 30 s is ended as the end ends
-                               it (below) and its provider's last words are kept
-                               30 s in memory; 410 {kind: ended} for a session
+                               up on); a session open 5 min 10 s is ended, and
+                               a holding one (hold=1), which may take longer to
+                               arrive than it took to say, when it has taken 5
+                               min 10 s of audio; one with no audio for 30 s
+                               (120 s for a holding one) is ended as the end
+                               ends it (below) and its provider's last words are
+                               kept 30 s (120 s) in memory; 410 {kind: ended} for a session
                                that is gone, and while the board keeps words for
                                the page, with them: for a page that says got
                                {events}, the events above its got; for one that
@@ -1152,18 +1208,41 @@ Endpoints:
                                words not yet handed out (answered to the next
                                post on that session, piece or end, and to each
                                after it until the 30 s are up). The kinds:
-                               refused, no-credit, unreachable, failed
-  POST /speech/end?session=S&seq=N&got=G -> body = the last piece, or nothing:
-                               the pieces before it are waited for, up to 8 s,
-                               the provider is told no more audio comes and its
-                               last words are waited for, up to 3 s: {events,
-                               error, done: true}; for a session the board ended
-                               for want of audio, the 410 above. For a page that
-                               says got, the events of the answer are kept 30 s
-                               in memory, and an end sent again (its answer was
-                               lost) is answered 410 {kind: ended, events,
-                               done: true} with the events above its got, after
-                               the first end has finished if it still runs.
+                               refused, no-credit, unreachable, failed, and
+                               audio (below). A session that answered audio:
+                               "opus" takes, for the body of a piece and of the
+                               end, Opus packets in place of PCM, each led by
+                               its length in two bytes, little-endian (1 to
+                               1,275 bytes, 20 ms of audio as the phone makes
+                               them), at most 64 KiB and 2 s of audio a piece.
+                               The board turns them back into the same PCM, in
+                               order and once each, before the provider gets
+                               them; the audio a piece stands for, not its size,
+                               is what the 30 s held ahead, the cap and the log's
+                               bytes count. A body that is not whole samples
+                               (PCM) or whole packets (Opus) is a 400. A session
+                               whose packets give no sound for 1 s in a row is
+                               ended with the kind audio, and the page sends PCM
+                               from its next hold
+  POST /speech/end?session=S&seq=N&got=G&skip=1 -> body = the last piece, or
+                               nothing: the pieces before it are waited for, up
+                               to 8 s (a holding session's, for as long as
+                               audio keeps coming, and until none has come for
+                               120 s), the provider is told no more audio comes
+                               and its last words are waited for, up to 3 s (30
+                               s for a holding session, which may have been
+                               handed a backlog all at once and have a provider
+                               catching up): {events, error, done: true}; for a
+                               session the board ended for want of audio, the
+                               410 above. skip=1, which a page sends when it
+                               has given up, says nothing more comes: the
+                               pieces before it are not waited for. For a page
+                               that says got, the events of the answer are kept
+                               30 s (120 s for a holding session) in memory, and
+                               an end sent again (its answer was lost) is
+                               answered 410 {kind: ended, events, done: true}
+                               with the events above its got, after the first
+                               end has finished if it still runs.
                                Nothing heard is written down: the log lines say
                                the provider, the card, how long, how many bytes
                                and how the session ended
@@ -1500,7 +1579,11 @@ Endpoints:
                                the board's record or Claude Code's own record
                                (read only) says so; a folder on server M when
                                the board's record does. P is read as /project
-                               reads its body, and refused (400) the same way
+                               reads its body, and refused (400) the same way.
+                               /state and /m/state name the lanes of this Mac
+                               whose folder the board's record trusts
+                               (trustedLanes), and a page opens those projects
+                               without asking this
   POST /trust[?machine=M]   -> body = a folder, as /project's: the person said
                                yes to that question, so the board records the
                                folder as trusted (data/state.json,
@@ -1605,11 +1688,13 @@ Endpoints:
                                over the last challenge the board handed it, and
                                the answer is sealed with that key:
                                {answers, version, setup} in, {asks, wanted,
-                               model, handoff, setup, challenge} out, wanted
+                               model, harness, effort, handoff, setup, challenge} out, wanted
                                being the lanes whose agent the operator starts
                                by itself (see agents started by themselves):
                                [{lane, folder, project, since}], model the
                                agent model setting (agentmodel, "" for
+                               Default), harness and effort the ones picked
+                               with it (agentharness, agenteffort, "" for
                                Default), handoff the auto-handoff threshold, a
                                whole percent (autohandoff,
                                agent_names.handoff_percent), and setup, in: how
@@ -1670,7 +1755,8 @@ Endpoints:
                                covers them and nothing is delivered twice.
                                Answers {box, messages, message_via, message_by,
                                message_agent, filed}, with filed as /wait has
-                               it, only while the card stands in a section, and
+                               it, only while the card stands in a section,
+                               named_by_board as /wait has it, and
                                message_via in the same shape /wait uses: one
                                entry per handed-over message in the same order,
                                "mini" for a small card message, "voice" for a
@@ -1708,10 +1794,11 @@ Endpoints:
                                queued box of P (facilitator or a project
                                lane; defaults to facilitator) + its pending
                                messages. agent= states the caller's name, kept
-                               whole (100 characters at most; the operator's
+                               whole (200 characters at most; the operator's
                                listen names the agent by its code name,
-                               opus-irm15, which the card's ticket then shows
-                               on every card the agent answers); the card
+                               claude-opus-5-5-xhigh-irm-19-1, which the card's
+                               ticket then shows as opus-19-1 on every card the
+                               agent answers); the card
                                rows' little tag shows the lane's live name or
                                offline, never a stored guess. keep= names a
                                claim by the receipt (ack) it was handed over
@@ -1725,13 +1812,17 @@ Endpoints:
                                received. A claim no /wait names is taken back
                                after 15 minutes with no reply. A claim answers
                                {box, title, messages, message_via, message_by,
-                               message_agent, message_ts, queued_after, ack, filed}:
+                               message_agent, message_ts, queued_after, ack, filed,
+                               named_by_board}:
                                filed (only when the card stands in a section)
                                names it, done, docked or deferred: the person put
                                the card there, after writing to it or while the
                                agent worked, and it stays there while the agent
                                answers, which the agent decides whether it
-                               needs the person to see (/doing); messages stays
+                               needs the person to see (/doing); named_by_board
+                               (true, only while the title is one of the board's
+                               own made-up names) has the operator say so on the
+                               card's first line; messages stays
                                a list of plain strings and
                                message_via runs beside it, one entry per message
                                in the same order, "mini" for a small card message,
@@ -2039,6 +2130,12 @@ try:
     import speech_to_text
 except ImportError:
     speech_to_text = None
+# the Opus decoder the phone's compressed dictation audio is turned back into PCM with
+# (opus_audio.py, macOS's own): without the file, or off a Mac, every session takes PCM
+try:
+    import opus_audio
+except ImportError:
+    opus_audio = None
 # Facilitator Uno's shared names (uno.py): a Uno board never looks for an update. A
 # copy of the board without the file, as the tests' fixtures make, is no Uno board
 try:
@@ -3532,6 +3629,17 @@ FAIRY_NAMES = (
     "Starlit Selkie Crossing", "Buttercup Ogre Nap", "Silverfern Faun Prank",
     "Mushroom Hobgoblin Tea", "Cobweb Banshee Lullaby", "Riverbed Undine Chorus",
 )
+
+
+def _named_by_board(box: dict) -> dict:
+    """{"named_by_board": True} while the card's title is one of the board's own
+    made-up names (FAIRY_NAMES), else {}: spread into what /wait and /fresh hand
+    an agent, so the operator marks the card's first line and the agent names the
+    card in its first answer. Whoever renames the card takes the mark with the
+    made-up name, since the next hand-over reads the title as it is then."""
+    return {"named_by_board": True} if box.get("title") in FAIRY_NAMES else {}
+
+
 # The canonical Omni title and the typed words that ask for one. Both are kept
 # character for character with card-logic.js (omniTicket, omniEntry), so the
 # page and the board can never read one title two ways: ASCII digits with no
@@ -3557,8 +3665,9 @@ _last_wait = {lane: 0.0 for lane in LANES}
 # the name each lane's agent last stated on its /wait call; None until stated
 _agent_names: dict = {lane: None for lane in LANES}
 # the characters of an agent's name the board keeps, wherever a call names one (agent=): an operator's
-# code name, opus-irm15, and a worker's, opus-irm15/sonnet-irm15.1, fit with room to spare
-AGENT_MAX = 100
+# code name, claude-opus-5-5-xhigh-irm-19-1, and a worker's or its worker's, a slash and another such
+# name after it each, fit with room to spare
+AGENT_MAX = 200
 # (lane, agent) -> the card that agent named for the next subagent it starts (POST /worker-card), until
 # the lane's operator takes it as a subagent starts (POST /worker-card/take). Runtime only: a board
 # restart forgets it, and that subagent keeps the card of the turn it started in
@@ -3820,7 +3929,7 @@ LOCKED_PAGE = """<!doctype html>
 </style>
 </head><body>@AGAIN@<main>
 <h1>Open the board in the Facilitator app</h1>
-<p>On this Mac, the board only opens in the Facilitator app. Open the app, or run <code>facilitator run</code> on your terminal.</p>
+<p>On this Mac, the board only opens in the Facilitator app. Open Facilitator from your Applications folder.</p>
 </main></body></html>
 """
 # a page open another site set off, such as the Spotify sign-in coming back,
@@ -4013,8 +4122,8 @@ def _heard(lane: str) -> None:
 def _agent_cut(name) -> str:
     """An agent's name as the board keeps it, wherever a call names one: the
     printable characters of what it said, trimmed, at most AGENT_MAX of them.
-    An older operator's class (opus) and a code name (opus-irm15) are kept as
-    they were said."""
+    An older operator's class (opus) and a code name (opus-irm-15-1, or an
+    earlier form such as opus-irm15) are kept as they were said."""
     return "".join(c for c in str(name or "").strip() if c.isprintable()).strip()[:AGENT_MAX]
 
 
@@ -4025,8 +4134,8 @@ def _agent_kind(name: str) -> str:
     name. A reply's transcript row carries this word beside the name (agent),
     and the daily usage counts (usage_counts.py) read only the word, to split
     replies by agent. The word lists are agent_names.py's, the same ones the
-    counts use, and a code name says its model (opus-irm15 is claude,
-    astra-irm15 is codex); a copy of the board without that file, as the
+    counts use, and a code name says its model (opus-irm-15-1 is claude,
+    astra-irm-15-1 is codex); a copy of the board without that file, as the
     tests' fixtures make, stores other."""
     try:
         import agent_names
@@ -4039,10 +4148,34 @@ def _lane_agent(lane: str) -> str:
     """The name the lane's listener last said it was, whole (_agent_cut), or
     empty when none has said. This is the name a card's ticket shows for the
     agent that answered it, stored on the card: the operator's listen call
-    names the agent by its code name (opus-irm15), and an older operator, or a
+    names the agent by its code name (claude-opus-5-5-xhigh-irm-15-1), and an older operator, or a
     listener the person started by hand, names its model's class (opus) or
     whatever it likes, which is stored as it said it."""
     return _agent_cut(_agent_names.get(lane))
+
+
+def _agent_shown(name) -> str:
+    """The name the person sees for an agent's real name (agent_names.shown_name):
+    the model's class, the day and the number, opus-19-1 for
+    claude-opus-5-5-xhigh-irm-19-1, a worker's path part by part, a name in an
+    older form short too (opus-irm-19-3 is opus-19-3), and a name that is no code
+    name as it is stored. Every reading the pages take sends it
+    beside the real name, which is what the board stores and what an agent names
+    itself by on the board's calls, in a field named for the real one's with Shown
+    after it (agentShown, nameShown; data.d.ts). A copy of the board without
+    agent_names.py, as the tests' fixtures make, shows the name as it is. A stored
+    name that is not a string (a hand-edited file) is shown as an empty string."""
+    return _agent_shown_of(name) if isinstance(name, str) else ""
+
+
+@functools.lru_cache(maxsize=4096)
+def _agent_shown_of(name: str) -> str:
+    """_agent_shown of a string, kept: it is made for every card of every reading."""
+    try:
+        import agent_names
+    except ImportError:
+        return name
+    return agent_names.shown_name(name)
 
 
 # ---- waking the listeners --------------------------------------------------------
@@ -4596,7 +4729,7 @@ def _answered_out(value, project: str | None = None) -> list | None:
         ts = rec.get("ts", 0)
         refs = _refs_out(rec, project=project)
         out.append({"text": rec.get("text", ""),
-                    "ts": ts if isinstance(ts, (int, float)) else 0, **_sender(rec),
+                    "ts": ts if isinstance(ts, (int, float)) else 0, **_sender_out(rec),
                     **_dictated(rec), **({"refs": refs} if refs else {})})
     return out
 
@@ -5263,6 +5396,7 @@ def _save() -> None:
     no route has to remember to ring after its save."""
     global _last_durable, _committed_rev
     _state["rev"] = int(_state.get("rev", 0)) + 1
+    _green_track()   # a card that turned green or stopped with this change is dated in the same save
     payload = json.dumps(_state, indent=1)
     tmp = STATE_PATH.with_suffix(".tmp")
     try:
@@ -5472,6 +5606,9 @@ def _bin_box(box: dict) -> None:
     # a move its agent asked for while it answered goes with the claim: the
     # Bin is a move of its own, and a restored card is back in its own section
     box.pop("move_after", None)
+    # a card in the Bin is green nowhere, so what it counted its green from
+    # goes too; one restored under a live flag counts from its return
+    box.pop("green_ts", None)
     _bin_entries().insert(0, {"card": box, "ts": time.time(), "at": at})
     _log("bin", bid, box["title"])
 
@@ -5687,7 +5824,11 @@ def _asks_answered(box: dict, ts: float) -> None:
 # keeps no kind. On an agent's reply it marks the card the words are on as asking a
 # question about the card named (see question cards). The pages draw it in italics
 # with no parentheses, "Asks for Title.".
-CARD_REFS_MAX = 20        # distinct titles looked up in one message or reply
+# Far above any real message or reply, so none is cut short: it only keeps a pasted
+# wall of thousands of [[ ]] from being looked up one by one. Titles past it are
+# left as typed.
+CARD_REFS_MAX = 500       # distinct titles looked up in one message or reply
+CARD_REFS_OLD_MAX = 20    # the most any message or reply stored before 1117 holds refs for
 WAITING_MAX = 100         # titles one card remembers as waiting; the oldest go first
 _CARD_REF = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 _CARD_REF_ESCAPABLE = "\\`*_[]{}()#+-.!~|"
@@ -5932,8 +6073,28 @@ def _refs_live(refs: dict, project: str | None = None) -> dict:
 
 
 def _refs_out(record: dict | None, field: str = "refs", project: str | None = None) -> dict:
-    """The refs of a stored record as a reader gets them (_refs_of, _refs_live)."""
-    return _refs_live(_refs_of(record, field), project)
+    """The refs of a stored record as a reader gets them (_refs_of, _refs_live).
+    A record that holds as many refs as the old limit allowed (CARD_REFS_OLD_MAX)
+    may have been kept with the titles past it left out, so the titles its words
+    write out that it holds no ref for are looked up now, as when it was kept."""
+    refs = _refs_of(record, field)
+    if len(refs) >= CARD_REFS_OLD_MAX and isinstance(record, dict):
+        titles: list = []
+        for key in ("text", "reply_full", "reply_short", "reply"):
+            words = record.get(key)
+            if isinstance(words, str) and "[[" in words:
+                titles += [t for t in _card_ref_titles(words) if t not in refs and t not in titles]
+        if titles:
+            refs = dict(refs)
+            for title in titles:
+                if not title.strip() or title == "…":
+                    continue
+                found = _card_id_for_title(title, project)
+                if found:
+                    refs[title] = found
+                elif title == title.strip():
+                    refs[title] = ""
+    return _refs_live(refs, project)
 
 
 REPLY_REPORT_STEP = 120      # characters of a reply's report's step, as failure-report.json caps it
@@ -6269,8 +6430,8 @@ def _card_prop(card: dict, name: str) -> dict | None:
     if not isinstance(prop, dict) or not isinstance(prop.get("value"), str) or not prop["value"]:
         return None
     ts, agent = prop.get("ts", 0), prop.get("agent", "")
-    return {"value": prop["value"], "ts": ts if _a_time(ts) else 0,
-            "agent": agent if isinstance(agent, str) else ""}
+    agent = agent if isinstance(agent, str) else ""
+    return {"value": prop["value"], "ts": ts if _a_time(ts) else 0, "agent": agent, "agentShown": _agent_shown(agent)}
 
 
 def _card_times(card: dict) -> tuple:
@@ -6472,6 +6633,40 @@ def _green_now(b: dict) -> bool:
     working flag is live (_flag_live) or its lane holds the claim on it.
     Callers hold _lock."""
     return _flag_live(b) or _state["busy"].get(b.get("project", "facilitator")) == b["id"]
+
+
+def _green_shown(b: dict) -> bool:
+    """Whether the pages paint the card green: their ticketGreen, read from the
+    board's own facts. A card in Done or Deferred is green only while its work
+    runs (_green_now), as the pages recompute it from the flags; any other card
+    is green in the state it is shown in, working or note (_shown), which
+    includes the card the lane holds. Callers hold _lock."""
+    if b["done"] or b.get("parked", False):
+        return _green_now(b)
+    return _shown(b) in ("working", "note")
+
+
+def _green_track(now: float | None = None) -> bool:
+    """Keep green_ts, the moment each card turned green, which the pages count
+    the card's time from once the spinner has had its first two minutes. A
+    card shown green with no green_ts is stamped now; one that is not green
+    loses its stamp, so a card that drops out of green and turns green again
+    counts again from there. Green is worked out from many facts at once (a
+    flag, a claim, a state, the lane staying in touch), so it is read here, in
+    the one place every change is saved (_save) and again by the sweep, which
+    covers a change nothing saved. True when a card was stamped or cleared.
+    Callers hold _lock."""
+    now = time.time() if now is None else now
+    moved = False
+    for b in _state["boxes"]:
+        if _green_shown(b):
+            if not b.get("green_ts"):
+                b["green_ts"] = now
+                moved = True
+        elif "green_ts" in b:
+            del b["green_ts"]
+            moved = True
+    return moved
 
 
 def _section_of(b: dict) -> str | None:
@@ -6800,6 +6995,15 @@ def _sender(m: dict) -> dict:
     return out
 
 
+def _sender_out(m: dict) -> dict:
+    """_sender, for a reading the pages take: the agent's real name (agent) and the
+    name the person sees for it beside it (agentShown, _agent_shown)."""
+    out = _sender(m)
+    if out.get("agent"):
+        out["agentShown"] = _agent_shown(out["agent"])
+    return out
+
+
 def _dictated(m: dict) -> dict:
     """{"via": "dictation"} for a message the reader sent with words speech to
     text put in the reply box still in it (DICTATION_VIAS: the big card and the
@@ -7065,6 +7269,7 @@ def _sweep(persist: bool = True) -> bool:
             _handover(b)
             b["state"] = _rest(b)
             moved = True
+    moved = _green_track() or moved
     # a move an agent asked for under its claim, made once the claim has
     # ended by any way this sweep is behind (_move_after). A close can take
     # an empty card off the board, so the cards are walked from a copy
@@ -7090,7 +7295,8 @@ PHONE_FILES = {
     "/m-icon-phone-192.png": (HERE / "assets" / "m-icon-phone-192.png", "image/png"),
     "/m-icon-phone-512.png": (HERE / "assets" / "m-icon-phone-512.png", "image/png"),
     # the squid on its own, no background: the phone paints its own home-screen
-    # launch image from it, sized to whichever iPhone is asking
+    # launch image from it, sized to whichever iPhone is asking. The installed
+    # app keeps it by mark with the page's files (PHONE_KEPT_FILES)
     "/m-splash-squid.png": (HERE / "assets" / "m-splash-squid.png", "image/png"),
     # and the painter, shared by the phone page and the sign-in page in front
     # of it, which is the page every new icon is added from
@@ -7540,25 +7746,160 @@ def _op_status(op: str) -> dict:
 # saved state and so never moves the revision.
 #
 # Those fields for 700 cards are about 800 KB, and every save sent all of it
-# again, over a link that takes seconds for it. So the board remembers, for its
-# last PHONE_KEPT readings, a fingerprint of each card exactly as it was sent,
-# and a phone that names a reading this run made gets only the cards whose
-# fingerprint has moved since. The fingerprint is of the bytes sent and not of
-# the saved card, so no change the phone would see can be missed whatever made
-# it. A card read twice at one revision that did not read the same both times
-# (the clock alone moves no revision) is sent to every phone holding
-# that revision. A restart forgets the readings, and a phone holding one from
-# before it gets the whole board.
+# again, over a link that takes seconds for it. So the board keeps a journal
+# for its run (PhoneJournal): for each card a fingerprint of it exactly as it was
+# sent and the point at which that fingerprint last moved, and a phone that
+# names a reading this run made, however long ago, gets only the cards whose
+# fingerprint moved after it. A phone that holds cards but no screen (the app
+# opened again, with the cards it kept) names the reading it holds as held and
+# is answered the same way. The fingerprint is of the bytes sent and not of the
+# saved card, so no change the phone would see can be missed whatever made it. A
+# card read twice at one revision that did not read the same both times (the
+# clock alone moves no revision) is sent to every phone holding that revision. A
+# restart makes a new run, and a phone holding a reading from before it gets the
+# whole board.
 
-PHONE_KEPT = 32          # readings whose cards are remembered, the newest kept
 PHONE_GZIP_MIN = 256     # a shorter answer goes as it is: gzip saves little on it
+PHONE_REMOVED_KEPT = 20000   # removed card ids the journal remembers, the oldest dropped first
 # this run's name for its readings: a phone names it back beside the revision
 # it holds, and a reading made by any other run is never built on. every reading
 # carries it, so a phone also learns from it that the board has started again
 PHONE_EPOCH = secrets.token_hex(4)
-# rev -> (the card ids in board order, {id: fingerprint, or None once the card
-# has read two ways at that revision}), or None for a revision never built on
-_phone_kept: dict = {}
+
+
+def _order_mark(ids: list[str]) -> str | None:
+    """A short mark of the board's order (FNV-1a over the ids joined by a line
+    break, 8 hex characters), which the phone works out again over the order it
+    rebuilt and compares: any rebuild that did not come out as the board's
+    order is caught there and the whole board is asked for. None when an id is
+    not plain ASCII, which the phone's own arithmetic does not match."""
+    text = "\n".join(ids)
+    if not text.isascii():
+        return None
+    h = 0x811C9DC5
+    for byte in text.encode():
+        h = ((h ^ byte) * 0x01000193) & 0xFFFFFFFF
+    return f"{h:08x}"
+
+
+class PhoneJournal:
+    """What this run has sent the phones, kept so that any reading it made can
+    be built on, however long ago. A point is a revision, or the revision and
+    a half when something moved on a second reading at a revision a phone may
+    already hold, so a point is always later than the revision such a phone
+    names.
+
+    cards: id -> [fingerprint of the card as last sent, the point that
+    fingerprint last moved, the point the card came on the board]. removed: id
+    -> the point the card was seen gone (only for a card that is gone now).
+    shuffled: the last point at which cards changed places, or a card that had
+    been gone came back, which the new cards' places cannot rebuild; only then
+    is the whole order sent. ids: the order as of the last note. floor: the
+    earliest revision a phone may name and be built on: no reading this run
+    made is earlier, and a removal forgotten (PHONE_REMOVED_KEPT) raises it.
+
+    The board only adds a card (a new one, or one back from the Bin, which comes
+    back as new) and removes one; it never moves one. So the order is not kept
+    for each revision: a phone's cards, less the ones gone, with each new card
+    put after the card before it in the board's order now, are the board's
+    order, and when two readings' common cards come in another order the
+    journal says so (shuffled) and the whole order goes. Callers hold _lock."""
+
+    def __init__(self) -> None:
+        self.reset()
+        # the earliest revision a phone may name for the whole run, whatever is reset: past
+        # every revision handed out before the revision last went backwards
+        self.least: float = 0.0
+
+    def reset(self) -> None:
+        self.cards: dict = {}
+        self.removed: dict = {}
+        self.ids: list[str] = []
+        self.rev: int | None = None
+        self.floor: float | None = None
+        self.shuffled: float = 0.0
+        self.dupes = False
+
+    def note(self, rev: int, ids: list[str], marks: dict) -> None:
+        """What was sent at this revision: every reading that brings cards notes
+        what it sent, so a phone that comes to hold it can be built on."""
+        if self.rev is not None and rev < self.rev:
+            # the revision went backwards, which a run does not do: nothing held is trusted,
+            # then or once the revision has climbed past it again
+            self.least = max(self.least, self.rev + 0.5)
+            self.reset()
+            self.floor = rev + 0.5
+            self.rev = rev
+        if len(set(ids)) != len(ids):
+            # a board holding one id twice is drawn as it comes and never built on
+            self.reset()
+            self.dupes = True
+            self.rev = rev
+            return
+        if self.dupes:
+            self.dupes = False
+            self.floor = None
+        point: float = rev if self.rev is None or rev > self.rev else self.rev + 0.5
+        if self.floor is None:
+            self.floor = rev
+        was, now = set(self.ids), set(ids)
+        for i in self.ids:
+            if i not in now:
+                del self.cards[i]
+                self.removed[i] = point
+        while len(self.removed) > PHONE_REMOVED_KEPT:
+            dropped = self.removed.pop(next(iter(self.removed)))
+            self.floor = max(self.floor, dropped)
+        for i in ids:
+            entry = self.cards.get(i)
+            if entry is None:
+                self.cards[i] = [marks[i], point, point]
+                if self.removed.pop(i, None) is not None:
+                    self.shuffled = point
+            elif entry[0] != marks[i]:
+                entry[0], entry[1] = marks[i], point
+        if [i for i in self.ids if i in now] != [i for i in ids if i in was]:
+            self.shuffled = point
+        self.ids = list(ids)
+        self.rev = rev
+
+    def builds_on(self, held: int | None) -> bool:
+        """Whether a phone naming this revision can be sent only what moved since:
+        one this run made a reading at, and one the journal still has the
+        removals since."""
+        return (held is not None and not self.dupes and self.floor is not None and self.rev is not None
+                and max(self.floor, self.least) <= held <= self.rev)
+
+    def since(self, held: int) -> tuple[dict, list[str]]:
+        """What a phone holding the reading at held is sent: the answer's fields
+        beside the cards (delta, the revision built on; count; the ids gone
+        since; and either the whole order, ids, or where each new card sits,
+        after, its id to the id before it and "" for the first; and the mark of
+        the order, for the phone to check its rebuild by) and the ids of the
+        cards to send, in the board's order."""
+        ids = self.ids
+        out: dict = {"delta": held, "count": len(ids)}
+        gone = [i for i, at in self.removed.items() if at > held]
+        if gone:
+            out["gone"] = gone
+        if self.shuffled > held:
+            out["ids"] = ids
+        else:
+            after, prev = {}, ""
+            for i in ids:
+                if self.cards[i][2] > held:
+                    after[i] = prev
+                prev = i
+            if after:
+                out["after"] = after
+        mark = _order_mark(ids)
+        if mark is not None:
+            out["orderMark"] = mark
+        return out, [i for i in ids if self.cards[i][1] > held]
+
+
+_phone_journal = PhoneJournal()
+
 
 # The files the phone page loads, beside this one: the page (with the two sheets
 # it goes out with, PHONE_SHEETS), the shared scripts and sheets it asks for at
@@ -7601,6 +7942,22 @@ BOARD_CODE = (
     "graph.js", "graph.css",
 )
 _board_code_seen: tuple = (None, None)   # as _phone_code_seen, for BOARD_CODE
+# The files the installed phone app keeps between starts, by URL path: PHONE_CODE
+# without the page (m.html, which the open of /m answers for, _get_phone_page)
+# and the worker (m-sw.js, which the browser itself asks again on every open),
+# and with the squid its launch image is painted from. Each answers with the
+# mark of the bytes it sends (an ETag), and every answer to the page's open
+# lists the current mark of each (X-Phone-Files), so the worker serves a kept
+# copy whose mark is the listed one and downloads only a file whose mark has
+# moved. The list is kept in step with the worker's own (m-sw.ts KEPT_FILES) by
+# tests/test_phone_code_list.py. Every one of these stays no-store, because
+# the Mac's pages load the same routes and never keep any of them
+PHONE_KEPT_FILES = (
+    "/card-tokens.css", "/home-widgets.css", "/card-markdown.js", "/card-logic.js", "/magic-box.js",
+    "/card-report.js", "/compose-format.js", "/dictation.js", "/dictation-worklet.js", "/home-widgets.js",
+    "/m-splash.js", "/board-line.js", "/folder-picker.js", "/folder-picker.css", "/m-splash-squid.png",
+)
+_kept_seen: dict = {}   # path -> (the file's stamp, the mark worked out from it)
 
 
 def _code_mark(names: tuple, seen: tuple) -> tuple:
@@ -7650,6 +8007,53 @@ def _board_code_mark() -> str:
     return _board_code_seen[1]
 
 
+def _kept_file(path: str) -> Path:
+    """The file a PHONE_KEPT_FILES path is answered from."""
+    return PHONE_FILES[path][0] if path in PHONE_FILES else HERE / path.lstrip("/")
+
+
+def _kept_bytes(path: str) -> bytes | None:
+    """The bytes the route of a PHONE_KEPT_FILES path sends, whole and as they are
+    before any gzip: the file, with the composer's default written in front of
+    it for the one file the board does that to (_get_compose_format). None for
+    a file that cannot be read."""
+    try:
+        data = _kept_file(path).read_bytes()
+    except OSError:
+        return None
+    return _compose_format_lead() + data if path == "/compose-format.js" else data
+
+
+def _kept_marks() -> dict:
+    """Each PHONE_KEPT_FILES file's current mark, by path, the same 12 hex characters
+    its route's ETag carries. A file is read and hashed again only when its
+    stamp (modification time, size and inode) has moved from the one the mark
+    was worked out at, as _code_mark does; a file that cannot be read is left
+    out, and the phone fetches it from the board."""
+    marks = {}
+    for path in PHONE_KEPT_FILES:
+        try:
+            info = _kept_file(path).stat()
+        except OSError:
+            _kept_seen.pop(path, None)
+            continue
+        stamp = (info.st_mtime_ns, info.st_size, info.st_ino)
+        seen = _kept_seen.get(path)
+        if seen is None or seen[0] != stamp:
+            data = _kept_bytes(path)
+            if data is None:
+                continue
+            seen = _kept_seen[path] = (stamp, _etag_of(data).strip('"'))
+        marks[path] = seen[1]
+    return marks
+
+
+def _kept_extra(path: str, body: bytes) -> dict | None:
+    """The ETag a PHONE_KEPT_FILES path's answer carries, worked out from the bytes it
+    sends; any other path is answered as it always was."""
+    return {"ETag": _etag_of(body)} if path in PHONE_KEPT_FILES else None
+
+
 def _phone_box(b: dict) -> dict:
     lane = b.get("project", "facilitator")
     return {
@@ -7679,7 +8083,8 @@ def _phone_box(b: dict) -> dict:
         **_card_refs_reading(b),
         **_asks_reading(b),
         **_reply_report_reading(b),
-        "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
+        "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "agentShown": _agent_shown(b.get("agent", "")),
+        "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
         **_sound_reading(b),
         # the card's last COMPLETED reply: its own name, when it was completed,
         # and the messages it was given, which is what the box above the answer
@@ -7693,6 +8098,9 @@ def _phone_box(b: dict) -> dict:
         "answered": _answered_out(b.get("answered"), b.get("project", "facilitator")),
         "writing": _state["busy"].get(lane) == b["id"],
         "bg": _flag_live(b), "state": _shown(b),
+        # when the card turned green, 0 while it is not: the pages show the time
+        # since it, in place of the spinner, after the spinner's first two minutes
+        "greenTs": b.get("green_ts", 0),
         # the card's magic box, only on a card that has one, as the board's
         # reading carries it: the phone shows it in the card list's drawer
         **({"magic": b["magic"]} if b.get("magic") else {}),
@@ -7729,6 +8137,7 @@ def _live_section() -> dict:
         "listenerGap": {lane: round(now - _last_wait.get(lane, 0.0), 1) for lane in LANES},
         "agents": {lane: {
             "name": _agent_names.get(lane) or "claude",
+            "nameShown": _agent_shown(_agent_names.get(lane) or "claude"),
             "alive": _waiters.get(lane, 0) > 0 or (now - _last_wait.get(lane, 0.0)) < 900 or bool(_state["busy"].get(lane))
                      or _operator_holds(lane, connected),
         } for lane in LANES},
@@ -7775,10 +8184,13 @@ def _remote_reading() -> dict:
     return {"servers": _remote.status() if _remote is not None else {}}
 
 
-def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
+def _phone_state(since: int | None, ops: list[str], epoch: str = "", held: int | None = None) -> bytes:
     """The reading, as the bytes that are sent. Callers hold _lock and have
     swept the clocks. epoch is the run the phone's held reading came from,
-    named by a phone that can take the changed cards alone."""
+    named by a phone that can take the changed cards alone: since is the
+    revision it holds with a screen drawn from it, and held (with no since) the
+    revision of the cards it keeps from the last time it was open, which it
+    asks to be brought up to date from."""
     rev = _state.get("rev", 0)
     # the version the board shows, on every reading, changed or not: a phone
     # open across an update shows the new one in its heading, in place and with
@@ -7807,19 +8219,23 @@ def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
             ids.append(b["id"])
             texts.append(text)
             marks[b["id"]] = hashlib.blake2b(text.encode(), digest_size=16).digest()
-        base = _phone_kept.get(since) if epoch == PHONE_EPOCH else None
-        _phone_keep(rev, ids, marks)
+        _phone_journal.note(rev, ids, marks)
         out.update({
             "title": _state.get("title", "facilitator"),
             "tabs": _state.get("tabs", {"order": [], "closed": []}),
             "pwds": _lane_pwds(), "projects": _state.get("projects", []),
+            # the lanes whose folder the board trusts: opening one asks the board nothing
+            "trustedLanes": _trusted_lanes(),
             **({"folderTrouble": trouble} if (trouble := _folder_trouble_reading()) else {}),
         })
-        if base is None:
-            cards = texts
+        base = (since if since is not None else held) if epoch == PHONE_EPOCH else None
+        if _phone_journal.builds_on(base):
+            fields, send = _phone_journal.since(base)
+            out.update(fields)
+            wanted = set(send)
+            cards = [t for i, t in zip(ids, texts) if i in wanted]
         else:
-            out.update(_phone_delta(since, base, ids))
-            cards = [t for i, t in zip(ids, texts) if base[1].get(i) != marks[i]]
+            cards = texts
     if ops:
         out["ops"] = {op: _op_status(op) for op in ops if _op_id_ok(op)}
     body = json.dumps(out)
@@ -7828,28 +8244,6 @@ def _phone_state(since: int | None, ops: list[str], epoch: str = "") -> bytes:
         # as the last field exactly as json.dumps would have written them
         body = body[:-1] + ', "boxes": [' + ", ".join(cards) + "]}"
     return body.encode()
-
-
-def _phone_keep(rev: int, ids: list[str], marks: dict) -> None:
-    """What was sent at this revision, kept for the phones that come to hold it.
-    Read again at the same revision, a card that no longer reads the same is
-    marked as unknown there, so every phone holding that revision is sent it;
-    the board's order cannot move without a save, but if it ever did, nothing
-    would be built on that revision again."""
-    if rev not in _phone_kept:
-        _phone_kept[rev] = (ids, marks)
-        while len(_phone_kept) > PHONE_KEPT:
-            del _phone_kept[next(iter(_phone_kept))]
-        return
-    kept = _phone_kept[rev]
-    if kept is None:
-        return
-    if kept[0] != ids:
-        _phone_kept[rev] = None
-        return
-    for i, mark in marks.items():
-        if kept[1][i] != mark:
-            kept[1][i] = None
 
 
 def _phone_delta(since: int, base: tuple, ids: list[str]) -> dict:
@@ -7901,12 +8295,15 @@ def _takes_gzip(accept: str) -> bool:
     return star
 
 
-def _phone_answer(body: bytes, gzip_ok: bool, ctype: str = "application/json") -> Response:
+def _phone_answer(body: bytes, gzip_ok: bool, ctype: str = "application/json",
+                  extra: dict | None = None) -> Response:
     """The phone's reading (or a page or file, by its ctype), gzip compressed
     when the phone takes it and it is long enough to be worth it. Vary says the
     bytes depend on what was accepted, so nothing between the board and the
-    phone keeps one for another."""
-    headers = {"Cache-Control": "no-store", "Vary": "Accept-Encoding"}
+    phone keeps one for another. extra is a page's or a file's own headers (its
+    ETag, and the few that say what the phone may keep), which may also change
+    the Cache-Control."""
+    headers = {"Cache-Control": "no-store", "Vary": "Accept-Encoding", **(extra or {})}
     if gzip_ok and len(body) >= PHONE_GZIP_MIN:
         body = gzip.compress(body, compresslevel=6, mtime=0)
         headers["Content-Encoding"] = "gzip"
@@ -7918,13 +8315,43 @@ def _phone_answer(body: bytes, gzip_ok: bool, ctype: str = "application/json") -
 PACKED_TYPES = ("text/", "application/javascript")
 
 
-def _packed(q: Query, body: bytes, ctype: str):
+def _packed(q: Query, body: bytes, ctype: str, extra: dict | None = None):
     """A page, script or sheet of the board's, as the answer route takes it: the
     plain (200, body, ctype), or the same gzip compressed (as a reading is) when
-    the browser takes gzip, on the board's port and the phone's alike."""
+    the browser takes gzip, on the board's port and the phone's alike. extra is
+    the file's own headers (_phone_answer); a file that has some is answered as
+    a whole answer, since the plain form carries none."""
     if ctype.startswith(PACKED_TYPES):
-        return _phone_answer(body, _takes_gzip(q.accept_encoding), ctype)
+        return _phone_answer(body, _takes_gzip(q.accept_encoding), ctype, extra)
+    if extra:
+        return Response(body, status_code=200, media_type=ctype, headers={"Cache-Control": "no-store", **extra})
     return 200, body, ctype
+
+
+def _etag_of(data: bytes) -> str:
+    """The mark a page or a file is kept under: the first 12 hex characters of
+    a SHA-256 over its bytes (as they are before any gzip), in quotes as an
+    ETag is written."""
+    return '"' + hashlib.sha256(data).hexdigest()[:12] + '"'
+
+
+def _etag_matches(held: str, etag: str) -> bool:
+    """Whether an If-None-Match names etag: any of its comma separated marks,
+    a weak one (W/) read as the mark it wraps. A * names nothing here, since
+    no caller that holds nothing has any use for an answer with no body."""
+    for part in held.split(","):
+        part = part.strip()
+        if part[:2] in ("W/", "w/"):
+            part = part[2:]
+        if part == etag:
+            return True
+    return False
+
+
+def _not_modified(headers: dict) -> Response:
+    """The 304 of a page or a file the caller holds: no body, and the headers
+    the whole answer would have carried that say what the copy is worth."""
+    return Response(status_code=304, headers=headers)
 
 
 def _ui_state() -> dict:
@@ -8001,9 +8428,12 @@ def _ui_state() -> dict:
                 "worktree": b.get("worktree", ""),
                 "agentTs": b.get("agent_ts", 0),
                 # the name the agent gave whose reply last landed on the card
-                # (its code name, opus-irm15; an older operator's was its
-                # model's class), empty for a card no named agent has answered
+                # (its code name, claude-opus-5-5-xhigh-irm-15-1; an older
+                # operator's was opus-irm-15-1 or its model's class), empty for
+                # a card no named agent has answered
                 "agent": b.get("agent", ""),
+                # the name the person sees for it (_agent_shown), beside the real one
+                "agentShown": _agent_shown(b.get("agent", "")),
                 # the card's last COMPLETED reply, which is what the box over
                 # the answer is drawn from: the board's own name for it, when
                 # it was completed, and the exact messages it was given. the
@@ -8034,6 +8464,8 @@ def _ui_state() -> dict:
                 # machine's state through the shelf mask, beside the raw
                 # flags above so the page never has to reconcile them
                 "state": _shown(b),
+                # when the card turned green, 0 while it is not (_green_track)
+                "greenTs": b.get("green_ts", 0),
                 # the ready-to-test marker, a durable per-card flag; the page
                 # paints it only while the card is actually awaiting the reader
                 "testing": bool(b.get("testing", False)),
@@ -8065,6 +8497,9 @@ def _ui_state() -> dict:
         "pwd": str(CLONE),
         "pwds": _lane_pwds(),
         "projects": st.get("projects", []),
+        # the lanes whose folder the board's record trusts (_trusted_lanes): the
+        # pages open those projects at once and ask GET /trust only of the rest
+        "trustedLanes": _trusted_lanes(),
         # the lanes whose folder is in question, while there are any: the pages
         # say so on the project, with a way to find its folder (the folder watch)
         **({"folderTrouble": trouble} if (trouble := _folder_trouble_reading()) else {}),
@@ -8131,6 +8566,8 @@ def _agents_reading() -> dict:
     connected = _operator_connected()
     return {lane: {
         "name": _agent_names.get(lane) or "claude",
+        # the name the person sees for it (_agent_shown), beside the real one
+        "nameShown": _agent_shown(_agent_names.get(lane) or "claude"),
         "alive": _waiters.get(lane, 0) > 0
                  or (time.time() - _last_wait.get(lane, 0.0)) < 900
                  or bool(st["busy"].get(lane))
@@ -8214,9 +8651,10 @@ def _desk_reading(reading: dict, since: int | None, epoch: str) -> bytes:
 
 
 def _desk_keep(rev: int, ids: list[str], marks: dict, field_marks: dict, keys_mark: bytes) -> None:
-    """_phone_keep for the desk's readings, with the reading's fields and their
-    order kept beside the cards by the same rule: one that reads another way
-    at a revision already kept is marked unknown there."""
+    """What the desk was sent at this revision, kept for the pages that come to
+    hold it, with the reading's fields and their order beside the cards: one
+    that reads another way at a revision already kept is marked unknown there.
+    (The phone's readings are kept as a journal instead, PhoneJournal.)"""
     if rev not in _desk_kept:
         _desk_kept[rev] = [ids, marks, dict(field_marks), keys_mark]
         while len(_desk_kept) > DESK_KEPT:
@@ -8250,7 +8688,8 @@ class Query(dict):
     """The query string parsed the way it always was, plus the raw string for
     the routes that have to tell a blank value from an absent one, the
     request path for the routes that read a name out of it, the encodings
-    the caller takes, for the one route whose answer is compressed,
+    the caller takes, for the one route whose answer is compressed, the marks
+    of the copies it holds (If-None-Match), for the routes that answer 304,
     whether the request is a local page's and names its own origin, for the
     routes only a page on this Mac may use (_local_request), whether an
     agent sent it rather than a page (_agent_request), and the lane of a
@@ -8258,6 +8697,7 @@ class Query(dict):
     raw: str = ""
     path: str = ""
     accept_encoding: str = ""
+    if_none_match: str = ""
     local: bool = False
     same_origin: bool = False
     gated: bool = False
@@ -8279,7 +8719,8 @@ def _snapshot(payload: dict) -> tuple[bytes, str]:
 
 def _file(q: Query, p: Path, ctype: str):
     if p.is_file():
-        return _packed(q, p.read_bytes(), ctype)
+        body = p.read_bytes()
+        return _packed(q, body, ctype, _kept_extra(q.path, body))
     return 404, {"error": "not found"}
 
 
@@ -8309,8 +8750,11 @@ FONT_TYPES = {".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}
 def _get_font(q: Query, _):
     """One of the board's web font files under fonts/: a sheet of @font-face
     rules (.css, answered as every sheet is) or a font file (.woff2, kept by the
-    browser for FONT_MAX_AGE; private keeps shared caches out). One plain file
-    name of those two kinds; anything else, a path, or a file not there is 404."""
+    browser for FONT_MAX_AGE; private keeps shared caches out). A font file
+    carries the mark of its bytes, so once its time is up the browser asks
+    whether it has changed and is answered 304, not sent the file again. One
+    plain file name of those two kinds; anything else, a path, or a file not
+    there is 404."""
     name = q.path[len("/fonts/"):]
     ctype = FONT_TYPES.get(Path(name).suffix)
     p = HERE / "fonts" / name
@@ -8319,8 +8763,12 @@ def _get_font(q: Query, _):
         return 404, {"error": "not found"}
     if ctype.startswith("text/"):
         return _packed(q, p.read_bytes(), ctype)
-    return Response(p.read_bytes(), status_code=200, media_type=ctype,
-                    headers={"Cache-Control": f"private, max-age={FONT_MAX_AGE}"})
+    data = p.read_bytes()
+    etag = _etag_of(data)
+    headers = {"Cache-Control": f"private, max-age={FONT_MAX_AGE}", "ETag": etag}
+    if _etag_matches(q.if_none_match, etag):
+        return _not_modified(headers)
+    return Response(data, status_code=200, media_type=ctype, headers=headers)
 
 
 def _get_root(q: Query, _):
@@ -8340,8 +8788,12 @@ def _get_compose_format(q: Query, _):
     p = HERE / "compose-format.js"
     if not p.is_file():
         return 404, {"error": "not found"}
-    lead = b"globalThis.COMPOSE_FORMAT_DEFAULT=" + (b"true" if COMPOSE_FORMAT_DEFAULT else b"false") + b";"
-    return _packed(q, lead + p.read_bytes(), "application/javascript; charset=utf-8")
+    body = _compose_format_lead() + p.read_bytes()
+    return _packed(q, body, "application/javascript; charset=utf-8", _kept_extra(q.path, body))
+
+
+def _compose_format_lead() -> bytes:
+    return b"globalThis.COMPOSE_FORMAT_DEFAULT=" + (b"true" if COMPOSE_FORMAT_DEFAULT else b"false") + b";"
 
 
 def _steal_back() -> None:
@@ -8519,16 +8971,20 @@ def _get_phone_state(q: Query, _):
     except ValueError:
         return 400, {"error": "bad revision"}
     ops = [op for op in q.one("ops").split(",") if op][:OP_ASK_MAX]
+    # the revision of the cards a phone kept since it was last open. one that
+    # is not a number is no revision to build on: the whole board comes
+    held_raw = q.one("held")
+    held = int(held_raw) if held_raw.isascii() and held_raw.isdigit() and len(held_raw) < 16 else None
     # the reading is made under the lock as one transaction, as a stateful
     # route's always is; compressing it, the longest step on a whole board,
     # waits until the lock is let go
-    body = _run_state_request(_phone_reading, since, ops, q.one("delta"))
+    body = _run_state_request(_phone_reading, since, ops, q.one("delta"), held)
     return _phone_answer(body, _takes_gzip(q.accept_encoding))
 
 
-def _phone_reading(since: int | None, ops: list[str], epoch: str) -> bytes:
+def _phone_reading(since: int | None, ops: list[str], epoch: str, held: int | None = None) -> bytes:
     _sweep_clocks()
-    return _phone_state(since, ops, epoch)
+    return _phone_state(since, ops, epoch, held)
 
 
 def _get_op(q: Query, _):
@@ -8653,7 +9109,7 @@ def _get_fresh(q: Query, _):
         # the section the card stands in, when the person put it there, since
         # the claim or before it (filed, as /wait has it)
         filed = _section_of(fbox)
-        return 200, *_snapshot({"box": fbid, "messages": [m["text"] for m in fresh],
+        return 200, *_snapshot({"box": fbid, **_named_by_board(fbox), "messages": [m["text"] for m in fresh],
                                 "message_via": [m.get("via") for m in fresh],
                                 "message_by": [_sender(m).get("by") for m in fresh],
                                 "message_agent": [_sender(m).get("agent") for m in fresh],
@@ -8700,7 +9156,7 @@ def _get_thread(q: Query, _):
                     if e["kind"] == "user":
                         # a message an agent sent for the reader says so here
                         # too, and so does one sent with dictated words in it
-                        item.update(_sender(e))
+                        item.update(_sender_out(e))
                         item.update(_dictated(e))
                         refs = _refs_out(e, project=thread_lane)
                     else:
@@ -9545,7 +10001,32 @@ def _get_phone_page(q: Query, _):
         if b"</style" in sheet.lower():
             continue   # it would close the element it is put in
         page = page.replace(link, tag + b"\n" + sheet + b"</style>", 1)
-    return _packed(q, page, ctype)
+    # the mark of the page as built, and the current mark of every file the app
+    # keeps: the worker holds the page by the first and the files by the second
+    # (m-sw.ts), so an open it already holds a page for is answered with no
+    # body when nothing in the page changed, and a changed script moves only
+    # its own entry. The sign-in page is not this one and carries neither
+    headers = {"ETag": _etag_of(page),
+               "X-Phone-Files": ", ".join(f"{path}={mark}" for path, mark in _kept_marks().items())}
+    if _etag_matches(q.if_none_match, headers["ETag"]):
+        return _not_modified({"Cache-Control": "no-store", "Vary": "Accept-Encoding", **headers})
+    return _packed(q, page, ctype, headers)
+
+
+def _get_phone_worker(q: Query, _):
+    """The phone's service worker. The browser asks for it on every open to see
+    whether it changed, so it is answered no-cache (kept, and asked about every
+    time) with the mark of its bytes, and 304 to a caller that holds that mark:
+    a changed worker is still taken up on the next open, and an unchanged one
+    costs a 304 instead of the whole script."""
+    p, ctype = PHONE_FILES["/m-sw.js"]
+    if not p.is_file():
+        return 404, {"error": "not found"}
+    body = p.read_bytes()
+    headers = {"Cache-Control": "no-cache", "ETag": _etag_of(body)}
+    if _etag_matches(q.if_none_match, headers["ETag"]):
+        return _not_modified({"Vary": "Accept-Encoding", **headers})
+    return _packed(q, body, ctype, headers)
 
 
 def _app_name(title: str) -> str:
@@ -9889,7 +10370,7 @@ def _wait_poll(project: str):
                 _debug("claim", bid, project=_lane_word(project), token=bool(token))
                 _save()
                 payload = {
-                    "box": bid, "title": box["title"],
+                    "box": bid, "title": box["title"], **_named_by_board(box),
                     "messages": [m["text"] for m in box["pending"]],
                     # where each message was typed, one entry per
                     # message in the same order: "mini" for the small
@@ -10708,8 +11189,11 @@ def _get_magic_widget(q: Query, _):
         if error:
             return status, error
         rec = _widget_read(box["id"], name)
+        # an agent's message carries the name the person sees for it (agentShown, _agent_shown) beside the real one
+        thread = [{**m, "agentShown": _agent_shown(m["agent"])} if isinstance(m.get("agent"), str) and m["agent"] else m
+                  for m in rec["thread"]]
         out = {"box": box["id"], "widget": name, "rev": box["magic"]["rev"], "wrev": box["magic"].get("wrev", 0),
-               "thread": rec["thread"], "trev": rec["trev"], "state": rec["state"], "srev": rec["srev"]}
+               "thread": thread, "trev": rec["trev"], "state": rec["state"], "srev": rec["srev"]}
     return Response(json.dumps(out).encode(), media_type="application/json",
                     headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
@@ -15275,7 +15759,8 @@ def _get_links(q: Query, _):
             return {"id": other["id"], "title": other.get("title", ""),
                     "project": other.get("project", "facilitator"), "section": _section_name(other),
                     "ts": ts if isinstance(ts, (int, float)) else 0,
-                    "agent": link.get("agent", ""), **({"kind": kind} if kind else {})}
+                    "agent": link.get("agent", ""), "agentShown": _agent_shown(link.get("agent", "")),
+                    **({"kind": kind} if kind else {})}
         links = []
         for link in _card_links(card):
             other = _box(link["to"])
@@ -15303,8 +15788,9 @@ def _get_links_all(q: Query, _):
                 if link["to"] not in board:
                     continue
                 ts, agent, kind = link.get("ts", 0), link.get("agent", ""), _link_kind(link)
+                agent = agent if isinstance(agent, str) else ""
                 links.append({"from": card["id"], "to": link["to"], "ts": ts if _a_time(ts) else 0,
-                              "agent": agent if isinstance(agent, str) else "",
+                              "agent": agent, "agentShown": _agent_shown(agent),
                               **({"kind": kind} if kind else {})})
                 touched.update((card["id"], link["to"]))
         cards = []
@@ -15553,7 +16039,7 @@ def _post_create(q: Query, text: str):
 # whether the person trusts a folder the first time it opens there, but an agent
 # the board starts through ACP is never asked, and codex-acp marks its session
 # folder trusted by itself. So the board asks instead, in its folder picker,
-# with Claude Code's own words (folder-picker.js), when a folder is chosen for
+# with its own short question (folder-picker.js), when a folder is chosen for
 # a new project and before that project's board opens, and keeps the answer.
 # This Mac's operator starts an agent only in a folder the board trusts
 # (_wanted_lanes, and lanes.py).
@@ -15592,6 +16078,21 @@ def _trusted_by_board(server: str, folder: str) -> bool:
     want = _trust_dir(server, folder)
     return any(isinstance(e, dict) and e.get("dir") == want and (e.get("server") or "") == (server or "")
                for e in _state.get("trusted_folders") or ())
+
+
+def _trusted_lanes() -> list:
+    """The lanes of this Mac whose folder the board's own record trusts, as
+    _trusted_by_board reads it, in the board's reading and the phone's. A page
+    opens such a project's board at once, as GET /trust would have let it, so
+    no round trip to the board stands between a tap and the switch; it asks
+    /trust only of a lane not named here: a folder not trusted, one only Claude
+    Code's record trusts (read outside the lock, by /trust) and a server's,
+    which /trust asks that server about. Callers hold _lock."""
+    kept = {e.get("dir") for e in _state.get("trusted_folders") or ()
+            if isinstance(e, dict) and not (e.get("server") or "")}
+    servers = {p.get("id") for p in _state.get("projects", []) if isinstance(p, dict) and p.get("server")}
+    return [lane for lane, folder in _lane_pwds().items()
+            if lane not in servers and isinstance(folder, str) and folder and _trust_dir("", folder) in kept]
 
 
 def _trust(server: str, folder: str, source: str) -> bool:
@@ -15996,8 +16497,8 @@ def _take_folder(p: dict, path: str, identity: dict | None) -> None:
     """The project p takes a folder the person chose that is not the one it had:
     its dir, name and identity are set and its status is taken away. The board's
     trust entry for the old path is dropped (unless another project has that
-    folder), and the new folder is not trusted by it: Claude Code's question is
-    asked when the project opens, unless Claude Code already trusts the folder.
+    folder), and the new folder is not trusted by it: the board's trust question
+    is asked when the project opens, unless Claude Code already trusts the folder.
     Callers hold _lock and save."""
     old = p["dir"]
     p["dir"], p["name"] = path, Path(path).name
@@ -16120,8 +16621,8 @@ def _get_trust(q: Query, _):
 
 
 def _post_trust(q: Query, text: str):
-    """POST /trust[?machine=M], body the folder: the person said yes to Claude
-    Code's question in the folder picker, so the board keeps the folder as
+    """POST /trust[?machine=M], body the folder: the person said yes to the
+    board's trust question in the folder picker, so the board keeps the folder as
     trusted. Only a page of the board's own asks this: an agent is refused."""
     if q.agent:
         return 403, {"error": "only the board's own page records that a folder is trusted"}
@@ -16318,6 +16819,14 @@ class _RemoteBoard:
         return _agent_model_now()
 
     @staticmethod
+    def agent_harness():
+        return _agent_harness_now()
+
+    @staticmethod
+    def agent_effort():
+        return _agent_effort_now()
+
+    @staticmethod
     def handoff_percent():
         return _handoff_now()
 
@@ -16386,13 +16895,15 @@ def _wanted_folders() -> dict:
 async def _wanted_answer() -> dict:
     """What a proven poll of this Mac's operator is answered with besides its
     questions: the lanes it is to start an agent for (_wanted_lanes), the agent
-    model setting (_agent_model_now), the auto-handoff threshold (_handoff_now,
+    model setting (_agent_model_now) with the harness and the effort picked beside it
+    (_agent_harness_now, _agent_effort_now), the auto-handoff threshold (_handoff_now,
     left out by a copy of the board without agent_names.py), the folder of each
     of its lanes (_wanted_folders, read after the wanted lanes, whose look at
     their folders may have followed a rename), and setup: "again" once after
     the person asked for the downloads that failed to be tried again (the
     downloads the agents wait on, below)."""
-    answer = {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now()}
+    answer = {"wanted": await run_in_threadpool(_wanted_now), "model": _agent_model_now(),
+              "harness": _agent_harness_now(), "effort": _agent_effort_now()}
     answer["folders"] = await run_in_threadpool(_wanted_folders)
     handoff = _handoff_now()
     if handoff is not None:
@@ -16403,15 +16914,21 @@ async def _wanted_answer() -> dict:
 
 
 # ---- the agent model setting ------------------------------------------------------
-# Settings > Agents > Model: the model the agents the operators start run on.
-# The choices are agent_names.MODELS that the agents' pinned versions know, of
-# the agents the person said yes to at setup (data/operator/agents/chosen.json;
-# both when setup never asked), after Default, Facilitator's own choice, which
-# is no value saved. The value is kept as a board setting (AGENT_MODEL_SETTING)
-# and sent with every answer to an operator's poll, this Mac's and each paired
-# server's, as model; a change wakes their held polls, so it reaches them at
-# once (lanes.py takes it from there).
+# Settings > Default orchestrator > Harness, Model, Effort: what the agents the
+# operators start run on, the same for every project (there is no harness of a
+# project's own). The harness choices are agent_names.HARNESSES the person said yes
+# to at setup (data/operator/agents/chosen.json; both when setup never asked); the
+# model choices are agent_names.MODELS that the agents' pinned versions know, of those
+# agents, and the effort choices the levels each model accepts
+# (agent_names.EFFORT_LEVELS), each after Default, Facilitator's own choice, which is no
+# value saved. Each value is kept as a board setting (AGENT_HARNESS_SETTING,
+# AGENT_MODEL_SETTING, AGENT_EFFORT_SETTING) and sent with every answer to an
+# operator's poll, this Mac's and each paired server's, as harness, model and
+# effort; a change wakes their held polls, so it reaches them at once (lanes.py takes
+# it from there). A model saved before the harness was is its own harness's, as it was.
 AGENT_MODEL_SETTING = "agentmodel"
+AGENT_HARNESS_SETTING = "agentharness"
+AGENT_EFFORT_SETTING = "agenteffort"
 
 
 def _agent_model_now() -> str:
@@ -16428,20 +16945,50 @@ def _agent_model_now() -> str:
     return value if agent_names.picked(value) is not None else ""
 
 
-def _get_agent_models(q: Query, _):
-    """GET /agent-models: the list Settings shows for the agent model, Default
-    first, then the models of the agents the person said yes to at setup that
-    their pinned versions know."""
+def _agent_harness_now() -> str:
+    """The harness setting as the operators are sent it: claude or codex, or ""
+    for Default (none saved, one that is not a harness, or a copy of the board
+    without agent_names.py)."""
+    with _settings_lock:
+        value = _settings_file()["values"].get(AGENT_HARNESS_SETTING)
     try:
         import agent_names
     except ImportError:
-        return 200, {"models": [{"value": "", "name": "Default"}]}
+        return ""
+    return agent_names.setting_parts(agent_names.setting_text("", value))[1]
+
+
+def _agent_effort_now() -> str:
+    """The effort setting as the operators are sent it: a level of
+    agent_names.EFFORTS, or "" for Default (none saved, one that is not a level,
+    or a copy of the board without agent_names.py)."""
+    with _settings_lock:
+        value = _settings_file()["values"].get(AGENT_EFFORT_SETTING)
+    try:
+        import agent_names
+    except ImportError:
+        return ""
+    return agent_names.setting_parts(agent_names.setting_text("", "", value))[2]
+
+
+def _get_agent_models(q: Query, _):
+    """GET /agent-models: the lists Settings shows for the harness, model and
+    effort of the agents (agent_names.choices): harnesses and models, Default
+    first in each, the models of the agents the person said yes to at setup that
+    their pinned versions know, each with its harness; first, the harness Default
+    is; and efforts, the levels each harness's default model and each model
+    accepts, by the harness's name and the model's value, Default first."""
+    try:
+        import agent_names
+    except ImportError:
+        default = [{"value": "", "name": "Default"}]
+        return 200, {"harnesses": default, "first": "", "models": default, "efforts": {}}
     said = operator_link.chosen_agents(DATA)
     agents = [name for name in ("claude", "codex") if said is None or said[name]]
-    return 200, {"models": agent_names.model_choices(agents)}
+    return 200, agent_names.choices(agents)
 
 
-# Settings > Agents, the rows that say whether each agent is signed in, and whether the board
+# Settings > Default orchestrator, the rows that say whether each agent is signed in, and whether the board
 # uses it (GET /agent-sign-ins). The board never reads a sign-in itself: it asks the operator's
 # own sign-in command, which reads each agent as the operator does when it starts one
 # (app/agent_operator/agent_operator.py, sign-in --states), run on the board's Python
@@ -16540,7 +17087,7 @@ def _get_agent_sign_ins(q: Query, _):
     return 200, {"agents": _agent_sign_ins()}
 
 
-# Settings > Agents > Auto-handoff: the percent of a conversation's context
+# Settings > Default orchestrator > Auto-handoff: the percent of a conversation's context
 # window at or above which the operators hand a project's conversation off to
 # a new one (agent_names.handoff_percent: a whole percent from 10 to 80, kept as
 # its digits, none saved for the default). Kept as a board setting
@@ -17165,8 +17712,8 @@ SETTINGS_KEYS_MAX = 4000        # keys in the whole store
 SETTINGS_KEY = re.compile(
     r"(?:(?:layoutbak\.)?(?:pos|size)|hide|show)\.[^\x00-\x1f\x7f]{1,200}\.[A-Za-z0-9_-]{1,64}"
     r"|doc\.tasks\.[^\x00-\x1f\x7f]{1,200}"
-    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|newlayout|expletives|agentmodel"
-    r"|autohandoff|home\.chart|folderview"
+    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|expletives|agentmodel"
+    r"|agentharness|agenteffort|autohandoff|home\.chart|folderview"
     r"|magicrename\.1|layoutsync\.1|hideseed\.1|layoutvisibility\.[12]|navrestore\.1")
 SPOTIFY_FIELDS = frozenset({"access", "refresh", "expires", "scopes"})
 SPOTIFY_VALUE_MAX = 4096
@@ -17278,9 +17825,9 @@ def _post_settings(q: Query, text: str):
         changes = None
     if not isinstance(changes, dict) or not changes:
         return 400, {"error": "bad settings"}
-    # the agent model and the auto-handoff threshold are chosen on the board's
+    # the agent model, harness and effort and the auto-handoff threshold are chosen on the board's
     # own pages and the signed-in phone, never by an agent's call
-    if q.agent and AGENT_MODEL_SETTING in changes:
+    if q.agent and any(key in changes for key in (AGENT_MODEL_SETTING, AGENT_HARNESS_SETTING, AGENT_EFFORT_SETTING)):
         return 403, {"error": "the board's pages choose the agent model, not an agent"}
     if q.agent and HANDOFF_SETTING in changes:
         return 403, {"error": "the board's pages choose the auto-handoff threshold, not an agent"}
@@ -17313,9 +17860,10 @@ def _post_settings(q: Query, text: str):
         if (store["values"].get(USAGE_SETTING) == "0" and values.get(USAGE_SETTING) != "0"
                 and _usage_sender is not None):
             _usage_sender.switched_on()
-        # the two settings the operators follow: a change goes to them at once
+        # the settings the operators follow: a change goes to them at once
         operators_follow = any(store["values"].get(key) != values.get(key)
-                               for key in (AGENT_MODEL_SETTING, HANDOFF_SETTING))
+                               for key in (AGENT_MODEL_SETTING, AGENT_HARNESS_SETTING, AGENT_EFFORT_SETTING,
+                                           HANDOFF_SETTING))
         answer = {"ok": True, **({"seeded": True} if seed else {}), **_settings_answer(new)}
     if operators_follow:
         _agent_model_changed()
@@ -17629,49 +18177,82 @@ async def _post_speech_provider(q: Query, body: bytes):
 
 async def _post_speech_start(q: Query, _):
     """A session opened on the provider in use, for the card named box:
-    {session, resend: true}; its connection is made in the background, and a
-    failure comes back on the next piece's answer. 409 {kind: no-key} with none
-    kept, 429 {kind: busy} with MOST_SESSIONS open."""
+    {session, resend: true}, and hold: 120 (the seconds it waits for audio) when
+    the page asked with hold=1, which says it keeps every piece until it is
+    answered, and audio: "opus" when the phone asked with audio=opus and this
+    board can decode it (its pieces are then Opus packets); its connection is
+    made in the background, and a failure comes back on the next piece's answer.
+    409 {kind: no-key} with none kept, 429 {kind: busy} with MOST_SESSIONS
+    open."""
     if not speech_to_text.ws_client.available():
         return 503, {"error": "speech to text is off: wsproto is not installed"}
     kept = await run_in_threadpool(_speech_store)
     if not kept or kept["provider"] not in kept["keys"]:
         return 409, {"kind": "no-key"}
     box = q.one("box")
+    hold = q.one("hold") == "1"
+    # audio=opus: the page sends Opus, which only the phone's door is answered yes (a page on this
+    # Mac is on the board's own computer, where the size costs nothing) and only when this board
+    # can decode it; every other page, and an older board, is on PCM
+    opus = q.one("audio") == "opus" and q.gated and opus_audio is not None and opus_audio.available()
     sid, kind = _speech.start(speech_to_text.PROVIDERS[kept["provider"]], kept["keys"][kept["provider"]],
-                              box if _incident_box(box) else "")
+                              box if _incident_box(box) else "", hold=hold, audio="opus" if opus else "pcm")
     if sid is None:
         return 429, {"kind": kind}
     # resend: this board holds late pieces, waits for the pieces before an end and
-    # answers an end sent again, so a page may send an end at once and send a
-    # piece again until it is answered (an older board does none of it)
-    return 200, {"session": sid, "resend": True}
+    # answers an end sent again, so a page may send a piece again until it is answered
+    # (an older board does none of it). hold, only for a page that asked for it: the
+    # session waits that many seconds for audio, for the pieces before an end, and keeps
+    # its words as long, and the page keeps every piece and gives up inside that (an
+    # older board ignores the ask and answers without it, and an older page does not ask)
+    answer: dict = {"session": sid, "resend": True}
+    if hold:
+        answer["hold"] = int(speech_to_text.HOLD_END)
+    # audio: only when the session takes Opus (a decoder was made); no field says PCM
+    if _speech.open[sid].audio == "opus":
+        answer["audio"] = "opus"
+    return 200, answer
+
+
+def _speech_whole(sid: str, body: bytes) -> dict | None:
+    """The refusal for a body that is not whole audio for the session it is sent
+    to, or None: 16-bit samples for a session on PCM, whole length-led packets for
+    one on Opus."""
+    if _speech.fits(sid, body):
+        return None
+    session = _speech.open.get(sid)
+    return {"error": "audio comes in whole Opus packets" if session is not None and session.audio == "opus"
+            else "audio comes in whole 16-bit samples"}
 
 
 async def _post_speech_audio(q: Query, body: bytes):
-    """One piece of audio, 16 kHz 16-bit mono PCM: {events: [{kind: update
+    """One piece of audio, 16 kHz 16-bit mono PCM (or Opus packets, for a session
+    that answered audio: "opus"): {events: [{kind: update
     or final, text, n}], error: kind when the provider failed}, with every
     event above got when the page says it; 410 {kind: ended} for a session
     that is gone (with the words kept for the page)."""
     piece = _speech_piece(q)
     if piece is None:
         return 400, {"error": "bad session or piece"}
-    if len(body) % 2:
-        return 400, {"error": "audio comes in whole 16-bit samples"}
     sid, seq, got = piece
+    refused = _speech_whole(sid, body)
+    if refused:
+        return 400, refused
     return await _speech.audio(sid, seq, body, got)
 
 
 async def _post_speech_end(q: Query, body: bytes):
     """The last piece (or none), then the last words: {events, done: true}; an end
-    sent again is answered from what is kept, 410 {kind: ended, events, done: true}."""
+    sent again is answered from what is kept, 410 {kind: ended, events, done: true}.
+    skip=1 says nothing more comes: the pieces before it are not waited for."""
     piece = _speech_piece(q)
     if piece is None:
         return 400, {"error": "bad session or piece"}
-    if len(body) % 2:
-        return 400, {"error": "audio comes in whole 16-bit samples"}
     sid, seq, got = piece
-    return await _speech.end(sid, seq, body, got)
+    refused = _speech_whole(sid, body)
+    if refused:
+        return 400, refused
+    return await _speech.end(sid, seq, body, got, skip=q.one("skip") == "1")
 
 
 # ---- the daily usage counts -------------------------------------------------------
@@ -18310,7 +18891,7 @@ def _post_startup_sound(q: Query, text: str):
 # restart it makes does not take it down, with its output going to
 # update-output.txt beside state.json and never to a pipe back here.
 # Started this way, the update writes the stage it has reached on lines of
-# their own (@stage downloading, setting-up, updating-app, restarting),
+# their own (@stage downloading, setting-up, restarting),
 # restarts the board only when the board's own code changed, and opens one
 # window only when no open tab could be reached and no window key is kept.
 # GET /update
@@ -18362,7 +18943,7 @@ UPDATE_RETRY = 60 * 60           # the wait after a look that failed, doubled ea
 UPDATE_TICK = 60                 # seconds between the thread's glances at the clock
 UPDATE_TIMEOUT = 20
 UPDATE_READ_MAX = 4 * 1024 * 1024   # bytes read looking for the label before giving up
-UPDATE_STAGES = ("downloading", "setting-up", "updating-app", "restarting")
+UPDATE_STAGES = ("downloading", "setting-up", "restarting")
 # a refusal's command to try again: a line of two spaces and a facilitator command,
 # right under a first line that ends in a colon
 UPDATE_COMMAND = re.compile(r"^  (facilitator(?: [a-z][a-z-]*)*)\s*$")
@@ -18932,16 +19513,14 @@ def _post_update_later(q: Query, _):
     return 200, {"ok": True, "until": until}
 
 
-def _post_update_look(q: Query, _):
-    """A look at once, for `facilitator update` (the agent key, as the other
-    local routes): Remind me later cleared, then the look, whose answer says how
-    it went, the version shown, the newer version when there is one and, in the
+def _update_look_now() -> dict:
+    """The look at once that POST /update/look and POST /update/check both
+    make: Remind me later cleared, then the look, whose answer says how it went,
+    the version shown, the newer version when there is one and, in the
     downloaded app's board folder, what the app last said of its download. A
     newer version found this way goes to the app even with the setting off,
     since the person asked for it."""
     global _update_asked
-    if not q.local:
-        return 404, {"error": "not found"}
     with _update_lock:
         _update_write(later=None)
     outcome = _update_look()
@@ -18953,8 +19532,36 @@ def _post_update_look(q: Query, _):
         _update_asked = newer
     _info("update", outcome="look", found=outcome)
     feed = _update_app_feed()
-    return 200, {"ok": True, "outcome": outcome, "version": version, "latest": newer, "app": bool(feed),
-                 "download": dict(_update_app) if feed and _update_app else None}
+    return {"ok": True, "outcome": outcome, "version": version, "latest": newer, "app": bool(feed),
+            "download": dict(_update_app) if feed and _update_app else None}
+
+
+def _post_update_look(q: Query, _):
+    """A look at once, for `facilitator update` (the agent key, as the other
+    local routes): _update_look_now's answer."""
+    if not q.local:
+        return 404, {"error": "not found"}
+    return 200, _update_look_now()
+
+
+def _post_update_check(q: Query, _):
+    """Check for Updates, from the phone's Settings, General. The Mac app's own
+    check asks POST /update/look (desktop/electron/ts/app-update.ts), which no
+    phone may reach, so this is the phone's one door to the same look. In the
+    downloaded app's board folder it answers that look's answer, which the page
+    makes its line of (updateLookLine in card-logic.js). Any other board (a
+    Facilitator Uno board, a checkout, a server) does not update by an app, so
+    it looks at nothing, changes nothing and answers {ok, app: false}, as the
+    Mac app of such a build says its line without asking its board. From the
+    Mac's own page (the Mac's narrow view of the phone's page) or the signed-in
+    phone, never an agent."""
+    if q.agent:
+        return 403, {"error": "the board's pages ask for this, not an agent"}
+    if not ((q.local and q.same_origin) or q.gated):
+        return 403, {"error": "origin refused"}
+    if not _update_app_feed():
+        return 200, {"ok": True, "app": False}
+    return 200, _update_look_now()
 
 
 def _post_update_app(q: Query, _):
@@ -18980,7 +19587,9 @@ def _post_update_app(q: Query, _):
 # When this Mac's operator starts and a copy of an agent the person uses is missing (a
 # new pin after an update, a board moved into the app, a download cut short), it
 # downloads it ahead (lanes.Lanes.finish_installs), and no agent of that kind starts
-# until it is there. Each of its polls says how that stands (operator_link.setup_of),
+# until it is there; except that a copy of an agent with an older working copy on disk (a
+# new pin after an update) is downloaded without telling the board: it covers nothing, and
+# the agents start on the older copy meanwhile. Each of its polls says how that stands (operator_link.setup_of),
 # and every reading carries it as setup while the operator is connected: {by, the
 # operator's own mark, which a run of an operator that replaced it differs by, run, state:
 # running, ready or failed, now: the copy downloading now or null, items: [{agent,
@@ -19027,6 +19636,11 @@ def _post_setup_again(q: Query, _):
 # session of its own with its output in data/app-move-output.txt, so stopping this board
 # for the move never ends it; it keeps data/.app-move.lock while it runs.
 #
+# The job is started only when the release for this board's version has a disk image for this
+# Mac's chip (app_download.why_not_offered, the download's own lookup), or the app is already
+# installed; with none, or with GitHub not reachable, nothing starts and nothing is shown (a
+# wanted state with no job running is no reading), and the next start or daily look asks again.
+#
 # Every reading carries appMove, {run, state, stage, done, total, why}, for the Mac page's
 # cover (appMoveView in card-logic.js), only while the folder may move (app_download.
 # may_move) and the job has a state. GET /app-move answers the same with the run of this
@@ -19046,6 +19660,10 @@ def _app_move_reading() -> dict | None:
     try:
         state = app_download.read_state(CLONE)
         if state is None or not app_download.may_move(CLONE):
+            return None
+        # wanted with no job running is a move not on offer (no download for this version and
+        # chip, or the look at GitHub not done yet): nothing covers the board for it
+        if state.get("state") == "wanted" and not _app_move_running():
             return None
     except Exception:
         return None
@@ -19089,7 +19707,10 @@ def _app_move_ended(proc) -> None:
 
 
 def _app_move_maybe(why: str) -> bool:
-    """Start the job when the state is wanted, or failed for a cause that may pass by itself."""
+    """Start the job when the state is wanted, or failed for a cause that may pass by itself, and
+    the release for this board's version has a disk image for this Mac's chip (or the app is
+    already installed): without one nothing starts, nothing is shown and the state is left as it
+    is, so the next start or daily look asks again."""
     if app_download is None:
         return False
     try:
@@ -19099,6 +19720,12 @@ def _app_move_maybe(why: str) -> bool:
     except Exception:
         return False
     if state.get("state") == "wanted" or (state.get("state") == "failed" and state.get("why") in app_download.AUTOMATIC):
+        if _app_move_running():
+            return False
+        gap = app_download.why_not_offered(CLONE)
+        if gap is not None:
+            _info("appmove", outcome="notoffered", why=why, reason=gap[:200])
+            return False
         return _app_move_start(why)
     return False
 
@@ -19272,6 +19899,8 @@ def _query(scope: dict) -> Query:
     q.path = scope.get("path", "")
     q.accept_encoding = next((v.decode("latin-1") for k, v in scope.get("headers") or ()
                               if k == b"accept-encoding"), "")
+    q.if_none_match = next((v.decode("latin-1") for k, v in scope.get("headers") or ()
+                            if k == b"if-none-match"), "")
     q.local, q.same_origin = _local_request(scope)
     q.gated = _via_gate(scope)
     q.agent = _agent_request(scope)
@@ -20314,7 +20943,9 @@ ROUTES = [
     # every answer carries, so a changed page or worker is picked up on the
     # next open rather than a cache later
     *[Route(path, _endpoint(lambda q, _, p=p, c=c: _file(q, p, c)), methods=["GET"])
-      for path, (p, c) in PHONE_FILES.items() if path not in ("/m", "/m-manifest.json")],
+      for path, (p, c) in PHONE_FILES.items() if path not in ("/m", "/m-manifest.json", "/m-sw.js")],
+    # the worker is the one of them that is not no-store: no-cache, with its mark
+    Route("/m-sw.js", _endpoint(_get_phone_worker), methods=["GET"]),
     # the Omni ticket artwork is the one picture the browser may keep (see
     # _omni_art), so these three do not take the no-store above
     *[Route(path, _endpoint(lambda q, _, p=p, c=c: _omni_art(p, c)), methods=["GET"])
@@ -20451,6 +21082,7 @@ ROUTES = [
     Route("/update", _endpoint(_post_update, "text"), methods=["POST"]),
     Route("/update/later", _endpoint(_post_update_later, "text"), methods=["POST"]),
     Route("/update/look", _endpoint(_post_update_look, "text"), methods=["POST"]),
+    Route("/update/check", _endpoint(_post_update_check, "text"), methods=["POST"]),
     Route("/update/app", _endpoint(_post_update_app, "text"), methods=["POST"]),
     Route("/setup/again", _endpoint(_post_setup_again, "text"), methods=["POST"]),
     # the move of a Chrome-version board into the Mac app: where it stands, and Try again
@@ -20597,7 +21229,7 @@ class BoardLock(SiteGuard):
     """Under the site guard, on the board's own port: a request that carries
     neither the agent key nor a window cookie is answered here, and nothing
     under it sees it. A page open of / or /m gets the page that says to open
-    the board with facilitator run, and anything else a 401 saying how an
+    the board in the Facilitator app, and anything else a 401 saying how an
     agent gets the key. /unread answers without either: it reads two
     counts and nothing else, which a Stop hook pasted into an agent's
     settings asks for. /operator/poll is let through to its route, which lets

@@ -214,7 +214,7 @@ class Reload(unittest.TestCase):
         self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
         started, name = self.entry(lane)["started"], self.entry(lane)["name"]
-        self.assertRegex(name, r"^haiku-[0-9a-z]{3}\d{2}$")
+        self.assertRegex(name, r"^haiku-default-[0-9a-z]{3}-\d{2}-[1-9]$")
         self.ended(first, lane)
         self.assertEqual(self.entry(lane)["state"], "running")
 
@@ -310,13 +310,57 @@ class Reload(unittest.TestCase):
         kept = self.entry(lane)
         # the person's name for the agent is replaced, once it is picked up, by a code name from the class its
         # set-up found and the day its record says it started; the record had no names and was never told them
-        code = "haiku-" + lanes.agent_names.date_code(1793800000)
+        code = "haiku-high-%s-1" % lanes.agent_names.date_code(1793800000)
         self.assertEqual((kept["name"], kept["names"], kept["started"], kept["model"], kept["effort"], kept["mode"]),
                          (code, [code], 1793800000, "Haiku", "high", "auto"))
         card = self.say(lane, "Older", "words for the older agent")
         self.assertEqual(self.reply_of(card), "ECHO: words for the older agent")
         self.assertIn("Your code name is %s:" % code, json.loads(self.prompts.read_text().splitlines()[-1])["prompt"])
         self.assertEqual(self.board.card(card)["agent"], code)
+
+    def test_a_record_with_the_models_id_is_brought_back_on_that_row_when_its_name_is_gone(self):
+        # the name "Opus 5.5" is no row of the agent's list now (the fake agent's default list names it "Opus"),
+        # but the id the model was recorded under is: the pick-up finds the row by it
+        lane, folder = self.lane("model-id")
+        entry = {"name": "helper", "agent": "fake", "session": "fake-session-1", "lane": lane,
+                 "folder": str(folder.resolve()), "program_folder": None, "cards": [], "working": ["m0"],
+                 "started": 1793800000, "model": "Opus 5.5", "model_id": "opus", "usage": None,
+                 "state": "running", "reason": None}
+        (self.folder / "agents.json").write_text(json.dumps({"version": 1, "agents": [entry]}))
+        settings = self.root / ("settings-%d.log" % self.n)
+        second = self.generation({"effort": "high"}, FAKE_ACP_WAY="resume", FAKE_ACP_SETTINGS=str(settings))
+        self.bring_back(second)
+        self.assertEqual(second.running(), [lane], second.notes)
+        kept = self.entry(lane)
+        self.assertEqual((kept["model"], kept["model_id"]), ("Opus", "opus"))
+        sets = [tuple(json.loads(line)["set"]) for line in settings.read_text().splitlines()]
+        self.assertEqual([one for one in sets if one[0] == "model"][-1], ("model", "opus"))
+        card = self.say(lane, "Id", "words after the id")
+        self.assertEqual(self.reply_of(card), "ECHO: words after the id")
+        self.assertEqual(self.models_seen()[-1], "opus")
+
+    def test_a_record_without_the_models_id_is_still_found_by_its_name_alone(self):
+        # a record saved before the id was kept: the name that no row has is refused, as it always was
+        lane, folder = self.lane("no-model-id")
+        entry = {"name": "helper", "agent": "fake", "session": "fake-session-1", "lane": lane,
+                 "folder": str(folder.resolve()), "program_folder": None, "cards": [], "working": ["m0"],
+                 "started": 1793800000, "model": "Opus 5.5", "usage": None, "state": "running", "reason": None}
+        (self.folder / "agents.json").write_text(json.dumps({"version": 1, "agents": [entry]}))
+        second = self.generation({"effort": "high"}, FAKE_ACP_WAY="resume")
+        self.bring_back(second)
+        self.assertEqual(second.running(), [])
+        kept = self.entry(lane)
+        self.assertEqual(kept["state"], "failed")
+        self.assertIn("the agent offers no model with 'Opus 5.5' in its id or name", kept["reason"])
+        # a record whose id is no string, or holds a control character, is no reason to refuse it: the name is used
+        for bad in (7, ["opus"], "", "o\x00pus", "x" * 65):
+            entry = {**entry, "model": "Haiku", "model_id": bad, "state": "running", "reason": None}
+            (self.folder / "agents.json").write_text(json.dumps({"version": 1, "agents": [entry]}))
+            third = self.generation({"effort": "high"}, FAKE_ACP_WAY="resume")
+            self.bring_back(third)
+            self.assertEqual(third.running(), [lane], (bad, third.notes))
+            self.assertEqual((self.entry(lane)["model"], self.entry(lane)["model_id"]), ("Haiku", "haiku"), bad)
+            third.close_all()
 
     def test_an_agent_offering_neither_is_recorded_as_failed_with_the_reason(self):
         lane, folder = self.lane("neither")
@@ -836,6 +880,32 @@ class Words(unittest.TestCase):
         self.assertEqual(acp.choose_model(options, "4.5")[1], "claude-haiku-4-5")    # then a word inside
         with self.assertRaises(acp.AcpError):
             acp.choose_model(options, "fable")
+
+    def test_a_recorded_model_is_found_again_by_its_id_after_its_name_and_before_a_word_inside(self):
+        import acp
+        options = [{"id": "model", "category": "model", "currentValue": "default", "options": [
+            {"value": "claude-opus-5-5[1m]", "name": "Opus 5.5 (1M context)"},
+            {"value": "opus", "name": "Claude Opus 5.5"}]}]
+        # the recorded id finds its row, where the word "Opus 5.5" is inside the first one's name
+        self.assertEqual(acp.choose_model(options, "Opus 5.5", "opus"), ("model", "opus", "Claude Opus 5.5"))
+        # with no id, as a record from before it, the word inside is what it was
+        self.assertEqual(acp.choose_model(options, "Opus 5.5")[1], "claude-opus-5-5[1m]")
+        self.assertEqual(acp.choose_model(options, "Opus 5.5", None)[1], "claude-opus-5-5[1m]")
+        # an id the agent does not offer, or one that is no string, leaves it as it was
+        self.assertEqual(acp.choose_model(options, "Opus 5.5", "gone")[1], "claude-opus-5-5[1m]")
+        self.assertEqual(acp.choose_model(options, "Opus 5.5", "")[1], "claude-opus-5-5[1m]")
+        self.assertEqual(acp.choose_model(options, "Opus 5.5", 5)[1], "claude-opus-5-5[1m]")
+        # an exact name still comes before the id
+        renamed = [{"id": "model", "category": "model", "currentValue": "default", "options": [
+            {"value": "opus", "name": "Opus 5.6"}, {"value": "claude-opus-5-5", "name": "Opus 5.5"}]}]
+        self.assertEqual(acp.choose_model(renamed, "Opus 5.5", "opus")[1], "claude-opus-5-5")
+        # and with the name gone too, the id finds the row, not the first row whose id or name holds the word
+        later = [{"id": "model", "category": "model", "currentValue": "default", "options": [
+            {"value": "claude-opus-5-5", "name": "Opus 5.5"}, {"value": "opus", "name": "Opus 5.6"}]}]
+        self.assertEqual(acp.choose_model(later, "Opus 5", "opus")[1], "opus")
+        self.assertEqual(acp.choose_model(later, "Opus 5")[1], "claude-opus-5-5")
+        with self.assertRaises(acp.AcpError):
+            acp.choose_model(options, "fable", "gone")
 
     def test_the_card_handed_over_again_ends_with_the_line_saying_so(self):
         claim = {"box": "m7", "title": "A job", "messages": ["first", "second"], "message_via": [],

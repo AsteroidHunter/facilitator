@@ -564,6 +564,41 @@ class Machines(Door):
         self.assertEqual(self.agent("POST", "/unlink", "from=m101&to=m105&agent=opus")[0], 200)
 
 
+class ManyTitles(Base):
+    """A reply that names more than twenty cards links every one, and a reply
+    stored when twenty was the most refs kept reads with the rest."""
+
+    def test_a_reply_naming_thirty_cards_keeps_a_ref_for_every_title(self):
+        names = ["Many title %d" % i for i in range(30)]
+        with S._lock:
+            for i, name in enumerate(names):
+                S._state["boxes"].append({**json.loads(json.dumps(S._box("m101"))), "id": "m2%02d" % i,
+                                          "title": name})
+            S._save()
+        status, said = self.reply(" ".join("[[%s]]" % n for n in names))
+        self.assertEqual(status, 200, said)
+        self.assertEqual(S._box("m101")["reply_refs"], {n: "m2%02d" % i for i, n in enumerate(names)})
+        self.assertEqual(len(S._card_refs_reading(S._box("m101"))["replyRefs"]), 30)
+
+    def test_titles_past_the_far_bound_are_left_as_typed(self):
+        names = ["Wall %d" % i for i in range(S.CARD_REFS_MAX + 5)]
+        titles = S._card_ref_titles(" ".join("[[%s]]" % n for n in names))
+        self.assertEqual(titles, names[:S.CARD_REFS_MAX])
+
+    def test_a_reply_stored_with_twenty_refs_reads_with_the_titles_past_them(self):
+        with S._lock:
+            for i in range(25):
+                S._state["boxes"].append({**json.loads(json.dumps(S._box("m101"))), "id": "m3%02d" % i,
+                                          "title": "Old title %d" % i})
+            names = ["Old title %d" % i for i in range(25)]
+            stored = {n: "m3%02d" % i for i, n in enumerate(names[:20])}
+            record = {"reply_full": " ".join("[[%s]]" % n for n in names), "reply_refs": stored}
+            read = S._refs_out(record, "reply_refs", "facilitator")
+            self.assertEqual(read, {n: "m3%02d" % i for i, n in enumerate(names)})
+            few = {"text": "[[Old title 0]] [[Old title 24]]", "refs": {"Old title 0": "m300"}}
+            self.assertEqual(S._refs_out(few, "refs", "facilitator"), {"Old title 0": "m300"})
+
+
 def tearDownModule():
     shutil.rmtree(LOGS, ignore_errors=True)
 

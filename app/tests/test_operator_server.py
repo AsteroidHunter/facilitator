@@ -606,13 +606,15 @@ class Operator(unittest.TestCase):
         claude = self.folder / "agents" / "claude" / "0123456789abcdef" / "node_modules" / "claude"
         with mock.patch.dict(os.environ, {"HOME": str(self.dir)}):
             signed = mine._on_server(lanes.Refusal("Claude Code is not signed in on this machine. Sign in with a "
-                                                   "Claude plan: run claude auth login.", "sign-in",
+                                                   "Claude plan in Settings, under Default orchestrator.", "sign-in",
                                                    programs={"claude": str(claude)}))
-            codex = mine._on_server(lanes.Refusal("Codex is not signed in on this machine. Sign in with ChatGPT: run "
-                                                  "codex login.", "sign-in", programs={"codex": "/opt/my tools/codex"}))
+            codex = mine._on_server(lanes.Refusal("Codex is not signed in on this machine. Sign in with ChatGPT in "
+                                                  "Settings, under Default orchestrator.", "sign-in",
+                                                  programs={"codex": "/opt/my tools/codex"}))
         self.assertEqual(str(signed), "Claude Code is not signed in on lab. Log in to lab and sign in there with a "
                                       "Claude plan: run ~/.facilitator/operator/agents/claude/0123456789abcdef/"
                                       "node_modules/claude auth login.")
+        self.assertNotIn("Settings", str(signed) + str(codex))      # a server has no Settings to sign in from
         self.assertFalse(getattr(signed, "again", False))
         self.assertEqual(str(codex), "Codex is not signed in on lab. Log in to lab and sign in there with ChatGPT: run "
                                      "'/opt/my tools/codex' login.")
@@ -1155,7 +1157,7 @@ class EndToEnd(unittest.TestCase):
         entry = next(e for e in json.loads((self.folder / "agents.json").read_text())["agents"] if e["lane"] == lane)
         self.assertEqual((entry["state"], entry["folder"], entry["mode"], entry["effort"]),
                          ("running", str(self.home / "demo"), "auto", "xhigh"))
-        self.assertRegex(entry["name"], r"^opus-[0-9a-z]{3}\d{2}$")      # its code name: model and date code
+        self.assertRegex(entry["name"], r"^claude-opus-5-5-xhigh-[0-9a-z]{3}-\d{2}-[1-9]$")
         # the lane's key, for this account alone, marked as the operator's on the board
         room = self.folder / "lanes"
         self.assertEqual(stat.S_IMODE(room.stat().st_mode), 0o700)

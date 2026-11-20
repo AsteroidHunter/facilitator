@@ -1,11 +1,15 @@
 // The phone's service worker and the page's code: the worker never cuts a
-// download of the page's shared files off and holds no copy of them to fall
-// back to, so what the app runs is the Mac's latest files or nothing.
+// download of the page's shared files off and never serves an older copy of one
+// in place of the Mac's, so what the app runs is the Mac's latest files or
+// nothing. (What it keeps by mark between starts, and how, is
+// phone-worker-kept-code.test.cts's; this file holds the rule that stands under
+// it: no deadline, nothing to fall back to.)
 //
-// Before this change the worker asked for card-markdown.js, card-logic.js,
-// compose-format.js and the sheet itself, gave all four 8 seconds in total, and
-// cut a download off even while it was arriving. Now it does not ask for them at
-// all: the browser does, and waits however long they take.
+// Before the worker kept the page's code, it asked for card-markdown.js,
+// card-logic.js, compose-format.js and the sheet itself, gave all four 8 seconds
+// in total, and cut a download off even while it was arriving. A file it holds
+// no current copy of is now asked of the board with no deadline of its own, and
+// waited for however long it takes.
 //
 // The worker runs in node:vm on a clock this test moves by hand. No browser
 // opens and port 8877 is never touched.
@@ -18,6 +22,7 @@ const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 const ORIGIN = "https://board.test";
 const PAGE_CODE = ["/card-markdown.js", "/card-logic.js", "/compose-format.js", "/card-tokens.css"];
+const keyPath = (key: string | PhoneWorkerPageCodeRequest) => (typeof key === "string" ? key : new URL(key.url).pathname);
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 // a clock the test moves by hand
@@ -69,11 +74,13 @@ async function loadWorker({ kept = new Map() }: { kept?: Map<string, Response | 
     }),
     caches: {
       keys: async () => [],
-      match: async request => kept.get(typeof request === "string" ? request : new URL(request.url).pathname),
+      match: async request => kept.get(keyPath(request)),
       open: async () => ({
         add: async path => { seen.adds.push(path); },
         addAll: async () => { seen.addAll += 1; },
-        put: async (request, response) => { seen.puts.push(new URL(request.url).pathname); },
+        put: async (request, response) => { seen.puts.push(keyPath(request)); },
+        // an old copy lying in a cache, with no mark: the worker has no use for it
+        match: async request => kept.get(keyPath(request)),
       }),
     },
     self: {
@@ -92,30 +99,52 @@ function askFor(handlers: PhoneWorkerPageCodeHandlers, pathname: string, mode = 
   handlers.fetch({
     request: { url: ORIGIN + pathname, mode, method: "GET" },
     respondWith: promise => { answered = promise; },
+    waitUntil: () => {},
   });
   return answered;
 }
 
-test("the worker does not touch the page's code: no deadline, no copy, nothing to fall back to", async () => {
-  const { handlers, seen } = await loadWorker({
-    // even with an old copy lying in the cache, the worker has no use for it
+test("the page's code is asked of the Mac with no deadline, and an old copy with no mark is never served", async () => {
+  const { handlers, clock, seen } = await loadWorker({
+    // an old copy lying in the cache is no answer: nothing says it is current
     kept: new Map(PAGE_CODE.map(p => [p, new Response("// an old copy")])),
   });
   for (const pathname of PAGE_CODE) {
-    assert.equal(askFor(handlers, pathname), null, `the worker answered for ${pathname}`);
+    const answered = askFor(handlers, pathname);
+    assert.ok(answered, `the worker left ${pathname} to the browser`);
+    let result = null as Response | null;
+    answered.then(value => { result = value; });
+    await clock.advance(0);
+    const asked = seen.fetches[seen.fetches.length - 1];
+    assert.equal(new URL((asked.request as { url: string }).url).pathname, pathname, "the Mac was not asked for the file");
+    assert.equal(asked.init, undefined, `${pathname} was asked for with a deadline or a signal`);
+    // the answer starts, then the rest takes more than a minute
+    await clock.advance(90_000);
+    assert.equal<Response | null>(result, null, `the worker gave up on ${pathname}`);
+    asked.resolve(new Response("// the Mac's file", { status: 200 }));
+    await clock.advance(0);
+    assert.equal(await result!.text(), "// the Mac's file", `${pathname} was answered with the old copy`);
   }
-  assert.equal(seen.fetches.length, 0, "the worker asked the Mac for the page's code itself");
+  assert.equal(seen.fetches.length, PAGE_CODE.length);
   assert.deepEqual(seen.timeouts, [], "the worker started a deadline of its own on the page's code");
-  assert.deepEqual(seen.puts, [], "the worker kept a copy of the page's code");
+  assert.equal(clock.pending(), 0, "a timer is still running on a download of the page's code");
 });
 
-test("an install keeps the squid, the editor and the white screen's fonts, and nothing of the page's code", async () => {
+test("a download of the page's code that fails is the browser's failure to report, never the old copy", async () => {
+  const { handlers, seen } = await loadWorker({ kept: new Map([["/card-logic.js", new Response("// an old copy")]]) });
+  const answered = askFor(handlers, "/card-logic.js");
+  await flush();
+  seen.fetches[0].reject(new TypeError("Failed to fetch"));
+  await assert.rejects(answered!, /Failed to fetch/);
+});
+
+test("an install keeps the editor and the white screen's fonts, and nothing of the page's code or the squid", async () => {
   const { handlers, seen } = await loadWorker();
   let work: Promise<unknown> | null = null;
   handlers.install({ waitUntil: promise => { work = promise; } });
   await work;
   assert.deepEqual(seen.adds.sort(), ["/cm-markdown.js", "/fonts/board.css", "/fonts/ibm-plex-mono-500-latin.woff2",
-                                      "/fonts/ibm-plex-sans-latin.woff2", "/m-splash-squid.png"]);
+                                      "/fonts/ibm-plex-sans-latin.woff2"]);
   assert.equal(seen.addAll, 0, "the install fetched a list of the page's files");
 });
 
@@ -181,10 +210,11 @@ test("a download that fails is the browser's failure to report, not a copy to se
   await assert.rejects(answered!, /Failed to fetch/);
 });
 
-test("the worker has a new cache name, and keeps its other jobs", async () => {
+test("the editor and fonts keep their cache name, the code has a cache of its own, and the other jobs stay", async () => {
   const { handlers } = await loadWorker();
   const source = await readFile(path.join(ROOT, "m-sw.js"), "utf8");
-  assert.match(source, /const CACHE = "facilitator-m-14";/, "the worker kept the old cache name");
+  assert.match(source, /const CACHE = "facilitator-m-14";/, "the cache name moved, which would download the editor again on every phone");
+  assert.match(source, /const CODE_CACHE = "facilitator-m-code";/, "the worker keeps its code under another name");
   const asked = await new Promise<Record<string, unknown>>(resolve => {
     handlers.message({ data: { kind: "diagnostic-worker" }, ports: [{ postMessage: resolve }], waitUntil() {} });
   });

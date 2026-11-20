@@ -1,5 +1,6 @@
-"""The agent model setting: the model the agents the board starts run on, picked
-in Settings, Agents, Model (agentmodel), and followed by the operator
+"""The agent model setting: the harness, model and effort the agents the board
+starts run on, picked in Settings, Default orchestrator, Harness, Model and
+Effort (agentharness, agentmodel, agenteffort), and followed by the operator
 (lanes.py). Against a scratch copy of the board with its lock on, on a free pair
 of ports in a /tmp folder, never 8877, and the scripted agent that needs no
 model and no network (fixtures/fake_acp_agent.py) standing in for both Claude
@@ -25,9 +26,19 @@ Code and Codex; no real claude, codex or node is started.
             card picks its conversation up naming it; a model the agent refuses
             answers that card once, with the reason, and nothing more is tried
             until a newer message
-  page      the row follows each agent's sign-in row in its own section, Agents,
-            after Editor, on the Mac and the phone, with the robot as the
-            section's mark
+  harness   the harness is board-wide (no project has one of its own): one
+            picked names the agent every project runs on, with Default for its
+            model the agent's own default model, and a model of the other
+            harness is Default; with none picked a model names its harness, as
+            it did before the setting existed, and the setting is the text it
+            always was (agent_names.setting_text)
+  effort    the levels each model accepts (agent_names.EFFORT_LEVELS, from the
+            harnesses' documentation), Default being xhigh; a pick reaches the
+            agent when a conversation starts and takes hold from the next card
+            in the same conversation; a level the model does not accept is Default
+  page      the rows follow each agent's sign-in row in its own section, Default
+            orchestrator, after Editor, on the Mac and the phone, with the
+            robot as the section's mark
   start     a picked model reaches the agent's start, and the card's ticket names it
   switch    a change takes hold from the next card in the same conversation; a
             turn open when it comes is not touched
@@ -141,7 +152,135 @@ class Default(unittest.TestCase):
         self.assertEqual(self.mine.setting, "")
 
 
+class Harness(unittest.TestCase):
+    """The harness picked beside the model: board-wide, and an agent of every project."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="agent-harness-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.mine = lanes.Lanes(self.root, "http://127.0.0.1:9", self.root / "agent.key")   # the real table
+        agents.write_chosen(self.root, {"claude": True, "codex": True})
+
+    def test_a_harness_names_its_agent_with_default_for_its_model(self):
+        for harness in ("claude", "codex"):
+            self.assertEqual(self.mine.wanted(agent_names.setting_text("", harness)), (harness, None), harness)
+            self.assertEqual(self.mine.harness_of(agent_names.setting_text("", harness)), harness)
+        # Default harness: the first the person said yes to, and no harness the operator holds to
+        self.assertEqual((self.mine.wanted(""), self.mine.harness_of("")), (("claude", None), None))
+
+    def test_a_model_of_the_other_harness_is_default_and_a_model_of_its_own_is_kept(self):
+        sonnet, sol = "claude-sonnet-5-5", "gpt-6.1-sol"
+        self.assertEqual(self.mine.wanted(agent_names.setting_text(sol, "claude")), ("claude", None))
+        self.assertEqual(self.mine.wanted(agent_names.setting_text(sonnet, "codex")), ("codex", None))
+        self.assertEqual(self.mine.wanted(agent_names.setting_text(sol, "codex")), ("codex", agent_names.picked(sol)))
+        self.assertEqual(self.mine.wanted(agent_names.setting_text(sonnet, "claude")),
+                         ("claude", agent_names.picked(sonnet)))
+        self.assertEqual(self.mine.pick_for("codex", agent_names.setting_text(sol, "codex")), agent_names.picked(sol))
+        self.assertIsNone(self.mine.pick_for("codex", agent_names.setting_text(sonnet, "codex")))
+
+    def test_with_no_harness_a_model_names_its_own_as_it_did_before(self):
+        self.assertEqual(self.mine.wanted("gpt-6.1-sol"), ("codex", agent_names.picked("gpt-6.1-sol")))
+        self.assertEqual(self.mine.wanted(agent_names.setting_text("gpt-6.1-sol", "", "low")),
+                         ("codex", agent_names.picked("gpt-6.1-sol")))
+
+    def test_a_harness_the_person_said_no_to_is_default(self):
+        agents.write_chosen(self.root, {"claude": True, "codex": False})
+        self.assertEqual(self.mine.wanted(agent_names.setting_text("", "codex")), ("claude", None))
+        self.assertIsNone(self.mine.harness_of(agent_names.setting_text("", "codex")))
+        agents.write_chosen(self.root, {"claude": False, "codex": True})
+        self.assertEqual(self.mine.wanted(agent_names.setting_text("", "claude")), ("codex", None))
+        self.assertIsNone(self.mine.harness_of(agent_names.setting_text("", "claude")))
+
+    def test_what_the_operator_keeps_is_the_text_of_the_three_picks_and_a_model_alone_as_before(self):
+        self.mine.follow("claude-sonnet-5-5")
+        self.assertEqual(self.mine.setting, "claude-sonnet-5-5")          # a setting kept before harness and effort existed
+        self.mine.follow("claude-sonnet-5-5", "", "")
+        self.assertEqual(self.mine.setting, "claude-sonnet-5-5")
+        self.mine.follow("", "codex", "")
+        self.assertEqual(self.mine.setting, "|codex|")
+        self.mine.follow("gpt-6.1-sol", "codex", "high")
+        self.assertEqual(self.mine.setting, "gpt-6.1-sol|codex|high")
+        self.mine.follow("", "", "low")
+        self.assertEqual(self.mine.setting, "||low")
+        # a part that is not one of its kind is Default, and an older board's answer has no harness or effort
+        self.mine.follow("claude-made-up-9", "bard", "ultra")
+        self.assertEqual(self.mine.setting, "")
+        self.mine.follow("claude-sonnet-5-5", None, None)
+        self.assertEqual(self.mine.setting, "claude-sonnet-5-5")
+
+    def test_every_project_follows_the_one_setting(self):
+        # there is one harness for the board: the setting the operator keeps is the same text whichever lane asks
+        self.mine.follow("", "codex", "")
+        self.assertEqual({lane: self.mine.wanted() for lane in ("a", "b", "c")}, {lane: ("codex", None) for lane in "abc"})
+
+
 class Names(unittest.TestCase):
+    def test_the_harness_list_holds_default_and_the_chosen_agents(self):
+        self.assertEqual(agent_names.harness_choices(["claude", "codex"]),
+                         [{"value": "", "name": "Default"}, {"value": "claude", "name": "Claude Code"},
+                          {"value": "codex", "name": "Codex"}])
+        self.assertEqual([h["name"] for h in agent_names.harness_choices(["codex"])], ["Default", "Codex"])
+        self.assertEqual([h["name"] for h in agent_names.harness_choices([])], ["Default"])
+
+    def test_the_effort_list_holds_default_first_and_the_levels_the_model_accepts(self):
+        def names(agent, model=None):
+            return [e["name"] for e in agent_names.effort_choices(agent, model)]
+        every = ["Default", "Low", "Medium", "High", "Extra high", "Max"]
+        for model in ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", None):
+            self.assertEqual(names("claude", model), every, model)          # Claude Code's docs: low to max
+        # Codex's docs name Max for GPT-6 Luna alone; the others get the levels the page gives the models together
+        self.assertEqual(names("codex", "gpt-6-luna"), every)
+        for model in ("gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", None):
+            self.assertEqual(names("codex", model), every[:-1], model)
+        self.assertEqual([e["value"] for e in agent_names.effort_choices("claude")],
+                         ["", "low", "medium", "high", "xhigh", "max"])
+        self.assertEqual(agent_names.effort_choices("nobody"), [{"value": "", "name": "Default"}])
+        # Ultra runs subagents and is not a level of one agent's: no model has it
+        self.assertFalse(any("ultra" in levels for levels in agent_names.EFFORT_LEVELS.values()))
+
+    def test_every_model_has_its_levels_and_every_harness_its_default_model(self):
+        self.assertEqual(set(agent_names.EFFORT_LEVELS), {m[0] for m in agent_names.MODELS})
+        for agent, value in agent_names.DEFAULT_MODELS.items():
+            model = next(m for m in agent_names.MODELS if m[0] == value)
+            self.assertEqual(model[1], agent)
+            # Facilitator's own default model and effort (agents.py), which Default is
+            known = agents.KNOWN[agent]
+            self.assertIn(known["model"], (model[2], model[0]))
+            self.assertEqual(agent_names.EFFORT_DEFAULT, known["effort"])
+            self.assertIn(known["effort"], agent_names.effort_levels(agent))
+
+    def test_an_effort_is_picked_only_when_the_model_accepts_it(self):
+        self.assertEqual(agent_names.effort_picked("max", "claude"), "max")
+        self.assertIsNone(agent_names.effort_picked("max", "codex"))                       # Astra, Codex's default
+        self.assertEqual(agent_names.effort_picked("max", "codex", "gpt-6-luna"), "max")
+        self.assertIsNone(agent_names.effort_picked("max", "codex", "gpt-6.1-sol"))
+        for value in ("", None, 3, "ultra", "XHIGH", "default"):
+            self.assertIsNone(agent_names.effort_picked(value, "claude"), value)
+
+    def test_the_boards_choices_hold_the_three_lists_for_the_chosen_agents(self):
+        both = agent_names.choices(["claude", "codex"], {"claude": FABLE_PIN, "codex": "0.165.0"})
+        self.assertEqual(both["first"], "claude")
+        self.assertEqual([h["value"] for h in both["harnesses"]], ["", "claude", "codex"])
+        self.assertEqual({m["harness"] for m in both["models"][1:]}, {"claude", "codex"})
+        self.assertNotIn("harness", both["models"][0])
+        # an effort list for each harness's default model and for each model offered
+        self.assertEqual(set(both["efforts"]), {"claude", "codex"} | {m["value"] for m in both["models"][1:]})
+        self.assertEqual(both["efforts"]["codex"], agent_names.effort_choices("codex"))
+        self.assertEqual(both["efforts"]["gpt-6-luna"], agent_names.effort_choices("codex", "gpt-6-luna"))
+        only = agent_names.choices(["codex"])
+        self.assertEqual((only["first"], [h["value"] for h in only["harnesses"]]), ("codex", ["", "codex"]))
+        self.assertTrue(all(m["harness"] == "codex" for m in only["models"][1:]))
+        self.assertNotIn("claude", only["efforts"])
+
+    def test_the_three_picks_are_one_text_and_a_model_alone_is_the_text_it_always_was(self):
+        for value in ("", "claude-sonnet-5-5", "gpt-6.1-sol"):
+            self.assertEqual(agent_names.setting_text(value), value)
+            self.assertEqual(agent_names.setting_parts(value), (value, "", ""))
+        for parts in (("", "codex", ""), ("gpt-6-luna", "codex", "max"), ("", "", "low"), ("claude-opus-5-5", "claude", "xhigh")):
+            self.assertEqual(agent_names.setting_parts(agent_names.setting_text(*parts)), parts)
+        for text in (None, 7, "a|b|c|d", "x|codex|y"):
+            self.assertEqual(agent_names.setting_parts(text), ("", "codex" if text == "x|codex|y" else "", ""), text)
+
     def test_the_list_holds_default_and_the_chosen_agents_models_by_name(self):
         both = agent_names.model_choices(["claude", "codex"], {"claude": FABLE_PIN, "codex": "0.165.0"})
         self.assertEqual(both[0], {"value": "", "name": "Default"})
@@ -198,7 +337,8 @@ class Offered(unittest.TestCase):
         (root / "agents" / "claude" / "package-lock.json").write_text(
             json.dumps({"packages": {SDK: {"version": FABLE_PIN}}}))
         self.assertEqual(flat.pinned("claude"), (0, 3, 321))
-        self.assertEqual(flat.model_choices(["claude"])[1], {"value": "claude-fable-5-2", "name": "Fable 5.2"})
+        self.assertEqual(flat.model_choices(["claude"])[1],
+                         {"value": "claude-fable-5-2", "name": "Fable 5.2", "harness": "claude"})
 
     def test_a_saved_model_the_pin_does_not_know_is_default_for_the_operator(self):
         root = Path(tempfile.mkdtemp(prefix="agent-model-offered-", dir="/tmp")).resolve()
@@ -215,14 +355,14 @@ class Offered(unittest.TestCase):
 
 
 class Page(unittest.TestCase):
-    """The row in Settings: its own section, Agents, after Editor."""
+    """The rows in Settings: their own section, Default orchestrator, after Editor."""
 
     PAGES = (("index.html", '<div id="setsrc"', '<div id="appframe"',
-              ["profile", "appearance", "editor", "agents", "improvements", "bin"]),
+              ["general", "profile", "appearance", "editor", "agents", "improvements", "bin"]),
              ("m.html", '<div id="setsrc">', '<div id="setfoot">',
-              ["profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"]))
+              ["general", "profile", "appearance", "editor", "agents", "notifications", "improvements", "diagnostics"]))
 
-    def test_the_model_row_follows_the_agents_sign_in_rows_in_agents_after_editor(self):
+    def test_the_harness_model_and_effort_rows_follow_the_agents_sign_in_rows_in_the_section_after_editor(self):
         for page, start, end, order in self.PAGES:
             text = (HERE.parent / page).read_text()
             source = text[text.index(start):text.index(end, text.index(start))]
@@ -231,14 +371,21 @@ class Page(unittest.TestCase):
                       for i, m in enumerate(found)}
             self.assertEqual([m.group(1) for m in found], order, page)
             label, html = groups["agents"]
-            self.assertEqual(label, "Agents", page)
-            # each agent's sign-in row (2345588e), then Model, then Auto-handoff (auto-handoff-setting.test.cts)
-            self.assertEqual(len(re.findall(r'class="setrow', html)), 4, page)
+            self.assertEqual(label, "Default orchestrator", page)
+            self.assertNotIn(">Agents<", html, page)
+            # each agent's sign-in row (2345588e), then Harness, Model and Effort, then Auto-handoff
+            # (auto-handoff-setting.test.cts)
+            self.assertEqual(len(re.findall(r'class="setrow', html)), 6, page)
             self.assertLess(html.index('id="setagent-claude"'), html.index('id="setagent-codex"'), page)
-            self.assertLess(html.index('id="setagent-codex"'), html.index('id="setmodel"'), page)
-            self.assertLess(html.index('id="setmodel"'), html.index('id="sethandoff"'), page)
-            self.assertIn('<div class="setlabel" id="setmodellabel"><span>Model</span></div>', html, page)
-            self.assertIn('id="setmodel" class="setfield setpick"', html, page)
+            self.assertLess(html.index('id="setagent-codex"'), html.index('id="setharness"'), page)
+            self.assertLess(html.index('id="setharness"'), html.index('id="setmodel"'), page)
+            self.assertLess(html.index('id="setmodel"'), html.index('id="seteffort"'), page)
+            self.assertLess(html.index('id="seteffort"'), html.index('id="sethandoff"'), page)
+            for key, name in (("harness", "Harness"), ("model", "Model"), ("effort", "Effort")):
+                self.assertIn('<div class="setlabel" id="set%slabel"><span>%s</span></div>' % (key, name), html, page)
+                self.assertIn('id="set%s" class="setfield setpick" aria-labelledby="set%slabel set%sname"' % (key, key, key),
+                              html, page)
+            self.assertEqual(len(re.findall(r'class="setfield setpick"', html)), 3, page)
             self.assertNotIn("sethelp", html, page)
             self.assertNotIn('id="setmodel"', groups["editor"][1], page)
             self.assertNotRegex(html, r"#432BFF|\u2014|\u2026|\.\.\.")
@@ -270,7 +417,7 @@ class Client:
                                 "options": [dict(m) for m in models]}]
         self.efforts, self.turns, self.sets, self._mode = list(efforts), turns, [], "default"
 
-    def set_model(self, wanted):
+    def set_model(self, wanted, value=None):
         self.sets.append(("model", wanted))
         self.config_options[0]["currentValue"] = wanted
 
@@ -324,9 +471,9 @@ class SetUp(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         agents.write_chosen(self.root, {"claude": True, "codex": True})
 
-    def orchestrator(self, agent, setting, client, follows=""):
+    def orchestrator(self, agent, setting, client, follows="", name="claude-opus-5-5-xhigh-irm-15-1"):
         owner = Owner(self.root, setting, agents.KNOWN)
-        mine = lanes.Orchestrator(owner, "demo", agent, "opus-irm15", "", "/tmp", "demo")
+        mine = lanes.Orchestrator(owner, "demo", agent, name, "", "/tmp", "demo")
         mine.client, mine.table, mine._follows = client, agents.KNOWN, follows
         owner.record.put({"lane": "demo", "name": mine.name, "agent": agent, "started": 1794200000, "mode": "auto",
                           "model": "Opus 5.5", "effort": "xhigh", "follows": follows, "state": "running"})
@@ -334,8 +481,12 @@ class SetUp(unittest.TestCase):
 
     def test_the_lines_above_a_card_say_each_change_of_name_and_day_once(self):
         owner, mine = self.orchestrator("claude", "", Client(CLAUDE_LIST, "default"))
-        mine.name, mine.model = "fable-irm15", "Fable 5.2"
+        fable = "claude-fable-5-2-xhigh-irm-15-1"
+        mine.name, mine.model = fable, "Fable 5.2"
         nov15, nov16 = calendar.timegm((2026, 11, 15, 12, 0, 0)), calendar.timegm((2026, 11, 16, 12, 0, 0))
+        # the whole worker rule, in each text that gives it
+        rule = ("count from 1, never reuse a number, and carry on from the highest number used that day "
+                "(a worker you started earlier today counts, in whatever form its name has)")
 
         def lead(at, intro=None, **told):
             owner.record.update("demo", **told)
@@ -343,32 +494,59 @@ class SetUp(unittest.TestCase):
                 return mine._lead(intro)
 
         # a conversation set up before the names (no told), or one a compaction cleared: the name, the day and the rule
-        for told in (None, "nonsense", {"name": 5, "day": "irm15"}, {"name": "fable-irm15"}):
+        for told in (None, "nonsense", {"name": 5, "day": "irm-15"}, {"name": fable}):
             text, now_told = lead(nov15, told=told)
-            self.assertEqual(text, lanes.TOLD_NAMES.format(name="fable-irm15", day="irm15"), told)
-            self.assertEqual(now_told, {"name": "fable-irm15", "day": "irm15"})
+            self.assertEqual(text, lanes.TOLD_NAMES.format(**lanes.name_words(fable, "irm-15")), told)
+            self.assertEqual(now_told, {"name": fable, "day": "irm-15"})
             self.assertTrue(text.startswith("Facilitator's operator now gives each conversation a code name.\n"
-                                            "- Your code name is fable-irm15:"))
+                                            "- Your code name is claude-fable-5-2-xhigh-irm-15-1:"))
+            self.assertIn("It is fable-15-1 for you and fable-15-1/sonnet-15-1 for the worker below", text)
+            self.assertIn("its number among the workers you started, " + rule + ": "
+                          "claude-fable-5-2-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-1.", text)
         # told it all: nothing above the card, and nothing to record
-        self.assertEqual(lead(nov15, told={"name": "fable-irm15", "day": "irm15"}), (None, None))
-        # a rename, then a new day, then both: each said once, in a line
-        self.assertEqual(lead(nov15, told={"name": "opus-irm15", "day": "irm15"}),
-                         ("Your code name is now fable-irm15, since this conversation now runs on Fable 5.2.",
-                          {"name": "fable-irm15", "day": "irm15"}))
-        self.assertEqual(lead(nov16, told={"name": "fable-irm15", "day": "irm15"}),
-                         ("Today's date code is irm16: use it in the names of workers you start today.",
-                          {"name": "fable-irm15", "day": "irm16"}))
-        both = lead(nov16, told={"name": "opus-irm15", "day": "irm15"})
-        self.assertEqual(both[0], "Your code name is now fable-irm15, since this conversation now runs on Fable 5.2. "
-                                  "Today's date code is irm16: use it in the names of workers you start today.")
+        self.assertEqual(lead(nov15, told={"name": fable, "day": "irm-15"}), (None, None))
+        # a rename, then a new day, then both: each said once, in a line, with the worker rule and the shown form
+        renamed_text = ("Your code name is now claude-fable-5-2-xhigh-irm-15-1 (shown to the person as fable-15-1), "
+                        "since this conversation's model or effort changed: it runs on Fable 5.2 now. A worker you "
+                        "start now is named claude-fable-5-2-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-1 "
+                        "(fable-15-1/sonnet-15-1 to the person), its number among the workers you started: "
+                        + rule + ".")
+        self.assertEqual(lead(nov15, told={"name": "claude-opus-5-5-xhigh-irm-15-1", "day": "irm-15"}),
+                         (renamed_text, {"name": fable, "day": "irm-15"}))
+        day_text = ("Today's date code is irm-16: use it in the names of workers you start today, written as "
+                    "claude-fable-5-2-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-16-1 "
+                    "(fable-15-1/sonnet-16-1 to the person), the number among the workers you started: "
+                    + rule + ". In words the person reads, such as a reply or a note, name yourself and your workers "
+                    "by the shown form (fable-15-1 for you); the code name is for the board's calls, your briefs "
+                    "and file names.")
+        self.assertEqual(lead(nov16, told={"name": fable, "day": "irm-15"}), (day_text, {"name": fable, "day": "irm-16"}))
+        # the old rule left out never reusing a number: a worker's number counts from 1, carries on from the highest
+        # one already used that day and is never taken twice, and the day's line says so
+        self.assertIn("never reuse a number", day_text)
+        self.assertIn("carry on from the highest number used that day", day_text)
+        both = lead(nov16, told={"name": "opus-irm-15-1", "day": "irm-15"})
+        self.assertEqual(both[0], renamed_text.replace("claude-sonnet-5-5-xhigh-irm-15-1", "claude-sonnet-5-5-xhigh-irm-16-1")
+                         .replace("fable-15-1/sonnet-15-1", "fable-15-1/sonnet-16-1") + " " + day_text)
+        # a conversation told before the form of the date code changed (irm15, and a name like opus-irm15.2) is told
+        # the day once, in the form it has now, and its old name is kept as it is and shown short (opus-15-2)
+        mine.name = "opus-irm15.2"
+        self.assertEqual(lead(nov15, told={"name": "opus-irm15.2", "day": "irm15"}),
+                         ("Today's date code is irm-15: use it in the names of workers you start today, written as "
+                          "opus-irm15.2/claude-sonnet-5-5-xhigh-irm-15-1 "
+                          "(opus-15-2/sonnet-15-1 to the person), the number among the workers you started: "
+                          + rule + ". In words the person reads, such as a reply or a note, name yourself and your "
+                          "workers by the shown form (opus-15-2 for you); the code name is for the board's calls, "
+                          "your briefs and file names.",
+                          {"name": "opus-irm15.2", "day": "irm-15"}))
+        mine.name = fable
         # a conversation not yet introduced gets what it is, named, with the date code of the day, and the line
         # naming the conversation it continues when that one has a code name
-        text, now_told = lead(nov16, intro=("The handoff text.", "opus-irm15"), told=None)
-        self.assertEqual(text, lanes.intro_text("demo", "demo", "fable-irm15", "irm16") + "\n\n"
-                         + lanes.previous_line("opus-irm15") + "\n\nThe handoff text.")
-        self.assertEqual(now_told, {"name": "fable-irm15", "day": "irm16"})
+        text, now_told = lead(nov16, intro=("The handoff text.", "claude-opus-5-5-xhigh-irm-15-1"), told=None)
+        self.assertEqual(text, lanes.intro_text("demo", "demo", fable, "irm-16") + "\n\n"
+                         + lanes.previous_line("claude-opus-5-5-xhigh-irm-15-1") + "\n\nThe handoff text.")
+        self.assertEqual(now_told, {"name": fable, "day": "irm-16"})
         text, _ = lead(nov16, intro=(None, None), told=None)
-        self.assertEqual(text, lanes.intro_text("demo", "demo", "fable-irm15", "irm16"))
+        self.assertEqual(text, lanes.intro_text("demo", "demo", fable, "irm-16"))
 
     def test_default_sets_opus_5_5_at_xhigh_on_claude_and_gpt_6_astra_at_xhigh_on_codex(self):
         owner, mine = self.orchestrator("claude", "", Client(CLAUDE_LIST, "default"))
@@ -465,6 +643,46 @@ class SetUp(unittest.TestCase):
         self.assertIs(mine._meta(agents.KNOWN["codex"], agent_names.picked("gpt-6.1-sol")), owner.session_meta)
         self.assertIsNone(mine._named)
 
+    def test_a_new_name_is_made_of_the_model_id_and_the_effort_the_session_runs_on(self):
+        at = calendar.timegm((2026, 11, 15, 12, 0, 0))
+        made = lambda mine: agent_names.code_name(mine.full_model, mine.effort_set, time.gmtime(at))   # noqa: E731
+        # Claude Code on Default: its default model and effort, claude-opus-5-5 at xhigh
+        owner, mine = self.orchestrator("claude", "", Client(CLAUDE_LIST, "default"))
+        mine._set_up(agents.KNOWN["claude"], "", "xhigh", None, owner.pick_for("claude"))
+        self.assertEqual((mine.full_model, mine.effort_set, made(mine)), ("claude-opus-5-5", "xhigh",
+                                                                          "claude-opus-5-5-xhigh-irm-15-1"))
+        self.assertEqual(agent_names.shown_name(made(mine)), "opus-15-1")
+        # a model picked in Settings and a lower effort picked there
+        text = agent_names.setting_text("claude-sonnet-5-5", "", "low")
+        owner, mine = self.orchestrator("claude", text, Client(CLAUDE_LIST, "default", efforts=("low", "high")))
+        mine._set_up(agents.KNOWN["claude"], "", "low", None, owner.pick_for("claude", text))
+        self.assertEqual((mine.full_model, mine.effort_set, made(mine)), ("claude-sonnet-5-5", "low",
+                                                                          "claude-sonnet-5-5-low-irm-15-1"))
+        # a model with no effort of its own to set keeps its own: the word default stands for it
+        owner, mine = self.orchestrator("claude", "claude-haiku-5-5", Client(CLAUDE_LIST, "default", efforts=()))
+        mine._set_up(agents.KNOWN["claude"], "", "xhigh", None, owner.pick_for("claude", "claude-haiku-5-5"))
+        self.assertEqual((mine.full_model, mine.effort_set, made(mine)), ("claude-haiku-5-5", None,
+                                                                          "claude-haiku-5-5-default-irm-15-1"))
+        # a taken number is never given again, whatever the effort: the shown names stay apart
+        self.assertEqual(agent_names.code_name("claude-opus-5-5", "high", time.gmtime(at),
+                                               ["claude-opus-5-5-xhigh-irm-15-1"]), "claude-opus-5-5-high-irm-15-2")
+
+    def test_a_codex_conversation_is_named_from_its_own_model_id(self):
+        at = calendar.timegm((2026, 11, 15, 12, 0, 0))
+        # Codex on Default: gpt-6-astra at xhigh
+        owner, mine = self.orchestrator("codex", agent_names.setting_text("", "codex"), Client(CODEX_LIST, "gpt-6.1-sol"))
+        mine._set_up(agents.KNOWN["codex"], "", "xhigh", None, owner.pick_for("codex", agent_names.setting_text("", "codex")))
+        self.assertEqual((mine.full_model, mine.effort_set), ("gpt-6-astra", "xhigh"))
+        self.assertEqual(agent_names.code_name(mine.full_model, mine.effort_set, time.gmtime(at)),
+                         "gpt-6-astra-xhigh-irm-15-1")
+        # a model with a dot in its id has a hyphen in the name, and is shown by its class
+        sol = agent_names.setting_text("gpt-6.1-sol", "codex", "high")
+        owner, mine = self.orchestrator("codex", sol, Client(CODEX_LIST, "gpt-6-astra"))
+        mine._set_up(agents.KNOWN["codex"], "", "high", None, owner.pick_for("codex", sol))
+        name = agent_names.code_name(mine.full_model, mine.effort_set, time.gmtime(at))
+        self.assertEqual((mine.full_model, name, agent_names.shown_name(name)),
+                         ("gpt-6.1-sol", "gpt-6-1-sol-high-irm-15-1", "sol-15-1"))
+
     def test_a_running_agent_whose_list_lacks_the_pick_is_ended_for_the_next_card(self):
         owner, mine = self.orchestrator("claude", "claude-fable-5-2", Client(FAKE_AGENT.NO_CATALOG, "opus"))
         ended = []
@@ -491,17 +709,99 @@ class SetUp(unittest.TestCase):
         entry = owner.record.get("demo")
         # the code name's model part follows the switch, its date part stays, and the new name is kept in the names
         self.assertEqual((entry["model"], entry["follows"], entry["name"], entry["effort"]),
-                         ("Sonnet 5.5", "claude-sonnet-5-5", "sonnet-irm15", None))
-        self.assertEqual((mine.name, entry["names"]), ("sonnet-irm15", ["sonnet-irm15"]))
+                         ("Sonnet 5.5", "claude-sonnet-5-5", "claude-sonnet-5-5-default-irm-15-1", None))
+        self.assertEqual((entry["model_id"], mine.model_id), ("sonnet", "sonnet"))   # the row's id, kept with its name
+        self.assertEqual((mine.name, entry["names"]),
+                         ("claude-sonnet-5-5-default-irm-15-1", ["claude-sonnet-5-5-default-irm-15-1"]))
         self.assertEqual(mine.word, "sonnet")
         self.assertTrue(mine._follow())                              # taken: nothing more to do
         self.assertEqual(len(mine.client.sets), 1)
+
+    def test_a_switch_records_the_new_rows_id_beside_its_name(self):
+        owner, mine = self.orchestrator("claude", "claude-fable-5-2",
+                                        Client(FAKE_AGENT.CATALOG, "opus", efforts=("low", "high", "xhigh", "max")))
+        with knows_fable():
+            self.assertTrue(mine._follow())
+        entry = owner.record.get("demo")
+        self.assertEqual((entry["model"], entry["model_id"], mine.model_id), ("Fable 5.2", "fable", "fable"))
 
     def test_default_after_a_pick_switches_back_to_facilitators_default(self):
         owner, mine = self.orchestrator("claude", "", Client(CLAUDE_LIST, "haiku"), follows="claude-haiku-5-5")
         self.assertTrue(mine._follow())
         self.assertEqual(mine.client.sets, [("model", "opus"), ("thought_level", "xhigh")])
         self.assertEqual(owner.record.get("demo")["follows"], "")
+
+
+    def test_an_effort_picked_is_set_in_place_of_xhigh(self):
+        text = agent_names.setting_text("", "", "low")
+        owner, mine = self.orchestrator("claude", text, Client(CLAUDE_LIST, "default"))
+        effort = mine._effort(agents.KNOWN["claude"], text, owner.pick_for("claude", text))
+        self.assertEqual(effort, "low")
+        self.assertEqual(mine._set_up(agents.KNOWN["claude"], "", effort, None, None)[:2], ("Opus 5.5", "low"))
+        self.assertEqual(mine.client.sets, [("model", "opus"), ("thought_level", "low")])
+        # none picked: the entry's own xhigh, as before
+        owner, mine = self.orchestrator("claude", "", Client(CLAUDE_LIST, "default"))
+        self.assertEqual(mine._effort(agents.KNOWN["claude"], "", None), "xhigh")
+
+    def test_an_effort_the_model_does_not_accept_is_default(self):
+        # Max is named for GPT-6 Luna alone of the Codex models (agent_names.EFFORT_LEVELS)
+        text = agent_names.setting_text("", "codex", "max")
+        owner, mine = self.orchestrator("codex", text, Client(CODEX_LIST, "gpt-6.1-sol"))
+        self.assertEqual(mine._effort(agents.KNOWN["codex"], text, owner.pick_for("codex", text)), "xhigh")
+        sol = agent_names.setting_text("gpt-6.1-sol", "codex", "max")
+        self.assertEqual(mine._effort(agents.KNOWN["codex"], sol, owner.pick_for("codex", sol)), "xhigh")
+        luna = agent_names.setting_text("gpt-6-luna", "codex", "max")
+        self.assertEqual(mine._effort(agents.KNOWN["codex"], luna, owner.pick_for("codex", luna)), "max")
+        # and one the agent itself does not offer keeps its own, with a line in the log, as it did
+        owner, mine = self.orchestrator("codex", luna, Client(CODEX_LIST + [{"value": "gpt-6-luna", "name": "6 Luna"}],
+                                                              "gpt-6.1-sol", efforts=("low", "high")))
+        mine._set_up(agents.KNOWN["codex"], "", "max", None, owner.pick_for("codex", luna))
+        self.assertEqual(owner.notes, ["the model offers no max effort, so its own default stays (lane demo)"])
+
+    def test_a_change_of_the_effort_alone_sets_it_again_and_takes_the_next_number_of_the_class(self):
+        text = agent_names.setting_text("", "", "high")
+        owner, mine = self.orchestrator("claude", text, Client(CLAUDE_LIST, "opus"))
+        owner.record.update("demo", names=["claude-opus-5-5-xhigh-irm-15-1"])   # given at the start, as the operator does
+        self.assertTrue(mine._follow())
+        self.assertEqual(mine.client.sets, [("model", "opus"), ("thought_level", "high")])
+        entry = owner.record.get("demo")
+        # the effort is in the name, so it is a new name: the next number of the class that day, so the shown names
+        # (opus-15-1, opus-15-2) stay apart
+        self.assertEqual((entry["effort"], entry["follows"], entry["name"]),
+                         ("high", text, "claude-opus-5-5-high-irm-15-2"))
+        self.assertEqual((mine.name, entry["names"], agent_names.shown_name(mine.name)),
+                         ("claude-opus-5-5-high-irm-15-2",
+                          ["claude-opus-5-5-xhigh-irm-15-1", "claude-opus-5-5-high-irm-15-2"], "opus-15-2"))
+        self.assertTrue(mine._follow())                                   # taken: nothing more to do
+        self.assertEqual(len(mine.client.sets), 2)
+        # and back to Default: xhigh, not the level that was recorded, under the next free number
+        owner.setting = ""
+        self.assertTrue(mine._follow())
+        self.assertEqual(mine.client.sets[2:], [("model", "opus"), ("thought_level", "xhigh")])
+        self.assertEqual((owner.record.get("demo")["effort"], owner.record.get("demo")["follows"]), ("xhigh", ""))
+        self.assertEqual(mine.name, "claude-opus-5-5-xhigh-irm-15-3")
+
+    def test_a_change_of_the_effort_alone_keeps_a_name_of_the_form_with_no_effort(self):
+        text = agent_names.setting_text("", "", "high")
+        owner, mine = self.orchestrator("claude", text, Client(CLAUDE_LIST, "opus"), name="opus-irm-15-1")
+        self.assertTrue(mine._follow())
+        entry = owner.record.get("demo")
+        # the effort an older name had is not known, and its class is the same: it keeps its name
+        self.assertEqual((entry["effort"], entry["follows"], entry["name"]), ("high", text, "opus-irm-15-1"))
+        self.assertEqual(mine.name, "opus-irm-15-1")
+
+    def test_a_harness_of_the_other_agent_ends_this_one_for_the_next_card(self):
+        owner, mine = self.orchestrator("claude", agent_names.setting_text("", "codex"), Client(CLAUDE_LIST, "opus"))
+        gone = []
+        owner.switch_off = lambda orchestrator, agent: gone.append(agent) or True
+        mine._nothing_running = lambda: True
+        self.assertFalse(mine._follow())
+        self.assertEqual((gone, mine.client.sets), (["codex"], []))
+        # its own harness is no move at all but the model and effort set again
+        owner, mine = self.orchestrator("claude", agent_names.setting_text("", "claude"), Client(CLAUDE_LIST, "opus"))
+        owner.switch_off = lambda orchestrator, agent: self.fail("moved to " + agent)
+        self.assertTrue(mine._follow())
+        self.assertEqual(mine.client.sets, [("model", "opus"), ("thought_level", "xhigh")])
 
 
 # -- the board's list and the operator's poll -------------------------------------------
@@ -531,11 +831,36 @@ class Board(unittest.TestCase):
         self.addCleanup((self.board.data / "operator" / "agents" / agents.CHOSEN_FILE).unlink)
         self.assertEqual(self.board.call("GET", "/agent-models")[1]["models"], agent_names.model_choices(["codex"]))
 
+    def test_the_lists_hold_the_harnesses_and_efforts_with_the_models(self):
+        status, said = self.board.call("GET", "/agent-models")
+        self.assertEqual(status, 200)
+        self.assertEqual(said, agent_names.choices(["claude", "codex"]))     # setup never asked
+        self.assertEqual([h["name"] for h in said["harnesses"]], ["Default", "Claude Code", "Codex"])
+        self.assertEqual(said["first"], "claude")
+        self.assertEqual([e["name"] for e in said["efforts"]["claude-opus-5-5"]],
+                         ["Default", "Low", "Medium", "High", "Extra high", "Max"])
+        self.assertEqual([e["name"] for e in said["efforts"]["gpt-6.1-sol"]],
+                         ["Default", "Low", "Medium", "High", "Extra high"])
+        agents.write_chosen(self.board.data / "operator", {"claude": False, "codex": True})
+        self.addCleanup((self.board.data / "operator" / "agents" / agents.CHOSEN_FILE).unlink)
+        only = self.board.call("GET", "/agent-models")[1]
+        self.assertEqual(only, agent_names.choices(["codex"]))
+        self.assertEqual(([h["name"] for h in only["harnesses"]], only["first"]), (["Default", "Codex"], "codex"))
+
     def test_the_setting_is_kept_as_a_board_setting(self):
         status, said = self.board.call("POST", "/settings", json.dumps({"agentmodel": "gpt-6-astra"}), page=True)
         self.assertEqual((status, said["values"]["agentmodel"]), (200, "gpt-6-astra"))
         status, said = self.board.call("POST", "/settings", json.dumps({"agentmodel": None}), page=True)
         self.assertNotIn("agentmodel", said["values"])
+
+    def test_the_harness_and_the_effort_are_kept_as_board_settings_too(self):
+        picks = {"agentharness": "codex", "agentmodel": "gpt-6-luna", "agenteffort": "max"}
+        status, said = self.board.call("POST", "/settings", json.dumps(picks), page=True)
+        self.assertEqual((status, {k: said["values"].get(k) for k in picks}), (200, picks))
+        self.assertEqual(self.board.call("GET", "/settings", page=True)[1]["values"]["agentharness"], "codex")
+        status, said = self.board.call("POST", "/settings", json.dumps(dict.fromkeys(picks)), page=True)
+        self.assertEqual(status, 200)
+        self.assertFalse(set(picks) & set(said["values"]))
 
 
 class BoardPin(unittest.TestCase):
@@ -632,6 +957,16 @@ class WhoChooses(unittest.TestCase):
                 self.assertEqual(said["error"], "the board's pages choose the agent model, not an agent")
                 self.assertEqual(self.values(), before)
 
+    def test_an_agents_call_naming_the_harness_or_the_effort_is_refused_and_changes_nothing(self):
+        self.save({"agentharness": "claude", "agenteffort": "low"})
+        before = self.values()
+        for changes in ({"agentharness": "codex"}, {"agenteffort": None}, {"agenteffort": "max", "expletives": "1"}):
+            with self.subTest(changes=changes):
+                status, said = self.board.call("POST", "/settings", json.dumps(changes))
+                self.assertEqual(status, 403, said)
+                self.assertEqual(said["error"], "the board's pages choose the agent model, not an agent")
+                self.assertEqual(self.values(), before)
+
     def test_an_agents_call_without_the_model_is_kept_as_before(self):
         self.addCleanup(self.board.call, "POST", "/settings", json.dumps({"expletives": None}), page=True)
         status, said = self.board.call("POST", "/settings", json.dumps({"expletives": "1"}))
@@ -713,6 +1048,15 @@ class Operator(unittest.TestCase):
         heard = value if agent_names.picked(value) is not None else ""
         self.assertTrue(until(lambda: self.lanes.setting == heard, 20), self.notes[-5:])
 
+    def pick_all(self, model=None, harness=None, effort=None):
+        """The three picks saved as Settings saves them, together, and heard by the operator; with none
+        given, the way they stand when nothing is picked (a test that picks one puts them back after)."""
+        picks = {"agentmodel": model, "agentharness": harness, "agenteffort": effort}
+        status, said = self.board.call("POST", "/settings", json.dumps(picks), page=True)
+        self.assertEqual(status, 200, said)
+        heard = agent_names.setting_text(model, harness, effort)
+        self.assertTrue(until(lambda: self.lanes.setting == heard, 20), (heard, self.lanes.setting, self.notes[-5:]))
+
     def lane(self, name):
         folder = self.allowed / name
         folder.mkdir()
@@ -780,13 +1124,22 @@ class Operator(unittest.TestCase):
                          ("haiku", after["name"], "Haiku 5.5"))
         self.assertEqual((after["agent"], after["session"], after["started"]),
                          (before["agent"], before["session"], before["started"]))
-        self.assertEqual(after["name"], "haiku-" + before["name"].split("-", 1)[1])
+        day = agent_names.date_of(before["name"])
+        self.assertEqual(before["name"], "claude-opus-5-5-xhigh-%s-1" % day)
+        # the model id and effort of the new model, the same day, the first number of its class (Haiku lists no effort)
+        self.assertEqual(after["name"], "claude-haiku-5-5-default-%s-1" % day)
+        self.assertEqual(agent_names.shown_name(after["name"]), "haiku-%s-1" % day[-2:])
         self.assertEqual(after["names"], before["names"] + [after["name"]])
         self.assertEqual(self.board.card(first)["agent"], before["name"])       # an earlier ticket keeps its own
         # the next card tells the agent its new name once
         said = self.seen("claude", second)["prompt"]
-        self.assertTrue(said.startswith("Your code name is now %s, since this conversation now runs on Haiku 5.5.\n\n"
-                                        "Card %s:" % (after["name"], second)), said)
+        self.assertTrue(said.startswith("Your code name is now %s (shown to the person as haiku-%s-1), since this "
+                                        "conversation's model or effort changed: it runs on Haiku 5.5 now. A worker "
+                                        "you start now is named %s/claude-sonnet-5-5-xhigh-%s-1 (haiku-%s-1/sonnet-%s-1 "
+                                        "to the person), its number among the workers you started: count from 1, "
+                                        "never reuse a number, and carry on from the highest number used that day"
+                                        % (after["name"], day[-2:], after["name"], day, day[-2:], day[-2:])), said)
+        self.assertIn("\n\nCard %s: Second" % second, said)
         self.assertEqual(after["told"], {"name": after["name"], "day": before["told"]["day"]})
         third = self.answered(lane, "Third")
         self.assertTrue(self.seen("claude", third)["prompt"].startswith("Card %s:" % third))
@@ -807,7 +1160,8 @@ class Operator(unittest.TestCase):
         self.assertEqual((self.model_seen("codex", second), self.board.card(second)["agent"]), ("gpt-6-astra", after["name"]))
         self.assertIsNone(self.model_seen("codex", first))
         # a new conversation, so a new name with the other agent's class, and the project's names keep both
-        self.assertRegex(after["name"], r"^astra-[0-9a-z]{3}\d{2}$")
+        self.assertRegex(after["name"], r"^gpt-6-astra-xhigh-[0-9a-z]{3}-\d{2}-[1-9]$")
+        self.assertRegex(agent_names.shown_name(after["name"]), r"^astra-\d{2}-[1-9]$")
         self.assertEqual(after["names"], [before_name, after["name"]])
 
     def test_a_picked_model_reaches_the_agents_start(self):
@@ -826,6 +1180,81 @@ class Operator(unittest.TestCase):
         self.assertEqual((self.model_seen("codex", card), self.board.card(card)["agent"]),
                          ("gpt-6.1-sol", self.entry(lane)["name"]))
 
+    def test_a_harness_picked_with_default_for_its_model_starts_that_agent_on_its_default_model(self):
+        self.addCleanup(self.pick_all)
+        self.pick_all(harness="codex")
+        # one harness for the board: every project's agent is Codex, on Codex's own default model at xhigh
+        for name in ("harness-a", "harness-b"):
+            lane = self.lane(name)
+            card = self.answered(lane, "First")
+            entry = self.entry(lane)
+            self.assertEqual((entry["agent"], entry["model"], entry["effort"], entry["follows"]),
+                             ("codex", "6 Astra", "xhigh", "|codex|"), name)
+            self.assertEqual((self.model_seen("codex", card), self.board.card(card)["agent"]),
+                             ("gpt-6-astra", entry["name"]), name)
+
+    def test_a_harness_picked_takes_a_model_of_the_other_harness_as_default(self):
+        self.addCleanup(self.pick_all)
+        self.pick_all(model="claude-haiku-5-5", harness="codex")
+        lane = self.lane("harness-wins")
+        card = self.answered(lane, "First")
+        entry = self.entry(lane)
+        self.assertEqual((entry["agent"], entry["model"]), ("codex", "6 Astra"))
+        self.assertEqual(self.model_seen("codex", card), "gpt-6-astra")
+
+    def test_a_harness_and_model_of_it_start_that_agent_on_that_model_at_the_effort_picked(self):
+        self.addCleanup(self.pick_all)
+        self.pick_all(model="gpt-6.1-sol", harness="codex", effort="low")
+        lane = self.lane("harness-model-effort")
+        card = self.answered(lane, "First")
+        entry = self.entry(lane)
+        self.assertEqual((entry["agent"], entry["model"], entry["effort"], entry["follows"]),
+                         ("codex", "6.1 Sol", "low", "gpt-6.1-sol|codex|low"))
+        seen = self.seen("codex", card)
+        self.assertEqual((seen["model"], seen["effort"]), ("gpt-6.1-sol", "low"))
+
+    def test_changing_the_harness_moves_a_project_as_picking_a_model_of_the_other_agent_does(self):
+        self.addCleanup(self.pick_all)
+        self.pick_all()
+        lane = self.lane("harness-moves")
+        self.answered(lane, "First")
+        self.assertEqual(self.entry(lane)["agent"], "claude")
+        self.pick_all(harness="codex")
+        self.assertTrue(until(lambda: lane not in self.lanes.running(), 20), self.notes[-5:])
+        self.assertEqual(self.entry(lane)["state"], "off")
+        second = self.answered(lane, "Second")
+        after = self.entry(lane)
+        self.assertEqual((after["agent"], after["model"], after["follows"]), ("codex", "6 Astra", "|codex|"))
+        self.assertEqual(self.model_seen("codex", second), "gpt-6-astra")
+
+    def test_an_effort_picked_reaches_the_agent_and_a_change_takes_hold_from_the_next_card(self):
+        self.addCleanup(self.pick_all)
+        self.pick_all(effort="low")
+        lane = self.lane("effort-picked")
+        first = self.answered(lane, "First")
+        before = self.entry(lane)
+        self.assertEqual((before["agent"], before["effort"], before["follows"]), ("claude", "low", "||low"))
+        self.assertEqual((self.seen("claude", first)["model"], self.seen("claude", first)["effort"]), ("opus", "low"))
+        self.pick_all(effort="high")
+        self.assertTrue(until(lambda: self.entry(lane).get("follows") == "||high", 20), self.notes[-5:])
+        second = self.answered(lane, "Second")
+        after = self.entry(lane)
+        self.assertEqual((after["session"], after["started"], after["effort"]), (before["session"], before["started"], "high"))
+        self.assertEqual(self.seen("claude", second)["effort"], "high")
+        # Default is xhigh, not the level that was kept
+        self.pick_all()
+        self.assertTrue(until(lambda: self.entry(lane).get("follows") == "", 20), self.notes[-5:])
+        third = self.answered(lane, "Third")
+        self.assertEqual((self.seen("claude", third)["effort"], self.entry(lane)["effort"]), ("xhigh", "xhigh"))
+
+    def test_an_effort_the_model_does_not_accept_is_not_set(self):
+        # Max is not a level of GPT-6 Astra, Codex's default (the fake agent would take it)
+        self.addCleanup(self.pick_all)
+        self.pick_all(harness="codex", effort="max")
+        lane = self.lane("effort-refused")
+        card = self.answered(lane, "First")
+        self.assertEqual((self.entry(lane)["agent"], self.seen("codex", card)["effort"]), ("codex", "xhigh"))
+
     def test_fable_5_2_runs_at_xhigh_where_the_agent_lists_it_and_a_pick_up_takes_the_setting(self):
         # the Claude agent's list with its model catalog on; the agent goes off, then Fable 5.2 is picked
         self.use_env("claude", FAKE_ACP_MODELS="catalog", FAKE_ACP_WAY="resume")
@@ -840,7 +1269,7 @@ class Operator(unittest.TestCase):
         after = self.entry(lane)
         self.assertEqual((after["session"], after["state"], after["model"], after["effort"], after["follows"]),
                          (before["session"], "running", "Fable 5.2", "xhigh", "claude-fable-5-2"))
-        self.assertEqual(after["name"], "fable-" + before["name"].split("-", 1)[1])
+        self.assertEqual(after["name"], "claude-fable-5-2-xhigh-%s-1" % agent_names.date_of(before["name"]))
         seen = self.seen("claude", second)
         self.assertEqual((seen["model"], seen["effort"], seen["mode"], self.board.card(second)["agent"]),
                          ("fable", "xhigh", "auto", after["name"]))
@@ -866,7 +1295,7 @@ class Operator(unittest.TestCase):
         after = self.entry(lane)
         self.assertEqual((after["session"], after["state"], after["model"], after["effort"], after["follows"]),
                          (before["session"], "running", "Fable 5.2", "xhigh", "claude-fable-5-2"))
-        self.assertEqual(after["name"], "fable-" + before["name"].split("-", 1)[1])
+        self.assertEqual(after["name"], "claude-fable-5-2-xhigh-%s-1" % agent_names.date_of(before["name"]))
         seen = self.seen("claude", second)
         self.assertEqual((seen["model"], seen["effort"], seen["mode"], self.board.card(second)["agent"]),
                          ("claude-fable-5-2", "xhigh", "auto", after["name"]))

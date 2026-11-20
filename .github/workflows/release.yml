@@ -6,13 +6,16 @@ name: release
 #   a real release   pushing a tag vMAJOR.MINOR.PATCH on a commit a release key
 #                    signed (app/update-signers). Two approvals in the `release`
 #                    environment: the first before anything is built or signed
-#                    (job `sign`), then a DRAFT release for the tag holding exactly
-#                    two disk images, each under two names: Facilitator.dmg (Apple
-#                    silicon) and Facilitator-intel.dmg (Intel), whose fixed names the
-#                    README's .../releases/latest/download/<name> links need, and the
-#                    same two files as Facilitator-<version>.dmg and
+#                    (job `sign`), then a DRAFT release for the tag holding the disk
+#                    images of every kind of Mac that disk_image_chips in
+#                    app/release-feed.json lists (today Apple silicon and Intel), each
+#                    under two names: Facilitator.dmg and Facilitator-intel.dmg, whose
+#                    fixed names the README's .../releases/latest/download/<name> links
+#                    need, and the same files as Facilitator-<version>.dmg and
 #                    Facilitator-<version>-intel.dmg, which the board's own app
-#                    download (app/app_download.py) looks for by version; the signed Intel app is
+#                    download (app/app_download.py) looks for by version. Before
+#                    anything is drafted, .github/scripts/release_images.py stops the run
+#                    when a listed kind lacks either of its two images; the signed Intel app is
 #                    checked on an Intel runner; and the second approval, before the
 #                    four files the installed apps read to update themselves are
 #                    replaced on the pre-release tagged `updates` (job `feed`), which
@@ -169,6 +172,16 @@ jobs:
           npm --prefix desktop/electron run fetch-electron
           npm --prefix desktop/electron run fetch-electron -- --arch x64
 
+      - name: Make the build's Python (data/.venv)
+        # build.mjs makes the app's icons with scripts that run on data/.venv/bin/python3,
+        # and data/ is not in a fresh checkout. Nothing but the standard library is
+        # needed (sips and iconutil are the runner's own), so it holds no packages
+        run: |
+          set -euo pipefail
+          uv python install --no-bin 3.14
+          uv venv --managed-python --python 3.14 data/.venv
+          data/.venv/bin/python3 -c "import json, shutil, subprocess; print('python ok')"
+
       - name: Build the app for both chips (no identity yet)
         run: |
           set -euo pipefail
@@ -247,12 +260,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p files/disk-images files/updates
-          cp "desktop/electron/out/dist-arm64/Facilitator-$VERSION.dmg" "desktop/electron/out/dist-x64/Facilitator-$VERSION-intel.dmg" files/disk-images/
-          # GitHub serves releases/latest/download/<name> only for a fixed name, so each
-          # image is also uploaded without the version in it (the README links to these);
-          # the versioned names stay because app/app_download.py finds the image by them
-          cp "files/disk-images/Facilitator-$VERSION.dmg" files/disk-images/Facilitator.dmg
-          cp "files/disk-images/Facilitator-$VERSION-intel.dmg" files/disk-images/Facilitator-intel.dmg
+          # one image for each kind of Mac disk_image_chips lists, under the versioned name
+          # (app/app_download.py finds the image by it) and under a fixed one, since GitHub
+          # serves releases/latest/download/<name> only for a fixed name (the README links
+          # to those). The script makes both names; it stops on a build with no image
+          python3 -I .github/scripts/release_images.py gather --version "$VERSION" --dist desktop/electron/out --out files/disk-images
           for arch in arm64 x64; do
             cp "desktop/electron/out/dist-$arch/Facilitator-darwin-$arch.zip" "desktop/electron/out/dist-$arch/Facilitator-darwin-$arch.json" files/updates/
           done
@@ -262,6 +274,13 @@ jobs:
           cat files/updates/SHA256SUMS
           { echo "sums<<SUMS_END"; cat files/updates/SHA256SUMS; echo "SUMS_END"; } >> "$GITHUB_OUTPUT"
           ls -l files/disk-images files/updates
+
+      - name: Check every listed kind of Mac has its disk images
+        # The one list is disk_image_chips in app/release-feed.json. A board that moves
+        # into the app asks GitHub for the release's image by its versioned name and
+        # fails the download when it is not there, so a run that lacks one stops here,
+        # before any draft is made. The draft steps below upload what the same script lists
+        run: python3 -I .github/scripts/release_images.py check --version "$VERSION" --dir files/disk-images
 
       - name: Staging draft for the update files
         id: staging
@@ -284,16 +303,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "" \
-            "files/disk-images/Facilitator.dmg" "files/disk-images/Facilitator-intel.dmg" \
-            "files/disk-images/Facilitator-$VERSION.dmg" "files/disk-images/Facilitator-$VERSION-intel.dmg"
+          # the files the check names, two for each listed kind of Mac (none has a space in its name)
+          images=$(python3 -I .github/scripts/release_images.py files --version "$VERSION" --dir files/disk-images)
+          # shellcheck disable=SC2086
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "" $images
           {
             echo "### Release $GITHUB_REF_NAME"
-            echo "A draft with the two disk images is waiting: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases"
+            echo "A draft with the disk images is waiting: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases"
             echo "The Intel check runs next. Then the run waits for the second approval, which makes installed apps update."
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Practice run, a draft with the two disk images
+      - name: Practice run, a draft with the disk images
         if: ${{ env.PRACTICE == 'true' }}
         # Nothing public: a draft release (seen only by people with write access;
         # its tag is not made until a draft is published), never `updates`
@@ -302,14 +322,14 @@ jobs:
         run: |
           set -euo pipefail
           name="practice-$VERSION-run$GITHUB_RUN_NUMBER"
+          images=$(python3 -I .github/scripts/release_images.py files --version "$VERSION" --dir files/disk-images)
+          # shellcheck disable=SC2086
           gh release create "$name" --draft --target "$GITHUB_SHA" --title "Practice build $VERSION (run $GITHUB_RUN_NUMBER)" \
-            --notes "A practice build, signed and notarized as a release is. Not for release: delete this draft when done." \
-            "files/disk-images/Facilitator.dmg" "files/disk-images/Facilitator-intel.dmg" \
-            "files/disk-images/Facilitator-$VERSION.dmg" "files/disk-images/Facilitator-$VERSION-intel.dmg"
+            --notes "A practice build, signed and notarized as a release is. Not for release: delete this draft when done." $images
           {
             echo "### Practice build $VERSION"
             echo "Not published and the \`updates\` release was not touched."
-            echo "Download the two disk images from the draft release \`$name\`, under Releases on the repository page (only people with write access see drafts):"
+            echo "Download the disk images from the draft release \`$name\`, under Releases on the repository page (only people with write access see drafts):"
             echo "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases"
             echo "Delete the draft when the testing is done."
           } >> "$GITHUB_STEP_SUMMARY"

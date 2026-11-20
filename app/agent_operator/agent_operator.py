@@ -97,7 +97,11 @@ run ended, ready, or failed and why. Before each poll it looks for a copy a pull
 moved the pin of while it ran, and downloads that ahead the same way
 (lanes.Lanes.look_for_missing). While they download, each poll asks the
 board to hold it SETUP_HOLD seconds at most, so the board hears how far they are
-every second; the board's pages cover the board until they are done. An answer
+every second; the board's pages cover the board until they are done. Only a
+first setup is told: a copy of an agent that has an older working copy on disk (a
+new pin after an update) is downloaded without a word to the board, and the
+agents start and come back on the older copy meanwhile and after a failed
+download, which the next operator start tries again. An answer
 saying setup "again", which the board sends once the person asks after a
 failure, starts the downloads again.
 
@@ -163,7 +167,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "45"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "49"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
                                 # the app puts in its folder; one before it kept them in the app's agent host
@@ -663,10 +667,10 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
         if lanes is not None:
             if mac and said.get("setup") == "again":
                 lanes.finish_installs()     # the person asked for the downloads that failed to be tried again
-            # the agent model setting first, so the starts below take it (lanes.py), and the
-            # auto-handoff threshold with it
+            # the agent model setting first (the model, and the harness and effort an answer of a newer
+            # board carries), so the starts below take it (lanes.py), and the auto-handoff threshold with it
             if "model" in said:
-                lanes.follow(said.get("model"))
+                lanes.follow(said.get("model"), said.get("harness"), said.get("effort"))
             if "handoff" in said:
                 lanes.follow_handoff(said.get("handoff"))
             # the folder of each of this Mac's lanes, in an answer that names them (an older board's does not): an
@@ -975,6 +979,9 @@ def unsigned(answers, folder):
         if there and why is None:
             continue
         label = entry["label"]
+        if why:
+            # in Terminal there is no Settings to sign in from: the command is the fix
+            why = why.replace(agents.CLAUDE_FIX, agents.CLAUDE_FIX_TERMINAL).replace(agents.CODEX_FIX, agents.CODEX_FIX_TERMINAL)
         lines.append(why + " Then run setup again." if there else
                      "%s is not signed in on this machine. Sign in to %s, then run setup again." % (label, label))
     return lines

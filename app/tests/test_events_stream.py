@@ -77,8 +77,8 @@ WIDGET_PAGE = b"<!doctype html><p>a widget</p><script>facilitator.ready()</scrip
 #   frame   the lean reading's own framing, worked out from the revision the
 #           page names
 DESK = {
-    "saved": {"boxes", "rev", "pwds", "projects", "folderTrouble", "busy", "queued", "title", "tabs", "everListened",
-              "workspaces", "pages", "quicknotes"},
+    "saved": {"boxes", "rev", "pwds", "projects", "trustedLanes", "folderTrouble", "busy", "queued", "title", "tabs",
+              "everListened", "workspaces", "pages", "quicknotes"},
     "marked": {"settingsRev", "remote", "phoneOff", "listening", "agents", "onboarding", "update", "setup", "agentTyping",
                "speech", "crashes", "checks", "code", "appMove"},
     "clock": {"now", "listenerGap"},
@@ -89,12 +89,12 @@ DESK_CARD = {
     "saved": {"id", "bucket", "title", "reply", "replyFull", "replyShort", "done", "replies", "olderReplies",
               "ball", "docked", "parked", "dockedTs", "parkedTs", "doneTs", "ts", "context", "project", "pending",
               "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingStates", "notedTexts", "ws",
-              "task", "worktree", "agentTs", "agent", "replyKind", "replyId", "replyTs", "answered", "seen", "turnTs",
-              "engine", "writing", "state", "testing", "queuePos", "magic", "asks", "replyRefs"},
+              "task", "worktree", "agentTs", "agent", "agentShown", "replyKind", "replyId", "replyTs", "answered", "seen", "turnTs",
+              "engine", "writing", "state", "greenTs", "testing", "queuePos", "magic", "asks", "replyRefs"},
     "swept": {"bg"},
 }
 PHONE_READING = {
-    "saved": {"rev", "title", "tabs", "pwds", "projects", "folderTrouble", "boxes", "ops"},
+    "saved": {"rev", "title", "tabs", "pwds", "projects", "trustedLanes", "folderTrouble", "boxes", "ops"},
     "marked": {"version", "page", "live", "speech"},
     "clock": {"now"},
     "run": {"incidentSchema"},
@@ -108,7 +108,7 @@ PHONE_CARD = {
     "saved": {"id", "bucket", "title", "replyFull", "done", "replies", "olderReplies", "ball", "docked",
               "dockedTs", "parked", "ts", "project", "parkedTs", "doneTs", "pending", "pendingTexts",
               "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingStates", "notedTexts", "agentTs", "agent",
-              "seen", "turnTs", "replyKind", "replyId", "replyTs", "answered", "writing", "state", "magic",
+              "agentShown", "seen", "turnTs", "replyKind", "replyId", "replyTs", "answered", "writing", "state", "greenTs", "magic",
               "testing", "queuePos", "asks", "replyRefs"},
     "swept": {"bg"},
 }
