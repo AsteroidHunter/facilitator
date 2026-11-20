@@ -177,7 +177,7 @@ class Base(unittest.TestCase):
         self.assertEqual(status, 200, (path, query, said))
         return said
 
-    def wait(self):
+    def wait(self, ack=True):
         """What the lane's listener is handed, the connection held open until
         the board has answered."""
         async def listen():
@@ -190,6 +190,9 @@ class Base(unittest.TestCase):
                 done.set()
         status, got = asyncio.run(listen())
         self.assertEqual(status, 200, got)
+        # a claim paints its card green once confirmed (server.py: _claim_paints)
+        if ack and got.get("ack"):
+            self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         return got
 
     def answer(self, got, words=b"Handled it."):
@@ -1052,7 +1055,7 @@ class Filed(Base):
     def test_a_hand_off_taken_back_leaves_the_card_where_it_was_put(self):
         self.file_after_writing("m1", "done")
         filed_at = self.saved("m1")["done_ts"]
-        self.wait()
+        self.wait(ack=False)
         # the claim was never confirmed: after the grace the card goes back to the queue, in its section
         with S._lock:
             S._state["ack"]["facilitator"]["ts"] -= S.ACK_GRACE + 1

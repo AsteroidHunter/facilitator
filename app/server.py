@@ -6821,6 +6821,23 @@ def _green_now(b: dict) -> bool:
     return _flag_live(b) or _state["busy"].get(b.get("project", "facilitator")) == b["id"]
 
 
+def _claim_paints(b: dict) -> bool:
+    """Whether the lane's claim on the card paints it green and marks it as
+    held (the mask in _shown, and the reading's writing). The claim paints
+    only once POST /ack confirmed it, so the green and Delivered's flip to read
+    land in the same save; a claim still unconfirmed leaves the card as it was.
+    A card whose working flag is live is green from its own work and stays so
+    through any claim, confirmed or not. A claim with no ack record (state
+    older than confirmed delivery) counts as confirmed. _green_now is the other
+    question, whether the lane holds the card at all, and is not changed.
+    Callers hold _lock."""
+    lane = b.get("project", "facilitator")
+    if _state["busy"].get(lane) != b["id"]:
+        return False
+    rec = (_state.get("ack") or {}).get(lane)
+    return _flag_live(b) or not rec or rec.get("box") != b["id"] or bool(rec.get("confirmed"))
+
+
 def _green_shown(b: dict) -> bool:
     """Whether the pages paint the card green: their ticketGreen, read from the
     board's own facts. A card in Done or Deferred is green only while its work
@@ -6828,7 +6845,7 @@ def _green_shown(b: dict) -> bool:
     is green in the state it is shown in, working or note (_shown), which
     includes the card the lane holds. Callers hold _lock."""
     if b["done"] or b.get("parked", False):
-        return _green_now(b)
+        return _flag_live(b) or _claim_paints(b)
     return _shown(b) in ("working", "note")
 
 
@@ -7020,7 +7037,7 @@ def _shown(b: dict) -> str:
     the page to paint with working's green. Docked adds no mask: it keeps these
     colors, and an older page that ignores the flag still puts it in Doing."""
     s = ("done" if b["done"] else "parked" if b.get("parked", False)
-         else "working" if _state["busy"].get(b.get("project", "facilitator")) == b["id"]
+         else "working" if _claim_paints(b)
          else b["state"])
     return {"deferred": "working", "rest": "queued"}.get(s, s)
 
@@ -8289,7 +8306,7 @@ def _phone_box(b: dict) -> dict:
         "replyId": b.get("reply_id", ""),
         "replyTs": b.get("reply_ts", 0),
         "answered": _answered_out(b.get("answered"), b.get("project", "facilitator")),
-        "writing": _state["busy"].get(lane) == b["id"],
+        "writing": _claim_paints(b),
         "bg": _flag_live(b), "state": _shown(b),
         # when the card turned green, 0 while it is not: the pages show the time
         # since it, in place of the spinner, after the spinner's first two minutes
@@ -8667,7 +8684,7 @@ def _ui_state() -> dict:
                 "turnTs": b.get("turn_ts", 0),
                 **_sound_reading(b),
                 "engine": b.get("engine", "claude"),
-                "writing": st["busy"].get(b.get("project", "facilitator")) == b["id"],
+                "writing": _claim_paints(b),
                 # green only while the flag is up and the lane's agent is
                 # in touch: an agent that stopped cannot keep a card green
                 "bg": _flag_live(b),
