@@ -164,7 +164,9 @@ end_turn without one while later prompts were open keeps those prompts' turns
 The client also keeps what the operator needs to tell whether the agent is
 quiet (Lanes: an agent goes off after QUIET_SECONDS with nothing running): the
 tool calls seen starting whose end has not come (open_calls, a subagent's and a
-background terminal's included), when the last session/update came (idle_seconds),
+background terminal's included; open_call_tags names the turn each was started in,
+so a command that runs on after its turn is known for its card, which the card
+list the operator tells the board is made of), when the last session/update came (idle_seconds),
 and, for an agent whose background shells it is not told the end of, the
 processes below it (by parent process id, so a shell in a session of its own counts) that were not there when it was ready (mark_ready,
 new_processes) and are its work. A process is work when the one at the head
@@ -1798,6 +1800,17 @@ class Client:
                 return len(self._open)
             idents = list(self._open)
         return sum(1 for ident in idents if self._worker_of(ident) is None)
+
+    def open_call_tags(self, workers=True):
+        """The tag of the turn each tool call that was seen starting and not
+        ending was started in (None when that is not known, as for a call
+        started with no turn open), one for each call, oldest first: what says
+        which card a command that runs on after its turn is for (open_calls
+        counts them). workers=False leaves out a worker's own steps (and those
+        of subagents below it), as open_calls does."""
+        with self._lock:
+            tags = [(ident, self._tags.get(ident)) for ident in self._open]
+        return [tag for ident, tag in tags if workers or self._worker_of(ident) is None]
 
     def idle_seconds(self):
         """Seconds since the agent's last session/update (or since it was ready)."""

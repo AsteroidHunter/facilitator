@@ -1,0 +1,1349 @@
+"""The operator, not the agent, says which cards are green: each lane's operator tells the
+board, whole, which of the lane's cards have work running (POST /live-work), at every change
+and every 30 seconds, and the board makes exactly those cards' flags up. A turn the lane holds
+the claim for is not on the list (the claim keeps its card green), and a card showing a request
+for the person's OK comes off it, so it is the person's turn.
+
+  routes     /live-work is sealed for this Mac's operator and let through the agent door by
+             project=, and counts as the lane in touch
+  board      the list raises each named card of the lane and lowers every other one, handing
+             over a deferred turn; other lanes, unknown ids and binned cards are left alone; a
+             lost message is mended by the next, a late or repeated one is stale; a listed card
+             in Deferred comes to Doing and a claimed one stays; /working changes nothing on a
+             lane with a list and works as before on any other; the agent's move of a listed
+             green card is held and made when it leaves the list; a list lapses LANE_QUIET after
+             the last one; a restart keeps the saved flags until the first list; a server's list
+             comes through its door, for its own lane
+  acp        the tags of the tool calls still open, which say which card a command that runs on
+             after its turn is for
+  card list  what each Orchestrator puts on its lane's list (live_cards), with a scripted board
+  sender     what Lanes tells the board and when (a join at once, a drop after the settle
+             second, every lane each round, seq up and run kept, an older board, resend, flush,
+             close), with a scripted board
+  operator   end to end, the real operator and the scripted agent (fixtures/fake_acp_agent.py,
+             FAKE_ACP_WORKERS) on a scratch board with its lock on, the cards sampled every
+             0.1 second: a quick answer, a worker on the same card, a worker tied to another
+             card, the person's words on a card while its worker runs, a worker's request for an OK, an
+             agent that still calls /working, a restart of the board with a worker running
+  codex      a subagent thread tied to a card, and a command still running after its turn,
+             keep their card green until the told result is posted
+
+    python3 -B -m unittest tests/test_operator_green.py -v
+"""
+
+import asyncio
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.parse
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parent / "agent_operator"))
+
+import acp  # noqa: E402
+import agent_operator  # noqa: E402
+import cards  # noqa: E402
+import lanes  # noqa: E402
+import operator_link  # noqa: E402
+import test_lane_green as L  # noqa: E402
+from scratch_board import WindowBoard, until, untimed  # noqa: E402
+from test_operator_codex import codex_entry  # noqa: E402
+
+S = L.S
+FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
+NAME = "opus-irm-19-1"
+RUN = "9f2c4e1a7b3d5f60"
+OPERATOR = {**L.CURL, "x-facilitator-nonce": "ab" * 16}
+AGENT_ONLY = {"error": "only the lane's agent asks this"}
+MINUTE = 60.0
+
+
+def forget_lists():
+    """The lists of cards with work running the board holds, which a board from before them has none of."""
+    getattr(S, "_live_work", {}).clear()
+
+
+def tearDownModule():
+    shutil.rmtree(L.LOGS, ignore_errors=True)
+
+
+async def ask(app, method, path, query="", body=b"", headers=None, remote=None):
+    """One request through app: (status, answer). remote is what the agent door puts on a request of a server's lane."""
+    sent, given = [], [False]
+
+    async def receive():
+        if not given[0]:
+            given[0] = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.Event().wait()
+
+    async def send(message):
+        sent.append(message)
+
+    scope = L.scope_of(method, path, query, headers, server=operator_link.SERVER_MARK if remote else None)
+    if remote:
+        scope["facilitator.remote"] = remote
+    await app(scope, receive, send)
+    status = next((m["status"] for m in sent if m["type"] == "http.response.start"), None)
+    data = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    try:
+        return status, json.loads(data) if data else None
+    except ValueError:
+        return status, data
+
+
+class Routes(unittest.TestCase):
+    def test_sealed_for_this_macs_operator_and_let_through_the_door_by_project(self):
+        self.assertIn(("POST", "/live-work"), operator_link.SEALED_ROUTES)
+        self.assertEqual(operator_link.AGENT_ROUTES[("POST", "/live-work")], "project")
+        self.assertEqual(S.LANE_ROUTES["/live-work"], "project")
+        [found] = [r for r in S.ROUTES if getattr(r, "path", None) == "/live-work"]
+        self.assertEqual(found.methods, {"POST"})
+        self.assertIn("/live-work", operator_link.KNOWN_ROUTES)
+
+    def test_the_operator_is_of_a_later_version(self):
+        self.assertEqual(agent_operator.VERSION, "50")
+
+
+class BoardSide(unittest.TestCase):
+    """The board's own application with the lane's clock in the test's hands, three lanes: facilitator (m1, m2, m5),
+    demo, a project of the paired server lab (m3), and side, a project of this Mac (m4)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="operator-green-run-")).resolve()
+        (self.dir / "seed.json").write_text(json.dumps({"title": "operator green", "items": [
+            {"id": "m1", "bucket": "meta", "title": "Working card", "project": "facilitator"},
+            {"id": "m2", "bucket": "meta", "title": "Another card", "project": "facilitator"},
+            {"id": "m3", "bucket": "meta", "title": "Demo card", "project": "demo"},
+            {"id": "m4", "bucket": "meta", "title": "Side card", "project": "side"},
+            {"id": "m5", "bucket": "meta", "title": "Binned card", "project": "facilitator"},
+        ]}))
+        self.paths = mock.patch.multiple(
+            S, STATE_PATH=self.dir / "state.json", TRANSCRIPT_PATH=self.dir / "transcript.jsonl",
+            SEED_PATH=self.dir / "seed.json", MAGIC_DIR=self.dir / "magic-boxes",
+            UPLOADS=self.dir / "uploads", OLD_UPLOADS=self.dir / "uploads-old",
+            SETTINGS_PATH=self.dir / "settings.json", PROFILE_PATH=self.dir / "profile.json", TYPING_HOLD=0.0)
+        self.paths.start()
+        self.now = 1_000_000.0
+        self.clock = mock.patch.object(S, "_lane_now", lambda: self.now)
+        self.clock.start()
+        self.start = S._lane_start
+        S._lane_start = self.now
+        S._lane_heard.clear()
+        forget_lists()
+        self.pushed = []
+        self.push = mock.patch.object(S, "_push_turn", lambda bid: self.pushed.append(bid))
+        self.push.start()
+        self.restart()
+        self.seqs = {}
+
+    def restart(self):
+        """The board as it is when it starts: its state read from the disk, nothing in its memory."""
+        forget_lists()
+        S._lane_heard.clear()
+        S._lane_start = self.now
+        S._load()
+        S._state["projects"] = [{"id": "demo", "name": "demo", "dir": "/home/you/demo", "server": "lab"},
+                                {"id": "side", "name": "side", "dir": "/home/you/side"}]
+        for lane in ("demo", "side"):
+            S._register_lane(lane)
+            for field, empty in (("busy", None), ("claimed", []), ("busy_ts", 0.0), ("ack", None)):
+                S._state[field].setdefault(lane, empty)
+        for lane in S.LANES:
+            S._waiters[lane] = 0
+            S._last_wait[lane] = 0.0
+        S._state["push_subs"] = [{"endpoint": "https://push.example/1"}]
+        S._save()
+        self.app = S.build_app()
+
+    def tearDown(self):
+        self.clock.stop()
+        self.push.stop()
+        self.paths.stop()
+        S._lane_start = self.start
+        S._lane_heard.clear()
+        forget_lists()
+        if S._remote is not None:
+            S._remote.stop()
+            S._remote = None
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    # -- helpers
+    def run_(self, coro):
+        return asyncio.run(coro)
+
+    def agent(self, method, path, query="", body=b"", headers=None, remote=None):
+        return self.run_(ask(self.app, method, path, query, body, headers or L.CURL, remote))
+
+    def page(self, method, path, query="", body=b""):
+        return self.run_(ask(self.app, method, path, query, body,
+                             L.PAGE_READ if method == "GET" else L.PAGE_WRITE))
+
+    def live(self, cards_, project="facilitator", seq=None, run=RUN, headers=None, remote=None, body=None):
+        """The operator's list for a lane, the next seq unless seq says one."""
+        self.seqs[project] = self.seqs.get(project, 0) + 1 if seq is None else seq
+        sent = body if body is not None else json.dumps({"run": run, "seq": self.seqs[project], "cards": cards_}).encode()
+        return self.agent("POST", "/live-work", "project=" + project, sent, headers or OPERATOR, remote)
+
+    def later(self, seconds):
+        self.now += seconds
+
+    def card(self, bid):
+        status, board = self.page("GET", "/state")
+        self.assertEqual(status, 200)
+        return next(b for b in board["boxes"] if b["id"] == bid)
+
+    def colour(self, bid="m1"):
+        b = self.card(bid)
+        return b["state"], b["bg"]
+
+    def flag(self, bid):
+        return S._box(bid).get("flag", False)
+
+    def old_flag(self, bid):
+        """The agent's own call, from before the list, on a lane with none."""
+        self.assertEqual(self.agent("POST", "/working", f"box={bid}&v=1"), (200, {"ok": True}))
+
+    def reply(self, bid, words=b"Halfway there"):
+        self.assertEqual(self.agent("POST", "/reply", f"box={bid}", words)[0], 200)
+
+    def pushes(self):
+        until_ = time.monotonic() + 1.0
+        while time.monotonic() < until_:
+            time.sleep(0.05)
+        return list(self.pushed)
+
+    # -- who may send it
+    def test_a_page_is_refused(self):
+        self.assertEqual(self.run_(ask(self.app, "POST", "/live-work", "project=facilitator",
+                                       json.dumps({"run": RUN, "seq": 1, "cards": []}).encode(), L.PAGE_WRITE)),
+                         (403, AGENT_ONLY))
+
+    def test_an_agent_without_the_operators_mark_is_refused_while_the_board_asks_for_its_key(self):
+        # the key is held by the caller (a copy of the board's lock): it is an agent, and not the operator
+        with mock.patch.object(S, "_board_lock", True), mock.patch.object(S, "_keyed", lambda scope: True):
+            status, said = self.live([], headers=L.CURL)
+            self.assertEqual(status, 403, said)
+            self.assertIn("only Facilitator's operator", said["error"])
+            self.assertEqual(self.flag("m1"), False)
+            self.assertEqual(self.live([])[0], 200)
+
+    def test_the_call_counts_as_the_lane_in_touch(self):
+        self.assertEqual(self.live(["m1"])[0], 200)
+        self.assertIn("facilitator", S._lane_heard)
+
+    def test_a_call_that_names_no_project_a_project_not_on_the_board_or_a_body_of_another_shape_is_refused(self):
+        words = json.dumps({"run": RUN, "seq": 1, "cards": []}).encode()
+        self.assertEqual(self.agent("POST", "/live-work", "", words, OPERATOR),
+                         (400, {"error": "name your project with project=YOURLANE"}))
+        self.assertEqual(self.live([], project="nowhere"),
+                         (400, {"error": "there is no project nowhere on this board"}))
+        for body in (b"", b"not json", b"[]", b'{"run": "9f2c4e1a7b3d5f60", "seq": 1}',
+                     json.dumps({"run": "short", "seq": 1, "cards": []}).encode(),
+                     json.dumps({"run": "G" * 16, "seq": 1, "cards": []}).encode(),
+                     json.dumps({"run": "a" * 65, "seq": 1, "cards": []}).encode(),
+                     json.dumps({"run": RUN, "seq": 0, "cards": []}).encode(),
+                     json.dumps({"run": RUN, "seq": "2", "cards": []}).encode(),
+                     json.dumps({"run": RUN, "seq": True, "cards": []}).encode(),
+                     json.dumps({"run": RUN, "seq": 1, "cards": "m1"}).encode(),
+                     json.dumps({"run": RUN, "seq": 1, "cards": [1]}).encode(),
+                     json.dumps({"run": RUN, "seq": 1, "cards": [""]}).encode()):
+            status, said = self.live(None, body=body)
+            self.assertEqual(status, 400, (body, said))
+        status, said = self.live(None, body=json.dumps({"run": RUN, "seq": 1, "cards": ["m%d" % n for n in
+                                                                                       range(501)]}).encode())
+        self.assertEqual((status, said), (400, {"error": "cards names at most 500 cards"}))
+        # 500 are taken (the ones on the board are answered)
+        status, said = self.live(None, body=json.dumps({"run": RUN, "seq": 1, "cards": ["m%d" % n for n in
+                                                                                       range(500)]}).encode())
+        self.assertEqual(status, 200, said)
+        self.assertEqual(said["cards"], ["m1", "m2", "m5"])
+
+    # -- the list raises and lowers
+    def test_a_list_raises_each_named_card_of_the_lane_and_lowers_every_other_card_of_it(self):
+        self.old_flag("m1")
+        self.reply("m1")
+        self.old_flag("m4")
+        self.assertEqual(S._box("m1")["state"], "deferred")
+        self.assertFalse(S._box("m1").get("turn_ts"), "the turn was handed over under the flag")
+        self.assertEqual(self.page("POST", "/bin", "box=m5")[0], 200)
+        # m2 is named, with a card of another lane, one that is not on the board and one in the Bin
+        status, said = self.live(["m5", "m404", "m3", "m2", "m4"])
+        self.assertEqual((status, said), (200, {"ok": True, "cards": ["m2"]}))
+        self.assertEqual(self.colour("m2"), ("working", True))
+        # m1's flag came down: its deferred turn is the person's now, and the push is queued
+        b = self.card("m1")
+        self.assertEqual((b["state"], b["bg"], b["ball"]), ("yours", False, "you"))
+        self.assertGreater(b["turnTs"], 0)
+        self.assertEqual(self.pushes(), ["m1"])
+        # the other lanes' cards are untouched: m3 is not raised, m4 keeps the flag its own agent raised
+        self.assertFalse(self.flag("m3"))
+        self.assertTrue(self.flag("m4"))
+        self.assertEqual(self.colour("m4"), ("working", True))
+        # a later list that names nothing lowers the card that was raised
+        self.assertEqual(self.live([]), (200, {"ok": True, "cards": []}))
+        self.assertEqual(self.colour("m2"), ("new", False))
+
+    def test_the_list_is_saved_only_when_it_changes_something(self):
+        self.assertEqual(self.live(["m1"])[0], 200)
+        rev = json.loads(S.STATE_PATH.read_text())["rev"]
+        self.assertEqual(self.live(["m1"]), (200, {"ok": True, "cards": ["m1"]}))
+        self.assertEqual(json.loads(S.STATE_PATH.read_text())["rev"], rev, "a list that changed nothing saved the board")
+        self.assertEqual(self.live([])[0], 200)
+        self.assertGreater(json.loads(S.STATE_PATH.read_text())["rev"], rev)
+
+    def test_one_lost_message_is_mended_by_the_next(self):
+        self.assertEqual(self.live(["m1", "m2"], seq=1), (200, {"ok": True, "cards": ["m1", "m2"]}))
+        self.assertEqual((self.flag("m1"), self.flag("m2")), (True, True))
+        # the message that took m2 off was lost: the next one, which names m1 only, does
+        self.assertEqual(self.live(["m1"], seq=3), (200, {"ok": True, "cards": ["m1"]}))
+        self.assertEqual((self.flag("m1"), self.flag("m2")), (True, False))
+
+    def test_a_lower_or_repeated_seq_of_the_same_run_is_stale_and_a_new_run_is_taken(self):
+        self.assertEqual(self.live(["m1"], seq=5)[0], 200)
+        for seq in (4, 5, 1):
+            self.assertEqual(self.live(["m2"], seq=seq), (200, {"ok": True, "stale": True}), seq)
+            self.assertEqual((self.flag("m1"), self.flag("m2")), (True, False), "a stale list changed a card")
+        self.assertEqual(self.live(["m2"], seq=6), (200, {"ok": True, "cards": ["m2"]}))
+        # another run starts its own count
+        self.assertEqual(self.live(["m1"], seq=1, run="1" * 16), (200, {"ok": True, "cards": ["m1"]}))
+        self.assertEqual((self.flag("m1"), self.flag("m2")), (True, False))
+
+    def test_a_listed_card_in_deferred_comes_to_doing_and_a_claimed_one_stays_where_it_is(self):
+        self.assertEqual(self.page("POST", "/park", "box=m2&v=1")[0], 200)
+        self.assertTrue(self.card("m2")["parked"])
+        self.live(["m2"])
+        b = self.card("m2")
+        self.assertEqual((b["parked"], b["state"], b["bg"]), (False, "working", True))
+        # a card under the lane's claim, which the person then put in Deferred, stays there when the list names it
+        self.assertEqual(self.page("POST", "/send", "box=m1", b"A message for the agent")[0], 200)
+        status, got = self.agent("GET", "/wait", "project=facilitator&timeout=2&agent=claude")
+        self.assertEqual((status, got.get("box")), (200, "m1"))
+        self.assertEqual(self.page("POST", "/park", "box=m1&v=1")[0], 200)
+        self.assertTrue(self.card("m1")["parked"])
+        self.live(["m1", "m2"])
+        self.assertTrue(self.card("m1")["parked"], "a card the claim already kept green left its section")
+
+    # -- /working
+    def test_working_on_a_lane_with_a_list_changes_nothing_and_says_so(self):
+        self.live(["m1"])
+        said = {"ok": True, "ignored": True, "why": S.WORKING_IGNORED}
+        self.assertEqual(self.agent("POST", "/working", "box=m2&v=1"), (200, said))
+        self.assertFalse(self.flag("m2"))
+        self.assertEqual(self.agent("POST", "/working", "box=m1&v=0"), (200, said))
+        self.assertTrue(self.flag("m1"), "an agent's v=0 lowered a card the list keeps green")
+        self.assertIn("no longer needed", S.WORKING_IGNORED)
+
+    def test_working_on_a_lane_with_no_list_works_as_it_did(self):
+        self.live(["m1"])           # the facilitator lane has a list; side has none
+        self.assertEqual(self.agent("POST", "/working", "box=m4&v=1"), (200, {"ok": True}))
+        self.assertEqual(self.colour("m4"), ("working", True))
+        self.assertEqual(self.agent("POST", "/working", "box=m4&v=0"), (200, {"ok": True}))
+        self.assertEqual(self.colour("m4")[1], False)
+
+    def test_an_agent_that_raised_a_flag_and_never_lowered_it_leaves_the_card_yellow_after_its_reply(self):
+        self.live([])
+        self.agent("POST", "/working", "box=m1&v=1")        # no work runs for m1: nothing happens
+        self.reply("m1", b"All done")
+        self.assertEqual(self.colour("m1"), ("yours", False))
+
+    # -- moves
+    def test_the_agents_park_of_a_listed_green_card_is_held_and_made_when_it_leaves_the_list(self):
+        self.live(["m1"])
+        status, said = self.agent("POST", "/park", "box=m1&v=1")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(said["pending"], "deferred")
+        self.assertIn("while its work runs", said["note"])
+        self.assertIn("when that work ends", said["note"])
+        self.assertFalse(self.card("m1")["parked"], "the card moved while its work ran")
+        self.live([])
+        self.assertTrue(self.card("m1")["parked"], "the held move was not made when the card left the list")
+        self.assertNotIn("move_after", S._box("m1"))
+
+    def test_the_agents_park_of_a_green_card_on_a_lane_with_no_list_is_still_refused(self):
+        self.old_flag("m4")
+        status, said = self.agent("POST", "/park", "box=m4&v=1")
+        self.assertEqual((status, said["error"], said["green"]), (409, S.GREEN_FLAG_STAYS, True))
+
+    # -- the list's life
+    def test_a_list_lapses_at_lane_quiet_after_the_last_one_and_not_before(self):
+        self.live(["m1"])
+        self.reply("m1")
+        self.assertEqual(S._box("m1")["state"], "deferred")
+        self.later(9 * MINUTE + 59)
+        self.assertEqual(self.colour(), ("working", True), "green went before ten minutes")
+        self.later(1)
+        b = self.card("m1")
+        self.assertEqual((b["state"], b["bg"], b["ball"]), ("yours", False, "you"), "ten minutes did not end the green")
+        self.assertFalse(self.flag("m1"))
+        self.assertNotIn("facilitator", S._live_work, "the lapsed list was kept")
+        # the lane is unlisted again: the agent's own call works, and a later list raises the cards again
+        self.assertEqual(self.agent("POST", "/working", "box=m2&v=1"), (200, {"ok": True}))
+        self.assertTrue(self.flag("m2"))
+        self.assertEqual(self.live(["m1"], seq=1, run="2" * 16)[0], 200)
+        self.assertEqual(self.colour("m1"), ("working", True))
+        self.assertFalse(self.flag("m2"), "the list left the old flag up")
+
+    def test_each_list_renews_the_ten_minutes(self):
+        self.live(["m1"])
+        for _ in range(5):
+            self.later(9 * MINUTE)
+            self.live(["m1"])
+            self.assertEqual(self.colour(), ("working", True))
+        self.later(9 * MINUTE + 59)
+        self.assertEqual(self.colour(), ("working", True))
+
+    def test_after_a_restart_the_saved_flags_hold_until_the_first_list_which_lowers_a_stale_one(self):
+        self.live(["m1", "m2"])
+        self.reply("m1")
+        self.assertEqual(S._box("m1")["state"], "deferred")
+        turn = S._box("m1").get("turn_ts")
+        self.pushed.clear()
+        self.restart()
+        self.assertEqual(S._live_work, {})
+        # the flags were saved, and the lane counts as heard from the start
+        self.assertEqual((self.flag("m1"), self.flag("m2")), (True, True))
+        self.assertEqual(self.colour("m1"), ("working", True))
+        self.later(300)
+        self.assertEqual(self.colour("m1"), ("working", True))
+        # the first list: m2's work ended while the board was away, m1's runs on with no hand-over between
+        self.assertEqual(self.live(["m1"], seq=1)[0], 200)
+        self.assertEqual(self.colour("m1"), ("working", True))
+        self.assertEqual(S._box("m1")["state"], "deferred")
+        self.assertEqual(S._box("m1").get("turn_ts"), turn)
+        self.assertFalse(self.flag("m2"))
+        self.assertEqual(self.pushes(), [])
+
+    # -- a server's lane
+    def test_a_server_lanes_list_through_the_door_applies_to_that_lane_only(self):
+        door = {"lane": "demo", "server": "lab", "operator": True}
+        status, said = self.live(["m3", "m1"], project="demo", headers=L.CURL, remote=door)
+        self.assertEqual((status, said), (200, {"ok": True, "cards": ["m3"]}))
+        self.assertEqual(self.colour("m3"), ("working", True))
+        self.assertFalse(self.flag("m1"))
+        # the door's key is for its own lane
+        status, said = self.live([], project="facilitator", headers=L.CURL, remote=door)
+        self.assertEqual((status, said), (403, {"error": "this key is for another project"}))
+        # the lane's list lowers the lane's cards, and no other lane's
+        self.old_flag("m4")
+        self.live([], project="demo", headers=L.CURL, remote=door)
+        self.assertFalse(self.flag("m3"))
+        self.assertTrue(self.flag("m4"))
+
+    def test_a_call_on_the_boards_own_port_naming_a_server_project_is_refused(self):
+        status, said = self.live(["m3"], project="demo")
+        self.assertEqual(status, 403, said)
+        self.assertIn("operator is on its server", said["error"])
+        self.assertFalse(self.flag("m3"))
+        self.assertNotIn("demo", S._live_work)
+
+    def test_a_lane_that_is_not_listed_keeps_its_other_lanes_list_apart(self):
+        self.live(["m1"])
+        self.assertIn("facilitator", S._live_work)
+        self.assertNotIn("side", S._live_work)
+        self.assertEqual(self.live(["m4"], project="side")[0], 200)
+        self.assertEqual(S._live_work["facilitator"]["seq"], 1)
+        self.assertEqual(S._live_work["side"]["seq"], 1)
+
+
+class OpenCalls(unittest.TestCase):
+    def client(self):
+        one = acp.Client.__new__(acp.Client)
+        one._lock = threading.RLock()
+        one._open = {"call_a": True, "call_b": True, "call_c": True}
+        one._tags = {"call_a": "tag-a", "call_c": "tag-c"}
+        one._aliases, one._parents = {}, {}
+        one._subagents = {"call_c": {"background": True}}
+        return one
+
+    def test_the_tags_of_the_calls_still_open_leave_out_a_workers_steps_on_request(self):
+        one = self.client()
+        self.assertEqual(one.open_call_tags(), ["tag-a", None, "tag-c"])
+        self.assertEqual(one.open_call_tags(workers=False), ["tag-a", None])
+        self.assertEqual(one.open_calls(), 3)
+
+
+# ---- what each Orchestrator puts on its lane's list
+
+class FakeBoard:
+    """A lane's board: the calls it was asked, answered status and said, or raising."""
+
+    def __init__(self, status=200, said=None, raises=None):
+        self.calls, self.status, self.said, self.raises = [], status, said, raises
+
+    def call(self, method, route, query=None, body=None, timeout=30):
+        sent = json.loads(body) if route == "/live-work" and body else None
+        self.calls.append((method, route, dict(query or {}), sent, timeout))
+        if self.raises is not None:
+            raise self.raises
+        if route == "/live-work" and self.said is None:
+            return self.status, ({"ok": True, "cards": sent["cards"]} if self.status == 200 else {"error": "no"})
+        return self.status, ({"ok": True, "box": None} if self.said is None else self.said)
+
+    def abort(self):
+        pass
+
+    def lists(self):
+        return [one[3] for one in self.calls if one[1] == "/live-work"]
+
+
+class CardList(unittest.TestCase):
+    """live_cards of one Orchestrator, with a scripted board."""
+
+    def orchestrator(self, board=None):
+        record = SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: None,
+                                 start_turn=lambda lane, card: None, end_turn=lambda lane, card: None)
+        owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None, notes=[],
+                                record=record)
+        owner.note = owner.notes.append
+        mine = lanes.Orchestrator(owner, "demo", "claude", NAME, "Opus 5.5", "/", "demo")
+        mine.api = board or FakeBoard()
+        self.addCleanup(mine.stopping.set)
+        return mine
+
+    @staticmethod
+    def worker(mine, key, tag, **more):
+        mine._workers[key] = {"name": "beta", "tag": tag, "id": "a-" + key, "call": key, "path": None, "kind": "task",
+                              **more}
+
+    def test_a_worker_is_listed_by_its_named_card_once_its_binding_is_done_and_by_no_card_before(self):
+        mine = self.orchestrator()
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        binding = lanes._Binding()
+        mine._bindings["toolu_1"] = binding
+        self.worker(mine, "toolu_1", hand)
+        # the board has not said which card the agent named for it: it counts for no card, not the turn's
+        self.assertEqual(mine.live_cards(), set())
+        binding.card = "m9"
+        binding.done.set()
+        self.assertEqual(mine.live_cards(), {"m9"})
+        # one the board named no card for is the card of its turn
+        other = lanes._Binding()
+        other.done.set()
+        mine._bindings["toolu_2"] = other
+        self.worker(mine, "toolu_2", lanes._Hand({"box": "m2"}, 2, "text"))
+        self.assertEqual(mine.live_cards(), {"m9", "m2"})
+        # one with no binding at all (a board that does not know the ask) too, and a paused one stays
+        self.worker(mine, "toolu_3", lanes._Hand({"box": "m3"}, 3, "text"), paused=True)
+        self.assertEqual(mine.live_cards(), {"m9", "m2", "m3"})
+        # one whose turn names no card (a cycle not ended yet) is on none
+        self.worker(mine, "toolu_4", acp.Cycle())
+        self.assertEqual(mine.live_cards(), {"m9", "m2", "m3"})
+        del mine._workers["toolu_1"]
+        self.assertEqual(mine.live_cards(), {"m2", "m3"})
+
+    def test_a_pending_or_posting_result_is_listed_and_a_settled_one_is_not(self):
+        mine = self.orchestrator()
+        pending, posting, posted = (lanes._Result("m1"), lanes._Result("m2"), lanes._Result("m3"))
+        posting.state, posted.state = "posting", "posted"
+        mine._results.extend([pending, posting, posted, lanes._Result(None)])
+        self.assertEqual(mine.live_cards(), {"m1", "m2"})
+        # a result whose card is the turn's until the board says which card was named is not listed yet
+        later = lanes._Result("m4")
+        later.later = ("toolu_9", "a9")
+        mine._results.append(later)
+        self.assertEqual(mine.live_cards(), {"m1", "m2"})
+        mine._settle([pending, posting], "posted")
+        self.assertEqual(mine.live_cards(), set())
+
+    def test_a_woken_result_stays_listed_until_the_message_that_tells_of_it_has_its_own_result(self):
+        mine = self.orchestrator()
+        result = lanes._Result("m1", "r1", "toolu_1", "beta", "completed")
+        mine._results.append(result)
+        due = mine._settle([result], "woken", telling=True)
+        self.assertEqual(due, [result])
+        self.assertEqual((result.told, mine._telling), ("m1", {"m1": 1}))
+        self.assertEqual(mine.live_cards(), {"m1"}, "the card dropped between the end and the message")
+        seen = []
+
+        def prompt(hand, text):
+            seen.append((mine.live_cards(), dict(mine._telling), [r.state for r in mine._results]))
+            raise acp.AcpError("the program ended")
+        mine._prompt = prompt
+        mine._fail = lambda *args, **kw: None
+        self.assertFalse(mine._tell_late("m1", [("beta", "completed")], ref="r1"))
+        # as the message was sent its own _Result held the card, and nothing was counted for it
+        self.assertEqual(seen, [({"m1"}, {}, ["pending"])])
+        self.assertEqual(mine.live_cards(), set())
+
+    def test_a_card_told_of_in_a_message_that_cannot_be_made_leaves_the_list_and_the_count(self):
+        mine = self.orchestrator()
+        mine._telling["m1"] = 2
+        mine._ref_of = lambda card: None
+        self.assertTrue(mine._tell_late("m1", [("beta", "completed")]))
+        self.assertEqual(mine._telling, {"m1": 1})
+        mine.stopping.set()
+        self.assertFalse(mine._tell_late("m1", [("beta", "completed")], ref="r1"))
+        self.assertEqual(mine._telling, {})
+
+    def test_late_work_a_command_after_its_turn_and_an_unclaimed_message_turn_are_listed(self):
+        mine = self.orchestrator()
+        mine.agent = "codex"
+        mine.table = {"codex": {"late_work": "wake"}}
+        mine._last_card = "m8"
+        mine._late_work.extend([("m1", "npm test", "completed"), (None, "npm lint", "completed")])
+        self.assertEqual(mine.live_cards(), {"m1", "m8"})
+        mine._late_work.clear()
+        # a command still running after the turn that started it ended, and the same one while the turn is open
+        ended = lanes._Hand({"box": "m2"}, 1, "text")
+        ended.finished = True
+        open_turn = lanes._Hand({"box": "m3"}, 2, "text")
+        open_turn.turns = [SimpleNamespace(done=threading.Event())]
+        mine.client = SimpleNamespace(open_call_tags=lambda workers=True: [ended, open_turn, None, "cycle"])
+        self.assertEqual(mine.live_cards(), {"m2"})
+        # an agent that starts its own turns is never asked about commands
+        mine.table = {"codex": {}}
+        self.assertEqual(mine.live_cards(), set())
+        # a message turn that holds no claim, and one that tells and records nothing, and one the lane holds
+        told = lanes._Hand({"box": "m4"}, None, "text")
+        filed = lanes._Hand({"box": "m5"}, None, "text")
+        filed.recorded = False
+        claimed = lanes._Hand({"box": "m6"}, 3, "text")
+        with mine._handed_lock:
+            mine._open_hands.update({told, filed, claimed})
+        self.assertEqual(mine.live_cards(), {"m4"})
+        told.finished = True
+        self.assertEqual(mine.live_cards(), set())
+
+    def test_the_card_a_request_for_an_ok_is_asked_on_is_not_listed_and_a_claimed_turns_card_is_not(self):
+        mine = self.orchestrator()
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        with mine._handed_lock:
+            mine._open_hands.add(hand)
+        self.assertEqual(mine.live_cards(), set(), "a turn under the claim was put on the list")
+        mine._results.extend([lanes._Result("m1"), lanes._Result("m2")])
+        self.assertEqual(mine.live_cards(), {"m1", "m2"})
+        mine._asking = lanes._Asking(SimpleNamespace(), "m1", hand)
+        self.assertEqual(mine.live_cards(), {"m2"})
+        mine._asking = None
+        self.assertEqual(mine.live_cards(), {"m1", "m2"})
+
+    def test_an_agent_that_is_ending_has_nothing_on_the_list(self):
+        mine = self.orchestrator()
+        mine._results.append(lanes._Result("m1"))
+        mine.stopping.set()
+        self.assertEqual(mine.live_cards(), set())
+
+    def test_each_event_wakes_the_sender_of_a_lane_and_an_owner_without_one_is_left_alone(self):
+        mine = self.orchestrator()
+        mine._worker_started("toolu_1", {"name": "beta", "tag": None, "id": "a1", "call": "toolu_1", "path": None})
+        woken = []
+        mine.owner.live_changed = woken.append
+        mine._worker_started("toolu_2", {"name": "beta", "tag": None, "id": "a2", "call": "toolu_2", "path": None})
+        mine._settle([], "posted")
+        self.assertEqual(woken, ["demo"])
+        result = lanes._Result("m1", "r1", "toolu_2", "beta", "completed")
+        mine._results.append(result)
+        mine._settle([result], "posted")
+        mine._worker_ended("toolu_2", {"id": "a2", "task": "a2", "run": "r1", "name": "beta", "tag": None}, "stopped")
+        mine.end()
+        self.assertGreaterEqual(len(woken), 4)
+        self.assertEqual(set(woken), {"demo"})
+
+
+# ---- what Lanes tells the board
+
+class Sender(unittest.TestCase):
+    """Lanes with stand-in agents that say which cards have work, and a scripted board for each lane."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="operator-green-sender-")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.boards = {}
+        self.cards = {}
+        patch = mock.patch.object(lanes, "board_of", lambda owner, lane: self.boards.setdefault(lane, FakeBoard()))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def make(self, *names, **patches):
+        for key, value in patches.items():
+            patch = mock.patch.object(lanes, key, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        notes = []
+        mine = lanes.Lanes(self.root, "http://127.0.0.1:1", self.root / "key", note=notes.append)
+        mine.notes = notes
+        self.addCleanup(mine.close_all)
+        for lane in names:
+            self.cards[lane] = set()
+            mine._running[lane] = SimpleNamespace(
+                lane=lane, stopping=threading.Event(), live_cards=lambda lane=lane: set(self.cards[lane]),
+                live_bindings=lambda ends: None, end=lambda state=None: None)
+        return mine
+
+    def lists(self, lane):
+        return self.boards.setdefault(lane, FakeBoard()).lists()
+
+    def test_the_constants_are_the_specs(self):
+        self.assertEqual((lanes.LIVE_EVERY, lanes.LIVE_SETTLE, lanes.LIVE_FLUSH, cards.LIVE_TIMEOUT), (30, 1.0, 5.0, 10))
+
+    def test_a_join_goes_at_once_as_a_body_of_run_seq_and_cards(self):
+        mine = self.make("demo")
+        self.cards["demo"] = {"m2", "m1"}
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("demo"), 3))
+        [sent] = self.lists("demo")
+        self.assertEqual((sent["cards"], sent["seq"]), (["m1", "m2"], 1))
+        self.assertRegex(sent["run"], r"^[0-9a-f]{16}$")
+        call = self.boards["demo"].calls[0]
+        self.assertEqual((call[0], call[1], call[2], call[4]), ("POST", "/live-work", {"project": "demo"},
+                                                                  cards.LIVE_TIMEOUT))
+        # a change that adds a card is told at once too, with the next seq and the same run
+        self.cards["demo"].add("m3")
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: len(self.lists("demo")) == 2, 3))
+        self.assertEqual(self.lists("demo")[1]["cards"], ["m1", "m2", "m3"])
+        self.assertEqual((self.lists("demo")[1]["seq"], self.lists("demo")[1]["run"]), (2, sent["run"]))
+
+    def test_a_card_that_drops_out_goes_after_the_settle_second_and_not_if_it_comes_back(self):
+        mine = self.make("demo", LIVE_SETTLE=0.8)
+        self.cards["demo"] = {"m1", "m2"}
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("demo"), 3))
+        self.cards["demo"] = {"m1"}
+        started = time.monotonic()
+        mine.live_changed("demo")
+        time.sleep(0.4)
+        self.assertEqual(len(self.lists("demo")), 1, "a card that dropped out was told gone at once")
+        self.assertTrue(until(lambda: len(self.lists("demo")) == 2, 3))
+        self.assertGreaterEqual(time.monotonic() - started, 0.7)
+        self.assertEqual(self.lists("demo")[1]["cards"], ["m1"])
+        # one that comes back within the second is never told gone
+        self.cards["demo"] = set()
+        mine.live_changed("demo")
+        time.sleep(0.3)
+        self.cards["demo"] = {"m1"}
+        mine.live_changed("demo")
+        time.sleep(1.4)
+        self.assertEqual([one["cards"] for one in self.lists("demo")], [["m1", "m2"], ["m1"]])
+
+    def test_every_lane_goes_again_each_round_with_a_seq_that_rises_and_a_run_that_stays(self):
+        mine = self.make("demo", "side", LIVE_EVERY=0.4)
+        mine._live_all = False
+        self.cards["demo"], self.cards["side"] = {"m1"}, set()
+        mine.live_changed("demo")
+        mine.live_changed("side")
+        self.assertTrue(until(lambda: len(self.lists("demo")) >= 3 and len(self.lists("side")) >= 3, 6))
+        for lane in ("demo", "side"):
+            sent = self.lists(lane)
+            self.assertEqual([one["seq"] for one in sent[:3]], [1, 2, 3], lane)
+            self.assertEqual(len({one["run"] for one in sent}), 1, lane)
+            self.assertEqual({tuple(one["cards"]) for one in sent}, {("m1",)} if lane == "demo" else {()})
+        self.assertEqual(self.lists("demo")[0]["run"], self.lists("side")[0]["run"], "a run for each lane")
+
+    def test_a_round_tells_the_lanes_of_the_record_and_one_told_before_that_no_agent_runs_now(self):
+        mine = self.make("demo", LIVE_EVERY=0.4)
+        mine.record.entries.append({"lane": "idle", "state": "off"})
+        self.cards["demo"] = {"m1"}
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("idle"), 6))
+        self.assertEqual(self.lists("idle")[0]["cards"], [])
+        del mine._running["demo"]
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: [] in [one["cards"] for one in self.lists("demo")[1:]], 4),
+                        "a lane whose agent is gone was not told it has nothing running")
+
+    def test_a_board_that_does_not_know_the_route_gets_one_line_in_the_log_and_the_rounds_only(self):
+        self.boards["demo"] = FakeBoard(404, {"error": "not found"})
+        mine = self.make("demo", LIVE_EVERY=0.6)
+        self.cards["demo"] = {"m1"}
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: self.lists("demo"), 3))
+        self.assertTrue(until(lambda: any("does not know the list" in n for n in mine.notes), 3), mine.notes)
+        # a change goes with no call of its own: only the round, which comes after LIVE_EVERY
+        before = len(self.lists("demo"))
+        self.cards["demo"] = {"m1", "m2"}
+        mine.live_changed("demo")
+        time.sleep(0.25)
+        self.assertEqual(len(self.lists("demo")), before)
+        self.assertTrue(until(lambda: len(self.lists("demo")) > before, 4))
+        self.assertTrue(until(lambda: len(self.lists("demo")) >= before + 2, 4))
+        self.assertEqual(len([n for n in mine.notes if "does not know the list" in n]), 1, mine.notes)
+        # a board that knows it after all (a restart brought the new one) is told again at once
+        self.boards["demo"].status, self.boards["demo"].said = 200, None
+        mine.live_resend()
+        self.assertTrue(until(lambda: self.boards["demo"].lists()[-1]["cards"] == ["m1", "m2"], 4))
+        count = len(self.lists("demo"))
+        self.cards["demo"] = {"m1"}
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: len(self.lists("demo")) > count, 4), "a change was no longer told at once")
+
+    def test_a_board_that_cannot_be_reached_is_tried_again_and_one_with_no_such_project_is_left_alone(self):
+        self.boards["demo"] = FakeBoard(raises=cards.BoardError("the board did not answer /live-work"))
+        mine = self.make("demo", "side")
+        self.cards["demo"] = {"m1"}
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: len(self.lists("demo")) >= 2, 6))
+        self.assertEqual(len([n for n in mine.notes if "could not tell the board" in n]), 1, mine.notes)
+        self.boards["demo"].raises = None
+        self.assertTrue(until(lambda: self.lists("demo")[-1]["cards"] == ["m1"] and self.boards["demo"].raises is None
+                              and len(self.lists("demo")) >= 3, 10))
+        # a board that has no such project, 400, is told no more until the lane runs again
+        self.boards["side"] = FakeBoard(400, {"error": "there is no project side on this board"})
+        mine.live_changed("side")
+        self.assertTrue(until(lambda: any("has no project for lane side" in n for n in mine.notes), 3), mine.notes)
+        count = len(self.lists("side"))
+        mine.live_changed("side")
+        time.sleep(0.4)
+        self.assertGreater(len(self.lists("side")), count, "a lane that runs again was left out")
+
+    def test_resend_tells_every_lane_at_once(self):
+        mine = self.make("demo", "side")
+        self.cards["demo"], self.cards["side"] = {"m1"}, {"m4"}
+        mine.live_changed("demo")
+        mine.live_changed("side")
+        self.assertTrue(until(lambda: self.lists("demo") and self.lists("side"), 3))
+        time.sleep(0.3)
+        counts = (len(self.lists("demo")), len(self.lists("side")))
+        mine.live_resend()
+        self.assertTrue(until(lambda: len(self.lists("demo")) > counts[0] and len(self.lists("side")) > counts[1], 3))
+
+    def test_flush_returns_at_once_with_nothing_pending_and_waits_for_a_pending_binding_and_its_join_otherwise(self):
+        mine = self.make("demo")
+        started = time.monotonic()
+        mine.live_flush("demo")
+        mine.live_flush("nowhere")
+        self.assertLess(time.monotonic() - started, 0.3, "a flush with nothing pending waited")
+        # a card on the list the board has not been told: the flush returns once it was
+        self.cards["demo"] = {"m1"}
+        mine.live_flush("demo")
+        self.assertEqual([one["cards"] for one in self.lists("demo")], [["m1"]])
+        started = time.monotonic()
+        mine.live_flush("demo")
+        self.assertLess(time.monotonic() - started, 0.3, "a flush with the card already told waited")
+        # a binding the board has not answered: it waits for that, then for the join
+        gate = threading.Event()
+        mine._running["demo"].live_bindings = lambda ends: gate.wait(max(0, ends - time.monotonic()))
+        self.cards["demo"] = {"m1", "m2"}
+        done = []
+        thread = threading.Thread(target=lambda: (mine.live_flush("demo"), done.append(time.monotonic())), daemon=True)
+        thread.start()
+        time.sleep(0.4)
+        self.assertEqual(done, [], "the flush did not wait for the binding")
+        self.assertEqual(len(self.lists("demo")), 1)
+        gate.set()
+        thread.join(5)
+        self.assertEqual(len(done), 1)
+        self.assertEqual(self.lists("demo")[-1]["cards"], ["m1", "m2"], "the flush returned before the join was told")
+
+    def test_flush_gives_up_after_its_timeout_when_the_board_cannot_be_reached(self):
+        self.boards["demo"] = FakeBoard(raises=cards.BoardError("no"))
+        mine = self.make("demo")
+        self.cards["demo"] = {"m1"}
+        started = time.monotonic()
+        mine.live_flush("demo", timeout=0.6)
+        self.assertGreaterEqual(time.monotonic() - started, 0.5)
+        self.assertLess(time.monotonic() - started, 3)
+
+    def test_flush_waits_for_nothing_on_a_board_that_does_not_know_the_route(self):
+        self.boards["demo"] = FakeBoard(404, {"error": "not found"})
+        mine = self.make("demo")
+        self.cards["demo"] = {"m1"}
+        mine.live_changed("demo")
+        self.assertTrue(until(lambda: mine._live_old, 3))
+        started = time.monotonic()
+        mine.live_flush("demo")
+        self.assertLess(time.monotonic() - started, 0.3)
+
+    def test_closing_tells_every_lane_an_empty_list(self):
+        mine = self.make("demo", "side")
+        self.cards["demo"], self.cards["side"] = {"m1"}, {"m4"}
+        mine.live_changed("demo")
+        mine.live_changed("side")
+        self.assertTrue(until(lambda: self.lists("demo") and self.lists("side"), 3))
+        mine.close_all()
+        for lane in ("demo", "side"):
+            self.assertEqual(self.lists(lane)[-1]["cards"], [], lane)
+            self.assertEqual(self.boards[lane].calls[-1][4], lanes.LIVE_CLOSE, "the empty list may take long")
+        count = len(self.lists("demo"))
+        time.sleep(0.4)
+        self.assertEqual(len(self.lists("demo")), count, "the sender went on after the operator ended")
+        self.assertFalse(mine._live_thread.is_alive())
+
+    def test_a_board_that_cannot_be_reached_at_the_end_is_tried_once(self):
+        self.boards["demo"] = FakeBoard(raises=cards.BoardError("no"))
+        self.boards["side"] = FakeBoard(raises=cards.BoardError("no"))
+        mine = self.make("demo", "side")
+        started = time.monotonic()
+        mine.close_all()
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual(len(self.lists("demo")) + len(self.lists("side")), 1, "one try was made, then the end went on")
+
+    def test_the_agent_operators_poll_tells_every_list_again_where_it_connects(self):
+        source = (HERE.parent / "agent_operator" / "agent_operator.py").read_text()
+        connected = source.index('note(rec, "connected to the board")')
+        self.assertIn("lanes.live_resend()", source[connected:connected + 300])
+
+
+# ---- end to end
+
+class Scratch(unittest.TestCase):
+    """The real operator and a scripted agent on a scratch board with its lock on: no test of this class starts a real
+    claude, codex or node. The cards the test names are sampled every 0.1 second."""
+
+    prefix = "operator-green-"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp(prefix=cls.prefix)).resolve()
+        os.environ["FACILITATOR_TEST_LOCK"] = "1"
+        cls.board = WindowBoard(cls.root)
+        assert cls.board.port != 8877
+        try:
+            cls.board.start()
+            cls.allowed = cls.board.home / "allowed"
+            cls.allowed.mkdir()
+            cls.folder = cls.board.data / "operator"
+            cls.folder.mkdir(mode=0o700)
+            (cls.folder / "mac.json").write_text(json.dumps({"board": cls.board.base, "key": str(cls.board.key_file)}))
+            assert agent_operator.make_secret(cls.folder / "operator.key")
+        except BaseException:
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.board.stop()
+        os.environ.pop("FACILITATOR_TEST_LOCK", None)
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def setUp(self):
+        record = self.folder / "agents.json"
+        if record.exists():
+            record.unlink()
+        Scratch.count = getattr(Scratch, "count", 0) + 1
+        self.n = Scratch.count
+        self.prompts = self.root / ("prompts-%d.log" % self.n)
+        self.log = self.root / ("fake-%d.log" % self.n)
+        self.sent = []          # (lane, [cards]) of each list the operator told the board, as the board took it
+        real = getattr(cards, "send_live_work", None)
+
+        def watch(board, lane, run, seq, ids, timeout=10):
+            said, known = real(board, lane, run, seq, ids, timeout)
+            if known:
+                self.sent.append((lane, sorted(ids)))
+            return said, known
+        # an operator from before the list has no such call: its cards are told nothing, and the tests say what then
+        none = lambda *args, **kw: (None, False)    # noqa: E731
+        patch = mock.patch.object(cards, "send_live_work", watch if real is not None else none, create=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.watchers = []
+        self.addCleanup(lambda: [w.stop() for w in self.watchers])
+
+    # -- the cards, sampled
+    def watch(self, *ids):
+        sampler = Sampler(self.board, ids)
+        self.watchers.append(sampler)
+        sampler.start()
+        return sampler
+
+    def named(self, card):
+        """The lists the operator told the board that name the card."""
+        return [lane_cards for lane, lane_cards in self.sent if card in lane_cards]
+
+    # -- helpers
+    def project(self, name):
+        folder = self.allowed / name
+        folder.mkdir(exist_ok=True)
+        status, made = self.board.call("POST", "/project?name=" + name, str(folder), page=True)
+        self.assertEqual(status, 200, made)
+        return made["id"], folder
+
+    def say(self, lane, title, words):
+        card = self.board.new_card(lane, title)
+        self.board.say(card, words)
+        return card
+
+    def reply_of(self, card, seconds=40):
+        return until(lambda: self.board.card(card).get("reply"), seconds)
+
+    def rows(self, card):
+        status, thread = self.board.call("GET", "/thread?box=%s&n=100" % card, page=True)
+        self.assertEqual(status, 200, thread)
+        return [m["text"] for m in thread["messages"] if m["kind"] == "agent"]
+
+    def rows_are(self, card, rows, seconds=30):
+        self.assertTrue(until(lambda: self.rows(card) == rows, seconds), self.rows(card))
+
+    def entry(self, lane):
+        record = json.loads((self.folder / "agents.json").read_text())["agents"]
+        return next((e for e in record if e["lane"] == lane), None)
+
+    def settled(self, lane):
+        entry = self.entry(lane) or {}
+        return entry.get("working") == [] and not self.board.holds_claim(lane)
+
+    def lines(self, path):
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def shown(self, card):
+        return self.board.card(card)["state"]
+
+
+class Sampler:
+    """The cards' state as the board shows it, read every 0.1 second: (time, state, bg, writing, turnTs, reply, parked)."""
+
+    def __init__(self, board, ids, every=0.1):
+        self.board, self.ids, self.every = board, list(ids), every
+        self.rows = {card: [] for card in ids}
+        self.stopping = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def stop(self):
+        """Ends the sampling after a last look or two, so a state the board showed a moment ago is in the rows."""
+        if self.thread.is_alive():
+            time.sleep(self.every * 3)
+        self.stopping.set()
+        self.thread.join(5)
+
+    def _run(self):
+        while not self.stopping.is_set():
+            try:
+                status, state = self.board.call("GET", "/state")
+            except Exception:
+                status = None
+            if status == 200:
+                now = time.monotonic()
+                for b in state["boxes"]:
+                    if b["id"] in self.rows:
+                        self.rows[b["id"]].append((now, b["state"], b["bg"], b["writing"], b["turnTs"],
+                                                   b.get("reply"), b.get("parked")))
+            self.stopping.wait(self.every)
+
+    def states(self, card):
+        """The states the card was shown in, one after another, with repeats left out."""
+        out = []
+        for _, state, *_ in self.rows[card]:
+            if not out or out[-1] != state:
+                out.append(state)
+        return out
+
+    def turns(self, card):
+        """The values the card's turnTs took, one after another."""
+        out = []
+        for row in self.rows[card]:
+            if not out or out[-1] != row[4]:
+                out.append(row[4])
+        return out
+
+    def first(self, card, test):
+        return next((row for row in self.rows[card] if test(row)), None)
+
+
+class OperatorKit(Scratch):
+    """The scripted Claude Code agent's helpers, for the classes below."""
+
+    def setUp(self):
+        super().setUp()
+        self.ends = self.root / ("ends-%d" % self.n)
+        self.ends.mkdir()
+        self.env = {"FAKE_ACP_PROMPTS": str(self.prompts), "FAKE_ACP_LOG": str(self.log), "FAKE_ACP_CLOSE": "1",
+                    "FAKE_ACP_WAY": "resume", "FAKE_ACP_SESSIONS": str(self.root / ("sessions-%d.json" % self.n)),
+                    "FAKE_ACP_USAGE": str(self.root / ("usage-%d.json" % self.n)), "FAKE_ACP_WORKERS": str(self.ends),
+                    "FAKE_ACP_BOARD": self.board.base, "FAKE_ACP_KEY_FILE": str(self.board.key_file)}
+        for patch in (mock.patch.object(lanes, "QUIET_EVERY", 0.2), mock.patch.object(lanes, "WORKER_SETTLE", 2),
+                      mock.patch.object(lanes, "GATHER_SECONDS", 1)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def generation(self, **env):
+        table = {"fake": {"label": "The fake agent", "program": sys.executable, "args": [FAKE],
+                          "env": {**self.env, **env}, "background_subagents": True}}
+        notes = []
+        mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file, table=table, home=str(self.allowed),
+                           note=notes.append)
+        mine.notes = notes
+        mine.wait_seconds = 2
+        self.addCleanup(mine.close_all)
+        return mine
+
+    def started(self, name, **env):
+        """A running agent on its own lane that answered one card. (Lanes, lane, folder)."""
+        lane, folder = self.project(name)
+        mine = self.generation(**env)
+        with mock.patch.object(lanes, "now", lambda: 1794000000):
+            mine.start(lane, "fake", "", "haiku", str(folder), name)
+        card = self.say(lane, "First", "words of the first card")
+        self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        return mine, lane, folder
+
+    def answered(self, lane, title, words="a plain question"):
+        card = self.say(lane, title, words)
+        self.assertEqual(self.reply_of(card), "ECHO: " + words)
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        return card
+
+    def worker(self, lane, name, title=None, words=None):
+        """A card whose turn starts a background worker called name, with words after it. The turn's card, answered."""
+        said = "please start a background worker called %s%s" % (name, words or "")
+        card = self.say(lane, title or name.title(), said)
+        self.assertEqual(self.reply_of(card), "ECHO: " + said)
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        return card
+
+    def end(self, name, **said):
+        (self.ends / (name + ".end")).write_text(json.dumps(said))
+
+    def logged(self, key):
+        return [entry[key] for entry in self.lines(self.log) if key in entry]
+
+
+
+class Operator(OperatorKit):
+    # -- the three everyday cases
+    def test_12_a_quick_answer_is_green_by_the_claim_alone_and_no_list_ever_names_its_card(self):
+        mine, lane, _ = self.started("quick")
+        card = self.board.new_card(lane, "Quick")
+        sampler = self.watch(card)
+        self.board.say(card, "a plain question")
+        self.assertEqual(self.reply_of(card), "ECHO: a plain question")
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        time.sleep(3)               # past the settle second and a round of the sender
+        sampler.stop()
+        self.assertEqual(self.shown(card), "yours")
+        states = sampler.states(card)
+        self.assertEqual(states[-1], "yours")
+        self.assertEqual(states.count("yours"), 1, states)
+        self.assertEqual(len(sampler.turns(card)), 2, sampler.turns(card))      # 0, then the one turn
+        self.assertFalse(any(row[2] for row in sampler.rows[card]), "a flag was raised for a plain answer")
+        self.assertTrue([one for one in self.sent if one[0] == lane], "the operator told the board nothing of the lane")
+        self.assertEqual(self.named(card), [])
+        self.assertEqual(self.rows(card), ["ECHO: a plain question"])
+
+    def test_13_a_worker_on_the_same_card_keeps_it_green_under_the_note_and_hands_it_over_after_the_result(self):
+        mine, lane, _ = self.started("same")
+        card = self.board.new_card(lane, "Same")
+        sampler = self.watch(card)
+        said = "please start a background worker called beta"
+        self.board.say(card, said)
+        self.assertEqual(self.reply_of(card), "ECHO: " + said)
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        time.sleep(2.5)
+        # the turn's note landed under the green: no moment shown yellow, no push, the agent raised no flag
+        self.assertEqual(self.shown(card), "working")
+        self.assertNotIn("yours", sampler.states(card))
+        self.assertEqual(len(sampler.turns(card)), 1, "the turn was handed over under the worker")
+        note = sampler.first(card, lambda row: row[5] == "ECHO: " + said)
+        self.assertTrue(note[2], "the note was posted before the card was on the list")
+        self.assertIn([card], self.named(card), "no list told the board that this card has work running")
+        self.end("beta", text="Beta found the bug.")
+        self.rows_are(card, ["ECHO: " + said, "Beta found the bug."])
+        self.assertTrue(until(lambda: self.shown(card) == "yours", 15))
+        sampler.stop()
+        posted = sampler.first(card, lambda row: row[5] == "Beta found the bug.")
+        yours = sampler.first(card, lambda row: row[1] == "yours")
+        self.assertEqual(yours[5], "Beta found the bug.")
+        self.assertEqual(sampler.states(card)[-1], "yours")
+        self.assertEqual(len(sampler.turns(card)), 2, "more than one turn in the end: " + repr(sampler.turns(card)))
+        self.assertTrue(0.5 <= yours[0] - posted[0] <= 6, "the person's turn came %.1f s after the result" % (yours[0] - posted[0]))
+        self.assertEqual(self.logged("worker_card"), [])
+
+    def test_14_a_worker_tied_to_another_card_turns_that_card_green_and_leaves_the_turns_card_yellow(self):
+        mine, lane, _ = self.started("tied")
+        b = self.answered(lane, "Other")
+        self.assertEqual(self.board.call("POST", "/park?box=%s&v=1" % b, "", page=True)[0], 200)
+        self.assertTrue(self.board.card(b)["parked"])
+        sampler = self.watch(b)
+        said = "please start a background worker called beta for card " + b
+        a = self.say(lane, "Start", said)
+        sampler.ids.append(a)
+        sampler.rows[a] = []
+        self.assertEqual(self.reply_of(a), "ECHO: " + said)
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        self.assertTrue(until(lambda: self.shown(b) == "working", 10), self.shown(b))
+        self.assertFalse(self.board.card(b)["parked"], "the card did not come to Doing")
+        time.sleep(2.5)
+        self.assertEqual(self.shown(a), "yours", "the turn's own card was not left yellow")
+        self.assertEqual(self.shown(b), "working")
+        self.assertEqual(self.named(a), [], "the card of the turn was put on the list")
+        self.end("beta", text="Beta's result.")
+        self.rows_are(b, ["ECHO: a plain question", "Beta's result."])
+        self.assertTrue(until(lambda: self.shown(b) == "yours", 15))
+        sampler.stop()
+        self.assertEqual(sampler.states(a).count("yours"), 1, sampler.states(a))
+        self.assertEqual(len(sampler.turns(a)), 2)
+        self.assertEqual(sampler.first(b, lambda row: row[1] == "yours" and row[6] is False)[5], "Beta's result.")
+
+    # -- shorter
+    def test_15_the_persons_words_on_a_card_while_its_worker_runs_keep_it_green_and_the_answer_lands_deferred(self):
+        mine, lane, _ = self.started("words")
+        card = self.worker(lane, "beta")
+        sampler = self.watch(card)
+        before = len(self.rows(card))
+        self.board.say(card, "a second question")
+        self.assertTrue(until(lambda: self.board.card(card).get("reply") == "ECHO: a second question", 30))
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        time.sleep(2.5)
+        self.assertEqual(self.shown(card), "working")
+        self.assertNotIn("yours", sampler.states(card), "the card went yellow under its worker")
+        self.assertEqual(len(sampler.turns(card)), 1)
+        self.end("beta", text="Beta's result.")
+        self.assertTrue(until(lambda: "Beta's result." in self.rows(card), 30), self.rows(card))
+        self.assertTrue(until(lambda: self.shown(card) == "yours", 15))
+        sampler.stop()
+        self.assertEqual(sampler.first(card, lambda row: row[1] == "yours")[5], "Beta's result.")
+        self.assertEqual(before + 2, len(self.rows(card)))
+
+    def test_16_a_worker_that_asks_for_an_ok_turns_its_card_yellow_with_the_question_and_green_again_on_the_answer(self):
+        mine, lane, _ = self.started("asks", FAKE_ACP_PERMISSION="both", FAKE_ACP_WORKER_ASKS="beta")
+        other = self.answered(lane, "Other")
+        said = "please start a background worker called beta for card " + other
+        turn = self.say(lane, "Start", said)
+        self.assertEqual(self.reply_of(turn), "ECHO: " + said)
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        self.assertTrue(until(lambda: self.shown(other) == "working", 10), self.shown(other))
+        sampler = self.watch(other)
+        self.board.say(turn, "please let the worker ask")
+        self.assertTrue(until(lambda: "Worker step" in (self.board.card(other).get("reply") or ""), 30))
+        # the question is the person's turn: yellow while the worker waits, with the card in Doing
+        self.assertTrue(until(lambda: self.shown(other) == "yours", 10), self.shown(other))
+        time.sleep(2.5)
+        self.assertEqual(self.shown(other), "yours", "the card went back under the green while the request waited")
+        self.assertFalse(self.board.card(other)["parked"])
+        # the person's answer reaches the worker, which runs on: the card is green again
+        self.board.say(other, "1")
+        self.assertTrue(until(lambda: self.shown(other) == "working", 20), self.shown(other))
+        answered = 'ECHO: This message answers your request for permission for the step "Worker step"'
+        self.assertTrue(until(lambda: (self.board.card(other).get("reply") or "").startswith(answered), 30))
+        time.sleep(2.5)
+        self.assertEqual(self.shown(other), "working", "the card went yellow though the worker runs on")
+        self.end("beta", text="Beta's result.")
+        self.assertTrue(until(lambda: "Beta's result." in self.rows(other), 30), self.rows(other))
+        self.assertTrue(until(lambda: self.shown(other) == "yours", 15))
+        sampler.stop()
+
+    def test_17_an_agent_that_still_calls_working_on_a_card_with_no_work_leaves_it_yellow_after_its_reply(self):
+        mine, lane, _ = self.started("oldcall")
+        card = self.board.new_card(lane, "Old call")
+        self.assertTrue(until(lambda: self.board.call("POST", "/working?box=%s&v=1" % card, "")[1].get("ignored"), 15),
+                        "the lane was never listed")
+        status, said = self.board.call("POST", "/working?box=%s&v=1" % card, "")
+        self.assertEqual((status, said["ok"], said["ignored"]), (200, True, True))
+        self.board.say(card, "a plain question")
+        self.assertEqual(self.reply_of(card), "ECHO: a plain question")
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        time.sleep(3)
+        self.assertEqual(self.shown(card), "yours")
+        self.assertFalse(self.board.card(card)["bg"])
+
+    def test_20_the_cards_with_work_running_are_told_through_the_workers_whole_life(self):
+        mine, lane, _ = self.started("life")
+        card = self.worker(lane, "beta")
+        self.assertTrue(until(lambda: self.named(card), 10))
+        self.assertEqual(self.named(card)[-1], [card])
+        self.end("beta", text="Beta's result.")
+        self.rows_are(card, ["ECHO: please start a background worker called beta", "Beta's result."])
+        self.assertTrue(until(lambda: self.sent[-1] == (lane, []), 15), self.sent[-5:])
+        mine.close_all()
+        self.assertEqual(self.sent[-1], (lane, []))
+
+
+class Restart(OperatorKit):
+    prefix = "operator-green-restart-"
+
+    def test_19_a_board_restart_with_a_worker_running_keeps_its_card_green_and_the_next_lists_keep_it_so(self):
+        mine, lane, _ = self.started("again")
+        card = self.worker(lane, "beta")
+        self.assertEqual(self.shown(card), "working")
+        sampler = self.watch(card)
+        self.board.stop()
+        self.board.start()
+        self.assertTrue(until(lambda: self.board.call("GET", "/state")[0] == 200, 20))
+        # the board forgot every list: the saved flag holds, and the operator tells it again as the poll does on
+        # connecting
+        self.assertEqual(self.shown(card), "working")
+        mine.live_resend()
+        self.assertTrue(until(lambda: self.board.call("POST", "/working?box=%s&v=0" % card, "")[1].get("ignored"), 20),
+                        "the board was not told the lane's list again")
+        time.sleep(2.5)
+        self.assertEqual(self.shown(card), "working")
+        self.assertNotIn("yours", sampler.states(card))
+        self.end("beta", text="Beta's result.")
+        self.assertTrue(until(lambda: "Beta's result." in self.rows(card), 40), self.rows(card))
+        self.assertTrue(until(lambda: self.shown(card) == "yours", 20))
+        sampler.stop()
+
+
+class Codex(Scratch):
+    """Codex's scripted agent: a subagent thread, and a command that runs on after its turn."""
+
+    prefix = "operator-green-codex-"
+
+    def setUp(self):
+        super().setUp()
+        self.env = {"FAKE_ACP_PROMPTS": str(self.prompts), "FAKE_ACP_LOG": str(self.log),
+                    "FAKE_ACP_BOARD": self.board.base, "FAKE_ACP_KEY_FILE": str(self.board.key_file)}
+
+    def running(self, name, **env):
+        folder = self.allowed / name
+        folder.mkdir(exist_ok=True)
+        status, made = self.board.call("POST", "/project?name=" + name, str(folder), page=True)
+        self.assertEqual(status, 200, made)
+        notes = []
+        mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file,
+                           table={"codex": codex_entry(**self.env, **env)}, home=str(self.allowed), note=notes.append)
+        mine.notes = notes
+        self.addCleanup(mine.close_all)
+        mine.start(made["id"], "codex", "", "", str(folder), name)
+        return made["id"], mine
+
+    def test_18_a_subagent_thread_tied_to_a_card_keeps_it_green_until_its_late_result_is_posted(self):
+        lane, mine = self.running("subagent", FAKE_CODEX_LATE_DELAY="3", FAKE_CODEX_WAKE_SECONDS="3")
+        other = self.say(lane, "Other", "another card")
+        self.assertTrue(until(lambda: self.board.card(other).get("reply") == "ECHO: another card", 30))
+        sampler = self.watch(other)
+        card = self.say(lane, "Docs", "start a subagent for card " + other)
+        self.assertTrue(until(lambda: self.board.card(card).get("reply") == "A subagent checks the docs.", 30))
+        told = cards.late_text(other, [("Complete subagent worker", "completed")])
+        answer = "ECHO: " + told.splitlines()[-1]
+        self.assertTrue(until(lambda: self.rows(other) == ["ECHO: another card", answer], 40), self.rows(other))
+        self.assertTrue(until(lambda: self.shown(other) == "yours", 15))
+        sampler.stop()
+        states = sampler.states(other)
+        self.assertEqual(states[-1], "yours")
+        self.assertEqual(states.count("yours"), 2, states)      # its own answer, then the subagent's result
+        # green from the moment the subagent started until the told result was posted, with no yellow between
+        started = sampler.first(other, lambda row: row[1] == "working" and row[2])
+        self.assertIsNotNone(started)
+        between = [row for row in sampler.rows[other] if row[0] >= started[0] and row[5] != answer]
+        self.assertTrue(between)
+        self.assertTrue(all(row[1] == "working" for row in between), [(row[1], row[5]) for row in between])
+        self.assertEqual(self.shown(card), "yours")
+        self.assertEqual(self.named(card), [], "the card of the turn that started it was put on the list")
+
+    def test_18_a_command_still_running_after_its_turn_keeps_its_turns_card_green_until_the_told_result_is_posted(self):
+        lane, mine = self.running("background", FAKE_CODEX_LATE_DELAY="2", FAKE_CODEX_WAKE_SECONDS="3")
+        card = self.board.new_card(lane, "Tests")
+        sampler = self.watch(card)
+        self.board.say(card, "run the tests in the background")
+        self.assertTrue(until(lambda: self.board.card(card).get("reply") == "The tests run in the background.", 30))
+        told = cards.late_text(card, [("npm test", "completed")])
+        answer = "ECHO: " + told.splitlines()[-1]
+        self.assertTrue(until(lambda: self.rows(card) == ["The tests run in the background.", answer], 40),
+                        self.rows(card))
+        self.assertTrue(until(lambda: self.shown(card) == "yours", 15))
+        sampler.stop()
+        note = sampler.first(card, lambda row: row[5] == "The tests run in the background.")
+        self.assertEqual(note[1], "working", "the turn's reply landed yellow")
+        between = [row for row in sampler.rows[card] if row[5] != answer and row[0] >= note[0]]
+        self.assertTrue(all(row[1] == "working" for row in between), [(row[1], row[5]) for row in between])
+        self.assertEqual(len(sampler.turns(card)), 2, sampler.turns(card))
+
+
+if __name__ == "__main__":
+    unittest.main()

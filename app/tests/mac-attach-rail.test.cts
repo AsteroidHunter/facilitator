@@ -10,7 +10,7 @@ const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
 const vm: typeof import("node:vm") = require("node:vm");
 // what a send takes from the row is the composer's own rule, used as it is
-const { outgoing, dictated }: ComposeFormatApi = require("../compose-format.js");
+const { outgoing, withWords, dictated }: ComposeFormatApi = require("../compose-format.js");
 
 const ROOT = process.env.RAIL_SOURCE_ROOT || path.resolve(__dirname, "..");
 const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
@@ -89,7 +89,7 @@ function page() {
       addEventListener() {} },
     window: { addEventListener() {} },
     getComputedStyle: () => ({ paddingTop: "8px", paddingBottom: "12px" }),
-    ComposeFormat: { focused: () => false, outgoing, dictated },
+    ComposeFormat: { focused: () => false, outgoing, withWords, dictated },
     els: {},
   } satisfies MacAttachRailWindow);
   vm.runInContext(read("card-markdown.js"), ctx);
@@ -202,10 +202,13 @@ function desk() {
     dictation: null, speechHeard: () => false,
     // no project open, so a send holds no list order (holdListOrder)
     activeProject: null,
+    // a card that stands in Doing, and the box page's own caret redraw (sectionShown, queueFatCaret)
+    sectionShown: () => "doing", queueFatCaret() {},
   });
   el.send = { disabled: false };
   const source = read("index.html");
   vm.runInContext(cut(source, "function deskMessage(el, typed){"), ctx);
+  vm.runInContext(cut(source, "function deskRoute(id, dictated, stays){"), ctx);
   vm.runInContext(cut(source, "async function doSend(id, opts){"), ctx);
   vm.runInContext(cut(source, "function composerArrow(id){"), ctx);
   vm.runInContext(cut(source, "function composerEnter(e, id){"), ctx);
@@ -246,18 +249,95 @@ test("files alone can be sent, with the box empty", async () => {
   assert.deepEqual(sent.map(s => s.text), ["/uploads/17000-shot.png"]);
 });
 
-test("a send pressed while a file is still going waits for it, then goes by itself", async () => {
+test("a send pressed while a file is still going leaves the row at once, and goes after its file has landed", async () => {
   const { ctx, el, sent, calls } = desk();
+  const goes: string[] = [], drawn: { text: string; route: string; extra?: { op: string; durable: boolean; pend: unknown } }[] = [];
+  Object.assign(vm.runInContext("outboxPage", ctx), { ready: (_rec: unknown, text: string) => goes.push(text) });
+  ctx.sentLaunch = (_el: unknown, text: string, route: string, _dictated: unknown, extra?: { op: string; durable: boolean; pend: unknown }) => {
+    drawn.push({ text, route, extra }); return { landed() {} };
+  };
   ctx.trayAdd("c1", [file("shot.png", 4000, "image/png")]);
   el.ta.value = "on its way";
   await ctx.doSend("c1", { advance: false });
-  assert.deepEqual<typeof sent>(sent, [], "nothing goes without its file");
-  assert.equal(el.ta.value, "on its way", "the words wait in the row");
-  assert.ok(el.trayHold, "the send is held");
+  assert.equal(el.ta.value, "", "the words leave the row at the press");
+  assert.deepEqual(el.trayItems, [], "and the file leaves the tray with them");
+  assert.equal(el.trayHold, null, "nothing holds the send in the row");
+  assert.deepEqual(sent, [], "nothing is posted before its file is stored");
+  assert.equal(drawn.length, 1);
+  assert.deepEqual([drawn[0].text, drawn[0].route], ["on its way", "/send?box=c1"], "the message stands in the card with its words");
+  assert.equal(drawn[0].extra!.durable, true);
+  assert.ok(drawn[0].extra!.pend, "its file's marks stand under the words");
+  assert.equal(XHR.all.length, 1, "the file's upload goes on where it was");
+  assert.equal(XHR.all[0].aborted, undefined);
+  assert.deepEqual(goes, []);
   await landed(XHR.all[0], "shot.png");
-  assert.deepEqual(sent.map(s => s.text), ["on its way\n/uploads/17000-shot.png"]);
-  assert.equal(calls.length, 2, "it was asked again by the rail");
-  assert.equal(calls[1].advance, false, "and it does not move on to the next card");
+  assert.deepEqual(goes, ["on its way\n/uploads/17000-shot.png"], "it is let go as the one message with its file");
+  assert.equal(calls.length, 1, "the press is the only send asked of the page");
+});
+
+// the Mac board's own pieces of the same flow, cut out of index.html: a message that left the row
+// at the press is posted as a send that waited for its last words once its files are stored, and
+// the card's later sends go after it
+function deskOutbox() {
+  const { ctx, el, sent, calls } = desk();
+  const items: { text: string; route: string; op: string; durable?: boolean; held?: boolean; pend?: unknown; landed?: () => void }[] = [], tried: { text: string; route: string; op: string }[] = [];
+  const source = read("index.html");
+  for (const header of ["function deskRelease(rec, text){", "function deskBack(rec, back){", "function deskRestored(rec) {"])
+    vm.runInContext(cut(source, header), ctx);
+  el.sentItems = [];
+  ctx.sentLaunch = (_el: unknown, text: string, route: string, _dictated: unknown, extra: object) => {
+    const item = { text, route, op: "unset", ...extra } as typeof items[number];
+    items.push(item); el.sentItems!.push(item);
+    return item;
+  };
+  ctx.sentTry = async (item: { text: string; route: string; op: string }) => { tried.push({ text: item.text, route: item.route, op: item.op }); return "landed"; };
+  ctx.sentAway = (_el: unknown, item: unknown) => { el.sentItems = el.sentItems!.filter((m: unknown) => m !== item); };
+  Object.assign(vm.runInContext("outboxPage", ctx), { layout: "desk", ready: ctx.deskRelease, restored: ctx.deskRestored });
+  return { ctx, el, sent, calls, items, tried };
+}
+
+test("a message that left the row with its file still going is posted as one message once the file is stored, and its record goes when the board has it", async () => {
+  const { ctx, el, items, tried } = deskOutbox();
+  ctx.trayAdd("c1", [file("shot.png", 4000, "image/png")]);
+  el.ta.value = "on its way";
+  await ctx.doSend("c1", { advance: false });
+  assert.equal(items.length, 1, "its bubble stands at the press");
+  assert.equal(tried.length, 0, "nothing is posted yet");
+  assert.equal(ctx.outboxAhead("c1"), true);
+  await landed(XHR.all[0], "shot.png");
+  await tick();
+  assert.deepEqual(tried.map(t => [t.text, t.route, t.op === items[0].op]), [["on its way\n/uploads/17000-shot.png", "/send?box=c1", true]],
+    "posted as the one message, under the id it was drawn with at the press");
+  assert.equal(items[0].pend, undefined, "its row shows the files as the board keeps them, not their marks");
+  assert.equal(ctx.outboxAhead("c1"), false, "and nothing of it is kept once the board has it");
+});
+
+test("a send pressed behind one that waits on its files is drawn at once and posted after it", async () => {
+  const { ctx, el, items, tried } = deskOutbox();
+  ctx.trayAdd("c1", [file("shot.png", 4000, "image/png")]);
+  el.ta.value = "see the picture";
+  await ctx.doSend("c1", { advance: false });
+  el.ta.value = "and then this";
+  await ctx.doSend("c1", { advance: false });
+  assert.equal(el.ta.value, "", "the second leaves the row too");
+  assert.equal(items.length, 2, "both stand in the card");
+  assert.equal(tried.length, 0, "the second does not go ahead of the picture");
+  await landed(XHR.all[0], "shot.png");
+  await tick();
+  assert.deepEqual(tried.map(t => t.text), ["see the picture\n/uploads/17000-shot.png", "and then this"], "in the order they were pressed");
+});
+
+test("the cross on a message waiting on its files gives its words back, after what the row holds now, and lets its file go", async () => {
+  const { ctx, el, items } = deskOutbox();
+  ctx.trayAdd("c1", [file("shot.png", 4000, "image/png")]);
+  el.ta.value = "first words";
+  await ctx.doSend("c1", { advance: false });
+  el.ta.value = "typed since";
+  assert.equal(ctx.outboxAct(items[0].op, "cross", { back: ctx.deskBack }), true);
+  assert.equal(XHR.all[0].aborted, true, "the upload is let go");
+  assert.equal(el.sentItems!.length, 0, "the bubble goes");
+  assert.equal(el.ta.value, "typed since\n\nfirst words", "the words come back after what was typed since, never over it");
+  assert.equal(ctx.outboxAhead("c1"), false);
 });
 
 test("the rail sends the very text the box used to carry once an address was written into it", async () => {
