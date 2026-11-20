@@ -914,9 +914,8 @@ Endpoints:
                                looks for updates (updatecheck, "0" when off),
                                whether the cards
                                waiting on the reader are listed newest first
-                               (waitnewest, "1" when so), whether the project
-                               tabs wear the new layout (newlayout, "1" when
-                               so), whether the reader's curse words are saved
+                               (waitnewest, "1" when so), whether the
+                               reader's curse words are saved
                                as [expletive] (expletives, "1" when so), the
                                model the operators' agents run on (agentmodel,
                                a value of agent_names.MODELS, none for
@@ -17684,7 +17683,7 @@ SETTINGS_KEYS_MAX = 4000        # keys in the whole store
 SETTINGS_KEY = re.compile(
     r"(?:(?:layoutbak\.)?(?:pos|size)|hide|show)\.[^\x00-\x1f\x7f]{1,200}\.[A-Za-z0-9_-]{1,64}"
     r"|doc\.tasks\.[^\x00-\x1f\x7f]{1,200}"
-    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|newlayout|expletives|agentmodel"
+    r"|bgcolor|tocw|composeformat|chimemuted|usagecounts|updatecheck|waitnewest|expletives|agentmodel"
     r"|agentharness|agenteffort|autohandoff|home\.chart|folderview"
     r"|magicrename\.1|layoutsync\.1|hideseed\.1|layoutvisibility\.[12]|navrestore\.1")
 SPOTIFY_FIELDS = frozenset({"access", "refresh", "expires", "scopes"})

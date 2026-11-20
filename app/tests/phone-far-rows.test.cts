@@ -418,9 +418,29 @@ test("the page wires the marks to every way rows or sections change, and the rul
   assert.doesNotMatch(BLOCK, /^addEventListener/m);
   // the rule: one, on the phone's tickets, hiding the inside and keeping the row's box and size
   assert.equal((HTML.match(/\.trow\.far\{/g) || []).length, 1);
-  assert.match(HTML, /#tickets \.trow\.far\{content-visibility:hidden\}/);
+  assert.match(HTML, /#tickets \.trow\.far\{content-visibility:hidden; transform:none\}/);
   assert.match(HTML, /\.trow\{\s*position:relative; flex:none; height:calc\(52 \* var\(--u\)\); contain:size layout;/,
     "a row keeps a fixed height of its own, so a skipped inside never changes the section's height");
   const css = readFileSync(path.join(__dirname, "..", "card-tokens.css"), "utf8");
   assert.doesNotMatch(css, /trow\.far/, "the board's sheet, shared with the Mac, has no far rule");
+});
+
+// in the phone's browser (WebKit) every frame that moves the list cost time growing with the
+// square of the tickets wearing a transform, and every ticket wore the glass's scale(1): with
+// 1,182 tickets the pull and its glides ran at 22 frames a second on the iOS Simulator. a far
+// ticket wears none, so only the few unmarked ones round each section's scroll place do
+test("a far ticket wears no transform, and the drawn ones keep the glass's scale and the shown one its lift", () => {
+  const rule = (selector: string) => {
+    const at = HTML.indexOf("\n  " + selector + "{");
+    assert.ok(at >= 0, `missing ${selector}`);
+    return { at, body: HTML.slice(HTML.indexOf("{", at) + 1, HTML.indexOf("}", at)) };
+  };
+  const far = rule("#tickets .trow.far"), row = rule("#tickets .trow"), on = rule("#tickets .trow.on");
+  assert.match(far.body, /(?:^|;\s*)transform:none(?:;|$)/);
+  assert.match(row.body, /transform:scale\(var\(--drawer-pick-scale\)\)/, "a drawn ticket still grows when picked");
+  // the far rule is more specific than the row's, and the shown ticket's lift, as specific, comes after it
+  assert.ok(on.at > far.at, "a shown ticket marked far keeps its one-pixel lift");
+  assert.match(on.body, /^transform:translateY\(-1px\) scale\(var\(--drawer-pick-scale\)\)$/);
+  // nothing else gives a far ticket a transform back
+  assert.equal((HTML.match(/\.trow\.far[^{]*\{[^}]*transform/g) || []).length, 1);
 });

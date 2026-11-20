@@ -67,6 +67,8 @@ test("the keys that are settings, and the ones that stay in the browser", () => 
                      "c3out", "home.limits", "taborder", "seenReplies", "pos.x.bad id", "layoutbak.hide.x.y",
                      COPIED])
     assert.equal(isSetting(key), false, key);
+  // a key that was a setting once and is not any more
+  assert.equal(isSetting("newlayout"), false);
 });
 
 test("reads come from the board's values, writes are batched into one request, and other keys stay local", async () => {
@@ -228,14 +230,14 @@ test("a reading that changes values hands the changed keys to the page once they
   const c = clock();
   const s = create({ seed: { rev: 1, values: { ...b.values } }, local: storage(), fetch: b.fetch, now: c.now, later: c.later });
   const heard: BoardSettingsUnitHeard[] = [];
-  s.onChange(keys => heard.push({ keys: [...keys].sort(), newlayout: s.getItem("newlayout") }));
-  // another window turns the new layout on and changes nothing else
-  b.values.newlayout = "1";
+  s.onChange(keys => heard.push({ keys: [...keys].sort(), waitnewest: s.getItem("waitnewest") }));
+  // another window turns the waiting order on and changes nothing else
+  b.values.waitnewest = "1";
   b.rev += 1;
   s.notice(b.rev);
   assert.deepEqual<BoardSettingsUnitHeard[]>(heard, [], "the page was told before the values came");
   await c.run();
-  assert.deepEqual<BoardSettingsUnitHeard[]>(heard, [{ keys: ["newlayout"], newlayout: "1" }]);
+  assert.deepEqual<BoardSettingsUnitHeard[]>(heard, [{ keys: ["waitnewest"], waitnewest: "1" }]);
   // a reading with nothing new tells the page nothing
   b.rev += 1;
   s.notice(b.rev);
@@ -245,12 +247,12 @@ test("a reading that changes values hands the changed keys to the page once they
   s.setItem("bgcolor", "#222222");
   await c.run();
   heard.length = 0;
-  delete b.values.newlayout;
+  delete b.values.waitnewest;
   b.values.bgcolor = "#333333";
   b.rev += 1;
   s.notice(b.rev);
   await c.run();
-  assert.deepEqual(heard, [{ keys: ["newlayout"], newlayout: null }]);
+  assert.deepEqual(heard, [{ keys: ["waitnewest"], waitnewest: null }]);
   // and a call that throws leaves the store working
   s.onChange(() => { throw new Error("a page's call failed"); });
   b.values.tocw = "300";

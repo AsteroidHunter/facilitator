@@ -573,11 +573,11 @@ interface BoardSettingsUnitClock {
   later: (fn: () => void, ms: number) => number;
   run: (ms?: number) => Promise<void>;
 }
-// what the page was told of a reading that changed keys: the keys, and the new
-// layout setting as the store read it then (board-settings-unit.test.cts, onChange)
+// what the page was told of a reading that changed keys: the keys, and the
+// waiting order setting as the store read it then (board-settings-unit.test.cts, onChange)
 interface BoardSettingsUnitHeard {
   keys: string[];
-  newlayout: string | null;
+  waitnewest: string | null;
 }
 
 // a stand-in element of draft-store.test.cts (el()): enough of a node for card-logic.js's
