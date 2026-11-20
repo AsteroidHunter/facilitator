@@ -645,3 +645,54 @@ test("a message let go once its files were in answers its own marks: the record 
   assert.deepEqual(backs, ["op-waiting"], "the words were given back by the record as well as by the page");
   assert.ok(outbox.some(r => r.op === "op-let-go"), "the record was dropped before the board had the message");
 });
+
+test("a board that keeps a piece as a whole file is sent the file whole, under an upload id of its own, and so is every large file after it", async () => {
+  const page = makePage(), el = card(page);
+  page.ctx.trayAdd("c1", [file("big.mov", 5 * MIB, "video/quicktime")]);
+  const rec = page.ctx.outboxStart(el, "c1", "op-1", "big");
+  page.ctx.outboxAttached(rec);
+  const first = XHR.all[0];
+  assert.equal(first.query.get("offset"), "0");
+  // a board from before pieces reads no offset and keeps the first piece as the file
+  first.reply(200, { url: "/uploads/17000-big.mov" });
+  assert.equal(rec.items[0].state, "up", "a piece kept as the file was taken for the file");
+  assert.equal(XHR.all.length, 2, "the file did not go again");
+  const whole = XHR.all[1];
+  assert.equal(whole.url.includes("offset"), false, "it went again in pieces");
+  assert.equal(whole.body.size, 5 * MIB, "it did not go whole");
+  assert.notEqual(whole.query.get("op"), first.query.get("op"), "under the piece's upload id the board answers with the piece");
+  whole.reply(200, OK("big.mov"));
+  await tick();
+  assert.equal(rec.items[0].url, "/uploads/17000-big.mov");
+  assert.equal(rec.state, "ready");
+  assert.match(page.ready[0].text, /\/uploads\/17000-big\.mov/);
+  // the next large file goes whole from the start
+  page.ctx.trayAdd("c1", [file("second.mov", 4 * MIB, "video/quicktime")]);
+  assert.equal(XHR.all[2].url.includes("offset"), false);
+  assert.equal(XHR.all[2].body.size, 4 * MIB);
+});
+
+test("a board whose receipt holds less than the file is sent the file whole, and the cut copy is never taken", async () => {
+  const page = makePage(), el = card(page);
+  page.ctx.trayAdd("c1", [file("big.mov", 5 * MIB, "video/quicktime")]);
+  const rec = page.ctx.outboxStart(el, "c1", "op-1", "big");
+  page.ctx.outboxAttached(rec);
+  // the piece was kept as a file and its answer lost on the way
+  XHR.all[0].cut();
+  page.ask = () => ({ status: 200, body: { url: "/uploads/17000-big.mov", size: 2 * MIB } });
+  await tick(30);
+  assert.equal(rec.items[0].state, "up", "the cut copy was taken for the file");
+  const whole = XHR.all.at(-1)!;
+  assert.equal(whole.url.includes("offset"), false);
+  assert.equal(whole.body.size, 5 * MIB);
+  assert.notEqual(whole.query.get("op"), XHR.all[0].query.get("op"));
+  // a stored file as large as this one is this one, as ever
+  const small = makePage(), el2 = card(small);
+  small.ctx.trayAdd("c1", [file("clip.mp4", 3000, "video/mp4")]);
+  const rec2 = small.ctx.outboxStart(el2, "c1", "op-2", "words");
+  small.ctx.outboxAttached(rec2);
+  XHR.all[0].cut();
+  small.ask = () => ({ status: 200, body: { url: "/uploads/17000-clip.mp4", size: 3000 } });
+  await tick(30);
+  assert.equal(rec2.items[0].state, "done");
+});

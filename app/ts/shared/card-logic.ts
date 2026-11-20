@@ -4025,6 +4025,19 @@ function upGo(it: TrayItem){
   else upPost(it, 0);
 }
 
+// a board that does not take a file in pieces (one still running from before pieces, which a page
+// it has just been given the new code for can meet until it is started again) keeps the first piece
+// as a whole file of its own, and says so. that file is not this one: it goes again whole, as files
+// went before pieces, under an upload id of its own, so the board's receipt for the piece is never
+// taken for the file; every large file after it goes whole too, for as long as the page is open
+let upWhole = false;
+function upOp(it: TrayItem){ return it.op || it.key; }
+function upNoPieces(it: TrayItem){
+  upWhole = true;
+  it.op = newOpId(); it.posted = false; it.sent = 0; it.measured = false; it.skew = 0;
+  upPost(it, 0);
+}
+
 // the board is asked whether the file's last try landed after all, and how much
 // of it the board holds: its receipt answers with the stored file, or with how
 // many bytes of a large one have come, and only a board with no record of it is
@@ -4033,11 +4046,13 @@ async function upAsk(it: TrayItem){
   it.owner!.redraw();
   let answer: Response | null = null, body: UploadAnswer | null = null;
   try {
-    answer = await fetch("/upload?op=" + encodeURIComponent(it.key), { signal: AbortSignal.timeout(8000) });
+    answer = await fetch("/upload?op=" + encodeURIComponent(upOp(it)), { signal: AbortSignal.timeout(8000) });
     body = await answer.json();
   } catch (e) {}
   if (it.gone || it.state !== "up" || it.xhr) return;
-  if (answer && answer.ok && body && body.url) upLanded(it, 200, body);
+  // a stored file smaller than this one is a piece a board that does not take pieces kept as a file
+  if (answer && answer.ok && body && body.url && typeof body.size === "number" && body.size < it.total) upNoPieces(it);
+  else if (answer && answer.ok && body && body.url) upLanded(it, 200, body);
   else if (answer && answer.ok && body && body.arriving) upLanded(it, 409, null);
   else if (answer && answer.ok && body && typeof body.received === "number" && it.total > UP_PIECE && body.received < it.total){
     it.sent = body.received;
@@ -4056,17 +4071,19 @@ async function upAsk(it: TrayItem){
 function upPost(it: TrayItem, offset: number){
   const file = it.file;
   if (!file){ it.lost = true; upLanded(it, 400, null); return; }
-  const pieces = it.total > UP_PIECE;
+  const pieces = it.total > UP_PIECE && !upWhole;
   const end = pieces ? Math.min(it.total, offset + UP_PIECE) : it.total;
   const xhr = new XMLHttpRequest();
   it.xhr = xhr;
   it.posted = true;
-  xhr.open("POST", "/upload?name=" + encodeURIComponent(it.name) + "&op=" + encodeURIComponent(it.key) +
+  xhr.open("POST", "/upload?name=" + encodeURIComponent(it.name) + "&op=" + encodeURIComponent(upOp(it)) +
     (pieces ? "&offset=" + offset + "&total=" + it.total : ""));
   const landed = (status: number, body: UploadAnswer | null) => {
     if (it.xhr !== xhr) return;
     it.xhr = null;
     clearTimeout(it.quiet);
+    // a piece short of the file's end answered with a stored file: the board kept the piece as a file
+    if (pieces && end < it.total && status === 200 && body && body.url){ if (!it.gone) upNoPieces(it); return; }
     upAnswered(it, status, body, offset);
   };
   xhr.upload.onprogress = e => {

@@ -199,6 +199,9 @@ interface TrayItem {
   skew?: number;
   kept?: boolean;
   lost?: boolean;
+  // the id its upload goes under when it is not the key: a file sent again whole to a board that
+  // does not take pieces (upNoPieces)
+  op?: string;
 }
 // whoever holds a set of files that upload one at a time: a card's tray, or a sent message
 // waiting on its files. it draws them, hears every try's end (settled), starts the next file
