@@ -325,7 +325,6 @@ function macPage({ profile }: { profile: FeedbackBoxProfile }) {
   const context = vm.createContext({
     document: { getElementById: element, body: { classList: { add() {}, remove() {} } } },
     settingsStore: { getItem: () => null, setItem() {}, removeItem() {} },
-    glassPress: () => ({ press() {}, release() {} }),   // the home squid's press, tested in home-squid.test.cts
     settingsOverlay: (host: unknown, source: unknown, opts: FeedbackBoxSheetHooks) => { overlay = opts; return { open: () => opts.onOpen(), page: { shows: () => false, focus() {} } }; },
     feedbackOverlay: (host: unknown, row: unknown, opts: FeedbackBoxSheetHooks) => {
       sheet.row = row; sheet.hooks = opts;

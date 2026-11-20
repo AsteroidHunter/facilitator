@@ -97,7 +97,7 @@ function fixture({ reduced = false, selected = "r14", count = 20, keyed = false,
     const finished = new Promise(resolve => { done = resolve; });
     return { transitionProperty, finished, done };
   }
-  const nodes = Object.fromEntries(["page", "pane", "tickets", "tikwin", "settings", "scrim", "setpage", "setsrc", "tikbtn", "setbtn", "homesetbtn"]
+  const nodes = Object.fromEntries(["page", "pane", "tickets", "tikwin", "settings", "scrim", "setpage", "setsrc", "tikbtn", "setbtn"]
     .map(id => [id, element(id)]));
   tickets = nodes.tickets;
   tickets.inList = true;

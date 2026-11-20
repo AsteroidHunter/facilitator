@@ -204,6 +204,8 @@ interface MacAttachRailCard<N> {
   ticks: number;
   tick(): void;
   send?: { disabled: boolean };
+  // the messages drawn in the card's sent panel, which the outbox tests read (mac-attach-rail.test.cts)
+  sentItems?: unknown[];
 }
 // what the desktop's send is asked with (doSend): whether it moves on to the next card
 // (mac-attach-rail.test.cts)
