@@ -8,6 +8,7 @@
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
+const os: typeof import("node:os") = require("node:os");
 const vm: typeof import("node:vm") = require("node:vm");
 const { test }: typeof import("node:test") = require("node:test");
 const { phoneOutcome, PHONE_WORDS, BUTTONS, setupOutcome }: import("../../ts/pure/setup").Api = require("../../src/pure/setup");
@@ -28,7 +29,7 @@ function load(file: string, modules: Record<string, unknown>) {
 
 // the setup view over a window of stand-ins: the page it loads (with its query), the messages it sends, and every
 // program the shells are asked to run, each answered with the next id; an exit is told as the shells tell it
-function harness({ fail = null as string | null } = {}) {
+function harness({ fail = null as string | null, folder = "/board" } = {}) {
   const handlers = new Map<string, Function>();
   const loaded: { file: string; query: Record<string, string> }[] = [];
   const sent: SetupMessage[] = [];
@@ -77,7 +78,7 @@ function harness({ fail = null as string | null } = {}) {
   const { SetupView } = load("setup-view.js", modules);
   const win: Fake = { on() {}, isDestroyed: () => false, getContentSize: () => [900, 700],
                       contentView: { addChildView: () => { counts.added++; }, removeChildView: () => { counts.removed++; } } };
-  const view = new SetupView(win, { folder: "/board", version: "0.5.47", log: (line: LogLine) => logs.push(line), onDone: () => { counts.done++; },
+  const view = new SetupView(win, { folder, version: "0.5.47", log: (line: LogLine) => logs.push(line), onDone: () => { counts.done++; },
                                     openOutside() {}, focusBoard: () => { counts.focused++; } });
   const page = () => views[views.length - 1].webContents;
   const from = (wc: Fake = page()) => ({ sender: wc });
@@ -295,4 +296,30 @@ test("a phone is set up when it has its password record: version 1 with a list o
                       JSON.stringify({ version: 1, sessions: {} }), JSON.stringify({ sessions: [] })]) {
     assert.equal(phoneIsSetUp(text as string), false, String(text));
   }
+});
+
+test("the version under the logo is the board's own, as its home page's label has it, and the app's where the folder has none", async () => {
+  const { boardVersionLabel } = require("../../src/pure/setup");
+  assert.equal(boardVersionLabel('<span id="npbrandname">Facilitator</span><span id="npversion">v0.5.67</span>'), "0.5.67");
+  for (const text of [null, undefined, "", "<span id=\"npversion\"></span>", "<span id=\"npversion\">0.5.67</span>"]) {
+    assert.equal(boardVersionLabel(text as string), "", String(text));
+  }
+  // a board folder whose program was copied in after the app was built (the app is 0.5.47): its label is shown, by the phone's box
+  // and the installer's alike
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "facilitator-phone-version-"));
+  try {
+    fs.mkdirSync(path.join(folder, "app"));
+    fs.writeFileSync(path.join(folder, "app", "index.html"), '<div id="npbrand"><span id="npversion">v0.5.67</span></div>');
+    for (const phone of [true, false]) {
+      const h = harness({ folder });
+      await h.view.show(phone);
+      assert.equal(h.loaded[0].query.version, "v0.5.67", phone ? "the phone's box" : "the installer's box");
+    }
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+  // no program in the folder yet: the app's own
+  const h = harness();
+  await h.view.show(true);
+  assert.equal(h.loaded[0].query.version, "v0.5.47");
 });

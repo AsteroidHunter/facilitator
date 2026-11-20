@@ -49,6 +49,9 @@
   // the rows of the phone's box stand as the installer's do (1.3 of the type's height), except while the code is on show: it is
   // drawn in half-blocks, which meet only where the rows have no space between them, so for the code they stand 1 apart
   const ROWS_STEPS = 1.3, ROWS_CODE = 1;
+  // the smallest type the code is drawn in, where a box is too short for it at the installer's own: a module of the code is a cell
+  // across and half a cell down, about 6px square at 10px, which a phone's camera still reads from the screen
+  const CODE_TYPE_LEAST = 10;
   const closeButton = document.getElementById("close");
   let finished = false;
   if (phone) {
@@ -378,12 +381,15 @@
       wrap.write(written);
       term.write("\x1b[?25l");
     };
-    // the box was fitted again (the window was resized): the phone's code, where on show, is put in the middle again once its rows are drawn
+    // the box was fitted again (the window was resized): the phone's code, where on show, is fitted and put in the middle again once
+    // its rows are drawn (after what the fitting wrote again, where the box's width changed)
     let centreAgain = () => {};
     const install = shared.makeBox(document.getElementById("term"), { size: (cols, rows) => bridge.resize(cols, rows), keys: text => bridge.write(text),
                                                                       open: uri => bridge.open(uri), redraw, fitted: () => centreAgain() });
-    const { term, refit, wrap, box } = install;
-    // the phone's box draws the code with its rows touching and the steps' words with the installer's spacing
+    const { term, refit, wrap, box, pad } = install;
+    // the installer's own type, which the phone's steps' words always stand in
+    const TYPE_FULL = phone ? term.options.fontSize : 0;
+    // the phone's box draws the code with its rows touching and the steps' words with the installer's spacing and type
     let touching = false;
     const rowsTouch = (on) => {
       if (!phone || on === touching) return;
@@ -391,29 +397,23 @@
       centred = on;
       if (!on) centreCode();
       term.options.lineHeight = on ? ROWS_CODE : ROWS_STEPS;
+      if (!on) term.options.fontSize = TYPE_FULL;
       refit();
     };
-    // while the phone's code is on show, the code and its line stand as one group in the middle of the box, both ways: the group's
-    // ink (the cells with a character or a background colour) is measured in the terminal's rows and the terminal's screen is moved
-    // by what is missing to the middle of the white box. the rows' spacing and the gap between the code and its line are untouched
-    let centred = false;
-    const centreCode = () => {
-      const screen = box.querySelector(".xterm-screen");
-      if (!screen) return;
-      screen.style.transform = "";
-      if (!centred) return;
-      const cell = (term)._core._renderService.dimensions.css.cell;
+    const cellOf = () => term._core._renderService.dimensions.css.cell;
+    // the code and its line, as the cells with a character or a background colour: their first and last lines in the terminal's
+    // buffer (its scrollback too, which the code's clear empties, so the lines are the code's and its line's alone), their first and
+    // last columns, and whether the first line holds only lower half-blocks and the last only upper ones (each drawn in half its cell)
+    const inkOf = () => {
       const buffer = term.buffer.active;
-      if (!cell.width || !cell.height) return;
       let top = -1, bottom = -1, left = Infinity, right = -1, topOnlyLower = true, bottomOnlyUpper = true;
       const probe = buffer.getNullCell();
-      for (let y = 0; y < term.rows; y++) {
-        const row = buffer.getLine(buffer.viewportY + y);
+      for (let y = 0; y < buffer.length; y++) {
+        const row = buffer.getLine(y);
         if (!row) continue;
         for (let x = 0; x < term.cols; x++) {
           const c = row.getCell(x, probe);
           if (!c || (!c.getChars().trim() && !c.getBgColorMode())) continue;
-          // a row of only lower half-blocks is drawn in the lower half of its cell, a row of only upper ones in the upper half
           if (top < 0) top = y;
           const mark = c.getChars().trim();
           if (y === top && mark && mark !== "\u2584") topOnlyLower = false;
@@ -424,13 +424,57 @@
           right = Math.max(right, x + Math.max(1, c.getWidth()) - 1);
         }
       }
-      if (top < 0) return;
+      return top < 0 ? null : { top, bottom, left, right, topOnlyLower, bottomOnlyUpper, viewportY: buffer.viewportY };
+    };
+    // the type the code and its line fit the box in, whole: the installer's own where they fit, else the largest that fits, never smaller
+    // than CODE_TYPE_LEAST. the type is set on the terminal as each is tried; whether the last tried fits is the answer
+    const fitType = (lines, columns) => {
+      for (let size = TYPE_FULL; ; size--) {
+        if (term.options.fontSize !== size) term.options.fontSize = size;
+        const cell = cellOf();
+        const fits = lines * cell.height <= box.clientHeight - pad.top - pad.foot && columns * cell.width <= box.clientWidth - 2 * pad.side;
+        if (fits || size <= CODE_TYPE_LEAST) return fits;
+      }
+    };
+    // while the phone's code is on show, the code and its line stand as one group, whole, in the middle of the white box, both ways.
+    // where the box is too short for them in the installer's type, the type is made smaller until they fit, down to CODE_TYPE_LEAST;
+    // in a box too short even for that the group stands from the box's top, the code's first line in view, and the box scrolls to the rest.
+    // the screen is then moved by what is missing to the middle of the box. the rows' spacing and the gap between the code and its line
+    // are untouched
+    let centred = false;
+    const centreCode = () => {
+      const screen = box.querySelector(".xterm-screen");
+      if (!screen) return;
+      screen.style.transform = "";
+      if (!centred) return;
+      if (!cellOf().width || !cellOf().height) return;
+      const ink = inkOf();
+      if (!ink) return;
+      const type = term.options.fontSize;
+      const fits = fitType(ink.bottom - ink.top + 1, ink.right - ink.left + 1);
+      // a new type changes the cells the box holds: the box is fitted again, and is centred once that has been drawn (centreAgain)
+      if (term.options.fontSize !== type) { refit(); return; }
+      const cell = cellOf();
       const at = screen.getBoundingClientRect(), frame = box.getBoundingClientRect();
-      const inkX = at.left + (left + right + 1) / 2 * cell.width, inkY = at.top + (top + bottom + 1 + (topOnlyLower ? 0.5 : 0) - (bottomOnlyUpper ? 0.5 : 0)) / 2 * cell.height;
-      const dx = frame.left + frame.width / 2 - inkX, dy = frame.top + frame.height / 2 - inkY;
+      const inkX = at.left + (ink.left + ink.right + 1) / 2 * cell.width;
+      const dx = frame.left + frame.width / 2 - inkX;
+      if (!fits) {
+        term.scrollToTop();
+        screen.style.transform = `translate(${Math.round(dx)}px, 0px)`;
+        return;
+      }
+      // the group fits: its lines are all in view (the box shows the buffer's last rows, or the ones the person scrolled to)
+      let view = ink.viewportY;
+      if (ink.top < view || ink.bottom >= view + term.rows) {
+        term.scrollToLine(ink.top);
+        view = (term.buffer.active).viewportY;
+      }
+      const top = ink.top - view, bottom = ink.bottom - view;
+      const inkY = at.top + (top + bottom + 1 + (ink.topOnlyLower ? 0.5 : 0) - (ink.bottomOnlyUpper ? 0.5 : 0)) / 2 * cell.height;
+      const dy = frame.top + frame.height / 2 - inkY;
       screen.style.transform = `translate(${Math.round(dx)}px, ${Math.round(dy)}px)`;
     };
-    centreAgain = () => { if (centred) setTimeout(centreCode, 0); };
+    centreAgain = () => { if (centred) setTimeout(() => term.write("", centreCode), 0); };
     (window).setupLines = () => install.lines();
     (window).signInLines = () => (sign ? sign.box.lines() : []);
     // the sign-in box's title, which stands in its bar and no longer among its lines
@@ -448,10 +492,12 @@
     box.addEventListener("click", () => (standing.open && sign ? sign.box.box.term : term).focus());
     bridge.on(message => {
       if (message.type === "data") {
-        // the phone's steps clear the box just before the code, which is when its rows come together
-        if (message.text.includes("\x1b[2J")) rowsTouch(true);
-        keep(message.text); wrap.write(message.text);
-        if (centred) (term).write("", centreCode);
+        // the phone's steps clear the box just before the code, which is when its rows come together. the clear empties the scrollback
+        // too, so that what the box holds from then on is the code and its line alone, which the box fits whole (centreCode)
+        let text = message.text;
+        if (phone && text.includes("\x1b[2J")) { rowsTouch(true); text = text.replace(/\x1b\[2J/g, "\x1b[2J\x1b[3J"); }
+        keep(text); wrap.write(text);
+        if (centred) term.write("", centreCode);
       }
       else if (message.type === "clear") {
         written = ""; ended = false; finished = false; rowsTouch(false); wrap.reset(); term.reset();

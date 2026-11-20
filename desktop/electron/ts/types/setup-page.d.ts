@@ -5,14 +5,17 @@ interface SetupTerminal {
   rows: number;
   open: (element: HTMLElement) => void;
   resize: (cols: number, rows: number) => void;
-  write: (text: string) => void;
-  options: { lineHeight: number };
+  // done, where given, is called once the text (and all written before it) has been drawn into the buffer
+  write: (text: string, done?: () => void) => void;
+  options: { lineHeight: number; fontSize: number };
   _core: { _renderService: { dimensions: { css: { cell: { width: number; height: number } } } } };
   reset: () => void;
   focus: () => void;
   onData: (listen: (text: string) => void) => void;
   buffer: { active: { length: number; viewportY?: number; getLine: (row: number) => { isWrapped: boolean; translateToString: (trim: boolean) => string } | undefined } };
   onScroll?: (listen: () => void) => void;
+  scrollToTop: () => void;
+  scrollToLine: (line: number) => void;
   registerLinkProvider: (provider: SetupLinkProvider) => void;
 }
 // a link provider for text addresses the program printed plainly (xterm.js's ILinkProvider): given
@@ -53,6 +56,8 @@ interface SetupBox {
   lines: () => string[];
   wrap: { write: (text: string) => void; reset: () => void };
   told: () => void;
+  // the room the text block keeps inside the box: above it, at the least at each side, and below it
+  pad: SetupBoxPad;
 }
 // what a terminal in its box tells the page that makes it (makeBox), and the room its text block has
 interface SetupBoxTell {
@@ -116,4 +121,4 @@ interface SignBox {
 
 // xterm's buffer as the phone's code centring reads it: the cells of a row, with their characters and background modes
 interface InkCell { getChars(): string; getBgColorMode(): number; getWidth(): number }
-interface InkBuffer { viewportY: number; getNullCell(): InkCell; getLine(row: number): { getCell(x: number, into: unknown): InkCell | undefined } | undefined }
+interface InkBuffer { length: number; viewportY: number; getNullCell(): InkCell; getLine(row: number): { getCell(x: number, into: unknown): InkCell | undefined } | undefined }

@@ -46,6 +46,15 @@ function phoneIsSetUp(text: string | null | undefined): boolean {
   }
 }
 
+// the version the box shows under the logo: the board's own, as the label on its home page (app/index.html, the npversion
+// element) has it, which is what Settings says "You are on" and what the build stamps the app with. a program copied into the
+// board's folder after the app was built moves the label on while the app's own version stays the build's. "" where the text has
+// no label
+function boardVersionLabel(html: string | null | undefined): string {
+  const label = typeof html === "string" ? /id="npversion">v([0-9]+\.[0-9]+\.[0-9]+)</.exec(html) : null;
+  return label ? label[1] : "";
+}
+
 // the sign-in box's layout and motion, in one place. the app hands them to the page in its
 // query and the page sets them as CSS variables before anything is drawn, so setup.css holds
 // no copy. the box comes from the window's right edge (ENTER_FROM; "below" is the other way
@@ -193,6 +202,6 @@ function setupReport(output: string, code: number | null, signal = 0): ReportFie
   return { step, reason, error: under || `The setup ended with exit status ${code}.`, lines: shown };
 }
 
-module.exports = { setupOutcome, phoneOutcome, phoneIsSetUp, PHONE_WORDS, BUTTONS, LINKS, movesToApplications, setupReport, SIGN_IN_LAYOUT, SIGN_IN_WORDS, SIGN_IN_AGENTS, SIGN_IN_HOSTS,
+module.exports = { setupOutcome, phoneOutcome, phoneIsSetUp, boardVersionLabel, PHONE_WORDS, BUTTONS, LINKS, movesToApplications, setupReport, SIGN_IN_LAYOUT, SIGN_IN_WORDS, SIGN_IN_AGENTS, SIGN_IN_HOSTS,
                    isSignInAddress, signInLine, installLine } satisfies Api;
-export type Api = { setupOutcome: typeof setupOutcome; phoneOutcome: typeof phoneOutcome; phoneIsSetUp: typeof phoneIsSetUp; PHONE_WORDS: typeof PHONE_WORDS; BUTTONS: typeof BUTTONS; LINKS: typeof LINKS; movesToApplications: typeof movesToApplications; setupReport: typeof setupReport; SIGN_IN_LAYOUT: typeof SIGN_IN_LAYOUT; SIGN_IN_WORDS: typeof SIGN_IN_WORDS; SIGN_IN_AGENTS: typeof SIGN_IN_AGENTS; SIGN_IN_HOSTS: typeof SIGN_IN_HOSTS; isSignInAddress: typeof isSignInAddress; signInLine: typeof signInLine; installLine: typeof installLine };
+export type Api = { setupOutcome: typeof setupOutcome; phoneOutcome: typeof phoneOutcome; phoneIsSetUp: typeof phoneIsSetUp; boardVersionLabel: typeof boardVersionLabel; PHONE_WORDS: typeof PHONE_WORDS; BUTTONS: typeof BUTTONS; LINKS: typeof LINKS; movesToApplications: typeof movesToApplications; setupReport: typeof setupReport; SIGN_IN_LAYOUT: typeof SIGN_IN_LAYOUT; SIGN_IN_WORDS: typeof SIGN_IN_WORDS; SIGN_IN_AGENTS: typeof SIGN_IN_AGENTS; SIGN_IN_HOSTS: typeof SIGN_IN_HOSTS; isSignInAddress: typeof isSignInAddress; signInLine: typeof signInLine; installLine: typeof installLine };

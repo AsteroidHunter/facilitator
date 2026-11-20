@@ -29,12 +29,13 @@
 // bridge setup` and then `facilitator bridge on` with its QR code, or only the second for a phone already set up. there the box is the person's to put
 // away: it carries a Close at every moment, a run that ends well keeps the code on show with Done, any other end
 // keeps the box with Try again, and nothing starts the board or is reported. Close ends the steps' shell
+const fs = require("node:fs");
 const path = require("node:path");
 const { WebContentsView, app, ipcMain } = require("electron");
 const { PAPER } = require("./pure/window-options");
 const { pythonCopyOf } = require("./pure/board-folder");
 const { Shells } = require("./shells");
-const { setupOutcome, setupReport, phoneOutcome, PHONE_WORDS, BUTTONS, LINKS, SIGN_IN_LAYOUT, SIGN_IN_WORDS, isSignInAddress, installLine } = require("./pure/setup");
+const { setupOutcome, setupReport, phoneOutcome, boardVersionLabel, PHONE_WORDS, BUTTONS, LINKS, SIGN_IN_LAYOUT, SIGN_IN_WORDS, isSignInAddress, installLine } = require("./pure/setup");
 const { SignInRunner } = require("./setup-sign-in");
 
 // a packaged app keeps the page and xterm's files beside the archive, where chromium's
@@ -148,13 +149,21 @@ class SetupView {
     this.win.contentView.addChildView(this.view);
     this._fit();
     this.log({ kind: "setup", event: "shown", ...(phone ? { phone: true } : {}) });
-    // the sign-in box's layout constants go in the query, beside the vendor folder and the version; the phone's box
+    // the sign-in box's layout constants go in the query, beside the vendor folder and the board's version; the phone's box
     // says so (mode), which gives the page its Close
-    const loaded = wc.loadFile(PAGE, { query: { vendor: VENDOR, version: this.version ? "v" + this.version : "", layout: JSON.stringify(SIGN_IN_LAYOUT),
+    const version = this.shownVersion();
+    const loaded = wc.loadFile(PAGE, { query: { vendor: VENDOR, version: version ? "v" + version : "", layout: JSON.stringify(SIGN_IN_LAYOUT),
                                                 ...(phone ? { mode: "phone" } : {}) } }).catch(() => {});
     // the board had the keys when the screen came over it: the screen takes them, for the installer's questions
     if (phone) loaded.then(() => { if (this.view && this.view.webContents === wc && !wc.isDestroyed()) wc.focus(); });
     return loaded;
+  }
+
+  // the version under the logo: the board folder's own, as its home page's label has it (boardVersionLabel), else the app's
+  shownVersion() {
+    let html = null;
+    try { html = fs.readFileSync(path.join(this.folder, "app", "index.html"), "utf8"); } catch (e) { /* no program in the folder yet */ }
+    return boardVersionLabel(html) || this.version;
   }
 
   run(size) {
