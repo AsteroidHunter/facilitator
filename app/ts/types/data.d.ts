@@ -332,9 +332,10 @@ interface BoardState {
   quicknotes?: QuickNoteMeta[];
   listenerGap: Record<string, number>;
   agents: Record<string, LaneAgent>;
-  // the card each lane's agent is writing words on now (_agent_typing_reading); a board
-  // from before it sends none
-  agentTyping?: Record<string, string>;
+  // the card each lane's agent is writing words on now (_agent_typing_reading), or a list of
+  // them when the board is holding the replies of more than one back to show the sign; a
+  // board from before it sends none
+  agentTyping?: Record<string, string | string[]>;
   // the agents that stopped unexpectedly whose pop-ups are still to show (_crash_reading)
   crashes?: CrashNotice[];
   // the html pages waiting to be drawn and checked before they are posted (_check_reading)
@@ -457,7 +458,7 @@ interface PhoneLive {
   listenerGap: Record<string, number>;
   agents: Record<string, LaneAgent>;
   remote: RemoteReading;
-  agentTyping?: Record<string, string>;
+  agentTyping?: Record<string, string | string[]>;
   setup?: SetupReading | null;
   crashes?: CrashNotice[];
   checks?: MagicCheckAsk[];
