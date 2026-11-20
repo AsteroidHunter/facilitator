@@ -2017,9 +2017,10 @@ Endpoints:
                                /progress were removed.
                                A first line asks for:: [[Title]] marks the card
                                as a question card about the card named: the
-                               open question shows in both readings as asks on
-                               it, and a title that names no other card of the
-                               card's project on the board is refused (409,
+                               question shows in both readings as asks on it,
+                               and stays after the person answers, until the
+                               card is done. A title that names no other card
+                               of the card's project on the board is refused (409,
                                nothing stored). Only an agent's reply asks
                                (see question cards).
                                The typing sign comes before every reply, the
@@ -3489,7 +3490,10 @@ UPLOAD_TYPES = {**IMG_TYPES,
                 ".wav": "audio/wav", ".ogg": "audio/ogg", ".oga": "audio/ogg",
                 ".opus": "audio/ogg", ".weba": "audio/webm",
                 ".pdf": "application/pdf", ".doc": "application/msword",
-                ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+                ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                # plain text is always served as text/plain, even .json and .md,
+                # so opening one shows its words and never runs or renders it
+                **{ext: "text/plain; charset=utf-8" for ext in (".log", ".txt", ".md", ".csv", ".json")}}
 # The board's pair of ports: PORT for the desktop and the agents, and the
 # phone's guarded socket one above it. run.config.json's port names the pair,
 # and `facilitator run` moves it to a free pair when something else holds this
@@ -5328,6 +5332,13 @@ def _migrate() -> None:
     # a reminder's post waiting among a card's messages (2026-11-06): moved to
     # the card's reminder queue, where a reminder that goes off waits now
     _move_reminder_posts()
+    # question cards (2026-11-20): the join to the card asked about now holds after the
+    # person answers and ends when the question card is marked Done (_end_asks), so a
+    # question card a board of v0.5.72 or before saved in Done lets go of its question
+    # here, and stands alone if it is brought back to Doing
+    for b in _state["boxes"]:
+        if b.get("done"):
+            _end_asks(b)
     _state["boxes"] = [b for b in _state["boxes"] if id(b) not in binned]
     # a move held for the person while a card was green (2026-11-15): the
     # person's press goes at once now, and a card put away after writing to it
@@ -5635,6 +5646,7 @@ def _mark_box_done(box: dict) -> str:
     box["parked"] = False
     box["testing"] = False   # a closed card is not awaiting a test
     box.pop("pinned_ts", None)   # a card put away leaves the pinned strip for good
+    _end_asks(box)   # a question card put away is no longer nested (see question cards)
     _stamp_rest(box, time.time())
     _log("done", box["id"], "")
     return "done"
@@ -5807,12 +5819,12 @@ def _section_name(card: dict) -> str:
 #
 # question cards. A link may carry "asked", the time an agent's reply on the card
 # it starts from asked the person about the card it points at (asks for::, see
-# cards named in messages), and "answered", the time of the person's next message
-# on that card. The question is open while asked is set and answered is missing or
-# older. The readings carry the open question as asks: {to, ts} on the card that
-# asks (_asks_reading), and the pages draw that card stepped in under the card it
-# asks about. Nothing else reads the two times, and /links, /links/all and the
-# graph are unchanged.
+# cards named in messages). The question card stays nested under the card it asks
+# about after the person answers it: the join is kept while asked is set and ends
+# when the question card is marked Done (_end_asks). The readings carry it as
+# asks: {to, ts} on the card that asks (_asks_reading), and the pages draw that
+# card stepped in under the card it asks about while both are in Doing. Nothing
+# else reads the time, and /links, /links/all and the graph are unchanged.
 LINK_KINDS = ("continues", "split", "merge")
 
 
@@ -5863,32 +5875,31 @@ def _add_link(card: dict, dst: str, agent: str, ts: float, kind: str | None = No
     return made
 
 
-def _asked_open(link: dict) -> bool:
-    """Whether a link holds a question the person has not answered yet."""
-    asked, answered = link.get("asked"), link.get("answered")
-    return _a_time(asked) and not (_a_time(answered) and answered >= asked)
+def _asked_set(link: dict) -> bool:
+    """Whether a link holds a question an agent's reply asked (see question
+    cards); it stays set after the person answers."""
+    return _a_time(link.get("asked"))
 
 
 def _ask_links(box: dict, refs: dict, asked: set, ts: float, agent: str) -> None:
     """An agent's reply on box asked the person about each card named after
     asks for::: stamp the link to it (made just before by _link_refs) as asked
-    now, answered or not before. Caller holds _lock and saves."""
+    now. Caller holds _lock and saves."""
     for title in sorted(asked):
         dst = refs.get(title)
         link = next((l for l in _card_links(box) if l["to"] == dst), None) if dst else None
         if link is None:
             continue
         link["asked"] = ts
-        link.pop("answered", None)
         _log("ask", box["id"], "", log_fields={"to": dst}, to=dst, agent=agent)
 
 
-def _asks_answered(box: dict, ts: float) -> None:
-    """The person wrote on box: every question it holds open is answered.
-    Caller holds _lock and saves."""
+def _end_asks(box: dict) -> None:
+    """The question card box is marked Done: the join to every card it asks
+    about ends for good. Caller holds _lock and saves."""
     for link in _card_links(box):
-        if _asked_open(link):
-            link["answered"] = ts
+        link.pop("asked", None)
+        link.pop("answered", None)
 
 
 # ---- cards named in messages --------------------------------------------------------
@@ -6246,12 +6257,12 @@ def _card_refs_reading(b: dict) -> dict:
 
 
 def _asks_reading(b: dict) -> dict:
-    """{asks: {to, ts}} for a card with an open question about a card on the board,
-    the first it holds (see question cards): the card it asks about and when it
-    asked. Nothing for every other card, so a card reads as it always did. Caller
+    """{asks: {to, ts}} for a card that asked a question about a card on the board,
+    the first it holds (see question cards), answered or not: the card it asks
+    about and when it asked. Nothing for every other card, so a card reads as it always did. Caller
     holds _lock."""
     for link in _card_links(b):
-        if _asked_open(link) and _box(link["to"]) is not None:
+        if _asked_set(link) and _box(link["to"]) is not None:
             return {"asks": {"to": link["to"], "ts": link["asked"]}}
     return {}
 
@@ -8672,7 +8683,7 @@ def _ui_state() -> dict:
                 # {title: id} as they were found when each was written, only on
                 # a card that has any (_card_refs_reading)
                 **_card_refs_reading(b),
-                # the open question the card asks about another card, {to, ts},
+                # the question the card asks about another card, {to, ts},
                 # only on a card that has one (_asks_reading)
                 **_asks_reading(b),
                 **_reply_report_reading(b),
@@ -10741,6 +10752,7 @@ UPLOAD_KINDS = {
     ".pdf": ("a PDF", lambda h: b"%PDF-" in h[:1024]),
     ".doc": ("a Word document", lambda h: h.startswith((b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", b"{\\rtf"))),
     ".docx": ("a Word document", lambda h: h.startswith(b"PK\x03\x04")),
+    **{ext: ("a text file", lambda h: b"\x00" not in h) for ext in (".log", ".txt", ".md", ".csv", ".json")},
 }
 # what an SVG may not carry: script in any of the ways a document can hold it,
 # an event handler on any element, a javascript: link, or HTML embedded in it.
@@ -10750,7 +10762,7 @@ _SVG_SCRIPT = re.compile(rb"<script|<handler|<foreignobject|<iframe|<embed|<obje
                          rb"|<[^<]{0,4096}?[\s\"'/]on[a-z]+\s*=", re.IGNORECASE)
 _SVG_OVERLAP = 8192             # longer than any match above, so a read boundary never splits one
 UPLOAD_WORDS = {
-    "type": "That kind of file cannot be attached. Choose an image, video, audio, PDF or Word file.",
+    "type": "That kind of file cannot be attached. Choose an image, video, audio, PDF, Word or text file (.log, .txt, .md, .csv, .json).",
     "large": "The file is larger than 100 MiB, so it was not attached.",
     "empty": "The file is empty, so it was not attached.",
     "script": "That SVG carries script, so it was not attached.",
@@ -11513,7 +11525,6 @@ def _post_magic_send(q: Query, text: str):
             return 500, {"error": "the widget could not be written"}
         msg = {"wid": wid, "widget": name, "about": about, "text": words, "ts": ts, **({"op": op} if op else {})}
         box.setdefault("widget_pending", []).append(msg)
-        _asks_answered(box, ts)
         box["magic"]["wrev"] = int(box["magic"].get("wrev", 0)) + 1
         lane = box.get("project", "facilitator")
         if bid not in _state["inbox"] and _state["busy"].get(lane) != bid:
@@ -12257,10 +12268,6 @@ def _post_send(q: Query, text: str):
         if stay:
             msg["stay"] = True
         box["pending"].append(msg)
-        # the reader's own words answer the question the card asks about another
-        # card (see question cards); a message an agent sends answers nothing
-        if not by:
-            _asks_answered(box, msg["ts"])
         # a message takes the card back to Doing from Docked and Deferred, unless
         # the page says the reader put it there after pressing send (stay)
         if not stay:

@@ -1,7 +1,7 @@
 // Question cards, over real HTTP on a copied board: an agent's reply on card Q whose words hold
 // "asks for:: [[W]]" says Q asks the person about work on W. The link from Q to W is stamped
-// asked, Q turns yellow and both readings carry asks: {to, ts} on Q until the person writes on
-// Q, which stamps the link answered. Only an agent's /reply asks; a title that names no other
+// asked, Q turns yellow and both readings carry asks: {to, ts} on Q. The question stays after the
+// person writes on Q, until Q is marked Done. Only an agent's /reply asks; a title that names no other
 // card of Q's project on the board is refused with a 409 and nothing is stored.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { readFile, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
@@ -88,32 +88,45 @@ test("an agent's reply with asks for:: turns the card yellow and both readings c
   assert.equal((await rows("ask")).find(r => r.box === q)!.to, w);
 });
 
-test("the person's message on the question card ends it, typed, dictated or spoken, and stamps the link answered", async () => {
+test("the person's message on the question card keeps it nested, typed, dictated or spoken", async () => {
   for (const via of ["", "&via=dictation", "&via=voice"]) {
     const { w, q } = await pair("b" + via.replace(/\W/g, ""));
-    assert.ok(await asksOf(q), "open before");
+    const before = await asksOf(q);
+    assert.ok(before, "asked before");
     await mustPage(`/send?box=${q}${via}`, "Use billing@example.com");
-    assert.ok(!("asks" in (await cardOf(q))!), `answered by a message${via}`);
-    assert.ok(!("asks" in (await cardOf(q, "/m/state"))!), `the phone's reading too${via}`);
+    assert.deepEqual(await asksOf(q), before, `still asks after a message${via}`);
+    assert.deepEqual((await cardOf(q, "/m/state"))!.asks, before, `the phone's reading too${via}`);
     const [stored] = await storedLinks(q);
     assert.equal(stored.to, w);
-    assert.ok(stored.answered! >= stored.asked!, "answered holds the message's time");
-    assert.deepEqual((await linksOf(q)).map(l => l.id), [w], "the link itself stays");
+    assert.equal(stored.asked, before!.ts);
+    assert.ok(!("answered" in stored), "nothing is stamped answered");
+    assert.equal((await cardOf(q))!.state, "queued", "the card has its own colour: the reader's answer is sent");
   }
 });
 
-test("a message typed in a widget on the question card ends it too", async () => {
+test("a message typed in a widget on the question card keeps it nested too", async () => {
   const { q } = await pair("c");
   assert.equal((await agent("POST", `/magic?box=${q}&kind=html&widget=issues`, WIDGET_PAGE)).status, 200);
   const rev = (await cardOf(q))!.magic!.rev;
-  assert.ok(await asksOf(q));
+  const before = await asksOf(q);
   const sent = await page("POST", `/magic/send?box=${q}&rev=${rev}&op=asksop0001`, JSON.stringify({ text: "the first one", about: "" }));
   assert.equal(sent.status, 200, JSON.stringify(sent.body));
-  assert.ok(!("asks" in (await cardOf(q))!));
-  assert.ok((await storedLinks(q))[0].answered! >= (await storedLinks(q))[0].asked!);
+  assert.deepEqual(await asksOf(q), before);
 });
 
-test("an agent's send on the question card, the person's on the working card and a progress reply on it leave the question open", async () => {
+test("marking the question card Done ends the join for good, and bringing it back to Doing does not restore it", async () => {
+  const { w, q } = await pair("done");
+  await mustPage(`/send?box=${q}`, "Use billing@example.com");
+  assert.ok(await asksOf(q), "nested after the reader's answer");
+  await mustPage(`/done?box=${q}`);
+  assert.ok(!("asks" in (await cardOf(q))!), "no asks once it is done");
+  assert.ok(!("asked" in ((await storedLinks(q))[0] || {})));
+  assert.deepEqual((await linksOf(q)).map(l => l.id), [w], "the link itself stays");
+  await mustAgent(`/doing?box=${q}`);
+  assert.ok(!("asks" in (await cardOf(q))!), "back in Doing, it stands alone");
+});
+
+test("an agent's send on the question card, the person's on the working card and a progress reply on it leave the question as it was", async () => {
   const { w, q } = await pair("d");
   const open = await asksOf(q);
   assert.ok(open, "open before");
@@ -130,7 +143,7 @@ test("the line again on a later reply asks again, with the new time", async () =
   const { w, q, wTitle } = await pair("e");
   const first = (await asksOf(q))!;
   await mustPage(`/send?box=${q}`, "billing@example.com");
-  assert.ok(!(await asksOf(q)));
+  assert.deepEqual(await asksOf(q), first, "the reader's answer leaves it as it was");
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal((await ask(q, wTitle, "\nAnd the reply-to?")).status, 200);
   const again = (await asksOf(q))!;
@@ -138,7 +151,6 @@ test("the line again on a later reply asks again, with the new time", async () =
   assert.ok(again.ts > first.ts, "a new time");
   const [stored] = await storedLinks(q);
   assert.equal(stored.asked, again.ts);
-  assert.ok(!("answered" in stored), "the old answer is let go");
   assert.equal((await rows("ask")).filter(r => r.box === q).length, 2);
 });
 
@@ -233,4 +245,20 @@ test("an open question outlasts a restart, and a board saved with older links re
   });
   assert.ok(!("asks" in (await cardOf(q))!), "no stamps, no question");
   assert.deepEqual((await linksOf(q)).map(l => l.id), [w], "the links read as before");
+});
+
+test("a board saved with answered questions keeps them nested, and lets go of one it saved in Done", async () => {
+  const kept = await pair("h");
+  const shut = await pair("i");
+  await board.restart(async () => {
+    const state = await saved();
+    for (const b of state.boxes) for (const l of b.links || []) if (l.asked) l.answered = l.asked + 1;
+    Object.assign(state.boxes.find(b => b.id === shut.q)!, { done: true });
+    await writeFile(path.join(board.data, "state.json"), JSON.stringify(state));
+  });
+  assert.equal((await asksOf(kept.q))?.to, kept.w, "answered before the upgrade, still nested");
+  assert.ok(!("asks" in (await cardOf(shut.q))!), "saved in Done: the join has ended");
+  assert.ok(!("asked" in ((await storedLinks(shut.q))[0] || {})));
+  await mustAgent(`/doing?box=${shut.q}`);
+  assert.ok(!("asks" in (await cardOf(shut.q))!), "back in Doing, it stands alone");
 });

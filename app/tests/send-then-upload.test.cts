@@ -245,11 +245,11 @@ test("a send that waits for the last spoken words goes only when the card has no
 
 test("a file that failed stays in the tray when the rest is sent", async () => {
   const page = makePage(), el = card(page);
-  page.ctx.trayAdd("c1", [file("notes.txt", 10, "text/plain"), file("clip.mp4", 3000, "video/mp4")]);
+  page.ctx.trayAdd("c1", [file("notes.zip", 10, "application/zip"), file("clip.mp4", 3000, "video/mp4")]);
   assert.equal(el.trayItems[0].state, "refused");
   const rec = page.ctx.outboxStart(el, "c1", "op-1", "words");
   assert.deepEqual(rec.items.map((it: TrayItemLike) => it.name), ["clip.mp4"]);
-  assert.deepEqual(el.trayItems.map(it => it.name), ["notes.txt"], "the refused square is not lost");
+  assert.deepEqual(el.trayItems.map(it => it.name), ["notes.zip"], "the refused square is not lost");
 });
 
 test("a file whose tries ran out in the tray goes with the message on a new round, and the words wait for it", async () => {

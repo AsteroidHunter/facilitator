@@ -70,6 +70,10 @@ class Node {
     this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
     this.parentNode = null;
   }
+  after(next: Node) {
+    const at = this.parentNode ? this.parentNode.children.indexOf(this) : -1;
+    if (at >= 0) this.parentNode!.insertBefore(next, this.parentNode!.children[at + 1] || null);
+  }
   setAttribute() {}
   addEventListener() {}
   get offsetHeight() { return 64; }
@@ -144,6 +148,8 @@ const card = (id: string, extra?: Partial<BoardBox>): Partial<BoardBox> => ({ id
   ball: "you", replies: 1, pending: 0, agentTs: NOW - 3600, state: "yours", ...extra });
 const work = (id: string) => card(id, { ball: "me", state: "working", bg: true });
 const asks = (id: string, to: string) => card(id, { asks: { to, ts: NOW - 60 } });
+// a question card the reader has answered: the question stays on it, and it is grey, or green while the agent works
+const answered = (id: string, to: string, state: "queued" | "working" = "queued") => card(id, { asks: { to, ts: NOW - 60 }, ball: "me", state, pending: 1 });
 const plain = (id: string) => card(id);
 
 // the pane's rows as drawn, in order: each child, a wrapper with the id of the row inside it
@@ -153,7 +159,44 @@ const shown = (pane: Node) => pane.children.map(c => c.classList.contains("qkid"
 // every id the tree holds a row for, which a duplicated or lost row would show in
 const rowIds = (node: Node): string[] => node.children.flatMap(c => c.classList.contains("trow") ? [c.dataset.id!] : rowIds(c));
 
+// a row's parts, found by class anywhere under it
+const part = (node: Node, name: string): Node | null => node.classList.contains(name) ? node : node.children.map(c => part(c, name)).find(Boolean) || null;
+
 for (const [where, make] of Object.entries(SURFACES)) {
+  test(`${where}: an answered question card stays nested as a short row, with no agent name and no pin mark of a pinned row`, () => {
+    const { pane, paint } = make();
+    paint([work("w"), asks("q1", "w"), answered("q2", "w"), answered("q3", "w", "working")]);
+    assert.deepEqual(shown(pane), ["w", "qkid[q1>q1]", "qkid[q2>q2]", "qkid qlast[q3>q3]"]);
+    const [, k1, k2, k3] = pane.children;
+    assert.ok(!k1.children[0].classList.contains("short"), "the one waiting on the reader is full size");
+    assert.ok(part(k1.children[0], "teng"), "and names its agent");
+    for (const [wrap, colour] of [[k2, "queuedc"], [k3, "working"]] as const) {
+      const row = wrap.children[0];
+      assert.ok(row.classList.contains("short"), "answered: a short row");
+      assert.ok(row.classList.contains(colour), "it keeps the colour of its state");
+      assert.ok(!row.classList.contains("pinned"), "it is not a pinned row");
+      assert.equal(part(row, "teng"), null, "no agent name");
+      assert.ok(part(row, "tage"), "the time stays");
+    }
+    assert.ok(!pane.children[0].classList.contains("short"), "the working card is a full row");
+  });
+
+  test(`${where}: a question turns short when the reader answers it and full size when it waits on the reader again`, () => {
+    const { pane, paint } = make();
+    paint([work("w"), asks("q1", "w")]);
+    const row = pane.children[1].children[0];
+    paint([work("w"), answered("q1", "w")]);
+    assert.deepEqual(shown(pane), ["w", "qkid qlast[q1>q1]"], "still nested");
+    assert.ok(pane.children[1].children[0].classList.contains("short"));
+    assert.equal(part(pane.children[1].children[0], "teng"), null);
+    if (where === "the phone") assert.equal(pane.children[1].children[0], row, "the phone changes the same row");
+    paint([work("w"), asks("q1", "w")]);
+    assert.ok(!pane.children[1].children[0].classList.contains("short"));
+    assert.ok(part(pane.children[1].children[0], "teng"), "its agent name is back");
+    assert.deepEqual(rowIds(pane), ["w", "q1"]);
+  });
+
+
   test(`${where}: Doing draws a question card's row in a .qkid with the card's id, and every row keeps its classes`, () => {
     const { pane, paint } = make();
     paint([work("w"), asks("q1", "w"), asks("q2", "w")]);

@@ -2703,7 +2703,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
     let part = rows.get(b.id);
     if (!part){
       touch();
-      part = phoneRow(b, marks, age, eng);
+      part = phoneRow(b, marks, age, eng, !!kid?.short, false);
       part.node = questionNode(part.row, kid);
       rows.set(b.id, part);
       if (marks & 1) spin = true;
@@ -2719,6 +2719,14 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
       if (part.ttl.textContent !== b.title){ touch(); omniRowFace(r, b.title); }
       if (part.age.textContent !== age){ touch(); part.age.textContent = age; }
       if (part.eng.textContent !== eng){ touch(); part.eng.textContent = eng; part.eng.title = eng; }
+      // a question card turns short once the reader has answered it, and full again when it waits on the reader
+      const short = !!kid?.short;
+      if (part.short !== short){
+        touch();
+        part.short = short;
+        r.classList.toggle("short", short);
+        if (short) part.eng.remove(); else part.age.after(part.eng);
+      }
       // the step-in: a row moves into a wrapper or out of one, or the last question changes.
       // the node it stood in leaves the section (it is gone from it, or holds the row no
       // more) and the walk below puts the new one where it belongs
@@ -2775,10 +2783,10 @@ function pickTicket(id: string){
   lastTicketTap = drawerOpen() && !twice ? { id, project: activeProject, view: curView(), at } : null;
   if (twice) closeDrawer();
 }
-function phoneRow(b: HostBox, marks: number, age: string, eng: string, short = false): PhoneRowParts{
+function phoneRow(b: HostBox, marks: number, age: string, eng: string, short = false, pinned = short): PhoneRowParts{
   const r = h("div", "trow" + (b.id === selectedId ? " on" : "") +
               ROW_MARKS.map((name, i) => (marks & (1 << i) ? " " + name : "")).join("") +
-              (short ? " short pinned" : ""));
+              (short ? " short" : "") + (pinned ? " pinned" : ""));
   const inner = h("div", "trowin");
   appendOmniRowArt(r, inner, b);
   const ttl = h("div", "ttl", b.title);
@@ -2787,12 +2795,12 @@ function phoneRow(b: HostBox, marks: number, age: string, eng: string, short = f
   const ageEl = h("span", "tage", age), engEl = h("span", "teng", eng);
   engEl.title = eng;   // the whole name on hover: the label cuts a long one short
   meta.appendChild(ageEl);
-  if (!short) meta.appendChild(engEl);   // the pinned strip's short row names no agent
+  if (!short) meta.appendChild(engEl);   // a short row (pinned, or a question the reader answered) names no agent
   inner.appendChild(meta);
   r.appendChild(inner);
   r.appendChild(h("i", "pinmark"));   // the pin, in the paper left of the ticket (card-tokens.css)
   r.dataset.id = b.id;
-  const part: PhoneRowParts = { row: r, node: r, ttl, age: ageEl, eng: engEl, marks };
+  const part: PhoneRowParts = { row: r, node: r, ttl, age: ageEl, eng: engEl, marks, short };
   // a tap on the folded corner unfolds the ticket; anywhere else on the row
   // selects the card below immediately. a second tap on the same ticket also
   // shuts the list, including touch clicks that never produce a dblclick
