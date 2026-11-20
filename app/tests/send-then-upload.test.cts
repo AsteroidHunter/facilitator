@@ -428,7 +428,6 @@ test("a file the board refuses marks the message not sent, with nothing to try a
   assert.equal(rec.state, "failed");
   assert.equal(rec.why, "refused");
   assert.equal(page.ctx.outboxRetriable(rec), false);
-  assert.equal(page.ctx.outboxWords(rec), "Not sent: a file was refused");
   assert.equal(page.ready.length, 0, "it is not sent");
   let back: { typed: string; stored: unknown[]; files: unknown[] } | null = null;
   assert.equal(page.ctx.outboxAct("op-1", "cross", { back: (_rec: unknown, b: typeof back) => { back = b; } }), true);
@@ -458,7 +457,7 @@ test("a message that ran out of tries stays not sent across a reload, with its f
   second.fire("online");
   await tick(20);
   assert.equal(XHR.all.length, 0, "not even when the network comes back, since the reader was told it had failed");
-  assert.equal(second.ctx.outboxWords(vm.runInContext("OUTBOX[0]", second.ctx)), "Not sent");
+  assert.equal(second.ctx.outboxRetriable(vm.runInContext("OUTBOX[0]", second.ctx)), true, "the arrow is there to press");
   assert.equal(second.ctx.outboxAct("op-1", "retry", {}), true);
   await tick(20);
   assert.equal(XHR.all.length, 1, "the arrow sends the file again");
@@ -484,7 +483,6 @@ test("a message whose file bytes were not kept is marked not sent, with the cros
   assert.equal(loaded.state, "failed");
   assert.equal(loaded.why, "lost");
   assert.equal(second.ctx.outboxRetriable(loaded), false);
-  assert.equal(second.ctx.outboxWords(loaded), "Not sent: a file was lost");
 });
 
 // ---- after a reload ----------------------------------------------------------------------
@@ -572,22 +570,28 @@ test("a card that is gone takes its waiting sends with it, and stops their uploa
 });
 
 // ---- what the bubble says ----------------------------------------------------------------
-test("the line under a message's files says how far they have gone, and when they are not sent", async () => {
+test("how far a message's files have gone is read off the files themselves, and no words are made of it", async () => {
   const page = makePage(), el = card(page);
   page.ctx.trayAdd("c1", [file("a.mp4", 4000, "video/mp4"), file("b.mp4", 6000, "video/mp4")]);
   const rec = page.ctx.outboxStart(el, "c1", "op-1", "words");
-  assert.equal(page.ctx.outboxWords(rec), "Sending 0%");
+  assert.equal(page.ctx.outboxWords, undefined, "there is no line of words for a message's files any more");
+  const [a, b] = rec.items;
+  assert.deepEqual([a.state, a.sent, a.total], ["up", 0, 4000]);
   XHR.all[0].progress(2000);
-  assert.equal(page.ctx.outboxWords(rec), "Sending 20%");
+  assert.equal(a.sent, 2000, "the ring of the square is drawn from this");
   XHR.all[0].reply(200, OK("a.mp4"));
   await tick();
-  assert.equal(page.ctx.outboxWords(rec), "Sending 40%");
+  assert.deepEqual([a.state, a.sent], ["done", 4000]);
   XHR.all[1].cut();
-  assert.equal(page.ctx.outboxWords(rec), "Waiting to try again");
-  rec.items[1].state = "failed";
+  assert.equal(b.state, "wait", "a cut try waits, and its ring turns");
+  assert.equal(rec.state, "up");
+  b.state = "failed";
   page.ctx.outboxSettle(rec);
-  assert.equal(page.ctx.outboxWords(rec), "Not sent");
-  assert.equal(page.ctx.outboxRetriable(rec), true);
+  assert.equal(rec.state, "failed");
+  assert.equal(page.ctx.outboxRetriable(rec), true, "the failed file's square wears the arrow, and the cross");
+  const drawings: string = vm.runInContext("PEND_RETRY + PEND_CROSS", page.ctx);
+  assert.equal(drawings.split("<path").length - 1, 4, "Lucide's rotate-cw and x");
+  assert.equal(/Sending|Not sent|Try again|Remove|<text|<title/.test(drawings), false, "the drawings carry no word");
 });
 
 // ---- the send itself ---------------------------------------------------------------------

@@ -4652,18 +4652,6 @@ function outboxPaint(rec: OutboxSend){
   if (typeof document === "undefined" || !document.querySelectorAll) return;
   for (const msg of document.querySelectorAll(".answmsg[data-op=\"" + rec.op + "\"]")) answeredPending(msg, rec);
 }
-// what the line under a message's files says: how far the files have gone, or
-// that it is not sent, and why when sending again cannot help
-function outboxWords(rec: OutboxSend){
-  if (rec.state === "failed")
-    return rec.why === "lost" ? "Not sent: a file was lost" : rec.why === "refused" ? "Not sent: a file was refused" : "Not sent";
-  if (rec.items.some(it => it.state === "wait")) return "Waiting to try again";
-  const total = rec.items.reduce((sum, it) => sum + (it.total || 0), 0);
-  if (!total || rec.items.every(it => it.state === "done")) return "Sending";
-  const sent = rec.items.reduce((sum, it) => sum + (it.state === "done" ? it.total : Math.min(it.total, it.sent || 0)), 0);
-  return "Sending " + Math.floor(100 * sent / total) + "%";
-}
-
 // ---- after a reload -------------------------------------------------------------------
 // every record this page's layout wrote is read back with its files' bytes: a
 // stored file is stored, one with its bytes goes on from where the board holds
@@ -5426,13 +5414,42 @@ function answeredVia(msg: Element, on: boolean){
   const at = answeredWords(msg);
   if (at && at.parentNode) at.parentNode.insertBefore(h("span", "answvia"), at);
 }
-// the files of a message that has not gone yet, as squares at the head of its row with
-// a line under them (outboxWords) and on the line the cross that takes the message back
-// and, for one that is not sent, the arrow that sends it again. none of it is a word of
-// the message: the row's words are the typed ones until the files are in, when the row
-// is drawn again with the files as the board keeps them and these are gone. the squares
-// wear what the tray's squares wore, and are drawn again on every pass and at every
-// step of an upload (outboxPaint)
+// the two drawings a file of a message that was not sent wears, Lucide's rotate-cw and x (ISC
+// license), their geometry unchanged: a 24 grid, a 2 stroke, round caps and joins, in the
+// square's own colour (card-tokens.css), as the board's other icons are drawn
+const PEND_ICON = (body: string) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+  'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + '</svg>';
+const PEND_RETRY = PEND_ICON('<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>');
+const PEND_CROSS = PEND_ICON('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>');
+// the files of a message that has not gone yet, as squares at the head of its row, each
+// with the tray's ring while it goes up. there is not a word of it on the screen: a file
+// that did not go has its ring turned into the arrow that sends the message again, and
+// beside it the cross that takes the message back (a file the board refused, or the page
+// lost, keeps its red mark in the arrow's place); a message whose files are gone altogether
+// has the mark and the cross on a row of their own. what the marks say is for a screen
+// reader only (aria-label). none of it is a word of the message: the row's words are the
+// typed ones until the files are in, when the row is drawn again with the files as the board
+// keeps them and these are gone. the squares wear what the tray's squares wore, and are
+// drawn again on every pass and at every step of an upload (outboxPaint)
+function answeredActs(parent: HTMLElement, cls: string, acts: string){
+  let pair = parent.querySelector<HTMLElement>(":scope > ." + cls);
+  if (!acts){
+    if (pair) pair.remove();
+    return;
+  }
+  if (!pair){ pair = h("span", cls); parent.appendChild(pair); }
+  if (pair.dataset.acts === acts) return;
+  pair.dataset.acts = acts;
+  for (const button of [...pair.querySelectorAll("button")]) button.remove();
+  for (const [act, label, icon] of [["retry", "Send again", PEND_RETRY], ["cross", "Remove", PEND_CROSS]]){
+    if (!acts.includes(act)) continue;
+    const button = h("button", "answact");
+    button.type = "button"; button.dataset.act = act;
+    button.setAttribute("aria-label", label);
+    button.innerHTML = icon;
+    pair.appendChild(button);
+  }
+}
 function answeredPending(msg: Element, rec: OutboxSend | null | undefined){
   if (!rec && !msg.dataset.pend) return;
   let files = msg.querySelector<HTMLElement>(":scope > .answfiles");
@@ -5459,6 +5476,8 @@ function answeredPending(msg: Element, rec: OutboxSend | null | undefined){
       if (!sq){
         sq = trayParts(it).sq;
         sq.dataset.key = it.key;
+        // it holds buttons when a file did not go, which an image's role would hide
+        sq.setAttribute("role", "group");
         files.appendChild(sq);
       }
       standing.delete(it.key);
@@ -5472,30 +5491,29 @@ function answeredPending(msg: Element, rec: OutboxSend | null | undefined){
         sq.classList.add("drawn");
       }
       trayPaint(it, sq, sq.querySelector(".arc") as SVGElement);
+      // a file that did not go: the arrow where the ring was, when sending again can help, and the cross
+      const out = rec.state === "failed" && (it.state === "failed" || it.state === "refused");
+      const acts = !out ? "" : it.state === "failed" && outboxRetriable(rec) ? "retry cross" : "cross";
+      sq.classList.toggle("retry", acts.includes("retry"));
+      answeredActs(sq, "tsqpair", acts);
     }
     for (const sq of standing.values()) sq.remove();
   }
+  // a message with no file left to show: its mark, and the cross that takes it back
+  if (rec.items.length){
+    if (note) note.remove();
+    return;
+  }
   if (!note){
     note = h("div", "answup");
-    msg.insertBefore(note, files ? files.nextSibling : msg.firstChild);
+    note.setAttribute("role", "group");
+    note.setAttribute("aria-label", "Not sent");
+    const bang = h("span", "tsqbang", "!");
+    bang.setAttribute("aria-hidden", "true");
+    note.appendChild(bang);
+    msg.insertBefore(note, msg.firstChild);
   }
-  note.classList.toggle("failed", rec.state === "failed");
-  let words = note.querySelector<HTMLElement>(".answupwords");
-  if (!words){ words = h("span", "answupwords"); note.prepend(words); }
-  const said = outboxWords(rec);
-  if (words.textContent !== said) words.textContent = said;
-  // the line's presses, set again only when they change
-  const acts = (outboxRetriable(rec) ? "retry " : "") + "cross";
-  if (note.dataset.acts !== acts){
-    note.dataset.acts = acts;
-    for (const button of [...note.querySelectorAll("button")]) button.remove();
-    for (const [act, label] of [["retry", "Try again"], ["cross", "Remove"]]){
-      if (!acts.includes(act)) continue;
-      const button = h("button", "answact", label);
-      button.type = "button"; button.dataset.act = act;
-      note.appendChild(button);
-    }
-  }
+  answeredActs(note, "answacts", "cross");
 }
 function stackAnswered(panel: AnsweredPanel, batch: PanelMessage[]){
   const stack = panel.querySelector(".answstack")!;
@@ -7139,7 +7157,7 @@ function sentMarks(panel: AnsweredPanel, shown: PanelMessage[], live: boolean){
 // the press on a badge's arrow or cross. the page says what each does to the
 // message it belongs to (sentMarkAct), the panel's own press is not given it
 function sentBadgePress(el: Partial<CardParts>, e: Targeted<Event, MaybeElement>){
-  const button = e.target && e.target.closest && e.target.closest(".answmark button, .answup button");
+  const button = e.target && e.target.closest && e.target.closest(".answmark button, .answfiles button, .answup button");
   const row = button && button.closest(".answmsg[data-op]");
   if (!row) return;
   e.stopPropagation();

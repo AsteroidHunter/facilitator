@@ -393,13 +393,16 @@ test("a send pressed while a file uploads leaves the row at once, stands in the 
     // the words and the files have left the row, and the message stands in the card as sending
     const left = await page.evaluate(id => ({ text: els[id].ta.value, tray: els[id].trayItems.length,
       squares: els[id].sentwrap.querySelectorAll(".answfiles .tsq").length,
-      line: els[id].sentwrap.querySelector(".answup .answupwords")?.textContent || "",
+      rings: [...els[id].sentwrap.querySelectorAll(".answfiles .tsq")].filter(sq => getComputedStyle(sq.querySelector(".tsqring")!).opacity === "1").length,
+      line: !!els[id].sentwrap.querySelector(".answup, .answupwords"),
       words: els[id].sentwrap.querySelector(".answmsg")?.textContent || "" }), id);
     assert.equal(left.text, "");
     assert.equal(left.tray, 0);
     assert.equal(left.squares, 3);
-    assert.match(left.line, /^Sending|^Waiting to try again/);
+    assert.equal(left.rings, 3, "each file shows its ring while it goes up");
+    assert.equal(left.line, false, "no line of words stands under the files");
     assert.match(left.words, /Three files from the phone/);
+    assert.doesNotMatch(left.words, /Sending|%|Not sent|Try again|Remove/, "no word of the upload stands in the message");
     assert.equal(page.requests.filter(r => r.startsWith("POST /send")).length, 0, "the words went before their files");
     const sent = page.waitForResponse(response => new URL(response.url()).pathname === "/send");
     release();
@@ -502,11 +505,15 @@ test("a send whose file is refused stays in the card marked not sent, and the cr
     await page.tap(`#box-${id} .sendbtn`);
     await pause(150);
     release();
-    await page.waitForFunction(id => /^Not sent/.test(els[id].sentwrap.querySelector(".answup .answupwords")?.textContent || ""), {}, id);
+    await page.waitForFunction(id => !!els[id].sentwrap.querySelector(".answfiles .tsq.refused .answact[data-act=cross]"), {}, id);
+    assert.equal(await page.evaluate(id => els[id].sentwrap.querySelectorAll(".answfiles .answact[data-act=retry]").length, id), 0,
+      "a refused file has no arrow, only the cross");
+    assert.doesNotMatch(await page.evaluate(id => els[id].sentwrap.querySelector(".answmsg")!.textContent || "", id),
+      /Not sent|Try again|Remove/, "no word says the message did not go");
     assert.equal(await page.evaluate(id => els[id].ta.value, id), "", "the words stay in the card, not in the row");
     assert.equal(page.requests.filter(r => r.startsWith("POST /send")).length, 0);
     // the cross gives the words and the file back
-    await page.tap(`#box-${id} .answup .answact[data-act="cross"]`);
+    await page.tap(`#box-${id} .answfiles .answact[data-act="cross"]`);
     await page.waitForFunction(id => els[id].ta.value === "Words that wait" && els[id].trayItems.length === 1, {}, id);
     assert.equal(await page.evaluate(id => els[id].sentwrap.querySelectorAll(".answmsg").length, id), 0, "the message left the card");
     // taken out, the words can go on their own

@@ -868,19 +868,29 @@
 .answcross{width:calc(16 * var(--u)); height:calc(16 * var(--u)); background:rgba(33,29,23,.72)}
 .answretry::after, .answcross::after{content:""; position:absolute; inset:calc(-6 * var(--u)) calc(-3 * var(--u))}
 /* the files of a message that has not gone yet (card-logic.js: answeredPending): the
-   tray's own 64px squares at the head of its row, each with its ring, and under them a
-   line in the notes' type that says how far they have gone, or that the message is not
-   sent, in the card's red, with the words that try it again and take it back. the
-   words of the row are faded as any unsent message's are; the squares and the line
-   keep their full strength, since they are what says where the message stands */
+   tray's own 64px squares at the head of its row, each with its ring while it goes up.
+   there are no words on it. a file that did not go has its ring turned into Lucide's
+   arrow that sends the message again, and the cross that takes it back beside the arrow,
+   18px drawings on a 30px press each, in the notes' grey, or in white over a picture, as
+   the ring is. a file the board refused keeps the red mark where the arrow would stand.
+   the words of the row are faded as any unsent message's are; the squares keep their
+   full strength, since they are what says where the message stands */
 .answfiles{display:flex; flex-wrap:wrap; gap:var(--sp-s); margin:0 0 calc(var(--answ-line) / 2); white-space:normal}
 .answmsg.undelivered > :is(.answfiles, .answup){opacity:1}
-.answup{display:flex; flex-wrap:wrap; align-items:baseline; gap:0 calc(12 * var(--u)); margin:calc(5 * var(--u)) 0;
-  font:calc(10.5 * var(--u))/1.35 var(--mono); color:var(--sub); white-space:normal}
-.answup.failed .answupwords{color:var(--must)}
-.answact{position:relative; padding:0; border:none; background:none; font:inherit; color:var(--ink);
-  text-decoration:underline; cursor:pointer}
-.answact::after{content:""; position:absolute; inset:calc(-9 * var(--u)) calc(-6 * var(--u))}
+.tsqpair, .answacts{display:grid; grid-template-columns:repeat(2, calc(30 * var(--u))); justify-content:center}
+.tsqpair{position:absolute; left:0; right:0; top:50%; height:calc(30 * var(--u)); margin-top:calc(-15 * var(--u)); pointer-events:none}
+.tsq:not(.drawn) .tsqpair{top:62%}
+.answact{position:relative; width:calc(30 * var(--u)); height:calc(30 * var(--u)); padding:0; border:none; background:none;
+  color:var(--sub); display:grid; place-items:center; cursor:pointer; pointer-events:auto}
+.answact[data-act=cross]{grid-column:2}
+.answact svg{width:calc(18 * var(--u)); height:calc(18 * var(--u)); display:block}
+.tsq.drawn .answact{color:#fff}
+.answact:active{opacity:.6}
+@media (hover:hover){ .tsq:not(.drawn) .answact:hover{color:var(--ink)} }
+.answfiles .tsq.retry .tsqbang{display:none}
+.answfiles .tsq:is(.failed,.refused):not(.retry) .tsqbang{margin-left:calc(-26 * var(--u))}
+.answup{display:flex; align-items:center; margin:calc(2 * var(--u)) 0; white-space:normal}
+.answup .tsqbang{position:static; display:block; flex:none; margin:0 calc(4 * var(--u))}
 .answered[data-mark], .answered.kept{margin-bottom:var(--answ-tag)}
 .answered.sent{margin-bottom:var(--answ-tag)}
 /* a bubble that follows another stands a step further down: the word's room
