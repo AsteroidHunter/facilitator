@@ -14737,7 +14737,8 @@ const PHONE_ASK_WORDS = {
 function phoneAsk(host){
   const veil = h("div", "qn-veil sp-veil up-veil");
   veil.setAttribute("aria-hidden", "true");
-  const box = h("div", "qn-glass up-box");
+  // the box fades in and out with its veil, as the settings page does (.pa-box in card-tokens.css)
+  const box = h("div", "qn-glass up-box pa-box");
   box.setAttribute("role", "alertdialog");
   box.setAttribute("aria-modal", "true");
   box.setAttribute("aria-labelledby", "patitle");
@@ -14795,6 +14796,9 @@ function phoneAsk(host){
       shown = true;
       onYes = answer;
       back = document.activeElement;
+      // the pop-up is built at the first press, just before this: its closed look is drawn first, so that its first opening fades in
+      // as every later one does, and is not put up whole in one frame
+      void veil.offsetWidth;
       veil.classList.add("open");
       veil.setAttribute("aria-hidden", "false");
       box.focus({ preventScroll: true });

@@ -31,7 +31,9 @@ function phoneOutcome(code: number | null | undefined): "done" | "try-again" {
   return code === 0 ? "done" : "try-again";
 }
 
-const PHONE_WORDS = { done: "Done" };
+// done is the button of a good end; wait the words of the installer's wait line, which the box shows while it has nothing yet to
+// show (a draft)
+const PHONE_WORDS = { done: "Done", wait: "Getting the QR code" };
 
 // whether the phone has its password: the text of the board's data/bridge-auth.json (null where there is none) is the
 // record bridge_auth.configured() (app/bridge_auth.py) reads, version 1 with a list of sessions; anything else is a phone not

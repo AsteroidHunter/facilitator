@@ -165,9 +165,15 @@ test("a board the setup moved in asks for home at its first page, and the pages 
 const SRC = path.join(__dirname, "..", "..", "src");
 function fakeElement(id: string): any {
   const clicks: Function[] = [];
-  return { id, textContent: "", hidden: true, disabled: false, href: "", src: "", onload: null, onerror: null,
-           addEventListener(type: string, listen: Function) { if (type === "click") clicks.push(listen); },
+  return { id, textContent: "", hidden: true, disabled: false, href: "", src: "", onload: null, onerror: null, classList: fakeClasses(),
+           addEventListener(type: string, listen: Function) { if (type === "click") clicks.push(listen); }, removeEventListener() {},
            click() { for (const listen of clicks) listen(); } };
+}
+// an element's class list, with the names it holds
+function fakeClasses() {
+  const names = new Set<string>();
+  return { names, add: (...n: string[]) => n.forEach(x => names.add(x)), remove: (...n: string[]) => n.forEach(x => names.delete(x)),
+           contains: (n: string) => names.has(n), toggle: (n: string, on?: boolean) => { const want = on ?? !names.has(n); if (want) names.add(n); else names.delete(n); return want; } };
 }
 
 // the page's two scripts in one context, the shared box's first, as setup.html loads them
@@ -1156,17 +1162,21 @@ test("the page loads the shared box's script and sheet, which hold the box and i
 });
 
 // setup.js as the phone's box (mode=phone): which of its buttons stand under the box as the steps run, end well and stop. the box
-// is 626 wide and boxHeight high, and the code's ink stands on the buffer's lines ink[0] to ink[1], in columns 10 to 29
-async function phoneBox({ boxHeight = 30 * 20 + 32, ink = [2, 5] } = {}) {
+// is 626 wide and boxHeight high, and the code's ink stands on the buffer's lines ink[0] to ink[1], in columns 10 to 29. the page
+// takes the phone's messages one at a time, each once the one before has done its fading: settle() waits for that (a page with
+// no layout in its query fades at once). the page itself (<html>), xterm's screen and the button row keep their classes
+async function phoneBox({ boxHeight = 30 * 20 + 32, ink = [2, 5], wait = "" } = {}) {
   const els: Record<string, any> = {};
   for (const id of ["homeversion", "xtermcss", "term", "action", "again", "close"]) els[id] = fakeElement(id);
   els.again.focus = () => {};
-  const screen = { style: {} as Record<string, string>, getBoundingClientRect: () => ({ left: 18, top: 16 }) };
+  const screen = { style: {} as Record<string, string>, classList: fakeClasses(), addEventListener() {}, removeEventListener() {},
+                   getBoundingClientRect: () => ({ left: 18, top: 16 }) };
   Object.assign(els.term, { clientWidth: 59 * 10 + 36, clientHeight: boxHeight, firstElementChild: { style: {} },
                             querySelector: () => screen, getBoundingClientRect: () => ({ left: 0, top: 0, width: 626, height: boxHeight }) });
   let listen: (message: any) => void = () => {};
   const properties: Record<string, string> = {};
   const classes: string[] = [];
+  const page = fakeClasses();
   const calls: string[] = [];
   const lines = Math.max(24, ink[1] + 1);
   class Terminal {
@@ -1194,17 +1204,24 @@ async function phoneBox({ boxHeight = 30 * 20 + 32, ink = [2, 5] } = {}) {
     getElementById: (id: string) => els[id],
     createElement: (tag: string) => fakeElement(tag),
     documentElement: { style: { setProperty: (name: string, value: string) => { properties[name] = value; } },
-                       classList: { add: (name: string) => { classes.push(name); } } },
+                       classList: { add: (name: string) => { classes.push(name); page.add(name); }, remove: (name: string) => page.remove(name),
+                                    contains: (name: string) => page.contains(name) },
+                       addEventListener() {}, removeEventListener() {} },
     head: { appendChild: (script: any) => setTimeout(() => script.onload()) },
   };
+  // the wait line's frames come on an interval that never ends by itself: it is not one that keeps the test's process alive
+  const timers = { setTimeout, clearTimeout, clearInterval, setInterval: (f: () => void, ms: number) => setInterval(f, ms).unref() };
   runSetupPage({
-    document, location: { search: "?vendor=/vendor&version=v0.0.0&mode=phone" }, URLSearchParams, setTimeout, clearTimeout,
-    window: { facilitatorSetup: bridge, setTimeout, clearTimeout }, Promise, Error, Terminal,
+    document, location: { search: "?vendor=/vendor&version=v0.0.0&mode=phone" + (wait ? "&wait=" + encodeURIComponent(wait) : "") }, URLSearchParams,
+    ...timers, window: { facilitatorSetup: bridge, ...timers }, Promise, Error, Terminal,
     ResizeObserver: class { observe() {} },
   });
   await new Promise(done => setTimeout(done, 20));
   const send = (message: any) => listen(message);
-  return { els, send, properties, classes, calls, terminals, screen };
+  const settle = (ms = 30) => new Promise(done => setTimeout(done, ms));
+  // whether xterm's screen and the button row are faded out now
+  const gone = () => ({ screen: screen.classList.contains("gone"), action: els.action.classList.contains("gone") });
+  return { els, send, settle, gone, properties, classes, page, calls, terminals, screen };
 }
 
 test("the phone's box: Close while the steps run and after a stop, Done alone after a good end, and Close again for the next run", async () => {
@@ -1212,48 +1229,162 @@ test("the phone's box: Close while the steps run and after a stop, Done alone af
   assert.equal(box.els.close.hidden, false, "Close stands under the box from the start");
   assert.equal(box.els.again.hidden, true, "no other button while the steps run");
   box.send({ type: "stopped", button: "Try again", report: false });
+  await box.settle();
   assert.equal(box.els.again.hidden, false);
   assert.equal(box.els.again.textContent, "Try again");
   assert.equal(box.els.close.hidden, false, "Close stays after a stop");
   box.send({ type: "clear" });
+  await box.settle();
   assert.equal(box.els.again.hidden, true);
   assert.equal(box.els.close.hidden, false);
   box.send({ type: "finished", button: "Done" });
+  await box.settle();
   assert.equal(box.els.again.textContent, "Done");
   assert.equal(box.els.again.hidden, false);
   assert.equal(box.els.close.hidden, true, "Done stands alone: it puts the box away as Close does");
   box.els.again.click();
+  await box.settle();
   assert.deepEqual(box.calls, ["close"]);
   // the next run (Set up your phone pressed again) brings Close back
   box.send({ type: "clear" });
+  await box.settle();
   assert.equal(box.els.close.hidden, false);
   assert.equal(box.els.again.hidden, true);
 });
 
 test("the phone's box is the installer's page as it is, on the whole window: the same box and type, the rows touching only while the code is on show", async () => {
   const box = await phoneBox();
-  assert.deepEqual(box.classes, ["phone"], "the page is the phone's: setup.css keeps the logo and the box where the installer has them");
+  assert.deepEqual(box.classes, ["phone", "in"], "the page is the phone's (setup.css keeps the logo and the box where the installer has them), and has faded in");
   assert.equal("--boxw" in box.properties, false, "no size of its own: the box is the installer's size");
   const term = box.terminals[0];
   assert.equal(term.options.lineHeight, 1.3, "the steps stand as the installer's do");
   box.send({ type: "data", text: "The phone client puts your board on your phone.\r\n" });
+  await box.settle();
   assert.equal(term.options.lineHeight, 1.3);
   // the steps clear the box just before the code: its half-blocks meet only where the rows have no space between them
   box.send({ type: "data", text: "\x1b[2J\x1b[H  code\r\n" });
+  await box.settle();
   assert.equal(term.options.lineHeight, 1);
   // the code and its line stand as one group in the middle of the white box, both ways: the ink's middle (here rows 2 to 5, columns 10
   // to 29 of 10 by 20 cells, in a screen that starts 18 across and 16 down) is moved to the middle of the 626 by 632 box
   assert.equal(box.screen.style.transform, "translate(95px, 220px)");
   box.send({ type: "finished", button: "Done" });
+  await box.settle();
   assert.equal(term.options.lineHeight, 1, "the code stays as it is while Done is shown");
   assert.equal(box.screen.style.transform, "translate(95px, 220px)", "and so does its place");
   box.send({ type: "clear" });
+  await box.settle();
   assert.equal(term.options.lineHeight, 1.3, "the next run begins with the installer's spacing");
   assert.equal(box.screen.style.transform, "", "and the steps stand where the installer's words do");
   box.send({ type: "data", text: "\x1b[2J\x1b[H" });
   box.send({ type: "stopped", button: "Try again", report: false });
+  await box.settle();
   assert.equal(term.options.lineHeight, 1.3, "a stop shows its words with the installer's spacing");
   assert.equal(box.screen.style.transform, "", "and where the installer's words stand");
+});
+
+test("the phone's screen fades in once its box has its size, with the installer's wait line in the box and no cursor: never an empty box", async () => {
+  const box = await phoneBox({ wait: "Getting the QR code" });
+  assert.deepEqual(box.classes, ["phone", "in"]);
+  const term = box.terminals[0];
+  assert.equal(term.written[0], "\x1b[?25l\r\x1b[2K⠋ Getting the QR code", "the box's first drawing is the wait line, the cursor hidden");
+  await box.settle(250);
+  const frames = term.written.filter(text => text.startsWith("\r\x1b[2K") && text.endsWith(" Getting the QR code")).map(text => text.slice(5, -20));
+  assert.deepEqual(frames.slice(0, 2), ["⠙", "⠹"], "the line is drawn again with the installer's next frames");
+  // the installer's own wait line (Spinner in app/facilitator, which first run's downloads show): the same frames, at the same pace
+  const cli = fs.readFileSync(path.join(__dirname, "..", "..", "..", "..", "app", "facilitator"), "utf8");
+  const page = fs.readFileSync(path.join(SRC, "setup", "setup.js"), "utf8");
+  const theirs = /^SPINNER_FRAMES = "([^"]+)"$/m.exec(cli)![1];
+  assert.equal(/const SPINNER_FRAMES = "([^"]+)", SPINNER_MS = (\d+);/.exec(page)![1], theirs);
+  assert.equal(Number(/SPINNER_MS = (\d+);/.exec(page)![1]) / 1000, Number(/while not self\.done\.wait\(([0-9.]+)\):/.exec(cli)![1]));
+  // a run's clear (the first one, as the steps start) leaves the wait line where it is, and nothing fades: the terminal's reset goes
+  // in one write with the line, so that the box is never drawn empty between them
+  box.send({ type: "clear" });
+  await box.settle();
+  assert.deepEqual(box.gone(), { screen: false, action: false });
+  assert.ok(term.written.includes("\x1bc\x1b[?25l\r\x1b[2K⠋ Getting the QR code"));
+  assert.ok(!term.written.some(text => text.includes("\x1b[?25h")), "the cursor showed in a box with nothing in it");
+});
+
+test("the steps' first words take the wait line's place by fading: the box fades out, the line goes, and the words fade in with the cursor after them", async () => {
+  const box = await phoneBox({ wait: "Getting the QR code" });
+  const term = box.terminals[0];
+  box.send({ type: "data", text: "Would you like to use the phone client? (y\u00a0/\u00a0n) " });
+  await Promise.resolve(); await Promise.resolve();
+  assert.deepEqual(box.gone(), { screen: true, action: false }, "the words came into the box before it had faded out");
+  await box.settle(80);
+  assert.deepEqual(box.gone(), { screen: false, action: false });
+  const erased = term.written.indexOf("\r\x1b[2K\x1b[?25h");
+  const words = term.written.findIndex(text => text.includes("Would"));
+  assert.ok(erased > 0 && words > erased, "the wait line was not erased, the cursor shown, before the words");
+  const after = term.written.length;
+  await box.settle(250);
+  assert.ok(!term.written.slice(after).some(text => text.includes("Getting the QR code")), "the wait line came back over the words");
+});
+
+test("the code is drawn unseen, with the wait line and Close faded out, and comes in whole with Done once the steps end well", async () => {
+  const box = await phoneBox({ wait: "Getting the QR code" });
+  const term = box.terminals[0];
+  // the code's clear on a box that shows only the wait line: the line stays, with no fade
+  box.send({ type: "data", text: "\x1b[2J\x1b[H" });
+  await box.settle();
+  assert.deepEqual(box.gone(), { screen: false, action: false });
+  // the clear and the wait line in one write, so that the box is never drawn empty between them
+  assert.ok(term.written.includes("\x1b[2J\x1b[3J\x1b[H\x1b[?25l\r\x1b[2K⠋ Getting the QR code"), "the wait line did not stay after the clear");
+  box.send({ type: "data", text: "  code\r\n" });
+  await box.settle();
+  assert.deepEqual(box.gone(), { screen: true, action: true }, "the code was shown before the steps ended, or Close stayed");
+  assert.equal(term.options.lineHeight, 1);
+  box.send({ type: "finished", button: "Done" });
+  await box.settle();
+  assert.deepEqual(box.gone(), { screen: false, action: false }, "the code and Done did not come in together");
+  assert.equal(box.els.again.textContent, "Done");
+  assert.equal(box.els.close.hidden, true);
+  assert.ok(!term.written.some(text => text.includes("\x1b[?25h")), "the cursor showed with the code");
+  // a stop in the code's place comes in the same way, its words at the installer's spacing, with Try again beside Close
+  const stop = await phoneBox();
+  stop.send({ type: "data", text: "\x1b[2J\x1b[H" });
+  stop.send({ type: "data", text: "Tailscale HTTPS is off for this tailnet.\r\n" });
+  await stop.settle();
+  assert.deepEqual(stop.gone(), { screen: true, action: true });
+  stop.send({ type: "stopped", button: "Try again", report: false });
+  await stop.settle();
+  assert.deepEqual(stop.gone(), { screen: false, action: false });
+  assert.equal(stop.terminals[0].options.lineHeight, 1.3);
+  assert.equal(stop.els.again.hidden, false);
+  assert.equal(stop.els.close.hidden, false);
+});
+
+test("a run that never says it has ended after its code shows the code and Close all the same, a second after it began to come", async () => {
+  const box = await phoneBox();
+  box.send({ type: "data", text: "\x1b[2J\x1b[H  code\r\n" });
+  await box.settle(500);
+  assert.deepEqual(box.gone(), { screen: true, action: true });
+  await box.settle(700);
+  assert.deepEqual(box.gone(), { screen: false, action: false }, "the code stayed unseen, and Close with it");
+  assert.equal(box.els.close.hidden, false);
+});
+
+test("Close and Done fade the page out over the board, and only then is the app asked to put it away; the button keeps its look", async () => {
+  const box = await phoneBox();
+  box.els.close.click();
+  assert.equal(box.page.contains("in"), false, "the page did not begin to fade out");
+  assert.deepEqual(box.calls, [], "the app was asked to put the page away before it had faded out");
+  box.els.close.click();
+  await box.settle();
+  assert.deepEqual(box.calls, ["close"], "one press, one close");
+  const done = await phoneBox();
+  done.send({ type: "finished", button: "Done" });
+  await done.settle();
+  done.els.again.click();
+  assert.equal(done.els.again.disabled, false, "Done greyed out in a single frame as the page began to fade");
+  await done.settle();
+  assert.deepEqual(done.calls, ["close"]);
+  // the fades the page and its parts make, in its sheet: first run's, the second box's with Reduce motion (--fade-ms, linear)
+  const css = fs.readFileSync(path.join(SRC, "setup", "setup.css"), "utf8");
+  assert.match(css, /html\.phone #term \.xterm-screen, html\.phone #action\{transition:opacity var\(--fade-ms\) linear\}/);
+  assert.match(css, /html\.phone #term \.xterm-screen\.gone, html\.phone #action\.gone\{opacity:0\}/);
+  assert.match(css, /#pair\.fading #signwrap\{transition:opacity var\(--fade-ms\) linear\}/, "first run's own fade is not this one");
 });
 
 test("in a box too short for the code at the installer's type, the type is made smaller until the code and its line fit, whole and centred, and the next run has the installer's type again", async () => {
@@ -1264,15 +1395,17 @@ test("in a box too short for the code at the installer's type, the type is made 
   box.send({ type: "data", text: "The phone client puts your board on your phone.\r\n" });
   box.send({ type: "data", text: "\x1b[2J\x1b[H" });
   box.send({ type: "data", text: "  code\r\n" });
-  await new Promise(done => setTimeout(done, 50));
+  await box.settle(100);
   assert.ok(term.written.some(text => text.includes("\x1b[2J\x1b[3J")), "the code's clear empties the scrollback too, so the box holds the code alone");
   assert.equal(term.options.fontSize, 13);
   assert.equal(term.rows, 19, "the box holds every line of the code and its line");
   // the ink's middle (columns 10 to 29 and lines 0 to 18 of 7.65 by 15.3 cells, in a screen 18 across and 16 down) to the box's
   assert.equal(box.screen.style.transform, "translate(142px, 5px)");
   box.send({ type: "finished", button: "Done" });
+  await box.settle();
   assert.equal(term.options.fontSize, 13, "the code stays as it is while Done is shown");
   box.send({ type: "clear" });
+  await box.settle();
   assert.equal(term.options.fontSize, 17, "the next run's words are in the installer's type");
   assert.equal(term.options.lineHeight, 1.3);
   assert.equal(box.screen.style.transform, "");
@@ -1281,7 +1414,7 @@ test("in a box too short for the code at the installer's type, the type is made 
 test("the code fits at the installer's type where there is room, and a box too short for the smallest type shows the code from its top and scrolls", async () => {
   const roomy = await phoneBox({ boxHeight: 380 + 32, ink: [0, 18] });
   roomy.send({ type: "data", text: "\x1b[2J\x1b[H  code\r\n" });
-  await new Promise(done => setTimeout(done, 50));
+  await roomy.settle(100);
   assert.equal(roomy.terminals[0].options.fontSize, 17, "19 lines of 20px fit 380px");
   assert.deepEqual(roomy.terminals[0].scrolled, []);
   // 150px: 19 lines need 224px even at 10px, below which a phone may not read the code. the type stops at 10px, the group stands
@@ -1289,7 +1422,7 @@ test("the code fits at the installer's type where there is room, and a box too s
   const short = await phoneBox({ boxHeight: 150 + 32, ink: [0, 18] });
   const term = short.terminals[0];
   short.send({ type: "data", text: "\x1b[2J\x1b[H  code\r\n" });
-  await new Promise(done => setTimeout(done, 50));
+  await short.settle(100);
   assert.equal(term.options.fontSize, 10);
   assert.ok(term.scrolled.includes("top"));
   assert.equal(short.screen.style.transform, "translate(177px, 0px)");

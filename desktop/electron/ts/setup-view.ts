@@ -25,7 +25,8 @@
 // from the page. the installer's shell is ended like any terminal job when the app quits.
 // the same box also runs the phone's steps (Set up your phone, from the bar's round button and Settings, after the board's
 // pop-up asks whether to open the installer; show(true)), on the same screen: the window's whole size, on the paper, with the
-// logo, the box and its buttons as a new user sees them. in place of install.sh the folder's app/phone-setup.sh runs, `facilitator
+// logo, the box and its buttons as a new user sees them, fading in over the board and out again (its view is clear, and its page
+// fades itself). in place of install.sh the folder's app/phone-setup.sh runs, `facilitator
 // bridge setup` and then `facilitator bridge on` with its QR code, or only the second for a phone already set up. there the box is the person's to put
 // away: it carries a Close at every moment, a run that ends well keeps the code on show with Done, any other end
 // keeps the box with Try again, and nothing starts the board or is reported. Close ends the steps' shell
@@ -46,6 +47,8 @@ const PAGE = app.isPackaged ? path.join(process.resourcesPath, "setup", "setup.h
 const VENDOR = app.isPackaged ? path.join(process.resourcesPath, "terminal", "vendor")
                               : path.resolve(__dirname, "..", "..", "shared", "terminal", "vendor");
 const PRELOAD = path.join(__dirname, "setup", "setup-preload.js");
+// the phone's view: clear, so that the board shows through its page until the page has faded in
+const CLEAR = "#00000000";
 
 const OUTPUT_KEPT = 65536;   // characters of the run's output kept for a report: far more than its last lines
 
@@ -155,25 +158,36 @@ class SetupView {
   }
 
   // lays the page over the window; the installer starts when the page asks, once it knows
-  // the box's size
+  // the box's size. the phone's page fades in over the board and out again itself (setup.js): its view is clear, and is laid
+  // over the window only once the page has read its mode, so the board is never covered by a frame of the page drawn whole
   show(phone = false) {
     if (this.view) return Promise.resolve();
     this.phone = phone;
-    this.view = new WebContentsView({
+    const view = new WebContentsView({
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, preload: PRELOAD, spellcheck: false },
     });
-    this.view.setBackgroundColor(PAPER);
-    const wc = this.view.webContents;
+    this.view = view;
+    view.setBackgroundColor(phone ? CLEAR : PAPER);
+    const wc = view.webContents;
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
     wc.on("will-navigate", event => event.preventDefault());
-    this.win.contentView.addChildView(this.view);
+    let laid = false;
+    const lay = () => {
+      if (laid || this.view !== view || this.win.isDestroyed()) return;
+      laid = true;
+      this.win.contentView.addChildView(view);
+    };
+    if (phone) wc.once("dom-ready", lay);
+    else lay();
     this._fit();
     this.log({ kind: "setup", event: "shown", ...(phone ? { phone: true } : {}) });
     // the sign-in box's layout constants go in the query, beside the vendor folder and the board's version; the phone's box
-    // says so (mode), which gives the page its Close
+    // says so (mode), which gives the page its Close, with the words of its wait line
     const version = this.shownVersion();
     const loaded = wc.loadFile(PAGE, { query: { vendor: VENDOR, version: version ? "v" + version : "", layout: JSON.stringify(SIGN_IN_LAYOUT),
-                                                ...(phone ? { mode: "phone" } : {}) } }).catch(() => {});
+                                                ...(phone ? { mode: "phone", wait: PHONE_WORDS.wait } : {}) } })
+      // a phone's page that did not load is never laid over the board, which it would cover unseen: the box is put away
+      .catch(() => { if (phone && !laid && this.view === view) this.closePhone(); });
     // the board had the keys when the screen came over it: the screen takes them, for the installer's questions
     if (phone) loaded.then(() => { if (this.view && this.view.webContents === wc && !wc.isDestroyed()) wc.focus(); });
     return loaded;

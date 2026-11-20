@@ -67,6 +67,18 @@ body{background:var(--paper); color:var(--ink); font:13px/1.4 var(--inter); curs
    under it for a report's line (#reportdone: 8px and 18px), which a phone run never has */
 html.phone #boxwrap{position:relative}
 html.phone #action{position:absolute; left:0; right:0; top:calc(100% - 26px + 12px); margin-top:0}
+/* nothing on the phone's screen appears or goes in a single frame. the app's view under the page is clear (setup-view.js), so the
+   page is clear too until it adds .in: it fades in over the board, and out again before the app puts it away. the box's text and
+   the row of buttons under the box fade out (.gone) and in again around a change of what they show. each is first run's own fade,
+   the one its second box comes and goes by with Reduce motion (--fade-ms, linear) */
+html.phone{opacity:0; transition:opacity var(--fade-ms) linear}
+html.phone.in{opacity:1}
+/* the paper is the stage's, which fills the window, since the window's own background (the body's, which the root hands to the
+   window) is drawn whole at every opacity of the page */
+html.phone, html.phone body{background:transparent}
+html.phone #stage{background:var(--paper)}
+html.phone #term .xterm-screen, html.phone #action{transition:opacity var(--fade-ms) linear}
+html.phone #term .xterm-screen.gone, html.phone #action.gone{opacity:0}
 /* the phone's box (Set up your phone, mode=phone in the query) is the person's to put away: its Close stands under the
    box from the start, beside the button that appears once the steps have ended (Try again, or Done), and wears the
    report button's secondary face. the installer's box has none */

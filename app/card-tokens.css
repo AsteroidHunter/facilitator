@@ -1711,6 +1711,13 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .up-line{margin:6px 0 0; font:14px/1.45 var(--sans); color:var(--sub); overflow-wrap:anywhere}
 /* the phone question's last line, under its explanation: the question itself, in the board's ink */
 .up-line.pa-question{margin-top:10px; color:var(--ink)}
+/* the phone question's box comes and goes as the settings page does (.sp-mac above): its veil's dimming fades by its colour and
+   the box by its opacity, together, over .26s, and the veil stays laid out until the fade out has run */
+.sp-veil.up-veil .pa-box{opacity:0; transition:opacity .26s ease}
+.sp-veil.up-veil.open .pa-box{opacity:1}
+@media (prefers-reduced-motion: reduce){
+  .sp-veil.up-veil .pa-box{transition-duration:0s}
+}
 .up-code{position:relative; margin:10px 0 0; padding:10px 12px; border-radius:8px; background:#EFF1F4;
   font:13px/1.5 var(--mono); color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere;
   user-select:text; -webkit-user-select:text}
