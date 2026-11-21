@@ -19,7 +19,10 @@
 // are set as CSS variables before anything is drawn. with Reduce motion nothing travels: the
 // second box fades in and out where it stands. the page's text lines for a test run to read
 // back are window.setupLines (the install box), window.signInLines and window.signInTitle,
-// and window.setupPlaces says where the boxes stand
+// and window.setupPlaces says where the boxes stand. the same page is the phone's box (Set up your phone) when its query says
+// mode=phone: the box holds the phone's steps, never a sign-in, and carries a Close from the start; a run that ends well is a
+// finished message, with Done in the button's place (and Close gone, since Done puts the box away just the same), and every
+// other end is the installer's stopped, with Try again and Close
 (() => {
   const query = new URLSearchParams(location.search);
   const vendor = (query.get("vendor") || "").replace(/\/?$/, "/");
@@ -39,11 +42,32 @@
   (document.getElementById("xtermcss")).href = vendor + "xterm.css";
   const again = document.getElementById("again");
   const action = document.getElementById("action");
+  // the phone's box (mode=phone: Set up your phone) holds the phone's steps in place of the installer. it is the person's to
+  // put away: its Close stands under the box from the start, the button appears only once the steps have ended (Try again, or
+  // Done where they ended well, which puts the box away and stands alone: Close goes), and a run's clear brings Close back
+  const phone = query.get("mode") === "phone";
+  // the rows of the phone's box stand as the installer's do (1.3 of the type's height), except while the code is on show: it is
+  // drawn in half-blocks, which meet only where the rows have no space between them, so for the code they stand 1 apart
+  const ROWS_STEPS = 1.3, ROWS_CODE = 1;
+  // the smallest type the code is drawn in, where a box is too short for it at the installer's own: a module of the code is a cell
+  // across and half a cell down, about 6px square at 10px, which a phone's camera still reads from the screen
+  const CODE_TYPE_LEAST = 10;
+  const closeButton = document.getElementById("close");
+  let finished = false;
+  if (phone) {
+    // the installer's page as it is, the whole window on the paper; the only thing of its own is where its Close stands (setup.css, html.phone)
+    if (root && root.classList) root.classList.add("phone");
+    closeButton.hidden = false;
+    again.hidden = true;
+    action.hidden = false;
+    closeButton.addEventListener("click", () => bridge.close());
+  }
   // what the button does: run the installer again, or load the page again when it could not start
   let press = () => {};
   again.addEventListener("click", () => {
     again.disabled = true;
-    press();
+    if (finished) bridge.close();
+    else press();
   });
   const reporting = reportButton();
 
@@ -357,9 +381,100 @@
       wrap.write(written);
       term.write("\x1b[?25l");
     };
+    // the box was fitted again (the window was resized): the phone's code, where on show, is fitted and put in the middle again once
+    // its rows are drawn (after what the fitting wrote again, where the box's width changed)
+    let centreAgain = () => {};
     const install = shared.makeBox(document.getElementById("term"), { size: (cols, rows) => bridge.resize(cols, rows), keys: text => bridge.write(text),
-                                                                      open: uri => bridge.open(uri), redraw });
-    const { term, refit, wrap, box } = install;
+                                                                      open: uri => bridge.open(uri), redraw, fitted: () => centreAgain() });
+    const { term, refit, wrap, box, pad } = install;
+    // the installer's own type, which the phone's steps' words always stand in
+    const TYPE_FULL = phone ? term.options.fontSize : 0;
+    // the phone's box draws the code with its rows touching and the steps' words with the installer's spacing and type
+    let touching = false;
+    const rowsTouch = (on) => {
+      if (!phone || on === touching) return;
+      touching = on;
+      centred = on;
+      if (!on) centreCode();
+      term.options.lineHeight = on ? ROWS_CODE : ROWS_STEPS;
+      if (!on) term.options.fontSize = TYPE_FULL;
+      refit();
+    };
+    const cellOf = () => term._core._renderService.dimensions.css.cell;
+    // the code and its line, as the cells with a character or a background colour: their first and last lines in the terminal's
+    // buffer (its scrollback too, which the code's clear empties, so the lines are the code's and its line's alone), their first and
+    // last columns, and whether the first line holds only lower half-blocks and the last only upper ones (each drawn in half its cell)
+    const inkOf = () => {
+      const buffer = term.buffer.active;
+      let top = -1, bottom = -1, left = Infinity, right = -1, topOnlyLower = true, bottomOnlyUpper = true;
+      const probe = buffer.getNullCell();
+      for (let y = 0; y < buffer.length; y++) {
+        const row = buffer.getLine(y);
+        if (!row) continue;
+        for (let x = 0; x < term.cols; x++) {
+          const c = row.getCell(x, probe);
+          if (!c || (!c.getChars().trim() && !c.getBgColorMode())) continue;
+          if (top < 0) top = y;
+          const mark = c.getChars().trim();
+          if (y === top && mark && mark !== "\u2584") topOnlyLower = false;
+          if (y !== bottom) bottomOnlyUpper = true;
+          if (mark && mark !== "\u2580") bottomOnlyUpper = false;
+          bottom = y;
+          left = Math.min(left, x);
+          right = Math.max(right, x + Math.max(1, c.getWidth()) - 1);
+        }
+      }
+      return top < 0 ? null : { top, bottom, left, right, topOnlyLower, bottomOnlyUpper, viewportY: buffer.viewportY };
+    };
+    // the type the code and its line fit the box in, whole: the installer's own where they fit, else the largest that fits, never smaller
+    // than CODE_TYPE_LEAST. the type is set on the terminal as each is tried; whether the last tried fits is the answer
+    const fitType = (lines, columns) => {
+      for (let size = TYPE_FULL; ; size--) {
+        if (term.options.fontSize !== size) term.options.fontSize = size;
+        const cell = cellOf();
+        const fits = lines * cell.height <= box.clientHeight - pad.top - pad.foot && columns * cell.width <= box.clientWidth - 2 * pad.side;
+        if (fits || size <= CODE_TYPE_LEAST) return fits;
+      }
+    };
+    // while the phone's code is on show, the code and its line stand as one group, whole, in the middle of the white box, both ways.
+    // where the box is too short for them in the installer's type, the type is made smaller until they fit, down to CODE_TYPE_LEAST;
+    // in a box too short even for that the group stands from the box's top, the code's first line in view, and the box scrolls to the rest.
+    // the screen is then moved by what is missing to the middle of the box. the rows' spacing and the gap between the code and its line
+    // are untouched
+    let centred = false;
+    const centreCode = () => {
+      const screen = box.querySelector(".xterm-screen");
+      if (!screen) return;
+      screen.style.transform = "";
+      if (!centred) return;
+      if (!cellOf().width || !cellOf().height) return;
+      const ink = inkOf();
+      if (!ink) return;
+      const type = term.options.fontSize;
+      const fits = fitType(ink.bottom - ink.top + 1, ink.right - ink.left + 1);
+      // a new type changes the cells the box holds: the box is fitted again, and is centred once that has been drawn (centreAgain)
+      if (term.options.fontSize !== type) { refit(); return; }
+      const cell = cellOf();
+      const at = screen.getBoundingClientRect(), frame = box.getBoundingClientRect();
+      const inkX = at.left + (ink.left + ink.right + 1) / 2 * cell.width;
+      const dx = frame.left + frame.width / 2 - inkX;
+      if (!fits) {
+        term.scrollToTop();
+        screen.style.transform = `translate(${Math.round(dx)}px, 0px)`;
+        return;
+      }
+      // the group fits: its lines are all in view (the box shows the buffer's last rows, or the ones the person scrolled to)
+      let view = ink.viewportY;
+      if (ink.top < view || ink.bottom >= view + term.rows) {
+        term.scrollToLine(ink.top);
+        view = (term.buffer.active).viewportY;
+      }
+      const top = ink.top - view, bottom = ink.bottom - view;
+      const inkY = at.top + (top + bottom + 1 + (ink.topOnlyLower ? 0.5 : 0) - (ink.bottomOnlyUpper ? 0.5 : 0)) / 2 * cell.height;
+      const dy = frame.top + frame.height / 2 - inkY;
+      screen.style.transform = `translate(${Math.round(dx)}px, ${Math.round(dy)}px)`;
+    };
+    centreAgain = () => { if (centred) setTimeout(() => term.write("", centreCode), 0); };
     (window).setupLines = () => install.lines();
     (window).signInLines = () => (sign ? sign.box.lines() : []);
     // the sign-in box's title, which stands in its bar and no longer among its lines
@@ -376,10 +491,23 @@
     // a click on the install box goes to the program that can be typed to: the sign-in's while its box is open
     box.addEventListener("click", () => (standing.open && sign ? sign.box.box.term : term).focus());
     bridge.on(message => {
-      if (message.type === "data") { keep(message.text); wrap.write(message.text); }
-      else if (message.type === "clear") { written = ""; ended = false; wrap.reset(); term.reset(); action.hidden = true; again.disabled = false; reporting.reset(false); term.focus(); }
+      if (message.type === "data") {
+        // the phone's steps clear the box just before the code, which is when its rows come together. the clear empties the scrollback
+        // too, so that what the box holds from then on is the code and its line alone, which the box fits whole (centreCode)
+        let text = message.text;
+        if (phone && text.includes("\x1b[2J")) { rowsTouch(true); text = text.replace(/\x1b\[2J/g, "\x1b[2J\x1b[3J"); }
+        keep(text); wrap.write(text);
+        if (centred) term.write("", centreCode);
+      }
+      else if (message.type === "clear") {
+        written = ""; ended = false; finished = false; rowsTouch(false); wrap.reset(); term.reset();
+        if (phone) { again.hidden = true; closeButton.hidden = false; } else action.hidden = true;
+        again.disabled = false; reporting.reset(false); term.focus();
+      }
       // the installer has stopped: its cursor is hidden (the clear before the next run shows it again)
-      else if (message.type === "stopped") { ended = true; term.write("\x1b[?25l"); again.textContent = message.button; action.hidden = false; again.disabled = false; reporting.reset(!!message.report); }
+      else if (message.type === "stopped") { ended = true; rowsTouch(false); term.write("\x1b[?25l"); again.textContent = message.button; again.hidden = false; action.hidden = false; again.disabled = false; reporting.reset(!!message.report); }
+      // the phone's steps ended well, with the code on show: Done alone, which puts the box away
+      else if (message.type === "finished") { ended = true; finished = true; closeButton.hidden = true; term.write("\x1b[?25l"); again.textContent = message.button; again.hidden = false; action.hidden = false; again.disabled = false; shared.focusRing(again); }
       else if (message.type === "signin-open") { ended = true; signingIn(message); }
       else if (message.type === "signin-reset") nextSignIn(message);
       else if (message.type === "signin-data") { if (sign) sign.box.write(message.text); }

@@ -4,7 +4,16 @@
 // without ever storing the file twice, what happens to a file the board
 // refuses, a send pressed while a file is still on its way, and the plus
 // opening the picker on every tap. A copied server on a free port pair in a
-// temp folder, and an owned headless Chrome at 375 x 812, scale 3, touch on.
+// temp folder, read at 375 x 812, scale 3, touch on.
+//
+// BROWSER TEST. Nothing here launches a browser. It connects to a Chrome already
+// running with a remote debugging port (CHROME_CDP_URL, http://127.0.0.1:9222 by
+// default), makes each tab it reads in the background (Target.createTarget,
+// background), tells that tab it has the focus (which is also what lets a hidden
+// tab draw its frames), never brings one forward, and closes the tabs it made.
+// Every page is silenced before it loads and the copy board's chime is muted, and
+// the file picker is caught on every page from the start, so no picker of the
+// system's ever opens.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { before, after, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
@@ -18,11 +27,14 @@ const { REST }: import("./phone-rest-geometry.cts").Api = require("./phone-rest-
 const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
-const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CDP_URL = process.env.CHROME_CDP_URL || "http://127.0.0.1:9222";
 const PHONE = { width: 375, height: 812, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const PDF = "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
 let outer: string, uploads: string, origin: string, child: import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>, browser: import("puppeteer-core").Browser, cards = 0;
+// the browser's own session, where background tabs are made, and the tabs this file made and has not closed
+let session: import("puppeteer-core").CDPSession | null = null;
+const made = new Set<string>();
 const pause: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms));
 // the page lays out at REST of a design length, so a design length of n stands n * REST wide
 const near = (actual: number, design: number, message: string, tolerance = 0.1) =>
@@ -61,21 +73,56 @@ before(async () => {
     if (Date.now() > deadline) throw new Error("Fixture did not start: " + output);
     await pause(25);
   }
-  browser = await puppeteer.launch({ executablePath: CHROME, headless: true,
-    args: ["--disable-background-networking", "--no-first-run"] });
+  // the copy board's chime is muted before any page of it loads
+  await fetch(origin + "/settings", { method: "POST", body: JSON.stringify({ chimemuted: "1" }) });
+  try {
+    browser = await puppeteer.connect({ browserURL: CDP_URL, defaultViewport: null });
+  } catch (error) {
+    throw new Error("could not connect to a running browser at " + CDP_URL + ". Nothing here launches one: " +
+      "start Chrome with a remote debugging port and point CHROME_CDP_URL at it. " + (error as Error).message);
+  }
+  session = await browser.target().createCDPSession();
 });
 
 after(async () => {
-  if (browser) await browser.close();
+  // only the tabs this file made are closed; the browser is left standing as it was found
+  for (const targetId of made) { try { await session!.send("Target.closeTarget", { targetId }); } catch {} }
+  if (session) { try { await session.detach(); } catch {} }
+  if (browser) await browser.disconnect();
   if (child && child.exitCode === null) { child.kill("SIGTERM"); await once(child, "exit"); }
   if (outer) await rm(outer, { recursive: true, force: true });
 });
+
+// a page that makes no sound: its media play nothing and nothing it builds in the audio graph reaches the speakers
+function silence() {
+  HTMLMediaElement.prototype.play = () => Promise.resolve();
+  const connect: (this: AudioNode, ...args: unknown[]) => unknown = AudioNode.prototype.connect as never;
+  AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]) {
+    return args[0] instanceof AudioDestinationNode ? args[0] : connect.apply(this, args);
+  } as never;
+}
+// a tab of its own in the running browser, made in the background on a blank page that names it
+async function backgroundPage() {
+  const nonce = "phoneattach" + Date.now().toString(36) + made.size.toString(36);
+  const found = browser.waitForTarget(target => target.url().includes(nonce), { timeout: 30000 });
+  const { targetId } = await session!.send("Target.createTarget", { url: "about:blank#" + nonce, background: true, newWindow: false });
+  made.add(targetId);
+  const page = await (await found).page() as PhoneAttachmentsBrowserPage;
+  page.targetId = targetId;
+  const own = await page.createCDPSession();
+  // the tab is told it has the focus: a setting on this one tab that moves no window and brings nothing forward
+  await own.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  // and every file picker it asks for is caught here, so none of the system's opens
+  await own.send("Page.setInterceptFileChooserDialog", { enabled: true });
+  await page.evaluateOnNewDocument(silence);
+  return page;
+}
 
 // a fresh card on the phone page, with every request the page makes counted and
 // the uploads held back while `hold` is set
 async function openCard(title?: string) {
   const id = (await (await fetch(origin + "/create?project=facilitator", { method: "POST", body: title || "Tray card " + (++cards) })).json()).id;
-  const page = await browser.newPage() as PhoneAttachmentsBrowserPage;
+  const page = await backgroundPage();
   page.errors = [];
   page.requests = [];
   page.hold = null;
@@ -99,6 +146,7 @@ async function openCard(title?: string) {
 }
 async function closePage(page: PhoneAttachmentsBrowserPage) {
   await page.close();
+  made.delete(page.targetId);
   assert.deepEqual(page.errors, [], "uncaught browser error");
 }
 // the files the page picks, made in the page and handed to the tray
@@ -286,12 +334,14 @@ test("a try that is cut is tried again on its own, and the file is stored once",
     await add(page, id, [["retry-once.pdf", PDF, "application/pdf"]]);
     const [item] = await settled(page, id, 1);
     assert.equal(item.state, "done");
-    assert.equal(item.tries, 2);
+    // the count is of tries in a row that came to nothing, and a stored file starts it again
+    assert.equal(item.tries, 0);
     assert.match(item.url, /^\/uploads\/\d+-retry-once\.pdf$/);
     assert.equal(await page.evaluate(id => els[id].ta.value, id), "Draft before upload");
     assert.equal((await kept("retry-once.pdf")).length, 1);
-    // the second try asked the board about the first before sending it again
-    assert.deepEqual(page.requests.filter(r => r.includes("/upload")).map(r => r.split("?")[0]), ["GET /upload", "POST /upload"]);
+    // the second try asked the board about the first before sending it again (the board's /upload
+    // alone: a file an earlier card keeps in its draft is fetched from /uploads/ to draw its square)
+    assert.deepEqual(page.requests.map(r => r.split("?")[0]).filter(r => / \/upload$/.test(r)), ["GET /upload", "POST /upload"]);
   } finally { await closePage(page); }
 });
 
@@ -355,8 +405,9 @@ test("a hostile file is refused with the red mark and no words, tried once, and 
       ["clean.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>', "image/svg+xml"],
     ]);
     const items = await settled(page, id, 3);
+    // none came to nothing, so none counts a try against it (one request each, below)
     assert.deepEqual(items.map(it => [it.name, it.state, it.tries]),
-      [["holiday.png", "refused", 1], ["drawing.svg", "refused", 1], ["clean.svg", "done", 1]]);
+      [["holiday.png", "refused", 0], ["drawing.svg", "refused", 0], ["clean.svg", "done", 0]]);
     // the two the board refused wear the red mark, the clean one does not, and no line says why
     assert.deepEqual((await squares(page, id)).map(s => [s.name, s.mark, s.tappable]),
       [["holiday.png", "block", false], ["drawing.svg", "block", false], ["clean.svg", "none", false]]);
@@ -378,7 +429,7 @@ test("a hostile file is refused with the red mark and no words, tried once, and 
   } finally { await closePage(page); }
 });
 
-test("a send pressed while a file uploads waits in the row and goes with it", async () => {
+test("a send pressed while a file uploads leaves the row at once, stands in the card under its files, and goes with them", async () => {
   const { page, id } = await openCard();
   try {
     let release!: () => void;
@@ -388,12 +439,19 @@ test("a send pressed while a file uploads waits in the row and goes with it", as
     await words(page, id, "Three files from the phone");
     await page.tap(`#box-${id} .sendbtn`);
     await pause(200);
-    const held = await page.evaluate(id => ({ text: els[id].ta.value, hold: !!els[id].trayHold }), id);
-    assert.equal(held.text, "Three files from the phone");
-    assert.equal(held.hold, true);
-    // a send waiting on its files says nothing: the squares still show the uploads
-    assert.ok((await squares(page, id)).every(s => ["up", "queued"].includes(s.state) && s.mark === "none"));
-    await noStatusText(page, id);
+    // the words and the files have left the row, and the message stands in the card as sending
+    const left = await page.evaluate(id => ({ text: els[id].ta.value, tray: els[id].trayItems.length,
+      squares: els[id].sentwrap.querySelectorAll(".answfiles .tsq").length,
+      rings: [...els[id].sentwrap.querySelectorAll(".answfiles .tsq")].filter(sq => getComputedStyle(sq.querySelector(".tsqring")!).opacity === "1").length,
+      line: !!els[id].sentwrap.querySelector(".answup, .answupwords"),
+      words: els[id].sentwrap.querySelector(".answmsg")?.textContent || "" }), id);
+    assert.equal(left.text, "");
+    assert.equal(left.tray, 0);
+    assert.equal(left.squares, 3);
+    assert.equal(left.rings, 3, "each file shows its ring while it goes up");
+    assert.equal(left.line, false, "no line of words stands under the files");
+    assert.match(left.words, /Three files from the phone/);
+    assert.doesNotMatch(left.words, /Sending|%|Not sent|Try again|Remove/, "no word of the upload stands in the message");
     assert.equal(page.requests.filter(r => r.startsWith("POST /send")).length, 0, "the words went before their files");
     const sent = page.waitForResponse(response => new URL(response.url()).pathname === "/send");
     release();
@@ -486,7 +544,7 @@ test("every tap on the plus opens the picker, ten in a row choosing and cancelli
   } finally { await closePage(page); }
 });
 
-test("a held send whose file is refused stays in the row, and the square wears the mark", async () => {
+test("a send whose file is refused stays in the card marked not sent, and the cross gives its words and file back", async () => {
   const { page, id } = await openCard();
   try {
     let release!: () => void;
@@ -496,14 +554,19 @@ test("a held send whose file is refused stays in the row, and the square wears t
     await page.tap(`#box-${id} .sendbtn`);
     await pause(150);
     release();
-    await settled(page, id, 1);
-    await pause(200);
-    assert.equal(await page.evaluate(id => els[id].ta.value, id), "Words that wait");
-    assert.deepEqual((await squares(page, id)).map(s => [s.name, s.state, s.mark]), [["fake.mp4", "refused", "block"]]);
-    assert.equal(await page.evaluate(id => els[id].trayHold, id), null, "the held send is still waiting on a file that will never land");
-    await noStatusText(page, id);
+    await page.waitForFunction(id => !!els[id].sentwrap.querySelector(".answfiles .tsq.refused .answact[data-act=cross]"), {}, id);
+    assert.equal(await page.evaluate(id => els[id].sentwrap.querySelectorAll(".answfiles .answact[data-act=retry]").length, id), 0,
+      "a refused file has no arrow, only the cross");
+    assert.doesNotMatch(await page.evaluate(id => els[id].sentwrap.querySelector(".answmsg")!.textContent || "", id),
+      /Not sent|Try again|Remove/, "no word says the message did not go");
+    assert.equal(await page.evaluate(id => els[id].ta.value, id), "", "the words stay in the card, not in the row");
     assert.equal(page.requests.filter(r => r.startsWith("POST /send")).length, 0);
+    // the cross gives the words and the file back
+    await page.tap(`#box-${id} .answfiles .answact[data-act="cross"]`);
+    await page.waitForFunction(id => els[id].ta.value === "Words that wait" && els[id].trayItems.length === 1, {}, id);
+    assert.equal(await page.evaluate(id => els[id].sentwrap.querySelectorAll(".answmsg").length, id), 0, "the message left the card");
     // taken out, the words can go on their own
+    await settled(page, id, 1);
     await page.tap(`#box-${id} .tsqx`);
     await page.waitForFunction(id => els[id].trayItems.length === 0, {}, id);
     const sent = page.waitForResponse(response => new URL(response.url()).pathname === "/send");

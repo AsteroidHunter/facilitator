@@ -9,7 +9,8 @@
 // and beside it, in a field named for the real one's with Shown after it, the name the
 // person sees (opus-19-1, a worker's opus-19-1/sonnet-19-3; server.py _agent_shown, which is
 // agent_names.shown_name). A page shows the shown one and never the real one; a name in an
-// older form (opus-irm-19-1, opus-irm15.2) or no code name at all is shown as it is stored.
+// older form is made short too (opus-irm-19-3 is opus-19-3, opus-irm15.2 is opus-15-2), and
+// a name that is no code name at all is shown as it is stored.
 // A board from before the shown fields sends none, and the page then makes the shown name
 // itself (shownName, card-logic.ts, the same rule)
 
@@ -132,6 +133,8 @@ interface BoardBox {
   // show the time since it, in place of the spinner, once the card has been green two minutes
   greenTs: number;
   testing: boolean;
+  // when the reader pinned the card to the top of its list, 0 while it is not pinned (POST /pin)
+  pinnedTs?: number;
   queuePos: number;
   magic?: CardMagic;
 }
@@ -329,9 +332,10 @@ interface BoardState {
   quicknotes?: QuickNoteMeta[];
   listenerGap: Record<string, number>;
   agents: Record<string, LaneAgent>;
-  // the card each lane's agent is writing words on now (_agent_typing_reading); a board
-  // from before it sends none
-  agentTyping?: Record<string, string>;
+  // the card each lane's agent is writing words on now (_agent_typing_reading), or a list of
+  // them when the board is holding the replies of more than one back to show the sign; a
+  // board from before it sends none
+  agentTyping?: Record<string, string | string[]>;
   // the agents that stopped unexpectedly whose pop-ups are still to show (_crash_reading)
   crashes?: CrashNotice[];
   // the html pages waiting to be drawn and checked before they are posted (_check_reading)
@@ -421,6 +425,8 @@ interface PhoneBox {
   greenTs: number;
   magic?: CardMagic;
   testing: boolean;
+  // as on the board's card (POST /pin)
+  pinnedTs?: number;
   queuePos: number;
 }
 
@@ -452,7 +458,7 @@ interface PhoneLive {
   listenerGap: Record<string, number>;
   agents: Record<string, LaneAgent>;
   remote: RemoteReading;
-  agentTyping?: Record<string, string>;
+  agentTyping?: Record<string, string | string[]>;
   setup?: SetupReading | null;
   crashes?: CrashNotice[];
   checks?: MagicCheckAsk[];

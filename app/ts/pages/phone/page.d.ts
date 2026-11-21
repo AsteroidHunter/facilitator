@@ -156,6 +156,10 @@ interface PhoneSendOp extends PhoneOpBase {
   // they stood: not sent until they are in (doSend), and put down by a reload, which sends it
   // as it stands (loadOps)
   hold?: boolean;
+  // made at the press while files were still on their way (sendWithFiles): its words are the
+  // typed ones, and it is not sent until they are all stored (letFilesGo), which also puts the
+  // files in its words. a reload keeps it, and keeps its place in the card's order meanwhile
+  waitFiles?: boolean;
   followView?: () => boolean;
   project?: undefined;
 }
@@ -218,6 +222,7 @@ interface PhoneRowParts {
   age: HTMLSpanElement;
   eng: HTMLSpanElement;
   marks: number;
+  short: boolean;
 }
 // one section of the card list as it was last painted (phonePanes): its rows by card,
 // and the note it shows while it has none

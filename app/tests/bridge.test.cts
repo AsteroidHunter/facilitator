@@ -467,6 +467,12 @@ test("HTTPS disabled and board down are actionable refusals with no Serve mutati
   assert.equal(result.stderr,
     "Tailscale HTTPS is off for this tailnet: switch on HTTPS certificates under DNS in the Tailscale admin console, then run facilitator bridge again.\n");
   assert.equal(mutations(await fakeCalls()).length, 0);
+  // in the app's box the stop says to press its Try again, never to type a command
+  result = await bridge(["on"], { env: { FACILITATOR_INSTALL_FROM_APP: "1" } });
+  assert.equal(result.code, 1);
+  assert.equal(result.stderr,
+    "Tailscale HTTPS is off for this tailnet: switch on HTTPS certificates under DNS in the Tailscale admin console, then press Try again.\n");
+  assert.equal(mutations(await fakeCalls()).length, 0);
 
   const probe = createServer() as PortProbeHttpServer;
   await new Promise<void>((resolve, reject) => {

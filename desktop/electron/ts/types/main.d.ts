@@ -193,7 +193,7 @@ type OpenOutside = (url: string, why: string, kind?: string) => void;
 // and the environment the board's agents run with (agentEnv), which the sign-in runs with too; a
 // test may give the sign-in command's runner of its own (runHelper)
 type SetupViewOptions = { folder: string; version: string; log: Logger; onDone: () => void; openOutside: OpenOutside; reports?: AppReportsApi | null;
-                          agentEnv?: () => EnvVars; runHelper?: RunHelper };
+                          agentEnv?: () => EnvVars; runHelper?: RunHelper; focusBoard?: () => void };
 // the sign-in (setup-sign-in.js): the operator's sign-in command, run with the environment the
 // operator is started with and answered with its one line of JSON, or an error that says what
 // the command said; and what it says: the environment to run the sign-in programs in, and for each

@@ -597,14 +597,15 @@ interface PhoneDeveloperModeScroller {
 }
 
 // a phone page of phone-attachments-browser.test.cts (puppeteer's page, from openCard):
-// the errors it threw, every request it made, and the promise its uploads wait on
-// while one is set. its pageerror handler takes what the page threw as any, as a value
-// the page hands back (puppeteer types it Error | unknown), since the test reads its
-// message
+// the errors it threw, every request it made, the promise its uploads wait on while
+// one is set, and the id of the background tab it is. its pageerror handler takes what
+// the page threw as any, as a value the page hands back (puppeteer types it Error |
+// unknown), since the test reads its message
 type PhoneAttachmentsBrowserPage = { on(type: "pageerror", handler: (error: any) => void): PhoneAttachmentsBrowserPage } & import("puppeteer-core").Page & {
   errors: string[];
   requests: string[];
   hold: Promise<void> | null;
+  targetId: string;
 };
 // a file in the tray as phone-attachments-browser.test.cts reads it once the tray has
 // settled (settled): its name, state, upload address and how many tries it took

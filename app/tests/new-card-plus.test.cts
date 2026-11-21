@@ -87,9 +87,9 @@ test("the plus is the board's plus on no glass, tuned: .9 of 24px, 1.6px lines, 
   // none of the bar's glass: its stack, its zoom rule, its press and its press list
   assert.match(MAC, /body\.focus :is\(\.bar \.qn-glass, #projmenu, #homeglass\)\{/);
   assert.match(MAC, /body\.p3zoom \.bar \.qn-glass\{backdrop-filter:none; -webkit-backdrop-filter:none\}/);
-  assert.match(MAC, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn, #projpill\)\.pressed\{/);
+  assert.match(MAC, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn, #projpill\)\.pressed\{/);
   assert.match(MAC, /body\.focus #projpill\.pressed\{transform:scale\(var\(--press-x, 1\.06\), 1\.06\)\}/);
-  assert.match(MAC, /for \(const btn of \["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "setbtn"\]\.map/);
+  assert.match(MAC, /for \(const btn of \["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"\]\.map/);
   // every rule and line of script that names it (the holder's markup, which
   // also holds the arrows' glass, is checked above)
   for (const line of MAC.split("\n").filter(line => /tiknew/.test(line) && !line.startsWith('<div id="tickets">')))
@@ -176,6 +176,7 @@ test("the list is as tall as its section needs, up to the height it had", () => 
     const ctx = vm.createContext({
       curView: () => "todo",
       document: { getElementById: () => ({ style: { getPropertyValue: k => style[k] || "", setProperty: (k, v) => { style[k] = v; } },
+        classList: { contains: () => false },
         querySelector: sel => sel === '.tikpane[data-view="todo"]' ? pane : null } satisfies NewCardPlusFitElement) },
       getComputedStyle: el => el.kind === "pane" ? { paddingTop: pad[0] + "px", paddingBottom: pad[1] + "px", rowGap: gapPx + "px" } : { height: rowH + "px" },
     } satisfies { getComputedStyle(el: { kind: string }): object; [name: string]: unknown });

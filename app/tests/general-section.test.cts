@@ -186,17 +186,21 @@ test("General is the first section of the Mac board's settings, named General", 
   assert.match(LOGIC, /const SETTINGS_ICONS[^]*?\n  general: '/, "General has no icon for the section list");
 });
 
-test("General holds exactly three rows, in order: Open at Login, Check for updates, then Updates", () => {
+test("General holds exactly four rows, in order: Open at Login, Check for updates, Updates, then Phone app", () => {
   const rows = [...GENERAL.html.matchAll(/<div class="setrow[^"]*"/g)];
-  assert.equal(rows.length, 3, "General holds something besides the three rows");
+  assert.equal(rows.length, 4, "General holds something besides the four rows");
   const at = (needle: string) => { const i = GENERAL.html.indexOf(needle); assert.ok(i >= 0, "missing " + needle); return i; };
   assert.ok(at('id="setloginrow"') < at('id="setlogin"'));
   assert.ok(at('id="setlogin"') < at('id="setupdates"'), "Check for updates is not after Open at Login");
   assert.ok(at('id="setupdates"') < at('id="setcheckrow"'), "Updates is not after Check for updates");
   assert.ok(at('id="setversion"') < at('id="setchecknote"') && at('id="setchecknote"') < at('id="setcheck"'));
+  assert.ok(at('id="setcheck"') < at('id="setphonerow"'), "Phone app is not after Updates");
+  assert.ok(at('id="setphonerow"') < at('id="setphone"'));
   assert.match(GENERAL.html, /<span>Open at Login<\/span>/);
   assert.match(GENERAL.html, /<span>Check for updates<\/span>/);
   assert.match(GENERAL.html, /<span>Updates<\/span>/);
+  assert.match(GENERAL.html, /<span>Phone app<\/span>/);
+  assert.match(GENERAL.html, /<button type="button" id="setphone" class="sp-btn">Set up your phone<\/button>/);
   assert.match(GENERAL.html, /<button type="button" id="setcheck" class="sp-btn"[^>]*>Check for Updates<\/button>/);
   assert.match(GENERAL.html, /<button type="button" id="setloginallow" class="sp-btn" hidden>Allow Facilitator in System Settings<\/button>/);
 });
@@ -204,9 +208,10 @@ test("General holds exactly three rows, in order: Open at Login, Check for updat
 test("the Mac-only rows are hidden until the page finds the app's bridge; the automatic switch is on by default and always shown", () => {
   assert.match(GENERAL.html, /id="setloginrow" hidden/);
   assert.match(GENERAL.html, /id="setcheckrow" hidden/);
+  assert.match(GENERAL.html, /id="setphonerow" hidden/);
   assert.match(GENERAL.html, /<input type="checkbox" role="switch" id="setupdates" checked>/);
   assert.match(GENERAL.html, /<div class="setrow">\s*<label class="setlabel" for="setupdates">/, "the automatic switch's row is hidden or not a plain row");
-  assert.match(CSS, /\.sp-pane \.setrow\.setcheckrow\[hidden\], \.sp-pane \.setrow\.setloginrow\[hidden\]\{display:none\}/);
+  assert.match(CSS, /\.sp-pane \.setrow\.setcheckrow\[hidden\], \.sp-pane \.setrow\.setloginrow\[hidden\], \.sp-pane \.setrow\.setphonerow\[hidden\]\{display:none\}/);
 });
 
 test("the moved rows are gone from Improvements, which keeps Share Feedback and the usage counts", () => {

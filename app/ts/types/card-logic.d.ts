@@ -140,6 +140,11 @@ interface SentItem {
   // drawn at the press with the words as they stood while speech to text still had the last
   // words to bring, and not yet tried (sentFill gives it its finished words)
   held?: boolean;
+  // a send that waited on its files (outboxStart): the record whose files its row shows
+  // under the words until they are in, and whether the record is kept until the board has
+  // the message, so the draft keeps nothing of it
+  pend?: OutboxSend | null;
+  durable?: boolean;
 }
 
 // the page's global scope as attach reads the composer off it (globalThis.ComposeFormat):
@@ -186,6 +191,104 @@ interface TrayItem {
   quiet?: number;
   timer?: number;
   still?: TrayStill;
+  // who the file's upload reports to (trayOwner, outboxOwner), when it last gave up, how
+  // many times in a row the board named another byte than the one sent, whether its bytes
+  // are kept in the page's storage (null before that is known), and whether they are gone
+  owner?: UploadOwner;
+  failedAt?: number;
+  skew?: number;
+  kept?: boolean;
+  lost?: boolean;
+  // the id its upload goes under when it is not the key: a file sent again whole to a board that
+  // does not take pieces (upNoPieces)
+  op?: string;
+}
+// whoever holds a set of files that upload one at a time: a card's tray, or a sent message
+// waiting on its files. it draws them, hears every try's end (settled), starts the next file
+// (pump) and wakes them with the page. durable is a message's, whose files are given another
+// round when the app wakes
+interface UploadOwner {
+  durable: boolean;
+  items(): TrayItem[];
+  redraw(): void;
+  settled(it: TrayItem): void;
+  pump(): void;
+  wake(): void;
+}
+// a send waiting on its files (outboxStart): the message's id for the board, its card, the
+// words as typed with no file in them, which page laid it out, when and in what order it
+// was pressed, its files, where it stands (up: files on their way, ready: all stored,
+// failed: not sent) and why, and what the page needs to post it. as the page runs it: whether
+// its card has drawn it, whether it was let go to be posted, the last form it was written
+// down in and the last it was drawn in
+interface OutboxSend {
+  op: string;
+  box: string;
+  typed: string;
+  layout: "phone" | "desk";
+  at: number;
+  seq: number;
+  items: TrayItem[];
+  state: "up" | "ready" | "failed";
+  why?: string;
+  extra: OutboxExtra;
+  owner: UploadOwner;
+  attached?: boolean;
+  released?: boolean;
+  written?: string;
+  drawn?: string;
+  // the desk's: where the card stood at the press and what the press was asked (doSend)
+  press?: { place: string; followView: () => boolean; advance: boolean };
+}
+// what a record keeps beyond its words: that the words were dictated
+interface OutboxExtra {
+  dictated?: boolean;
+}
+// a record as it is written down: the files' states and nothing of their bytes
+interface OutboxSavedFile {
+  key: string;
+  name: string;
+  kind: string;
+  ext: string;
+  total: number;
+  state: "done" | "failed" | "refused" | "pending";
+  url?: string;
+  lost?: boolean;
+}
+interface OutboxSaved {
+  op: string;
+  box: string;
+  typed: string;
+  layout: "phone" | "desk";
+  at: number;
+  seq: number;
+  state: "up" | "ready" | "failed";
+  why?: string;
+  extra: OutboxExtra;
+  files: OutboxSavedFile[];
+}
+// the page's storage for them (outboxStoreOpen): records, and the bytes of each file under its key
+interface OutboxStore {
+  all(): Promise<OutboxSaved[]>;
+  put(rec: OutboxSaved): Promise<boolean>;
+  del(op: string): Promise<void>;
+  putBlob(key: string, blob: Blob): Promise<boolean>;
+  getBlob(key: string): Promise<Blob | null>;
+  delBlob(key: string): Promise<void>;
+}
+// what a page does about a record (outboxPage)
+interface OutboxPage {
+  layout: "phone" | "desk";
+  redraw(rec: OutboxSend): void;
+  ready(rec: OutboxSend, text: string): void;
+  restored(rec: OutboxSend): "yes" | "wait" | "drop";
+}
+// what the cross gives back: the words, the files that are stored and the files that were
+// still going
+interface OutboxBack {
+  typed: string;
+  stored: DraftFile[];
+  files: File[];
 }
 // what a sent bubble shows of a file until the board's copy comes back (trayKeep): its
 // address, its size, and the picture decoded from it
@@ -692,6 +795,8 @@ interface UploadAnswer {
   size?: number;
   replayed?: boolean;
   arriving?: boolean;
+  // how many bytes of a large file the board holds, which the file goes on from
+  received?: number;
   error?: string;
 }
 
@@ -890,6 +995,22 @@ interface FlagHold {
   timer?: number | null;
   guard?: number;
 }
+// the grey a send gives its card, kept from the press until the board's own word can be had (sendHolds):
+// the card, the sends of this page still out for it by operation id, the moment the board last confirmed
+// one (0 while none has), when the last reading that spoke of the card was asked for (0 before one has),
+// whether the card was waiting on the reader and so is painted grey, the card's
+// own state, unread count, ball and turn stamp in the last reading that spoke of it, the board's clock at the
+// latest press (the stamp the card is painted with), and the card that reading was written into
+interface SendHold {
+  id: string;
+  out: Set<string>;
+  guard: number;
+  seen: number;
+  grey: boolean;
+  stamp: number;
+  truth: { state: CardShownState | null | undefined; pending: number | undefined; ball: HostBox["ball"]; ts: number | undefined } | null;
+  boxRef: StateCard | null;
+}
 // the board's answer to a flag's tap (POST /dock, /park, /done): taken or not, why it kept
 // what it had, and the flags as it holds them now
 interface FlagAnswer {
@@ -898,6 +1019,28 @@ interface FlagAnswer {
   docked?: boolean;
   parked?: boolean;
   done?: boolean;
+}
+// a tap on a card's pin this page stands behind until the board answers it (pinHolds,
+// setPin): the card, the value wanted and, when it is a pin, the board's time it was
+// made at, the card's own pin as the last reading that spoke of it carried it (the time,
+// 0 for none), the reading's card the hold wrote into, the attempt on its way, whether the
+// board has answered it, when it gives up, and the moment before which no reading may
+// judge it
+interface PinHold {
+  id: string;
+  want: boolean;
+  at: number;
+  truth: number;
+  boxRef: StateCard | null;
+  sending: number;
+  settled: boolean;
+  until: number;
+  guard: number;
+}
+// the board's answer to a pin (POST /pin)
+interface PinAnswer {
+  ok?: boolean;
+  pinnedTs?: number;
 }
 // a card's answer as the reader's caret stands in it (replyCaret, readOnlyReply): an
 // element of the page, kept read only from the first time the caret goes in
@@ -1266,6 +1409,31 @@ interface UpdateCheckRowOptions {
 interface UpdateCheckRowApi {
   reset(): void;
   running(): boolean;
+}
+// what the phone's setup items are made with (phoneSetupItems' opts): the bar's round button, Settings' row and its
+// button, and the app's call that opens the setup box (null where the page has no app)
+interface PhoneSetupItemsOptions {
+  // the app's call: false for a press ("ask" says the phone is not set up, so the person is asked first), true once the
+  // person has said yes; null where the page has no app
+  open: ((confirmed: boolean) => Promise<unknown>) | null;
+  bar: HTMLElement;
+  row: HTMLElement;
+  button: HTMLButtonElement;
+  // where the question's pop-up is built, when it is first wanted (the page's body)
+  host?: HTMLElement;
+}
+// whether the items are there (the app has the call), whether a press is waiting for the app's answer, and whether the
+// question's pop-up is up
+interface PhoneSetupItemsApi {
+  shown(): boolean;
+  asking(): boolean;
+  asked(): boolean;
+}
+// the question's pop-up (phoneAsk): show(yes) puts it up, and yes is called when the person says yes
+interface PhoneAskApi {
+  show(yes: () => void): void;
+  shown(): boolean;
+  root: HTMLElement;
 }
 // what the board's POST /update/check answers the phone's page (updateLookLine): whether the board is the downloaded app's,
 // and, there, how its look at once went, the version the board shows, the newer one found and what the app last said of

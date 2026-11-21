@@ -468,13 +468,18 @@ interface PhoneSendRetryKeptOp {
   state: string;
   project?: string;
   src?: string;
+  // a send made while files were still on their way (m.html: sendWithFiles)
+  waitFiles?: boolean;
 }
 // an unsent message's row as m.html's sentOf gives it in phone-send-retry-window.test.cts:
-// its words, its operation and the mark it wears
+// its words, its operation and the mark it wears, and the record of its files while they are
+// on their way
 interface PhoneSendRetrySentRow {
   text: string;
   op: string;
   badge: string;
+  stage?: string;
+  pend?: unknown;
 }
 // the globals phone-send-retry-window.test.cts's phone() hands the vm: the clock and the
 // plain stand-ins handed through as they are, and the fakes whose members take arguments

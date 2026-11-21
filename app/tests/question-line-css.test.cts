@@ -93,7 +93,9 @@ test("the elbow reaches from the card above's foot to the middle of the card, an
 test("the line keeps its full ink at every device scale", () => {
   const css = TOKENS.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
   assert.ok(!/@media[^{]*resolution[^{]*\{[^}]*\.qkid/.test(css), "no rule for a device scale touches the wrapper");
-  assert.equal(TOKEN_RULES.filter(r => r.selectors.some(sel => sel.startsWith(".qkid"))).length, 4,
+  // the one other .qkid rule hides the nested row's pin (pinned-tickets-logic.test.cts), which draws no line
+  assert.equal(TOKEN_RULES.filter(r => r.selectors.some(sel => sel.startsWith(".qkid")) &&
+    !(r.selectors.length === 1 && r.selectors[0] === ".qkid > .trow > .pinmark")).length, 4,
     "the wrapper, the line both pseudo elements share, the elbow and the trunk: no other .qkid rule");
   assert.ok(!TOKEN_RULES.some(r => r.selectors.some(sel => sel.startsWith(".qkid")) && /color-mix/.test(r.decls["--q-ink"] || "")),
     "the ink is never thinned");

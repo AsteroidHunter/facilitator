@@ -934,9 +934,11 @@ function sentOf(el: CardParts, id: string){
   const onBoard = new Set(batch.map(m => m.op).filter(Boolean));
   for (const op of localSends(id)){
     if (onBoard.has(op.id)) continue;
+    // a send whose files are still on their way shows them under its words (answeredPending)
+    const pend = op.waitFiles ? outboxOf(op.id) : null;
     batch.push({ text: op.text, ...(typeof op.saved === "string" ? { saved: op.saved } : {}), op: op.id, state: op.state,
       badge: opBadge(op), stage: "local", ...(op.refs ? { refs: op.refs } : {}),
-      ...(op.via === "dictation" ? { via: op.via } : {}) });
+      ...(op.via === "dictation" ? { via: op.via } : {}), ...(pend ? { pend } : {}) });
   }
   return batch;
 }
@@ -945,7 +947,8 @@ function drawSent(el: CardParts, id: string, arrive?: boolean){
   if (!el.sent) return;
   // a message newly refused, or whose fate is newly unknown, wears its mark,
   // and the bubble holding it, cut above that row, is opened once so the mark is seen
-  const ids: (string | undefined)[] = localSends(id).filter(o => o.state === "failed" || o.state === "unsure").map(o => o.id);
+  const ids: (string | undefined)[] = localSends(id).filter(o => o.state === "failed" || o.state === "unsure" ||
+    outboxOf(o.id)?.state === "failed").map(o => o.id);
   const warn = ids.join(",");
   if (warn && warn !== el.sentWarned)
     for (const panel of sentPanels(el))
@@ -957,6 +960,8 @@ function drawSent(el: CardParts, id: string, arrive?: boolean){
 // nothing, the fade says it; one being tried again on its own wears the ring;
 // one the phone has stopped sending wears the red mark and the cross
 function opBadge(op: PhoneOp){
+  // a send waiting on its files is marked by its files and the line under them
+  if (op.kind === "send" && op.waitFiles) return "";
   if (op.state === "failed" && op.refused) return "refused";   // the board's no: "Report to developer" in the arrow's place
   return op.state === "failed" || op.state === "unsure" ? "fail" : op.waiting ? "ring" : "";
 }
@@ -968,6 +973,7 @@ function resendOp(op: PhoneOp){
   op.state = "pending"; op.waiting = true; op.tries = 0; op.since = Date.now();
   saveOps();
   drawOpState(op);
+  if (op.kind === "send") sendHoldPress(op.box, op.id);   // out again: the card is grey again
   runOps(laneOf(op));
 }
 // the cross. one the board refused, or has no record of inside the window where
@@ -987,6 +993,8 @@ async function crossOp(op: PhoneSendOp){
   else if (said.status === "unknown" && Date.now() - op.ts < OP_CERTAIN_MS) takeBack(op);
 }
 function sentMarkAct(el: Partial<CardParts>, id: string, act: string){
+  // the arrow and the cross of a send that is waiting on its files are the files' own
+  if (outboxAct(id, act, { back: takeBackFiles })) return;
   const op = ops.find(o => o.id === id) as PhoneSendOp | undefined;
   if (!op) return;
   if (act === "retry") resendOp(op);
@@ -1255,7 +1263,7 @@ function runOps(lane: string){
         if (!op) return;
         // a send drawn at the press and still waiting for its last words stops the lane: the sends
         // behind it wait for it, in the order they were pressed, and the words coming calls runOps
-        if (op.kind === "send" && op.hold) return;
+        if (op.kind === "send" && (op.hold || op.waitFiles)) return;
         if (Date.now() - (op.since || op.ts) > OP_GIVE_UP_MS){ markUnsure(op, "no answer from the board for 15 minutes"); continue; }
         if (op.kind === "create"){
           const over = createPressOver(op);
@@ -1356,7 +1364,10 @@ function applyOp(op: PhoneOp, result: OpResult){
   ops = ops.filter(o => o !== op);
   saveOps();
   try {
-    if (op.kind === "send") landSend(op, result); else landCreate(op, result);
+    if (op.kind === "send"){
+      sendHoldDone(op.box, op.id, true);   // the grey stays until a reading asked for after this
+      landSend(op, result);
+    } else landCreate(op, result);
     // A concurrent poll can have inserted the card before this response lands.
     // In that case makeBox did not see the transient record; close insertion
     // honestly at the already-present card, then begin readiness at this point.
@@ -1401,6 +1412,7 @@ function markUnsure(op: PhoneOp, why: string){
     drawCreatePending();
     if (why !== CREATE_MOVED_ON) drawerNote("Could not confirm the card was made; it will show here if it was");
   } else {
+    sendHoldDone(op.box, op.id, false);   // no longer tried: the card is back as the board has it
     const el = els[op.box];
     if (el) drawSent(el, op.box);
   }
@@ -1427,6 +1439,7 @@ function failOp(op: PhoneOp, why: string, by?: string){
     if (was !== CREATE_MOVED_ON) drawerNote("The card could not be made: " + why,
       op.refused ? { step: "card: the board turned it down", reason: "The card could not be made: " + why, error: why } : null);
   } else {
+    sendHoldDone(op.box, op.id, false);   // refused: the card is yellow again at once
     const el = els[op.box];
     if (el) drawSent(el, op.box);
   }
@@ -1484,13 +1497,64 @@ function landCreate(op: PhoneOp, result: OpResult){
 function takeBack(op: PhoneSendOp){
   ops = ops.filter(o => o !== op);
   saveOps();
+  sendHoldDone(op.box, op.id, false);
   const el = ensureCard(op.box);
   if (!el) return;
   el.ta.value = el.ta.value.trim() ? el.ta.value.trimEnd() + "\n\n" + op.text : op.text;
   el.tick();
+  draftSave(op.box);   // the words are a draft again: kept here, and given to the board for the Mac
   drawSent(el, op.box);
   // taking one back makes room: a send held for want of it may go now
   if (el.meta.textContent.indexOf("send held") === 0 && ops.length < OPS_MAX) el.meta.textContent = "";
+}
+// the cross on a send that was waiting on its files: the operation goes, and the words and
+// the files go back in the typing row, after what is there and never over it
+function takeBackFiles(rec: OutboxSend, back: OutboxBack){
+  const at = ops.findIndex(o => o.id === rec.op);
+  const gone = ops[at];
+  ops = ops.filter(o => o.id !== rec.op);
+  if (gone) freeBehind(rec.box, at);
+  saveOps();
+  sendHoldDone(rec.box, rec.op, false);   // taken back: the card is as the board has it
+  // a second press it armed has nothing to move on from now
+  if (phoneEnterAgain && phoneEnterAgain.op === gone) clearPhoneEnterAgain(phoneEnterAgain);
+  // the card's sends that waited behind it go now
+  if (gone && opsStarted) runOps(laneOf(gone));
+  const el = ensureCard(rec.box);
+  if (!el) return;
+  outboxReturn(el, rec.box, back);
+  drawSent(el, rec.box);
+  if (el.meta.textContent.indexOf("send held") === 0 && ops.length < OPS_MAX) el.meta.textContent = "";
+}
+// the card's sends pressed after one that waited on its files had no try while it waited: their
+// fifteen minutes of tries (OP_GIVE_UP_MS) start when it is out of their way, so a long upload
+// never has them marked as not sent before they were sent once
+function freeBehind(box: string, from: number){
+  const now = Date.now();
+  for (const o of ops.slice(from))
+    if (o.kind === "send" && o.box === box && o.state === "pending" && !o.waitFiles) o.since = now;
+}
+// every file of a send that waited on its files is stored: it goes on as any send of this phone
+// does, as one message with its files as the board keeps them, under the operation it was made
+// as at the press. the record is let go, since the operation keeps it from here; a send behind
+// it on the card is let go behind it, and the lane sends them in the order they were pressed
+function letFilesGo(rec: OutboxSend, text: string){
+  const op = ops.find(o => o.id === rec.op);
+  if (!op || op.kind !== "send"){ outboxDone(rec.op); return; }
+  op.text = text;
+  const saved = sentCurseFree(text);
+  if (saved !== null) op.saved = saved; else delete op.saved;
+  const refs = sentRefsFor(saved !== null ? saved : text, op.box);
+  if (refs) op.refs = refs; else delete op.refs;
+  delete op.waitFiles;
+  op.since = Date.now(); op.tries = 0;
+  freeBehind(op.box, ops.indexOf(op) + 1);
+  saveOps();
+  outboxDone(rec.op);
+  const el = els[op.box];
+  if (el) drawSent(el, op.box);
+  // before the first reading the lanes are worked by it (wakeOps)
+  if (opsStarted) runOps(laneOf(op));
 }
 // an operation's state changed: the line under its message says so. the panel
 // keeps the message's block and changes only its dress and its line
@@ -1545,11 +1609,48 @@ function doSend(id: string, opts?: PhoneSendOpts){
   if (!el){ endPhoneTrace(trace); return; }
   const typed = ComposeFormat.outgoing(el.ta.value);
   if (!typed && !traySendable(el) && !speechHeard(id)){ endPhoneTrace(trace); return; }
-  // a file still on its way holds the send: the words stay in the row and go
-  // with their files the moment the last one lands (trayLanded)
-  if (trayBusy(el)){ trayHoldSend(id, opts); endPhoneTrace(trace); return; }
   const to = { box: id, ta: el.ta };
-  if (phoneDictation && phoneDictation.waits(to)){
+  const speech = !!phoneDictation && phoneDictation.waits(to);
+  // a file still on its way and words still to come from speech to text: the words stay in the
+  // row and go with their files the moment the last one lands (trayLanded)
+  if (speech && trayBusy(el)){ trayHoldSend(id, opts); endPhoneTrace(trace); return; }
+  if (trayOwed(el)){
+    // a file still on its way does not hold the message. it leaves the row at once and stands in
+    // the sent panel with its files under their marks, faded as any message the board has not
+    // saved; its operation is made now, so the card's later sends stand behind it in the lane,
+    // and it is sent when the last file is stored (letFilesGo). the files leave the tray with
+    // the words, their uploads going on
+    const saved = sentCurseFree(typed);
+    const refs = sentRefsFor(saved !== null ? saved : typed, id);
+    const dictated = ComposeFormat.dictated(el.ta);
+    const reopen = boxDone(id);
+    const op = mintOp("send", { box: id, text: typed, waitFiles: true, reopen, ...(saved !== null ? { saved } : {}),
+      ...(refs ? { refs } : {}), ...(dictated ? { via: "dictation" as const } : {}) });
+    if (!op){
+      el.meta.textContent = "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back";
+      endPhoneTrace(trace, { outcome: "failed" });
+      return;
+    }
+    tracePhone("note", "operation", { op: op.id, box: id, outcome: "minted" });
+    op.followView = captureSentView(id);
+    holdListOrder(id);   // the card keeps its place on screen while the reader is on it
+    op.advance = opts.advance !== false;
+    const motion = armSentMotion(el);
+    el.ta.value = "";
+    composeTurn(id, el);   // a send gives the empty box its next line
+    const rec = outboxStart(el, id, op.id, typed);   // the files go with the words, and keep uploading
+    draftClear(id);     // and the kept draft with them
+    el.tick();
+    drawSent(el, id, true);
+    outboxAttached(rec);
+    motion?.play();
+    if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
+    sendHoldPress(id, op.id);   // the card goes grey now, as the board will turn it, its files still going
+    runOps(laneOf(op));   // the lane stops at it: its files are not all stored
+    endPhoneTrace(trace, { box: id, outcome: "waiting for files" });
+    return op;
+  }
+  if (speech){
     // speech to text still has words for the box, or an earlier send of this card is
     // waiting for its words: the box clears now, as at any send, and the message is
     // drawn at once as it stands (the faint words in it as black ones, the last words
@@ -1589,6 +1690,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
     drawSent(el, id, true);
     motion?.play();
     if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
+    sendHoldPress(id, op.id);   // the card goes grey now, as the board will turn it
     runOps(laneOf(op));   // the lane stops at it: its last words are not in
     endPhoneTrace(trace, { box: id, outcome: "waiting for words" });
     return op;
@@ -1630,6 +1732,7 @@ function doSend(id: string, opts?: PhoneSendOpts){
   drawSent(el, id, true);
   motion?.play();
   if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
+  sendHoldPress(id, op.id);   // the card goes grey now, as the board will turn it
   runOps(laneOf(op));
   endPhoneTrace(trace, { op: op.id, box: id }, null, true);
   return op;
@@ -1647,6 +1750,7 @@ function fillHeldSend(op: PhoneSendOp, held: WordsHeld, words: string, place: st
   if (!said.text){
     ops = ops.filter(o => o !== op);
     saveOps();
+    sendHoldDone(id, op.id, false);
     if (phoneEnterAgain && phoneEnterAgain.op === op) clearPhoneEnterAgain(phoneEnterAgain);
     const own = els[id];
     if (own) drawSent(own, id);
@@ -2534,9 +2638,11 @@ function setHome(on: boolean){
   if (!homeOpen) cardTrailSaw();   // the card the board comes back to is a step; home is none
 }
 // the house is a place, like a tab: pressing it while home is up changes
-// nothing, unless the panel could not be loaded, when it asks again
+// nothing, unless the panel could not be loaded, when it asks again. coming to
+// home turns the squid in the dock once (squidHome, card-logic.js); only this
+// press does, so a page that loads on home or is put back on it does not
 house.addEventListener("click", () => {
-  if (!homeOpen) setHome(true);
+  if (!homeOpen){ setHome(true); squidHome(); }
   else if (!homePanel) homeShow();
 });
 // put back once the whole script has run, as the board does, unless a
@@ -2597,7 +2703,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
     let part = rows.get(b.id);
     if (!part){
       touch();
-      part = phoneRow(b, marks, age, eng);
+      part = phoneRow(b, marks, age, eng, !!kid?.short, false);
       part.node = questionNode(part.row, kid);
       rows.set(b.id, part);
       if (marks & 1) spin = true;
@@ -2613,6 +2719,14 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
       if (part.ttl.textContent !== b.title){ touch(); omniRowFace(r, b.title); }
       if (part.age.textContent !== age){ touch(); part.age.textContent = age; }
       if (part.eng.textContent !== eng){ touch(); part.eng.textContent = eng; part.eng.title = eng; }
+      // a question card turns short once the reader has answered it, and full again when it waits on the reader
+      const short = !!kid?.short;
+      if (part.short !== short){
+        touch();
+        part.short = short;
+        r.classList.toggle("short", short);
+        if (short) part.eng.remove(); else part.age.after(part.eng);
+      }
       // the step-in: a row moves into a wrapper or out of one, or the last question changes.
       // the node it stood in leaves the section (it is gone from it, or holds the row no
       // more) and the walk below puts the new one where it belongs
@@ -2669,9 +2783,10 @@ function pickTicket(id: string){
   lastTicketTap = drawerOpen() && !twice ? { id, project: activeProject, view: curView(), at } : null;
   if (twice) closeDrawer();
 }
-function phoneRow(b: HostBox, marks: number, age: string, eng: string): PhoneRowParts{
+function phoneRow(b: HostBox, marks: number, age: string, eng: string, short = false, pinned = short): PhoneRowParts{
   const r = h("div", "trow" + (b.id === selectedId ? " on" : "") +
-              ROW_MARKS.map((name, i) => (marks & (1 << i) ? " " + name : "")).join(""));
+              ROW_MARKS.map((name, i) => (marks & (1 << i) ? " " + name : "")).join("") +
+              (short ? " short" : "") + (pinned ? " pinned" : ""));
   const inner = h("div", "trowin");
   appendOmniRowArt(r, inner, b);
   const ttl = h("div", "ttl", b.title);
@@ -2680,11 +2795,12 @@ function phoneRow(b: HostBox, marks: number, age: string, eng: string): PhoneRow
   const ageEl = h("span", "tage", age), engEl = h("span", "teng", eng);
   engEl.title = eng;   // the whole name on hover: the label cuts a long one short
   meta.appendChild(ageEl);
-  meta.appendChild(engEl);
+  if (!short) meta.appendChild(engEl);   // a short row (pinned, or a question the reader answered) names no agent
   inner.appendChild(meta);
   r.appendChild(inner);
+  r.appendChild(h("i", "pinmark"));   // the pin, in the paper left of the ticket (card-tokens.css)
   r.dataset.id = b.id;
-  const part: PhoneRowParts = { row: r, node: r, ttl, age: ageEl, eng: engEl, marks };
+  const part: PhoneRowParts = { row: r, node: r, ttl, age: ageEl, eng: engEl, marks, short };
   // a tap on the folded corner unfolds the ticket; anywhere else on the row
   // selects the card below immediately. a second tap on the same ticket also
   // shuts the list, including touch clicks that never produce a dblclick
@@ -2716,20 +2832,117 @@ function renderTickets(state: PhoneBoard, action = "state", shown = ticketsShown
         trace = tracePhone("begin", "phase", { action, part: "tickets" });
       };
       const pool = poolOf(state);
+      // the pinned strip over the sections, then the sections without the cards it holds
+      const strip = paintPhoneStrip(state, pool, touch);
+      if (strip.spin) spin = true;
       for (const name of TICKET_VIEWS){
         const pane = sheet.querySelector('.tikpane[data-view="' + name + '"]');
-        if (pane && paintPhonePane(pane, pool.filter(b => viewFilterFor(b, name)) as PhoneBox[], name, state, touch)) spin = true;
+        if (pane && paintPhonePane(pane, pool.filter(b => viewFilterFor(b, name) && !strip.held.has(b.id)) as PhoneBox[], name, state, touch)) spin = true;
       }
       // rows that came, went or moved are marked again; until the rows' size is known none is marked
       if (farStride) markAllFarRows(began);
       else measureFarRowsLater();
       if (spin) syncSpinner();
+      if (strip.glide) glideRows(strip.glide);
       if (began) endPhoneTrace(trace, { action, part: "tickets" });
     }
     // keep the sheet on the current section without motion on a poll or first draw;
     // a tab tap owns its own travel
     if (tikTravelIntent == null && tikShownView !== curView()) moveTicketSheet(curView(), false);
   } finally { if (timing) tracePhone("jobEnd", timing); }
+}
+// ---- the pinned strip -----------------------------------------------------------------
+// the cards the reader pinned (pinnedPool, card-logic.js), one short row each in the order they
+// were pinned, in #tikpins over the sections, drawn again only when what its rows show changes.
+// held is their ids, which the sections leave out; spin says a pinned card is working, for the
+// list's spinner; glide is where the rows stood before, when the cards in the strip are not the
+// ones it held and the list is out and still, for glideRows to move the rows that stay on the
+// page to where they now stand. a section whose every card is pinned says nothing of being empty
+function paintPhoneStrip(state: PhoneBoard, pool: HostBox[], touch: () => void){
+  const strip = document.getElementById("tikpins"), list = document.getElementById("tiklist");
+  const none = { held: new Set<string>(), spin: false, glide: null as Record<string, number> | null };
+  if (!strip || !list) return none;
+  const pinned = pinnedPool(state, pool);
+  const held = new Set(pinned.map(b => b.id));
+  const shown = pinned.map(b => {
+    const s = queueState(b);
+    const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
+    return { b, busy, marks: rowMarks(b, s, busy), age: busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)) };
+  });
+  const ids = pinned.map(b => b.id).join(",");
+  const sig = shown.map(r => r.b.id + "." + r.marks + "." + (r.busy ? "~" : r.age) + "." + r.b.title + (r.b.id === selectedId ? "!" : "")).join("|");
+  let glide = null;
+  if (strip.dataset.sig !== sig){
+    touch();
+    if (strip.dataset.ids !== ids && tickets.classList.contains("drawer-settled")) glide = rowTops();
+    strip.dataset.sig = sig;
+    strip.dataset.ids = ids;
+    const keep = strip.scrollTop;
+    strip.textContent = "";
+    for (const r of shown) strip.appendChild(phoneRow(r.b, r.marks, r.age, "", true).row);
+    strip.scrollTop = keep;
+    strip.classList.toggle("on", shown.length > 0);
+    list.classList.toggle("pins", shown.length > 0);
+  }
+  for (const pane of document.querySelectorAll<HTMLElement>("#tiksheet > .tikpane")){
+    const all = pool.filter(b => viewFilterFor(b, pane.dataset.view!));
+    pane.classList.toggle("allpinned", all.length > 0 && all.every(b => held.has(b.id)));
+  }
+  return { held, spin: shown.some(r => r.busy), glide };
+}
+// ---- pinning a ticket -------------------------------------------------------------------
+// a finger held on a ticket in the list lifts it over a dim, with Pin or Unpin under it (over it
+// where there is no room under), as a long press does in the apps the phone's rows are drawn
+// after. a finger that moves further than PIN_SLOP, or lifts, before PIN_PRESS_MS is a tap or a
+// scroll and gets nothing. the finger's lift then closes nothing and picks nothing: the click it
+// ends in is taken. a card in Done cannot be pinned, so its rows offer nothing
+const PIN_PRESS_MS = 480, PIN_SLOP = 10;
+let pinPress: { id: string; x: number; y: number; timer: number } | null = null;
+let pinMenu: { id: string; layer: HTMLElement } | null = null;
+function pinPressEnd(){
+  if (!pinPress) return;
+  clearTimeout(pinPress.timer);
+  pinPress = null;
+}
+function pinMenuShut(){
+  if (!pinMenu) return;
+  pinMenu.layer.remove();
+  pinMenu = null;
+}
+function pinRowAt(target: EventTarget | null){
+  const row = (target as Element | null)?.closest?.<HTMLElement>("#tiklist .trow");
+  return row && row.dataset.id && !row.classList.contains("donec") ? row : null;
+}
+function pinMenuOpen(row: HTMLElement){
+  pinMenuShut();
+  const id = row.dataset.id!, on = pinShown(id);
+  const rect = row.getBoundingClientRect();
+  const layer = h("div", "pinlayer");
+  const shade = h("div", "pinshade");
+  const lift = h("div", "pinlift");
+  lift.style.cssText = "left:" + rect.left + "px; top:" + rect.top + "px; width:" + rect.width + "px; height:" + rect.height + "px";
+  const copy = row.cloneNode(true) as HTMLElement;
+  copy.classList.remove("on", "pinhot", "drawer-pick");
+  copy.style.width = rect.width + "px";
+  copy.style.height = rect.height + "px";
+  lift.appendChild(copy);
+  const menu = h("div", "qn-glass pinmenu on");
+  menu.setAttribute("role", "menu");
+  const item = h("button", "pinrow");
+  item.type = "button";
+  item.setAttribute("role", "menuitem");
+  item.innerHTML = (on ? PIN_OFF_ICON : PIN_ICON) + "<span>" + (on ? "Unpin" : "Pin") + "</span>";
+  menu.appendChild(item);
+  layer.append(shade, lift, menu);
+  document.body.appendChild(layer);
+  const mh = menu.getBoundingClientRect().height, mw = menu.getBoundingClientRect().width;
+  const below = rect.bottom + 10 + mh < innerHeight - 20;
+  menu.style.left = Math.max(10, Math.min(rect.left, innerWidth - mw - 10)) + "px";
+  menu.style.top = (below ? rect.bottom + 10 : Math.max(10, rect.top - 10 - mh)) + "px";
+  pinMenu = { id, layer };
+  requestAnimationFrame(() => layer.classList.add("on"));
+  shade.addEventListener("click", () => pinMenuShut());
+  item.addEventListener("click", () => { pinMenuShut(); setPin(id, !on); });
 }
 // ---- the rows far from where a section is scrolled -----------------------------------
 // every row of all four sections stays in the page, and drawing them all is what made the
@@ -5064,6 +5277,19 @@ function resume(){
   wakeOps();
 }
 loadOps();
+// the sends that were waiting on their files when the page last went are read back with their
+// files, and go on where they were; one whose operation is kept but whose files are not is
+// marked not sent, with the cross to take its words back
+Object.assign(outboxPage, {
+  layout: "phone",
+  redraw: (rec: OutboxSend) => { const own = els[rec.box]; if (own) drawSent(own, rec.box); },
+  ready: letFilesGo,
+  restored: (rec: OutboxSend): "yes" | "drop" => ops.some(o => o.id === rec.op && o.kind === "send" && o.waitFiles) ? "yes" : "drop",
+});
+outboxLoad().then(() => {
+  for (const op of ops)
+    if (op.kind === "send" && op.waitFiles && !outboxOf(op.id)) outboxLost(op.id, op.box, op.text);
+});
 drawCreatePending();
 poll();
 // the board is asked for first; the phone's launch image is painted for the NEXT
@@ -6009,7 +6235,8 @@ function navigationPool(state: PhoneBoard, anchorId = selectedId, real = false){
 }
 
 function cardStepTarget(dir: number){
-  const pool = lastState ? navigationPool(lastState) : [];
+  // the pinned strip first, as the list shows it (walkOrder, card-logic.js)
+  const pool = lastState ? walkOrder(lastState, navigationPool(lastState)) : [];
   if (!pool.length) return null;
   const at = pool.findIndex(b => b.id === selectedId);
   return pool[(at + dir + pool.length) % pool.length] || null;
@@ -6371,7 +6598,9 @@ const menuShortcutActions: ShortcutActions = {
   drawerWalk(e, shortcut){
     if (!drawerOpen() || phoneShortcutTyping(e.target)) return;
     e.preventDefault();
-    const rows = drawerRows();
+    // the pinned strip's rows first, then the section's, as the list shows them
+    const strip = document.getElementById("tikpins");
+    const rows = [...(strip ? strip.querySelectorAll<HTMLElement>(":scope > .trow") : []), ...drawerRows()];
     if (!rows.length) return;
     const at = rows.findIndex(r => r.dataset.id === selectedId);
     const to = at < 0 ? (shortcut.value > 0 ? 0 : rows.length - 1)
@@ -7413,6 +7642,57 @@ if (macHost) {
   macHost.connect(window, adapter);
   // a page reloading itself onto new code (restartCover) says so, and the view stays up
   addEventListener("pagehide", () => macHost.lost(window, restart.reloading()));
+}
+
+// ---- pinning a ticket: the list listens for the press (pinMenuOpen, above) ---------------------
+{
+  const list = document.getElementById("tiklist");
+  // the lift of the finger that opened the menu ends in a click on the ticket: taken, so it
+  // neither opens the card nor shuts the list. a phone that sends no click after a long press
+  // leaves the next one to be a press on the menu itself, which is the reader's and goes through
+  const swallow = () => {
+    const take = (e: Event) => {
+      if ((e.target as Element | null)?.closest?.(".pinlayer .pinmenu")) return;
+      e.preventDefault(); e.stopPropagation();
+    };
+    document.addEventListener("click", take, { capture: true, once: true });
+    setTimeout(() => document.removeEventListener("click", take, true), 700);
+  };
+  list?.addEventListener<"touchstart", Targeted<TouchEvent, MaybeElement>>("touchstart", e => {
+    pinPressEnd();
+    if (e.touches.length !== 1) return;
+    const row = pinRowAt(e.target);
+    if (!row) return;
+    const t = e.touches[0];
+    pinPress = { id: row.dataset.id!, x: t.clientX, y: t.clientY, timer: setTimeout(() => {
+      pinPress = null;
+      // a finger already pulling the list shut is no long press; one held still is the menu's
+      // from here, and moved after this it no longer pulls the list shut
+      if (document.body.classList.contains("menudrag")) return;
+      cancelMenuDrag(tickets);
+      swallow();
+      pinMenuOpen(row);
+    }, PIN_PRESS_MS) };
+  }, { passive: true });
+  list?.addEventListener("touchmove", e => {
+    const t = e.touches[0];
+    if (pinPress && t && Math.hypot(t.clientX - pinPress.x, t.clientY - pinPress.y) > PIN_SLOP) pinPressEnd();
+  }, { passive: true });
+  for (const type of ["touchend", "touchcancel"]) list?.addEventListener(type, pinPressEnd, { passive: true });
+  // a phone's long press is no contextmenu on every browser, and where it is (Android, a
+  // desktop browser's right click) it opens the same menu, and the browser's own stays shut
+  list?.addEventListener("contextmenu", e => {
+    const row = pinRowAt(e.target);
+    if (!row) return;
+    e.preventDefault();
+    pinPressEnd();
+    if (!pinMenu) pinMenuOpen(row);
+  });
+  addEventListener("keydown", e => {
+    if (e.key !== "Escape" || !pinMenu) return;
+    e.preventDefault(); e.stopPropagation();
+    pinMenuShut();
+  }, true);
 }
 
 // ---- the board's live line ------------------------------------------------------
