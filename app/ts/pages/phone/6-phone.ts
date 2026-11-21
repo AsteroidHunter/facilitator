@@ -3201,10 +3201,13 @@ function dropList(px: number){
   for (const el of [cardPane, tikwin, tickets]) el.style.setProperty("--list-drop", listDrop + "px");
 }
 // the margin left of a ticket, from the screen's edge to the drawer's: where the drawer is laid, less
-// the shift its run puts on it, so it holds while the drawer moves
+// the shift its run puts on it, so it holds while the drawer moves. the settings draw the page back
+// from its middle (--page-scale), the drawer with it, so a measure taken while they go (the list
+// pulled out as they shut) is taken back to the page's own size
 let pinMargin = -1;
 function fitPinMargin(){
-  const m = +(tickets.getBoundingClientRect().left - new DOMMatrix(getComputedStyle(tickets).transform).m41).toFixed(2);
+  const back = new DOMMatrix(getComputedStyle(page).transform).a, box = page.getBoundingClientRect(), mid = box.left + box.width / 2;
+  const m = +((tickets.getBoundingClientRect().left - mid) / back + mid - new DOMMatrix(getComputedStyle(tickets).transform).m41).toFixed(2);
   if (m !== pinMargin){ pinMargin = m; page.style.setProperty("--pin-margin", m + "px"); }
 }
 function fitList(now?: boolean){
