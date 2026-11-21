@@ -27,6 +27,9 @@ claim's age set back by the test.
             under that claim: sent again after its answer was lost, when new
             words have put the card back with the lane, it is refused and the
             newer claim stands
+  take      a listen call with take=0 hands over no card, even one that waits
+            once the claim's reply lands, and keeps the claim it names as any
+            does; the next call that takes cards is handed it
   release   the lane's agent lets its claim go with nothing posted: what the
             claim handed over leaves the card unanswered, words that came after
             it wait and put the card back in the lane's queue, the card rests
@@ -170,9 +173,11 @@ class ClaimHold(unittest.TestCase):
             self.assertEqual(self.listen(keep=claim["ack"]), (200, {"idle": True}))
         return claim["ack"]
 
-    def listen(self, keep=None):
-        """One listen call on the lane that answers at once: (status, answer)."""
-        query = "project=facilitator&timeout=0&agent=opus" + ("&keep=" + keep if keep else "")
+    def listen(self, keep=None, take=True):
+        """One listen call on the lane that answers at once: (status, answer).
+        take False asks it to hand over no card (take=0)."""
+        query = ("project=facilitator&timeout=0&agent=opus" + ("&keep=" + keep if keep else "")
+                 + ("" if take else "&take=0"))
 
         async def listen():
             stays = asyncio.Event()     # the listener stays on the line until it is answered
@@ -369,6 +374,44 @@ class ClaimHold(unittest.TestCase):
         # a card of the lane that it does not hold is refused the same way
         status, said = self.agent("POST", "/reply", "box=m2&claim=" + second, b"not this card")
         self.assertEqual((status, said.get("held")), (409, False), said)
+
+    # -- take
+    def test_a_listen_call_with_take_0_hands_over_no_card_and_keeps_the_claim_it_names(self):
+        receipt = self.claimed(keep=True)
+        status, _ = self.run_(ask(self.app, "POST", "/send", "box=m2", b"words that wait", PAGE_WRITE))
+        self.assertEqual(status, 200)
+        S._typed_at.clear()     # past the person's typing hold
+
+        async def listening():
+            done = asyncio.Event()
+            listen = asyncio.ensure_future(ask(self.app, "GET", "/wait",
+                                               "project=facilitator&timeout=60&agent=opus&take=0&keep=" + receipt,
+                                               headers=CURL, until=done))
+            while not S._keepers.get("facilitator", {}).get(receipt):
+                await asyncio.sleep(0.01)
+            # it keeps the claim it names past 15 minutes, as any listen call naming it does
+            self.aged(16)
+            self.later(30 * MINUTE)
+            self.sweep()
+            kept = self.held()
+            # the claim's reply lands while it is open, and m2, which waits, is not handed to it
+            status, said = await ask(self.app, "POST", "/reply", "box=m1&claim=" + receipt, b"the long job is done",
+                                     CURL)
+            await asyncio.sleep(0.2)
+            done.set()
+            return kept, (status, said), await listen
+
+        kept, replied, answer = self.run_(listening())
+        self.assertTrue(kept)
+        self.assertEqual(replied, (200, {"ok": True}))
+        self.assertNotEqual((answer[1] or {}).get("box"), "m2", answer)
+        self.assertIsNone(S._state["busy"]["facilitator"])
+        self.assertIn("m2", S._state["inbox"])
+        self.assertEqual(self.listen(take=False), (200, {"idle": True}))
+        self.assertIsNone(S._state["busy"]["facilitator"])
+        # a call that takes cards is handed it
+        status, claim = self.listen()
+        self.assertEqual((status, claim.get("box")), (200, "m2"), claim)
 
     # -- release
     def test_a_release_lets_the_claim_go_with_nothing_posted(self):

@@ -1304,16 +1304,20 @@ class Notice:
                 self._line = ""
 
 
-def take_card(board, lane, agent_name, wait_seconds=30, keep=None):
+def take_card(board, lane, agent_name, wait_seconds=30, keep=None, take=True):
     """Listen for the lane's next card and confirm it. keep, when given, is the
     receipt (ack) of the claim whose turn is still open, which the board keeps
-    while this listener is in touch. The claim the board handed over, or None
-    when no card came within wait_seconds. Raises BoardError when the board
-    cannot be reached or refuses a call, and Cut when the listen call was cut
-    (Board.cut)."""
+    while this listener is in touch. take False asks the board to hand over no
+    card on this call (take=0), which only keeps the claim and the lane in
+    touch; a board from before it hands one over as on any call. The claim the
+    board handed over, or None when no card came within wait_seconds. Raises
+    BoardError when the board cannot be reached or refuses a call, and Cut
+    when the listen call was cut (Board.cut)."""
     query = {"project": lane, "timeout": wait_seconds, "agent": agent_name}
     if keep:
         query["keep"] = keep
+    if not take:
+        query["take"] = 0
     status, claim = board.call("GET", WAIT_ROUTE, query, timeout=wait_seconds + 15)
     if status != 200 or not isinstance(claim, dict):
         raise BoardError("the board answered %s to the listen call" % status)

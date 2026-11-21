@@ -52,8 +52,12 @@ with FAKE_ACP_USAGE):
             wait or come meanwhile waiting, no second agent starts for the lane,
             and when no handoff goes ahead the old conversation takes them all;
             a card already waiting when a due turn ends does not hold the
-            moment back, and goes to the new conversation after the handoff;
-            a turn running is never cut for it
+            moment back, and goes to the new conversation after the handoff,
+            one that waits past the board's typing hold too, since the listen
+            calls of that turn hand over no card (take=0) unless an answer to
+            a request for the person's OK may come as one; a turn running is
+            never cut for it; a moment taken for workers past their time is
+            not taken again until something ran
   running   no safe moment while a turn, a turn held for a worker, a background
             command's tool call, a process a command started or a request for
             the person's OK is open; nor, with a scripted client, while a card
@@ -1084,6 +1088,37 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.reply_of(waiting), "ECHO: words that wait for the new conversation")
         self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
         self.assertEqual(self.posts()[waiting], 1)
+
+    def test_a_card_waiting_past_the_boards_hold_at_a_due_turns_end_is_not_handed_over_as_the_reply_lands(self):
+        # the card waits longer than the board holds a card back while the person may still be writing (3.5
+        # seconds), so the board would hand it to the listen call open the instant the turn's reply lands
+        mine, lane, folder, handoffs = self.writes("past-hold", FAKE_ACP_TAKES="6")
+        real, passed = mine.hand_off, []
+
+        def hand_off(one):
+            if not passed:
+                passed.append(True)
+                return False        # the first moment, at the end of the card that makes it due, passes
+            return real(one)
+
+        mine.hand_off = hand_off
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            self.due_now(lane)
+            self.assertTrue(until(lambda: passed, 10), mine.notes[-8:])
+            first = self.say(lane, "Long", "take your time")
+            self.assertTrue(until(lambda: self.entry(lane)["working"] == [first], 10))
+            waiting = self.say(lane, "Meanwhile", "words that wait past the hold")
+            self.assertEqual(self.reply_of(first), "ECHO: take your time")
+            self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 30), (self.entry(lane), mine.notes[-8:]))
+        self.assertTrue(until(lambda: mine.running() == [], 15), mine.notes)
+        # the old conversation never saw the card: it stayed on the board
+        self.assertFalse(self.board.card(waiting).get("reply"))
+        self.assertEqual(sum("words that wait past the hold" in p for p in self.prompts_seen()), 0)
+        self.assertEqual(len(self.handoff_prompts()), 1)
+        self.use(20000)
+        self.wants(mine, lane, folder)
+        self.assertEqual(self.reply_of(waiting), "ECHO: words that wait past the hold")
+        self.assertEqual((self.posts()[first], self.posts()[waiting]), (1, 1))
 
     def test_a_turn_running_at_a_due_handoff_is_never_cut_with_cards_waiting(self):
         mine, lane, calls = self.due_and_idle("moment-waiting", FAKE_ACP_TAKES="3")
@@ -3100,7 +3135,7 @@ class Moment(unittest.TestCase):
                                        str(self.project), "demo")
         self.mine.handoffs, _ = lanes.handoff_folder(self.owner.folder, "demo", "demo", LATER)
         self.mine.client, self.mine.table, self.mine._listening = Client(), {"fake": {"group_check": True}}, True
-        self.mine._took = True      # it has taken a card since it started
+        self.mine._handed_one = True      # it was handed a card since it started
         self.owner.record.put({"lane": "demo", "name": self.mine.name, "agent": "fake", "state": "running",
                                "usage": None})
 
@@ -3176,31 +3211,72 @@ class Moment(unittest.TestCase):
                 self.setUp()
                 self.report(150000)
                 start(self.mine)
-                self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))
+                self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
                 self.assertTrue(self.mine._moment())
                 self.assertEqual(self.owner.calls, [])
                 self.assertFalse(self.mine._off_now)
 
     def test_a_due_handoff_looks_for_its_moment_with_no_listen_call_and_never_shortens_a_wait_with_no_step(self):
-        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))      # nothing is due
+        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))      # nothing is due
         self.report(150000)
-        self.assertEqual(self.mine._listen_wait(), (0, True))       # the moment may have come: no listen call is opened
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))       # the moment may have come: no listen call is opened
         self.assertFalse(self.mine._off_now)                        # and looking takes no card away
         self.mine._moment()
-        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))      # taken: not again yet
+        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))      # taken: not again yet
         self.mine.client.turns = 1
-        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))      # no handoff step: as any
+        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))      # no handoff step: as any
         with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True):
-            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False))
+            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, False))
         self.mine.client.turns = 0
-        self.assertEqual(self.mine._listen_wait(), (0, True))       # something ran since: looked for again
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))       # something ran since: looked for again
 
     def test_an_agent_just_started_takes_its_first_card_before_the_moment_is_looked_for(self):
         self.report(150000)
-        self.mine._took = False
-        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))
-        self.mine._took = True
-        self.assertEqual(self.mine._listen_wait(), (0, True))
+        self.mine._handed_one = False
+        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
+        self.mine._handed_one = True
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
+
+    def test_the_listen_calls_of_a_due_turn_hand_over_no_card_unless_an_answer_may_come_as_one(self):
+        owed = {
+            "nothing": lambda m: None,
+            "a request for the person's OK open": lambda m: setattr(m.client, "asks", 1),
+            "a request waiting to be asked": lambda m: m._requests.append(object()),
+            "a request asked on a card": lambda m: setattr(m, "_asking", object()),
+            "an answer read off the board's state waiting for its claim": lambda m: m._early.update(m1=[]),
+            "a request that ended unanswered": lambda m: m._ended.add("m1"),
+        }
+        for name, start in owed.items():
+            with self.subTest(name):
+                self.setUp()
+                with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True):
+                    self.mine.client.turns = 1
+                    self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))    # not due
+                    self.report(150000)
+                    start(self.mine)
+                    self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, name != "nothing"))
+                    self.mine._handed_one = False       # the turn of the card that started it: as any
+                    self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, True))
+                # a handoff that cannot go ahead takes cards as before
+                self.mine._handed_one = True
+                self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
+
+    def test_a_moment_taken_for_workers_past_their_time_is_not_taken_again_until_something_ran(self):
+        with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True):
+            self.report(150000)
+            marks = self.owner.record.get("demo")["handoff"]
+            self.owner.record.update("demo", handoff={**marks, "stage": "winding", "notes": [], "late": False,
+                                                      "wound": int(lanes.now()) - lanes.HANDOFF_FINISH - 1})
+            self.mine._workers["k1"] = {"name": "alpha", "tag": None}
+            self.assertTrue(self.mine._winding_late())
+            self.assertEqual(self.mine._listen_wait(), (0, True, True))
+            self.assertTrue(self.mine._moment())        # no handoff went ahead, and the workers are still late
+            self.assertTrue(self.mine._winding_late())
+            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))    # cards, not the moment
+            self.mine.client.turns = 1
+            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, False))
+            self.mine.client.turns = 0
+            self.assertEqual(self.mine._listen_wait(), (0, True, True))     # something ran since: looked for again
 
     def test_going_off_and_the_safe_moment_are_never_decided_together(self):
         self.report(150000)
@@ -3467,19 +3543,19 @@ class Moment(unittest.TestCase):
         self.report(150000)
         with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True):
             self.mine.client.turns = 1
-            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False))
+            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, False))
             handoffs = Path(self.mine.handoffs)
             shutil.rmtree(str(handoffs))
             handoffs.write_text("a file, not a folder")
-            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))
+            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
             handoffs.unlink()       # a folder that went is made again in the same place, with its list
-            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False))
+            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, False))
             self.assertTrue((handoffs / "handover.md").is_file())
             given, self.mine.handoffs = self.mine.handoffs, None        # a session opened without it
-            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))
+            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
             self.mine.handoffs = given
             self.owner.handoff_skill = self.root / "no-skill.md"
-            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))
+            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
 
     def test_a_left_handoff_an_earlier_operator_wrote_is_due_when_picked_up_with_its_tries_and_a_written_one_is_left_to_its_steps(self):
         self.owner.record.update("demo", handoff={"stage": "left", "since": 1, "doc": None, "tries": 3})
