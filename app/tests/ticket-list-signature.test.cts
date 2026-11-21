@@ -91,6 +91,9 @@ vm.createContext(sandbox);
 vm.runInContext(read("card-logic.js"), sandbox);
 const { cardState, queueState, testReady, appendOmniRowArt, shortAge, ticketTs } = sandbox;
 
+// the painters write a row's time through clockText (card-logic.js), handed in by name like the rest. these
+// rows hold ages and frames, which it writes as plain text; the clock is held in green-time-pages.test.cts
+const CLOCK_TEXT = (el: { textContent: unknown }, text: string) => { el.textContent = text; };
 function functionSource(html: string, name: string, nextName: string) {
   const start = html.indexOf(`function ${name}(`);
   const end = html.indexOf(`\nfunction ${nextName}(`, start);
@@ -104,10 +107,10 @@ const SPIN = ["|", "/", "-", "\\"];
 function painter({ seen = {}, selected = "none", task = null }: { seen?: Record<string, number>; selected?: string; task?: string | null } = {}) {
   // the painter reads the same clock, should it ever read the time itself
   return new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
-    "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
+    "spinGlyph", "clockText", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
     "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
     "agentShown", `${functionSource(HTML, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
-  )(ClockDate, queueState, cardState, h, seen, shortAge, ticketTs, () => SPIN[0], () => "done", selected, task, testReady,
+  )(ClockDate, queueState, cardState, h, seen, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, () => "done", selected, task, testReady,
     appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
 }
 

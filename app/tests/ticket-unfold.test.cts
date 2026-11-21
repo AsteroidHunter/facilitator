@@ -120,6 +120,9 @@ vm.runInContext(read("card-logic.js"), sandbox);
 const logic: (name: string) => any = name => vm.runInContext(`typeof ${name} === "function" ? ${name} : undefined`, sandbox);
 const { cardState, queueState, testReady, appendOmniRowArt } = sandbox;
 
+// the painters write a row's time through clockText (card-logic.js), handed in by name like the rest. these
+// rows hold ages and frames, which it writes as plain text; the clock is held in green-time-pages.test.cts
+const CLOCK_TEXT = (el: { textContent: unknown }, text: string) => { el.textContent = text; };
 function functionSource(html: string, name: string, nextName: string) {
   const start = html.indexOf(`function ${name}(`);
   const end = html.indexOf(`\nfunction ${nextName}(`, start);
@@ -144,10 +147,10 @@ function pageHelpers() {
 // the phone's painter keeps its rows on the section it is handed, so a second
 // pass over the same section changes those rows in place
 const phonePainter = () => new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
-  "spinGlyph", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
+  "spinGlyph", "clockText", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
   "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen", "questionRows", "questionNode",
   "agentShown", `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
-)(queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], "none", testReady, appendOmniRowArt, sandbox.omniRowFace,
+)(queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], CLOCK_TEXT, "none", testReady, appendOmniRowArt, sandbox.omniRowFace,
   record("select"), record("closeDrawer"), logic("onFold"), logic("unfoldTicket"), false, record("setHome"), () => false,
   sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
 
@@ -156,10 +159,10 @@ const phonePainter = () => new Function("queueState", "cardState", "h", "seenRep
 const PAINT = {
   desktop: (pool: Partial<BoardBox>[], view = "todo") => {
     const paint = new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
-      "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
+      "spinGlyph", "clockText", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
       "agentShown", `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
-    )(DateStub, queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], () => view, "none", null, testReady,
+    )(DateStub, queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], CLOCK_TEXT, () => view, "none", null, testReady,
       appendOmniRowArt, record("select"), logic("onFold"), logic("unfoldTicket"), sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
     const pane = new FakeElement("div");
     paint(pane, pool, view, { agents: {} }, "lane");
@@ -178,10 +181,10 @@ const PAINT = {
       "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeProject",
       "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket",
-      "spinNote", "spinGreen", "spinGlyph", `${functionSource(HTML.page, "renderCarousel", "ord")}; return renderCarousel;`,
+      "spinNote", "spinGreen", "spinGlyph", "clockText", `${functionSource(HTML.page, "renderCarousel", "ord")}; return renderCarousel;`,
     )(document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true, queueState, cardState, h, {},
       () => "5m", noop, SPIN, 0, "lane", () => view, noop, "none", null, testReady, appendOmniRowArt,
-      record("select"), own.onFold, own.unfoldTicket, () => {}, new Map(), () => SPIN[0]);
+      record("select"), own.onFold, own.unfoldTicket, () => {}, new Map(), () => SPIN[0], CLOCK_TEXT);
     render({ agents: {}, boxes: pool });
     return tiklist.children;
   },

@@ -157,7 +157,9 @@
    one-character square, so it takes its own width, in tabular digits so that it
    never jumps, at nine tenths of the spinner's size (a four character clock then
    fits the seat, ten characters at the seat's own width cannot), and spills
-   evenly into the gaps on either side when it has more characters. its ink is the
+   evenly into the gaps on either side when it has more characters. the clock is
+   the spinner's own children, its hours, a colon (.colon, below) and its minutes,
+   so the frame's ::before makes way for it. its ink is the
    app's working green, the one a working card wears. in doing the off sun's seat,
    a white square at the off fade, is drawn over the spinner, which veils a frame
    to the tone it has always had but would veil a clock's green to a pale one, and
@@ -165,9 +167,20 @@
    lifted over that seat and reads the app's green whole in every section. a
    change between frame and clock fades out, swaps and fades in, on the spinner's
    own fade (.swapping) */
-.cardspin.timed{color:var(--green); z-index:1}
-.cardspin.timed::before{width:auto; font-size:calc(var(--cardspin-s) * .9); line-height:var(--cardspin-s); height:var(--cardspin-s); font-variant-numeric:tabular-nums}
+.cardspin.timed{color:var(--green); z-index:1; font:600 calc(var(--cardspin-s) * .9)/var(--cardspin-s) var(--mono);
+  font-variant-numeric:tabular-nums; white-space:nowrap; text-align:center}
+.cardspin.timed::before{display:none}
 .cardspin.swapping{opacity:0}
+/* the colon of a clock, on the card's top and on its ticket alike (card-logic.js
+   clockText), fades out and back in once a second, as the colon of a clock does,
+   to show that the clock is still running. it only fades, so it keeps its room
+   and the digits on either side never move or change width. it takes its ink from
+   the clock it stands in: green on the card's top, the ticket's own on a ticket.
+   clockText sets every colon to the turn of the second it is made in, so they
+   all blink together. with the system's reduced motion on, the colon stays whole */
+.colon{animation:clockcolon 1s ease-in-out infinite}
+@keyframes clockcolon{0%, 100%{opacity:1} 50%{opacity:.12}}
+@media (prefers-reduced-motion: reduce){.colon{animation:none}}
 .topbar > .cardspin{grid-area:sun; place-self:center}
 .sunbtn svg{transition:opacity var(--spin-fade) var(--gentle)}
 .topbar:has(> .cardspin.on) .sunbtn svg{opacity:0}

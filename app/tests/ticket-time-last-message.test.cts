@@ -95,6 +95,9 @@ vm.createContext(sandbox);
 vm.runInContext(read("card-logic.js"), sandbox);
 const { cardState, queueState, testReady, appendOmniRowArt, shortAge, ticketTs } = sandbox;
 
+// the painters write a row's time through clockText (card-logic.js), handed in by name like the rest. these
+// rows hold ages and frames, which it writes as plain text; the clock is held in green-time-pages.test.cts
+const CLOCK_TEXT = (el: { textContent: unknown }, text: string) => { el.textContent = text; };
 function functionSource(html: string, name: string, nextName: string) {
   const start = html.indexOf(`function ${name}(`);
   const end = html.indexOf(`\nfunction ${nextName}(`, start);
@@ -108,10 +111,10 @@ const SPIN = ["|", "/", "-", "\\"];
 const PAINT: Record<"desktop" | "phone", (pool: Partial<BoardBox>[]) => FakeElement[]> = {
   desktop: pool => {
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
-      "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
+      "spinGlyph", "clockText", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
       "agentShown", `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
-    )(queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], () => "todo", "none", null, testReady,
+    )(queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, () => "todo", "none", null, testReady,
       appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
     const pane = new FakeElement("div");
     paint(pane, pool, "todo", { agents: {} }, "lane");
@@ -119,10 +122,10 @@ const PAINT: Record<"desktop" | "phone", (pool: Partial<BoardBox>[]) => FakeElem
   },
   phone: pool => {
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
-      "spinGlyph", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
+      "spinGlyph", "clockText", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
       "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen", "questionRows", "questionNode",
       "agentShown", `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
-    )(queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], "none", testReady, appendOmniRowArt, noop,
+    )(queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, "none", testReady, appendOmniRowArt, noop,
       noop, noop, noop, noop, false, noop, () => false, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
     const pane = new FakeElement("div");
     paint(pane, pool, "todo", { agents: {} }, noop);

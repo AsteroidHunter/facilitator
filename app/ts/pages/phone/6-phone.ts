@@ -2717,7 +2717,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
       }
       if (r.classList.contains("on") !== on){ touch(); r.classList.toggle("on", on); }
       if (part.ttl.textContent !== b.title){ touch(); omniRowFace(r, b.title); }
-      if (part.age.textContent !== age){ touch(); part.age.textContent = age; }
+      if (part.age.textContent !== age){ touch(); clockText(part.age, age); }
       if (part.eng.textContent !== eng){ touch(); part.eng.textContent = eng; part.eng.title = eng; }
       // a question card turns short once the reader has answered it, and full again when it waits on the reader
       const short = !!kid?.short;
@@ -2792,7 +2792,8 @@ function phoneRow(b: HostBox, marks: number, age: string, eng: string, short = f
   const ttl = h("div", "ttl", b.title);
   inner.appendChild(ttl);
   const meta = h("div", "tmeta");
-  const ageEl = h("span", "tage", age), engEl = h("span", "teng", eng);
+  const ageEl = h("span", "tage"), engEl = h("span", "teng", eng);
+  clockText(ageEl, age);
   engEl.title = eng;   // the whole name on hover: the label cuts a long one short
   meta.appendChild(ageEl);
   if (!short) meta.appendChild(engEl);   // a short row (pinned, or a question the reader answered) names no agent

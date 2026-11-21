@@ -68,6 +68,9 @@ class FakeElement {
   }
 }
 
+// the painters write a row's time through clockText (card-logic.js), handed in by name like the rest. these
+// rows hold ages and frames, which it writes as plain text; the clock is held in green-time-pages.test.cts
+const CLOCK_TEXT = (el: { textContent: unknown }, text: string) => { el.textContent = text; };
 function functionSource(html: string, name: string, nextName: string) {
   const start = html.indexOf(`function ${name}(`);
   const end = html.indexOf(`\nfunction ${nextName}(`, start);
@@ -97,12 +100,12 @@ function pageRendererFrom(html: string, clock: { now: number }) {
     "cardState", "h", "seenReplies", "shortAge", "syncSpinner",
     "SPIN_FRAMES", "spinFrame", "activeProject", "curView", "paintViewTabs",
     "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
-    "spinNote", "spinGreen", "spinGlyph", `${source}; return renderCarousel;`,
+    "spinNote", "spinGreen", "spinGlyph", "clockText", `${source}; return renderCarousel;`,
   )(
     document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true,
     () => "queued", () => "queued", h, {}, () => "1m", () => {},
     ["|", "/", "-", "\\"], 0, "facilitator", () => "todo", () => {},
-    "m1", null, () => false, () => null, () => {}, new Map(), () => "|",
+    "m1", null, () => false, () => null, () => {}, new Map(), () => "|", CLOCK_TEXT,
   );
   return { renderCarousel, tiklist };
 }
@@ -119,12 +122,12 @@ function paneRendererFrom(html: string, clock: { now: number }) {
   const source = functionSource(html, "paintTicketPane", "renderCarousel");
   const paintTicketPane = new Function(
     "Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
-    "spinGlyph", "curView", "selectedId", "selectedTask",
+    "spinGlyph", "clockText", "curView", "selectedId", "selectedTask",
     "testReady", "appendOmniRowArt", "questionRows", "questionNode",
     "agentShown", `${source}; return paintTicketPane;`,
   )(
     DateStub, () => "queued", () => "queued", h, {}, shortAge, (b: Partial<BoardBox>) => b.agentTs || 0,
-    () => "|", () => "todo", "m1", null,
+    () => "|", CLOCK_TEXT, () => "todo", "m1", null,
     () => false, () => null,
     // no question card among them: the row stands as it is
     () => new Map(), (row: unknown) => row, (shown: string | undefined, real: string | undefined) => shown ?? real ?? "",

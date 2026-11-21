@@ -1508,8 +1508,9 @@ function shortAge(ts: number){
 // frame itself (see the tage line below), so the ticker and the poll-driven
 // re-renders never fight over the text. ages return on the next quiet poll.
 // a row that has been green for GREEN_SPIN_SECS shows how long instead of the
-// frame, as the board's and the phone's rows do. this page loads no card-logic.js,
-// so GREEN_SPIN_SECS and greenTime are copied from it character for character
+// frame, as a clock ("0:47", "1:05"), as the board's and the phone's rows do. this
+// page loads no card-logic.js, so GREEN_SPIN_SECS, greenClock, CLOCK_TEXT and
+// clockText are copied from it character for character
 // (tests/green-time-pages.test.cts keeps the two the same), counted from the
 // moment the board says the card turned green (its greenTs) and kept moving by
 // the same interval; a card the board gives no greenTs keeps its spinner.
@@ -1524,20 +1525,54 @@ function spinNote(b: PageBox | null | undefined){
     else spinGreen.delete(b.id);
   }
 }
-// the time a card has been green, as the slot shows it: whole minutes ("2m",
-// "47m"), then hours and minutes ("1h 5m"). empty while the spinner still has
-// the slot (under GREEN_SPIN_SECS) and when the card has no start to count from.
-// since and now are seconds
-function greenTime(since: number | undefined, now: number){
+// the time a card has been green, as a clock: hours, a colon and two-digit
+// minutes ("0:02", "0:47", "1:05", "12:30"), the hours running on past 24 for a
+// card green a day or more ("25:10"). empty while the spinner still has the slot
+// (under GREEN_SPIN_SECS) and when the card has no start to count from. since and
+// now are seconds
+function greenClock(since: number | undefined, now: number){
   if (!since || !(since > 0)) return "";
   const sec = now - since;
   if (!(sec >= GREEN_SPIN_SECS)) return "";
   const min = Math.floor(sec / 60);
-  return min < 60 ? min + "m" : Math.floor(min / 60) + "h " + (min % 60) + "m";
+  return Math.floor(min / 60) + ":" + String(min % 60).padStart(2, "0");
 }
-// what a green row's slot shows: the time once it has been green long enough, else the frame
+// a clock is drawn as its hours, a colon of its own and its minutes, so that the
+// colon alone can fade each second (.colon in the style sheet) while the digits stay
+// where they are; the colon keeps its room when it fades. every colon is set to
+// the turn of the second it is made in, so all the colons on the page blink
+// together, whenever each was drawn. the minutes and hours are written into their
+// text nodes, so the colon is never drawn again, and its fade not started again,
+// when a minute turns. a frame or an age is plain text. kept in step with
+// page.html, which loads no card-logic.js
+const CLOCK_TEXT = /^(\d+):(\d\d)$/;
+function colonSync(colon: Element){
+  if (typeof colon.getAnimations !== "function") return;
+  for (const fade of colon.getAnimations()) fade.startTime = (document.timeline.currentTime as number) - Date.now() % 1000;
+}
+function clockText(el: Element, text: string){
+  const clock = CLOCK_TEXT.exec(text);
+  if (!clock){
+    if (el.firstElementChild || el.textContent !== text) el.textContent = text;
+    return;
+  }
+  const colon = el.firstElementChild;
+  if (colon && colon.className === "colon" && el.childNodes.length === 3){
+    const hours = colon.previousSibling as Text, minutes = colon.nextSibling as Text;
+    if (hours.data !== clock[1]) hours.data = clock[1];
+    if (minutes.data !== clock[2]) minutes.data = clock[2];
+    return;
+  }
+  const blink = h("span", "colon", ":");
+  el.textContent = "";
+  el.appendChild(document.createTextNode(clock[1]));
+  el.appendChild(blink);
+  el.appendChild(document.createTextNode(clock[2]));
+  colonSync(blink);
+}
+// what a green row's slot shows: the clock once it has been green long enough, else the frame
 function spinGlyph(id: string){
-  return greenTime(spinGreen.get(id), Date.now() / 1000) || SPIN_FRAMES[spinFrame];
+  return greenClock(spinGreen.get(id), Date.now() / 1000) || SPIN_FRAMES[spinFrame];
 }
 function syncSpinner(){
   const has = document.querySelector("#tiklist .trow.working");
@@ -1548,8 +1583,7 @@ function syncSpinner(){
       spinFrame = (spinFrame + 1) % SPIN_FRAMES.length;
       for (const r of rows){
         const age = r.querySelector(".tage");
-        const text = spinGlyph(r.dataset.id!);
-        if (age && age.textContent !== text) age.textContent = text;
+        if (age) clockText(age, spinGlyph(r.dataset.id!));
       }
     }, 180);
   } else if (!has && spinTimer != null){
@@ -1612,7 +1646,9 @@ function renderCarousel(state: PageState){
       const ttl = h("div", "ttl", b.title);
       inner.appendChild(ttl);
       const meta = h("div", "tmeta");
-      meta.appendChild(h("span", "tage", busy ? spinGlyph(b.id) : shortAge(b.agentTs)));
+      const ageSpan = h("span", "tage");
+      clockText(ageSpan, busy ? spinGlyph(b.id) : shortAge(b.agentTs));
+      meta.appendChild(ageSpan);
       // the agent whose reply landed on the card, else the lane's live agent
       const ag = state.agents?.[b.project];
       const engTag = h("span", "teng", (b.agentShown ?? b.agent) || (ag ? (ag.alive ? (ag.nameShown ?? ag.name) : "offline") : ""));

@@ -960,7 +960,9 @@ function paintTicketPane(pane, pool, view, state, laneSig){
     const ttl = h("div", "ttl", b.title);
     inner.appendChild(ttl);
     const meta = h("div", "tmeta");
-    meta.appendChild(h("span", "tage", busy ? spinGlyph(b.id, b) : shortAge(b.agentTs)));
+    const ageSpan = h("span", "tage");
+    clockText(ageSpan, busy ? spinGlyph(b.id, b) : shortAge(b.agentTs));
+    meta.appendChild(ageSpan);
     const ag = state.agents?.[b.project];
     const engTag = h("span", "teng", agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : ""));
     engTag.title = engTag.textContent || "";   // the whole name on hover: the label cuts a long one short

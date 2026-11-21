@@ -8688,7 +8688,8 @@ function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = fal
   inner.appendChild(ttl);
   const meta = h("div", "tmeta");
   const ageText = busy ? null : shortAge(ticketTs(b));
-  const ageSpan = h("span", "tage", busy ? spinGlyph(b.id, b) : ageText!);
+  const ageSpan = h("span", "tage");
+  clockText(ageSpan, busy ? spinGlyph(b.id, b) : ageText!);
   meta.appendChild(ageSpan);
   if (!busy) ages.push({ span: ageSpan, id: b.id, text: ageText! });
   // the tag is the agent whose reply landed on the card; a card no agent

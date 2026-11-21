@@ -21,6 +21,8 @@ function fixture(): PhoneDrawerTapsFixture {
     onFold: (row, e) => !!e.fold,
     unfoldTicket: id => calls.push(["unfold", id]),
     appendOmniRowArt() {},
+    // a row writes its time through clockText (card-logic.js); here it is an age, plain text
+    clockText: (el: { textContent?: string }, text: string) => { el.textContent = text; },
     h(tag: string, cls: string, text?: string): PhoneDrawerTapsElement {
       return { tagName: tag, className: cls, textContent: text, children: [], dataset: {}, listeners: {},
         appendChild(el) { this.children.push(el); },

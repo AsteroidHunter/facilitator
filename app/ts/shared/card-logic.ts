@@ -10820,10 +10820,12 @@ function histFollow(id: string){
 // interval also lives while a card shows one, since a phone draws no rows while
 // its drawer is shut.
 // a card that has been green for GREEN_SPIN_SECS shows how long instead of the
-// frame, in whole minutes (greenTime), counted from the moment the board says
-// it turned green (its greenTs) and kept moving by the same interval. a card
-// that drops out of green and turns green again is counted again from there,
-// and one the board gives no greenTs keeps its spinner.
+// frame, as a clock, "0:47" or "1:05" (greenClock), counted from the moment the
+// board says it turned green (its greenTs) and kept moving by the same interval.
+// the ticket and the card's own spinner draw that one clock from that one function
+// (spinGlyph and clockText), so they can never read differently. a card that
+// drops out of green and turns green again is counted again from there, and one
+// the board gives no greenTs keeps its spinner.
 const SPIN_FRAMES = ["|","/","-","\\"];   // the classic terminal spinner, bolder than braille dots
 const SPIN_STEP_MS = 180;
 const GREEN_SPIN_SECS = 120;   // how long a green card shows the spinner before it shows the time
@@ -10839,37 +10841,59 @@ function spinNote(b: HostBox | null | undefined){
     else spinGreen.delete(b.id);
   }
 }
-// the time a card has been green, as the slot shows it: whole minutes ("2m",
-// "47m"), then hours and minutes ("1h 5m"). empty while the spinner still has
-// the slot (under GREEN_SPIN_SECS) and when the card has no start to count from.
-// since and now are seconds
-function greenTime(since: number | undefined, now: number){
+// the time a card has been green, as a clock: hours, a colon and two-digit
+// minutes ("0:02", "0:47", "1:05", "12:30"), the hours running on past 24 for a
+// card green a day or more ("25:10"). empty while the spinner still has the slot
+// (under GREEN_SPIN_SECS) and when the card has no start to count from. since and
+// now are seconds
+function greenClock(since: number | undefined, now: number){
   if (!since || !(since > 0)) return "";
   const sec = now - since;
   if (!(sec >= GREEN_SPIN_SECS)) return "";
   const min = Math.floor(sec / 60);
-  return min < 60 ? min + "m" : Math.floor(min / 60) + "h " + (min % 60) + "m";
-}
-// the card's own spinner shows the same time as a clock, hours then two-digit
-// minutes ("0:02", "0:47", "1:05", "12:30"), the hours running on past 24 for a
-// card green a day or more ("25:10"). empty on the same terms as greenTime
-function greenClock(since: number | undefined, now: number): string{
-  if (!greenTime(since, now)) return "";
-  const m = Math.floor((now - since!) / 60);
-  return Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0");
+  return Math.floor(min / 60) + ":" + String(min % 60).padStart(2, "0");
 }
 // the clock every frame is read from: the one the last tick took, so a row and
 // a card drawn between ticks still agree, and the present while no timer runs
 function spinClock(){ return spinTimer != null && spinNow ? spinNow : Date.now(); }
+// what a green card's slot shows, on its ticket and on its own spinner alike: the
+// clock once it has been green two minutes, else the frame
 function spinGlyph(id: string, b?: HostBox){
   spinNote(b);
-  const timed = greenTime(spinGreen.get(id), spinClock() / 1000);
-  if (timed) return timed;
-  return spinFrameOf(id);
-}
-// the card's own spinner: the clock once green two minutes, else the frame
-function cardGlyph(id: string){
   return greenClock(spinGreen.get(id), spinClock() / 1000) || spinFrameOf(id);
+}
+// a clock is drawn as its hours, a colon of its own and its minutes, so that the
+// colon alone can fade each second (.colon in the style sheet) while the digits stay
+// where they are; the colon keeps its room when it fades. every colon is set to
+// the turn of the second it is made in, so all the colons on the page blink
+// together, whenever each was drawn. the minutes and hours are written into their
+// text nodes, so the colon is never drawn again, and its fade not started again,
+// when a minute turns. a frame or an age is plain text. kept in step with
+// page.html, which loads no card-logic.js
+const CLOCK_TEXT = /^(\d+):(\d\d)$/;
+function colonSync(colon: Element){
+  if (typeof colon.getAnimations !== "function") return;
+  for (const fade of colon.getAnimations()) fade.startTime = (document.timeline.currentTime as number) - Date.now() % 1000;
+}
+function clockText(el: Element, text: string){
+  const clock = CLOCK_TEXT.exec(text);
+  if (!clock){
+    if (el.firstElementChild || el.textContent !== text) el.textContent = text;
+    return;
+  }
+  const colon = el.firstElementChild;
+  if (colon && colon.className === "colon" && el.childNodes.length === 3){
+    const hours = colon.previousSibling as Text, minutes = colon.nextSibling as Text;
+    if (hours.data !== clock[1]) hours.data = clock[1];
+    if (minutes.data !== clock[2]) minutes.data = clock[2];
+    return;
+  }
+  const blink = h("span", "colon", ":");
+  el.textContent = "";
+  el.appendChild(document.createTextNode(clock[1]));
+  el.appendChild(blink);
+  el.appendChild(document.createTextNode(clock[2]));
+  colonSync(blink);
 }
 function spinFrameOf(id: string){
   let ts = spinTs.get(id);
@@ -10917,16 +10941,16 @@ function spinStamp(rows = document.querySelectorAll("#tiklist .trow.working"),
   for (const r of rows){
     const age = r.querySelector(".tage");
     if (!age || !r.dataset.id) continue;
-    const text = spinGlyph(r.dataset.id);
-    if (age.textContent !== text) age.textContent = text;
+    clockText(age, spinGlyph(r.dataset.id));
   }
   for (const c of cards){
     const id = spinCardId(c);
-    if (id) cardFace(c, cardGlyph(id));
+    if (id) cardFace(c, spinGlyph(id));
   }
 }
-// the card's own spinner shows the text in its data-f, and a clock, which is
-// wider than a frame, in its own class (.timed, card-tokens.css). when the kind
+// the card's own spinner shows the frame in its data-f, and a clock, which is
+// wider than a frame, as its own children, in its own class (.timed,
+// card-tokens.css), so that its colon can fade. when the kind
 // changes on a spinner that is showing, from frame to clock, it fades out, takes
 // the new text and fades in (.swapping, on the spinner's own fade), the way the
 // frame fades in and out; frames and clock digits that only change within a kind
@@ -10935,7 +10959,10 @@ const SPIN_FADE_MS = 260;   // card-tokens.css --spin-fade
 const spinSwaps = new Map<Element, string>();   // spinner -> the text it takes when it has faded out
 function cardPaint(spin: Element, text: string){
   if (spin.dataset.f !== text) spin.dataset.f = text;
-  spin.classList.toggle("timed", !SPIN_FRAMES.includes(text));
+  const timed = !SPIN_FRAMES.includes(text);
+  spin.classList.toggle("timed", timed);
+  if (timed) clockText(spin, text);
+  else if (spin.firstChild) spin.textContent = "";
 }
 function cardFace(spin: Element, text: string){
   if (spinSwaps.has(spin)){ spinSwaps.set(spin, text); return; }
@@ -10991,7 +11018,7 @@ function setCardSpinner(spin: HTMLElement | null, on: boolean){
   if (!spin || spin.classList.contains("on") === on) return;
   if (on){
     const id = spinCardId(spin);
-    cardFace(spin, id ? cardGlyph(id) : SPIN_FRAMES[0]);
+    cardFace(spin, id ? spinGlyph(id) : SPIN_FRAMES[0]);
   }
   spin.classList.toggle("on", on);
   spin.setAttribute("aria-hidden", on ? "false" : "true");
