@@ -336,6 +336,8 @@ function drawer() {
   document.getElementById = id => nodes[id];
   const ctx = vm.createContext({ document, macHost: null, homeOpen: false, lastState: null, lastTicketTap: null, innerWidth: 390,
     addEventListener() {}, getComputedStyle: () => ({ getPropertyValue: () => '.015' }),
+    // this page's getComputedStyle gives no transform, which a browser reads as the identity matrix
+    DOMMatrix: class { a = 1; m41 = 0; },
     tracePhone() {}, endPhoneTrace() {}, traceFrameOpportunity() {}, dropResponseScroll() {}, closeProjects() {}, editing: () => false,
     settingsPage: () => ({ reset() {} }), performance: { now: () => 1 }, releaseHeldOrder() {},
   });

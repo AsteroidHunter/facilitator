@@ -3598,6 +3598,11 @@ let cancelMenuDrag: (target: HTMLElement) => void;
     document.body.classList.remove("menudrag", "menurelease");
   };
   const start = (x: number, y: number, t: number, target: MaybeElement | null) => {
+    // a second finger that comes down while one pulls a menu is no part of
+    // the pull. it used to start over here, which left the pull going with no
+    // menu: its moves and release threw, and the list stood part way out with
+    // the card taking no touch until something else shut it
+    if (live) return;
     suppressCardDrawerClick = false;
     onCard = false; vertical = false;
     const out = menuOut();
@@ -3627,6 +3632,9 @@ let cancelMenuDrag: (target: HTMLElement) => void;
     const dx = x - x0;
     if (!decided){
       if (Math.abs(dx) < 6 && Math.abs(y - y0) < 6) return;
+      // the menu went in or came out some other way since this touch began,
+      // by another finger's tap: what it began is no pull now
+      if (menuOut() !== (opening ? null : panel)){ live = false; return; }
       if (Math.abs(y - y0) > Math.abs(dx)){
         if (!onCard){ live = false; return; }   // a scroll, not a pull
         vertical = true;
@@ -3654,7 +3662,7 @@ let cancelMenuDrag: (target: HTMLElement) => void;
     if (!live) return;
     if (decided && panel === tickets && e.type !== "touchcancel"){
       // The last bit of a short flick may arrive with the release itself.
-      const point = e.changedTouches?.[0] || (e.type === "mouseup" ? e as MouseEvent : null);
+      const point = (e.changedTouches && (pulling(e.changedTouches) || e.changedTouches[0])) || (e.type === "mouseup" ? e as MouseEvent : null);
       const last = samples[samples.length - 1];
       if (point && (vertical ? point.clientY : point.clientX) !== last.x) move(point.clientX, point.clientY, time(e));
       else sample(last.x, time(e));   // holding still before lifting must lose its speed
@@ -3689,12 +3697,18 @@ let cancelMenuDrag: (target: HTMLElement) => void;
   // then stands still under the finger, and a swipe made in a long stall is
   // lost. sideways pulls do not pan the answer, and card touches with the list
   // open land on the page, whose touch-action keeps it still.
+  // the finger a pull began with, which moves it and whose lifting ends it,
+  // whatever another finger does meanwhile
+  let finger: number | null = null;
+  const pulling = (list: TouchList) => Array.from(list).find(p => p.identifier === finger);
   document.addEventListener<"touchstart", Targeted<TouchEvent, MaybeElement>>("touchstart", e => {
     touchUntil = Infinity;
-    const t = e.touches[0]; if (t) start(t.clientX, t.clientY, time(e), e.target);
+    const t = e.touches[0]; if (!t) return;
+    if (!live) finger = t.identifier;
+    start(t.clientX, t.clientY, time(e), e.target);
   }, { passive: true });
-  document.addEventListener("touchmove", e => { const t = e.touches[0]; if (t) move(t.clientX, t.clientY, time(e)); }, { passive: true });
-  const touchEnd: (e: TouchEvent) => void = e => { touchUntil = time(e) + 700; end(e); };
+  document.addEventListener("touchmove", e => { const t = pulling(e.touches) || e.touches[0]; if (t) move(t.clientX, t.clientY, time(e)); }, { passive: true });
+  const touchEnd: (e: TouchEvent) => void = e => { touchUntil = time(e) + 700; if (!pulling(e.touches)) end(e); };
   document.addEventListener("touchend", touchEnd, { passive: true });
   document.addEventListener("touchcancel", touchEnd, { passive: true });
   // a mouse pulls it too, for the desktop browser that opens this page

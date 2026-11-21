@@ -62,6 +62,8 @@ function fixture() {
     localStorage: { setItem: (key, value) => stored.set(key, value), getItem: key => stored.get(key), removeItem: key => stored.delete(key) },
     addEventListener: window.addEventListener.bind(window),
     getComputedStyle: () => ({ getPropertyValue: name => name === "--sink" ? ".015" : "none" }),
+    // this page's getComputedStyle gives no transform, which a browser reads as the identity matrix
+    DOMMatrix: class { a = 1; m41 = 0; },
     clearInterval() {}, setTimeout() {}, clearTimeout() {},
     tracePhone() {}, endPhoneTrace() {}, traceFrameOpportunity() {},
     settingsPage: () => ({ reset: () => calls.push("settings-reset") }),
