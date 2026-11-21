@@ -176,8 +176,8 @@
    to show that the clock is still running. it only fades, so it keeps its room
    and the digits on either side never move or change width. it takes its ink from
    the clock it stands in: green on the card's top, the ticket's own on a ticket.
-   clockText sets every colon to the turn of the second it is made in, so they
-   all blink together. with the system's reduced motion on, the colon stays whole */
+   clockText sets every colon's fade to the turn of the second, so they all
+   blink together. with the system's reduced motion on, the colon stays whole */
 .colon{animation:clockcolon 1s ease-in-out infinite}
 @keyframes clockcolon{0%, 100%{opacity:1} 50%{opacity:.12}}
 @media (prefers-reduced-motion: reduce){.colon{animation:none}}

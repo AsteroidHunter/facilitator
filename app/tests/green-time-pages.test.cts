@@ -56,8 +56,11 @@ class FakeElement {
   declare classList: FakeClassList;
   declare closest: (selector: string) => unknown;
   declare fades: { startTime: number | null }[];
+  declare listeners: Record<string, (() => void)[]>;
+  declare inPage: boolean;
   constructor(_tag: string, className = "", text = "") {
     this.className = className || ""; this.dataset = {}; this.style = {}; this.children = []; this.nodes = []; this.fades = [{ startTime: null }];
+    this.listeners = {}; this.inPage = false;
     this.parentElement = null; this.parent = null; this.scrollTop = 0; this.closest = () => null;
     if (text !== "") this.textContent = text;
     const names = () => this.className.split(/\s+/).filter(Boolean);
@@ -80,8 +83,13 @@ class FakeElement {
     if (text !== "") this.appendChild(new FakeText(text));
   }
   get childNodes() { return this.nodes; }
-  // the colon's one fade, as the document gives it once the colon is in the page
-  getAnimations() { return this.className === "colon" ? this.fades : []; }
+  // in the page: its top is the page's own (PAGE below), as isConnected is in the document
+  get isConnected(): boolean { let top: FakeElement = this; while (top.parent) top = top.parent; return top.inPage; }
+  // the colon's one fade, which the document gives only while the colon is in the page: a colon made
+  // in a row that is not yet in the list has none
+  getAnimations() { return this.className === "colon" && this.isConnected ? this.fades : []; }
+  // what the document does when the colon's fade starts, as when its card is opened
+  dispatch(type: string) { for (const fn of this.listeners[type] || []) fn(); }
   get firstChild() { return this.nodes[0] || null; }
   get firstElementChild() { return this.children[0] || null; }
   get previousSibling(): FakeElement | FakeText | null { const at = this.parent ? this.parent.nodes.indexOf(this) : -1; return at > 0 ? this.parent!.nodes[at - 1] : null; }
@@ -110,7 +118,7 @@ class FakeElement {
     this.parentElement = null; this.parent = null;
   }
   setAttribute() {}
-  addEventListener() {}
+  addEventListener(type: string, fn: () => void) { (this.listeners[type] ||= []).push(fn); }
   get offsetHeight() { return 64; }
   getBoundingClientRect() { return { left: 0, right: 300, width: 300, top: 0, bottom: 64, height: 64 }; }
   querySelector(selector: string) {
@@ -120,6 +128,12 @@ class FakeElement {
   scrollIntoView() {}
 }
 const h = (tag: string, className?: string, text?: string) => new FakeElement(tag, className, text);
+// the page itself, for the colons that are in it
+const PAGE_ROOT = h("body");
+PAGE_ROOT.inPage = true;
+// the next frame's callbacks (requestAnimationFrame), run when the test says the frame comes
+const frames: (() => void)[] = [];
+const frame = () => { for (const fn of frames.splice(0)) fn(); };
 // a ticket row that works: its id and its age slot
 function row(id: string) {
   const age = h("span", "tage");
@@ -147,7 +161,8 @@ const sandbox: TicketLogicSandbox = {
   },
   setInterval: (fn: () => void) => { ticker = fn; return 1; },
   clearInterval: () => { ticker = null; },
-  setTimeout: (fn: () => void) => { timers.push(fn); return timers.length; }, clearTimeout: noop, requestAnimationFrame: noop, console,
+  setTimeout: (fn: () => void) => { timers.push(fn); return timers.length; }, clearTimeout: noop,
+  requestAnimationFrame: (fn: () => void) => { frames.push(fn); return frames.length; }, console,
   localStorage: { getItem: () => null, setItem: noop }, navigator: {}, location: {},
   getComputedStyle: () => ({ getPropertyValue: () => " 16px" }),
   fetch: () => Promise.resolve({ ok: true, json: async () => ({}) }), poll: noop,
@@ -340,17 +355,18 @@ for (const where of ["desktop", "phone"] as const) {
 // ---- the colon and the writer of a clock -------------------------------------------------
 test("a clock is written as hours, a colon of its own and minutes; a frame or an age is plain text", () => {
   at(0);
-  const slot = h("span", "tage");
+  // in the page and shown, as the card's top is
+  const slot = PAGE_ROOT.appendChild(h("span", "tage"));
   clockText(slot, "0:47");
   assert.equal(slot.textContent, "0:47");
   assert.deepEqual(slot.childNodes.map(n => n.textContent), ["0", ":", "47"]);
   const colon = colonOf(slot)!;
   assert.ok(colon);
-  // every colon is set to the turn of the second it is made in, so all of them blink together: the
-  // fade stands the number of ms into its second that the clock stands into its own
+  // every colon's fade is set to the turn of the second, so all of them blink together: the fade
+  // stands the number of ms into its second that the clock stands into its own
   assert.equal(colon.getAnimations()[0].startTime, TIMELINE, "made on the turn of a second");
   at(0.25);
-  const late = h("span", "tage");
+  const late = PAGE_ROOT.appendChild(h("span", "tage"));
   clockText(late, "1:05");
   assert.equal(colonOf(late)!.getAnimations()[0].startTime, TIMELINE - 250, "made a quarter of a second in");
   // a minute turns: the digits change in their nodes, the colon is the same element and its fade goes on
@@ -372,10 +388,36 @@ test("a clock is written as hours, a colon of its own and minutes; a frame or an
   assert.equal(slot.textContent, "3d");
   clockText(slot, "3d");
   assert.equal(slot.childNodes.length, 1, "the same age written again changes nothing");
-  // and back to a clock: a new colon, started on the turn of the second it is made in
+  // and back to a clock: a new colon, set to the turn of the second too
+  at(0.5);
   clockText(slot, "2:07");
   assert.equal(slot.textContent, "2:07");
   assert.notEqual(colonOf(slot), colon);
+  assert.equal(colonOf(slot)!.getAnimations()[0].startTime, TIMELINE - 500);
+});
+
+test("a colon made before its row is in the page is set on the next frame, and one shown later as its fade starts", () => {
+  // a ticket row is built whole and then put in the list, so its colon has no fade when it is made
+  at(0.4);
+  const slot = h("span", "tage");
+  clockText(slot, "0:47");
+  const colon = colonOf(slot)!;
+  assert.equal(colon.fades[0].startTime, null, "out of the page there is no fade to set");
+  PAGE_ROOT.appendChild(slot);
+  frame();
+  assert.equal(colon.getAnimations()[0].startTime, TIMELINE - 400, "set on the next frame, before it is painted");
+  // a card opened later, or a list shown later: the colon's fade starts afresh only then, and is set as it starts
+  colon.fades[0].startTime = null;
+  at(0.7);
+  colon.dispatch("animationstart");
+  assert.equal(colon.getAnimations()[0].startTime, TIMELINE - 700, "set to the turn of the second as the fade starts");
+  // a colon made in the page and shown is set at once, and again, the same, as its fade starts
+  at(1.1);
+  const shown = PAGE_ROOT.appendChild(h("span", "tage"));
+  clockText(shown, "1:05");
+  assert.equal(colonOf(shown)!.getAnimations()[0].startTime, TIMELINE - 100);
+  colonOf(shown)!.dispatch("animationstart");
+  assert.equal(colonOf(shown)!.getAnimations()[0].startTime, TIMELINE - 100);
 });
 
 // ---- the card's own spinner and the page's interval -----------------------------------
@@ -604,6 +646,7 @@ const pageBox: Record<string, unknown> = {
   },
   setInterval: (fn: () => void) => { pageTicker = fn; return 1; },
   clearInterval: () => { pageTicker = null; },
+  requestAnimationFrame: (fn: () => void) => { frames.push(fn); return frames.length; },
   Date: FakeDate,
 };
 vm.createContext(pageBox);

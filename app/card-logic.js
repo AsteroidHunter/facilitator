@@ -10864,16 +10864,21 @@ function spinGlyph(id, b){
 }
 // a clock is drawn as its hours, a colon of its own and its minutes, so that the
 // colon alone can fade each second (.colon in the style sheet) while the digits stay
-// where they are; the colon keeps its room when it fades. every colon is set to
-// the turn of the second it is made in, so all the colons on the page blink
-// together, whenever each was drawn. the minutes and hours are written into their
-// text nodes, so the colon is never drawn again, and its fade not started again,
-// when a minute turns. a frame or an age is plain text. kept in step with
-// page.html, which loads no card-logic.js
+// where they are; the colon keeps its room when it fades. every colon's fade is set
+// to the turn of the second, so all the colons on the page blink together, whenever
+// each was drawn. a fade runs only while its colon is in the page and shown: a colon
+// made in a row that is put in the list afterwards is set on the next frame, before
+// it is painted, and one whose fade starts later, when its card is opened, its list
+// shown or reduced motion turned off, is set as the fade starts. the minutes and
+// hours are written into their text nodes, so the colon is never drawn again, and
+// its fade not started again, when a minute turns. a frame or an age is plain text.
+// kept in step with page.html, which loads no card-logic.js
 const CLOCK_TEXT = /^(\d+):(\d\d)$/;
 function colonSync(colon){
   if (typeof colon.getAnimations !== "function") return;
-  for (const fade of colon.getAnimations()) fade.startTime = (document.timeline.currentTime) - Date.now() % 1000;
+  const turn = () => { for (const fade of colon.getAnimations()) fade.startTime = (document.timeline.currentTime) - Date.now() % 1000; };
+  colon.addEventListener("animationstart", turn);
+  if (colon.isConnected) turn(); else requestAnimationFrame(turn);
 }
 function clockText(el, text){
   const clock = CLOCK_TEXT.exec(text);
