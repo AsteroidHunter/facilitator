@@ -1420,6 +1420,26 @@
   #mbface .mbframe, #mbface .mbcover{height:max(100%, var(--mb-page, 0px))}
   #mbface .mbcover{bottom:auto}
   #mbface .mbbody[data-kind="html"] > .mbcover{display:none}
+  /* an agent's page on its way (phoneMagicLoading): the box comes out at once,
+     and its body wears the card's paper over the page's frame with a soft light
+     running across it, as the setup bar's light runs along what it has filled
+     (.su-veil, card-tokens.css), until the page has loaded. the light is moved
+     by a transform alone, which the phone draws off the page's thread, so it
+     keeps moving while the page is read in. with reduced motion it runs
+     slower, never still, as the setup bar's does. the body stands where the
+     page's frame will, with no white over it, so nothing moves as the page
+     comes */
+  #mbface.loading .mbbody[data-kind="html"]{margin:0}
+  #mbface.full.loading .mbbody[data-kind="html"]{margin-top:env(safe-area-inset-top, 0px)}
+  #mbface.loading .mbbody::before, #mbface.loading .mbbody::after{content:""; position:absolute; top:0; bottom:0; pointer-events:none}
+  #mbface.loading .mbbody::before{left:0; right:0; z-index:1; background:var(--card)}
+  #mbface.loading .mbbody::after{left:0; width:45%; z-index:2;
+    background:linear-gradient(90deg, transparent, color-mix(in srgb, var(--ink) 8%, transparent), transparent);
+    animation:mbwait 1.6s linear infinite}
+  @keyframes mbwait{from{transform:translateX(-100%)} to{transform:translateX(222%)}}
+  @media (prefers-reduced-motion: reduce){
+    #mbface.loading .mbbody::after{animation:mbwait 4s linear infinite !important}
+  }
   #tickets.boxface > #tikhead, #tickets.boxface > #tiklist{display:none}
   #tickets.boxface > #mbface{display:flex; flex:none; align-self:center}
   /* a page in the box stays laid out at the box's width, unseen and taking no
@@ -10539,8 +10559,12 @@ PB.view = magicView(PB.el, { placed: () => phoneMagicFit(), tall: true,
   // three, so going back to a card has it in the drawer as it was, with no
   // second load and no second reading of a widget's record over the line
   // (magicView's keep). none are made ahead here, as the Mac's are: the
-  // phone's frames run on the page's own thread, beside its swipes
-  keep: 3,
+  // phone's frames run on the page's own thread, beside its swipes. only a
+  // page that has loaded is kept: one still loading goes with its card, so
+  // the rest of its load never holds a swipe on the next (phoneMagicSoon)
+  keep: 3, keepLoaded: true,
+  // the page shown has loaded: the box stops showing it as on its way
+  loaded: () => phoneMagicLoading(),
   // the person is at the box, for a widget's message: it is out, in the drawer
   // or expanded over the page, and nothing else on the page has the keys, so
   // keys typed on the card below it never count
@@ -10595,7 +10619,7 @@ function drawerFace(box){
 function phoneMagicSync(){
   const b = phoneMagicCard();
   if (!b){ phoneMagicOff(); return; }
-  if (PB.id !== b.id || PB.rev !== b.magic.rev) phoneMagicLoad(b.id, b.magic.rev);
+  if (PB.id !== b.id || PB.rev !== b.magic.rev) phoneMagicLoad(b.id, b.magic.rev, b.magic);
   // a widget's page hears what its agent answered since, a page kept from its
   // card's last showing as well
   PB.view.widgetSync(b.magic);
@@ -10609,16 +10633,27 @@ function phoneMagicOff(){
   PB.id = null; PB.rev = 0; PB.asked++; PB.drawn = false;
   PB.view.clear();
   phoneMagicShows(null);
+  phoneMagicLoading();
 }
 // the card on show's box: drawn at once if the page already has it, and
 // otherwise when it and its picture are in. another card's box is cleared
-// first; a new revision of the same card's leaves the last one shown meanwhile
-function phoneMagicLoad(id, rev){
+// first; a new revision of the same card's leaves the last one shown meanwhile.
+// an agent's page is the one box drawn before it is in: the card says its box
+// holds one (magic.kind), so the box can come out at once and show it is on
+// its way, and it is not a size it would have to change from, since a page
+// takes the whole room until it says its height. a pull for it is never
+// swallowed while hundreds of KB come over a slow line (phoneMagicReady)
+function phoneMagicLoad(id, rev, magic){
   const asked = ++PB.asked;
   if (PB.id !== id){ phoneMagicSmall(); PB.view.clear(); phoneMagicShows(null); PB.drawn = false; }
   PB.id = id; PB.rev = rev;
   const have = PB.bodies.get(id);
   if (have && have.box && (have.asked === rev || have.rev === rev)){ phoneMagicDraw(have); return; }
+  if (!PB.drawn && magic && magic.kind === "html"){
+    PB.view.draw({ kind: "html", box: id, rev, widget: magic.widget }, null, true);
+    PB.drawn = true;
+    phoneMagicFit();
+  }
   phoneMagicFetch(id, rev).then(have => {
     // the card on screen or its box changed while this was in the air
     if (asked !== PB.asked) return;
@@ -10627,11 +10662,60 @@ function phoneMagicLoad(id, rev){
     phoneMagicDraw(have);
   });
 }
+// a heavy agent's page (PB_HEAVY) is drawn held (the view's hold), and made
+// once the card has settled (phoneMagicSoon). a light one is made at once, as
+// every page was: it has loaded long before a next swipe could start, and the
+// box comes out at its own height with the page drawn in it
 function phoneMagicDraw(have){
-  PB.view.draw(have.box, have.seen);
+  const box = have.box;
+  PB.view.draw(box, have.seen, box.kind === "html" && (box.html || "").length > PB_HEAVY);
   phoneMagicShows(have.seen);
   PB.drawn = true;
   phoneMagicFit();
+  phoneMagicSoon(phoneMagicOut());
+}
+// a heavy agent's page is made once the card on show has settled, never on a
+// swipe's path. on the phone (WebKit) the box's frame runs on this page's own
+// thread, so the page's parse, its styles, its fonts and pictures and its
+// script hold every touch until they are done: in the iPhone Simulator a page
+// whose script ran 850 ms held the card's next swipe 856 ms. heavy: a page
+// past PB_HEAVY characters, mostly pictures written into it, which took 40-75
+// ms in the Simulator at 340 KB and about 0.85 s on a phone. it is made
+// PB_SETTLE_MS after the card came on show or the last touch, whichever is
+// later, and every touch (a finger down, moving or lifted) puts it off again,
+// so a run of swipes through the cards never makes one. with the box out or
+// expanded, where the person is waiting for it, it is made as soon as no
+// finger is moving. a card left first never makes its page, and one left
+// while its page loads lets it go (keepLoaded, above). meanwhile the box,
+// which can come out at once, shows it is on its way (phoneMagicLoading)
+const PB_SETTLE_MS = 500, PB_HEAVY = 100000;
+let phoneMagicSettle = 0;
+function phoneMagicSoon(now){
+  if (phoneMagicSettle){ clearTimeout(phoneMagicSettle); phoneMagicSettle = 0; }
+  if (!PB.drawn || PB.view.page || !PB.view.loading()) return;
+  phoneMagicSettle = setTimeout(phoneMagicMake, now ? 0 : PB_SETTLE_MS);
+}
+function phoneMagicMake(){
+  phoneMagicSettle = 0;
+  // a pull of the drawer, a swipe of the card or a move of the box still
+  // running: it waits for them
+  if (pullGoing() || PB.move){ phoneMagicSettle = setTimeout(phoneMagicMake, 100); return; }
+  if (PB.view.load()) phoneMagicFit();
+}
+// the box is out where the person sees it: in the drawer, or expanded
+function phoneMagicOut(){
+  return !!PB.view.big || (tickets.classList.contains("boxface") && drawerOpen());
+}
+for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"]) addEventListener(type, () => {
+  if (phoneMagicSettle) phoneMagicSoon(type === "touchend" && phoneMagicOut());
+}, { capture: true, passive: true });
+// the box showing its page is on its way: its body wears the board's paper with
+// a soft light running across it (#mbface.loading, m.html) until the page has
+// loaded, so a box brought out before its page is made, or while it loads, is
+// seen to be coming and never stands blank
+function phoneMagicLoading(){
+  if (PB.drawn && PB.view.loading()) PB.el.classList.add("loading");
+  else PB.el.classList.remove("loading");
 }
 // what a card's box holds, fetched once for each revision and kept, with its
 // picture fetched and decoded before the box counts as in. a newer revision
@@ -10706,7 +10790,8 @@ function phoneMagicAhead(){
   }
 }
 // the box can come out at its own size: its card's box is drawn, and holds no
-// picture still on its way
+// picture still on its way. an agent's page is drawn from the moment its card
+// is shown (phoneMagicLoad), and comes out showing it is on its way
 function phoneMagicReady(){
   const b = phoneMagicCard();
   return !!b && PB.drawn && PB.id === b.id && !PB.view.waiting();
@@ -10734,6 +10819,7 @@ let phoneMagicCap = () => Infinity;
 // a box on its way between the drawer and its expanded place (phoneMagicMove)
 // is fitted once it lands, so nothing is measured off it as it moves
 function phoneMagicFit(){
+  phoneMagicLoading();
   if (PB.move) return;
   if (PB.view.big){ phoneMagicPlaceBig(); return; }
   const cap = phoneMagicCap();
@@ -11215,10 +11301,13 @@ function drawerSwapFirstFrame(playing){
   const applyReading = apply, selectCard = select, deselectCard = deselect, openList = openDrawer, listSpare = listSlack;
   const buildCards = reachCards, moveMenu = runMenu;
   // the drawer setting out to go back, by any key, tap or menu, puts an
-  // expanded box back in it first
+  // expanded box back in it first; setting out with the box's face, it makes
+  // a page held for the card's settling at once, since the box is wanted now
   runMenu = function(panel, v, ...more){
     if (panel === tickets && !(v > 0)) phoneMagicSmall();
-    return moveMenu(panel, v, ...more);
+    const ran = moveMenu(panel, v, ...more);
+    if (panel === tickets && v > 0 && tickets.classList.contains("boxface")) phoneMagicSoon(true);
+    return ran;
   };
   // a page in the box being typed in is typing, as the page's own fields are.
   // the frame cannot be looked into, so the frame holding the focus stands for

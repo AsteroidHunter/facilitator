@@ -13198,6 +13198,9 @@ function magicView(el, hooks = {}){
   };
   zoomTouch("touchend", zoomLift);
   zoomTouch("touchcancel", zoomLift);
+  // an agent's page drawn held (view.draw's hold): its box, whose frame is not
+  // made until view.load
+  let held = null;
   // everything in it gone, so a frame that was showing stops running. an
   // agent's page is kept instead where the board asks (hooks.keep, below):
   // hidden and drawing nothing, and shown again as it was when its card comes
@@ -13207,6 +13210,7 @@ function magicView(el, hooks = {}){
     copyDone(false);
     saves = [];
     if (view.page) keep(view.page);
+    held = null;
     view.url = ""; view.page = null; view.natural = null; view.fade = null; view.lead = null; view.known = false;
     view.widget = null;
     if (view.alone){ view.alone = null; view.body.classList.remove("alone"); }
@@ -13225,6 +13229,8 @@ function magicView(el, hooks = {}){
   // again), out of sight and out of every .mbframe and .mbcover rule
   const kept = new Map();
   const keyOf = box => box && box.box != null && box.rev != null ? box.box + ":" + box.rev : null;
+  // a page that has loaded: it has said its word since its holder last said it loaded
+  const loaded = run => run.said > 0 && run.said >= run.loads;
   // a box page that held the keys is gone from sight (hidden, dropped, replaced): the
   // board's own document takes them back at once. blurring the frame is not enough
   // in WebKit, where the focused frame stays the page's until something in the
@@ -13273,9 +13279,12 @@ function magicView(el, hooks = {}){
   // the page shown, as its card goes: kept, still loading or loaded, with
   // the oldest let go past hooks.keep, and another revision of the same
   // card's let go at once. one with frames of its own goes, as every page
-  // went before, since it could not be made quiet
+  // went before, since it could not be made quiet. with hooks.keepLoaded
+  // only a page that has loaded is kept: one still loading goes with its
+  // card, so the rest of its load never runs (the phone's frames run on the
+  // page's own thread, where it would hold the next swipe)
   function keep(run){
-    if (!(hooks.keep > 0) || !run.key || deep(run)){ drop(run); return; }
+    if (!(hooks.keep > 0) || !run.key || deep(run) || (hooks.keepLoaded && !loaded(run))){ drop(run); return; }
     for (const other of [...kept.values()]) if (other !== run && other.box === run.box) drop(other);
     hide(run, true);
     kept.delete(run.key);
@@ -13317,8 +13326,11 @@ function magicView(el, hooks = {}){
   // how long ago it was made or last shown, in ms
   view.kept = () => [...kept.values()].map(run => ({ key: run.key, said: run.said >= run.loads && run.said > 0, age: Date.now() - run.since }));
   // seen: a picture the page has already fetched and read, {src, natural}, so
-  // the box is sized and shown at once rather than when the picture arrives
-  view.draw = (box, seen) => {
+  // the box is sized and shown at once rather than when the picture arrives.
+  // hold: an agent's page not kept is not made yet: the box holds it, shown as
+  // on its way (view.loading), until view.load makes it. a box with no html yet
+  // (its body still on its way) is held the same and is not made by view.load
+  view.draw = (box, seen, hold) => {
     view.clear();
     view.url = box.kind === "url" ? box.url || "" : "";
     view.body.dataset.kind = box.kind;
@@ -13359,7 +13371,8 @@ function magicView(el, hooks = {}){
       if (was) show(was);
       else {
         for (const other of [...kept.values()]) if (other.box === box.box) drop(other);
-        page(box.html || "", 0, box);
+        if (hold) held = box;
+        else page(box.html || "", 0, box);
       }
     } else if (box.kind === "url" && box.shown === "frame"){
       const frame = h("iframe", "mbframe");
@@ -13383,6 +13396,18 @@ function magicView(el, hooks = {}){
       view.body.appendChild(away);
     }
   };
+  // the page held (view.draw's hold) made now, as a page drawn is made; false
+  // with none held, or one whose body has not come yet
+  view.load = () => {
+    const box = held;
+    if (!box || typeof box.html !== "string") return false;
+    held = null;
+    page(box.html, 0, box);
+    return true;
+  };
+  // an agent's page on its way: held, or made and not yet loaded (its word not
+  // said since its holder last said it loaded)
+  view.loading = () => view.body.dataset.kind === "html" && (!!held || !!view.page && !loaded(view.page));
   // an agent's page in its sealed frame, inside the holder that keeps the
   // frame from being sent anywhere (MagicBox.holderDoc). each time the page
   // finishes loading it says so with a word only it and the board know
@@ -13486,10 +13511,12 @@ function magicView(el, hooks = {}){
     if (typeof e.data !== "string") return;
     // a kept page that has loaded is told to go quiet, which it could not hear
     // before it had loaded, and is said to the board, which makes the next one
-    // ahead (hooks.made)
+    // ahead (hooks.made). the page shown is said to the board too, which stops
+    // showing it as on its way (hooks.loaded)
     if (e.data === run.word){
       run.said++;
       if (run !== view.page){ hush(run, true); if (hooks.made) hooks.made(); }
+      else if (hooks.loaded) hooks.loaded();
     }
     // a kept page is out of sight: it has no keys, nothing to scroll and no
     // height the box could take, since it is laid out at none
@@ -14796,7 +14823,8 @@ const PHONE_ASK_WORDS = {
 function phoneAsk(host){
   const veil = h("div", "qn-veil sp-veil up-veil");
   veil.setAttribute("aria-hidden", "true");
-  const box = h("div", "qn-glass up-box");
+  // the box fades in and out with its veil, as the settings page does (.pa-box in card-tokens.css)
+  const box = h("div", "qn-glass up-box pa-box");
   box.setAttribute("role", "alertdialog");
   box.setAttribute("aria-modal", "true");
   box.setAttribute("aria-labelledby", "patitle");
@@ -14854,6 +14882,9 @@ function phoneAsk(host){
       shown = true;
       onYes = answer;
       back = document.activeElement;
+      // the pop-up is built at the first press, just before this: its closed look is drawn first, so that its first opening fades in
+      // as every later one does, and is not put up whole in one frame
+      void veil.offsetWidth;
       veil.classList.add("open");
       veil.setAttribute("aria-hidden", "false");
       box.focus({ preventScroll: true });

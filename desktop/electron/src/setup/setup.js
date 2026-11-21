@@ -22,7 +22,11 @@
 // and window.setupPlaces says where the boxes stand. the same page is the phone's box (Set up your phone) when its query says
 // mode=phone: the box holds the phone's steps, never a sign-in, and carries a Close from the start; a run that ends well is a
 // finished message, with Done in the button's place (and Close gone, since Done puts the box away just the same), and every
-// other end is the installer's stopped, with Try again and Close
+// other end is the installer's stopped, with Try again and Close. nothing on the phone's screen appears or goes in a single frame:
+// the page fades in over the board and out again, and the box's text and the buttons under it fade out and in where what they
+// show is changed for something else, all on first run's own fade (FADE_MS, linear, as its second box comes and goes with Reduce
+// motion); while the box has nothing yet to show it shows the installer's wait line (its Spinner: a braille frame and the words,
+// drawn again every 100ms), never an empty box with a cursor in it
 (() => {
   const query = new URLSearchParams(location.search);
   const vendor = (query.get("vendor") || "").replace(/\/?$/, "/");
@@ -52,22 +56,40 @@
   // the smallest type the code is drawn in, where a box is too short for it at the installer's own: a module of the code is a cell
   // across and half a cell down, about 6px square at 10px, which a phone's camera still reads from the screen
   const CODE_TYPE_LEAST = 10;
+  // the installer's wait line (Spinner in app/facilitator, which first run's downloads show): its frames, one every SPINNER_MS, and
+  // the words the app hands over (PHONE_WORDS.wait, in the query)
+  const SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", SPINNER_MS = 100;
+  const waitWords = query.get("wait") || "";
   const closeButton = document.getElementById("close");
   let finished = false;
   if (phone) {
-    // the installer's page as it is, the whole window on the paper; the only thing of its own is where its Close stands (setup.css, html.phone)
+    // the installer's page as it is, the whole window on the paper; the only thing of its own is where its Close stands (setup.css, html.phone).
+    // until the page adds .in it is clear, and the board shows through it (the app's view under it is clear too)
     if (root && root.classList) root.classList.add("phone");
     closeButton.hidden = false;
     again.hidden = true;
     action.hidden = false;
-    closeButton.addEventListener("click", () => bridge.close());
+    closeButton.addEventListener("click", () => { leave(); });
+  }
+  // a fade's end, as its transitionend says, with room to spare for a frame or two late in starting: the wait's timer is only for an
+  // end that is never told
+  const faded = (el) => settled(el, 2 * layout.FADE_MS);
+  // Close, and Done once the steps ended well: the page fades out over the board, and once it has the app puts it away. the button
+  // keeps its look while the page fades with it (a second press does nothing)
+  let leaving = false;
+  async function leave() {
+    if (leaving) return;
+    leaving = true;
+    root.classList.remove("in");
+    await faded(root);
+    bridge.close();
   }
   // what the button does: run the installer again, or load the page again when it could not start
   let press = () => {};
   again.addEventListener("click", () => {
+    if (finished) { leave(); return; }
     again.disabled = true;
-    if (finished) bridge.close();
-    else press();
+    press();
   });
   const reporting = reportButton();
 
@@ -490,24 +512,132 @@
     };
     // a click on the install box goes to the program that can be typed to: the sign-in's while its box is open
     box.addEventListener("click", () => (standing.open && sign ? sign.box.box.term : term).focus());
-    bridge.on(message => {
-      if (message.type === "data") {
-        // the phone's steps clear the box just before the code, which is when its rows come together. the clear empties the scrollback
-        // too, so that what the box holds from then on is the code and its line alone, which the box fits whole (centreCode)
-        let text = message.text;
-        if (phone && text.includes("\x1b[2J")) { rowsTouch(true); text = text.replace(/\x1b\[2J/g, "\x1b[2J\x1b[3J"); }
-        keep(text); wrap.write(text);
+
+    // ---- the phone's screen: how what it shows comes and goes ------------------------------------------------------------------
+    // the box's text (xterm's screen) and the row of buttons under the box fade out (.gone) and in again around a change of what they
+    // show, on first run's fade (setup.css). the phone's messages are taken one at a time, each once the one before has done its fading,
+    // so that what the steps write lands in the box in the order they wrote it
+    const screenOf = () => box.querySelector(".xterm-screen");
+    const fade = async (parts, on) => {
+      const moving = parts.filter((el) => !!el && el.classList.contains("gone") === on);
+      for (const el of moving) el.classList.toggle("gone", !on);
+      await Promise.all(moving.map(faded));
+    };
+    // what the box shows now: nothing, the wait line alone, the steps' words, or the code and its line (drawn unseen, and shown with
+    // the steps' end); codeNext once the code's clear has come, as the next words are the code (or a stop's words in its place)
+    let shows = "empty";
+    let codeNext = false;
+    // the wait line from the start of an empty box, with no cursor, drawn again every SPINNER_MS with the next frame. before (the
+    // terminal's own reset, where the box is emptied for it) goes in the same write, so that the box is never drawn empty between them
+    let spin = 0, spinTimer = 0;
+    const waitLine = () => "\r\x1b[2K" + SPINNER_FRAMES[spin % SPINNER_FRAMES.length] + (waitWords ? " " + waitWords : "");
+    const startWait = (before = "") => {
+      window.clearInterval(spinTimer);
+      spin = 0;
+      term.write(before + "\x1b[?25l" + waitLine());
+      spinTimer = window.setInterval(() => { spin += 1; term.write(waitLine()); }, SPINNER_MS);
+      shows = "wait";
+    };
+    // the wait line goes, its row left empty with the cursor at its start, shown again where the steps' words come next
+    const stopWait = (cursor) => {
+      window.clearInterval(spinTimer);
+      term.write("\r\x1b[2K" + (cursor ? "\x1b[?25h" : ""));
+      shows = "empty";
+    };
+    // whether text has anything to see in it, past its escape sequences, spaces and line ends
+    const ESCAPES = /\x1b(?:\[[0-?]*[ -\/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[()][0-9A-Za-z]|[0-~])/g;
+    const inked = (text) => text.replace(ESCAPES, "").replace(/[\x00-\x20\x7f ]/g, "") !== "";
+    // where a run never says it has ended after its code (it always does), the code is shown this long after it began to come all the same
+    const REVEAL_MS = 1000;
+    let reveal = 0;
+    let queue = Promise.resolve();
+    const queued = (step) => { queue = queue.then(step).catch(() => {}); };
+
+    // a run begins (the box's first, or Try again's): the box is emptied to the wait line, with Close alone under it. what was on show
+    // (a stop's words, Try again beside Close) fades out first, and the box fades in again with the wait line
+    async function phoneClear() {
+      window.clearTimeout(reveal);
+      const screen = screenOf();
+      await fade([shows !== "wait" ? screen : null, !again.hidden || closeButton.hidden ? action : null], false);
+      written = ""; ended = false; finished = false; codeNext = false; rowsTouch(false); wrap.reset();
+      startWait("\x1bc");
+      again.hidden = true; closeButton.hidden = false; again.disabled = false; reporting.reset(false); term.focus();
+      await fade([screen, action], true);
+    }
+    // the code's clear (phone-setup.sh): the box is emptied for the code and its line, its scrollback too, so that what it holds from
+    // then on is the code and its line alone, which the box fits whole (centreCode). the steps' words on show fade out first, and
+    // the box comes back with the wait line, which stays until the code comes
+    async function codeClear() {
+      codeNext = true;
+      const screen = screenOf();
+      await fade([shows !== "wait" ? screen : null], false);
+      keep("\x1b[2J\x1b[3J\x1b[H");
+      wrap.reset();
+      startWait("\x1b[2J\x1b[3J\x1b[H");
+      await fade([screen], true);
+    }
+    async function phoneData(text) {
+      const at = text.indexOf("\x1b[2J");
+      if (at >= 0) {
+        if (at > 0) await phoneData(text.slice(0, at));
+        await codeClear();
+        if (text.length > at + 4) await phoneData(text.slice(at + 4));
+        return;
+      }
+      keep(text);
+      if (!inked(text) || (shows !== "wait" && shows !== "empty")) {
+        wrap.write(text);
         if (centred) term.write("", centreCode);
+        return;
       }
-      else if (message.type === "clear") {
-        written = ""; ended = false; finished = false; rowsTouch(false); wrap.reset(); term.reset();
-        if (phone) { again.hidden = true; closeButton.hidden = false; } else action.hidden = true;
-        again.disabled = false; reporting.reset(false); term.focus();
+      const screen = screenOf();
+      if (!codeNext) {
+        // the steps' first words, where the wait line stood: it fades out, and they fade in, the cursor after them
+        await fade([screen], false);
+        stopWait(true);
+        shows = "words";
+        wrap.write(text);
+        await fade([screen], true);
+        return;
       }
+      // the code (or a stop's words in its place): the wait line and Close fade out, and it is drawn unseen with the rows touching,
+      // in the middle of the box, to come in whole with the steps' end (phoneEnd)
+      await fade([screen, action], false);
+      stopWait(false);
+      shows = "code";
+      rowsTouch(true);
+      wrap.write(text);
+      term.write("", centreCode);
+      reveal = window.setTimeout(() => queued(() => fade([screenOf(), action], true)), REVEAL_MS);
+    }
+    // the steps have ended: Done in Close's place where they ended well, Try again beside Close where they did not, coming in with the
+    // code drawn unseen (a stop's words at the installer's spacing); a wait line with nothing after it fades out with the buttons
+    async function phoneEnd(message) {
+      window.clearTimeout(reveal);
+      ended = true;
+      const ok = message.type === "finished";
+      const screen = screenOf();
+      await fade([action, shows === "wait" ? screen : null], false);
+      if (shows === "wait") stopWait(false);
+      if (!ok) rowsTouch(false);
+      term.write("\x1b[?25l");
+      again.textContent = message.button; again.hidden = false; action.hidden = false; again.disabled = false;
+      if (ok) { finished = true; closeButton.hidden = true; } else reporting.reset(!!message.report);
+      await fade([screen, action], true);
+      if (ok) shared.focusRing(again);
+    }
+
+    bridge.on(message => {
+      if (phone) {
+        if (message.type === "data") queued(() => phoneData(message.text));
+        else if (message.type === "clear") queued(phoneClear);
+        else if (message.type === "stopped" || message.type === "finished") queued(() => phoneEnd(message));
+        return;
+      }
+      if (message.type === "data") { keep(message.text); wrap.write(message.text); }
+      else if (message.type === "clear") { written = ""; ended = false; wrap.reset(); term.reset(); action.hidden = true; again.disabled = false; reporting.reset(false); term.focus(); }
       // the installer has stopped: its cursor is hidden (the clear before the next run shows it again)
-      else if (message.type === "stopped") { ended = true; rowsTouch(false); term.write("\x1b[?25l"); again.textContent = message.button; again.hidden = false; action.hidden = false; again.disabled = false; reporting.reset(!!message.report); }
-      // the phone's steps ended well, with the code on show: Done alone, which puts the box away
-      else if (message.type === "finished") { ended = true; finished = true; closeButton.hidden = true; term.write("\x1b[?25l"); again.textContent = message.button; again.hidden = false; action.hidden = false; again.disabled = false; shared.focusRing(again); }
+      else if (message.type === "stopped") { ended = true; term.write("\x1b[?25l"); again.textContent = message.button; again.hidden = false; action.hidden = false; again.disabled = false; reporting.reset(!!message.report); }
       else if (message.type === "signin-open") { ended = true; signingIn(message); }
       else if (message.type === "signin-reset") nextSignIn(message);
       else if (message.type === "signin-data") { if (sign) sign.box.write(message.text); }
@@ -574,6 +704,11 @@
     // the cell's size is known once xterm has drawn its first frame
     for (let tries = 0; tries < 100 && !refit(); tries++) await new Promise(done => setTimeout(done, 30));
     install.told();
+    // the phone's screen fades in over the board once its box has its size, the wait line already in it
+    if (phone) {
+      startWait();
+      root.classList.add("in");
+    }
     term.focus();
     await bridge.start({ cols: term.cols, rows: term.rows });
   }
@@ -587,6 +722,8 @@
     press = () => bridge.reload();
     again.textContent = "Try again";
     again.disabled = false;
+    again.hidden = false;
     action.hidden = false;
+    if (phone) root.classList.add("in");
   });
 })();

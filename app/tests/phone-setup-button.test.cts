@@ -187,7 +187,7 @@ test("the first-run onboarding's three corner buttons stay the board's three: th
 // veil as they bubble to it
 interface Node2 { tag: string; className: string; textContent: string; id: string; type: string; hidden: boolean; tabIndex: number;
                   attrs: Record<string, string>; children: Node2[]; listeners: Record<string, ((e: any) => void)[]>; focused: number;
-                  isConnected: boolean; parent: Node2 | null; classes: Set<string>;
+                  isConnected: boolean; parent: Node2 | null; classes: Set<string>; measured: boolean[]; readonly offsetWidth: number;
                   classList: { add(...n: string[]): void; remove(...n: string[]): void; contains(n: string): boolean };
                   setAttribute(k: string, v: string): void; append(...c: Node2[]): void; appendChild(c: Node2): Node2;
                   addEventListener(t: string, f: (e: any) => void): void; focus(): void; click(): Promise<unknown>; contains(n: unknown): boolean }
@@ -195,7 +195,9 @@ function node(tag: string): Node2 {
   const classes = new Set<string>();
   const n: Node2 = {
     tag, className: "", textContent: "", id: "", type: "", hidden: false, tabIndex: 0, attrs: {}, children: [], listeners: {}, focused: 0,
-    isConnected: true, parent: null, classes,
+    isConnected: true, parent: null, classes, measured: [],
+    // a read of the node's size draws it as it stands: whether it was open then is kept
+    get offsetWidth() { n.measured.push(classes.has("open")); return 0; },
     classList: { add: (...c) => c.forEach(x => classes.add(x)), remove: (...c) => c.forEach(x => classes.delete(x)), contains: c => classes.has(c) },
     setAttribute(k, v) { n.attrs[k] = v; },
     append(...c) { for (const x of c) { x.parent = n; n.children.push(x); } },
@@ -232,7 +234,7 @@ function asked(open: (confirmed: boolean) => Promise<unknown>) {
   return { body, bar, button, api, all, document, documentListeners, veil, key,
            no: () => all.find(n => n.tag === "button" && n.className === "up-later")!,
            yes: () => all.find(n => n.tag === "button" && n.className === "qn-glass up-yes")!,
-           box: () => all.find(n => n.className === "qn-glass up-box")! };
+           box: () => all.find(n => n.className === "qn-glass up-box pa-box")! };
 }
 
 test("a phone not set up is asked first: the pop-up has the update box's glass and exactly the words, and nothing opens yet", async () => {
@@ -258,6 +260,26 @@ test("a phone not set up is asked first: the pop-up has the update box's glass a
   assert.equal(page.no().textContent, "Not now");
   assert.equal(page.yes().textContent, "Open installer");
   assert.deepEqual(page.box().children[3].children.map(n => n.textContent), ["Not now", "Open installer"], "the buttons' order");
+});
+
+test("the pop-up comes and goes as the settings page does: its box fades with the veil's dimming, together, and its first opening fades in too", async () => {
+  const page = asked(async () => "ask");
+  await page.bar.click();
+  // built at the first press, just before it opens: its closed look is drawn first, or the opening would have nothing to fade from
+  assert.deepEqual(page.veil().measured, [false], "the new pop-up was not drawn closed before it opened");
+  assert.equal(page.veil().classes.has("open"), true);
+  // the box's fade, beside the settings page's (.sp-mac) and the veil's own: the same length and curve, and none with Reduce motion
+  const css = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const rule = (selector: string) => {
+    const at = css.indexOf(selector + "{");
+    assert.ok(at >= 0, "no rule for " + selector);
+    return css.slice(at + selector.length + 1, css.indexOf("}", at));
+  };
+  assert.match(rule(".sp-veil.up-veil .pa-box"), /^opacity:0; transition:opacity \.26s ease$/);
+  assert.match(rule(".sp-veil.up-veil.open .pa-box"), /^opacity:1$/);
+  assert.match(rule(".sp-veil .sp-page.sp-mac"), /opacity:0; transition:opacity \.26s ease;/);
+  assert.match(rule(".sp-veil"), /transition:background-color \.26s ease, visibility 0s linear \.26s/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\{\s*\.sp-veil\.up-veil \.pa-box\{transition-duration:0s\}\s*\}/);
 });
 
 test("Not now and Escape close the pop-up and open nothing; the app is not asked again", async () => {

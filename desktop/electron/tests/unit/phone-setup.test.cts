@@ -29,7 +29,7 @@ function load(file: string, modules: Record<string, unknown>) {
 
 // the setup view over a window of stand-ins: the page it loads (with its query), the messages it sends, and every
 // program the shells are asked to run, each answered with the next id; an exit is told as the shells tell it
-function harness({ fail = null as string | null, folder = "/board" } = {}) {
+function harness({ fail = null as string | null, folder = "/board", loadFails = false } = {}) {
   const handlers = new Map<string, Function>();
   const loaded: { file: string; query: Record<string, string> }[] = [];
   const sent: SetupMessage[] = [];
@@ -38,6 +38,9 @@ function harness({ fail = null as string | null, folder = "/board" } = {}) {
   const logs: LogLine[] = [];
   const counts = { removed: 0, closed: 0, focused: 0, done: 0, added: 0, boxFocused: 0 };
   const colours: string[] = [];
+  // the page's events the view waits for once (dom-ready), fired by the test as the page would
+  const once: Record<string, Function[]> = {};
+  const fire = (name: string) => { for (const f of once[name] || []) f(); once[name] = []; };
   let hooks: Fake = null;
   let nextId = 10;
   const views: Fake[] = [];
@@ -45,8 +48,11 @@ function harness({ fail = null as string | null, folder = "/board" } = {}) {
     webContents: Fake;
     constructor() {
       const wc: Fake = {
-        setWindowOpenHandler() {}, on() {},
-        loadFile: (file: string, options: { query: Record<string, string> }) => { loaded.push({ file, query: options.query }); return Promise.resolve(); },
+        setWindowOpenHandler() {}, on() {}, once: (name: string, f: Function) => { (once[name] ||= []).push(f); },
+        loadFile: (file: string, options: { query: Record<string, string> }) => {
+          loaded.push({ file, query: options.query });
+          return loadFails ? Promise.reject(new Error("ERR_FILE_NOT_FOUND")) : Promise.resolve();
+        },
         isDestroyed: () => false, send: (channel: string, message: SetupMessage) => { assert.equal(channel, "facilitator-setup"); sent.push(message); },
         close: () => { counts.closed++; }, reload() {}, focus: () => { counts.boxFocused++; },
       };
@@ -84,7 +90,7 @@ function harness({ fail = null as string | null, folder = "/board" } = {}) {
   const from = (wc: Fake = page()) => ({ sender: wc });
   const call = (channel: string, event: Fake = from(), ...args: unknown[]) => handlers.get("facilitator-setup-" + channel)!(event, ...args);
   const exit = (id: number, code: number, signal = 0) => hooks.onExit(id, code, signal);
-  return { view, handlers, loaded, sent, started, ended, logs, counts, colours, call, from, page, exit, views,
+  return { view, handlers, loaded, sent, started, ended, logs, counts, colours, call, from, page, exit, views, fire,
            kinds: () => sent.map(m => m.type) };
 }
 
@@ -92,6 +98,7 @@ test("how a phone run ends: well is done; every other end, the script's own 3, a
   assert.equal(phoneOutcome(0), "done");
   for (const code of [3, 1, 127, 130, null, undefined]) assert.equal(phoneOutcome(code), "try-again", String(code));
   assert.equal(PHONE_WORDS.done, "Done");
+  assert.equal(PHONE_WORDS.wait, "Getting the QR code", "the wait line's words");
   // the installer's own answers are what they were
   assert.deepEqual([0, 3, 4, 1, 130].map(setupOutcome), ["done", "check-again", "sign-in", "try-again", "try-again"]);
   assert.equal(BUTTONS["try-again"], "Try again");
@@ -102,6 +109,7 @@ test("the phone's box loads the box's page with mode=phone in its query and runs
   await h.view.show(true);
   assert.equal(h.loaded.length, 1);
   assert.equal(h.loaded[0].query.mode, "phone");
+  assert.equal(h.loaded[0].query.wait, PHONE_WORDS.wait, "the wait line's words are the app's, in the query");
   assert.match(h.loaded[0].file, /setup[\\/]setup\.html$/);
   assert.equal(h.view.facts().phone, true);
   assert.equal("phone" in h.view.facts(), true);
@@ -116,6 +124,7 @@ test("the installer's box is as it was: no mode in its query, install.sh, the ap
   const h = harness();
   await h.view.show();
   assert.equal(h.loaded[0].query.mode, undefined);
+  assert.equal(h.loaded[0].query.wait, undefined, "the installer's box has no wait line of the app's");
   await h.call("start", h.from(), { cols: 80, rows: 24 });
   assert.equal(h.started[0].how, "setup");
   assert.match(h.started[0].options.appPython, /python3$/);
@@ -248,7 +257,8 @@ test("the box's page has a Close and the phone's mode, the preload has the call,
   assert.match(html, /<div id="action" hidden><button id="again" type="button"><\/button><button id="report" type="button" hidden>Report to developer<\/button><button id="close" type="button" hidden>Close<\/button><\/div>/);
   const page = read("setup", "setup.js");
   assert.match(page, /const phone = query\.get\("mode"\) === "phone";/);
-  assert.match(page, /closeButton\.addEventListener\("click", \(\) => bridge\.close\(\)\)/);
+  assert.match(page, /closeButton\.addEventListener\("click", \(\) => \{ leave\(\); \}\)/);
+  assert.match(page, /root\.classList\.remove\("in"\);\s*await faded\(root\);\s*bridge\.close\(\);/, "the page is put away only once it has faded out");
   assert.match(page, /message\.type === "finished"/);
   assert.match(read("setup", "setup-preload.js"), /close: \(\) => ipcRenderer\.send\("facilitator-setup-close"\)/);
   const css = read("setup", "setup.css");
@@ -273,19 +283,43 @@ test("no name or path of any one Mac is in what this adds", () => {
   }
 });
 
-test("the phone's screen is the installer's: the whole window on the paper, the keys taken once the page has loaded, and the installer's own view keeps its keys as they were", async () => {
+test("the phone's screen is the installer's on the whole window, faded in over the board: its view is clear and laid over the window once the page has read its mode", async () => {
   const phone = harness();
-  await phone.view.show(true);
+  const shown = phone.view.show(true);
+  assert.deepEqual(phone.colours, ["#00000000"], "the view is not clear: the board cannot show through the page as it fades in");
+  assert.equal(phone.counts.added, 0, "the view was laid over the board before its page had read its mode, which could draw the page whole for a frame");
+  phone.fire("dom-ready");
+  assert.equal(phone.counts.added, 1, "the view was not laid over the board once its page was ready");
+  phone.fire("dom-ready");
+  assert.equal(phone.counts.added, 1, "laid twice");
+  await shown;
   await Promise.resolve();
-  assert.equal(phone.colours.length, 1);
-  assert.notEqual(phone.colours[0], "#00000000", "the screen has a colour of its own: it is not over the board");
-  assert.equal(phone.counts.added, 1);
   assert.equal(phone.counts.boxFocused, 1, "the board had the keys; the screen takes them for the questions");
+  // the paper is the page's own (setup.css): the stage's, under the logo and the box, from the moment the page has faded in
+  const css = fs.readFileSync(path.join(SRC, "setup", "setup.css"), "utf8");
+  assert.match(css, /html\.phone\{opacity:0; transition:opacity var\(--fade-ms\) linear\}/);
+  assert.match(css, /html\.phone\.in\{opacity:1\}/);
+  assert.match(css, /html\.phone, html\.phone body\{background:transparent\}/);
+  assert.match(css, /html\.phone #stage\{background:var\(--paper\)\}/);
+  // the first-open installer is as it was: on the paper of its own view, laid over the window at once, the keys left where they were
   const installer = harness();
   await installer.view.show();
   await Promise.resolve();
-  assert.deepEqual(installer.colours, phone.colours, "the phone's screen is not the installer's colour");
+  assert.deepEqual(installer.colours, [require("../../src/pure/window-options").PAPER]);
+  assert.equal(installer.counts.added, 1);
   assert.equal(installer.counts.boxFocused, 0, "the first-open installer is as it was");
+});
+
+test("a phone's page that does not load is never laid over the board unseen: the box is put away and the board has its keys", async () => {
+  const h = harness({ loadFails: true });
+  await h.view.show(true);
+  await Promise.resolve();
+  assert.equal(h.counts.added, 0);
+  assert.equal(h.view.facts().shown, false, "a box no one can see stays up, and the button answers busy from then on");
+  assert.equal(h.counts.focused, 1);
+  // and the next press opens it again
+  await h.view.show(true);
+  assert.equal(h.views.length, 2);
 });
 
 test("a phone is set up when it has its password record: version 1 with a list of sessions, as bridge_auth.configured() reads it", () => {
