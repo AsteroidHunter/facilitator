@@ -3632,6 +3632,9 @@ let cancelMenuDrag: (target: HTMLElement) => void;
     const dx = x - x0;
     if (!decided){
       if (Math.abs(dx) < 6 && Math.abs(y - y0) < 6) return;
+      // the menu went in or came out some other way since this touch began,
+      // by another finger's tap: what it began is no pull now
+      if (menuOut() !== (opening ? null : panel)){ live = false; return; }
       if (Math.abs(y - y0) > Math.abs(dx)){
         if (!onCard){ live = false; return; }   // a scroll, not a pull
         vertical = true;
@@ -3659,7 +3662,7 @@ let cancelMenuDrag: (target: HTMLElement) => void;
     if (!live) return;
     if (decided && panel === tickets && e.type !== "touchcancel"){
       // The last bit of a short flick may arrive with the release itself.
-      const point = e.changedTouches?.[0] || (e.type === "mouseup" ? e as MouseEvent : null);
+      const point = (e.changedTouches && (pulling(e.changedTouches) || e.changedTouches[0])) || (e.type === "mouseup" ? e as MouseEvent : null);
       const last = samples[samples.length - 1];
       if (point && (vertical ? point.clientY : point.clientX) !== last.x) move(point.clientX, point.clientY, time(e));
       else sample(last.x, time(e));   // holding still before lifting must lose its speed
