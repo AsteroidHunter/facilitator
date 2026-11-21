@@ -7308,7 +7308,9 @@ def _release_claim(b: dict, for_answer: bool = False) -> str:
     if _state["busy"][lane] == b["id"]:
         _state["busy"][lane] = None
         _state["claimed"][lane] = []
-    _rule_turn_over(lane, b["id"])
+    if not for_answer:
+        # a reply ends the turn itself, once its own rows are written (_post_reply), so they are the turn's
+        _rule_turn_over(lane, b["id"])
     if _waiting(b) and b["id"] not in _state["inbox"]:
         _state["inbox"].append(b["id"])
     if not _waiting(b) and b["id"] in _state["inbox"]:
@@ -15028,10 +15030,10 @@ def _note_row_event(kind: str, bid: str, text: str, fields: dict, lane: str | No
         else:
             _event_make("card.moved", bid, {"title": title, "to": to}, lane, actor)
         # a card with no branch has no fact but the person's own Done press (see merges seen in git): its card.done,
-        # kept only while the card ends the save in Done
+        # kept only while the card ends the save in Done. An agent's or the board's move to Done is no press of the person's
         _events_due[:] = [e for e in _events_due if not (e["type"] == "card.done" and e["subject"] == bid
                                                          and e["data"].get("how") == "moved")]
-        if to == "done" and not _git_has_branch(card):
+        if to == "done" and (actor or _acting.get()) == "person" and not _git_has_branch(card):
             _event_make("card.done", bid, {"title": title, "how": "moved"}, lane, actor)
     elif kind == "title":
         _event_make("card.renamed", bid, {"title": text}, lane, actor)
@@ -15731,8 +15733,13 @@ def _git_apply(lane: str, found: dict) -> int:
                 _event_make("branch.merged", bid, data, lane, "git")
                 _event_make("card.done", bid, {"title": card.get("title", ""), "how": "merged"}, lane, "git")
                 made += 2
+    # the cards a branch was seen for, kept through the branch's deletion after its merge (worktree cleanup),
+    # so the person's Done press on such a card is still no card.done of its own (_git_has_branch)
+    words = {w for name in found["branches"] if name != found["main"] for w in _branch_card_ids(name)}
+    tied = set(prior.get("tied", ())) if prior is not None else set()
+    tied |= {bid for bid in cards if bid.lower() in words and not bid.isdigit()}
     _git_seen[lane] = {"main": found["main"], "tip": found["tip"], "branches": found["branches"],
-                       "merged": found["merged"]}
+                       "merged": found["merged"], "tied": tied}
     return made
 
 
@@ -15763,12 +15770,12 @@ def _git_look() -> int:
 
 def _git_has_branch(card: dict) -> bool:
     """Whether a branch is tied to the card: its branch property names one, or
-    the last look at its project's git saw one named for it. Callers hold
-    _lock."""
+    a look at its project's git since the board started saw one named for it,
+    deleted since or not. Callers hold _lock."""
     if (_card_prop(card, "branch") or {}).get("value"):
         return True
     seen = _git_seen.get(card.get("project", "facilitator"))
-    return bool(seen) and any(card["id"] in _git_tied(name, {card["id"]: ""}) for name in seen["branches"])
+    return bool(seen) and card["id"] in seen.get("tied", ())
 
 
 # ---- reminder history -------------------------------------------------------------
@@ -16325,6 +16332,14 @@ def _post_reply(q: Query, text: str):
         _link_refs(box, refs, linker, now, _card_ref_kinds(text, box["reply_short"]))
         if asked:
             _ask_links(box, refs, asked, now, linker)
+        # an operator that tells no turns (one older than 51) ends its turn with this reply: unless its list
+        # holds the card, nothing runs on it now, so it settles here (see events and rules)
+        picture = _live_work.get(lane)
+        if picture is not None and not picture.get("turnsTold") and bid not in picture.get("cards", ()):
+            _settle_checks(lane, picture, picture, [{"card": bid, "state": "ended"}])
+        # the turn that answered a rule's post is over now that every row of its reply is written
+        # (see the guards), unless work still runs on the card
+        _rule_turn_over(lane, bid)
         answer = {"ok": True, "replyId": box["reply_id"], "after": followed} if op else {"ok": True}
         if keep:
             answer["doing"] = True
@@ -16779,8 +16794,10 @@ def _post_live_work(q: Query, text: str):
         if last is not None and last["run"] == run and seq <= last["seq"]:
             return 200, {"ok": True, "stale": True}
         again = last is not None and last["run"] == run
+        # turnsTold: the operator tells the cards its turns are open on (51 and later); for one that does not,
+        # a card settles at the reply that ends its turn (_post_reply)
         _live_work[project] = {"run": run, "seq": seq, "at": _lane_now(), "cards": listed, "turns": set(turns),
-                               "n": last["n"] if again else 0}
+                               "turnsTold": "turns" in told, "n": last["n"] if again else 0}
         moved = _operator_events(project, events, _live_work[project])
         taken = []
         for b in _state["boxes"]:

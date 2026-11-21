@@ -812,6 +812,21 @@ class Operator(Base):
         self.assertEqual(self.types(self.live(events=[self.fact(4, "turn", "ended")])),
                          [("turn.ended", "m2"), ("card.settled", "m2")])
 
+    def test_for_an_operator_that_tells_no_turns_the_reply_that_ends_its_turn_settles_the_card(self):
+        self.live()                                     # an operator older than 51: cards alone, no turns
+        before = len(self.seen)
+        self.assertEqual(self.agent("POST", "/reply", "box=m2&agent=opus", b"Done.")[0], 200)
+        self.assertEqual(self.types([e for e in self.seen[before:] if e["type"] == "card.settled"]),
+                         [("card.settled", "m2")])
+        self.live(cards=["m2"])
+        before = len(self.seen)
+        self.agent("POST", "/reply", "box=m2&agent=opus", b"Started a worker.")
+        self.assertNotIn("card.settled", [e["type"] for e in self.seen[before:]], "its worker still runs")
+        self.live(turns=[])                             # one of 51 or later: the list says when the turn ends
+        before = len(self.seen)
+        self.agent("POST", "/reply", "box=m2&agent=opus", b"Again.")
+        self.assertNotIn("card.settled", [e["type"] for e in self.seen[before:]])
+
     def test_a_settled_sound_rule_rings_at_the_persons_turn(self):
         self.made("card.settled", card="m2", do="sound", sound="attention")
         self.live()
@@ -1002,28 +1017,52 @@ class Git(Base):
             S._git_look()
             self.assertEqual(read.call_count, 2, "demo is the paired server's lane: only the Mac's is read")
 
+    def press_done(self, bid="m2", agent=None):
+        """A move of the card to Done: the person's press on a page, or an agent's call."""
+        before = len(self.seen)
+        if agent is None:
+            self.assertEqual(self.page("POST", "/done", f"box={bid}")[0], 200)
+        else:
+            self.assertEqual(self.agent("POST", "/done", f"box={bid}&agent={agent}")[0], 200)
+        return self.seen[before:]
+
     def test_a_card_with_no_branch_is_done_by_the_persons_done_press_and_the_follow_up_goes_off(self):
         self.made("card.done", card="m2")
-        S._box("m2")["done"] = True
-        events = self.row("done", "m2", "")
+        events = self.press_done()
         self.assertEqual([(e["type"], e["data"].get("how")) for e in events if e["type"] == "card.done"],
                          [("card.done", "moved")])
         self.assertEqual(self.tick(), 1)
         self.assertIn("is done (moved)", self.texts()[0])
+
+    def test_an_agents_move_to_done_is_no_press_of_the_persons(self):
+        self.made("card.done", card="m2")
+        events = self.press_done(agent="opus")
+        self.assertEqual([e["type"] for e in events], ["card.moved"])
+        self.assertEqual(self.tick(), 0)
 
     def test_a_card_with_a_branch_is_not_done_by_the_persons_done_press(self):
         self.made("card.done", card="m2")
         self.look()
         self.branch("v0/m2-dots")
         self.look()
-        S._box("m2")["done"] = True
-        events = self.row("done", "m2", "")
+        events = self.press_done()
         self.assertEqual([e["type"] for e in events], ["card.moved"])
         self.assertEqual(self.tick(), 0)
         self.merge("v0/m2-dots")
         S._git_look()
         self.assertEqual(self.tick(), 1)
         self.assertIn("is done (merged)", self.texts()[0])
+
+    def test_a_branch_deleted_after_its_merge_still_keeps_the_persons_done_press_from_being_a_second_done(self):
+        self.made("card.done", card="m2", repeat=True)
+        self.look()
+        self.branch("v0/m2-dots")
+        self.look()
+        self.merge("v0/m2-dots")
+        self.assertEqual(self.look(), [("branch.merged", "m2", "v0/m2-dots"), ("card.done", "m2", "merged")])
+        self.git("branch", "-q", "-D", "v0/m2-dots")       # the worktree's clean-up after the merge
+        self.assertEqual(self.look(), [])
+        self.assertEqual([e["type"] for e in self.press_done()], ["card.moved"])
 
     def test_the_schedules_thread_looks_at_git_after_its_look_at_the_clock(self):
         with mock.patch.object(S, "_schedule_tick") as tick, mock.patch.object(S, "_git_look") as look, \
@@ -1114,6 +1153,19 @@ class Guards(Base):
             S._log("user", "m1", "hello")
             S._save()
         self.assertNotIn("facilitator", S._rule_turns)
+
+    def test_the_reply_that_answers_a_rules_post_is_the_turns_own_and_never_fires_that_rule(self):
+        S._live_work.clear()        # no operator list: the claim alone holds the turn
+        sid = self.made("card.replied", card="m1", repeat=True, text="Look again")
+        self.row("agent", "m1", "First answer")
+        self.assertEqual(self.tick(), 1)
+        self.claim()
+        before = len(self.seen)
+        self.assertEqual(self.agent("POST", "/reply", "box=m1&agent=opus", b"Looked again.")[0], 200)
+        replied = [e for e in self.seen[before:] if e["type"] == "card.replied"]
+        self.assertEqual([e["chain"] for e in replied], [1], "the reply is made inside the rule's turn")
+        self.assertEqual(self.ready(), [None], sid)
+        self.assertNotIn("facilitator", S._rule_turns, "and the turn is over with it")
 
     def test_the_turn_ends_with_the_reply_unless_work_runs_on_the_card(self):
         self.made("card.renamed", card="m2")
@@ -1248,8 +1300,7 @@ class Migration(Base):
 
     def test_a_waiting_follow_up_goes_off_when_the_card_is_done(self):
         self.write(self.old)
-        S._box("m2")["done"] = True
-        self.row("done", "m2")
+        self.assertEqual(self.page("POST", "/done", "box=m2")[0], 200)       # the person's Done press on a card with no branch
         self.assertEqual(self.tick(), 4, "the two already readied, and the two that waited")
         self.assertIn("Waiting one", " ".join(self.texts()))
         self.assertIn("Said it still waits", " ".join(self.texts()))
