@@ -323,6 +323,22 @@ Endpoints:
                                paused, resumed and cancelled with the schedule
                                calls. A body with no "on" is a reminder's (see
                                "events and rules" below)
+  GET  /rules?box=ID[&upcoming=N&from=T&to=T] -> the card's rules and
+                               reminders, as /schedules answers them, under
+                               rules
+  GET  /rules/all?project=P[&upcoming=N&from=T&to=T] -> the same for every card
+                               of the lane
+  GET  /rules/events -> the events a rule may wait on ("on"): their type,
+                               who sees them (the board, git or the operator),
+                               the filters each takes beside card and the
+                               words a rule reads, with the "if" checks and
+                               the sounds
+  GET  /rules/history?box=ID|project=P[&id=ID&limit=N&before=S] -> what
+                               happened to the card's or the lane's rules and
+                               reminders, as /schedules/history answers
+  POST /rule/pause|resume|cancel|snooze|edit?id=ID&box=ID -> as the same under
+                               /schedule (a rule is not edited or snoozed:
+                               cancel it and set another)
   POST /work-done?box=ID[&agent=NAME] -> no longer used: the board sees work
                                finish by itself (a card's branch merged, or
                                the person's Done press, for a follow-up; work
@@ -3880,6 +3896,8 @@ LANE_ROUTES = {
     "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/snooze": "box", "/schedule/edit": "box", "/schedules/all": "project",
     "/work-done": "box", "/crash": "box", "/worker-card": "project", "/worker-card/take": "project",
     "/live-work": "project", "/sound": "box",
+    "/rule": "box", "/rules": "box", "/rule/cancel": "box", "/rule/pause": "box", "/rule/resume": "box",
+    "/rule/snooze": "box", "/rule/edit": "box", "/rules/all": "project",
 }
 
 
@@ -13822,6 +13840,39 @@ def _get_schedules_all(q: Query, _):
                                for bid, title, s, waiting in rows]}
 
 
+def _rules_named(said):
+    """A schedules listing as the rules' calls answer it: the same rows under rules."""
+    if isinstance(said, dict) and "schedules" in said:
+        return {("rules" if k == "schedules" else k): v for k, v in said.items()}
+    return said
+
+
+def _get_rules(q: Query, _):
+    """GET /rules?box=ID: the card's rules and reminders (see events and rules), as GET /schedules
+    answers them with the rows under rules."""
+    status, said = _get_schedules(q, _)
+    return status, _rules_named(said)
+
+
+def _get_rules_all(q: Query, _):
+    """GET /rules/all?project=LANE: every rule and reminder on a lane's cards, as GET /schedules/all
+    answers them with the rows under rules."""
+    status, said = _get_schedules_all(q, _)
+    return status, _rules_named(said)
+
+
+def _get_rules_events(q: Query, _):
+    """GET /rules/events: the events a rule may wait on, what sees each, the filters it takes beside card,
+    and the words a rule uses for it (EVENT_TYPES), and what an if may check."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    return 200, {"ok": True, "events": [
+        {"type": kind, "seen": spec["seen"], "filters": ["card", *spec["filters"]],
+         "card": "any" if spec.get("any_only") else "an id or any", "rule": spec["rule"], "said": spec["said"]}
+        for kind, spec in EVENT_TYPES.items()],
+        "if": list(RULE_IF_NAMES), "do": ["remind", "sound"], "sounds": list(SOUND_LEVELS)}
+
+
 HISTORY_SHOWN = 50   # events a history read answers unless asked for another number
 HISTORY_SEQ = re.compile(r"[0-9]{1,15}")
 
@@ -22395,6 +22446,15 @@ ROUTES = [
     # as one locked transaction of their own (_run_state_request)
     Route("/schedule", _endpoint(_post_schedule, "text"), methods=["POST"]),
     Route("/rule", _endpoint(_post_rule, "text"), methods=["POST"]),
+    Route("/rule/cancel", _state_endpoint(_post_schedule_cancel, "text"), methods=["POST"]),
+    Route("/rule/pause", _state_endpoint(_post_schedule_pause, "text"), methods=["POST"]),
+    Route("/rule/snooze", _state_endpoint(_post_schedule_snooze, "text"), methods=["POST"]),
+    Route("/rule/resume", _state_endpoint(_post_schedule_resume, "text"), methods=["POST"]),
+    Route("/rule/edit", _endpoint(_post_schedule_edit, "text"), methods=["POST"]),
+    Route("/rules", _endpoint(_get_rules), methods=["GET"]),
+    Route("/rules/all", _endpoint(_get_rules_all), methods=["GET"]),
+    Route("/rules/events", _endpoint(_get_rules_events), methods=["GET"]),
+    Route("/rules/history", _endpoint(_get_schedules_history), methods=["GET"]),
     Route("/schedule/cancel", _state_endpoint(_post_schedule_cancel, "text"), methods=["POST"]),
     Route("/schedule/pause", _state_endpoint(_post_schedule_pause, "text"), methods=["POST"]),
     Route("/schedule/snooze", _state_endpoint(_post_schedule_snooze, "text"), methods=["POST"]),

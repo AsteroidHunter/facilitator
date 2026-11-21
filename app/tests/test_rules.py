@@ -43,6 +43,10 @@ the facilitator lane, m3 on demo's (a server's), the Mac in Phoenix.
             finish sound not marked is a card.settled sound rule, one marked is the sound_due it
             would have rung, a copy of the state file is taken first, the work-done marks stay as
             records, and a second start changes nothing
+  calls     GET /rules, /rules/all, /rules/events and /rules/history answer as the schedule calls do
+            with the rows under rules and the table of events; /rule/pause, resume, cancel, snooze and
+            edit work as the /schedule ones; the routes are on the lane table and the door's list; a
+            server's agent sets, reads and cancels rules on its own lane's cards only
   operator  the operator's facts, carried by the list of cards with work running (POST /live-work, so no
             second report), make worker and turn events each once by their n; a pause is not an end;
             card.settled when the person's turn comes with nothing running, not while a worker, a
@@ -1324,3 +1328,123 @@ class Migration(Base):
         status, got = self.agent("GET", "/schedules/history", "box=m1&id=r1")
         self.assertEqual(status, 200, got)
         self.assertIn(("changed", "carried over", "on"), [(e["event"], e["outcome"], e["kind"]) for e in got["events"]])
+
+
+class Calls(Base):
+    def test_rules_lists_the_cards_rules_and_reminders_under_rules(self):
+        sid = self.made("card.renamed", card="m2")
+        self.schedule({"text": "A reminder", "every": "1 day"})
+        status, said = self.agent("GET", "/rules", "box=m1")
+        self.assertEqual(status, 200, said)
+        self.assertNotIn("schedules", said)
+        self.assertEqual(sorted(r["id"] for r in said["rules"]), sorted([sid, "r2"]))
+        rule = next(r for r in said["rules"] if r["id"] == sid)
+        self.assertEqual((rule["on"], rule["card"]), ("card.renamed", "m2"))
+        self.assertIn("When card m2", rule["words"])
+        self.assertEqual(self.agent("GET", "/rules", "")[0], 400)
+        self.assertEqual(self.agent("GET", "/rules", "box=m99")[0], 400)
+
+    def test_rules_all_lists_a_lanes_rules_with_their_cards(self):
+        self.made("card.renamed", card="m2")
+        self.made("card.created", box="m2", card="any")
+        status, said = self.agent("GET", "/rules/all", "project=facilitator")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(sorted((r["box"], r["on"]) for r in said["rules"]),
+                         [("m1", "card.renamed"), ("m2", "card.created")])
+        self.assertEqual(self.agent("GET", "/rules/all", "project=nowhere")[0], 400)
+
+    def test_the_events_table_names_each_type_with_its_filters(self):
+        status, said = self.agent("GET", "/rules/events")
+        self.assertEqual(status, 200, said)
+        self.assertEqual([e["type"] for e in said["events"]], list(S.EVENT_TYPES))
+        moved = next(e for e in said["events"] if e["type"] == "card.moved")
+        self.assertEqual((moved["filters"], moved["seen"]), (["card", "to", "by"], "board"))
+        created = next(e for e in said["events"] if e["type"] == "card.created")
+        self.assertEqual(created["card"], "any")
+        self.assertEqual({e["seen"] for e in said["events"]}, {"board", "git", "operator"})
+        self.assertEqual((said["if"], said["do"]), (["section", "status", "branch"], ["remind", "sound"]))
+        self.assertEqual(self.page("GET", "/rules/events")[0], 403)
+
+    def test_the_history_is_the_schedule_history(self):
+        sid = self.made("card.renamed", card="m2")
+        status, said = self.agent("GET", "/rules/history", "box=m1")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(said["events"], self.agent("GET", "/schedules/history", "box=m1")[1]["events"])
+        self.assertEqual([(e["event"], e["id"]) for e in said["events"]], [("set", sid)])
+
+    def test_pause_resume_cancel_and_the_refusals_work_as_the_schedule_calls(self):
+        sid = self.made("card.renamed", card="m2")
+        self.assertEqual(self.agent("POST", "/rule/pause", f"id={sid}&box=m1")[1]["paused"], True)
+        self.assertEqual(self.agent("POST", "/rule/resume", f"id={sid}&box=m1")[1]["paused"], False)
+        status, said = self.agent("POST", "/rule/edit", f"id={sid}&box=m1", json.dumps({"text": "x"}).encode())
+        self.assertEqual(status, 400)
+        self.assertIn("cancelling it and setting another", said["error"])
+        status, said = self.agent("POST", "/rule/snooze", f"id={sid}&box=m1", json.dumps({"for": "1 hour"}).encode())
+        self.assertEqual(status, 400)
+        self.assertIn("waits on an event", said["error"])
+        self.assertEqual(self.agent("POST", "/rule/cancel", f"id={sid}&box=m1")[0], 200)
+        self.assertEqual(self.kept(), [])
+
+    def test_a_reminder_is_set_and_changed_through_the_rule_calls_too(self):
+        status, said = self.agent("POST", "/rule", "box=m1&agent=opus", json.dumps(
+            {"text": "Look", "at": "2026-11-04T09:00"}).encode())
+        self.assertEqual(status, 200, said)
+        rid = said["id"]
+        status, said = self.agent("POST", "/rule/edit", f"id={rid}&box=m1", json.dumps({"text": "Look again"}).encode())
+        self.assertEqual((status, said["edited"]), (200, True), said)
+
+    def test_the_routes_are_on_the_lane_table_and_the_doors_list(self):
+        operator_link = ts.operator_link
+        posts = ("/rule", "/rule/cancel", "/rule/pause", "/rule/resume", "/rule/edit", "/rule/snooze")
+        gets = {"/rules": "box", "/rules/all": "project", "/rules/history": "own", "/rules/events": "own"}
+        for route in posts:
+            self.assertEqual(operator_link.AGENT_ROUTES[("POST", route)], "box", route)
+            self.assertIn(route, operator_link.KNOWN_ROUTES)
+        for route, how in gets.items():
+            self.assertEqual(operator_link.AGENT_ROUTES[("GET", route)], how, route)
+        for route in (*posts, "/rules", "/rules/all"):
+            self.assertIn(route, S.LANE_ROUTES, route)
+        have = {(r.path, tuple(sorted(r.methods - {"HEAD"}))) for r in S.ROUTES if hasattr(r, "path")}
+        for route in posts:
+            self.assertIn((route, ("POST",)), have, route)
+        for route in gets:
+            self.assertIn((route, ("GET",)), have, route)
+
+
+class Door(Base):
+    def setUp(self):
+        super().setUp()
+        remote_dir = self.dir / "remote"
+        remote_dir.mkdir()
+        server_key = ts.operator_link.new_key()
+        ts.operator_link.Store(remote_dir).save_servers([
+            {"id": "lab", "name": "Lab box", "home": "/home/you", "top": "/home/you",
+             "key": ts.operator_link.digest(server_key)}])
+        S._remote = ts.operator_link.Remote(remote_dir, ts.ROOT.parent)
+        S._remote.reload()
+        self.key = S._remote.mint("demo", "lab")
+        self.gate = ts.operator_link.RemoteGate(self.app, S._RemoteBoard(), routes=self.app)
+
+    door = ts.Lanes.door
+
+    def test_a_servers_agent_sets_reads_and_cancels_rules_on_its_own_lanes_cards_only(self):
+        body = json.dumps({"on": "card.renamed", "do": "sound", "sound": "gentle", "repeat": True}).encode()
+        status, said = self.door("POST", "/rule", "box=m3&agent=claude", body)
+        self.assertEqual(status, 200, said)
+        sid = said["id"]
+        self.assertEqual(self.door("POST", "/rule", "box=m1&agent=claude", body)[0], 403, "another lane's card")
+        status, said = self.door("POST", "/rule", "box=m3&agent=claude", json.dumps(
+            {"on": "card.done", "card": "m2", "text": "x", "latest": LATEST}).encode())
+        self.assertEqual(status, 403)
+        self.assertIn("another project's card", said["error"])
+        status, said = self.door("GET", "/rules", "box=m3")
+        self.assertEqual((status, [r["id"] for r in said["rules"]]), (200, [sid]))
+        self.assertEqual(self.door("GET", "/rules", "box=m1")[0], 403)
+        self.assertEqual(self.door("GET", "/rules/all", "project=demo")[0], 200)
+        self.assertEqual(self.door("GET", "/rules/all", "project=facilitator")[0], 403)
+        status, said = self.door("GET", "/rules/events", "")
+        self.assertEqual((status, len(said["events"])), (200, len(S.EVENT_TYPES)))
+        self.assertEqual(self.door("GET", "/rules/history", "box=m3")[0], 200)
+        self.assertEqual(self.door("POST", "/rule/pause", f"id={sid}&box=m3")[0], 200)
+        self.assertEqual(self.door("POST", "/rule/cancel", f"id={sid}&box=m3")[0], 200)
+        self.assertEqual(self.door("POST", "/rule/cancel", f"id={sid}&box=m1")[0], 403)
