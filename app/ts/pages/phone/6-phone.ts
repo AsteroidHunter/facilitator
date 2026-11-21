@@ -3200,7 +3200,15 @@ function dropList(px: number){
   listDrop = +px.toFixed(2);
   for (const el of [cardPane, tikwin, tickets]) el.style.setProperty("--list-drop", listDrop + "px");
 }
+// the margin left of a ticket, from the screen's edge to the drawer's: where the drawer is laid, less
+// the shift its run puts on it, so it holds while the drawer moves
+let pinMargin = -1;
+function fitPinMargin(){
+  const m = +(tickets.getBoundingClientRect().left - new DOMMatrix(getComputedStyle(tickets).transform).m41).toFixed(2);
+  if (m !== pinMargin){ pinMargin = m; page.style.setProperty("--pin-margin", m + "px"); }
+}
 function fitList(now?: boolean){
+  fitPinMargin();
   // shut or on the move: it fits as it comes on show, or once it is out and at rest
   if (!now && (!tickets.classList.contains("drawer-settled") || listPlay.some(a => a.playState === "running"))) return;
   const room = Math.round(document.body.clientHeight * LIST_DROP);
