@@ -27,6 +27,12 @@ the facilitator lane, m3 on demo's (a server's), the Mac in Phoenix.
   manage    pause holds a ready rule, cancel takes one away, snooze and edit are
             refused in words
   restart   a rule and its ready marker are read back from the file
+  git       on a scratch repository: a branch named with the card id (or named in the card's branch
+            property) merged into the checked out branch makes branch.merged and card.done, by a
+            merge commit, a fast-forward, a branch deleted after its merge, or a branch made and
+            merged between two looks; another card's id and a plain number never match; a first
+            look, a detached HEAD, a git that fails, and a project with no waiting rule make none;
+            a card with no branch is done by the person's Done press and one with a branch is not
   operator  the operator's facts, carried by the list of cards with work running (POST /live-work, so no
             second report), make worker and turn events each once by their n; a pause is not an end;
             card.settled when the person's turn comes with nothing running, not while a worker, a
@@ -37,6 +43,8 @@ the facilitator lane, m3 on demo's (a server's), the Mac in Phoenix.
 """
 
 import json
+import shutil
+import subprocess
 import sys
 import time
 import unittest
@@ -160,13 +168,14 @@ class Events(Base):
             S._log("park", "m2", "")
             S._log("done", "m1", "")        # another card's move stays its own
             S._save()
-        self.assertEqual([(e["subject"], e["data"]["to"]) for e in self.seen], [("m2", "deferred"), ("m1", "doing")])
+        self.assertEqual([(e["subject"], e["data"]["to"]) for e in self.seen], [("m2", "deferred"), ("m1", "doing")],
+                         "and no card.done for a card that did not end in Done")
 
     def test_a_person_and_an_agent_are_named_as_who_acted(self):
         self.assertEqual(self.page("POST", "/done", "box=m2")[0], 200)
         self.assertEqual(self.agent("POST", "/props", "box=m2&status=building&agent=opus")[0], 200)
         self.assertEqual([(e["type"], e["actor"]) for e in self.seen],
-                         [("card.moved", "person"), ("card.property", "opus")])
+                         [("card.moved", "person"), ("card.done", "person"), ("card.property", "opus")])
 
     def test_a_save_that_fails_makes_none_and_gives_the_number_back(self):
         sid = self.made("card.renamed", card="m2")
@@ -797,3 +806,213 @@ class Operator(Base):
         self.live(events=[self.fact(2, "turn", "ended")])
         self.assertEqual(self.tick(), 1)
         self.assertEqual(S._box("m1").get("rang", {}).get("level"), "attention")
+
+
+class Git(Base):
+    """Merges seen in a scratch repository made inside the test's own folder."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.dir / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "premain")
+        self.commit("first")
+        S._git_seen.clear()
+        S._git_said.clear()
+        self.pwds = mock.patch.object(S, "_lane_pwds", lambda: {"facilitator": str(self.repo), "demo": "/nowhere"})
+        self.pwds.start()
+
+    def tearDown(self):
+        self.pwds.stop()
+        S._git_seen.clear()
+        super().tearDown()
+
+    def git(self, *args):
+        done = subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t.t",
+                               "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def commit(self, name):
+        (self.repo / f"{name}.txt").write_text(name)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", name)
+
+    def branch(self, name, files=("work",)):
+        self.git("checkout", "-q", "-b", name)
+        for f in files:
+            self.commit(f"{name.replace('/', '-')}-{f}")
+        self.git("checkout", "-q", "premain")
+
+    def look(self):
+        before = len(self.seen)
+        S._git_look()
+        return [(e["type"], e["subject"], e["data"].get("how") or e["data"].get("branch")) for e in self.seen[before:]]
+
+    def merge(self, name, ff=False):
+        self.git("merge", "-q", "--ff" if ff else "--no-ff", "-m", f"Merge branch '{name}' into premain", name)
+
+    def test_a_merge_of_a_branch_named_with_the_card_id_makes_branch_merged_and_card_done(self):
+        self.made("card.done", card="m2")
+        self.assertEqual(self.look(), [], "a first look keeps what it saw")
+        self.branch("v0/m2-dots")
+        self.assertEqual(self.look(), [])
+        self.merge("v0/m2-dots")
+        self.assertEqual(self.look(), [("branch.merged", "m2", "v0/m2-dots"), ("card.done", "m2", "merged")])
+        merged = next(e for e in self.seen if e["type"] == "branch.merged")
+        self.assertEqual((merged["actor"], merged["data"]["into"], merged["data"]["title"]),
+                         ("git", "premain", "Second card"))
+        self.assertEqual(len(merged["data"]["commit"]), 8)
+        self.assertEqual(self.look(), [], "once")
+        self.assertEqual(S._box("m1")["schedules"][0]["ready"]["why"], "event")
+
+    def test_a_branch_merged_before_the_first_look_is_no_news(self):
+        self.branch("v0/m2-old")
+        self.merge("v0/m2-old")
+        self.made("card.done", card="m2")
+        self.assertEqual(self.look(), [])
+        self.assertEqual(self.look(), [])
+
+    def test_a_fast_forward_merge_is_seen(self):
+        self.made("branch.merged", card="m2", do="sound", repeat=True)
+        self.look()
+        self.branch("v0/m2-ff")
+        self.look()
+        self.merge("v0/m2-ff", ff=True)
+        self.assertEqual(self.look(), [("branch.merged", "m2", "v0/m2-ff"), ("card.done", "m2", "merged")])
+
+    def test_a_branch_deleted_after_its_merge_is_still_seen_when_the_look_comes_late(self):
+        self.made("card.done", card="m2")
+        self.branch("v0/m2-gone")
+        self.look()
+        self.merge("v0/m2-gone", ff=True)
+        self.git("branch", "-q", "-d", "v0/m2-gone")
+        self.assertEqual(self.look(), [("branch.merged", "m2", "v0/m2-gone"), ("card.done", "m2", "merged")])
+
+    def test_a_branch_made_and_merged_between_two_looks_is_seen_from_the_merge_commit(self):
+        self.made("card.done", card="m2")
+        self.look()
+        self.branch("v0/m2-quick")
+        self.merge("v0/m2-quick")
+        self.git("branch", "-q", "-d", "v0/m2-quick")
+        self.assertEqual(self.look(), [("branch.merged", "m2", "v0/m2-quick"), ("card.done", "m2", "merged")])
+
+    def test_another_cards_id_and_a_longer_id_never_match(self):
+        self.made("card.done", card="m2")
+        self.look()
+        names = ("v0/m20-x", "v0/m1-x", "v0/xm2-y", "v0/2-plain", "v0/m2x")
+        for name in names:
+            self.branch(name)
+        self.look()
+        for name in names:
+            self.merge(name)
+        self.assertEqual(self.look(), [("branch.merged", "m1", "v0/m1-x"), ("card.done", "m1", "merged")],
+                         "only m1's own id is in a name: m2 saw none of them")
+        self.assertEqual(self.ready(), [None])
+
+    def test_a_plain_number_card_id_is_never_matched_in_a_branch_name(self):
+        with S._lock:
+            S._box("m2")["id"] = "2"
+            S._save()
+        self.made("card.done", card="2")
+        self.look()
+        self.branch("v0/2-plain")
+        self.merge("v0/2-plain")
+        self.assertEqual(self.look(), [])
+
+    def test_the_cards_branch_property_ties_a_branch_with_no_id_in_its_name(self):
+        self.assertEqual(self.agent("POST", "/props", "box=m2&branch=feature%2Fdots&agent=opus")[0], 200)
+        self.made("card.done", card="m2")
+        self.look()
+        self.branch("feature/dots")
+        self.look()
+        self.merge("feature/dots")
+        self.assertEqual(self.look(), [("branch.merged", "m2", "feature/dots"), ("card.done", "m2", "merged")])
+
+    def test_a_merge_of_the_main_line_into_a_branch_is_no_merge_into_the_main_line(self):
+        self.made("card.done", card="m2")
+        self.look()
+        self.branch("v0/m2-keep")
+        self.git("checkout", "-q", "v0/m2-keep")
+        self.commit("more")
+        self.git("checkout", "-q", "premain")
+        self.commit("on-premain")
+        self.git("checkout", "-q", "v0/m2-keep")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge branch 'premain' into v0/m2-keep", "premain")
+        self.git("checkout", "-q", "premain")
+        self.assertEqual(self.look(), [])
+
+    def test_a_detached_head_waits_and_says_so_once(self):
+        self.made("card.done", card="m2")
+        self.look()
+        self.branch("v0/m2-dots")
+        self.git("checkout", "-q", "--detach")
+        with mock.patch.object(S, "_info") as info:
+            self.assertEqual(self.look(), [])
+            self.assertEqual(self.look(), [])
+        self.assertEqual([c.kwargs.get("outcome") for c in info.call_args_list if c.args[:1] == ("git",)], ["detached"])
+        self.git("checkout", "-q", "premain")
+        self.merge("v0/m2-dots")
+        self.assertEqual(self.look(), [("branch.merged", "m2", "v0/m2-dots"), ("card.done", "m2", "merged")])
+
+    def test_a_git_that_fails_or_hangs_skips_the_look_and_is_written_down_once(self):
+        self.made("card.done", card="m2")
+        self.look()
+        self.branch("v0/m2-dots")
+        self.merge("v0/m2-dots")
+        with mock.patch.object(S.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 5)), \
+                mock.patch.object(S, "_info") as info:
+            self.assertEqual(self.look(), [])
+            self.assertEqual(self.look(), [])
+        self.assertEqual(len([c for c in info.call_args_list if c.args[:1] == ("git",)]), 1)
+        self.assertEqual(self.look(), [("branch.merged", "m2", "v0/m2-dots"), ("card.done", "m2", "merged")],
+                         "the next look that works sees it")
+
+    def test_a_folder_that_is_no_repository_makes_nothing(self):
+        shutil.rmtree(self.repo / ".git")
+        self.made("card.done", card="m2")
+        self.assertEqual(self.look(), [])
+
+    def test_only_a_project_with_a_waiting_rule_is_read_and_a_servers_never(self):
+        with mock.patch.object(S, "_git_read", return_value=None) as read:
+            S._git_look()
+            self.assertEqual(read.call_count, 0, "no rule waits")
+            self.made("card.renamed", card="m2")
+            S._git_look()
+            self.assertEqual(read.call_count, 0, "not a merge rule")
+            self.made("card.done", card="m2")
+            S._git_look()
+            self.assertEqual(read.call_count, 1)
+            self.made("card.done", card="m3", box="m3")
+            S._git_look()
+            self.assertEqual(read.call_count, 2, "demo is the paired server's lane: only the Mac's is read")
+
+    def test_a_card_with_no_branch_is_done_by_the_persons_done_press_and_the_follow_up_goes_off(self):
+        self.made("card.done", card="m2")
+        S._box("m2")["done"] = True
+        events = self.row("done", "m2", "")
+        self.assertEqual([(e["type"], e["data"].get("how")) for e in events if e["type"] == "card.done"],
+                         [("card.done", "moved")])
+        self.assertEqual(self.tick(), 1)
+        self.assertIn("is done (moved)", self.texts()[0])
+
+    def test_a_card_with_a_branch_is_not_done_by_the_persons_done_press(self):
+        self.made("card.done", card="m2")
+        self.look()
+        self.branch("v0/m2-dots")
+        self.look()
+        S._box("m2")["done"] = True
+        events = self.row("done", "m2", "")
+        self.assertEqual([e["type"] for e in events], ["card.moved"])
+        self.assertEqual(self.tick(), 0)
+        self.merge("v0/m2-dots")
+        S._git_look()
+        self.assertEqual(self.tick(), 1)
+        self.assertIn("is done (merged)", self.texts()[0])
+
+    def test_the_schedules_thread_looks_at_git_after_its_look_at_the_clock(self):
+        with mock.patch.object(S, "_schedule_tick") as tick, mock.patch.object(S, "_git_look") as look, \
+                mock.patch.object(S, "_schedule_wait", return_value=True):
+            S._schedule_clock()
+        self.assertEqual((tick.call_count, look.call_count), (1, 1))

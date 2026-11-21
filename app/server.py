@@ -14407,6 +14407,7 @@ def _schedule_clock() -> None:
     while True:
         try:
             _schedule_tick()
+            _git_look()
         except Exception as error:
             if type(error).__name__ not in said:
                 said.add(type(error).__name__)
@@ -15122,8 +15123,14 @@ def _note_row_event(kind: str, bid: str, text: str, fields: dict, lane: str | No
             # several moves of one card in one save make one event: where it ended
             prior["data"]["to"] = to
             prior["actor"] = actor or _acting.get()
-            return
-        _event_make("card.moved", bid, {"title": title, "to": to}, lane, actor)
+        else:
+            _event_make("card.moved", bid, {"title": title, "to": to}, lane, actor)
+        # a card with no branch has no fact but the person's own Done press (see merges seen in git): its card.done,
+        # kept only while the card ends the save in Done
+        _events_due[:] = [e for e in _events_due if not (e["type"] == "card.done" and e["subject"] == bid
+                                                         and e["data"].get("how") == "moved")]
+        if to == "done" and not _git_has_branch(card):
+            _event_make("card.done", bid, {"title": title, "how": "moved"}, lane, actor)
     elif kind == "title":
         _event_make("card.renamed", bid, {"title": text}, lane, actor)
     elif kind == "agent":
@@ -15616,6 +15623,210 @@ def _rule_fire(box: dict, s: dict, now: float) -> bool:
     _info("schedule", bid, outcome="posted", id=s["id"], rule=s["on"], repeat=bool(s.get("repeat")),
           followUp=why, late=round(now - due))
     return True
+
+
+# ---- merges seen in git -----------------------------------------------------------
+# The board reads a project's git for itself (see events and rules): no agent
+# call and no hook in the repository. On the schedules' look (every
+# SCHEDULE_CHECK_EVERY seconds), and only for a project of this Mac where some
+# rule waits on branch.merged or card.done (_git_watched), the folder's checked
+# out branch is the main line (git symbolic-ref; none in a detached HEAD, which
+# waits), every branch tip is read with one for-each-ref, and the branches
+# already merged into the main line with another. What the board kept of the
+# last look (_git_seen: the main line's name and tip, every branch tip, and
+# which branches were merged) is compared: a branch that was not merged and is
+# now, whether it still exists or was deleted after the merge (its kept tip is
+# tested against the main line), and a branch named in the subject of a merge
+# commit that came since (a branch made and merged between two looks), each is
+# a branch.merged for the card it belongs to and a card.done (how: merged) for
+# it. A project's first look, and one after the main line changed, only keeps
+# what it saw: a branch merged before then is no news. The git commands run
+# with the board's lock free and a short timeout; one that fails or hangs skips
+# the project for that look, written down once for each kind of failure.
+#
+# A branch belongs to a card when its name holds the card's id as a whole word
+# (m1234 in v0/m1234-audio-kept, not in v0/m12345-x), among the cards of the
+# project, or when the card's branch property names it. A card whose id is a
+# plain number is never matched in branch names. A card with no branch tied to
+# it (none in its property, none seen in git) is done by the person's own Done press,
+# which makes its card.done (how: moved); one with a branch only by the merge.
+GIT_TIMEOUT = 5            # seconds one git command may take
+GIT_MERGES_MAX = 200       # merge commits one look reads the subjects of
+GIT_MERGE_SUBJECT = re.compile(r"Merge (?:remote-tracking )?branch '([^']+)'(?: of \S+)?(?: into (\S+))?")
+_git_seen: dict = {}       # lane -> {"main", "tip", "branches": {name: tip}, "merged": [names]}, under _lock; runtime
+_git_said: set = set()     # the kinds of git failure written down already
+
+
+def _branch_card_ids(branch: str) -> list:
+    """The words a branch name is made of, lower case: the card ids it may hold."""
+    return [w for w in re.split(r"[^0-9A-Za-z]+", branch.lower()) if w]
+
+
+def _git_tied(branch: str, cards: dict) -> list:
+    """The ids of the cards (id -> the card's branch property) a branch belongs
+    to: its name holds the id as a whole word (never a plain number), or the
+    property names it."""
+    words = set(_branch_card_ids(branch))
+    return sorted({bid for bid, prop in cards.items()
+                   if (bid.lower() in words and not bid.isdigit()) or (prop and prop == branch)})
+
+
+def _git_cards(lane: str) -> dict:
+    """The lane's cards as the tie reads them: id -> branch property ("" for
+    none). The Bin's cards are left out. Callers hold _lock."""
+    return {b["id"]: (_card_prop(b, "branch") or {}).get("value", "") for b in _state["boxes"]
+            if b.get("project", "facilitator") == lane}
+
+
+def _git_watched() -> dict:
+    """The projects whose git is read now: lane -> its folder, for each project
+    on this Mac with a rule waiting on branch.merged or card.done, on a card of
+    the board or in the Bin. Callers hold _lock."""
+    lanes = {}
+    for carrier in itertools.chain(_state["boxes"], (e["card"] for e in _bin_entries())):
+        for s in _card_schedules(carrier):
+            if s["kind"] != "on" or s["on"] not in ("branch.merged", "card.done"):
+                continue
+            lane = carrier.get("project", "facilitator")
+            if s["card"] != "any":
+                other = _followup_card(s["card"])
+                lane = other.get("project", "facilitator") if other is not None else lane
+            lanes[lane] = None
+    pwds = _lane_pwds()
+    return {lane: pwds[lane] for lane in lanes if lane in pwds and not _lane_server(lane)}
+
+
+def _git_out(git: str, folder: str, *args: str) -> str | None:
+    """One git command's output in the folder, read only, or None when it
+    failed. A failure or a hang is written down once for each kind."""
+    try:
+        done = subprocess.run([git, "-C", folder, "--no-optional-locks", *args], capture_output=True, text=True,
+                              errors="replace", timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as error:
+        kind = type(error).__name__
+        if kind not in _git_said:
+            _git_said.add(kind)
+            _info("git", outcome="failed", reason=kind)
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout
+
+
+def _git_read(folder: str, prior: dict | None) -> dict | None:
+    """What one look at a folder's git finds: {"main": the checked out branch
+    ("" for a detached HEAD), "tip", "branches", "merged", "vanished" (the
+    names of the branches kept that are gone and were merged, with the tip
+    kept), "subjects" ((commit, branch) of each merge commit since the last
+    look that names a branch merged into the main line)}; None when git cannot
+    be run or answers nothing sensible. Takes no lock."""
+    import mac_tools
+    git = mac_tools.real_git()
+    if git is None:
+        return None
+    head = _git_out(git, folder, "symbolic-ref", "--short", "-q", "HEAD")
+    if head is None:
+        # exit 1 is a detached HEAD; anything else is not a repository or a git that failed
+        return {"main": "", "tip": "", "branches": {}, "merged": [], "vanished": {}, "subjects": []} \
+            if _git_out(git, folder, "rev-parse", "--git-dir") is not None else None
+    main = head.strip()
+    refs = _git_out(git, folder, "for-each-ref", "--format=%(refname:short)%00%(objectname)", "refs/heads")
+    if refs is None or not main:
+        return None
+    branches = dict(line.split("\0", 1) for line in refs.splitlines() if "\0" in line)
+    if main not in branches:
+        return None
+    merged = _git_out(git, folder, "for-each-ref", f"--merged={main}", "--format=%(refname:short)", "refs/heads")
+    if merged is None:
+        return None
+    tip = branches[main]
+    found = {"main": main, "tip": tip, "branches": branches, "merged": [m for m in merged.split("\n") if m],
+             "vanished": {}, "subjects": []}
+    if prior is not None and prior["main"] == main:
+        for name, kept in prior["branches"].items():
+            if name != main and name not in branches and name not in prior["merged"] and \
+                    _git_out(git, folder, "merge-base", "--is-ancestor", kept, tip) is not None:
+                found["vanished"][name] = kept
+        if prior["tip"] != tip and _git_out(git, folder, "merge-base", "--is-ancestor", prior["tip"], tip) is not None:
+            log = _git_out(git, folder, "log", "--merges", f"--max-count={GIT_MERGES_MAX}", "--format=%H%x00%s",
+                           f"{prior['tip']}..{tip}")
+            for line in (log or "").splitlines():
+                sha, _, subject = line.partition("\0")
+                named = GIT_MERGE_SUBJECT.match(subject)
+                if named and named[2] in (None, main):
+                    found["subjects"].append((sha, named[1]))
+    return found
+
+
+def _git_apply(lane: str, found: dict) -> int:
+    """A look's findings made into events and kept for the next look; how many
+    events. A first look, one after the main line changed and one of a
+    detached HEAD make none. Caller holds _lock and saves."""
+    if not found["main"]:
+        if "detached" not in _git_said:
+            _git_said.add("detached")
+            _info("git", outcome="detached", lane=lane)
+        return 0
+    _git_said.discard("detached")
+    prior = _git_seen.get(lane)
+    cards = _git_cards(lane)
+    made = 0
+    if prior is not None and prior["main"] == found["main"]:
+        merged_now = {}
+        was = set(prior["merged"])
+        for name in found["merged"]:
+            if name != found["main"] and name not in was and name in prior["branches"]:
+                merged_now[name] = found["tip"]
+        for name, kept in found["vanished"].items():
+            merged_now[name] = kept
+        for sha, name in found["subjects"]:
+            merged_now.setdefault(name, sha)
+        for name in sorted(merged_now):
+            for bid in _git_tied(name, cards):
+                card = _box(bid)
+                data = {"title": card.get("title", ""), "branch": name, "into": found["main"],
+                        "commit": merged_now[name][:8]}
+                _event_make("branch.merged", bid, data, lane, "git")
+                _event_make("card.done", bid, {"title": card.get("title", ""), "how": "merged"}, lane, "git")
+                made += 2
+    _git_seen[lane] = {"main": found["main"], "tip": found["tip"], "branches": found["branches"],
+                       "merged": found["merged"]}
+    return made
+
+
+def _git_look() -> int:
+    """One look at the git of every project a rule waits a merge in (see merges
+    seen in git): the commands run with the lock free, the findings are
+    applied under it and saved when they made events. Answers how many events.
+    The schedules' thread calls it after each look at the clock; a test calls
+    it by hand."""
+    with _lock:
+        watched = _git_watched()
+        priors = {lane: _git_seen.get(lane) for lane in watched}
+    made = 0
+    for lane, folder in sorted(watched.items()):
+        found = _git_read(folder, priors[lane])
+        if found is None:
+            continue
+        with _lock:
+            try:
+                taken = _git_apply(lane, found)
+                if taken:
+                    _save()
+                made += taken
+            except SaveFailed:
+                _git_seen.pop(lane, None)       # the disk refused: the next look reads it all again
+    return made
+
+
+def _git_has_branch(card: dict) -> bool:
+    """Whether a branch is tied to the card: its branch property names one, or
+    the last look at its project's git saw one named for it. Callers hold
+    _lock."""
+    if (_card_prop(card, "branch") or {}).get("value"):
+        return True
+    seen = _git_seen.get(card.get("project", "facilitator"))
+    return bool(seen) and any(card["id"] in _git_tied(name, {card["id"]: ""}) for name in seen["branches"])
 
 
 # ---- reminder history -------------------------------------------------------------
