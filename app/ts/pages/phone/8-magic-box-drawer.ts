@@ -141,20 +141,25 @@ function phoneMagicLoad(id: string, rev: number, magic?: CardMagic){
     phoneMagicDraw(have);
   });
 }
-// an agent's page is drawn held (the view's hold), and made once the card has
-// settled (phoneMagicSoon)
+// a heavy agent's page (PB_HEAVY) is drawn held (the view's hold), and made
+// once the card has settled (phoneMagicSoon). a light one is made at once, as
+// every page was: it has loaded long before a next swipe could start, and the
+// box comes out at its own height with the page drawn in it
 function phoneMagicDraw(have: MagicFetch){
-  PB.view.draw(have.box!, have.seen, true);
+  const box = have.box!;
+  PB.view.draw(box, have.seen, box.kind === "html" && (box.html || "").length > PB_HEAVY);
   phoneMagicShows(have.seen);
   PB.drawn = true;
   phoneMagicFit();
   phoneMagicSoon(phoneMagicOut());
 }
-// an agent's page is made once the card on show has settled, never on a
+// a heavy agent's page is made once the card on show has settled, never on a
 // swipe's path. on the phone (WebKit) the box's frame runs on this page's own
 // thread, so the page's parse, its styles, its fonts and pictures and its
 // script hold every touch until they are done: in the iPhone Simulator a page
-// whose script ran 850 ms held the card's next swipe 856 ms. it is made
+// whose script ran 850 ms held the card's next swipe 856 ms. heavy: a page
+// past PB_HEAVY characters, mostly pictures written into it, which took 40-75
+// ms in the Simulator at 340 KB and about 0.85 s on a phone. it is made
 // PB_SETTLE_MS after the card came on show or the last touch, whichever is
 // later, and every touch (a finger down, moving or lifted) puts it off again,
 // so a run of swipes through the cards never makes one. with the box out or
@@ -162,7 +167,7 @@ function phoneMagicDraw(have: MagicFetch){
 // finger is moving. a card left first never makes its page, and one left
 // while its page loads lets it go (keepLoaded, above). meanwhile the box,
 // which can come out at once, shows it is on its way (phoneMagicLoading)
-const PB_SETTLE_MS = 500;
+const PB_SETTLE_MS = 500, PB_HEAVY = 100000;
 let phoneMagicSettle = 0;
 function phoneMagicSoon(now?: boolean){
   if (phoneMagicSettle){ clearTimeout(phoneMagicSettle); phoneMagicSettle = 0; }

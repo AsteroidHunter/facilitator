@@ -2535,15 +2535,16 @@ test("a box not ready yet is held: the drawer never comes out tall and blank, an
 // the phone's box script on a card whose box holds an agent's page, with the
 // page's body coming when the test says (answer) and timers the test runs (due:
 // those waiting, by how long they were set for). a touch is fired at the window,
-// where the page hears it
-function phoneHeavyPage() {
+// where the page hears it. the page is heavy, past PB_HEAVY, unless it is given
+const HEAVY_HTML = "<p>a heavy page</p>" + "<!--" + "x".repeat(100000) + "-->";
+function phoneHeavyPage(html = HEAVY_HTML) {
   const p = phoneBoxScript(read("m.html"), { drawn: false });
   const { ctx } = p;
   ctx.lastState = { boxes: [{ id: "a", project: "p", done: false, magic: { open: true, rev: 1, kind: "html" } },
     { id: "b", project: "p", done: false }] };
   const answers: (() => void)[] = [];
   ctx.fetch = () => new Promise(r => {
-    answers.push(() => r({ ok: true, json: async () => ({ box: "a", rev: 1, kind: "html", html: "<p>a heavy page</p>" }) }));
+    answers.push(() => r({ ok: true, json: async () => ({ box: "a", rev: 1, kind: "html", html }) }));
   });
   const timers = new Map<number, { f: () => void; ms: number }>();
   let n = 0;
@@ -2572,7 +2573,7 @@ test("on the phone a card's page comes out at once, showing it is on its way, be
   await p.answer();
   assert.deepEqual(p.due(), [0]);
   p.run();
-  assert.deepEqual(p.pages.made.map(b => b.html), ["<p>a heavy page</p>"]);
+  assert.deepEqual(p.pages.made.map(b => b.html), [HEAVY_HTML]);
   assert.ok(p.boxClasses.has("loading"), "the box stopped showing its page on its way before the page had loaded");
   // the page says its word: the box shows it
   p.pages.loaded.add(p.PB.view.page);
@@ -2622,6 +2623,26 @@ test("on the phone a card's page is made only once the card has settled, so a sw
   p.tickets.classList.add("boxface");
   p.ctx.runMenu(p.tickets, 1);
   assert.deepEqual(p.due(), [0]);
+});
+
+test("on the phone a light page is made as its body comes, as every page was, so the box comes out at its own height", async () => {
+  const p = phoneHeavyPage("<p>a light page</p>");
+  p.ctx.select();
+  // before its body comes it is shown on its way, as a heavy one is
+  assert.ok(p.boxClasses.has("loading"));
+  await p.answer();
+  assert.deepEqual(p.pages.made.map(b => b.html), ["<p>a light page</p>"], "a light page waited for the card to settle");
+  assert.equal(p.draws[p.draws.length - 1][2], false);
+  assert.deepEqual(p.due(), [], "a light page set the card's settling going");
+  // a touch leaves it alone
+  p.touch("touchstart");
+  assert.deepEqual([p.pages.made.length, p.due()], [1, []]);
+  p.pages.loaded.add(p.PB.view.page);
+  p.pages.hooks!.loaded!();
+  assert.ok(!p.boxClasses.has("loading"));
+  // the line between them, in m.html
+  assert.match(read("m.html"), /const PB_SETTLE_MS = 500, PB_HEAVY = 100000;/);
+  assert.match(read("m.html"), /PB\.view\.draw\(box, have\.seen, box\.kind === "html" && \(box\.html \|\| ""\)\.length > PB_HEAVY\);/);
 });
 
 test("the Mac box's words can be selected and copied, and command+a picks only them", () => {
