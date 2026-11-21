@@ -17,7 +17,9 @@ test("the spinner's sheet rules carry no pixel number, no colour of their own an
   assert.doesNotMatch(rules, /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|color-mix\(/, "the spinner names a colour of its own");
   assert.doesNotMatch(rules, /--accent|purple|violet/i, "the spinner's rules use the accent");
   const used = new Set([...rules.matchAll(/var\((--[\w-]+)/g)].map(m => m[1]));
-  const allowed = new Set(["--cardspin-s", "--spin-fade", "--gentle", "--ink", "--mono", "--green"]);   // --green: the clock's working green (.cardspin.timed)
+  // --green: the clock's working green (.cardspin.timed). the rest are the clock's own seat in doing: its size, its lift and the marks' sizes and ink it is placed by
+  const allowed = new Set(["--cardspin-s", "--spin-fade", "--gentle", "--ink", "--mono", "--green", "--clock-size", "--clock-rsb", "--clock-lift",
+    "--bar-sq", "--chip-w", "--u", "--ink-dock-l", "--ink-dock-r", "--ink-moon-l", "--mass-dock", "--mass-moon"]);
   for (const name of used) assert.ok(allowed.has(name), `the spinner's rules use ${name}`);
   assert.match(rules, /\.cardspin\{[^}]*color:var\(--ink\)/, "the spinner is not in the ink colour");
   assert.match(rules, /\.cardspin::before\{[^}]*width:var\(--cardspin-s\); height:var\(--cardspin-s\);\s*font:600 var\(--cardspin-s\)\/var\(--cardspin-s\) var\(--mono\)/);
