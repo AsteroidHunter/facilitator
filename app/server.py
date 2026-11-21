@@ -250,11 +250,10 @@ Endpoints:
                                /wait's reminder_messages, and nothing is put on
                                the card (see "scheduled messages" below).
                                {"text": "...", "after": "m12", "latest":
-                               "2026-12-15T17:00"} sets a follow-up instead:
-                               it goes off when card m12's work is marked done
-                               (POST /work-done), or once at latest to say it
-                               is still waiting and goes on waiting (see
-                               "follow-ups" below). Only an agent asks this
+                               "2026-12-15T17:00"} is the old way to set a
+                               follow-up, answered as the rule it is now,
+                               {"on": "card.done", "card": "m12", "latest":
+                               ...} (see POST /rule). Only an agent asks this
   GET  /schedules?box=ID[&upcoming=N&from=T&to=T] -> the card's schedules,
                                each as set answers it plus its id, text, by,
                                made, paused, last run, misses, skips,
@@ -301,26 +300,64 @@ Endpoints:
   POST /schedule/edit?id=ID&box=ID -> body JSON with any of the fields POST
                                /schedule takes (null clears at, every, until or
                                count, and sound): its text, time, repeat, end or
-                               sound, keeping its id; a follow-up's are text
-                               and latest.
+                               sound, keeping its id; a rule is not edited:
+                               cancel it and set another.
                                Each of these names the card the schedule is
                                on, as cancel does
-  POST /work-done?box=ID[&agent=NAME] -> the agent working the card marks its
-                               work finished: kept on the card as workDone
-                               {ts, agent}, which GET /props reads, and every
-                               follow-up waiting on the card posts, and a
-                               sound the card asks for (POST /sound) is marked
-                               and rings when the done note reaches the person.
-                               Closing a card does not do this. Answers {ok,
-                               box, workDone, posted, later, sound}
+  POST /rule?box=ID[&agent=NAME] -> body JSON: a rule that waits on an event
+                               the board sees for itself, then posts to the
+                               card's agent or rings. {"on": "card.done",
+                               "card": "m12", "text": "...", "latest":
+                               "2026-12-15T17:00"} posts once when it comes
+                               and says at latest that it still waits;
+                               "repeat": true goes on; "do": "sound" with
+                               "sound": "gentle", "attention" or "urgent" rings
+                               instead of posting. "card" is an id or "any"
+                               (any card of this card's project; this card
+                               when left out), "to", "name", "value", "widget",
+                               "by", "into" and "how" filter the event, "if":
+                               {"section", "status", "branch"} checks the
+                               event's card (* any value, "" none). Answers as
+                               POST /schedule does, with words, the rule in the
+                               board's own words, to confirm it from. Listed,
+                               paused, resumed and cancelled with the schedule
+                               calls. A body with no "on" is a reminder's (see
+                               "events and rules" below)
+  GET  /rules?box=ID[&upcoming=N&from=T&to=T] -> the card's rules and
+                               reminders, as /schedules answers them, under
+                               rules
+  GET  /rules/all?project=P[&upcoming=N&from=T&to=T] -> the same for every card
+                               of the lane
+  GET  /rules/events -> the events a rule may wait on ("on"): their type,
+                               who sees them (the board, git or the operator),
+                               the filters each takes beside card and the
+                               words a rule reads, with the "if" checks and
+                               the sounds
+  GET  /rules/history?box=ID|project=P[&id=ID&limit=N&before=S] -> what
+                               happened to the card's or the lane's rules and
+                               reminders, as /schedules/history answers
+  POST /rule/pause|resume|cancel|snooze|edit?id=ID&box=ID -> as the same under
+                               /schedule (a rule is not edited or snoozed:
+                               cancel it and set another)
+  POST /work-done?box=ID[&agent=NAME] -> no longer used: the board sees work
+                               finish by itself (a card's branch merged, or
+                               the person's Done press, for a follow-up; work
+                               stopped and the answer in, for a finish sound).
+                               Answers {ok: true, ignored: true, box, why} and
+                               changes nothing, so an agent with the old
+                               instructions goes on without an error. An old
+                               mark stays on its card as workDone {ts, agent},
+                               which GET /props reads, as a record
   POST /sound?box=ID[&level=gentle|attention|urgent|off][&agent=NAME] -> the
                                agent working the card asks for a sound to play
-                               when its work is done (see "a sound when a
-                               card's work is done" below): gentle when no
-                               level is named, off takes the request away, and
-                               asking again changes the level. Kept on the
-                               card as sound {level, by, made}, which GET
-                               /props reads with rang {level, at}, the last
+                               when work on it stops and the answer is in (see
+                               "a sound when a card's work is done" below):
+                               gentle when no level is named, off takes the
+                               request away, and asking again changes the
+                               level. An alias that keeps the rule {"on":
+                               "card.settled", "do": "sound"} on the card;
+                               GET /props reads it as sound {level, by, made,
+                               marked, rule} with rang {level, at}, the last
                                time one rang. Answers {ok, box, sound, added},
                                or {ok, box, sound: null, removed} for off.
                                Only an agent asks this
@@ -393,7 +430,17 @@ Endpoints:
                                characters, made once per operator start,
                                "seq": a whole number from 1, counted per lane
                                within a run, "cards": [ids, at most 500; an
-                               empty list is none]}. Answers {"ok": true,
+                               empty list is none]}, and, for the rules
+                               (events and rules), the operator's facts of
+                               the same moment: "turns": [the cards a turn of
+                               the agent is open on, at most 500] and
+                               "events": [at most 200 of {"n": a whole number
+                               from 1, counted per lane within a run, "card",
+                               "what": "worker" or "turn", "state": "started"
+                               or "ended", "id": the worker's, "how": for a
+                               worker's end, finished, stopped or cut off}],
+                               an event whose n is not above the last taken
+                               being one already taken. Answers {"ok": true,
                                "cards": [the ids it took: cards of the lane on
                                the board, sorted]}, or {"ok": true, "stale":
                                true} for the same run with a seq no higher
@@ -2017,9 +2064,10 @@ Endpoints:
                                /progress were removed.
                                A first line asks for:: [[Title]] marks the card
                                as a question card about the card named: the
-                               open question shows in both readings as asks on
-                               it, and a title that names no other card of the
-                               card's project on the board is refused (409,
+                               question shows in both readings as asks on it,
+                               and stays after the person answers, until the
+                               card is done. A title that names no other card
+                               of the card's project on the board is refused (409,
                                nothing stored). Only an agent's reply asks
                                (see question cards).
                                The typing sign comes before every reply, the
@@ -2142,6 +2190,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import contextvars
 import datetime
 import difflib
 import fcntl
@@ -3634,6 +3683,7 @@ OP_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012
 LANE_QUIET = 600.0   # seconds a lane's agent may go unheard before its working cards stop counting as green
 LIVE_WORK_MAX = 500     # cards one /live-work list may name
 LIVE_ID_MAX = 64        # characters of a card id in a /live-work list
+LIVE_EVENTS_MAX = 200   # operator events one /live-work message may carry (events and rules)
 LIVE_RUN = re.compile(r"[0-9a-f]{16,64}")   # a /live-work run: once per operator start, the same for all its lanes
 # view pages a project may hold at once. A page is four short fields, so the cap
 # is not about disk: it is what keeps the switcher at the foot of the workspace a
@@ -3758,6 +3808,11 @@ _worker_cards: dict = {}
 # only, like _lane_heard: a board restart forgets it, and each lane falls back to its cards' saved flags and
 # the lane being in touch until its operator sends its list again
 _live_work: dict = {}
+# the rules' view of the operator's facts, runtime only like _live_work: card -> the turn_ts it was last
+# settled at (card.settled makes one event for each turn handed to the person), and card -> when a worker
+# on it was stopped or cut off, which keeps the card from settling until the agent takes a turn on it again
+_settled_ts: dict = {}
+_unsettled: dict = {}
 # the listeners that keep listening through their agent's turn (/wait keep=ACK, the
 # operator's), per lane and per claim they name by its receipt: how many such
 # /waits are open ({ack: count}), and when the last one ended ({ack: time}, on
@@ -3841,6 +3896,8 @@ LANE_ROUTES = {
     "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/snooze": "box", "/schedule/edit": "box", "/schedules/all": "project",
     "/work-done": "box", "/crash": "box", "/worker-card": "project", "/worker-card/take": "project",
     "/live-work": "project", "/sound": "box",
+    "/rule": "box", "/rules": "box", "/rule/cancel": "box", "/rule/pause": "box", "/rule/resume": "box",
+    "/rule/snooze": "box", "/rule/edit": "box", "/rules/all": "project",
 }
 
 
@@ -4766,6 +4823,20 @@ def _move_card_project_field() -> None:
 
 
 def _load() -> None:
+    global _state, _LANE_DIRS, _title_rows, _events_muted
+    _events_muted = True    # what loading and migrating logs is the board catching up, not news
+    _events_due.clear()
+    _events_via.clear()
+    _rule_turns.clear()
+    _settled_ts.clear()
+    _unsettled.clear()
+    try:
+        _load_state()
+    finally:
+        _events_muted = False
+
+
+def _load_state() -> None:
     global _state, _LANE_DIRS, _title_rows
     _move_project_field()
     _LANE_DIRS = _lane_dirs()
@@ -5331,6 +5402,16 @@ def _migrate() -> None:
     # a reminder's post waiting among a card's messages (2026-11-06): moved to
     # the card's reminder queue, where a reminder that goes off waits now
     _move_reminder_posts()
+    # follow-ups and finish sounds as rules (2026-11-20): the "after" kind and a card's
+    # sound request move onto the rules that wait on card.done and card.settled
+    _migrate_rules()
+    # question cards (2026-11-20): the join to the card asked about now holds after the
+    # person answers and ends when the question card is marked Done (_end_asks), so a
+    # question card a board of v0.5.72 or before saved in Done lets go of its question
+    # here, and stands alone if it is brought back to Doing
+    for b in _state["boxes"]:
+        if b.get("done"):
+            _end_asks(b)
     _state["boxes"] = [b for b in _state["boxes"] if id(b) not in binned]
     # a move held for the person while a card was green (2026-11-15): the
     # person's press goes at once now, and a card put away after writing to it
@@ -5370,6 +5451,17 @@ _transcript_due: list = []   # (event row, kind, box, chars, log fields), under 
 _push_due: list = []         # box ids whose turn is to be pushed once the save lands, under _lock
 _magic_sweep_due: list = []  # card ids whose older magic box files go once the save lands, under _lock
 _history_due: list = []      # reminder history rows (see reminder history), under _lock
+# board events made by the rows this stretch logged (see events and rules): _save
+# matches them against the rules just before it writes, and a failed save drops
+# them with the rows
+_events_due: list = []       # event records, under _lock
+_events_muted = False        # true while the board loads: what a migration logs makes no event
+_rule_woke = False           # this save readied a rule: the schedules' thread looks at once as it lands, under _lock
+_RULE_WAKE = threading.Event()   # set to make the schedules' thread look now (_schedule_wait)
+# who is acting on the board for the events its rows make: the person for a
+# page's request, an agent's name for an agent's, "operator" for the operator's,
+# and the board itself for what no request made (a clock, a load)
+_acting = contextvars.ContextVar("acting", default="board")
 
 
 def _side_effect_failure(kind: str, box: str = "", **fields) -> None:
@@ -5388,7 +5480,7 @@ def _commit_side_effects() -> None:
     installed, so a transcript that cannot be appended is written down as its
     own failure and never fails the save; the state stays the source of truth
     and the transcript is the record that follows it."""
-    global _transcript_due, _push_due, _magic_sweep_due, _history_due
+    global _transcript_due, _push_due, _magic_sweep_due, _history_due, _rule_woke
     due, _transcript_due = _transcript_due, []
     pushes, _push_due = _push_due, []
     swept, _magic_sweep_due = _magic_sweep_due, []
@@ -5432,6 +5524,10 @@ def _commit_side_effects() -> None:
             _magic_sweep(bid)
         except Exception as e:
             _side_effect_failure("magicsweepfail", bid, reason=type(e).__name__)
+    # a rule this save readied is posted at once, not at the next look
+    if _rule_woke:
+        _rule_woke = False
+        _RULE_WAKE.set()
     # the search index reads what this save installed, on its own thread
     if _card_search is not None:
         try:
@@ -5443,10 +5539,14 @@ def _commit_side_effects() -> None:
 def _discard_side_effects() -> None:
     """After a failed save: what was queued belongs to changes the board has
     just taken back, so none of it is written or sent."""
+    global _rule_woke
     _transcript_due.clear()
     _push_due.clear()
     _magic_sweep_due.clear()
     _history_due.clear()
+    _events_due.clear()
+    _events_via.clear()
+    _rule_woke = False
 
 
 def _restore_last_durable() -> None:
@@ -5515,6 +5615,7 @@ def _save() -> None:
     wakes the agents' long polls and the pages' live lines (GET /events), so
     no route has to remember to ring after its save."""
     global _last_durable, _committed_rev
+    _rules_match()   # the events this stretch made ready the rules that wait on them, in this same write
     _state["rev"] = int(_state.get("rev", 0)) + 1
     _green_track()   # a card that turned green or stopped with this change is dated in the same save
     payload = json.dumps(_state, indent=1)
@@ -5555,7 +5656,7 @@ def _save() -> None:
 
 
 def _log(kind: str, box: str, text: str, log_fields: dict | None = None,
-         log_box: str | None = None, **fields) -> None:
+         log_box: str | None = None, event_lane: str | None = None, **fields) -> None:
     """One board event: the transcript keeps it whole, text and all, because the
     transcript is the discussion's durable record. The log gets the same event
     without the text, only its length, since GET /log hands the log to any
@@ -5571,12 +5672,25 @@ def _log(kind: str, box: str, text: str, log_fields: dict | None = None,
     same held stretch; the save is what writes these out.
 
     Every row about a card comes through here, so this is also where the card's
-    own made and changed times move (see card properties)."""
+    own made and changed times move (see card properties), and where the board
+    event a row stands for is made (see events and rules; event_lane names the
+    lane of a card that is already gone, and is no part of the row).
+    A row that stands for no event, the working flag's among them, makes none."""
     event = {"ts": time.time(), "kind": kind, "box": box, "text": text}
     event.update(fields)
     _note_card_change(box, kind, event["ts"])
+    if kind == "user":
+        # the person's own words on the card a rule's turn answers set the chain back to nothing
+        for lane, turn in list(_rule_turns.items()):
+            if turn["card"] == box:
+                del _rule_turns[lane]
     _transcript_due.append((event, kind, box if log_box is None else log_box,
                             len(str(text or "")), dict(log_fields or {})))
+    if kind in ROW_EVENTS and not _events_muted:
+        try:
+            _note_row_event(kind, box, text, fields, event_lane)
+        except Exception as e:
+            _side_effect_failure("eventfail", box, event=kind, reason=type(e).__name__)
 
 
 # the window in which a page holds its own write on top of the server's answer,
@@ -5638,6 +5752,7 @@ def _mark_box_done(box: dict) -> str:
     box["parked"] = False
     box["testing"] = False   # a closed card is not awaiting a test
     box.pop("pinned_ts", None)   # a card put away leaves the pinned strip for good
+    _end_asks(box)   # a question card put away is no longer nested (see question cards)
     _stamp_rest(box, time.time())
     _log("done", box["id"], "")
     return "done"
@@ -5663,12 +5778,12 @@ def _remove_empty_meta_box(box: dict) -> str:
     # its links go with it, both ways, what waits on its work is told, and
     # its own reminders end with it
     _drop_links(box)
-    _followups_orphaned(box)
+    _rules_orphaned(box)
     _history_gone_with(box)
     # its magic box goes with it, once the save that removes the card lands
     if box.get("magic"):
         _magic_sweep_due.append(bid)
-    _log("delete", bid, box["title"])
+    _log("delete", bid, box["title"], event_lane=lane)
     return "deleted"
 
 
@@ -5771,11 +5886,11 @@ def _bin_expire(now: float | None = None) -> list:
             if note.get("card") == card["id"]:
                 note["card"] = None
         _drop_links(card)
-        _followups_orphaned(card)
+        _rules_orphaned(card)
         _history_gone_with(card)
         if card.get("magic"):
             _magic_sweep_due.append(card["id"])
-        _log("expire", card["id"], card.get("title", ""))
+        _log("expire", card["id"], card.get("title", ""), event_lane=card.get("project", "facilitator"))
     return [e["card"]["id"] for e in gone]
 
 
@@ -5810,12 +5925,12 @@ def _section_name(card: dict) -> str:
 #
 # question cards. A link may carry "asked", the time an agent's reply on the card
 # it starts from asked the person about the card it points at (asks for::, see
-# cards named in messages), and "answered", the time of the person's next message
-# on that card. The question is open while asked is set and answered is missing or
-# older. The readings carry the open question as asks: {to, ts} on the card that
-# asks (_asks_reading), and the pages draw that card stepped in under the card it
-# asks about. Nothing else reads the two times, and /links, /links/all and the
-# graph are unchanged.
+# cards named in messages). The question card stays nested under the card it asks
+# about after the person answers it: the join is kept while asked is set and ends
+# when the question card is marked Done (_end_asks). The readings carry it as
+# asks: {to, ts} on the card that asks (_asks_reading), and the pages draw that
+# card stepped in under the card it asks about while both are in Doing. Nothing
+# else reads the time, and /links, /links/all and the graph are unchanged.
 LINK_KINDS = ("continues", "split", "merge")
 
 
@@ -5866,32 +5981,31 @@ def _add_link(card: dict, dst: str, agent: str, ts: float, kind: str | None = No
     return made
 
 
-def _asked_open(link: dict) -> bool:
-    """Whether a link holds a question the person has not answered yet."""
-    asked, answered = link.get("asked"), link.get("answered")
-    return _a_time(asked) and not (_a_time(answered) and answered >= asked)
+def _asked_set(link: dict) -> bool:
+    """Whether a link holds a question an agent's reply asked (see question
+    cards); it stays set after the person answers."""
+    return _a_time(link.get("asked"))
 
 
 def _ask_links(box: dict, refs: dict, asked: set, ts: float, agent: str) -> None:
     """An agent's reply on box asked the person about each card named after
     asks for::: stamp the link to it (made just before by _link_refs) as asked
-    now, answered or not before. Caller holds _lock and saves."""
+    now. Caller holds _lock and saves."""
     for title in sorted(asked):
         dst = refs.get(title)
         link = next((l for l in _card_links(box) if l["to"] == dst), None) if dst else None
         if link is None:
             continue
         link["asked"] = ts
-        link.pop("answered", None)
         _log("ask", box["id"], "", log_fields={"to": dst}, to=dst, agent=agent)
 
 
-def _asks_answered(box: dict, ts: float) -> None:
-    """The person wrote on box: every question it holds open is answered.
-    Caller holds _lock and saves."""
+def _end_asks(box: dict) -> None:
+    """The question card box is marked Done: the join to every card it asks
+    about ends for good. Caller holds _lock and saves."""
     for link in _card_links(box):
-        if _asked_open(link):
-            link["answered"] = ts
+        link.pop("asked", None)
+        link.pop("answered", None)
 
 
 # ---- cards named in messages --------------------------------------------------------
@@ -6249,12 +6363,12 @@ def _card_refs_reading(b: dict) -> dict:
 
 
 def _asks_reading(b: dict) -> dict:
-    """{asks: {to, ts}} for a card with an open question about a card on the board,
-    the first it holds (see question cards): the card it asks about and when it
-    asked. Nothing for every other card, so a card reads as it always did. Caller
+    """{asks: {to, ts}} for a card that asked a question about a card on the board,
+    the first it holds (see question cards), answered or not: the card it asks
+    about and when it asked. Nothing for every other card, so a card reads as it always did. Caller
     holds _lock."""
     for link in _card_links(b):
-        if _asked_open(link) and _box(link["to"]) is not None:
+        if _asked_set(link) and _box(link["to"]) is not None:
             return {"asks": {"to": link["to"], "ts": link["asked"]}}
     return {}
 
@@ -6536,8 +6650,9 @@ def _get_titles(q: Query, _):
 # card's worktree (_post_worktree), which a page picks from the lane's own
 # checkouts. Both live on the card's own record, so they outlast renames and
 # restarts, wait in the Bin with the card, and go when it is deleted for good.
-# So does box["workDone"], {ts, agent}, the agent's mark that the card's work
-# is finished (POST /work-done, see follow-ups), which /props reads beside them.
+# So does box["workDone"], {ts, agent}, an old agent's mark that the card's work
+# was finished (POST /work-done, now ignored, see follow-ups), kept as a record,
+# which /props reads beside them.
 CARD_PROPS = ("branch", "status")
 PROP_MAX = 200
 
@@ -7193,6 +7308,9 @@ def _release_claim(b: dict, for_answer: bool = False) -> str:
     if _state["busy"][lane] == b["id"]:
         _state["busy"][lane] = None
         _state["claimed"][lane] = []
+    if not for_answer:
+        # a reply ends the turn itself, once its own rows are written (_post_reply), so they are the turn's
+        _rule_turn_over(lane, b["id"])
     if _waiting(b) and b["id"] not in _state["inbox"]:
         _state["inbox"].append(b["id"])
     if not _waiting(b) and b["id"] in _state["inbox"]:
@@ -7265,11 +7383,35 @@ def _reminder_let_go(b: dict, held: bool) -> None:
         del b["reminder_pending"]
 
 
+def _rule_turn_begin(lane: str, box: dict, due: list) -> None:
+    """A claim is handed over with these reminder posts: when any is a rule's,
+    the turn that answers it is one link further along the chain than the post
+    (_rule_turns, see the guards), else the lane has no such turn. Callers hold
+    _lock."""
+    posts = [m for m in due if isinstance(m.get("reminder"), dict) and m["reminder"].get("on")]
+    if posts:
+        _rule_turns[lane] = {"card": box["id"], "rules": {m.get("id") for m in posts},
+                             "chain": 1 + max(int(m["reminder"].get("chain") or 0) for m in posts)}
+    else:
+        _rule_turns.pop(lane, None)
+
+
+def _rule_turn_over(lane: str, bid: str) -> None:
+    """The lane's claim on card bid ended, or work on it did: the turn that
+    answered a rule's post is over once nothing the operator lists runs on the
+    card and no claim holds it. Callers hold _lock."""
+    turn = _rule_turns.get(lane)
+    if turn is None or turn["card"] != bid or _state["busy"].get(lane) == bid:
+        return
+    if bid not in (_live_work.get(lane) or {}).get("cards", ()) and bid not in (_live_work.get(lane) or {}).get("turns", ()):
+        del _rule_turns[lane]
+
+
 def _reminder_entry(m: dict) -> dict:
     """One reminder that went off, as its card's agent is handed it in
     reminder_messages: marked as the reminder's, its words as they were set,
     the line the board writes about it, when it went off, and its details
-    (_reminder_meta, or _followup_meta for a follow-up) beside them."""
+    (_reminder_meta, or _rule_meta for a rule) beside them."""
     meta = m.get("reminder") if isinstance(m.get("reminder"), dict) else {}
     return {"from": "reminder", **meta, "text": m.get("text", ""), "line": m.get("line", ""),
             "ts": m.get("ts", 0)}
@@ -8675,7 +8817,7 @@ def _ui_state() -> dict:
                 # {title: id} as they were found when each was written, only on
                 # a card that has any (_card_refs_reading)
                 **_card_refs_reading(b),
-                # the open question the card asks about another card, {to, ts},
+                # the question the card asks about another card, {to, ts},
                 # only on a card that has one (_asks_reading)
                 **_asks_reading(b),
                 **_reply_report_reading(b),
@@ -10603,6 +10745,7 @@ def _wait_poll(project: str):
                     box["reminder_held"] = [m["mid"] for m in due]
                 else:
                     box.pop("reminder_held", None)
+                _rule_turn_begin(project, box, due)
                 # the hand-over itself, which is the one moment that can say
                 # what a reply was given: this claim's own messages are noted
                 # right here where the delivery happens. the claim is minted
@@ -11517,7 +11660,6 @@ def _post_magic_send(q: Query, text: str):
             return 500, {"error": "the widget could not be written"}
         msg = {"wid": wid, "widget": name, "about": about, "text": words, "ts": ts, **({"op": op} if op else {})}
         box.setdefault("widget_pending", []).append(msg)
-        _asks_answered(box, ts)
         box["magic"]["wrev"] = int(box["magic"].get("wrev", 0)) + 1
         lane = box.get("project", "facilitator")
         if bid not in _state["inbox"] and _state["busy"].get(lane) != bid:
@@ -12261,10 +12403,6 @@ def _post_send(q: Query, text: str):
         if stay:
             msg["stay"] = True
         box["pending"].append(msg)
-        # the reader's own words answer the question the card asks about another
-        # card (see question cards); a message an agent sends answers nothing
-        if not by:
-            _asks_answered(box, msg["ts"])
         # a message takes the card back to Doing from Docked and Deferred, unless
         # the page says the reader put it there after pressing send (stay)
         if not stay:
@@ -12332,8 +12470,8 @@ def _post_send(q: Query, text: str):
 # Going off adds a post to the card's reminder queue, box["reminder_pending"],
 # each {mid, id, text, line, ts, reminder}: a message id from the board's own
 # counter, the reminder's id, its words as set, the line the board writes about
-# it (_reminder_head, _followup_head), when it went off, and its details
-# (_reminder_meta, _followup_meta). A post in the queue puts the card in its
+# it (_reminder_head, _rule_line), when it went off, and its details
+# (_reminder_meta, _rule_meta). A post in the queue puts the card in its
 # lane's queue as a message does. The claim /wait makes hands the whole queue
 # over as reminder_messages, beside the card's messages and never among them,
 # and notes what it handed over in reminder_held; the reply that answers the
@@ -12361,8 +12499,8 @@ def _post_send(q: Query, text: str):
 # with it and the board does not look at them there; a restore has them due
 # again if their time went by. A card deleted for good takes them along.
 #
-# Each record: id, kind ("once" or "every", or "after" for a follow-up, see
-# follow-ups), text, by (the agent that set it), sound (gentle, attention or
+# Each record: id, kind ("once" or "every", or "on" for a rule that waits on an event, which
+# is what a follow-up is, see events and rules), text, by (the agent that set it), sound (gentle, attention or
 # urgent: the sound its post asks to ring when the reply to it reaches the
 # person; a reminder only, see a sound when a reminder goes off),
 # made, next (the next time it is due, seconds since 1970), zone (the IANA time
@@ -12428,8 +12566,6 @@ SCHEDULE_SENDER = "reminder"    # the agent name a post carried when it was put 
 HISTORY_BOARD = "board"         # who acted, in the reminder history, for what the board's own clock did
 SCHEDULE_FIELDS = ("text", "at", "every", "until", "count", "sound")
 SCHEDULE_SOUND_WORDS = "sound is gentle, attention or urgent, or null to take the sound away"
-FOLLOWUP_SOUND_WORDS = ("a follow-up carries no sound: for a sound when a card's work is done, "
-                        "ask that card with POST /sound")
 _SOUND_UNASKED = object()       # a set or an edit that names no sound leaves the reminder's as it is
 SCHEDULE_COUNT_MAX = 10000      # due times in all, for a repeat that ends after a number of them
 SCHEDULE_SHOWN = 5              # upcoming times an answer gives unless asked for another number
@@ -13156,8 +13292,8 @@ def _sched_upcoming(s: dict, low: float, high, n: int) -> tuple[list, bool]:
     when given), and whether more follow. Nothing is stored ahead: they are
     worked out from the rule each time, as far ahead as asked."""
     nxt = s["next"]
-    if s["kind"] == "after" and _followup_due_at(s) != nxt:
-        return [], False    # one that fired, or has said it still waits, has no time ahead
+    if s["kind"] == "on" and (_rule_latest(s) is None or _rule_due_at(s) != nxt):
+        return [], False    # a rule waits on an event: only its latest time lies ahead
     if s["kind"] != "every":
         hit = low <= nxt and (high is None or nxt <= high)
         return ([nxt] if hit and n else []), bool(hit and not n)
@@ -13337,9 +13473,12 @@ def _card_schedules(card: dict) -> list:
         return []
     return [s for s in held
             if isinstance(s, dict) and isinstance(s.get("id"), str) and isinstance(s.get("text"), str)
-            and s["text"] and s.get("kind") in ("once", "every", "after") and _a_time(s.get("next"))
+            and (s["text"] or s.get("do") == "sound") and s.get("kind") in ("once", "every", "on")
+            and _a_time(s.get("next"))
             and (s["kind"] == "once"
-                 or (s["kind"] == "after" and isinstance(s.get("after"), str) and bool(s["after"]))
+                 or (s["kind"] == "on" and s.get("on") in EVENT_TYPES and isinstance(s.get("card"), str)
+                     and bool(s["card"]) and s.get("do", "remind") in ("remind", "sound")
+                     and isinstance(s.get("filters", {}), dict) and isinstance(s.get("if", {}), dict))
                  or (s["kind"] == "every" and _sched_rule_ok(s.get("rule")) and _a_time(s.get("anchor"))))]
 
 
@@ -13395,8 +13534,8 @@ def _schedule_copies(card: dict, zone) -> list:
     for s in _card_schedules(card):
         copy = json.loads(json.dumps(s))
         _sched_rebase(copy, zone)
-        if copy["kind"] == "after":
-            copy = _followup_seen(copy)
+        if copy["kind"] == "on":
+            copy = _rule_seen(copy)
         rows.append((copy, _sched_unanswered(card, s)))
     return sorted(rows, key=lambda row: row[0]["next"])
 
@@ -13431,9 +13570,9 @@ def _sched_set_sound(s: dict, sound) -> None:
 
 def _sched_due_at(s: dict) -> float:
     """When a schedule next needs the board's look: its next time, or its
-    snooze's when that is sooner; a follow-up's as _followup_due_at says."""
-    if s["kind"] == "after":
-        return _followup_due_at(s)
+    snooze's when that is sooner; a rule's as _rule_due_at says."""
+    if s["kind"] == "on":
+        return _rule_due_at(s)
     z = _sched_snooze(s)
     return min(s["next"], z["at"]) if z else s["next"]
 
@@ -13468,8 +13607,8 @@ def _schedule_out(s: dict, waiting: bool = False) -> dict:
             out["until"] = _sched_iso(s["until"], tz)
         if type(s.get("count")) is int:
             out["count"], out["left"] = s["count"], _sched_left(s)
-    elif s["kind"] == "after":
-        out.update(_followup_out(s, tz))
+    elif s["kind"] == "on":
+        out.update(_rule_out(s, tz))
     else:
         out["once"] = True
     if s.get("paused"):
@@ -13703,6 +13842,39 @@ def _get_schedules_all(q: Query, _):
                                for bid, title, s, waiting in rows]}
 
 
+def _rules_named(said):
+    """A schedules listing as the rules' calls answer it: the same rows under rules."""
+    if isinstance(said, dict) and "schedules" in said:
+        return {("rules" if k == "schedules" else k): v for k, v in said.items()}
+    return said
+
+
+def _get_rules(q: Query, _):
+    """GET /rules?box=ID: the card's rules and reminders (see events and rules), as GET /schedules
+    answers them with the rows under rules."""
+    status, said = _get_schedules(q, _)
+    return status, _rules_named(said)
+
+
+def _get_rules_all(q: Query, _):
+    """GET /rules/all?project=LANE: every rule and reminder on a lane's cards, as GET /schedules/all
+    answers them with the rows under rules."""
+    status, said = _get_schedules_all(q, _)
+    return status, _rules_named(said)
+
+
+def _get_rules_events(q: Query, _):
+    """GET /rules/events: the events a rule may wait on, what sees each, the filters it takes beside card,
+    and the words a rule uses for it (EVENT_TYPES), and what an if may check."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    return 200, {"ok": True, "events": [
+        {"type": kind, "seen": spec["seen"], "filters": ["card", *spec["filters"]],
+         "card": "any" if spec.get("any_only") else "an id or any", "rule": spec["rule"], "said": spec["said"]}
+        for kind, spec in EVENT_TYPES.items()],
+        "if": list(RULE_IF_NAMES), "do": ["remind", "sound"], "sounds": list(SOUND_LEVELS)}
+
+
 HISTORY_SHOWN = 50   # events a history read answers unless asked for another number
 HISTORY_SEQ = re.compile(r"[0-9]{1,15}")
 
@@ -13856,9 +14028,9 @@ def _post_schedule_snooze(q: Query, text: str):
         if any(x["id"] == sid for b in _state["boxes"] if b is not box for x in _card_schedules(b)):
             return 400, {"error": f"schedule {sid} is not on card {bid}"}
         s = next((x for x in _card_schedules(box) if x["id"] == sid), None)
-        if s is not None and s["kind"] == "after":
-            return 400, {"error": f"follow-up {sid} is still waiting on its card's work: "
-                                  "to be told again later, edit its latest time"}
+        if s is not None and s["kind"] == "on":
+            return 400, {"error": f"rule {sid} waits on an event, not a time, so it cannot be snoozed: "
+                                  "cancel it and set it again if it should wait for a later one"}
         post = _reminder_post(box, sid)
         if post is None:
             if s is None:
@@ -13946,6 +14118,7 @@ def _schedule_hold(q: Query, pause: bool):
             else:
                 s.pop("paused", None)
                 s.pop("pausedAt", None)
+                s.pop("fires", None)
                 if s["kind"] == "every" and s["next"] <= now:
                     nxt, wall, over = _sched_advance(s, s["next"], now)
                     _sched_add(s, "runs", 1 + over)
@@ -13960,7 +14133,7 @@ def _schedule_hold(q: Query, pause: bool):
             _history("changed", "paused" if pause else "resumed", box, s, actor=_history_actor(q, box), ts=now)
             _save()
             _info("schedule", box["id"], outcome="paused" if pause else "resumed", id=sid)
-        nxt = _followup_next(s) if s["kind"] == "after" else _sched_iso(s["next"], tz)
+        nxt = _rule_next(s) if s["kind"] == "on" else _sched_iso(s["next"], tz)
         return 200, {"ok": True, "id": sid, "paused": pause, "next": nxt}
 
 
@@ -13993,10 +14166,10 @@ def _post_schedule_edit(q: Query, text: str):
             box, s = _schedule_named(q)
             if box is None:
                 return s
-            if s["kind"] == "after":
-                return _run_state_request(_followup_edit, box, s, asked, words, now, zone, _history_actor(q, box))
+            if s["kind"] == "on":
+                return 400, {"error": f"rule {s['id']} is changed by cancelling it and setting another"}
             if asked.keys() & set(FOLLOWUP_FIELDS):
-                return 400, {"error": f"after and latest belong to a follow-up, and {s['id']} is a reminder"}
+                return 400, {"error": f"after and latest belong to a rule, and {s['id']} is a reminder"}
             seen = json.loads(json.dumps(s))
         _sched_rebase(seen, zone)
         try:
@@ -14187,8 +14360,8 @@ def _schedule_fire(bid: str, sid: str, now: float) -> bool:
     s = next((x for x in _card_schedules(box) if x["id"] == sid), None) if box else None
     if s is None or s.get("paused"):
         return False
-    if s["kind"] == "after":
-        return _followup_fire(box, s, now)
+    if s["kind"] == "on":
+        return _rule_fire(box, s, now)
     snooze = _sched_snooze(s)
     if snooze is not None and snooze["at"] <= now:
         return _snooze_fire(box, s, snooze, now)
@@ -14288,6 +14461,15 @@ def _schedule_tick(now: float | None = None) -> int:
     return posted
 
 
+def _schedule_wait() -> bool:
+    """The rest between two looks of the schedules' thread: SCHEDULE_CHECK_EVERY
+    seconds, or less when a save readied a rule (_RULE_WAKE) or the board is
+    stopping. True when the board is stopping."""
+    _RULE_WAKE.wait(SCHEDULE_CHECK_EVERY)
+    _RULE_WAKE.clear()
+    return _STOPPING.is_set()
+
+
 def _schedule_clock() -> None:
     """The schedules' thread, from the start until the stop: a look as the board
     starts, then one every SCHEDULE_CHECK_EVERY seconds. A look that fails is
@@ -14298,11 +14480,12 @@ def _schedule_clock() -> None:
     while True:
         try:
             _schedule_tick()
+            _git_look()
         except Exception as error:
             if type(error).__name__ not in said:
                 said.add(type(error).__name__)
                 _error("schedule", outcome="failed", **_crash_fields(error))
-        if _STOPPING.wait(SCHEDULE_CHECK_EVERY):
+        if _schedule_wait():
             return
 
 
@@ -14341,65 +14524,19 @@ def _post_timezone(q: Query, text: str):
     return 200, {"ok": True, "timeZone": name, "changed": True}
 
 
-# ---- follow-ups ------------------------------------------------------------------
-# A follow-up is a schedule that waits on another card's work instead of a
-# time: "when the ACP work is done, start the dots build". An agent sets it on
-# the card it is to post on, with POST /schedule and the body {"text": ...,
-# "after": the card whose work it waits on, "latest": a date and time}. It is
-# kept with the card's schedules (kind "after"), so it is listed, counted
-# toward their limits, paused, resumed, edited and cancelled as a reminder is,
-# and its latest time follows the person's zone as a reminder's time does.
-#
-# It fires on a mark, not on a card's state or on git: closing a card says
-# nothing about whether its work is finished, and a branch can carry other
-# work or be merged late or never. The agent working the other card marks its
-# work done when it is (POST /work-done?box=ID), and the card keeps the mark,
-# workDone {ts, agent}, which GET /props reads. Every follow-up waiting on that
-# card is readied in the same save as the mark and goes off at once on its own
-# card as a reminder does (_reminder_deliver): handed to that card's agent in
-# reminder_messages, its line saying it is a follow-up and what it waited on,
-# with nothing put on the card, and the follow-up is let go. One that cannot go
-# off at once (its card in the Bin, it paused, or the save refused) goes off at
-# the board's next look that finds it free. A mark fires only what waits at
-# that moment: one set later waits for the next mark, so marking again is
-# harmless and a card that is worked on again can be waited on again.
-#
-# Its latest time is when the mark should have come by. Past it with no mark,
-# it posts once that it is still waiting (overdue holds when) and goes on
-# waiting, for the mark or a cancel; an edit to a new latest time is how it
-# is told again. The other card deleted for good (from the Bin after its days
-# there, or an empty card removed) readies it in that deletion's save, and it
-# posts at the board's next look that the card was deleted, and is let go.
-#
-# A record is a once reminder's (id, kind "after", text, by, made, next, said,
-# start, zone, fixed), next and start its latest time, plus after (the other
-# card's id), overdue (when its still-waiting post went) and ready (the mark or
-# the deletion came and its post is still to go: at, why "done" or "deleted",
-# and the agent that marked it and the card's title then). A server's agent
-# waits only on its own lane's cards; an agent on this Mac on any card.
+# ---- follow-ups (retired) ---------------------------------------------------------
+# A follow-up ("when X is done, start Y") is a rule now: on "card.done", on the
+# card that is to post (see events and rules). POST /schedule with {"text",
+# "after": the card, "latest"} still answers, as an alias that sets that rule
+# (_post_followup); nothing else of the kind "after" is left, and a board that
+# held some has them carried over once (_migrate_rules). The agent's /work-done
+# mark no longer fires anything (_post_work_done); old marks stay on their
+# cards as records.
 FOLLOWUP_FIELDS = ("after", "latest")
 
 
-def _followup_ready(s: dict) -> dict | None:
-    """What fired a follow-up, while its post is still to go, or None while it
-    waits (and for a record damaged on disk)."""
-    ready = s.get("ready")
-    ok = isinstance(ready, dict) and _a_time(ready.get("at")) and ready.get("why") in ("done", "deleted")
-    return ready if ok else None
-
-
-def _followup_due_at(s: dict) -> float:
-    """When a follow-up next needs the board's look: at once when it fired,
-    at its latest time while that is to come, and never once it has said it
-    still waits, until the mark or the deletion comes."""
-    ready = _followup_ready(s)
-    if ready is not None:
-        return ready["at"]
-    return float("inf") if _a_time(s.get("overdue")) else s["next"]
-
-
 def _followup_card(bid: str) -> dict | None:
-    """The card a follow-up waits on, on the board or in the Bin, or None."""
+    """A card on the board or in the Bin, or None."""
     card = _box(bid)
     if card is None:
         entry = _binned(bid)
@@ -14408,44 +14545,16 @@ def _followup_card(bid: str) -> dict | None:
 
 
 def _work_done(card: dict) -> dict | None:
-    """A card's work-done mark, {ts, agent}, or None for none or one damaged on disk."""
+    """A card's old work-done mark, {ts, agent}, or None for none or one damaged on disk. A record only:
+    no trigger reads it."""
     mark = card.get("workDone")
     if not isinstance(mark, dict) or not _a_time(mark.get("ts")):
         return None
     return {"ts": mark["ts"], "agent": mark.get("agent") if isinstance(mark.get("agent"), str) else ""}
 
 
-def _followup_seen(s: dict) -> dict:
-    """A follow-up as a listing or an answer shows it: a copy, with the card
-    it waits on as it is now, its title and its mark. Callers hold _lock."""
-    card = _followup_card(s["after"])
-    return {**s, "afterCard": {"title": card.get("title", "") if card else "",
-                               "done": _work_done(card) if card else None}}
-
-
-def _followup_out(s: dict, tz) -> dict:
-    """The fields a follow-up has in a listing in place of a reminder's
-    repeat: the card it waits on (its title and its last mark, read when
-    _followup_seen made the copy), its latest time, when it said it still
-    waits, and what fired it while its post is still to go. Its next is its
-    latest time while that is to come, and null after."""
-    seen = s.get("afterCard") if isinstance(s.get("afterCard"), dict) else {}
-    done = seen.get("done")
-    out = {"after": {"box": s["after"], "title": seen.get("title", ""),
-                     "done": {"at": _sched_iso(done["ts"], tz), "agent": done["agent"]} if done else None},
-           "latest": _sched_iso(s["next"], tz)}
-    if _a_time(s.get("overdue")):
-        out["overdue"] = _sched_iso(s["overdue"], tz)
-    ready = _followup_ready(s)
-    if ready is not None:
-        out["ready"] = {"at": _sched_iso(ready["at"], tz), "why": ready["why"]}
-    if _followup_due_at(s) != s["next"]:
-        out["next"] = None
-    return out
-
-
 def _followup_latest(value, now: float, tz) -> float:
-    """A follow-up's latest time as an agent named it, to come and within a
+    """A rule's latest time as an agent named it, to come and within a
     year. A ValueError says why not."""
     latest = _sched_at(value, tz, "latest")
     if latest <= now:
@@ -14455,268 +14564,153 @@ def _followup_latest(value, now: float, tz) -> float:
     return latest
 
 
+def _rule_from_followup(s: dict, lane: str) -> dict:
+    """A follow-up record (kind "after") as the rule it is now: on card.done on the card it waited on, with the
+    same id, words, latest time (next and start), who set it and when, and its zone. One already readied by an
+    old mark keeps its post to go (the event is made out of the mark, how "marked"), one readied by the other
+    card's deletion likewise, and one that already said it still waits keeps that (overdue)."""
+    rule = {"id": s["id"], "kind": "on", "text": s["text"], "on": "card.done", "card": s["after"], "do": "remind",
+            "said": s.get("said", ""), "next": s["next"], "start": s.get("start", s["next"]),
+            "by": s.get("by", ""), "made": s.get("made", s["next"]), "zone": s.get("zone")}
+    for name in ("fixed", "overdue", "paused", "pausedAt", "runs", "last", "lastDue"):
+        if name in s:
+            rule[name] = s[name]
+    if isinstance(s.get("afterTitle"), str):
+        rule["cardTitle"] = s["afterTitle"]
+    ready = s.get("ready")
+    if isinstance(ready, dict) and _a_time(ready.get("at")) and ready.get("why") in ("done", "deleted"):
+        title = ready.get("title") if isinstance(ready.get("title"), str) else ""
+        if ready["why"] == "deleted":
+            rule["ready"] = {"at": ready["at"], "why": "deleted", "title": title}
+        else:
+            n = int(_state.get("next_event", 1))
+            _state["next_event"] = n + 1
+            event = {"specversion": "1.0", "id": f"e{n}", "source": "/board", "type": "card.done",
+                     "subject": s["after"], "time": _sched_iso(ready["at"]), "lane": lane,
+                     "actor": ready.get("agent") if isinstance(ready.get("agent"), str) and ready.get("agent")
+                     else "board", "chain": 0, "data": {"title": title, "how": "marked"}}
+            rule["ready"] = {"at": ready["at"], "why": "event", "count": 1, "events": [event], "chain": 0}
+    return rule
+
+
+def _migrate_rules() -> None:
+    """Once, as the board loads: every follow-up (kind "after") on a card, the Bin's
+    included, becomes the rule it is now (_rule_from_followup), and every card's finish-sound
+    request (box["sound"], from POST /sound before rules) becomes a rule on card.settled that
+    rings, or, one a mark had already armed, the sound_due it would have rung at the card's next
+    turn to the person. The old fields are removed, so a second start finds nothing. A copy of
+    state.json is taken before anything is changed (_backup_state). The agent's workDone marks stay
+    on their cards as records; nothing reads them. A board with neither changes nothing."""
+    carriers = []
+    for b in _state["boxes"]:
+        held = b.get("schedules")
+        old = isinstance(held, list) and any(isinstance(x, dict) and x.get("kind") == "after" for x in held)
+        if old or "sound" in b:
+            carriers.append(b)
+    if not carriers:
+        return
+    _backup_state()
+    zone = None
+    try:
+        zone = _person_zone()
+    except Exception:
+        pass
+    for b in carriers:
+        lane = b.get("project", "facilitator")
+        made = []
+        held = b.get("schedules") if isinstance(b.get("schedules"), list) else []
+        out = []
+        for x in held:
+            if isinstance(x, dict) and x.get("kind") == "after":
+                if isinstance(x.get("id"), str) and isinstance(x.get("after"), str) and x["after"] \
+                        and isinstance(x.get("text"), str) and _a_time(x.get("next")):
+                    rule = _rule_from_followup(x, lane)
+                    out.append(rule)
+                    made.append(rule)
+                # a follow-up damaged on disk was never read, and is let go
+            else:
+                out.append(x)
+        sound = b.pop("sound", None)
+        if isinstance(sound, dict) and sound.get("level") in SOUND_LEVELS and _a_time(sound.get("made")):
+            if _a_time(sound.get("marked")):
+                b["sound_due"] = _sound_louder(_sound_due(b), sound["level"])
+            else:
+                sid = f"r{int(_state.get('next_schedule', 1))}"
+                _state["next_schedule"] = int(_state.get("next_schedule", 1)) + 1
+                rule = {"id": sid, "kind": "on", "text": "", "on": "card.settled", "card": b["id"], "do": "sound",
+                        "sound": sound["level"], "said": "", "zone": zone, "next": sound["made"],
+                        "by": sound.get("by") if isinstance(sound.get("by"), str) else "", "made": sound["made"]}
+                out.append(rule)
+                made.append(rule)
+        _set_schedules(b, out)
+        for rule in made:
+            try:
+                _history("changed", "carried over", b, rule)
+            except Exception as e:
+                _side_effect_failure("historyfail", b["id"], reason=type(e).__name__)
+    _info("rules", outcome="migrated", cards=len(carriers))
+
+
 def _post_followup(q: Query, bid: str, asked: dict, words: str):
-    """Set a follow-up on card bid (see follow-ups), from a body POST
-    /schedule has read: after and latest, and none of a reminder's times."""
+    """POST /schedule with after and latest, the old way to set a follow-up: set
+    as the rule it is now, {"on": "card.done", "card": after, "latest"} on card
+    bid (_rule_add), answered as a rule is."""
     if asked.keys() & {"at", "every", "until", "count"}:
         return 400, {"error": "a follow-up waits on a card's work, not on a time: "
                               "give after and latest, without at, every, until or count"}
-    if "sound" in asked:
-        return 400, {"error": FOLLOWUP_SOUND_WORDS}
     after = asked.get("after")
     if not isinstance(after, str) or not after.strip():
         return 400, {"error": 'after is the id of the card whose work it waits on, like "m12"'}
     if asked.get("latest") is None:
         return 400, {"error": "latest is the date and time to say it is still waiting, "
-                              "if that card's work is not marked done by then, like 2026-12-15T17:00"}
-    now = _sched_now()
-    zone = _person_zone()
-    try:
-        latest = _followup_latest(asked["latest"], now, _sched_zone(zone))
-    except ValueError as refused:
-        return 400, {"error": str(refused)}
-    return _run_state_request(_followup_add, q, bid, after.strip(), words, latest,
-                              _sched_has_offset(asked["latest"]), zone, now)
-
-
-def _followup_add(q: Query, bid: str, after: str, words: str, latest: float, fixed: bool, zone, now: float):
-    """Keep a follow-up, under the board's lock: the same request again is the
-    one already kept. The card it waits on must be on the board, and in the
-    asking server's own lane when one asks."""
-    box = _box(bid)
-    if box is None:
-        return 400, {"error": f"no card {bid} on the board"}
-    other = _box(after)
-    if other is None:
-        return 400, {"error": f"after names no card on the board: {after}"}
-    if q.remote_lane is not None and other.get("project", "facilitator") != q.remote_lane:
-        return 403, {"error": "after names another project's card: an agent on a server "
-                              "waits only on its own project's cards"}
-    _schedules_follow(zone)
-    held = _card_schedules(box)
-    same = next((s for s in held if s["kind"] == "after" and s["after"] == after and s["text"] == words
-                 and s.get("start") == latest and bool(s.get("fixed")) == fixed), None)
-    if same is not None:
-        return 200, {"ok": True, "id": same["id"], "next": _followup_next(same), "added": False,
-                     **_schedule_answer(_followup_seen(same), now)}
-    if len(held) >= SCHEDULE_PER_CARD:
-        return 400, {"error": f"a card holds at most {SCHEDULE_PER_CARD} schedules: cancel one first"}
-    if sum(len(_card_schedules(b)) for b in _state["boxes"]) >= SCHEDULE_PER_BOARD:
-        return 400, {"error": f"the board holds at most {SCHEDULE_PER_BOARD} schedules: cancel some first"}
-    sid = f"r{int(_state.get('next_schedule', 1))}"
-    _state["next_schedule"] = int(_state.get("next_schedule", 1)) + 1
-    agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
-    rec = {"id": sid, "kind": "after", "text": words, "by": agent, "made": now, "next": latest,
-           "said": "", "start": latest, "zone": zone, "after": after, "afterTitle": other.get("title", "")}
-    if fixed:
-        rec["fixed"] = True
-    _set_schedules(box, [*(box.get("schedules") or []), rec])
-    _history("set", "", box, rec, actor=agent, ts=now)
-    _save()
-    _info("schedule", bid, outcome="set", id=sid, repeat=False, followUp=True)
-    return 200, {"ok": True, "id": sid, "next": _followup_next(rec), "added": True,
-                 **_schedule_answer(_followup_seen(rec), now)}
-
-
-def _followup_next(s: dict) -> str | None:
-    """A follow-up's next time as a set or an edit answers it: its latest
-    while that is to come, else null."""
-    return _sched_iso(s["next"], _sched_tz(s)) if _followup_due_at(s) == s["next"] else None
-
-
-def _followup_edit(box: dict, s: dict, asked: dict, words, now: float, zone, actor: str = ""):
-    """Change a follow-up's text or its latest time, keeping its id. A new
-    latest time sets it to say again that it still waits, if the mark has not
-    come by then. Callers hold _lock."""
-    if asked.keys() - {"text", "latest"}:
-        return 400, {"error": "a follow-up changes only its text and latest: "
-                              "to wait on other work, cancel it and set another"}
-    latest = None
-    if "latest" in asked:
-        try:
-            latest = _followup_latest(asked["latest"], now, _sched_zone(zone))
-        except ValueError as refused:
-            return 400, {"error": str(refused)}
-    _schedules_follow(zone)
-    before = _history_record(box, s)
-    if words is not None:
-        s["text"] = words
-    if latest is not None:
-        s["next"] = s["start"] = latest
-        if _sched_has_offset(asked["latest"]):
-            s["fixed"] = True
-        else:
-            s.pop("fixed", None)
-        s.pop("overdue", None)
-    _history("changed", "edited", box, s, actor=actor, ts=now, fields=sorted(asked), before=before)
-    _save()
-    _info("schedule", box["id"], outcome="edited", id=s["id"], fields=",".join(sorted(asked)))
-    return 200, {"ok": True, "id": s["id"], "next": _followup_next(s), "edited": True,
-                 **_schedule_answer(_followup_seen(s), now)}
-
-
-def _followups_on(bid: str) -> list:
-    """Every follow-up still waiting on one card's work, on the board's cards
-    and in the Bin, each with the card it is on. Callers hold _lock."""
-    return [(card, s) for card in _state["boxes"] + [e["card"] for e in _bin_entries()]
-            for s in _card_schedules(card)
-            if s["kind"] == "after" and s["after"] == bid and _followup_ready(s) is None]
-
-
-def _server_name(sid: str) -> str:
-    """A paired server by the name the person gave it when pairing it, or by its
-    id when its record has none: what a mark through its door is said to be by."""
-    record = _remote.server(sid) if _remote is not None else None
-    return _agent_cut((record or {}).get("name")) or _agent_cut(sid)
-
-
-def _followup_title(s: dict, box: dict, card: dict | None) -> str:
-    """The title a follow-up's post names the card it waited on by. A card of a
-    paired server's project, waited on from a card that is not on that server,
-    goes by the title it had when the follow-up was set (afterTitle), or by its
-    id for a follow-up set before that title was kept: the server can rename
-    its card at any time, and those words must not reach an agent here. Any
-    other card goes by the title it has now, and a card that is gone by its id.
-    box is the card the follow-up is on, card the one it waits on. Callers hold
-    _lock."""
-    if card is None:
-        return s["after"]
-    there = _lane_server(card.get("project", "facilitator"))
-    if there and there != _lane_server(box.get("project", "facilitator")):
-        kept = s.get("afterTitle")
-        return kept if isinstance(kept, str) else s["after"]
-    return card.get("title", "")
-
-
-def _followups_orphaned(card: dict) -> None:
-    """A card deleted for good: every follow-up waiting on its work is
-    readied, to post at the board's next look that the card was deleted.
-    Caller holds _lock and saves."""
-    now = _sched_now()
-    for box, s in _followups_on(card["id"]):
-        s["ready"] = {"at": now, "why": "deleted", "title": _followup_title(s, box, card)}
+                              "if that card is not done by then, like 2026-12-15T17:00"}
+    rule = {"text": words, "on": "card.done", "card": after.strip(), "latest": asked["latest"]}
+    if "sound" in asked:
+        rule["sound"] = asked["sound"]
+    return _run_state_request(_rule_add, q, bid, rule, _sched_now(), _person_zone())
 
 
 def _post_work_done(q: Query, text: str):
-    """The agent working a card marks its work finished (see follow-ups). The
-    mark is kept on the card, and every follow-up waiting on the card is
-    readied in the same save and posted at once. A sound the card asks for
-    (POST /sound) is marked, and rings now when the card already is the
-    person's turn, else when the reply lands. Answers {ok, box, workDone,
-    posted, later, sound}: posted the follow-ups that posted now, later those
-    that post when they can (their card in the Bin, paused, or a save
-    refused), sound {level, rang} or null when none waited."""
+    """The agent's mark that a card's work is finished, from before the board
+    saw work finish for itself (see events and rules): answered and ignored, so
+    an agent with the old instructions (a paired server not updated yet, a
+    conversation that began before the update) goes on without an error. It
+    keeps no mark, posts no follow-up and arms no sound; the board makes
+    card.done when the card's branch is merged or, for a card with no branch,
+    when the person moves it to Done, and card.settled when work on the card
+    stops and the answer is in."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
     bid = q.one("box")
     if not bid:
         return 400, {"error": "name the card: box=ID"}
-    now = _sched_now()
-    with _lock:
-        box = _box(bid)
-        if box is None:
-            return 400, {"error": f"no card {bid} on the board"}
-        if q.remote_server is not None:
-            # a server's agent is named by the name the person gave the server when pairing it, never by
-            # one the server sends: the name reaches an agent here in the follow-up's post
-            agent = _server_name(q.remote_server)
-        else:
-            agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
-        box["workDone"] = {"ts": now, "agent": agent}
-        waiting = _followups_on(bid)
-        for carrier, s in waiting:
-            s["ready"] = {"at": now, "why": "done", "agent": agent, "title": _followup_title(s, carrier, box)}
-        _log("workdone", bid, "", agent=agent)
-        # a sound the card asks for is marked now and rings at the person's
-        # turn: at once when the card already is theirs, else when the reply lands
-        sound, rang = _sound_waiting(box), False
-        if sound is not None:
-            if not _a_time(sound.get("marked")):
-                sound["marked"] = now
-            if _sound_turn_now(box):
-                rang = _sound_ring(box, time.time())
-        _save()
-        _info("schedule", bid, outcome="workdone", followUps=len(waiting) or None)
-        mark, posted = _work_done(box), []
-        for card, s in waiting:
-            try:
-                if _box(card["id"]) is card and _schedule_fire(card["id"], s["id"], now):
-                    posted.append(s["id"])
-            except SaveFailed:
-                break   # the mark is kept; the board's next look posts the rest
-        return 200, {"ok": True, "box": bid, "workDone": mark, "posted": posted,
-                     "later": [s["id"] for _, s in waiting if s["id"] not in posted],
-                     "sound": {"level": sound["level"], "rang": rang} if sound is not None else None}
-
-
-def _followup_head(s: dict, why: str, due: float, title: str, now: float) -> str:
-    """The line the board writes about a follow-up that went off: that it is
-    one, and what it waited on."""
-    tz = _sched_tz(s)
-    if why == "done":
-        return f'Follow-up {s["id"]}: the work on "{title}" was marked done {_sched_when(due, tz, now)}.'
-    if why == "deleted":
-        return f'Follow-up {s["id"]}: "{title}" was deleted, so its work will not be marked done.'
-    return (f'Follow-up {s["id"]}: still waiting on "{title}", whose work was not marked done by '
-            f'{_sched_when(due, tz, now)}. It goes on waiting.')
-
-
-def _followup_meta(s: dict, why: str, due: float, title: str, marked: str | None, now: float) -> dict:
-    """What a follow-up's post carries for the agent handed it, in
-    reminder_messages: a reminder's fields, and followUp (done, late or
-    deleted), after (the card it waited on), markedBy and latest."""
-    tz = _sched_tz(s)
-    return {"id": s["id"], "due": _sched_iso(due, tz), "late": max(0, round(now - due)), "skipped": 0, "missed": 0,
-            "followUp": why, "after": {"box": s["after"], "title": title}, "markedBy": marked,
-            "latest": _sched_iso(s["next"], tz), "next": None, "last": why != "late",
-            "zone": s.get("zone") or _machine_zone(), "by": s.get("by") if isinstance(s.get("by"), str) else "",
-            "made": _sched_iso(s["made"], tz) if _a_time(s.get("made")) else None, "snoozed": None}
-
-
-def _followup_fire(box: dict, s: dict, now: float) -> bool:
-    """A follow-up that fired goes off, and is let go; or, its latest time gone
-    by with no mark, it goes off once to say it still waits, and is kept. One
-    save each, as a reminder's. Callers hold _lock."""
-    ready = _followup_ready(s)
-    if ready is None:
-        if _a_time(s.get("overdue")) or s["next"] > now:
-            return False
-        s["overdue"] = now
-        why, due = "late", s["next"]
-        title = _followup_title(s, box, _followup_card(s["after"]))
-    else:
-        _drop_schedule(box, s)
-        why, due = ready["why"], ready["at"]
-        title = ready.get("title") if isinstance(ready.get("title"), str) else s["after"]
-    marked = ready.get("agent") if ready is not None and why == "done" else None
-    meta = _followup_meta(s, why, due, title, marked if isinstance(marked, str) else None, now)
-    bid = box["id"]
-    _reminder_deliver(box, s, _followup_head(s, why, due, title, now), meta, now,
-                      ends={"done": "work done", "deleted": "awaited card deleted"}.get(why, ""),
-                      ended_by=marked if isinstance(marked, str) and marked else HISTORY_BOARD)
-    _info("schedule", bid, outcome="posted", id=s["id"], repeat=False, followUp=why, late=round(now - due))
-    return True
+    if _box(bid) is None:
+        return 400, {"error": f"no card {bid} on the board"}
+    return 200, {"ok": True, "ignored": True, "box": bid,
+                 "why": "Facilitator's board now sees work finish by itself, so this call changes nothing and is no "
+                        "longer needed: a follow-up waits for the card's branch to be merged (or the person's Done "
+                        "press), and a finish sound rings when work on the card stops and the answer is in"}
 
 
 # ---- a sound when a card's work is done -------------------------------------------
-# The person can ask, on a card, for a sound to play when that card's task is
-# done (POST /sound?box=ID[&level=...], by the agent working it). The card keeps
-# the request, sound {level, by, made}, beside its work-done mark; it is not one
-# of the card's schedules, which all need words and a time. One request to a
-# card: asking again changes the level, and level=off takes it away. No level is
-# gentle.
+# The person can ask, on a card, for a sound to play when work on that card
+# stops and the answer is in (POST /sound?box=ID[&level=...], by the agent
+# working it). That is a rule now, {"on": "card.settled", "do": "sound"} on the
+# card itself (see events and rules): the board makes card.settled by itself
+# when nothing runs on the card and the agent's reply has made it the person's
+# turn, so no agent has to remember to mark anything. POST /sound is kept as an
+# alias that sets that rule (a second one at another level changes the first;
+# level=off takes it away), and the old request a board held is carried over
+# once (_migrate_rules).
 #
-# It rings once, at the moment the done note reaches the person. The agent marks
-# the card's work done (POST /work-done, see follow-ups) as it posts that note,
-# and the mark stamps the request (marked). The ring is the board's one "card
-# turns to the person's turn" moment (_turn_to_you), the one the reply chime and
-# a phone's notification are made at: at the mark when the card already is the
-# person's turn, otherwise when the reply lands or the working flag drops under
-# a reply already posted. A request with no mark never rings, and a request
-# rings once: the card then keeps rang {level, at} in its place, and a page
-# that reads rang rise plays the sound in place of the reply chime for that
-# moment (card-logic.js, alertRings). Nothing plays where no page is open, and
-# the board does not ring again later.
+# The ring is the board's one "card turns to the person's turn" moment
+# (_turn_to_you), the one the reply chime and a phone's notification are made
+# at: the rule leaves sound_due on the card, which rings at once when the card
+# already is the person's turn, else when the reply lands or the working flag
+# drops under a reply already posted. A ring leaves rang {level, at} on the
+# card in its place, and a page that reads rang rise plays the sound in place
+# of the reply chime for that moment (card-logic.js, alertRings). Nothing plays
+# where no page is open, and the board does not ring again later.
 #
 # New code here never reads a card's lane key: who set the request is
 # _history_actor, and whether the lane holds the card is a look through
@@ -14734,22 +14728,19 @@ def _followup_fire(box: dict, s: dict, now: float) -> bool:
 # else, a note, a dismissal and a claim let go unanswered ring nothing, and so
 # does the reply to a post a snooze put off: that one rings when it goes off
 # again and the reply to it reaches the person. One
-# ring serves a reminder's sound and a finish sound that are both due, at the
-# louder level, as rang {level, at} in place of the reply chime; a repeat rings
-# again for each of its posts that is answered. The person's own message sent
-# under a live flag ends the held turn and the sound with it. A follow-up
-# carries no sound: a card's finish sound is asked with POST /sound.
+# ring serves every sound that is due, at the loudest level, as rang {level,
+# at} in place of the reply chime; a repeat rings again for each of its posts
+# that is answered. The person's own message sent under a live flag ends the
+# held turn and the sound with it.
 SOUND_LEVELS = ("gentle", "attention", "urgent")
 SOUND_LEVEL_ERROR = "level is gentle, attention or urgent, or off to take the sound away"
 
 
-def _sound_waiting(card: dict) -> dict | None:
-    """The sound a card asks for, {level, by, made} and marked once the mark has
-    come, or None for none and for a record damaged on disk."""
-    sound = card.get("sound")
-    if not isinstance(sound, dict) or sound.get("level") not in SOUND_LEVELS or not _a_time(sound.get("made")):
-        return None
-    return sound
+def _sound_rule(card: dict) -> dict | None:
+    """The sound rule a card asks for its own finish, {"on": "card.settled", "do":
+    "sound"} on the card itself (the one POST /sound keeps), or None."""
+    return next((x for x in _card_schedules(card) if x["kind"] == "on" and x["on"] == "card.settled"
+                 and x.get("do") == "sound" and x["card"] == card["id"] and _sched_sound(x) in SOUND_LEVELS), None)
 
 
 def _sound_rang(card: dict) -> dict | None:
@@ -14762,28 +14753,30 @@ def _sound_rang(card: dict) -> dict | None:
 
 def _sound_reading(card: dict) -> dict:
     """What a page's reading carries of a card's sound: sound {level, marked}
-    while one waits, rang {level, at} once one rang, both when both hold, and
-    nothing for neither."""
+    while the card holds a rule that rings for its finish (marked is always
+    true: the board needs no mark), rang {level, at} once one rang, both when
+    both hold, and nothing for neither."""
     out = {}
-    waiting = _sound_waiting(card)
+    waiting = _sound_rule(card)
     if waiting is not None:
-        out["sound"] = {"level": waiting["level"], "marked": _a_time(waiting.get("marked"))}
+        out["sound"] = {"level": _sched_sound(waiting), "marked": True}
     rang = _sound_rang(card)
     if rang is not None:
         out["rang"] = {"level": rang["level"], "at": rang["at"]}
     return out
 
 
-def _sound_out(sound: dict) -> dict:
-    """A waiting sound as an answer shows it."""
-    return {"level": sound["level"], "by": sound.get("by") if isinstance(sound.get("by"), str) else "",
-            "made": sound["made"], "marked": sound["marked"] if _a_time(sound.get("marked")) else None}
+def _sound_out(rule: dict) -> dict:
+    """A card's finish sound as an answer shows it."""
+    return {"level": _sched_sound(rule), "by": rule.get("by") if isinstance(rule.get("by"), str) else "",
+            "made": rule["made"] if _a_time(rule.get("made")) else None, "marked": None, "rule": rule["id"]}
 
 
 def _sound_row(card: dict) -> dict:
     """The sound and the last ring a card has in /props and /links/all, as
-    copies: sound {level, by, made, marked} or null, rang {level, at} or null."""
-    waiting, rang = _sound_waiting(card), _sound_rang(card)
+    copies: sound {level, by, made, marked, rule} or null, rang {level, at} or
+    null."""
+    waiting, rang = _sound_rule(card), _sound_rang(card)
     return {"sound": _sound_out(waiting) if waiting is not None else None,
             "rang": {"level": rang["level"], "at": rang["at"]} if rang is not None else None}
 
@@ -14791,25 +14784,16 @@ def _sound_row(card: dict) -> dict:
 def _sound_ring(card: dict, at: float) -> bool:
     """A sound rings as the card turns to the person: the card keeps rang in its
     place, with a row in the transcript and a line in the log. True when one
-    rang. Two kinds of sound wait for this moment: the one the card asks for
-    once its work is marked done, and the one a reminder carries, left on the
-    card by the reply to it (sound_due, see a sound when a reminder goes off).
-    One ring serves both, at the louder level, and each that was waiting is
-    spent: the reminder's always, the card's own only when it was marked. A
-    ring for a reminder says why=reminder. Callers hold _lock and save."""
-    waiting = _sound_waiting(card)
-    finish = waiting["level"] if waiting is not None and _a_time(waiting.get("marked")) else None
-    due = _sound_due(card)
+    rang. What waits for this moment is the level a rule or a reminder's reply
+    left on the card (sound_due, see a sound when a reminder goes off), the
+    loudest of them, spent by the ring. Callers hold _lock and save."""
+    level = _sound_due(card)
     card.pop("sound_due", None)
-    level = _sound_louder(finish, due)
     if level is None:
         return False
-    card["rang"] = {"level": level, "at": at}
-    if finish is not None:
-        card.pop("sound", None)
-    more = {"why": "reminder"} if due == level else {}
-    _log("sound", card["id"], "", event="rang", level=level, **more)
-    _info("sound", card["id"], outcome="rang", level=level, **more)
+    card["rang"] = {"level": level, "at": at, "turn": card.get("turn_ts")}
+    _log("sound", card["id"], "", event="rang", level=level, why="reminder")
+    _info("sound", card["id"], outcome="rang", level=level, why="reminder")
     return True
 
 
@@ -14836,9 +14820,11 @@ def _sound_turn_now(card: dict) -> bool:
 
 
 def _post_sound(q: Query, text: str):
-    """The agent working a card asks for a sound when its work is done, or takes
-    the request away (see a sound when a card's work is done). Answers {ok,
-    box, sound, added}, sound being {level, by, made, marked} and added false
+    """The agent working a card asks for a sound when work on it stops and the
+    answer is in, or takes the request away (see a sound when a card's work is
+    done): an alias that keeps the rule {"on": "card.settled", "do": "sound"} on
+    the card, a second request at another level changing it. Answers {ok, box,
+    sound, added}, sound being {level, by, made, marked, rule} and added false
     when the same level already waited; with level=off, {ok, box, sound: null,
     removed}."""
     if not q.agent:
@@ -14846,33 +14832,950 @@ def _post_sound(q: Query, text: str):
     bid = q.one("box")
     if not bid:
         return 400, {"error": "name the card: box=ID"}
-    with _lock:
-        box = _box(bid)
-        if box is None:
-            return 400, {"error": f"no card {bid} on the board"}
-        level = (q.one("level") or "gentle").strip().lower()
-        if level != "off" and level not in SOUND_LEVELS:
-            return 400, {"error": SOUND_LEVEL_ERROR}
-        waiting = _sound_waiting(box)
-        if level == "off":
-            removed = "sound" in box
-            if removed:
-                box.pop("sound", None)
-                _log("sound", bid, "", event="off")
-                _save()
-                _info("sound", bid, outcome="off")
-            return 200, {"ok": True, "box": bid, "sound": None, "removed": removed}
-        if waiting is not None and waiting["level"] == level:
-            return 200, {"ok": True, "box": bid, "sound": _sound_out(waiting), "added": False}
-        if waiting is not None:
-            waiting["level"] = level
-            _log("sound", bid, "", event="changed", level=level)
-        else:
-            box["sound"] = {"level": level, "by": _history_actor(q, box), "made": time.time()}
-            _log("sound", bid, "", event="set", level=level)
+    level = (q.one("level") or "gentle").strip().lower()
+    if level != "off" and level not in SOUND_LEVELS:
+        return 400, {"error": SOUND_LEVEL_ERROR}
+    return _run_state_request(_sound_alias, q, bid, level, _sched_now(), _person_zone())
+
+
+def _sound_alias(q: Query, bid: str, level: str, now: float, zone):
+    """POST /sound worked under the board's lock."""
+    box = _box(bid)
+    if box is None:
+        return 400, {"error": f"no card {bid} on the board"}
+    rule = _sound_rule(box)
+    if level == "off":
+        if rule is None:
+            return 200, {"ok": True, "box": bid, "sound": None, "removed": False}
+        _drop_schedule(box, rule)
+        _history("ended", "cancelled", box, rule, actor=_history_actor(q, box), ts=now)
+        _log("sound", bid, "", event="off")
+        _save()
+        _info("sound", bid, outcome="off")
+        return 200, {"ok": True, "box": bid, "sound": None, "removed": True}
+    if rule is not None and _sched_sound(rule) == level:
+        return 200, {"ok": True, "box": bid, "sound": _sound_out(rule), "added": False}
+    if rule is not None:
+        before = _history_record(box, rule)
+        _sched_set_sound(rule, level)
+        _history("changed", "edited", box, rule, actor=_history_actor(q, box), ts=now, fields=["sound"],
+                 before=before)
+        _log("sound", bid, "", event="changed", level=level)
         _save()
         _info("sound", bid, outcome="set", level=level)
-        return 200, {"ok": True, "box": bid, "sound": _sound_out(box["sound"]), "added": True}
+        return 200, {"ok": True, "box": bid, "sound": _sound_out(rule), "added": True}
+    status, said = _rule_add(q, bid, {"on": "card.settled", "do": "sound", "sound": level}, now, zone)
+    if status != 200:
+        return status, said
+    rule = _sound_rule(box)
+    _log("sound", bid, "", event="set", level=level)
+    _save()
+    _info("sound", bid, outcome="set", level=level)
+    return 200, {"ok": True, "box": bid, "sound": _sound_out(rule), "added": True}
+
+
+# ---- events and rules -------------------------------------------------------------
+# A rule is a reminder of kind "on" (a third kind beside once and every): it
+# waits on an event the board sees for itself, never on an agent saying so, and
+# then posts to its card's agent (do "remind") or rings a sound (do "sound").
+#
+# Events. Every card row the board writes goes through _log, and the rows that
+# stand for a change on a card make an event beside them (ROW_EVENTS, and
+# EVENT_TYPES for what each type is): a card created, moved, renamed, replied
+# to, given a branch or a status, deleted for good, or written to in a widget.
+# The flag rows (working, workdone) and every row an action of the board's own
+# writes (a reminder, a ring) make none, and nothing is made while the board
+# loads. An event is a CloudEvents 1.0 record (specversion, id e1, e2 ... from
+# next_event, source, type, subject the card, time, lane, actor, chain, data),
+# held beside its row and dropped with it if the save fails. Several moves of
+# one card in one save make one event. The events other sources make (git, the
+# operator's report, the settled and done events derived from them) join the
+# same queue through _event_make, from a stretch of the board's lock that saves.
+#
+# Matching. _save, before it writes, matches the queued events with the rules
+# on every card, the Bin's too (_rules_match): each rule that fits gets a
+# ready marker, {at, why "event", count, events}, in the same file write as the
+# row, so a crash keeps both or neither. Events that come while a rule is
+# ready gather in its marker (the count, and the first RULE_GATHERED events). A
+# paused rule is readied as well and posts when it is let run. The marker wakes
+# the schedules' thread (_schedule_wait), which fires ready rules one save each.
+#
+# Firing (_rule_fire). A remind rule's post goes through _reminder_deliver as a
+# follow-up's does, marked as the board's (followUp), with the event or the
+# gathered events in its details. A sound rule sets sound_due on its card and
+# rings at once when it already is the person's turn (_sound_turn_now), else at
+# the card's next turn to the person (_turn_to_you). A once rule is let go
+# after it fires, a rule with "repeat" goes on. A once remind rule has a latest
+# time (its next, its start), and past it with nothing come posts once that it
+# still waits (overdue holds when) and goes on waiting. The card it waits on
+# deleted for good readies it as deleted (_rules_orphaned): it posts that and
+# is let go.
+#
+# A record is a reminder's (id, kind "on", text, by, made, next, said, start,
+# zone, fixed) with on (the event type), card (a card id, or "any" for any card
+# of the rule's own card's project), cardTitle (the title that card had when the
+# rule was set), filters ({to, name, value, widget, by, into, how}, the ones
+# the type takes), if ({section, status, branch}: the event's card must be so,
+# * for any value, "" for none), do ("remind" or "sound"), repeat (true to go
+# on after the first time), sound (the level a sound rule rings, or a remind
+# rule's own, as a reminder's), and from the clock and the matcher: ready,
+# overdue, last, lastDue, lastMid and runs. next and start are its latest time
+# when it has one (start is then present) and a placeholder when not.
+ROW_EVENTS = ("create", "done", "undone", "park", "unpark", "dock", "undock", "bin", "restore",
+              "title", "agent", "branch", "status", "delete", "expire", "widget")
+ROW_MOVES = ("done", "undone", "park", "unpark", "dock", "undock", "bin", "restore")
+MOVE_TARGETS = ("doing", "done", "docked", "deferred", "bin")
+WORKER_ENDS = ("finished", "stopped", "cut off")
+RULE_GATHERED = 10      # events one ready marker keeps beside its count
+RULE_CHAIN_MAX = 3      # a rule does not fire on an event of this chain or higher (see the guards)
+RULE_HOUR_MAX = 10      # firings of a remind rule in an hour, past which it pauses itself
+# the guards against a rule setting off itself (events and rules, the guards): lane -> the turn that answers
+# a rule's post, {card, rules (the ids of the rules whose posts it holds), chain}, from the claim that hands
+# the post over until the card has nothing running after the reply; and event id -> those rule ids, for the
+# events made while it stands, read once by the matcher. Runtime only
+_rule_turns: dict = {}
+_events_via: dict = {}
+# the types of event: who sees them, the filters beside card each takes, the
+# words a rule's reading uses (rule: what the card does; said: what happened)
+EVENT_TYPES = {
+    "card.created": {"seen": "board", "filters": (), "any_only": True,
+                     "rule": "is created", "said": "was created"},
+    "card.moved": {"seen": "board", "filters": ("to", "by"),
+                   "rule": "is moved", "said": "was moved to {to}"},
+    "card.renamed": {"seen": "board", "filters": (), "rule": "is renamed", "said": "was renamed"},
+    "card.replied": {"seen": "board", "filters": (),
+                     "rule": "gets a reply", "said": "got a reply from {agent}"},
+    "card.property": {"seen": "board", "filters": ("name", "value"),
+                      "rule": "has a property set", "said": 'had its {name} set to "{value}"'},
+    "card.deleted": {"seen": "board", "filters": (), "rule": "is deleted", "said": "was deleted"},
+    "widget.message": {"seen": "board", "filters": ("widget",),
+                       "rule": "gets a message in its widget", "said": 'got a message in its widget "{widget}"'},
+    "branch.merged": {"seen": "git", "filters": ("into",), "rule": "has its branch merged",
+                      "said": "had its branch {branch} merged into {into} (commit {commit})"},
+    "worker.started": {"seen": "operator", "filters": (), "rule": "has a worker start",
+                       "said": "had a worker start"},
+    "worker.ended": {"seen": "operator", "filters": ("how",), "rule": "has a worker end",
+                     "said": "had a worker end ({how})"},
+    "turn.started": {"seen": "operator", "filters": (), "rule": "has its agent start a turn",
+                     "said": "had its agent start a turn"},
+    "turn.ended": {"seen": "operator", "filters": (), "rule": "has its agent end a turn",
+                   "said": "had its agent end a turn"},
+    "card.settled": {"seen": "board", "filters": (), "rule": "settles",
+                     "said": "settled: work on it stopped and the agent's reply is in"},
+    "card.done": {"seen": "board", "filters": (), "rule": "is done",
+                  "said": "is done ({how})"},
+}
+RULE_FIELDS = ("text", "on", "card", "to", "name", "value", "widget", "by", "into", "how", "if", "do",
+               "sound", "repeat", "latest")
+RULE_FILTER_NAMES = ("to", "name", "value", "widget", "by", "into", "how")
+RULE_IF_NAMES = ("section", "status", "branch")
+RULE_SECTIONS = ("doing", "done", "docked", "deferred")
+RULE_BODY = ('the body is JSON: {"text": "...", "on": "card.done", "card": "m12", "latest": "2026-12-15T17:00"} '
+             'to post once when card m12 is done (and say it still waits if it is not by latest), or '
+             '{"on": "card.settled", "do": "sound", "sound": "attention"} to ring when work on this card stops, '
+             '"repeat": true to go on after the first time')
+RULE_IF_WORDS = ('if is the state the event\'s card must be in: {"section": "done", "status": "ready", "branch": "*"}, '
+                 'a value to match exactly, * for any value or "" for none; sections are '
+                 + ", ".join(RULE_SECTIONS))
+
+
+class _Blank(dict):
+    """A format's names as the event carries them, the ones it lacks empty."""
+    def __missing__(self, name):
+        return ""
+
+
+def _event_make(kind: str, subject: str, data: dict, lane: str, actor: str | None = None,
+                ts: float | None = None, chain: int = 0) -> dict | None:
+    """One event, queued to be matched by the save that follows (see events and
+    rules), or None while the board loads. Callers hold _lock and save."""
+    if _events_muted:
+        return None
+    n = int(_state.get("next_event", 1))
+    _state["next_event"] = n + 1
+    actor = actor or _acting.get()
+    turn = _rule_turns.get(lane)
+    if turn is not None and actor not in ("person", "git"):
+        # made inside the turn that answers a rule's post (or by its workers): one link further along the
+        # chain, and never the cause of a rule whose post that turn answers
+        chain = max(chain, turn["chain"])
+        _events_via[f"e{n}"] = frozenset(turn["rules"])
+    event = {"specversion": "1.0", "id": f"e{n}", "source": "/board", "type": kind, "subject": subject,
+             "time": _sched_iso(_sched_now() if ts is None else ts), "lane": lane,
+             "actor": actor, "chain": chain, "data": data}
+    _events_due.append(event)
+    return event
+
+
+def _note_row_event(kind: str, bid: str, text: str, fields: dict, lane: str | None) -> None:
+    """The event a transcript row stands for, if any (see events and rules)."""
+    card = _followup_card(bid)
+    lane = lane or (card or {}).get("project", "facilitator")
+    title = (card or {}).get("title", "")
+    actor = fields.get("agent") if isinstance(fields.get("agent"), str) and fields.get("agent") else None
+    if kind == "create":
+        _event_make("card.created", bid, {"title": text}, lane, actor)
+    elif kind in ROW_MOVES:
+        if kind == "bin":
+            to, title = "bin", text
+        elif card is None:
+            return
+        else:
+            to = _section_name(card)
+        prior = next((e for e in _events_due if e["type"] == "card.moved" and e["subject"] == bid), None)
+        if prior is not None:
+            # several moves of one card in one save make one event: where it ended
+            prior["data"]["to"] = to
+            prior["actor"] = actor or _acting.get()
+        else:
+            _event_make("card.moved", bid, {"title": title, "to": to}, lane, actor)
+        # a card with no branch has no fact but the person's own Done press (see merges seen in git): its card.done,
+        # kept only while the card ends the save in Done. An agent's or the board's move to Done is no press of the person's
+        _events_due[:] = [e for e in _events_due if not (e["type"] == "card.done" and e["subject"] == bid
+                                                         and e["data"].get("how") == "moved")]
+        if to == "done" and (actor or _acting.get()) == "person" and not _git_has_branch(card):
+            _event_make("card.done", bid, {"title": title, "how": "moved"}, lane, actor)
+    elif kind == "title":
+        _event_make("card.renamed", bid, {"title": text}, lane, actor)
+    elif kind == "agent":
+        _event_make("card.replied", bid, {"title": title, "agent": actor or ""}, lane, actor)
+    elif kind in CARD_PROPS:
+        value = fields.get(kind)
+        _event_make("card.property", bid, {"title": title, "name": kind, "value": value if isinstance(value, str) else ""},
+                    lane, actor)
+    elif kind in ("delete", "expire"):
+        _event_make("card.deleted", bid, {"title": text}, lane, "board" if kind == "expire" else actor)
+    elif kind == "widget":
+        widget = fields.get("widget")
+        _event_make("widget.message", bid, {"title": title, "widget": widget if isinstance(widget, str) else ""},
+                    lane, actor)
+
+
+def _rule_ready(s: dict) -> dict | None:
+    """What fired a rule, while its post is still to go: {at, why, count,
+    events} for an event, {at, why, title} for the card it waits on deleted;
+    None while it waits (and for a record damaged on disk)."""
+    ready = s.get("ready")
+    ok = isinstance(ready, dict) and _a_time(ready.get("at")) and ready.get("why") in ("event", "deleted")
+    return ready if ok else None
+
+
+def _rule_latest(s: dict) -> float | None:
+    """The time a once rule says it still waits, or None for a rule with none."""
+    return s["next"] if _a_time(s.get("start")) else None
+
+
+def _rule_due_at(s: dict) -> float:
+    """When a rule next needs the board's look: at once when it is ready, at
+    its latest time while that is to come, and never otherwise (an event wakes
+    it, or the clock does at its latest time)."""
+    ready = _rule_ready(s)
+    if ready is not None:
+        return ready["at"]
+    latest = _rule_latest(s)
+    return float("inf") if latest is None or _a_time(s.get("overdue")) else latest
+
+
+def _rule_next(s: dict) -> str | None:
+    """A rule's next time as an answer shows it: its latest while that is to
+    come, else null."""
+    return _sched_iso(s["next"], _sched_tz(s)) if _rule_latest(s) is not None and _rule_due_at(s) == s["next"] else None
+
+
+def _rule_card_facts(bid: str) -> dict:
+    """What an if checks on an event's card: its section, status and branch
+    ("" for none; all empty for a card that is gone). Callers hold _lock."""
+    card = _followup_card(bid)
+    if card is None:
+        return {}
+    return {"section": _section_name(card), "status": (_card_prop(card, "status") or {}).get("value", ""),
+            "branch": (_card_prop(card, "branch") or {}).get("value", "")}
+
+
+def _rule_fits(box: dict, s: dict, event: dict) -> bool:
+    """Whether the event is the one rule s, on card box, waits for: the card,
+    the filters, then the conditions on the event's card."""
+    if s["card"] == "any":
+        if event["lane"] != box.get("project", "facilitator"):
+            return False
+    elif event["subject"] != s["card"]:
+        return False
+    for name, want in (s.get("filters") or {}).items():
+        if (event["actor"] if name == "by" else event["data"].get(name)) != want:
+            return False
+    if s.get("if"):
+        facts = _rule_card_facts(event["subject"])
+        for name, want in s["if"].items():
+            have = facts.get(name, "")
+            if not (bool(have) if want == "*" else have == want):
+                return False
+    return True
+
+
+def _rule_gather(s: dict, event: dict, now: float) -> None:
+    """A match for rule s: it is readied, or, when it is ready already, the
+    event joins the marker (counted, and kept while there is room)."""
+    ready = _rule_ready(s)
+    chain = int(event.get("chain") or 0)
+    if ready is None:
+        s["ready"] = {"at": now, "why": "event", "count": 1, "events": [event], "chain": chain}
+    elif ready["why"] == "event":
+        ready["chain"] = max(int(ready.get("chain") or 0), chain)
+        ready["count"] = int(ready.get("count") or 0) + 1
+        if len(ready.setdefault("events", [])) < RULE_GATHERED:
+            ready["events"].append(event)
+
+
+def _rules_match() -> None:
+    """The queued events matched with the rules, just before a save writes
+    (see events and rules): each rule that fits is readied, in the same write.
+    Never raises into the save; what it could not match is written down."""
+    global _rule_woke
+    if not _events_due:
+        return
+    events = list(_events_due)
+    _events_due.clear()
+    via = dict(_events_via)
+    _events_via.clear()
+    try:
+        carriers = [b for b in itertools.chain(_state["boxes"], (e["card"] for e in _bin_entries()))
+                    if b.get("schedules")]
+        now = _sched_now()
+        for event in events:
+            if int(event.get("chain") or 0) >= RULE_CHAIN_MAX:
+                continue        # too many rules' turns deep: nothing fires on it
+            answered = via.get(event["id"], ())
+            for box in carriers:
+                for s in _card_schedules(box):
+                    if s["kind"] == "on" and s["on"] == event["type"] and \
+                            not (s["id"] in answered and s.get("do") != "sound") and _rule_fits(box, s, event):
+                        _rule_gather(s, event, now)
+                        _rule_woke = True
+    except Exception as e:
+        _side_effect_failure("rulesfail", reason=type(e).__name__)
+
+
+def _rules_orphaned(card: dict) -> None:
+    """A card deleted for good: every rule waiting on it is readied, to post at
+    the board's next look that the card was deleted, and is let go (a rule
+    waiting for that very deletion gets its event instead). Caller holds _lock
+    and saves."""
+    now = _sched_now()
+    for carrier in itertools.chain(_state["boxes"], (e["card"] for e in _bin_entries())):
+        for s in _card_schedules(carrier):
+            if s["kind"] == "on" and s["card"] == card["id"] and s["on"] != "card.deleted":
+                s["ready"] = {"at": now, "why": "deleted", "title": _rule_title(s, carrier, card)}
+
+
+def _rule_title(s: dict, box: dict, card: dict | None) -> str:
+    """The title a rule's post names the card it waits on by, as a follow-up's
+    did: the title the card had when the rule was set for a
+    card of another server's project, the card's own title as it is for any
+    other, and its id for a card that is gone. Callers hold _lock."""
+    if card is None:
+        return s["card"]
+    there = _lane_server(card.get("project", "facilitator"))
+    if there and there != _lane_server(box.get("project", "facilitator")):
+        kept = s.get("cardTitle")
+        return kept if isinstance(kept, str) else s["card"]
+    return card.get("title", "")
+
+
+def _rule_event_for(box: dict, event: dict) -> dict:
+    """An event as the agent handed it reads it: for a card of another
+    server's project, only what the board itself fixed (its type, subject,
+    time and actor, and the to and how of its data), since the rest is that
+    server's words and must not reach an agent here."""
+    there = _lane_server(event.get("lane", "facilitator"))
+    if there and there != _lane_server(box.get("project", "facilitator")):
+        return {**event, "data": {k: v for k, v in event["data"].items() if k in ("to", "how")}}
+    return event
+
+
+def _event_said(event: dict) -> str:
+    """One event in a sentence: the card by its id and the title it had, and
+    what happened to it."""
+    data = event.get("data") if isinstance(event.get("data"), dict) else {}
+    spec = EVENT_TYPES.get(event.get("type"), {})
+    what = spec.get("said", event.get("type", "")).format_map(_Blank(data))
+    title = data.get("title")
+    return f'card {event.get("subject", "")}' + (f' ("{title}")' if title else "") + " " + what
+
+
+def _rule_subject(s: dict) -> str:
+    if s["card"] == "any":
+        return "a card"
+    seen = s.get("seenCard") if isinstance(s.get("seenCard"), dict) else {}
+    title = seen.get("title", s.get("cardTitle", ""))
+    return f'card {s["card"]}' + (f' ("{title}")' if title else "")
+
+
+def _rule_event_words(s: dict) -> str:
+    """What a rule waits for, in words: the card, what it does, the filters
+    and the conditions."""
+    out = f'{_rule_subject(s)} {EVENT_TYPES[s["on"]]["rule"]}'
+    bits = [f"{k} {v}" if v else f"{k} empty" for k, v in (s.get("filters") or {}).items()]
+    if bits:
+        out += " (" + ", ".join(bits) + ")"
+    conds = [f"its {k} is " + ("anything" if v == "*" else "empty" if v == "" else json.dumps(v))
+             for k, v in (s.get("if") or {}).items()]
+    return out + (", if " + " and ".join(conds) if conds else "")
+
+
+def _rule_words(s: dict) -> str:
+    """A rule back in the board's own words, for the agent to check what it
+    asked for against."""
+    tz = _sched_tz(s)
+    if s.get("do") == "sound":
+        act = f"ring the {_sched_sound(s) or 'gentle'} sound at this card's next turn to the person"
+    else:
+        shown = s["text"] if len(s["text"]) <= 80 else s["text"][:77] + "..."
+        act = f'post "{shown}" to this card\'s agent'
+    out = f"When {_rule_event_words(s)}, {act}, " + ("every time" if s.get("repeat") else "once")
+    latest = _rule_latest(s)
+    if latest is not None:
+        out += f"; if it has not happened by {_sched_when(latest, tz, _sched_now())}, say it is still waiting"
+    return out + "."
+
+
+def _rule_seen(s: dict) -> dict:
+    """A rule as a listing or an answer shows it: a copy, with the card it
+    waits on as it is now. Callers hold _lock."""
+    card = _followup_card(s["card"]) if s["card"] != "any" else None
+    return {**s, "seenCard": {"title": card.get("title", "")}} if card is not None else dict(s)
+
+
+def _rule_out(s: dict, tz) -> dict:
+    """The fields a rule has in a listing in place of a reminder's repeat: what
+    it waits for, what it does, its words, and where it stands."""
+    out = {"on": s["on"], "card": s["card"], "do": s.get("do", "remind"), "repeat": bool(s.get("repeat")),
+           "words": _rule_words(s)}
+    if s.get("filters"):
+        out["filters"] = s["filters"]
+    if s.get("if"):
+        out["if"] = s["if"]
+    if _rule_latest(s) is not None:
+        out["latest"] = _sched_iso(s["next"], tz)
+    if _a_time(s.get("overdue")):
+        out["overdue"] = _sched_iso(s["overdue"], tz)
+    ready = _rule_ready(s)
+    if ready is not None:
+        out["ready"] = {"at": _sched_iso(ready["at"], tz), "why": ready["why"],
+                        **({"count": ready.get("count")} if ready["why"] == "event" else {})}
+    if _rule_next(s) is None:
+        out["next"] = None
+    return out
+
+
+def _rule_read(q: Query, box: dict, asked: dict, now: float, zone):
+    """A rule's body read and checked: (the record's fields, the sound the
+    body named or _SOUND_UNASKED, None), or (None, None, the refusal), in
+    words. Callers hold _lock."""
+    def no(words, status=400):
+        return None, None, (status, {"error": words})
+    for name in asked:
+        if name not in RULE_FIELDS:
+            return no(f"unknown field {name}: {RULE_BODY}")
+    kind = asked["on"]
+    if not isinstance(kind, str) or kind not in EVENT_TYPES:
+        return no("on is the event to wait for, one of: " + ", ".join(EVENT_TYPES))
+    spec = EVENT_TYPES[kind]
+    watched = asked.get("card")
+    if watched is None:
+        watched = "any" if spec.get("any_only") else box["id"]
+    if not isinstance(watched, str) or not watched.strip():
+        return no('card is the id of the card to watch, like "m12", or "any" for any card of this card\'s project')
+    watched = watched.strip()
+    if spec.get("any_only") and watched != "any":
+        return no(f'{kind} is about a card not made yet: card must be "any"')
+    title = None
+    if watched != "any":
+        other = _box(watched)
+        if other is None:
+            return no(f"card names no card on the board: {watched}")
+        if q.remote_lane is not None and other.get("project", "facilitator") != q.remote_lane:
+            return no("card names another project's card: an agent on a server waits only on its own "
+                      "project's cards", 403)
+        title = other.get("title", "")
+    filters = {}
+    for name in RULE_FILTER_NAMES:
+        if name not in asked:
+            continue
+        if name not in spec["filters"]:
+            takes = ("it takes " + ", ".join(spec["filters"]) + " and card") if spec["filters"] else "it takes only card"
+            return no(f"{name} is not a filter of {kind}: {takes}")
+        value = asked[name]
+        if not isinstance(value, str) or (not value and name != "value"):
+            return no(f"{name} is words to match exactly")
+        if name == "to" and value not in MOVE_TARGETS:
+            return no("to is one of: " + ", ".join(MOVE_TARGETS))
+        if name == "name" and value not in CARD_PROPS:
+            return no("name is one of: " + ", ".join(CARD_PROPS))
+        if name == "how" and value not in WORKER_ENDS:
+            return no("how is one of: " + ", ".join(WORKER_ENDS))
+        filters[name] = value
+    conds = {}
+    if "if" in asked:
+        given = asked["if"]
+        if not isinstance(given, dict) or not given:
+            return no(RULE_IF_WORDS)
+        for name, value in given.items():
+            if name not in RULE_IF_NAMES or not isinstance(value, str):
+                return no(RULE_IF_WORDS)
+            if name == "section" and value not in ("*", *RULE_SECTIONS):
+                return no(RULE_IF_WORDS)
+            conds[name] = value
+    do = asked.get("do", "remind")
+    if do not in ("remind", "sound"):
+        return no('do is "remind" (post to the card\'s agent, the default) or "sound" (ring)')
+    repeat = asked.get("repeat", False)
+    if not isinstance(repeat, bool):
+        return no("repeat is true or false")
+    sound, refused = _schedule_sound(asked)
+    if refused:
+        return None, None, refused
+    words = ""
+    if do == "remind":
+        words, refused = _schedule_words(asked)
+        if refused:
+            return None, None, refused
+    else:
+        if "text" in asked:
+            return no("a sound rule rings and posts nothing: leave text out")
+        if sound is None:
+            return no("a sound rule needs a level: gentle, attention or urgent")
+    latest = None
+    if asked.get("latest") is not None:
+        if repeat or do == "sound":
+            return no("latest is for a rule that posts once: one that repeats, or rings, has none")
+        try:
+            latest = _followup_latest(asked["latest"], now, _sched_zone(zone))
+        except ValueError as refused:
+            return no(str(refused))
+    elif not repeat and do == "remind":
+        return no("latest is the date and time to say it is still waiting, if the event has not come by then, "
+                  "like 2026-12-15T17:00")
+    rec = {"kind": "on", "text": words, "on": kind, "card": watched, "do": do, "said": "", "zone": zone,
+           "next": latest if latest is not None else now}
+    for name, value in (("filters", filters), ("if", conds)):
+        if value:
+            rec[name] = value
+    if repeat:
+        rec["repeat"] = True
+    if title is not None:
+        rec["cardTitle"] = title
+    if latest is not None:
+        rec["start"] = latest
+        if _sched_has_offset(asked["latest"]):
+            rec["fixed"] = True
+    if do == "sound":
+        sound = "gentle" if sound is _SOUND_UNASKED else sound
+    return rec, sound, None
+
+
+def _rule_same(a: dict, b: dict) -> bool:
+    """Whether two rules ask for the same thing: the same request again is the
+    one already kept."""
+    return all(a.get(name) == b.get(name) for name in ("on", "card", "do", "text", "filters", "if", "repeat",
+                                                      "start", "fixed")) \
+        and (a.get("do") != "sound" or a.get("sound") == b.get("sound"))
+
+
+def _post_rule(q: Query, text: str):
+    """POST /rule?box=ID[&agent=NAME]: a rule on card ID (see events and
+    rules). A body with no "on" is a reminder's, as POST /schedule takes it."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    bid = q.one("box")
+    if not bid:
+        return 400, {"error": "name the card: box=ID"}
+    try:
+        asked = json.loads(text)
+    except ValueError:
+        asked = None
+    if not isinstance(asked, dict):
+        return 400, {"error": RULE_BODY}
+    if "on" not in asked:
+        return _post_schedule(q, text)
+    if asked.keys() & {"at", "every", "until", "count", "after"}:
+        return 400, {"error": "a rule waits on a time or on an event, not both: give on, without at, every, "
+                              "until, count or after"}
+    now = _sched_now()
+    return _run_state_request(_rule_add, q, bid, asked, now, _person_zone())
+
+
+def _rule_add(q: Query, bid: str, asked: dict, now: float, zone):
+    """Keep a rule worked out from a body, under the board's lock: the same
+    request again is the one already kept (a sound named on a remind rule is
+    no part of that: the one kept takes it)."""
+    box = _box(bid)
+    if box is None:
+        return 400, {"error": f"no card {bid} on the board"}
+    rec, sound, refused = _rule_read(q, box, asked, now, zone)
+    if refused:
+        return refused
+    if rec["do"] == "sound" or (sound is not _SOUND_UNASKED and sound is not None):
+        rec["sound"] = sound
+    _schedules_follow(zone)
+    held = _card_schedules(box)
+    same = next((s for s in held if s["kind"] == "on" and _rule_same(s, rec)), None)
+    if same is not None:
+        if rec["do"] == "remind" and sound is not _SOUND_UNASKED and sound != _sched_sound(same):
+            before = _history_record(box, same)
+            _sched_set_sound(same, sound)
+            _history("changed", "edited", box, same, actor=_history_actor(q, box), ts=now, fields=["sound"],
+                     before=before)
+            _save()
+            _info("schedule", bid, outcome="edited", id=same["id"], fields="sound")
+        return 200, {"ok": True, "id": same["id"], "next": _rule_next(same), "added": False,
+                     **_schedule_answer(_rule_seen(same), now)}
+    if len(held) >= SCHEDULE_PER_CARD:
+        return 400, {"error": f"a card holds at most {SCHEDULE_PER_CARD} schedules: cancel one first"}
+    if sum(len(_card_schedules(b)) for b in _state["boxes"]) >= SCHEDULE_PER_BOARD:
+        return 400, {"error": f"the board holds at most {SCHEDULE_PER_BOARD} schedules: cancel some first"}
+    sid = f"r{int(_state.get('next_schedule', 1))}"
+    _state["next_schedule"] = int(_state.get("next_schedule", 1)) + 1
+    agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
+    rec = {"id": sid, **rec, "by": agent, "made": now}
+    # the whole list is written back, so a damaged record already there is kept as it is
+    _set_schedules(box, [*(box.get("schedules") or []), rec])
+    _history("set", "", box, rec, actor=agent, ts=now)
+    _save()
+    _info("schedule", bid, outcome="set", id=sid, rule=rec["on"], repeat=bool(rec.get("repeat")))
+    return 200, {"ok": True, "id": sid, "next": _rule_next(rec), "added": True,
+                 **_schedule_answer(_rule_seen(rec), now)}
+
+
+def _rule_line(s: dict, why: str, due: float, title: str, now: float, events: list, count: int) -> str:
+    """The line the board writes about a rule that went off: what happened (the
+    events, gathered), that it still waits, or that its card is gone."""
+    tz = _sched_tz(s)
+    if why == "deleted":
+        return (f'Rule {s["id"]}: card {s["card"]} ("{title}") was deleted, so what the rule waited for '
+                "will not happen. The rule is let go.")
+    if why == "late":
+        return (f"Rule {s['id']}: still waiting for {_rule_event_words(s)}, which had not happened by "
+                f"{_sched_when(due, tz, now)}. It goes on waiting.")
+    said = [_event_said(e) for e in events]
+    if count <= 1:
+        return f"Rule {s['id']}: {said[0] if said else s['on']}."
+    more = f"; and {count - len(said)} more" if count > len(said) else ""
+    return f"Rule {s['id']}: {count} things happened: " + "; ".join(said) + more + "."
+
+
+def _rule_meta(box: dict, s: dict, why: str, due: float, now: float, events: list, count: int, last: bool) -> dict:
+    """What a rule's post carries for the agent handed it, in
+    reminder_messages: a follow-up's fields (followUp is event, late or
+    deleted), the rule (on, card), the event, or the events gathered and their
+    count (events as _rule_event_for reads them), and its latest time."""
+    tz = _sched_tz(s)
+    meta = {"id": s["id"], "due": _sched_iso(due, tz), "late": max(0, round(now - due)), "skipped": 0, "missed": 0,
+            "followUp": why, "on": s["on"], "card": s["card"]}
+    if why == "event" and events:
+        meta["event" if count == 1 else "events"] = events[0] if count == 1 else events
+        meta["count"] = count
+    if _rule_latest(s) is not None:
+        meta["latest"] = _sched_iso(s["next"], tz)
+    meta.update({"next": None, "last": last, "zone": s.get("zone") or _machine_zone(),
+                 "by": s.get("by") if isinstance(s.get("by"), str) else "",
+                 "made": _sched_iso(s["made"], tz) if _a_time(s.get("made")) else None, "snoozed": None})
+    return meta
+
+
+def _rule_flooded(box: dict, s: dict, now: float, due: float, events: list, count: int, fires: list) -> bool:
+    """A remind rule that went off RULE_HOUR_MAX times in the last hour and has
+    one more to post pauses itself instead, with one post saying so (the
+    matches that came are not posted). Resuming it starts its count again.
+    Callers hold _lock; one save."""
+    s["fires"] = fires
+    s["paused"], s["pausedAt"] = True, now
+    s["lastMid"] = _state["next_mid"]
+    line = (f"Rule {s['id']} went off {len(fires)} times in the last hour, so it is paused: {count} more "
+            "matches came that are not posted. Resume it when you want it to go on.")
+    meta = _rule_meta(box, s, "flood", due, now, events, count, last=False)
+    _history("changed", "paused", box, s, ts=now, why="flood")
+    _reminder_deliver(box, s, line, meta, now)
+    _info("schedule", box["id"], outcome="paused", id=s["id"], rule=s["on"], why="flood")
+    return True
+
+
+def _rule_fire(box: dict, s: dict, now: float) -> bool:
+    """A rule that is ready goes off, or, a once rule past its latest time with
+    nothing come, goes off once to say it still waits and is kept. A remind
+    rule posts (_reminder_deliver) and a sound rule sets its sound; a once
+    rule, and a rule whose card was deleted, is let go. One save each. True
+    when it went off. Callers hold _lock."""
+    ready = _rule_ready(s)
+    bid = box["id"]
+    events, count, title, chain = [], 0, s["card"], 0
+    if ready is None:
+        latest = _rule_latest(s)
+        if latest is None or _a_time(s.get("overdue")) or latest > now:
+            return False
+        s["overdue"] = now
+        why, due = "late", latest
+        card = _followup_card(s["card"]) if s["card"] != "any" else None
+        title = _rule_title(s, box, card) if card is not None else s["card"]
+    else:
+        why, due = ready["why"], ready["at"]
+        if why == "event" and s.get("do") != "sound" and _sched_unanswered(box, s):
+            return False    # what came while its last post waits is gathered, and posts once that is answered
+        s.pop("ready", None)
+        if why == "event":
+            events = [_rule_event_for(box, e) for e in ready.get("events") or [] if isinstance(e, dict)]
+            count = int(ready.get("count") or len(events))
+            chain = int(ready.get("chain") or 0)
+            if s.get("do") != "sound":
+                fires = [t for t in s.get("fires") or [] if _a_time(t) and now - t < 3600]
+                if len(fires) >= RULE_HOUR_MAX:
+                    return _rule_flooded(box, s, now, due, events, count, fires)
+                s["fires"] = fires + [now]
+        elif isinstance(ready.get("title"), str):
+            title = ready["title"]
+    ends = "awaited card deleted" if why == "deleted" else "event came" if why == "event" and not s.get("repeat") else ""
+    if ends:
+        _drop_schedule(box, s)
+    elif why == "event":
+        _sched_add(s, "runs", 1)
+        s["last"], s["lastDue"] = now, due
+        if s.get("do") != "sound":
+            # the post about to be queued, which the next time looks for
+            s["lastMid"] = _state["next_mid"]
+    if s.get("do") == "sound":
+        rang = False
+        if why == "event":
+            level = _sched_sound(s) or "gentle"
+            rung = _sound_rang(box)
+            # a ring already made for this very turn (a reminder's reply) serves a sound that is no louder
+            covered = (rung is not None and rung.get("turn") is not None and rung.get("turn") == box.get("turn_ts")
+                       and SOUND_LEVELS.index(level) <= SOUND_LEVELS.index(rung["level"]))
+            if not covered:
+                box["sound_due"] = _sound_louder(_sound_due(box), level)
+                rang = _sound_turn_now(box) and _sound_ring(box, time.time())
+            _history("fired", "on time", box, s, ts=now, details={
+                "on": s["on"], "count": count, "sound": level, "rang": rang, "events": events,
+                **({"covered": True} if covered else {})})
+        if ends:
+            _history("ended", ends, box, s, ts=now)
+        _save()
+        _info("schedule", bid, outcome="rang" if why == "event" else "ended", id=s["id"], rule=s["on"],
+              rang=bool(rang) or None)
+        return why == "event"
+    meta = _rule_meta(box, s, why, due, now, events, count, last=bool(ends))
+    meta["chain"] = chain
+    _reminder_deliver(box, s, _rule_line(s, why, due, title, now, events, count), meta, now, ends=ends)
+    _info("schedule", bid, outcome="posted", id=s["id"], rule=s["on"], repeat=bool(s.get("repeat")),
+          followUp=why, late=round(now - due))
+    return True
+
+
+# ---- merges seen in git -----------------------------------------------------------
+# The board reads a project's git for itself (see events and rules): no agent
+# call and no hook in the repository. On the schedules' look (every
+# SCHEDULE_CHECK_EVERY seconds), and only for a project of this Mac where some
+# rule waits on branch.merged or card.done (_git_watched), the folder's checked
+# out branch is the main line (git symbolic-ref; none in a detached HEAD, which
+# waits), every branch tip is read with one for-each-ref, and the branches
+# already merged into the main line with another. What the board kept of the
+# last look (_git_seen: the main line's name and tip, every branch tip, and
+# which branches were merged) is compared: a branch that was not merged and is
+# now, whether it still exists or was deleted after the merge (its kept tip is
+# tested against the main line), and a branch named in the subject of a merge
+# commit that came since (a branch made and merged between two looks), each is
+# a branch.merged for the card it belongs to and a card.done (how: merged) for
+# it. A project's first look, and one after the main line changed, only keeps
+# what it saw: a branch merged before then is no news. The git commands run
+# with the board's lock free and a short timeout; one that fails or hangs skips
+# the project for that look, written down once for each kind of failure.
+#
+# A branch belongs to a card when its name holds the card's id as a whole word
+# (m1234 in v0/m1234-audio-kept, not in v0/m12345-x), among the cards of the
+# project, or when the card's branch property names it. A card whose id is a
+# plain number is never matched in branch names. A card with no branch tied to
+# it (none in its property, none seen in git) is done by the person's own Done press,
+# which makes its card.done (how: moved); one with a branch only by the merge.
+GIT_TIMEOUT = 5            # seconds one git command may take
+GIT_MERGES_MAX = 200       # merge commits one look reads the subjects of
+GIT_MERGE_SUBJECT = re.compile(r"Merge (?:remote-tracking )?branch '([^']+)'(?: of \S+)?(?: into (\S+))?")
+_git_seen: dict = {}       # lane -> {"main", "tip", "branches": {name: tip}, "merged": [names]}, under _lock; runtime
+_git_said: set = set()     # the kinds of git failure written down already
+
+
+def _branch_card_ids(branch: str) -> list:
+    """The words a branch name is made of, lower case: the card ids it may hold."""
+    return [w for w in re.split(r"[^0-9A-Za-z]+", branch.lower()) if w]
+
+
+def _git_tied(branch: str, cards: dict) -> list:
+    """The ids of the cards (id -> the card's branch property) a branch belongs
+    to: its name holds the id as a whole word (never a plain number), or the
+    property names it."""
+    words = set(_branch_card_ids(branch))
+    return sorted({bid for bid, prop in cards.items()
+                   if (bid.lower() in words and not bid.isdigit()) or (prop and prop == branch)})
+
+
+def _git_cards(lane: str) -> dict:
+    """The lane's cards as the tie reads them: id -> branch property ("" for
+    none). The Bin's cards are left out. Callers hold _lock."""
+    return {b["id"]: (_card_prop(b, "branch") or {}).get("value", "") for b in _state["boxes"]
+            if b.get("project", "facilitator") == lane}
+
+
+def _git_watched() -> dict:
+    """The projects whose git is read now: lane -> its folder, for each project
+    on this Mac with a rule waiting on branch.merged or card.done, on a card of
+    the board or in the Bin. Callers hold _lock."""
+    lanes = {}
+    for carrier in itertools.chain(_state["boxes"], (e["card"] for e in _bin_entries())):
+        for s in _card_schedules(carrier):
+            if s["kind"] != "on" or s["on"] not in ("branch.merged", "card.done"):
+                continue
+            lane = carrier.get("project", "facilitator")
+            if s["card"] != "any":
+                other = _followup_card(s["card"])
+                lane = other.get("project", "facilitator") if other is not None else lane
+            lanes[lane] = None
+    pwds = _lane_pwds()
+    return {lane: pwds[lane] for lane in lanes if lane in pwds and not _lane_server(lane)}
+
+
+def _git_out(git: str, folder: str, *args: str) -> str | None:
+    """One git command's output in the folder, read only, or None when it
+    failed. A failure or a hang is written down once for each kind."""
+    try:
+        done = subprocess.run([git, "-C", folder, "--no-optional-locks", *args], capture_output=True, text=True,
+                              errors="replace", timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as error:
+        kind = type(error).__name__
+        if kind not in _git_said:
+            _git_said.add(kind)
+            _info("git", outcome="failed", reason=kind)
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout
+
+
+def _git_read(folder: str, prior: dict | None) -> dict | None:
+    """What one look at a folder's git finds: {"main": the checked out branch
+    ("" for a detached HEAD), "tip", "branches", "merged", "vanished" (the
+    names of the branches kept that are gone and were merged, with the tip
+    kept), "subjects" ((commit, branch) of each merge commit since the last
+    look that names a branch merged into the main line)}; None when git cannot
+    be run or answers nothing sensible. Takes no lock."""
+    import mac_tools
+    git = mac_tools.real_git()
+    if git is None:
+        return None
+    head = _git_out(git, folder, "symbolic-ref", "--short", "-q", "HEAD")
+    if head is None:
+        # exit 1 is a detached HEAD; anything else is not a repository or a git that failed
+        return {"main": "", "tip": "", "branches": {}, "merged": [], "vanished": {}, "subjects": []} \
+            if _git_out(git, folder, "rev-parse", "--git-dir") is not None else None
+    main = head.strip()
+    refs = _git_out(git, folder, "for-each-ref", "--format=%(refname:short)%00%(objectname)", "refs/heads")
+    if refs is None or not main:
+        return None
+    branches = dict(line.split("\0", 1) for line in refs.splitlines() if "\0" in line)
+    if main not in branches:
+        return None
+    merged = _git_out(git, folder, "for-each-ref", f"--merged={main}", "--format=%(refname:short)", "refs/heads")
+    if merged is None:
+        return None
+    tip = branches[main]
+    found = {"main": main, "tip": tip, "branches": branches, "merged": [m for m in merged.split("\n") if m],
+             "vanished": {}, "subjects": []}
+    if prior is not None and prior["main"] == main:
+        for name, kept in prior["branches"].items():
+            if name != main and name not in branches and name not in prior["merged"] and \
+                    _git_out(git, folder, "merge-base", "--is-ancestor", kept, tip) is not None:
+                found["vanished"][name] = kept
+        if prior["tip"] != tip and _git_out(git, folder, "merge-base", "--is-ancestor", prior["tip"], tip) is not None:
+            log = _git_out(git, folder, "log", "--merges", f"--max-count={GIT_MERGES_MAX}", "--format=%H%x00%s",
+                           f"{prior['tip']}..{tip}")
+            for line in (log or "").splitlines():
+                sha, _, subject = line.partition("\0")
+                named = GIT_MERGE_SUBJECT.match(subject)
+                if named and named[2] in (None, main):
+                    found["subjects"].append((sha, named[1]))
+    return found
+
+
+def _git_apply(lane: str, found: dict) -> int:
+    """A look's findings made into events and kept for the next look; how many
+    events. A first look, one after the main line changed and one of a
+    detached HEAD make none. Caller holds _lock and saves."""
+    if not found["main"]:
+        if "detached" not in _git_said:
+            _git_said.add("detached")
+            _info("git", outcome="detached", lane=lane)
+        return 0
+    _git_said.discard("detached")
+    prior = _git_seen.get(lane)
+    cards = _git_cards(lane)
+    made = 0
+    if prior is not None and prior["main"] == found["main"]:
+        merged_now = {}
+        was = set(prior["merged"])
+        for name in found["merged"]:
+            if name != found["main"] and name not in was and name in prior["branches"]:
+                merged_now[name] = found["tip"]
+        for name, kept in found["vanished"].items():
+            merged_now[name] = kept
+        for sha, name in found["subjects"]:
+            merged_now.setdefault(name, sha)
+        for name in sorted(merged_now):
+            for bid in _git_tied(name, cards):
+                card = _box(bid)
+                data = {"title": card.get("title", ""), "branch": name, "into": found["main"],
+                        "commit": merged_now[name][:8]}
+                _event_make("branch.merged", bid, data, lane, "git")
+                _event_make("card.done", bid, {"title": card.get("title", ""), "how": "merged"}, lane, "git")
+                made += 2
+    # the cards a branch was seen for, kept through the branch's deletion after its merge (worktree cleanup),
+    # so the person's Done press on such a card is still no card.done of its own (_git_has_branch)
+    words = {w for name in found["branches"] if name != found["main"] for w in _branch_card_ids(name)}
+    tied = set(prior.get("tied", ())) if prior is not None else set()
+    tied |= {bid for bid in cards if bid.lower() in words and not bid.isdigit()}
+    _git_seen[lane] = {"main": found["main"], "tip": found["tip"], "branches": found["branches"],
+                       "merged": found["merged"], "tied": tied}
+    return made
+
+
+def _git_look() -> int:
+    """One look at the git of every project a rule waits a merge in (see merges
+    seen in git): the commands run with the lock free, the findings are
+    applied under it and saved when they made events. Answers how many events.
+    The schedules' thread calls it after each look at the clock; a test calls
+    it by hand."""
+    with _lock:
+        watched = _git_watched()
+        priors = {lane: _git_seen.get(lane) for lane in watched}
+    made = 0
+    for lane, folder in sorted(watched.items()):
+        found = _git_read(folder, priors[lane])
+        if found is None:
+            continue
+        with _lock:
+            try:
+                taken = _git_apply(lane, found)
+                if taken:
+                    _save()
+                made += taken
+            except SaveFailed:
+                _git_seen.pop(lane, None)       # the disk refused: the next look reads it all again
+    return made
+
+
+def _git_has_branch(card: dict) -> bool:
+    """Whether a branch is tied to the card: its branch property names one, or
+    a look at its project's git since the board started saw one named for it,
+    deleted since or not. Callers hold _lock."""
+    if (_card_prop(card, "branch") or {}).get("value"):
+        return True
+    seen = _git_seen.get(card.get("project", "facilitator"))
+    return bool(seen) and card["id"] in seen.get("tied", ())
 
 
 # ---- reminder history -------------------------------------------------------------
@@ -14933,7 +15836,8 @@ def _history_write(rows: list) -> None:
 
 def _history_record(box: dict, s: dict) -> dict:
     """A reminder as it stands, as GET /schedules shows it. Callers hold _lock."""
-    return _schedule_out(_followup_seen(s) if s["kind"] == "after" else s, _sched_unanswered(box, s))
+    seen = _rule_seen(s) if s["kind"] == "on" else s
+    return _schedule_out(seen, _sched_unanswered(box, s))
 
 
 def _history_actor(q: Query, box: dict) -> str:
@@ -14971,7 +15875,8 @@ def _history_answered(box: dict, posts: list, actor: str) -> None:
         record = None
         if s is None:
             s = {"id": sid, "text": post.get("text") if isinstance(post.get("text"), str) else "",
-                 "kind": "after" if meta.get("followUp") else "every" if meta.get("every") else "once"}
+                 "kind": "on" if meta.get("on") else "after" if meta.get("followUp")
+                 else "every" if meta.get("every") else "once"}
             record = {"id": sid, "text": s["text"]}
         _history("answered", "", box, s, actor=actor, record=record, mid=post.get("mid"), due=meta.get("due"),
                  line=post.get("line", ""), reply=box.get("reply_id"))
@@ -15427,6 +16332,14 @@ def _post_reply(q: Query, text: str):
         _link_refs(box, refs, linker, now, _card_ref_kinds(text, box["reply_short"]))
         if asked:
             _ask_links(box, refs, asked, now, linker)
+        # an operator that tells no turns (one older than 51) ends its turn with this reply: unless its list
+        # holds the card, nothing runs on it now, so it settles here (see events and rules)
+        picture = _live_work.get(lane)
+        if picture is not None and not picture.get("turnsTold") and bid not in picture.get("cards", ()):
+            _settle_checks(lane, picture, picture, [{"card": bid, "state": "ended"}])
+        # the turn that answered a rule's post is over now that every row of its reply is written
+        # (see the guards), unless work still runs on the card
+        _rule_turn_over(lane, bid)
         answer = {"ok": True, "replyId": box["reply_id"], "after": followed} if op else {"ok": True}
         if keep:
             answer["doing"] = True
@@ -15749,6 +16662,81 @@ def _post_working(q: Query, text: str):
         return 200, {"ok": True}
 
 
+def _operator_event_ok(e) -> bool:
+    """One of the operator's events as a /live-work body carries it, in shape."""
+    if not isinstance(e, dict) or not (isinstance(e.get("n"), int) and not isinstance(e.get("n"), bool) and e["n"] >= 1):
+        return False
+    if not (isinstance(e.get("card"), str) and 0 < len(e["card"]) <= LIVE_ID_MAX):
+        return False
+    if e.get("what") not in ("worker", "turn") or e.get("state") not in ("started", "ended"):
+        return False
+    if e.get("id") is not None and not (isinstance(e["id"], str) and len(e["id"]) <= 200):
+        return False
+    how = e.get("how")
+    return how is None or (e["what"] == "worker" and e["state"] == "ended" and how in WORKER_ENDS)
+
+
+def _operator_events(lane: str, events: list, picture: dict) -> bool:
+    """The operator's events of a /live-work message made into the board's own
+    (worker.started, worker.ended, turn.started, turn.ended; see events and
+    rules), each only once: one whose n is not above the last taken for the
+    lane's run was taken already. A worker stopped or cut off keeps its card
+    from settling until the agent takes a turn on it again. Events of a card
+    that is not on the board, or is another lane's, are let go. Caller holds
+    _lock and saves; True when an event was made."""
+    made = False
+    for e in sorted(events, key=lambda e: e["n"]):
+        if e["n"] <= picture["n"]:
+            continue
+        picture["n"] = e["n"]
+        card = _followup_card(e["card"])
+        if card is None or card.get("project", "facilitator") != lane:
+            continue
+        kind = f'{e["what"]}.{e["state"]}'
+        data = {"title": card.get("title", "")}
+        if e["what"] == "worker":
+            data["worker"] = e.get("id") or ""
+            if e["state"] == "ended":
+                data["how"] = e.get("how") or "finished"
+                if data["how"] != "finished":
+                    _unsettled[card["id"]] = _lane_now()
+        elif e["state"] == "started":
+            _unsettled.pop(card["id"], None)
+        made = bool(_event_make(kind, card["id"], data, lane, "operator")) or made
+    return made
+
+
+def _settle_checks(lane: str, before: dict | None, now: dict, events: list) -> bool:
+    """card.settled for the cards of the lane that just stopped having work
+    (see events and rules): a card that left the lane's list of cards with
+    work running or its turns, or that a turn or worker of the operator's
+    events ended on, is checked once the sweep has run. It settles when it is
+    the person's turn (its newest thing is the agent's reply, no claim holds
+    it and no flag), nothing runs on it by this picture, no worker of it was
+    stopped or cut off since its agent last took a turn (_unsettled), and it has not settled
+    at this turn already. Never for the first picture of a lane after the
+    board starts (nothing is known to have stopped), nor for one of a new run
+    of the operator. Caller holds _lock and saves; True when an event was
+    made."""
+    if before is None:
+        return False
+    ended = {e["card"] for e in events if e["state"] == "ended"}
+    candidates = ((before["cards"] | before["turns"]) - (now["cards"] | now["turns"])) | ended
+    made = False
+    for bid in sorted(candidates):
+        card = _box(bid)
+        if card is None or card.get("project", "facilitator") != lane or bid in now["cards"] or bid in now["turns"]:
+            continue
+        if _shown(card) != "yours" or _green_now(card) or bid in _unsettled:
+            continue
+        turn = card.get("turn_ts", 0)
+        if _settled_ts.get(bid) == turn:
+            continue
+        _settled_ts[bid] = turn
+        made = bool(_event_make("card.settled", bid, {"title": card.get("title", "")}, lane, "board")) or made
+    return made
+
+
 def _post_live_work(q: Query, text: str):
     """The lane's operator tells the board, whole, which cards of the lane have
     work running (POST /live-work, the endpoint text at the top): the cards on
@@ -15793,13 +16781,25 @@ def _post_live_work(q: Query, text: str):
         return 400, {"error": "cards is the list of the lane's card ids that have work running"}
     if len(ids) > LIVE_WORK_MAX:
         return 400, {"error": f"cards names at most {LIVE_WORK_MAX} cards"}
+    turns, events = told.get("turns", []), told.get("events", [])
+    if not isinstance(turns, list) or not all(isinstance(i, str) and 0 < len(i) <= LIVE_ID_MAX for i in turns) \
+            or len(turns) > LIVE_WORK_MAX:
+        return 400, {"error": "turns is the list of the lane's card ids a turn of the agent is open on"}
+    if not isinstance(events, list) or len(events) > LIVE_EVENTS_MAX or not all(_operator_event_ok(e) for e in events):
+        return 400, {"error": f"events is at most {LIVE_EVENTS_MAX} of {{n, card, what (worker or turn), state "
+                              "(started or ended), id, how (for a worker's end)}"}
     listed = set(ids)
     with _lock:
         last = _live_work.get(project)
         if last is not None and last["run"] == run and seq <= last["seq"]:
             return 200, {"ok": True, "stale": True}
-        _live_work[project] = {"run": run, "seq": seq, "at": _lane_now()}
-        taken, moved = [], False
+        again = last is not None and last["run"] == run
+        # turnsTold: the operator tells the cards its turns are open on (51 and later); for one that does not,
+        # a card settles at the reply that ends its turn (_post_reply)
+        _live_work[project] = {"run": run, "seq": seq, "at": _lane_now(), "cards": listed, "turns": set(turns),
+                               "turnsTold": "turns" in told, "n": last["n"] if again else 0}
+        moved = _operator_events(project, events, _live_work[project])
+        taken = []
         for b in _state["boxes"]:
             if b.get("project", "facilitator") != project:
                 continue
@@ -15814,6 +16814,9 @@ def _post_live_work(q: Query, text: str):
                 moved = True
         # the sweep ends the green of each card taken off, handing over a deferred turn
         moved = _sweep(persist=False) or moved
+        moved = _settle_checks(project, last if again else None, _live_work[project], events) or moved
+        if project in _rule_turns:
+            _rule_turn_over(project, _rule_turns[project]["card"])
         if moved:
             _save()
         return 200, {"ok": True, "cards": sorted(taken)}
@@ -20512,6 +21515,8 @@ def _endpoint(fn, body: str = "none", cap: int = MAX_TEXT_BODY,
         q = _query(request.scope)
         route, box = q.path, q.one("box")
         work = _hearing(fn) if q.agent and q.path in LANE_ROUTES else fn
+        # who the rows this request writes are the doing of (see events and rules)
+        _acting.set("operator" if q.operator else (_agent_cut(q.one("agent")) or "agent") if q.agent else "person")
         payload = None
         if body != "none":
             try:
@@ -21457,6 +22462,16 @@ ROUTES = [
     # set and edit work a schedule out before they take the lock, then keep it
     # as one locked transaction of their own (_run_state_request)
     Route("/schedule", _endpoint(_post_schedule, "text"), methods=["POST"]),
+    Route("/rule", _endpoint(_post_rule, "text"), methods=["POST"]),
+    Route("/rule/cancel", _state_endpoint(_post_schedule_cancel, "text"), methods=["POST"]),
+    Route("/rule/pause", _state_endpoint(_post_schedule_pause, "text"), methods=["POST"]),
+    Route("/rule/snooze", _state_endpoint(_post_schedule_snooze, "text"), methods=["POST"]),
+    Route("/rule/resume", _state_endpoint(_post_schedule_resume, "text"), methods=["POST"]),
+    Route("/rule/edit", _endpoint(_post_schedule_edit, "text"), methods=["POST"]),
+    Route("/rules", _endpoint(_get_rules), methods=["GET"]),
+    Route("/rules/all", _endpoint(_get_rules_all), methods=["GET"]),
+    Route("/rules/events", _endpoint(_get_rules_events), methods=["GET"]),
+    Route("/rules/history", _endpoint(_get_schedules_history), methods=["GET"]),
     Route("/schedule/cancel", _state_endpoint(_post_schedule_cancel, "text"), methods=["POST"]),
     Route("/schedule/pause", _state_endpoint(_post_schedule_pause, "text"), methods=["POST"]),
     Route("/schedule/snooze", _state_endpoint(_post_schedule_snooze, "text"), methods=["POST"]),
@@ -22335,6 +23350,7 @@ def main() -> None:
         if _stop_reason is None:
             _stop_reason = signal.Signals(signum).name
         _STOPPING.set()
+        _RULE_WAKE.set()
         server.should_exit = True
         _notify()
         if _remote is not None:

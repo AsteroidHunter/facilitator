@@ -516,6 +516,20 @@ test("phone: the strip holds the pinned cards from every section, in the order t
   assert.equal(geo.agent, false);
   assert.ok(geo.heights.every(h => Math.abs(h - geo.plain * .62) < .6), `${geo.heights} of ${geo.plain}`);
   for (const title of ["Hotel deferred", "Charlie card", "Golf docked"]) assert.ok(Math.abs((await pseudo(page, title)).opacity - .75) < .02, title + " wears the pin");
+  // each pin stands midway between the screen's edge and its ticket, level with the title; in a window
+  // too wide for that (the Mac's narrow view) it stays where the strip still draws all of its drawing
+  const spots = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#tikpins > .trow")].map(row => {
+    const r = row.getBoundingClientRect(), m = row.querySelector(".pinmark")!, cs = getComputedStyle(m, "::before"), box = m.getBoundingClientRect();
+    const left = box.left + parseFloat(cs.left), size = parseFloat(cs.width), t = row.querySelector(".ttl")!.getBoundingClientRect();
+    return { edge: left, ticket: r.left - left - size, ink: left + size / 6 - document.getElementById("tikpins")!.getBoundingClientRect().left,
+      pin: (box.top + box.bottom) / 2, title: (t.top + t.bottom) / 2 };
+  }));
+  for (const at of await spots()) assert.ok(Math.abs(at.edge - at.ticket) < .1 && Math.abs(at.pin - at.title) < .6, "midway and level: " + JSON.stringify(at));
+  await page.setViewport({ ...PHONE, width: 640 });
+  await settle(400);
+  for (const at of await spots()) assert.ok(at.ink > -.05 && at.ticket > 8, "drawn whole in a wide window: " + JSON.stringify(at));
+  await page.setViewport(PHONE);
+  await settle(400);
   // a tap on a row opens its card
   const at = await pinSpot(page, "Golf docked");
   await page.touchscreen.tap(at.title.x, at.title.y);

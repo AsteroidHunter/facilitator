@@ -59,8 +59,8 @@ test("nothing sizes a ticket by what it holds, so containing its size changes no
   const pane = ALL.filter(r => r.selectors.some(s => subject(s) === ".tikpane"));
   assert.ok(pane.some(r => r.decls.display === "flex" && r.decls["flex-direction"] === "column"));
   for (const r of pane) assert.ok(!r.decls["align-items"] || /^(?:stretch|normal)$/.test(r.decls["align-items"]), "the section's rows must stretch");
-  // the pinned strip's short row (20261119) is the one other size, as fixed as the base's: a share of it
-  const short = ALL.filter(r => r.selectors.includes("#tikpins .trow.short"));
+  // the short row (20261119: the pinned strip's, and an answered question card's) is the one other size, as fixed as the base's: a share of it
+  const short = ALL.filter(r => r.selectors.includes(".trow.short"));
   assert.equal(short.length, 1, "one short ticket rule");
   assert.deepEqual(Object.keys(short[0].decls).filter(p => SIZING.test(p)), ["height"]);
   assert.equal(short[0].decls.height, "calc(52 * var(--u) * .62)");

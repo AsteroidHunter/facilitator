@@ -8,10 +8,10 @@ up: m1 and m2 on the facilitator lane, m3 on demo's.
             null and off, and no sound at all, keep none; every listing and
             answer that shows the reminder shows it; the same request again
             with another sound changes the one kept and makes no second one
-  refused   a level it does not know, and a follow-up with any sound, answer
-            400 in words and keep nothing
+  refused   a level it does not know answers 400 in words and keeps nothing; a
+            follow-up (a rule on card.done) may carry a sound as a reminder does
   edit      a sound is set, changed and taken away by an edit, alone or with
-            other fields; a follow-up's edit refuses it
+            other fields; a follow-up's (a rule's) edit refuses it
   post      the post a reminder makes carries its sound, a snoozed one too,
             and the agent's own reading of the post does not
   rings     the reply to the claim that handed the post over rings it, once, in
@@ -19,8 +19,9 @@ up: m1 and m2 on the facilitator lane, m3 on demo's.
             live flag it rings when the flag drops; a repeat rings for each of
             its answered posts; a note, a dismissal, a claim let go and a
             reminder with no sound ring nothing
-  louder    the loudest of the posts answered together, and of a reminder's
-            sound and a finish sound due at the same turn, rings, once
+  louder    the loudest of the posts answered together rings, once; a finish
+            sound (a card.settled rule) at the turn a reminder's reply already
+            rang for rings only if it is louder
   held      the person's own message sent under a live flag ends the held turn
             and the sound with it
   restart   the sound, and the one waiting for a turn, are read back from the
@@ -213,14 +214,14 @@ class Refused(Base):
         self.assertEqual(self.listed(), [])
         self.assertEqual(self.kept(), [])
 
-    def test_a_follow_up_carries_no_sound(self):
-        for sound in ("gentle", "bogus", None):
-            status, said = self.schedule({"text": "x", "after": "m2", "latest": "2026-11-10T17:00", "sound": sound})
-            self.assertEqual(status, 400, said)
-        status, said = self.schedule({"text": "x", "after": "m2", "latest": "2026-11-10T17:00", "sound": "gentle"})
-        self.assertEqual(said["error"], "a follow-up carries no sound: for a sound when a card's work is done, "
-                                        "ask that card with POST /sound")
+    def test_a_follow_up_carries_a_sound_as_a_rule_does_and_one_it_does_not_know_is_refused(self):
+        status, said = self.schedule({"text": "x", "after": "m2", "latest": "2026-11-10T17:00", "sound": "bogus"})
+        self.assertEqual(status, 400, said)
+        self.assertEqual(said["error"], S.SCHEDULE_SOUND_WORDS)
         self.assertEqual(self.listed(), [])
+        status, said = self.schedule({"text": "x", "after": "m2", "latest": "2026-11-10T17:00", "sound": "gentle"})
+        self.assertEqual((status, said["sound"]), (200, "gentle"), said)
+        self.assertEqual(self.kept()[0]["sound"], "gentle")
 
     def test_a_follow_up_set_without_one_is_as_it_was(self):
         status, said = self.schedule({"text": "x", "after": "m2", "latest": "2026-11-10T17:00"})
@@ -287,7 +288,7 @@ class Edit(Base):
         sid = self.schedule({"text": "x", "after": "m2", "latest": "2026-11-10T17:00"})[1]["id"]
         status, said = self.edit(sid, {"sound": "gentle"})
         self.assertEqual(status, 400, said)
-        self.assertIn("only its text and latest", said["error"])
+        self.assertIn("cancelling it and setting another", said["error"])
         self.assertNotIn("sound", self.kept()[0])
 
     def test_a_once_reminder_let_go_as_it_posts_has_nothing_to_edit_and_its_post_keeps_its_sound(self):
@@ -372,15 +373,23 @@ class Post(Base):
         self.reply()
         self.assertEqual(self.rang()["level"], "urgent")
 
-    def test_a_follow_ups_post_carries_none(self):
+    def test_a_follow_ups_post_with_no_sound_carries_none(self):
         self.schedule({"text": "Start the build", "after": "m2", "latest": "2026-11-10T17:00"})
-        status, said = self.agent("POST", "/work-done", "box=m2&agent=codex")
-        self.assertEqual(status, 200, said)
-        self.assertEqual(said["posted"] and len(said["posted"]), 1)
+        self.assertEqual(self.page("POST", "/done", "box=m2&v=1")[0], 200)
+        self.assertEqual(self.tick(), 1)
         self.assertNotIn("sound", self.card()["reminder_pending"][0])
         self.take()
         self.reply()
         self.assertIsNone(self.rang())
+
+    def test_a_follow_ups_post_with_a_sound_rings_at_the_reply(self):
+        self.schedule({"text": "Start the build", "after": "m2", "latest": "2026-11-10T17:00", "sound": "urgent"})
+        self.assertEqual(self.page("POST", "/done", "box=m2&v=1")[0], 200)
+        self.assertEqual(self.tick(), 1)
+        self.assertEqual(self.card()["reminder_pending"][0]["sound"], "urgent")
+        self.take()
+        self.reply()
+        self.assertEqual(self.rang()["level"], "urgent")
 
 
 class Rings(Base):
@@ -574,55 +583,62 @@ class Louder(Base):
         self.assertEqual(self.rang()["level"], "urgent")
         self.assertEqual([(r["event"], r["level"]) for r in self.rows()], [("rang", "urgent")])
 
-    def test_a_reminder_and_a_finish_sound_due_at_one_turn_ring_the_louder_once(self):
+    RUN = "9f2c4e1a7b3d5f60"
+
+    def live(self, cards=(), turns=(), *facts):
+        """The operator's list for the lane, with the facts it tells in the same call: (what, state, card[, how])."""
+        events = []
+        for fact in facts:
+            self.n = getattr(self, "n", 0) + 1
+            what, state, card, *how = fact
+            events.append({"n": self.n, "card": card, "what": what, "state": state, **({"how": how[0]} if how else {})})
+        self.seq = getattr(self, "seq", 0) + 1
+        body = {"run": self.RUN, "seq": self.seq, "cards": list(cards), "turns": list(turns), "events": events}
+        status, said = self.agent("POST", "/live-work", "project=facilitator", json.dumps(body).encode())
+        self.assertEqual(status, 200, said)
+
+    def reminder_turn(self):
+        """The turn that answers a reminder's post, as the operator tells it, up to its end."""
+        self.live()
+        self.take()
+        self.live((), ("m1",), ("turn", "started", "m1"))
+        self.reply()
+        self.live((), (), ("turn", "ended", "m1"))
+
+    def test_a_finish_sound_no_louder_than_the_ring_the_reminders_reply_made_adds_none(self):
+        S._live_work.clear()
         self.assertEqual(self.agent("POST", "/sound", "box=m1&level=gentle&agent=opus")[0], 200)
         self.once(sound="urgent")
         self.go_off()
-        self.take()
-        self.assertEqual(self.agent("POST", "/work-done", "box=m1&agent=opus")[1]["sound"],
-                         {"level": "gentle", "rang": False})
-        self.reply()
+        self.reminder_turn()
+        self.assertEqual(self.tick(), 1, "the settled rule went off")
         self.assertEqual(self.rang()["level"], "urgent")
-        self.assertNotIn("sound", self.card(), "the finish sound was spent by the same ring")
         self.assertNotIn("sound_due", self.card())
         self.assertEqual([(r["event"], r.get("level")) for r in self.rows()],
-                         [("set", "gentle"), ("rang", "urgent")])
+                         [("set", "gentle"), ("rang", "urgent")], "one ring served both")
+        S._live_work.clear()
 
-    def test_a_louder_finish_sound_wins_and_is_not_marked_as_the_reminders(self):
+    def test_a_louder_finish_sound_rings_after_the_reminders_and_the_last_ring_is_the_louder(self):
+        S._live_work.clear()
         self.assertEqual(self.agent("POST", "/sound", "box=m1&level=urgent&agent=opus")[0], 200)
         self.once(sound="gentle")
         self.go_off()
-        self.take()
-        self.agent("POST", "/work-done", "box=m1&agent=opus")
-        self.reply()
+        self.reminder_turn()
+        self.assertEqual(self.tick(), 1)
         self.assertEqual(self.rang()["level"], "urgent")
-        ring = [r for r in self.rows() if r["event"] == "rang"]
-        self.assertEqual([(r["level"], r.get("why")) for r in ring], [("urgent", None)])
-        self.assertNotIn("sound", self.card())
+        self.assertEqual([r.get("level") for r in self.rows() if r["event"] == "rang"], ["gentle", "urgent"])
+        S._live_work.clear()
 
-    def test_a_finish_sound_not_yet_marked_waits_while_the_reminders_rings(self):
-        self.assertEqual(self.agent("POST", "/sound", "box=m1&level=urgent&agent=opus")[0], 200)
-        self.once(sound="gentle")
-        self.go_off()
-        self.take()
-        self.reply()
-        self.assertEqual(self.rang()["level"], "gentle")
-        self.assertEqual(S._sound_waiting(self.card())["level"], "urgent")
-        self.assertIsNone(S._sound_waiting(self.card()).get("marked"))
-        # marked later, with the turn already the person's: it rings then, as it always did
-        self.assertEqual(self.agent("POST", "/work-done", "box=m1&agent=opus")[1]["sound"],
-                         {"level": "urgent", "rang": True})
-        self.assertEqual(self.rang()["level"], "urgent")
-
-    def test_the_finish_sound_alone_rings_as_it_did(self):
+    def test_the_finish_sound_alone_rings_at_the_turns_end(self):
+        S._live_work.clear()
         self.assertEqual(self.page("POST", "/send", "box=m1", b"Start on this")[0], 200)
         self.assertEqual(self.agent("POST", "/sound", "box=m1&level=attention&agent=opus")[0], 200)
-        self.take()
-        self.agent("POST", "/work-done", "box=m1&agent=opus")
-        self.reply()
+        self.reminder_turn()
+        self.assertEqual(self.tick(), 1)
         self.assertEqual(self.rang()["level"], "attention")
         self.assertEqual([(r["event"], r.get("level"), r.get("why")) for r in self.rows()],
-                         [("set", "attention", None), ("rang", "attention", None)])
+                         [("set", "attention", None), ("rang", "attention", "reminder")])
+        S._live_work.clear()
 
     def test_the_ring_function_with_nothing_due_changes_nothing(self):
         card = self.card()

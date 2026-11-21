@@ -130,7 +130,7 @@
    returns to exactly that look. the glyph is not lifted, so it is centred on
    the sun's mark. a green card the person put in docked, deferred or done
    keeps its sun, below. once the card has been green two minutes the frame
-   gives way to the time, which stands beside the chips and not on a seat, below */
+   gives way to the time, which stands in the same place, below */
 :root{
   --hist-glyph-w:11px; --hist-glyph-h:7px;
   --bar-mark:10px; --cardspin-s:11px;
@@ -150,32 +150,37 @@
   font:600 var(--cardspin-s)/var(--cardspin-s) var(--mono);
   text-align:center; white-space:nowrap;
 }
-/* after its first two minutes green the card shows how long instead of a frame
-   ("47m", "1h 5m", "23h 59m", card-logic.js greenTime). a time is wider than a
-   chip's seat, and the longer it runs the wider it gets, so it never stands on a
-   seat: it ends at the bar's first column, which takes the room that is left,
-   against the sun's seat and so beside the four chips, whichever of them is the
-   card's section, and grows leftwards into that room as the hours add up. the
-   chips stay where they are, and the one the frame hid shows again, off, as the
-   chip of a card that is not green does. the type, the size and the fade are the
-   spinner's own; the ink is what the spinner has when it stands on the chip that
-   is off, that chip's fade over the card's white (1 - --chipoff of the ink), here
-   written on its own so that every time reads in one tone wherever it stands */
-.cardspin.timed::before{width:auto; font-variant-numeric:tabular-nums; opacity:calc(1 - var(--chipoff))}
+/* after its first two minutes green the card shows how long instead of a frame,
+   as a clock, "0:47", "1:05", "25:10" (card-logic.js greenClock). it stands in
+   exactly the spinner's place, centred on the sun's seat, and the sun's mark
+   makes way for it as it does for the frame. a clock is wider than the frame's
+   one-character square, so it takes its own width, in tabular digits so that it
+   never jumps, at nine tenths of the spinner's size (a four character clock then
+   fits the seat, ten characters at the seat's own width cannot), and spills
+   evenly into the gaps on either side when it has more characters. its ink is the
+   app's working green, the one a working card wears. in doing the off sun's seat,
+   a white square at the off fade, is drawn over the spinner, which veils a frame
+   to the tone it has always had but would veil a clock's green to a pale one, and
+   only its middle where a longer clock reaches past the seat, so the clock is
+   lifted over that seat and reads the app's green whole in every section. a
+   change between frame and clock fades out, swaps and fades in, on the spinner's
+   own fade (.swapping) */
+.cardspin.timed{color:var(--green); z-index:1}
+.cardspin.timed::before{width:auto; font-size:calc(var(--cardspin-s) * .9); line-height:var(--cardspin-s); height:var(--cardspin-s); font-variant-numeric:tabular-nums}
+.cardspin.swapping{opacity:0}
 .topbar > .cardspin{grid-area:sun; place-self:center}
-.topbar > .cardspin.timed{grid-area:hist; place-self:center end}
 .sunbtn svg{transition:opacity var(--spin-fade) var(--gentle)}
-.topbar:has(> .cardspin.on:not(.timed)) .sunbtn svg{opacity:0}
+.topbar:has(> .cardspin.on) .sunbtn svg{opacity:0}
 /* A working card in Docked, Deferred or Done still needs its sun to return to
    Doing. Its spinner shares the seat of its own section's faded chip instead,
    whose mark makes way for it as the sun's does in Doing. The bar builds the
    moon and the cross after the spinner, so it is lifted over those two. */
-.topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin:not(.timed){grid-area:dock}
-.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin:not(.timed){grid-area:moon; z-index:1}
-.topbar:has(> .xbtn[aria-disabled="true"]) > .cardspin:not(.timed){grid-area:cross; z-index:1}
-.topbar:has(> .cardspin.on:not(.timed)) :is(.dockbtn, .arcbtn)[aria-disabled="true"] svg{opacity:0}
-.topbar:has(> .cardspin.on:not(.timed)) .xbtn[aria-disabled="true"]::before,
-.topbar:has(> .cardspin.on:not(.timed)) .xbtn[aria-disabled="true"]::after{opacity:0}
+.topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin{grid-area:dock}
+.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin{grid-area:moon; z-index:1}
+.topbar:has(> .xbtn[aria-disabled="true"]) > .cardspin{grid-area:cross; z-index:1}
+.topbar:has(> .cardspin.on) :is(.dockbtn, .arcbtn)[aria-disabled="true"] svg{opacity:0}
+.topbar:has(> .cardspin.on) .xbtn[aria-disabled="true"]::before,
+.topbar:has(> .cardspin.on) .xbtn[aria-disabled="true"]::after{opacity:0}
 .topbar:has(> :is(.dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]) .sunbtn svg{opacity:1}
 .dockbtn svg, .arcbtn svg, .xbtn::before, .xbtn::after{transition:opacity var(--spin-fade) var(--gentle)}
 
@@ -197,8 +202,8 @@
 .topbar{--chip-w:calc(var(--bar-mark) * var(--chip-scale))}
 .topbar > .dockbtn{position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
 .topbar > .arcbtn{position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
-.topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin:not(.timed){position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
-.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin:not(.timed){position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
+.topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin{position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
+.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin{position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
 
 /* A pinned ticket wears a small grey pin in the paper just left of it, centred on the
    ticket's middle, which is also its title's middle. The pin is the ::before of the
@@ -226,10 +231,10 @@
   background-color:var(--sub); opacity:0; transition:opacity .2s ease;
   -webkit-mask:var(--pin-mask) center / contain no-repeat; mask:var(--pin-mask) center / contain no-repeat;
 }
-/* a question card stands stepped in (.qkid), its joining line drawn in that step: the pin keeps
-   the column every other row's pin has, the list's left margin, so it stands left of the line and
-   never on it, and its box is wider by the step so it still runs on across it to the ticket */
-.qkid > .trow > .pinmark{width:calc(var(--pin-size) + var(--pin-gap) + var(--q-ind))}
+/* a question card (.qkid) wears no pin at all: not at rest, not under the pointer, and the
+   list's pointer script (pinZone) finds no press on it. In the pinned strip it is a plain row
+   outside any .qkid, so it keeps the strip's pin */
+.qkid > .trow > .pinmark{display:none}
 .trow.pinned > .pinmark::before{opacity:var(--pin-op)}
 .trow.donec > .pinmark{display:none}
 :where(.focus .trow:hover:not(.pinned):not(.donec)) > .pinmark::before{opacity:var(--pin-hover)}

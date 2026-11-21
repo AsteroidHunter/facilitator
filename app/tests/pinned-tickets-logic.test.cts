@@ -159,6 +159,8 @@ test("a press on a row's pin is found by where the pin stands, in the paper left
   assert.equal(sandbox.pinZone(row, 72, 90), false, "above the pin");
   assert.equal(sandbox.pinZone(row, 72, 140), false, "below the pin");
   assert.equal(sandbox.pinZone({ querySelector: () => null }, 72, 115), false, "a row with no pin");
+  const nested = { ...row, parentElement: { classList: { contains: (c: string) => c === "qkid" } } };
+  assert.equal(sandbox.pinZone(nested, 72, 115), false, "a question card in a .qkid takes no press on a pin");
 });
 
 test("the pin drawing is the one Lucide pin in the menu and the row", () => {
@@ -194,8 +196,8 @@ for (const [name, html] of [["the Mac board", MAC], ["the phone", PHONE]] as con
   });
 
   test(`${name}: the strip's rows are short, take one line and carry no agent`, () => {
-    assert.match(html, /#tikpins \.trow\.short\{height:calc\((52 \* var\(--u\)|var\(--ch\)\*0\.072) ?\* ?\.62\)\}/);
-    assert.match(html, /#tikpins \.trow\.short \.ttl\{-webkit-line-clamp:1; display:block; white-space:nowrap; text-overflow:ellipsis\}/);
+    assert.match(html, /\.trow\.short\{height:calc\((52 \* var\(--u\)|var\(--ch\)\*0\.072) ?\* ?\.62\)\}/);
+    assert.match(html, /\.trow\.short \.ttl\{-webkit-line-clamp:1; display:block; white-space:nowrap; text-overflow:ellipsis\}/);
     assert.match(html, /\.tikpane\.allpinned \.tempty\{display:none\}/, "a section of pinned cards says nothing of being empty");
   });
 
@@ -217,8 +219,9 @@ test("the Mac board offers the pin on hover and in a right click menu, and the p
   assert.match(TOKENS, /--pin-op:\.75; --pin-hover:\.4; --pin-size:12\.5px; --pin-gap:8px;/);
   assert.match(TOKENS, /:where\(\.focus \.trow:hover:not\(\.pinned\):not\(\.donec\)\) > \.pinmark::before\{opacity:var\(--pin-hover\)\}/);
   assert.match(TOKENS, /\.trow\.donec > \.pinmark\{display:none\}/, "a ticket in Done never wears a pin");
-  // a question card's row is stepped in: its pin box is wider by the step, so the pin keeps every row's column, left of the line
-  assert.match(TOKENS, /\.qkid > \.trow > \.pinmark\{width:calc\(var\(--pin-size\) \+ var\(--pin-gap\) \+ var\(--q-ind\)\)\}/);
+  // a question card wears no pin at all, and the old wider pin box is gone
+  assert.match(TOKENS, /\.qkid > \.trow > \.pinmark\{display:none\}/);
+  assert.doesNotMatch(TOKENS, /\+ var\(--q-ind\)\)\}/);
   assert.doesNotMatch(TOKENS, /\.tage::before/, "no pin before the time");
 });
 

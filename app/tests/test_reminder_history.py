@@ -218,15 +218,22 @@ class FollowUps(Base):
         self.assertEqual(status, 200, said)
         return said["id"]
 
-    def test_done_goes_off_and_ends_with_the_agent_that_marked_it(self):
+    def test_done_goes_off_and_ends_with_the_event_that_came(self):
         sid = self.follow()
         self.later(HOUR)
-        self.agent("POST", "/work-done", "box=m2&agent=codex")
+        self.assertEqual(self.page("POST", "/done", "box=m2&v=1")[0], 200)
+        self.assertEqual(self.tick(), 1)
         self.assertEqual(self.events(), [("set", "", "opus"), ("fired", "on time", "board"),
-                                         ("ended", "work done", "codex")])
+                                         ("ended", "event came", "board")])
         fired = self.history()["events"][1]
-        self.assertEqual((fired["kind"], fired["id"], fired["details"]["followUp"], fired["details"]["markedBy"],
-                          fired["reminder"]["after"]["box"]), ("after", sid, "done", "codex", "m2"))
+        self.assertEqual((fired["kind"], fired["id"], fired["details"]["followUp"], fired["details"]["on"],
+                          fired["details"]["event"]["data"]["how"], fired["reminder"]["card"]),
+                         ("on", sid, "event", "card.done", "moved", "m2"))
+
+    def test_the_work_done_mark_makes_no_history(self):
+        self.follow()
+        self.agent("POST", "/work-done", "box=m2&agent=codex")
+        self.assertEqual(self.events(), [("set", "", "opus")])
 
     def test_past_its_latest_time_it_says_it_waits_and_goes_on(self):
         self.follow()

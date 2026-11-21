@@ -830,6 +830,15 @@ nothing. The operator's end tells every lane's list empty (close_all), and after
 restart of the board the next poll's connection tells every list again
 (live_resend).
 
+What the board's rules hear. The same call carries the rules' facts, so there is no
+second report: the cards a turn of the agent is open on (Orchestrator.live_turns),
+and each time a worker or a turn on a card started or ended, one fact with the next
+n of the lane (work_event, kept at most WORK_KEPT until a board takes them, and
+told at once, the sender being woken). A worker is reported as started once its
+card is known (_report_workers: the card the agent named for it, else its turn's),
+as ended when it ends (a stop as stopped; a pause is none), and as cut off when the
+agent is ended with it running (end). The board makes each fact once, by its n.
+
 Several messages in one turn. Claude Code can take several waiting messages
 into one model turn, or a message into a turn that runs, and the Claude agent
 then ends each earlier turn as the next message is taken in, with no result of
@@ -994,6 +1003,9 @@ LIVE_SETTLE = 1.0               # seconds a card must stay off its lane's list b
                                 # ended, so the instants between one holder of the card and the next show nothing
 LIVE_FLUSH = 5.0                # seconds at most a turn's end waits for the board to be told of work it started
                                 # (Lanes.live_flush), so its reply is never posted before the card turns green
+WORK_KEPT = 200                 # facts for the board's rules (work_event) kept for a board that cannot be reached:
+                                # the most one /live-work message may carry (the board's LIVE_EVENTS_MAX)
+WORK_ID_MAX = 200               # characters of a worker's id or name in one fact, as the board takes it
 LIVE_CLOSE = 3                  # seconds each empty list told at the operator's end may take (Lanes.close_all)
 RESULT_WAIT = 10                # seconds a hand-over waits for a result post on its card that is under way
 STOPPED = ("stopped", "killed")     # how a worker someone stopped ends (acp.TASK_ENDS): nothing is posted for it
@@ -2095,6 +2107,7 @@ class Orchestrator:
         hand.workers = workers
         with self._handed_lock:
             self._open_hands.add(hand)
+        self._work_event("turn", "started", card)
         self.owner.record.start_turn(self.lane, card)
         self._live()
         try:
@@ -2140,6 +2153,7 @@ class Orchestrator:
         hand.recorded = False
         with self._handed_lock:
             self._open_hands.add(hand)
+        self._work_event("turn", "started", card)
         try:
             turn = self._prompt(hand, hand.text)
         except acp.AcpError as problem:
@@ -2507,6 +2521,7 @@ class Orchestrator:
             hand = _Hand(claim, mine, text)
             hand.workers = self._carried.pop(card, [])      # the cut-off workers this hand-over tells of
             self._open_hands.add(hand)
+        self._work_event("turn", "started", card)
         self._last_card = card
         self.owner.record.add_card(self.lane, card)
         self.owner.record.start_turn(self.lane, card)
@@ -2575,6 +2590,7 @@ class Orchestrator:
             self._open_hands.discard(hand)
             if self._kept is not None and hand.mine is not None and self._kept[0] == hand.mine:
                 self._kept = None
+        self._work_event("turn", "ended", hand.card)
         self._live()
         self._let_go_if_quiet()
 
@@ -3190,6 +3206,37 @@ class Orchestrator:
         if wake is not None:
             wake(self.lane)
 
+    def _work_event(self, what, state, card, ident=None, how=None):
+        """One fact for the board's rules (events and rules, the top of the board's server.py): a worker or a turn
+        of this agent on card started or ended. It joins the next message of the lane's list of cards with work
+        running (Lanes.work_event), which goes at once. An owner that is no Lanes (a test's) keeps none."""
+        send = getattr(self.owner, "work_event", None)
+        if send is not None and card:
+            ident = ident[:WORK_ID_MAX] if isinstance(ident, str) else None    # a longer one would be refused whole
+            send(self.lane, {"card": card, "what": what, "state": state, "id": ident, "how": how})
+
+    def _report_workers(self):
+        """Tell the board of each worker running that it started, once its card is known: the card the agent named
+        for it, once the board has said so (a worker named for card B is never reported on the card of the turn that
+        started it), else the card of its turn. Called as a worker starts and as each answer of the board to which
+        card the agent named for one comes in, so a worker tied to a card only after its start is reported once
+        tied."""
+        told = []
+        with self._ask_lock:
+            for key, one in self._workers.items():
+                if one.get("reported"):
+                    continue
+                with self._bind_lock:
+                    binding = self._bindings.get(key)
+                if binding is not None and not binding.done.is_set():
+                    continue
+                card = self._card_for(key, one.get("id"), one["tag"], wait=False)
+                if card is not None:
+                    one["reported"] = card
+                    told.append((card, one.get("id") or one.get("name") or str(key)))
+        for card, ident in told:
+            self._work_event("worker", "started", card, ident)
+
     def _live_flush(self):
         """Wait, before a turn's reply is posted, until the board was told of the work the turn started
         (Lanes.live_flush), LIVE_FLUSH seconds at most."""
@@ -3240,6 +3287,15 @@ class Orchestrator:
                         if isinstance(tag, _Hand) and not tag.open())
         live.discard(asking)
         return live
+
+    def live_turns(self):
+        """The cards a turn of this agent is open on now (a hand-over not finished, a message with no claim
+        included), as the board is told them beside the list of cards with work running, for the rules'
+        card.settled. Empty once the agent is ending."""
+        if self.stopping.is_set():
+            return set()
+        with self._handed_lock:
+            return {h.card for h in self._open_hands if not h.finished and h.card}
 
     def live_bindings(self, ends):
         """Wait, until the monotonic time ends at most, for the board to say which card the agent named for each
@@ -3356,6 +3412,7 @@ class Orchestrator:
             self._untell_held(card)     # its _Result holds the card on the list from here
         with self._handed_lock:
             self._open_hands.add(hand)
+        self._work_event("turn", "started", card)
         self.owner.record.start_turn(self.lane, card)
         try:
             turn = self._prompt(hand, hand.text)
@@ -3425,6 +3482,7 @@ class Orchestrator:
                 if binding is not None:
                     binding.done.set()
                     self._live()        # the worker's card is known now (or is its turn's): it joins the list
+                    self._report_workers()
 
     def _bind_one(self, job, task, binding):
         if not self._worker_card_known:
@@ -3521,6 +3579,7 @@ class Orchestrator:
             self._workers[key]["kind"] = info.get("kind") or "task"
         self._record_workers()
         self._live()
+        self._report_workers()
 
     def _record_workers(self):
         """The record's workers: each worker running now, with its card (the
@@ -3567,6 +3626,13 @@ class Orchestrator:
         self._looked = False        # something ran outside the listen loop: a due handoff looks for its moment again
         self._record_workers()
         self._live()        # its card stays on the list while its result waits (below); one stopped leaves
+        if gone is not None and not self.stopping.is_set() and gone.get("reported") != "cut off":
+            # the board's rules hear it: started first if no card was known yet, then ended (a stop is not a finish)
+            card = gone.get("reported") or self._card_for(key, gone.get("id"), gone["tag"], wait=False)
+            ident = gone.get("id") or gone.get("name") or str(key)
+            if not gone.get("reported"):
+                self._work_event("worker", "started", card, ident)
+            self._work_event("worker", "ended", card, ident, "stopped" if status in STOPPED else "finished")
         if gone is not None and gone.get("kind") == "thread":
             return      # a Codex subagent: its result comes through late work (_late), as for any step it started
         if status in STOPPED:
@@ -4740,7 +4806,14 @@ class Orchestrator:
         the state given, if any. The own program of an agent whose entry says
         end_program_first (Claude Code) is ended before its adapter (see the top
         of this file). Safe to call twice."""
+        with self._ask_lock:
+            cut = [(one.get("reported"), one.get("id") or one.get("name") or str(key))
+                   for key, one in self._workers.items() if one.get("reported") not in (None, "cut off")]
+            for one in self._workers.values():
+                one["reported"] = "cut off"
         self.stopping.set()
+        for card, ident in cut:
+            self._work_event("worker", "ended", card, ident, "cut off")     # a restart is not a finish
         self._live()        # nothing of this agent runs any more: the lane's list becomes empty
         with self._ask_ready:
             self._ask_ready.notify_all()
@@ -5677,6 +5750,9 @@ class Lanes:
         self._live_cv = threading.Condition()
         self._live_run = secrets.token_hex(8)   # made once for each start of the operator, the same for all its lanes
         self._live_send_lock = threading.Lock()     # one list on the wire at a time: each lane's seq rises in the order sent
+        self._work_out = {}             # lane -> the facts for the board's rules (turns and workers that started or
+                                        # ended) not told yet, each with its n (WORK_KEPT at most); told beside the lists
+        self._work_n = {}               # lane -> the n of the last fact made, counted from 1 within this run
         self._live_seq = {}             # lane -> the seq of the last list sent
         self._live_sent = {}            # lane -> the cards of the last list the board took
         self._live_out = {}             # lane -> {card: when it left the list}, told gone once LIVE_SETTLE has passed
@@ -7234,6 +7310,22 @@ class Lanes:
             self._live_gone.discard(lane)       # something of the lane happens: it is running again
             self._live_cv.notify_all()
 
+    def work_event(self, lane, fact):
+        """A turn or a worker of the lane's agent started or ended (an Orchestrator's fact, for the board's rules):
+        it is kept with the next n of the lane and the sender is woken, which tells it beside the lane's list in
+        the same call (POST /live-work, so no second report runs beside it). The newest WORK_KEPT wait at most, for
+        a board that cannot be reached. Never blocks the caller."""
+        with self._live_cv:
+            n = self._work_n[lane] = self._work_n.get(lane, 0) + 1
+            kept = self._work_out.setdefault(lane, [])
+            kept.append({"n": n, **{k: v for k, v in fact.items() if v is not None}})
+            del kept[:-WORK_KEPT]
+            self._live_tick += 1
+            self._live_want[lane] = self._live_tick
+            self._live_dirty.add(lane)
+            self._live_gone.discard(lane)
+            self._live_cv.notify_all()
+
     def live_resend(self):
         """The board may have forgotten every list (it was away, or restarted): the next pass tells every lane's
         list at once, and a lane an older board did not know the route for is tried again. Called where the poll
@@ -7332,6 +7424,7 @@ class Lanes:
             now = time.monotonic()
             with self._live_cv:
                 if lane in self._live_gone and not everyone:
+                    self._work_out.pop(lane, None)
                     self._live_due.pop(lane, None)
                     self._live_done[lane] = marks.get(lane, 0)
                     continue
@@ -7364,7 +7457,10 @@ class Lanes:
                     self._live_due.pop(lane, None)
             wanted = current | held
             changed = sent is None or wanted != sent
-            if not (rounds or (changed and not old)):
+            with self._live_cv:
+                facts = bool(self._work_out.get(lane))
+            # facts go at once to a board that takes them; one that knows no such route hears the rounds alone
+            if not (rounds or ((facts or changed) and not old)):
                 with self._live_cv:
                     self._live_done[lane] = marks.get(lane, 0)
                     self._live_cv.notify_all()
@@ -7375,10 +7471,19 @@ class Lanes:
         """One list on the wire for lane. True when the board took it. A list the board did not take is tried
         again after the usual BACKOFF; a board with no such route is told at the rounds only (one line in the log),
         and one with no such project is left out of the rounds until the lane runs again."""
+        with self._live_cv:
+            facts = list(self._work_out.get(lane, ()))
+        with self._lock:
+            mine = self._running.get(lane)
         try:
-            said, known = self._live_send(lane, wanted)
+            turns = mine.live_turns() if mine is not None else set()
+        except Exception:
+            turns = set()
+        try:
+            said, known = self._live_send(lane, wanted, turns=turns, events=facts)
         except cards.Refused as problem:
             with self._live_cv:
+                self._work_out.pop(lane, None)
                 self._live_gone.add(lane)
                 self._live_sent.pop(lane, None)
                 self._live_due.pop(lane, None)
@@ -7397,6 +7502,14 @@ class Lanes:
             return False
         with self._live_cv:
             self._live_fails.pop(lane, None)
+            # the board took these facts (or does not know them: an older board, which hears of none)
+            if facts:
+                last = facts[-1]["n"]
+                left = [f for f in self._work_out.get(lane, ()) if f["n"] > last]
+                if left:
+                    self._work_out[lane] = left
+                else:
+                    self._work_out.pop(lane, None)
             if not known:
                 told = lane in self._live_old
                 self._live_old.add(lane)
@@ -7414,14 +7527,16 @@ class Lanes:
                       "keep the green (lane %s)" % lane)
         return known
 
-    def _live_send(self, lane, ids, timeout=cards.LIVE_TIMEOUT):
-        """(said, known) of one list for lane, under the next seq."""
+    def _live_send(self, lane, ids, timeout=cards.LIVE_TIMEOUT, turns=None, events=None):
+        """(said, known) of one list for lane, under the next seq, with the cards a turn is open on and the facts
+        for the board's rules when they are given."""
         with self._live_send_lock:
             seq = self._live_seq[lane] = self._live_seq.get(lane, 0) + 1
             board = self._live_boards.get(lane)
             if board is None:
                 board = self._live_boards[lane] = board_of(self, lane)
-            return cards.send_live_work(board, lane, self._live_run, seq, ids, timeout)
+            more = {name: value for name, value in (("turns", turns), ("events", events)) if value is not None}
+            return cards.send_live_work(board, lane, self._live_run, seq, ids, timeout, **more)
 
     def _live_close(self, mine):
         """The operator ends: every lane told an empty list, best effort, one try each and a short wait, so the
