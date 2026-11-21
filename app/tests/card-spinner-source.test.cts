@@ -9,7 +9,7 @@ test("the spinner's sheet rules carry no pixel number, no colour of their own an
   const css = await readFile(path.join(ROOT, "card-tokens.css"), "utf8");
   const from = css.indexOf(".cardspin{");
   assert.notEqual(from, -1, "the .cardspin rule is missing");
-  const fadeRule = ".topbar:has(> .cardspin.on:not(.timed)) .sunbtn svg{opacity:0}";
+  const fadeRule = ".topbar:has(> .cardspin.on) .sunbtn svg{opacity:0}";
   const last = css.indexOf(fadeRule, from);
   assert.notEqual(last, -1, "the sun's fade rule is missing");
   const rules = css.slice(from, last + fadeRule.length);
@@ -17,8 +17,7 @@ test("the spinner's sheet rules carry no pixel number, no colour of their own an
   assert.doesNotMatch(rules, /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|color-mix\(/, "the spinner names a colour of its own");
   assert.doesNotMatch(rules, /--accent|purple|violet/i, "the spinner's rules use the accent");
   const used = new Set([...rules.matchAll(/var\((--[\w-]+)/g)].map(m => m[1]));
-  // --chipoff is the off chip's fade, which the time wears as its tone (card-tokens.css, .cardspin.timed)
-  const allowed = new Set(["--cardspin-s", "--spin-fade", "--gentle", "--ink", "--mono", "--chipoff"]);
+  const allowed = new Set(["--cardspin-s", "--spin-fade", "--gentle", "--ink", "--mono", "--green"]);   // --green: the clock's working green (.cardspin.timed)
   for (const name of used) assert.ok(allowed.has(name), `the spinner's rules use ${name}`);
   assert.match(rules, /\.cardspin\{[^}]*color:var\(--ink\)/, "the spinner is not in the ink colour");
   assert.match(rules, /\.cardspin::before\{[^}]*width:var\(--cardspin-s\); height:var\(--cardspin-s\);\s*font:600 var\(--cardspin-s\)\/var\(--cardspin-s\) var\(--mono\)/);
@@ -75,18 +74,18 @@ test("both pages build the spinner after the sun and seat it in the sun's cell",
 // and the cross after the spinner, so the spinner is lifted over those two
 test("a green card in Docked, Deferred or Done keeps its sun, and its spinner takes its own section's seat", async () => {
   const css = await readFile(path.join(ROOT, "card-tokens.css"), "utf8");
-  const seat = (chip: string) => new RegExp(`\\.topbar:has\\(> \\.${chip}\\[aria-disabled="true"\\]\\) > \\.cardspin:not\\(\\.timed\\)\\{([^}]*)\\}`);
+  const seat = (chip: string) => new RegExp(`\\.topbar:has\\(> \\.${chip}\\[aria-disabled="true"\\]\\) > \\.cardspin\\{([^}]*)\\}`);
   assert.match(css.match(seat("dockbtn"))?.[1] || "", /grid-area:dock/, "a green docked card's spinner is not in the cloud's seat");
   for (const [chip, cell] of [["arcbtn", "moon"], ["xbtn", "cross"]]) {
     const rule = css.match(seat(chip))?.[1] || "";
     assert.match(rule, new RegExp(`grid-area:${cell}`), `a green card in the ${cell}'s section keeps its spinner in the sun's seat`);
     assert.match(rule, /z-index:1/, `the spinner in the ${cell}'s seat is drawn under its chip`);
   }
-  assert.match(css, /\.topbar:has\(> \.cardspin\.on:not\(\.timed\)\) :is\(\.dockbtn, \.arcbtn\)\[aria-disabled="true"\] svg\{opacity:0\}/,
+  assert.match(css, /\.topbar:has\(> \.cardspin\.on\) :is\(\.dockbtn, \.arcbtn\)\[aria-disabled="true"\] svg\{opacity:0\}/,
     "the cloud's or the moon's mark does not make way for the spinner");
-  assert.match(css, /\.topbar:has\(> \.cardspin\.on:not\(\.timed\)\) \.xbtn\[aria-disabled="true"\]::before,\s*\.topbar:has\(> \.cardspin\.on:not\(\.timed\)\) \.xbtn\[aria-disabled="true"\]::after\{opacity:0\}/,
+  assert.match(css, /\.topbar:has\(> \.cardspin\.on\) \.xbtn\[aria-disabled="true"\]::before,\s*\.topbar:has\(> \.cardspin\.on\) \.xbtn\[aria-disabled="true"\]::after\{opacity:0\}/,
     "the cross does not make way for the spinner");
-  const hide = css.indexOf(".topbar:has(> .cardspin.on:not(.timed)) .sunbtn svg{opacity:0}");
+  const hide = css.indexOf(".topbar:has(> .cardspin.on) .sunbtn svg{opacity:0}");
   const keep = css.indexOf('.topbar:has(> :is(.dockbtn, .arcbtn, .xbtn)[aria-disabled="true"]) .sunbtn svg{opacity:1}');
   assert.ok(keep !== -1, "the sun loses its mark on a green card in Docked, Deferred or Done");
   assert.ok(hide < keep, "the sun's mark comes back before the rule that hides it, which weighs the same");

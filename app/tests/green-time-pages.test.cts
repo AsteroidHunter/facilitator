@@ -29,6 +29,7 @@ class FakeClasses {
   declare names: Set<string>;
   constructor(names: string[] = []) { this.names = new Set(names); }
   add(...n: string[]) { for (const x of n) this.names.add(x); }
+  remove(...n: string[]) { for (const x of n) this.names.delete(x); }
   contains(n: string) { return this.names.has(n); }
   toggle(n: string, force?: boolean) {
     const want = force === undefined ? !this.names.has(n) : !!force;
@@ -52,6 +53,9 @@ function spinner(id: string) {
 let rows: ReturnType<typeof row>[] = [];
 let cards: ReturnType<typeof spinner>[] = [];
 let ticker: (() => void) | null = null;
+// the card's fade out and in waits on a timer of its own; the test runs the ones that are due
+const timers: (() => void)[] = [];
+const settle = () => { while (timers.length) timers.shift()!(); };
 const sandbox: TicketLogicSandbox = {
   document: {
     createElement: () => ({}), getElementById: () => null, addEventListener: noop, body: {},
@@ -60,7 +64,7 @@ const sandbox: TicketLogicSandbox = {
   },
   setInterval: (fn: () => void) => { ticker = fn; return 1; },
   clearInterval: () => { ticker = null; },
-  setTimeout: noop, clearTimeout: noop, requestAnimationFrame: noop, console,
+  setTimeout: (fn: () => void) => { timers.push(fn); return timers.length; }, clearTimeout: noop, requestAnimationFrame: noop, console,
   localStorage: { getItem: () => null, setItem: noop }, navigator: {}, location: {},
   getComputedStyle: () => ({ getPropertyValue: () => " 16px" }),
   fetch: () => Promise.resolve({ ok: true, json: async () => ({}) }), poll: noop,
@@ -69,7 +73,7 @@ const sandbox: TicketLogicSandbox = {
 sandbox.window = sandbox; sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 vm.runInContext(read("card-logic.js"), sandbox);
-const { greenTime, spinGlyph, spinStamp, syncSpinner, setCardSpinner, cardSpinning,
+const { greenTime, greenClock, cardGlyph, spinGlyph, spinStamp, syncSpinner, setCardSpinner, cardSpinning,
         queueState, cardState, testReady, appendOmniRowArt, shortAge, ticketTs } = sandbox;
 // the script's own constants are not properties of its global, so they are read inside it
 const FRAMES: string[] = vm.runInContext("SPIN_FRAMES", sandbox);
@@ -105,6 +109,24 @@ test("the time is whole minutes, then hours and minutes", () => {
   assert.equal(shown(120 * MIN), "2h 0m");
   assert.equal(shown(125 * MIN), "2h 5m");
   assert.equal(shown(26 * 60 * MIN + 3 * MIN), "26h 3m");
+});
+
+test("the card's own spinner reads the time as a clock, hours then two-digit minutes", () => {
+  const shown = (seconds: number) => greenClock(START, START + seconds);
+  assert.equal(shown(119), "");
+  assert.equal(shown(120), "0:02");
+  assert.equal(shown(9 * MIN + 59), "0:09");
+  assert.equal(shown(47 * MIN), "0:47");
+  assert.equal(shown(59 * MIN + 59), "0:59");
+  assert.equal(shown(60 * MIN), "1:00");
+  assert.equal(shown(65 * MIN), "1:05");
+  assert.equal(shown(12 * 60 * MIN + 30 * MIN), "12:30");
+  assert.equal(shown(25 * 60 * MIN + 10 * MIN), "25:10", "hours run on past 24");
+  assert.equal(greenClock(undefined, START + 3600), "");
+  assert.equal(greenClock(START + 500, START), "");
+  // the ticket row keeps its own format
+  assert.equal(greenTime(START, START + 47 * MIN), "47m");
+  assert.equal(greenTime(START, START + 65 * MIN), "1h 5m");
 });
 
 test("a card with no date, or one in the future, shows no time", () => {
@@ -276,13 +298,17 @@ test("the card's spinner takes the time in its own class, and gives it back to t
   at(0);
   cardSpinning({ id: "c1", ts: START, greenTs: START - 5 * MIN, state: "working", bg: true });
   setCardSpinner(spin, true);
-  assert.equal(spin.dataset.f, "5m");
+  assert.equal(spin.dataset.f, "0:05");
   assert.ok(spin.classList.contains("timed"));
-  // a fresh reading dates it again, and the spinner is the frame, in no timed class
+  // a fresh reading dates it again: the clock fades out, and the spinner is the frame, in no timed class
   cardSpinning({ id: "c1", ts: START, greenTs: START - 10, state: "working", bg: true });
   spinStamp([], [spin]);
+  assert.equal(spin.dataset.f, "0:05", "it keeps the clock while it fades out");
+  assert.ok(spin.classList.contains("swapping"));
+  settle();
   assert.ok(isFrame(spin.dataset.f));
   assert.ok(!spin.classList.contains("timed"));
+  assert.ok(!spin.classList.contains("swapping"));
 });
 
 test("the interval moves a row and a card from the spinner to the time and on, with no redraw", () => {
@@ -304,16 +330,21 @@ test("the interval moves a row and a card from the spinner to the time and on, w
   assert.ok(isFrame(rows[0].age.textContent));
   tick(20);   // 120 s: the slot turns to the time
   assert.equal(rows[0].age.textContent, "2m");
-  assert.equal(cards[0].dataset.f, "2m");
+  assert.ok(isFrame(cards[0].dataset.f), "the card's spinner fades out before it takes the clock");
+  assert.ok(cards[0].classList.contains("swapping"));
+  settle();
+  assert.equal(cards[0].dataset.f, "0:02");
   assert.ok(cards[0].classList.contains("timed"));
+  assert.ok(!cards[0].classList.contains("swapping"));
   tick(79);   // 179 s
   assert.equal(rows[0].age.textContent, "2m");
   tick(80);   // 180 s: a minute on, still no redraw
   assert.equal(rows[0].age.textContent, "3m");
-  assert.equal(cards[0].dataset.f, "3m");
+  assert.equal(cards[0].dataset.f, "0:03", "a minute on, a clock to a clock: written straight away, no fade");
+  assert.ok(!cards[0].classList.contains("swapping"));
   tick(100 * MIN);
   assert.equal(rows[0].age.textContent, "1h 41m");
-  assert.equal(cards[0].dataset.f, "1h 41m");
+  assert.equal(cards[0].dataset.f, "1:41");
 
   // the board says it is no longer green: nothing is left to count, and the interval stops
   rows = []; cards = [];
@@ -372,30 +403,25 @@ const rule = (selector: string) => {
   return found[0][1];
 };
 
-test("a timed spinner stands at the bar's first column, beside the four chips, and not on a seat", () => {
-  assert.match(rule(".topbar > .cardspin.timed"), /grid-area:hist/, "its place is the bar's first column");
-  assert.match(rule(".topbar > .cardspin.timed"), /place-self:center end/, "it ends against the chips and grows into the room");
-  // the seats a frame takes in each section, and what hides the chip's mark under it, are for frames alone
-  const seating = rules.filter(([sel, body]) =>
-    /> \.cardspin\b/.test(sel) && /grid-area:(dock|moon|cross)|position:relative/.test(body));
-  assert.equal(seating.length, 5, "the dock, moon and cross seats, and the dock's and moon's nudge");
-  for (const [sel] of seating) assert.match(sel, /\.cardspin:not\(\.timed\)/, `${sel} leaves a timed spinner out`);
+test("a timed spinner stands exactly where the frame does, and hides the chip's mark as the frame does", () => {
+  assert.equal(rule(".topbar > .cardspin"), "grid-area:sun; place-self:center");
+  assert.equal(rules.filter(([sel]) => /\.cardspin\.timed/.test(sel) && /grid-area|place-self|position/.test(sel)).length, 0,
+    "no rule seats a timed spinner anywhere else");
+  assert.equal(rules.filter(([sel]) => /:not\(\.timed\)/.test(sel)).length, 0, "no seat or fade rule leaves a time out");
   const hiding = rules.filter(([sel, body]) => /\.cardspin\.on/.test(sel) && /opacity:0/.test(body));
   assert.equal(hiding.length, 3, "the sun's mark, the dock's and the moon's, and the cross's two bars");
-  for (const [sel] of hiding) assert.match(sel, /\.cardspin\.on:not\(\.timed\)/, `${sel} keeps the chip's mark showing under a time`);
 });
 
-test("every time reads in one size, weight and tone, the one the spinner has over the chip that is off", () => {
-  // the size and weight are the spinner's own: no rule gives a timed spinner another
-  const typeRules = rules.filter(([sel, body]) => /\.timed/.test(sel) && /(^|;)\s*(font:|font-size|font-weight|font-family|letter-spacing|color)/.test(body));
-  assert.deepEqual(typeRules, [], "a timed spinner sets no type of its own");
+test("the time is the app's working green, in tabular digits at nine tenths of the frame, and fades with the frame", () => {
+  assert.match(rule(".cardspin.timed"), /color:var\(--green\)/);
+  assert.match(SHEET, /--green:#2F6B3C;/);
   const timed = rule(".cardspin.timed::before");
   assert.match(timed, /width:auto/);
+  assert.match(timed, /font-size:calc\(var\(--cardspin-s\) \* \.9\)/);
   assert.match(timed, /font-variant-numeric:tabular-nums/);
-  // the frame in Doing is the ink under the off chip's fade (--chipoff); the time wears that tone
-  // wherever it stands, since it no longer stands under that chip
-  assert.match(timed, /opacity:calc\(1 - var\(--chipoff\)\)/);
-  assert.match(SHEET, /--chipoff:\.28;/);
+  assert.doesNotMatch(timed, /opacity|letter-spacing/);
+  assert.equal(rule(".cardspin.swapping"), "opacity:0");
+  assert.match(rule(".cardspin"), /transition:opacity var\(--spin-fade\) var\(--gentle\)/);
   assert.match(rule(".cardspin::before"), /font:600 var\(--cardspin-s\)\/var\(--cardspin-s\) var\(--mono\)/);
 });
 

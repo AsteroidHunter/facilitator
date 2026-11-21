@@ -10833,6 +10833,14 @@ function greenTime(since, now){
   const min = Math.floor(sec / 60);
   return min < 60 ? min + "m" : Math.floor(min / 60) + "h " + (min % 60) + "m";
 }
+// the card's own spinner shows the same time as a clock, hours then two-digit
+// minutes ("0:02", "0:47", "1:05", "12:30"), the hours running on past 24 for a
+// card green a day or more ("25:10"). empty on the same terms as greenTime
+function greenClock(since, now){
+  if (!greenTime(since, now)) return "";
+  const m = Math.floor((now - since) / 60);
+  return Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0");
+}
 // the clock every frame is read from: the one the last tick took, so a row and
 // a card drawn between ticks still agree, and the present while no timer runs
 function spinClock(){ return spinTimer != null && spinNow ? spinNow : Date.now(); }
@@ -10840,6 +10848,13 @@ function spinGlyph(id, b){
   spinNote(b);
   const timed = greenTime(spinGreen.get(id), spinClock() / 1000);
   if (timed) return timed;
+  return spinFrameOf(id);
+}
+// the card's own spinner: the clock once green two minutes, else the frame
+function cardGlyph(id){
+  return greenClock(spinGreen.get(id), spinClock() / 1000) || spinFrameOf(id);
+}
+function spinFrameOf(id){
   let ts = spinTs.get(id);
   if (ts === undefined && typeof lastState !== "undefined" && lastState && lastState.boxes){
     const known = lastState.boxes.find(x => x.id === id);
@@ -10890,14 +10905,33 @@ function spinStamp(rows = document.querySelectorAll("#tiklist .trow.working"),
   }
   for (const c of cards){
     const id = spinCardId(c);
-    if (id) cardFace(c, spinGlyph(id));
+    if (id) cardFace(c, cardGlyph(id));
   }
 }
-// the card's own spinner shows the text in its data-f, and a time, which is
-// wider than a frame, in its own class (.timed, card-tokens.css)
-function cardFace(spin, text){
+// the card's own spinner shows the text in its data-f, and a clock, which is
+// wider than a frame, in its own class (.timed, card-tokens.css). when the kind
+// changes on a spinner that is showing, from frame to clock, it fades out, takes
+// the new text and fades in (.swapping, on the spinner's own fade), the way the
+// frame fades in and out; frames and clock digits that only change within a kind
+// are written straight away, as the frames always were
+const SPIN_FADE_MS = 260;   // card-tokens.css --spin-fade
+const spinSwaps = new Map();   // spinner -> the text it takes when it has faded out
+function cardPaint(spin, text){
   if (spin.dataset.f !== text) spin.dataset.f = text;
   spin.classList.toggle("timed", !SPIN_FRAMES.includes(text));
+}
+function cardFace(spin, text){
+  if (spinSwaps.has(spin)){ spinSwaps.set(spin, text); return; }
+  const timed = !SPIN_FRAMES.includes(text);
+  if (timed === spin.classList.contains("timed") || !spin.classList.contains("on")){ cardPaint(spin, text); return; }
+  spinSwaps.set(spin, text);
+  spin.classList.add("swapping");
+  setTimeout(() => {
+    const next = spinSwaps.get(spin);
+    spinSwaps.delete(spin);
+    if (next !== undefined) cardPaint(spin, next);
+    spin.classList.remove("swapping");
+  }, SPIN_FADE_MS);
 }
 function syncSpinner(){
   const has = document.querySelector("#tiklist .trow.working, .cardspin.on");
@@ -10940,7 +10974,7 @@ function setCardSpinner(spin, on){
   if (!spin || spin.classList.contains("on") === on) return;
   if (on){
     const id = spinCardId(spin);
-    cardFace(spin, id ? spinGlyph(id) : SPIN_FRAMES[0]);
+    cardFace(spin, id ? cardGlyph(id) : SPIN_FRAMES[0]);
   }
   spin.classList.toggle("on", on);
   spin.setAttribute("aria-hidden", on ? "false" : "true");
