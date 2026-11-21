@@ -4806,6 +4806,8 @@ def _load() -> None:
     global _state, _LANE_DIRS, _title_rows, _events_muted
     _events_muted = True    # what loading and migrating logs is the board catching up, not news
     _events_due.clear()
+    _events_via.clear()
+    _rule_turns.clear()
     _settled_ts.clear()
     _unsettled.clear()
     try:
@@ -5520,6 +5522,7 @@ def _discard_side_effects() -> None:
     _magic_sweep_due.clear()
     _history_due.clear()
     _events_due.clear()
+    _events_via.clear()
     _rule_woke = False
 
 
@@ -5653,6 +5656,11 @@ def _log(kind: str, box: str, text: str, log_fields: dict | None = None,
     event = {"ts": time.time(), "kind": kind, "box": box, "text": text}
     event.update(fields)
     _note_card_change(box, kind, event["ts"])
+    if kind == "user":
+        # the person's own words on the card a rule's turn answers set the chain back to nothing
+        for lane, turn in list(_rule_turns.items()):
+            if turn["card"] == box:
+                del _rule_turns[lane]
     _transcript_due.append((event, kind, box if log_box is None else log_box,
                             len(str(text or "")), dict(log_fields or {})))
     if kind in ROW_EVENTS and not _events_muted:
@@ -7278,6 +7286,7 @@ def _release_claim(b: dict, for_answer: bool = False) -> str:
     if _state["busy"][lane] == b["id"]:
         _state["busy"][lane] = None
         _state["claimed"][lane] = []
+    _rule_turn_over(lane, b["id"])
     if _waiting(b) and b["id"] not in _state["inbox"]:
         _state["inbox"].append(b["id"])
     if not _waiting(b) and b["id"] in _state["inbox"]:
@@ -7348,6 +7357,30 @@ def _reminder_let_go(b: dict, held: bool) -> None:
         b["reminder_pending"] = [m for m in b["reminder_pending"] if m.get("mid") not in handed]
     if "reminder_pending" in b and not b["reminder_pending"]:
         del b["reminder_pending"]
+
+
+def _rule_turn_begin(lane: str, box: dict, due: list) -> None:
+    """A claim is handed over with these reminder posts: when any is a rule's,
+    the turn that answers it is one link further along the chain than the post
+    (_rule_turns, see the guards), else the lane has no such turn. Callers hold
+    _lock."""
+    posts = [m for m in due if isinstance(m.get("reminder"), dict) and m["reminder"].get("on")]
+    if posts:
+        _rule_turns[lane] = {"card": box["id"], "rules": {m.get("id") for m in posts},
+                             "chain": 1 + max(int(m["reminder"].get("chain") or 0) for m in posts)}
+    else:
+        _rule_turns.pop(lane, None)
+
+
+def _rule_turn_over(lane: str, bid: str) -> None:
+    """The lane's claim on card bid ended, or work on it did: the turn that
+    answered a rule's post is over once nothing the operator lists runs on the
+    card and no claim holds it. Callers hold _lock."""
+    turn = _rule_turns.get(lane)
+    if turn is None or turn["card"] != bid or _state["busy"].get(lane) == bid:
+        return
+    if bid not in (_live_work.get(lane) or {}).get("cards", ()) and bid not in (_live_work.get(lane) or {}).get("turns", ()):
+        del _rule_turns[lane]
 
 
 def _reminder_entry(m: dict) -> dict:
@@ -10688,6 +10721,7 @@ def _wait_poll(project: str):
                     box["reminder_held"] = [m["mid"] for m in due]
                 else:
                     box.pop("reminder_held", None)
+                _rule_turn_begin(project, box, due)
                 # the hand-over itself, which is the one moment that can say
                 # what a reply was given: this claim's own messages are noted
                 # right here where the delivery happens. the claim is minted
@@ -14041,6 +14075,7 @@ def _schedule_hold(q: Query, pause: bool):
             else:
                 s.pop("paused", None)
                 s.pop("pausedAt", None)
+                s.pop("fires", None)
                 if s["kind"] == "every" and s["next"] <= now:
                     nxt, wall, over = _sched_advance(s, s["next"], now)
                     _sched_add(s, "runs", 1 + over)
@@ -15038,6 +15073,14 @@ ROW_MOVES = ("done", "undone", "park", "unpark", "dock", "undock", "bin", "resto
 MOVE_TARGETS = ("doing", "done", "docked", "deferred", "bin")
 WORKER_ENDS = ("finished", "stopped", "cut off")
 RULE_GATHERED = 10      # events one ready marker keeps beside its count
+RULE_CHAIN_MAX = 3      # a rule does not fire on an event of this chain or higher (see the guards)
+RULE_HOUR_MAX = 10      # firings of a remind rule in an hour, past which it pauses itself
+# the guards against a rule setting off itself (events and rules, the guards): lane -> the turn that answers
+# a rule's post, {card, rules (the ids of the rules whose posts it holds), chain}, from the claim that hands
+# the post over until the card has nothing running after the reply; and event id -> those rule ids, for the
+# events made while it stands, read once by the matcher. Runtime only
+_rule_turns: dict = {}
+_events_via: dict = {}
 # the types of event: who sees them, the filters beside card each takes, the
 # words a rule's reading uses (rule: what the card does; said: what happened)
 EVENT_TYPES = {
@@ -15096,9 +15139,16 @@ def _event_make(kind: str, subject: str, data: dict, lane: str, actor: str | Non
         return None
     n = int(_state.get("next_event", 1))
     _state["next_event"] = n + 1
+    actor = actor or _acting.get()
+    turn = _rule_turns.get(lane)
+    if turn is not None and actor not in ("person", "git"):
+        # made inside the turn that answers a rule's post (or by its workers): one link further along the
+        # chain, and never the cause of a rule whose post that turn answers
+        chain = max(chain, turn["chain"])
+        _events_via[f"e{n}"] = frozenset(turn["rules"])
     event = {"specversion": "1.0", "id": f"e{n}", "source": "/board", "type": kind, "subject": subject,
              "time": _sched_iso(_sched_now() if ts is None else ts), "lane": lane,
-             "actor": actor or _acting.get(), "chain": chain, "data": data}
+             "actor": actor, "chain": chain, "data": data}
     _events_due.append(event)
     return event
 
@@ -15212,9 +15262,11 @@ def _rule_gather(s: dict, event: dict, now: float) -> None:
     """A match for rule s: it is readied, or, when it is ready already, the
     event joins the marker (counted, and kept while there is room)."""
     ready = _rule_ready(s)
+    chain = int(event.get("chain") or 0)
     if ready is None:
-        s["ready"] = {"at": now, "why": "event", "count": 1, "events": [event]}
+        s["ready"] = {"at": now, "why": "event", "count": 1, "events": [event], "chain": chain}
     elif ready["why"] == "event":
+        ready["chain"] = max(int(ready.get("chain") or 0), chain)
         ready["count"] = int(ready.get("count") or 0) + 1
         if len(ready.setdefault("events", [])) < RULE_GATHERED:
             ready["events"].append(event)
@@ -15229,14 +15281,20 @@ def _rules_match() -> None:
         return
     events = list(_events_due)
     _events_due.clear()
+    via = dict(_events_via)
+    _events_via.clear()
     try:
         carriers = [b for b in itertools.chain(_state["boxes"], (e["card"] for e in _bin_entries()))
                     if b.get("schedules")]
         now = _sched_now()
         for event in events:
+            if int(event.get("chain") or 0) >= RULE_CHAIN_MAX:
+                continue        # too many rules' turns deep: nothing fires on it
+            answered = via.get(event["id"], ())
             for box in carriers:
                 for s in _card_schedules(box):
-                    if s["kind"] == "on" and s["on"] == event["type"] and _rule_fits(box, s, event):
+                    if s["kind"] == "on" and s["on"] == event["type"] and \
+                            not (s["id"] in answered and s.get("do") != "sound") and _rule_fits(box, s, event):
                         _rule_gather(s, event, now)
                         _rule_woke = True
     except Exception as e:
@@ -15570,6 +15628,23 @@ def _rule_meta(box: dict, s: dict, why: str, due: float, now: float, events: lis
     return meta
 
 
+def _rule_flooded(box: dict, s: dict, now: float, due: float, events: list, count: int, fires: list) -> bool:
+    """A remind rule that went off RULE_HOUR_MAX times in the last hour and has
+    one more to post pauses itself instead, with one post saying so (the
+    matches that came are not posted). Resuming it starts its count again.
+    Callers hold _lock; one save."""
+    s["fires"] = fires
+    s["paused"], s["pausedAt"] = True, now
+    s["lastMid"] = _state["next_mid"]
+    line = (f"Rule {s['id']} went off {len(fires)} times in the last hour, so it is paused: {count} more "
+            "matches came that are not posted. Resume it when you want it to go on.")
+    meta = _rule_meta(box, s, "flood", due, now, events, count, last=False)
+    _history("changed", "paused", box, s, ts=now, why="flood")
+    _reminder_deliver(box, s, line, meta, now)
+    _info("schedule", box["id"], outcome="paused", id=s["id"], rule=s["on"], why="flood")
+    return True
+
+
 def _rule_fire(box: dict, s: dict, now: float) -> bool:
     """A rule that is ready goes off, or, a once rule past its latest time with
     nothing come, goes off once to say it still waits and is kept. A remind
@@ -15578,7 +15653,7 @@ def _rule_fire(box: dict, s: dict, now: float) -> bool:
     when it went off. Callers hold _lock."""
     ready = _rule_ready(s)
     bid = box["id"]
-    events, count, title = [], 0, s["card"]
+    events, count, title, chain = [], 0, s["card"], 0
     if ready is None:
         latest = _rule_latest(s)
         if latest is None or _a_time(s.get("overdue")) or latest > now:
@@ -15588,11 +15663,19 @@ def _rule_fire(box: dict, s: dict, now: float) -> bool:
         card = _followup_card(s["card"]) if s["card"] != "any" else None
         title = _rule_title(s, box, card) if card is not None else s["card"]
     else:
-        s.pop("ready", None)
         why, due = ready["why"], ready["at"]
+        if why == "event" and s.get("do") != "sound" and _sched_unanswered(box, s):
+            return False    # what came while its last post waits is gathered, and posts once that is answered
+        s.pop("ready", None)
         if why == "event":
             events = [_rule_event_for(box, e) for e in ready.get("events") or [] if isinstance(e, dict)]
             count = int(ready.get("count") or len(events))
+            chain = int(ready.get("chain") or 0)
+            if s.get("do") != "sound":
+                fires = [t for t in s.get("fires") or [] if _a_time(t) and now - t < 3600]
+                if len(fires) >= RULE_HOUR_MAX:
+                    return _rule_flooded(box, s, now, due, events, count, fires)
+                s["fires"] = fires + [now]
         elif isinstance(ready.get("title"), str):
             title = ready["title"]
     ends = "awaited card deleted" if why == "deleted" else "event came" if why == "event" and not s.get("repeat") else ""
@@ -15619,6 +15702,7 @@ def _rule_fire(box: dict, s: dict, now: float) -> bool:
               rang=bool(rang) or None)
         return why == "event"
     meta = _rule_meta(box, s, why, due, now, events, count, last=bool(ends))
+    meta["chain"] = chain
     _reminder_deliver(box, s, _rule_line(s, why, due, title, now, events, count), meta, now, ends=ends)
     _info("schedule", bid, outcome="posted", id=s["id"], rule=s["on"], repeat=bool(s.get("repeat")),
           followUp=why, late=round(now - due))
@@ -16856,6 +16940,8 @@ def _post_live_work(q: Query, text: str):
         # the sweep ends the green of each card taken off, handing over a deferred turn
         moved = _sweep(persist=False) or moved
         moved = _settle_checks(project, last if again else None, _live_work[project], events) or moved
+        if project in _rule_turns:
+            _rule_turn_over(project, _rule_turns[project]["card"])
         if moved:
             _save()
         return 200, {"ok": True, "cards": sorted(taken)}

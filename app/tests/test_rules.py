@@ -33,6 +33,11 @@ the facilitator lane, m3 on demo's (a server's), the Mac in Phoenix.
             merged between two looks; another card's id and a plain number never match; a first
             look, a detached HEAD, a git that fails, and a project with no waiting rule make none;
             a card with no branch is done by the person's Done press and one with a branch is not
+  guards    firing, posting and ringing make no event; the turn that answers a rule's post makes events
+            one link further along the chain, which never fire that rule (a remind rule; a sound rule
+            may), a rule does not fire at chain 3, the person's words on the card set the chain back; what comes
+            while a repeat's last post waits is gathered into one that posts once it is answered; a
+            remind rule past 10 firings in an hour pauses itself with one post
   operator  the operator's facts, carried by the list of cards with work running (POST /live-work, so no
             second report), make worker and turn events each once by their n; a pause is not an end;
             card.settled when the person's turn comes with nothing running, not while a worker, a
@@ -1016,3 +1021,148 @@ class Git(Base):
                 mock.patch.object(S, "_schedule_wait", return_value=True):
             S._schedule_clock()
         self.assertEqual((tick.call_count, look.call_count), (1, 1))
+
+
+class Guards(Base):
+    def setUp(self):
+        super().setUp()
+        S._rule_turns.clear()
+
+    def tearDown(self):
+        S._rule_turns.clear()
+        super().tearDown()
+
+    def claim(self, bid="m1"):
+        status, got = self.wait("project=facilitator&timeout=2&agent=claude")
+        self.assertEqual((status, got.get("box")), (200, bid), got)
+        self.assertEqual(self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")[0], 200)
+        return got
+
+    def test_a_rule_going_off_makes_no_event_of_its_own(self):
+        self.made("card.renamed", card="m2", repeat=True)
+        self.made("card.renamed", card="m2", do="sound", sound="gentle", repeat=True, text=None) \
+            if False else None
+        self.row("title", "m2", "Dots")
+        before = len(self.seen)
+        self.assertEqual(self.tick(), 1)
+        self.assertEqual(self.seen[before:], [], "the post, its transcript row and its history made no event")
+        self.claim()
+        self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Done.")[0], 200)
+        self.assertEqual([e["type"] for e in self.seen[before:]], ["card.replied"], "only the agent's reply")
+
+    def test_a_claim_with_a_rules_post_makes_the_turn_one_link_further_along_the_chain(self):
+        sid = self.made("card.renamed", card="m2")
+        self.row("title", "m2", "Dots")
+        self.tick()
+        self.claim()
+        self.assertEqual(S._rule_turns["facilitator"], {"card": "m1", "rules": {sid}, "chain": 1})
+        [event] = self.row("title", "m2", "Dots again")
+        self.assertEqual((event["chain"], event["actor"]), (1, "board"))
+
+    def test_the_turn_that_answers_a_rules_post_never_fires_that_rule_but_fires_another(self):
+        mine = self.made("card.property", card="m2", repeat=True, text="Mine")
+        other = self.made("card.property", card="m2", repeat=True, text="Other", who="sonnet")
+        S._rule_turns["facilitator"] = {"card": "m1", "rules": {mine}, "chain": 1}
+        self.assertEqual(self.agent("POST", "/props", "box=m2&status=building&agent=opus")[0], 200)
+        self.assertEqual([bool(r) for r in self.ready()], [False, True], other)
+        self.assertEqual(self.seen[-1]["chain"], 1)
+
+    def test_a_sound_rule_may_fire_on_the_turn_that_answers_its_own_post(self):
+        ring = self.made("card.property", card="m2", do="sound", repeat=True)
+        S._rule_turns["facilitator"] = {"card": "m1", "rules": {ring}, "chain": 1}
+        self.agent("POST", "/props", "box=m2&status=building&agent=opus")
+        self.assertEqual([r["why"] for r in self.ready()], ["event"])
+
+    def test_no_rule_fires_on_an_event_of_chain_three_or_more(self):
+        self.made("card.renamed", card="m2", repeat=True)
+        S._rule_turns["facilitator"] = {"card": "m1", "rules": set(), "chain": 2}
+        self.row("title", "m2", "Two")
+        self.assertEqual([r is not None for r in self.ready()], [True], "chain 2 still fires")
+        self.tick()
+        S._rule_turns["facilitator"] = {"card": "m1", "rules": set(), "chain": 3}
+        [event] = self.row("title", "m2", "Three")
+        self.assertEqual(event["chain"], 3)
+        self.assertEqual(self.ready(), [None], "chain 3 does not")
+
+    def test_a_post_made_on_chain_two_hands_the_next_turn_chain_three(self):
+        sid = self.made("card.renamed", card="m2", repeat=True)
+        S._rule_turns["facilitator"] = {"card": "m1", "rules": set(), "chain": 2}
+        self.row("title", "m2", "Two")
+        self.tick()
+        S._rule_turns.clear()
+        self.claim()
+        self.assertEqual(S._rule_turns["facilitator"], {"card": "m1", "rules": {sid}, "chain": 3})
+
+    def test_the_persons_own_actions_and_git_never_carry_a_chain_and_their_words_on_the_card_end_it(self):
+        S._rule_turns["facilitator"] = {"card": "m1", "rules": set(), "chain": 2}
+        self.assertEqual(self.page("POST", "/done", "box=m2")[0], 200)
+        self.assertEqual([e["chain"] for e in self.seen if e["type"] == "card.moved"], [0])
+        with S._lock:
+            S._log("user", "m2", "hello")
+            S._save()
+        self.assertIn("facilitator", S._rule_turns, "words on another card")
+        with S._lock:
+            S._log("user", "m1", "hello")
+            S._save()
+        self.assertNotIn("facilitator", S._rule_turns)
+
+    def test_the_turn_ends_with_the_reply_unless_work_runs_on_the_card(self):
+        self.made("card.renamed", card="m2")
+        self.row("title", "m2", "Dots")
+        self.tick()
+        self.claim()
+        S._live_work.clear()
+        S._live_work["facilitator"] = {"run": RUN, "seq": 1, "at": 0.0, "cards": {"m1"}, "turns": set(), "n": 0}
+        self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Started a worker.")[0], 200)
+        self.assertIn("facilitator", S._rule_turns, "its worker still runs")
+        S._live_work["facilitator"]["cards"] = set()
+        with S._lock:
+            S._rule_turn_over("facilitator", "m1")
+        self.assertNotIn("facilitator", S._rule_turns)
+        S._live_work.clear()
+
+    def test_what_comes_while_a_repeats_last_post_waits_is_gathered_and_posts_once_it_is_answered(self):
+        sid = self.made("card.renamed", card="m2", repeat=True)
+        self.row("title", "m2", "One")
+        self.assertEqual(self.tick(), 1)
+        for name in ("Two", "Three"):
+            self.row("title", "m2", name)
+        self.assertEqual(self.tick(), 0, "its last post waits unanswered")
+        self.later(HOUR)
+        self.assertEqual(self.tick(), 0)
+        self.assertEqual(self.ready()[0]["count"], 2)
+        self.claim()
+        self.assertEqual(self.agent("POST", "/reply", "box=m1", b"Done.")[0], 200)
+        self.assertEqual(self.tick(), 1)
+        self.assertIn("2 things happened", self.texts()[0])
+        self.assertEqual(self.kept(), [sid])
+
+    def test_a_remind_rule_past_ten_firings_in_an_hour_pauses_itself_with_one_post(self):
+        sid = self.made("card.renamed", card="m2", repeat=True)
+        for n in range(10):
+            self.row("title", "m2", f"Name {n}")
+            self.assertEqual(self.tick(), 1, n)
+            S._box("m1").pop("reminder_pending", None)      # answered
+            self.later(60)
+        self.row("title", "m2", "Name 11")
+        self.assertEqual(self.tick(), 1)
+        [post] = S._box("m1")["reminder_pending"]
+        self.assertIn("paused", post["line"])
+        self.assertTrue(self.card().get("schedules")[0].get("paused"))
+        S._box("m1").pop("reminder_pending", None)
+        self.row("title", "m2", "Name 12")
+        self.assertEqual(self.tick(), 0, "paused: nothing more")
+        self.assertEqual(self.agent("POST", "/schedule/resume", f"box=m1&id={sid}")[0], 200)
+        self.assertNotIn("fires", self.card()["schedules"][0])
+        self.assertEqual(self.tick(), 1, "what was gathered while paused posts when it is let run")
+
+    def test_the_count_is_an_hour_long(self):
+        self.made("card.renamed", card="m2", repeat=True)
+        for n in range(10):
+            self.row("title", "m2", f"Name {n}")
+            self.tick()
+            S._box("m1").pop("reminder_pending", None)
+        self.later(3601)
+        self.row("title", "m2", "Later")
+        self.assertEqual(self.tick(), 1)
+        self.assertNotIn("paused", self.card()["schedules"][0])
