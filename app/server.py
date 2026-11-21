@@ -5384,6 +5384,9 @@ def _migrate() -> None:
     # a reminder's post waiting among a card's messages (2026-11-06): moved to
     # the card's reminder queue, where a reminder that goes off waits now
     _move_reminder_posts()
+    # follow-ups and finish sounds as rules (2026-11-20): the "after" kind and a card's
+    # sound request move onto the rules that wait on card.done and card.settled
+    _migrate_rules()
     # question cards (2026-11-20): the join to the card asked about now holds after the
     # person answers and ends when the question card is marked Done (_end_asks), so a
     # question card a board of v0.5.72 or before saved in Done lets go of its question
@@ -14506,6 +14509,93 @@ def _followup_latest(value, now: float, tz) -> float:
     if latest > now + SCHEDULE_LONGEST:
         raise ValueError("latest is more than a year away")
     return latest
+
+
+def _rule_from_followup(s: dict, lane: str) -> dict:
+    """A follow-up record (kind "after") as the rule it is now: on card.done on the card it waited on, with the
+    same id, words, latest time (next and start), who set it and when, and its zone. One already readied by an
+    old mark keeps its post to go (the event is made out of the mark, how "marked"), one readied by the other
+    card's deletion likewise, and one that already said it still waits keeps that (overdue)."""
+    rule = {"id": s["id"], "kind": "on", "text": s["text"], "on": "card.done", "card": s["after"], "do": "remind",
+            "said": s.get("said", ""), "next": s["next"], "start": s.get("start", s["next"]),
+            "by": s.get("by", ""), "made": s.get("made", s["next"]), "zone": s.get("zone")}
+    for name in ("fixed", "overdue", "paused", "pausedAt", "runs", "last", "lastDue"):
+        if name in s:
+            rule[name] = s[name]
+    if isinstance(s.get("afterTitle"), str):
+        rule["cardTitle"] = s["afterTitle"]
+    ready = s.get("ready")
+    if isinstance(ready, dict) and _a_time(ready.get("at")) and ready.get("why") in ("done", "deleted"):
+        title = ready.get("title") if isinstance(ready.get("title"), str) else ""
+        if ready["why"] == "deleted":
+            rule["ready"] = {"at": ready["at"], "why": "deleted", "title": title}
+        else:
+            n = int(_state.get("next_event", 1))
+            _state["next_event"] = n + 1
+            event = {"specversion": "1.0", "id": f"e{n}", "source": "/board", "type": "card.done",
+                     "subject": s["after"], "time": _sched_iso(ready["at"]), "lane": lane,
+                     "actor": ready.get("agent") if isinstance(ready.get("agent"), str) and ready.get("agent")
+                     else "board", "chain": 0, "data": {"title": title, "how": "marked"}}
+            rule["ready"] = {"at": ready["at"], "why": "event", "count": 1, "events": [event], "chain": 0}
+    return rule
+
+
+def _migrate_rules() -> None:
+    """Once, as the board loads: every follow-up (kind "after") on a card, the Bin's
+    included, becomes the rule it is now (_rule_from_followup), and every card's finish-sound
+    request (box["sound"], from POST /sound before rules) becomes a rule on card.settled that
+    rings, or, one a mark had already armed, the sound_due it would have rung at the card's next
+    turn to the person. The old fields are removed, so a second start finds nothing. A copy of
+    state.json is taken before anything is changed (_backup_state). The agent's workDone marks stay
+    on their cards as records; nothing reads them. A board with neither changes nothing."""
+    carriers = []
+    for b in _state["boxes"]:
+        held = b.get("schedules")
+        old = isinstance(held, list) and any(isinstance(x, dict) and x.get("kind") == "after" for x in held)
+        if old or "sound" in b:
+            carriers.append(b)
+    if not carriers:
+        return
+    _backup_state()
+    zone = None
+    try:
+        zone = _person_zone()
+    except Exception:
+        pass
+    for b in carriers:
+        lane = b.get("project", "facilitator")
+        made = []
+        held = b.get("schedules") if isinstance(b.get("schedules"), list) else []
+        out = []
+        for x in held:
+            if isinstance(x, dict) and x.get("kind") == "after":
+                if isinstance(x.get("id"), str) and isinstance(x.get("after"), str) and x["after"] \
+                        and isinstance(x.get("text"), str) and _a_time(x.get("next")):
+                    rule = _rule_from_followup(x, lane)
+                    out.append(rule)
+                    made.append(rule)
+                # a follow-up damaged on disk was never read, and is let go
+            else:
+                out.append(x)
+        sound = b.pop("sound", None)
+        if isinstance(sound, dict) and sound.get("level") in SOUND_LEVELS and _a_time(sound.get("made")):
+            if _a_time(sound.get("marked")):
+                b["sound_due"] = _sound_louder(_sound_due(b), sound["level"])
+            else:
+                sid = f"r{int(_state.get('next_schedule', 1))}"
+                _state["next_schedule"] = int(_state.get("next_schedule", 1)) + 1
+                rule = {"id": sid, "kind": "on", "text": "", "on": "card.settled", "card": b["id"], "do": "sound",
+                        "sound": sound["level"], "said": "", "zone": zone, "next": sound["made"],
+                        "by": sound.get("by") if isinstance(sound.get("by"), str) else "", "made": sound["made"]}
+                out.append(rule)
+                made.append(rule)
+        _set_schedules(b, out)
+        for rule in made:
+            try:
+                _history("changed", "carried over", b, rule)
+            except Exception as e:
+                _side_effect_failure("historyfail", b["id"], reason=type(e).__name__)
+    _info("rules", outcome="migrated", cards=len(carriers))
 
 
 def _post_followup(q: Query, bid: str, asked: dict, words: str):

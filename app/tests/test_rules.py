@@ -38,6 +38,11 @@ the facilitator lane, m3 on demo's (a server's), the Mac in Phoenix.
             may), a rule does not fire at chain 3, the person's words on the card set the chain back; what comes
             while a repeat's last post waits is gathered into one that posts once it is answered; a
             remind rule past 10 firings in an hour pauses itself with one post
+  migration a board saved with follow-ups (kind after) and finish sounds loads them as rules: ids kept, a
+            follow-up readied by an old mark or by the awaited card's deletion still goes off once, a
+            finish sound not marked is a card.settled sound rule, one marked is the sound_due it
+            would have rung, a copy of the state file is taken first, the work-done marks stay as
+            records, and a second start changes nothing
   operator  the operator's facts, carried by the list of cards with work running (POST /live-work, so no
             second report), make worker and turn events each once by their n; a pause is not an end;
             card.settled when the person's turn comes with nothing running, not while a worker, a
@@ -1166,3 +1171,156 @@ class Guards(Base):
         self.row("title", "m2", "Later")
         self.assertEqual(self.tick(), 1)
         self.assertNotIn("paused", self.card()["schedules"][0])
+
+
+class Migration(Base):
+    """A board saved by one from before rules, made by editing the file the board wrote."""
+
+    def write(self, edit):
+        """The state file as it is now, edited by edit(state) into the old shape, and the board loaded from it."""
+        with S._lock:
+            S._save()
+        state = json.loads(S.STATE_PATH.read_text())
+        edit(state)
+        S.STATE_PATH.write_text(json.dumps(state))
+        S._state = {}
+        S._load()
+
+    def old(self, state):
+        boxes = {b["id"]: b for b in state["boxes"]}
+        t = ts.local(2026, 11, 10, 17, 0)
+        base = {"kind": "after", "by": "opus", "made": 1000.0, "next": t, "said": "", "start": t,
+                "zone": "America/Phoenix", "after": "m2", "afterTitle": "Second card"}
+        boxes["m1"]["schedules"] = [
+            {**base, "id": "r1", "text": "Waiting one"},
+            {**base, "id": "r2", "text": "Readied by a mark", "ready": {"at": 2000.0, "why": "done", "agent": "codex",
+                                                                         "title": "Second card"}},
+            {**base, "id": "r3", "text": "Readied by a deletion", "ready": {"at": 3000.0, "why": "deleted",
+                                                                            "title": "Second card"}},
+            {**base, "id": "r4", "text": "Said it still waits", "overdue": 4000.0},
+            {"id": "r5", "kind": "once", "text": "A plain reminder", "by": "opus", "made": 1.0, "next": t, "said": "",
+             "zone": "America/Phoenix"},
+            {"id": "r6", "kind": "after", "text": "Damaged", "next": "soon"},
+        ]
+        boxes["m2"]["sound"] = {"level": "attention", "by": "opus", "made": 5000.0}
+        boxes["m2"]["workDone"] = {"ts": 6000.0, "agent": "codex"}
+        boxes["m3"]["sound"] = {"level": "urgent", "by": "claude", "made": 5000.0, "marked": 5500.0}
+        state["next_schedule"] = 7
+        boxes["m1"]["sound"] = {"level": "booming", "made": 1.0}
+
+    def backups(self):
+        return sorted(S.STATE_PATH.parent.glob("state.json.bak-*"))
+
+    def test_follow_ups_become_card_done_rules_with_their_ids_and_everything_they_carried(self):
+        self.write(self.old)
+        held = {s["id"]: s for s in S._card_schedules(S._box("m1"))}
+        self.assertEqual(sorted(held), ["r1", "r2", "r3", "r4", "r5"], "a damaged one is let go")
+        one = held["r1"]
+        self.assertEqual((one["kind"], one["on"], one["card"], one["do"], one["text"], one["by"], one["made"],
+                          one["cardTitle"], one["zone"]),
+                         ("on", "card.done", "m2", "remind", "Waiting one", "opus", 1000.0, "Second card",
+                          "America/Phoenix"))
+        self.assertEqual((one["next"], one["start"]), (ts.local(2026, 11, 10, 17, 0),) * 2)
+        self.assertNotIn("after", one)
+        self.assertEqual(held["r5"]["kind"], "once")
+        self.assertEqual(held["r4"]["overdue"], 4000.0)
+        status, said = self.agent("GET", "/schedules", "box=m1")
+        self.assertEqual(status, 200, said)
+        self.assertEqual([r["words"][:35] for r in said["schedules"] if r["id"] == "r1"],
+                         ['When card m2 ("Second card") is don'])
+
+    def test_one_readied_by_an_old_mark_or_a_deletion_still_goes_off_once(self):
+        self.write(self.old)
+        self.assertEqual(self.card()["schedules"][1]["ready"]["why"], "event")
+        self.assertEqual(self.tick(), 2)
+        lines = self.texts()
+        self.assertEqual(len(lines), 2)
+        mark = next(t for t in lines if "Readied by a mark" in t)
+        self.assertIn('Rule r2: card m2 ("Second card") is done (marked).', mark)
+        gone = next(t for t in lines if "Readied by a deletion" in t)
+        self.assertIn('Rule r3: card m2 ("Second card") was deleted', gone)
+        self.assertEqual(self.kept(), ["r1", "r4", "r5"], "both let go; the waiting ones stay")
+        self.assertEqual(self.tick(), 0)
+
+    def test_a_waiting_follow_up_goes_off_when_the_card_is_done(self):
+        self.write(self.old)
+        S._box("m2")["done"] = True
+        self.row("done", "m2")
+        self.assertEqual(self.tick(), 4, "the two already readied, and the two that waited")
+        self.assertIn("Waiting one", " ".join(self.texts()))
+        self.assertIn("Said it still waits", " ".join(self.texts()))
+
+    def test_a_finish_sound_not_marked_is_a_settled_rule_and_one_marked_is_the_sound_it_would_have_rung(self):
+        self.write(self.old)
+        [rule] = S._card_schedules(S._box("m2"))
+        self.assertEqual((rule["kind"], rule["on"], rule["card"], rule["do"], rule["sound"], rule["by"], rule["made"]),
+                         ("on", "card.settled", "m2", "sound", "attention", "opus", 5000.0))
+        self.assertEqual(rule["id"], "r7", "an id from the counter")
+        self.assertEqual(S._state["next_schedule"], 8)
+        self.assertNotIn("sound", S._box("m2"))
+        self.assertIsNone(S._box("m3").get("schedules"))
+        self.assertEqual((S._box("m3")["sound_due"], "sound" in S._box("m3")), ("urgent", False))
+        self.assertEqual(S._sound_reading(S._box("m2")), {"sound": {"level": "attention", "marked": True}})
+        self.assertNotIn("sound", S._box("m1"), "a damaged request is let go")
+        self.assertNotIn("sound_due", S._box("m1"))
+
+    def test_the_sound_it_was_armed_with_rings_at_the_next_turn_to_the_person(self):
+        self.write(self.old)
+        with S._lock:
+            S._turn_to_you(S._box("m3"))
+            S._save()
+        self.assertEqual(S._sound_rang(S._box("m3"))["level"], "urgent")
+        self.assertNotIn("sound_due", S._box("m3"))
+
+    def test_the_old_marks_stay_as_records_and_nothing_reads_them(self):
+        self.write(self.old)
+        self.assertEqual(S._box("m2")["workDone"], {"ts": 6000.0, "agent": "codex"})
+        self.assertEqual(self.agent("GET", "/props", "box=m2")[1]["workDone"], {"ts": 6000.0, "agent": "codex"})
+
+    def test_a_copy_of_the_state_file_is_taken_first_and_holds_the_old_shape(self):
+        self.assertEqual(self.backups(), [])
+        self.write(self.old)
+        [kept] = self.backups()
+        old = json.loads(kept.read_text())
+        self.assertEqual([x["kind"] for x in next(b for b in old["boxes"] if b["id"] == "m1")["schedules"]],
+                         ["after", "after", "after", "after", "once", "after"])
+        self.assertIn("sound", next(b for b in old["boxes"] if b["id"] == "m2"))
+
+    def test_a_second_start_changes_nothing_and_takes_no_second_copy(self):
+        self.write(self.old)
+        first = json.loads(S.STATE_PATH.read_text())
+        self.assertEqual(len(self.backups()), 1)
+        S._state = {}
+        S._load()
+        with S._lock:
+            S._save()
+        again = json.loads(S.STATE_PATH.read_text())
+        for field in ("boxes", "next_schedule", "next_event"):
+            self.assertEqual(again[field], first[field], field)
+        self.assertEqual(len(self.backups()), 1)
+
+    def test_a_board_with_neither_changes_nothing_and_takes_no_copy(self):
+        self.made("card.done", card="m2")
+        before = json.loads(S.STATE_PATH.read_text())["boxes"]
+        S._state = {}
+        S._load()
+        self.assertEqual(self.backups(), [])
+        self.assertEqual(self.kept(), ["r1"])
+
+    def test_a_follow_up_in_the_bin_is_carried_over_with_its_card(self):
+        def put_in_bin(state):
+            self.old(state)
+            card = next(b for b in state["boxes"] if b["id"] == "m1")
+            state["boxes"].remove(card)
+            state["bin"] = [{"card": card, "ts": 1.0}]
+        self.write(put_in_bin)
+        carried = S._binned("m1")["card"]
+        self.assertEqual([s["kind"] for s in S._card_schedules(carried)], ["on", "on", "on", "on", "once"])
+
+    def test_the_history_says_each_was_carried_over(self):
+        self.write(self.old)
+        with S._lock:
+            S._save()
+        status, got = self.agent("GET", "/schedules/history", "box=m1&id=r1")
+        self.assertEqual(status, 200, got)
+        self.assertIn(("changed", "carried over", "on"), [(e["event"], e["outcome"], e["kind"]) for e in got["events"]])
