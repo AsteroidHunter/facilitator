@@ -1641,6 +1641,18 @@
      list's room and scrolls inside it past that. a long press on a ticket offers Pin or
      Unpin (pinMenu in 6-phone.ts); the pin on a row is drawn by card-tokens.css */
   #tikpins{display:none}
+  /* the pin stands midway between the screen's edge and the ticket's: its box runs from the screen's
+     edge to the ticket's outer edge, and the pin is centred in it. --pin-margin is where the drawer is
+     laid, written on #page by fitPinMargin from the layout, so it follows every width and the safe
+     area; the ticket's own edge is --tik-inset-l further in, and its border is drawn --edge-drawn wide.
+     the list draws nothing past its own side room (--list-side), so a margin too wide for the pin to
+     be drawn whole there, which only the Mac's narrow view of this page has (past about 460 wide),
+     keeps it at the farthest place it still is: the drawing fills the middle two thirds of its box.
+     the Mac's own board keeps card-tokens.css's place */
+  #tiklist .trow > .pinmark{
+    --pin-m:min(var(--pin-margin, 0px) + var(--tik-inset-l), 2 * (var(--list-side) + var(--tik-inset-l)) - var(--pin-size) * 2 / 3);
+    right:auto; left:calc(-1 * (var(--pin-m) + var(--edge-drawn))); width:var(--pin-m)}
+  #tiklist .trow > .pinmark::before{left:calc((var(--pin-m) - var(--pin-size)) / 2)}
   #tiklist.pins{
     --pins-air:calc(12 * var(--u)); --pins-sep:calc(var(--tik-gap) * 2.5);
     margin-top:calc(var(--pins-sep) - 15 * var(--u) - var(--pins-air));
@@ -5880,7 +5892,18 @@ function dropList(px){
   listDrop = +px.toFixed(2);
   for (const el of [cardPane, tikwin, tickets]) el.style.setProperty("--list-drop", listDrop + "px");
 }
+// the margin left of a ticket, from the screen's edge to the drawer's: where the drawer is laid, less
+// the shift its run puts on it, so it holds while the drawer moves. the settings draw the page back
+// from its middle (--page-scale), the drawer with it, so a measure taken while they go (the list
+// pulled out as they shut) is taken back to the page's own size
+let pinMargin = -1;
+function fitPinMargin(){
+  const back = new DOMMatrix(getComputedStyle(page).transform).a, box = page.getBoundingClientRect(), mid = box.left + box.width / 2;
+  const m = +((tickets.getBoundingClientRect().left - mid) / back + mid - new DOMMatrix(getComputedStyle(tickets).transform).m41).toFixed(2);
+  if (m !== pinMargin){ pinMargin = m; page.style.setProperty("--pin-margin", m + "px"); }
+}
 function fitList(now){
+  fitPinMargin();
   // shut or on the move: it fits as it comes on show, or once it is out and at rest
   if (!now && (!tickets.classList.contains("drawer-settled") || listPlay.some(a => a.playState === "running"))) return;
   const room = Math.round(document.body.clientHeight * LIST_DROP);
