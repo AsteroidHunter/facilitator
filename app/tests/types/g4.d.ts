@@ -570,7 +570,46 @@ interface MagicBoxUnitPhoneCard {
   id: string;
   project: string;
   done: boolean;
-  magic?: { open: boolean; rev: number };
+  magic?: { open: boolean; rev: number; kind?: string };
+}
+// what the phone's box script hands the stand-in view (magicView's hooks): the two it is
+// tested on, the page shown having loaded, and only pages that have loaded being kept
+interface MagicBoxUnitPhoneHooks {
+  loaded?: () => void;
+  keepLoaded?: boolean;
+  [name: string]: unknown;
+}
+// a box the stand-in view is drawn with: its kind, and an agent's page's card, revision
+// and html, which a box whose body has not come yet is drawn without
+interface MagicBoxUnitPhoneShown {
+  kind: string;
+  box?: string;
+  rev?: number;
+  html?: string;
+  [name: string]: unknown;
+}
+// the stand-in view the phone's box script runs on: what it draws, holds and makes, and
+// the page it shows
+interface MagicBoxUnitPhoneView {
+  body: MagicBoxUnitPhoneBody;
+  page: MagicBoxUnitPhoneShown | null;
+  want: () => { height: number };
+  waiting: () => boolean;
+  draw: (box: MagicBoxUnitPhoneShown, seen: unknown, hold?: boolean) => void;
+  load: () => boolean;
+  loading: () => boolean;
+  clear(): void;
+  solo(): void;
+  widgetSync(): void;
+  keepOnly(): void;
+}
+// the agents' pages the stand-in view was asked for: the one held for the card's
+// settling, those made in order, those the test has let load, and the script's hooks
+interface MagicBoxUnitPhonePages {
+  held: MagicBoxUnitPhoneShown | null;
+  made: MagicBoxUnitPhoneShown[];
+  loaded: Set<MagicBoxUnitPhoneShown>;
+  hooks: MagicBoxUnitPhoneHooks | null;
 }
 // the phone's globals the box script runs among, the vm's context: any as the script
 // leaves them, with the ones a test replaces with its own (its fetch and its computed

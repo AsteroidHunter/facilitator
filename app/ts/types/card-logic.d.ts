@@ -547,6 +547,10 @@ interface MagicHooks {
   // and what is told when one made ahead has loaded (magicView's keep)
   keep?: number;
   made?: () => void;
+  // only pages that have loaded are kept (one still loading goes with its card), and what is
+  // told when the page shown has loaded (magicView's keep, and the word it says)
+  keepLoaded?: boolean;
+  loaded?: () => void;
   placed?: () => void;
   moving?: () => boolean;
   openSite?: (url: string) => void;
@@ -583,7 +587,10 @@ interface MagicView {
   alone?: HTMLImageElement | null;
   wordsTop?: number;
   clear?: () => void;
-  draw?: (box: MagicShown, seen?: MagicPicture | null) => void;
+  draw?: (box: MagicShown, seen?: MagicPicture | null, hold?: boolean) => void;
+  // the page held by a draw made, and whether an agent's page is on its way (held, or not yet loaded)
+  load?: () => boolean;
+  loading?: () => boolean;
   pageScroller?: () => MagicScroller | null;
   want?: (room: { width: number; height: number }, scale?: number) => MagicWant | null;
   waiting?: () => boolean;
@@ -604,7 +611,7 @@ interface MagicView {
 // the picture it shows alone, all set on it before it is returned (the view starts as a
 // literal without them, and the page guard finds it on its box from that moment)
 type MagicViewMade = MagicView & Required<Pick<MagicView, "clear" | "draw" | "widgetSync" | "pageScroller" | "want" |
-  "waiting" | "expand" | "solo" | "picture" | "big" | "alone" | "prepare" | "keepOnly" | "kept" | "widgetKey">>;
+  "waiting" | "expand" | "solo" | "picture" | "big" | "alone" | "prepare" | "keepOnly" | "kept" | "widgetKey" | "load" | "loading">>;
 
 // a card the search found (/search's results, card_search.py): the card, its title,
 // lane and section, when it was made and last changed, and the message it matched in,

@@ -864,7 +864,7 @@ test("a site that will not be framed comes square, with its name and a new-page 
   assert.equal(ctx.magicSiteName({ url: "https://www.google.com/", preview: { site: "www.google.com" } }), "google.com");
   assert.equal(ctx.magicSiteName({ url: "https://github.com/x", preview: { site: "GitHub" } }), "GitHub");
   assert.equal(ctx.magicSiteName({ url: "https://www.example.org/" }), "example.org");
-  const draw = view.slice(view.indexOf("view.draw = (box, seen) => {"), view.indexOf("const page = (html, tries) => {"));
+  const draw = view.slice(view.indexOf("view.draw = (box, seen, hold) => {"), view.indexOf("const page = (html, tries) => {"));
   assert.ok(draw.length > 500);
   assert.match(draw, /const away = h\("div", "mbaway"\), open = h\("button", "mbopen"\);/);
   assert.match(draw, /open\.setAttribute\("aria-label", "Open " \+ name \+ " in a new page"\);/);
@@ -1470,6 +1470,50 @@ test("pages are made ahead hidden, kept up to hooks.keep, and let go with their 
   assert.ok(!k.body.childNodes.includes(frame));
 });
 
+test("an agent's page drawn held makes no frame until it is loaded, and is on its way until it says its word", () => {
+  let heard = 0;
+  const k = keptView({ keep: 3, keepLoaded: true, loaded: () => { heard++; } });
+  const a = { box: "m1", rev: 1, kind: "html", html: "<p>a</p>" };
+  k.view.draw(a, null, true);
+  assert.deepEqual([k.made.length, k.view.page, k.view.loading()], [0, null, true], "a held page was made at once");
+  assert.equal(k.view.load(), true);
+  assert.equal(k.made.length, 1);
+  assert.equal(k.view.loading(), true, "a page made and not yet loaded is still on its way");
+  assert.equal(k.view.load(), false, "a page was made twice");
+  k.load(k.view.page);
+  assert.deepEqual([heard, k.view.loading()], [1, false], "the page shown said its word and the box was not told");
+  // a box whose body has not come yet is held the same, and nothing makes it
+  k.view.draw({ box: "m2", rev: 1, kind: "html" }, null, true);
+  assert.deepEqual([k.view.loading(), k.view.load(), k.made.length], [true, false, 1]);
+  assert.deepEqual(Array.from(k.view.kept(), r => r.key), ["m1:1"], "a loaded page is kept as its card goes");
+  // its card left before it was made: nothing is made and nothing is kept
+  k.view.draw({ box: "m3", rev: 1, kind: "text", text: "words" });
+  assert.deepEqual([k.made.length, k.view.loading()], [1, false]);
+  // a page left while it loads goes with its card, its frame out of the page
+  k.view.draw({ box: "m4", rev: 1, kind: "html", html: "<p>b</p>" }, null, true);
+  k.view.load();
+  const loading = k.view.page;
+  k.view.draw({ box: "m3", rev: 1, kind: "text", text: "words" });
+  assert.deepEqual(Array.from(k.view.kept(), r => r.key), ["m1:1"], "a page still loading was kept");
+  assert.ok(!k.body.childNodes.includes(loading.frame), "a page still loading stayed on the page");
+  // a kept page comes back at once, held or not: no frame made, and not on its way
+  k.view.draw({ box: "m1", rev: 1, kind: "html" }, null, true);
+  assert.equal(k.made.length, 2);
+  assert.equal(k.view.page.key, "m1:1");
+  assert.equal(k.view.loading(), false);
+});
+
+test("the Mac's box is as it was: a page drawn is made at once, and one still loading is kept", () => {
+  const k = keptView({ keep: 2 });
+  k.view.draw({ box: "m1", rev: 1, kind: "html", html: "<p>a</p>" });
+  assert.equal(k.made.length, 1, "a page drawn waited to be made");
+  k.view.draw({ box: "m2", rev: 1, kind: "text", text: "words" });
+  assert.deepEqual(Array.from(k.view.kept(), r => [r.key, r.said]), [["m1:1", false]]);
+  // the Mac's own call, as index.html makes it, passes no hold
+  assert.doesNotMatch(read("index.html"), /\.view!?\.draw\([^)]*,\s*true\)/);
+  assert.doesNotMatch(read("index.html"), /keepLoaded/);
+});
+
 test("with no keep the view keeps nothing, as before", () => {
   const k = keptView({});
   k.view.draw({ box: "m1", rev: 1, kind: "html", html: "<p>a</p>" });
@@ -1795,7 +1839,9 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
   // the box, 89px tall, whose words (16px of white under their last line) end
   // 8px over its foot, where the window they scroll in ends; and the list's
   // two parts, its names and its rows, the rows reaching 7px past the drawer
+  const boxClasses = new Set<string>();
   const box: MagicBoxUnitPhoneBox = { offsetHeight: 89, style: { setProperty(name, value) { this[name] = value; }, getPropertyValue(name) { return this[name] || ""; } },
+    classList: { add: c => boxClasses.add(c), remove: c => boxClasses.delete(c), contains: c => boxClasses.has(c) },
     querySelector: () => ({ addEventListener() {}, style: { left: "0px" }, animate: animate("button") }), animate: animate("box"),
     getBoundingClientRect: () => ({ top: 0, bottom: 89, height: 89 }), on: {},
     addEventListener(type, fn) { (box.on[type] = box.on[type] || []).push(fn); } };
@@ -1807,6 +1853,7 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
     listEnd: 1e9 };
   const face = () => (classes.has("boxface") ? "box" : "list") + " from the " + tickets.dataset.side;
   const paneClasses = new Set<string>(), paneListeners: Record<string, (e: object) => void> = {}, draws: any[][] = [];
+  const pages: MagicBoxUnitPhonePages = { held: null, made: [], loaded: new Set(), hooks: null };
   const cardPane = { getAnimations: () => [], animate: animate("card"), offsetWidth: 0,
     classList: { add: c => paneClasses.add(c), remove: c => paneClasses.delete(c), contains: c => paneClasses.has(c) },
     addEventListener: (type, fn) => { paneListeners[type] = fn; } } satisfies MagicBoxUnitStandIn;
@@ -1826,8 +1873,25 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
     stopList: () => { classes.delete("swapface"); for (const a of ctx.listPlay) a.cancel(); ctx.listPlay = []; },
     settleTicketDrawer: () => calls.push("settled"), renderTickets() {},
     lastState: { boxes: [{ id: "a", project: "p", done: false, magic: { open: true, rev: 1 } }, { id: "b", project: "p", done: false }] },
-    magicView: () => ({ body, want: () => ({ height: 89 }), waiting: () => false,
-      draw: (box: unknown, seen: unknown) => draws.push([box, seen]), clear() {}, solo() {}, widgetSync() {}, keepOnly() {} }),
+    magicView: (el: unknown, hooks: MagicBoxUnitPhoneHooks) => {
+      pages.hooks = hooks;
+      const view: MagicBoxUnitPhoneView = { body, page: null, want: () => ({ height: 89 }), waiting: () => false,
+        draw: (box: MagicBoxUnitPhoneShown, seen: unknown, hold?: boolean) => {
+          draws.push([box, seen, hold]);
+          view.page = null; pages.held = null;
+          if (box.kind !== "html") return;
+          if (hold) pages.held = box; else { view.page = box; pages.made.push(box); }
+        },
+        load: () => {
+          const held = pages.held;
+          if (!held || typeof held.html !== "string") return false;
+          pages.held = null; view.page = held; pages.made.push(held);
+          return true;
+        },
+        loading: () => !!pages.held || (!!view.page && !pages.loaded.has(view.page)),
+        clear() { view.page = null; pages.held = null; }, solo() {}, widgetSync() {}, keepOnly() {} };
+      return view;
+    },
     MagicBox: { fit: (room, want) => ({ width: room.width, height: Math.min(room.height, want.height) }) },
     menuOut: () => classes.has("open") ? tickets : drawer.settings ? settings : null,
     drawerOpen: () => classes.has("open"),
@@ -1864,7 +1928,7 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
   vm.runInContext(src, context);
   if (drawn) vm.runInContext(`PB.id = "a"; PB.rev = 1; PB.drawn = true;`, context);
   const PB = vm.runInContext("PB", context);
-  return { ctx, classes, tickets, listeners, calls, drawer, anims, paneClasses, paneListeners, body, pageEl, notch, box, parts, draws, PB };
+  return { ctx, classes, tickets, listeners, calls, drawer, anims, paneClasses, paneListeners, body, pageEl, notch, box, parts, draws, PB, boxClasses, pages };
 }
 
 test("on the phone the box comes down in the card list's own drawer, from the right, pulled the other way from the list", () => {
@@ -2466,6 +2530,98 @@ test("a box not ready yet is held: the drawer never comes out tall and blank, an
     await p.land();
     assert.ok(!p.calls.some(c => String(c).startsWith("show box")), "a box let go came out: " + letGo);
   }
+});
+
+// the phone's box script on a card whose box holds an agent's page, with the
+// page's body coming when the test says (answer) and timers the test runs (due:
+// those waiting, by how long they were set for). a touch is fired at the window,
+// where the page hears it
+function phoneHeavyPage() {
+  const p = phoneBoxScript(read("m.html"), { drawn: false });
+  const { ctx } = p;
+  ctx.lastState = { boxes: [{ id: "a", project: "p", done: false, magic: { open: true, rev: 1, kind: "html" } },
+    { id: "b", project: "p", done: false }] };
+  const answers: (() => void)[] = [];
+  ctx.fetch = () => new Promise(r => {
+    answers.push(() => r({ ok: true, json: async () => ({ box: "a", rev: 1, kind: "html", html: "<p>a heavy page</p>" }) }));
+  });
+  const timers = new Map<number, { f: () => void; ms: number }>();
+  let n = 0;
+  ctx.setTimeout = (f: () => void, ms = 0) => { timers.set(++n, { f, ms }); return n; };
+  ctx.clearTimeout = (id: number) => { timers.delete(id); };
+  const due = () => [...timers.values()].map(t => t.ms);
+  const run = () => { const all = [...timers.values()]; timers.clear(); for (const t of all) t.f(); };
+  const tick = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
+  const answer = async () => { answers.shift()!(); await tick(); };
+  const touch = (type: string) => { for (const l of p.listeners[type] || []) l.fn({ touches: type === "touchend" ? [] : [{ clientX: 200, clientY: 400 }], timeStamp: 0 }); };
+  const key = () => p.ctx.phoneShortcutActions.boxDrawer({ preventDefault() {} });
+  return { ...p, due, run, answer, touch, key };
+}
+
+test("on the phone a card's page comes out at once, showing it is on its way, before its body has come over the line", async () => {
+  const p = phoneHeavyPage();
+  p.ctx.select();
+  assert.equal(p.draws.length, 1, "the box waited for its body to be drawn");
+  assert.deepEqual([p.draws[0][0].kind, p.draws[0][0].box, p.draws[0][2]], ["html", "a", true]);
+  assert.ok(p.boxClasses.has("loading"), "the box did not show its page on its way");
+  // the key (or a pull from the right edge) brings it out at once, not held for the body
+  p.key();
+  assert.deepEqual(p.calls.filter(c => String(c).startsWith("show")), ["show box from the right"], "the box was held back");
+  assert.equal(p.pages.made.length, 0);
+  // the body comes while the box is out, where the person waits for it: its page is made at once
+  await p.answer();
+  assert.deepEqual(p.due(), [0]);
+  p.run();
+  assert.deepEqual(p.pages.made.map(b => b.html), ["<p>a heavy page</p>"]);
+  assert.ok(p.boxClasses.has("loading"), "the box stopped showing its page on its way before the page had loaded");
+  // the page says its word: the box shows it
+  p.pages.loaded.add(p.PB.view.page);
+  p.pages.hooks!.loaded!();
+  assert.ok(!p.boxClasses.has("loading"), "the box still showed its page on its way once it had loaded");
+  assert.equal(p.pages.hooks!.keepLoaded, true, "a page still loading is kept as its card goes");
+});
+
+test("on the phone a card's page is made only once the card has settled, so a swipe never waits on it", async () => {
+  // the drawer shut: the body has come, and the page waits half a second after the card came on show
+  let p = phoneHeavyPage();
+  p.ctx.select();
+  await p.answer();
+  assert.deepEqual(p.due(), [500]);
+  assert.equal(p.pages.made.length, 0, "the page was made as its card came on show");
+  // every touch puts it off again: a finger down, moving and lifted, as a swipe is
+  for (const type of ["touchstart", "touchmove", "touchmove", "touchend"]){
+    p.touch(type);
+    assert.deepEqual(p.due(), [500], "a touch left the page to be made: " + type);
+    assert.equal(p.pages.made.length, 0);
+  }
+  p.run();
+  assert.equal(p.pages.made.length, 1, "the page was never made once the card had settled");
+  // a swipe or a pull still running when it is due: it waits for them
+  p = phoneHeavyPage();
+  p.ctx.select();
+  await p.answer();
+  p.ctx.pullGoing = () => true;
+  p.run();
+  assert.deepEqual([p.pages.made.length, p.due()], [0, [100]]);
+  p.ctx.pullGoing = () => false;
+  p.run();
+  assert.equal(p.pages.made.length, 1);
+  // the card left before it settled: its page is never made
+  p = phoneHeavyPage();
+  p.ctx.select();
+  await p.answer();
+  p.ctx.shownId = "b";
+  p.ctx.select();
+  p.run();
+  assert.equal(p.pages.made.length, 0, "a page was made for a card already left");
+  assert.ok(!p.boxClasses.has("loading"));
+  // the box brought out while its page waits: it is made as the drawer sets out
+  p = phoneHeavyPage();
+  p.ctx.select();
+  await p.answer();
+  p.tickets.classList.add("boxface");
+  p.ctx.runMenu(p.tickets, 1);
+  assert.deepEqual(p.due(), [0]);
 });
 
 test("the Mac box's words can be selected and copied, and command+a picks only them", () => {
