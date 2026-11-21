@@ -26,7 +26,9 @@ interface FacilitatorStatus {
 
 // the setup page's bridge (setup/setup-preload.js): the installer's window. start asks
 // the app to run the installer once the page has its size; write sends keys, resize
-// the new size; again runs the installer again after it stopped; on hears the
+// the new size; again runs the installer again after it stopped; close puts the box away (only the
+// phone's steps, "Set up your phone", have one: the page says so in its query, mode=phone, and the steps' end
+// well comes as finished, with the word of the button that closes); on hears the
 // installer's output and how it ended, with the button's words when it stopped. where the
 // installer ended with an agent left to sign in, the page's second box is the sign-in's: the
 // app says to open it (the words at its top and the button's) and the page slides it in and
@@ -43,6 +45,7 @@ type SetupMessage =
   | { type: "data"; text: string }
   | { type: "clear" }
   | { type: "stopped"; button: string; report?: boolean }
+  | { type: "finished"; button: string }
   | ({ type: "signin-open" } & SignInBox)
   | ({ type: "signin-reset" } & SignInBox)
   | { type: "signin-data"; text: string }
@@ -54,6 +57,7 @@ interface FacilitatorSetup {
   resize: (cols: number, rows: number) => void;
   again: (size: { cols: number; rows: number }) => void;
   reload: () => void;
+  close: () => void;
   open: (url: string) => void;
   on: (listen: (message: SetupMessage) => void) => void;
   reportPreview: () => Promise<ReportPreview | null>;

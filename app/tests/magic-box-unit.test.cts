@@ -263,17 +263,15 @@ test("the page hands the box the workspace's own edges, the fit's clearance and 
   const start = html.indexOf("function magicPlace(){"), fn = html.slice(start, html.indexOf("\n}\n", start));
   const roomAt = html.indexOf("function magicRoom(){"), room = html.slice(roomAt, html.indexOf("\n}\n", roomAt));
   assert.match(room, /const fit = \{ scale: S, tx: stageTx, right: lim\.right \+ FRAME_CLEAR, clear: FRAME_CLEAR \};/);
-  // right of the card, and left of it in the new layout, where the room on the
-  // right is the ticket list's and the typing box's
-  assert.match(room, /const side = document\.body\.classList\.contains\("newlayout"\) \? "left" : undefined;\n  if \(side\) fit\.left = lim\.left - FRAME_CLEAR;/);
-  assert.match(room, /return \{ S, sr, rect, fit, side, most: MagicBox\.place\(rect, fit, undefined, side\) \};/);
+  assert.match(room, /return \{ S, sr, rect, fit, most: MagicBox\.place\(rect, fit\) \};/);
+  assert.ok(!html.includes("newlayout"), "the page still holds the new layout");
   // no room beside the card: hidden where it is, before anything is sized
   // or asked of what it shows, and nothing else is done with it
   assert.match(fn, /const room = magicRoom\(\);\n  if \(!room\)\{ MB\.el\.style\.visibility = "hidden"; return; \}\n  const \{ S, rect, fit, most \} = room;\n  if \(!most\.shown\)\{ MB\.el\.style\.visibility = "hidden"; return; \}\n/);
-  assert.match(fn, /MagicBox\.place\(rect, fit, MB\.view\.want\(most, S\), room\.side\)/);
+  assert.match(fn, /MagicBox\.place\(rect, fit, MB\.view\.want\(most, S\)\)/);
   // shown, it draws the line to the card from the card's and the box's own
   // rectangles, with no workspace edge to keep it under
-  assert.match(fn, /magicLine\(rect, at\);\n  boxRise\(MB\);\n  if \(room\.side === "left"\) magicLineLeft\(rect, at\);/);
+  assert.match(fn, /magicLine\(rect, at\);\n  boxRise\(MB\);/);
   assert.match(fn, /visibility: MB\.view\.waiting\(\) \? "hidden" : ""/);
   assert.ok(!/floating|--cardbar-h/.test(fn), "a float is left in the placing");
   // still open: hiding it closes nothing and takes nothing off the page, and
@@ -784,15 +782,6 @@ test("the line is the pick from views.html (view 5): one solid line at exactly t
   const first = MB.line.innerHTML;
   ctx.magicLine(card, box);
   assert.equal(MB.line.innerHTML, first);
-  // a box left of the card, in the new layout: the same line turned over, from
-  // the card's left edge to the box's right edge, at the box's middle
-  const left = { ...box, left: card.left - 52 - box.width };
-  const turned = lined();
-  turned.ctx.magicLineLeft(card, left);
-  const [[lx1, ly1, lx2, ly2]] = paths(turned.MB.line);
-  assert.ok(near(lx1, card.left) && near(lx2, left.left + left.width), "the left line runs elsewhere: " + [lx1, lx2]);
-  assert.ok(near(ly1, mid.y) && near(ly2, mid.y));
-  assert.equal(paths(turned.MB.line).length, 1, turned.MB.line.innerHTML);
 });
 
 test("the line sits at the middle of the box's height on a box of any size, at any scale, and that middle is always beside the card", () => {
@@ -2778,6 +2767,11 @@ function zoomBox({ kind = "image", scale = 1, hooks = {} }: MagicBoxUnitZoomBoxO
         contains: c => classes.has(c), toggle: (c, on) => ((on ?? !classes.has(c)) ? classes.add(c) : classes.delete(c)) },
       appendChild(c) { c.parent = n; n.children.push(c); return c; },
       remove() { if (n.parent) n.parent.children = n.parent.children.filter(x => x !== n); n.parent = null; },
+      // another node in its place, and a copy of it (its tag, classes, address and words, and
+      // none of what it has loaded)
+      replaceWith(k: MagicBoxUnitZoomBoxNode) { const p = n.parent!; k.remove(); p.children[p.children.indexOf(n)] = k; k.parent = p; n.parent = null; },
+      cloneNode() { return Object.assign(make(tag, n.className), { src: n.src, alt: n.alt }); },
+      removeAttribute(name: string) { delete n[name]; },
       addEventListener() {},
       // the button a picture's download is put after it as markup, as the page does
       insertAdjacentHTML(where: string, html: string) {
@@ -2791,11 +2785,21 @@ function zoomBox({ kind = "image", scale = 1, hooks = {} }: MagicBoxUnitZoomBoxO
         return walk(n);
       },
       closest(sel) { for (let k: MagicBoxUnitZoomBoxNode | null = n; k; k = k.parent) if (k.classList.contains(sel.slice(1))) return k; return null; },
+      // every element under it of the tags named (a list of bare tag names), and
+      // whether it is the tag and class named (tag.class)
+      querySelectorAll(sel: string) {
+        const tags = sel.split(",").map(t => t.trim()), found: MagicBoxUnitZoomBoxNode[] = [];
+        const walk = (k: MagicBoxUnitZoomBoxNode) => { for (const x of k.children) { if (tags.includes(x.tag)) found.push(x); walk(x); } };
+        walk(n);
+        return found;
+      },
+      matches(sel: string) { const [tag, cls] = sel.split("."); return n.tag === tag && (!cls || classes.has(cls)); },
       animate(keys, opts) { const a = { keys, opts, cancelled: false, finish() {}, cancel() { a.cancelled = true; } }; n.anims.push(a); return a; },
       setPointerCapture() { n.captured = true; } };
     Object.defineProperty(n, "className", { get: () => [...classes].join(" "), set: v => { classes.clear(); v.split(" ").filter(Boolean).forEach(x => classes.add(x)); } } satisfies { get: () => string; set: (v: string) => void });
-    Object.defineProperty(n, "textContent", { get: () => "", set: () => { n.children = []; } });
+    Object.defineProperty(n, "textContent", { get: () => n.text || "", set: () => { n.children = []; } });
     Object.defineProperty(n, "nextElementSibling", { get: () => (n.parent && n.parent.children[n.parent.children.indexOf(n) + 1]) || null });
+    Object.defineProperty(n, "isConnected", { get: () => { let k: MagicBoxUnitZoomBoxNode = n; while (k.parent) k = k.parent; return k.tag === "section"; } });
     if (parent) parent.children.push(n);
     return n;
   };
@@ -2812,7 +2816,7 @@ function zoomBox({ kind = "image", scale = 1, hooks = {} }: MagicBoxUnitZoomBoxO
   if (kind === "image") picture(make("img", "mbimg", body));
   else {
     words = make("div", "mbtext cardmd", body);
-    shot = Object.assign(make("img", "shot", words), { src: "/uploads/chart.png", alt: "chart", naturalWidth: 2000, complete: true });
+    shot = Object.assign(make("img", "shot", words), { src: "/uploads/chart.png", alt: "chart", naturalWidth: 2000, naturalHeight: 1000, complete: true });
     // the words are 700 tall laid out, and nothing while a picture stands alone over them
     Object.defineProperty(words, "offsetHeight", { get: () => body.classList.contains("alone") ? 0 : 700 });
   }
@@ -2847,7 +2851,7 @@ function zoomBox({ kind = "image", scale = 1, hooks = {} }: MagicBoxUnitZoomBoxO
     const [x, y, k] = t ? t.match(/-?\d+(\.\d+)?(e-?\d+)?/g)!.map(Number) : [0, 0, 1];
     return { x: x / 100 * 1000 + k * 0, y: y / 100 * 600 + k * 50, w: k * 1000, h: k * 500, k };
   };
-  return { view, el, body, words, shot, img, send, fingers, drawn, flags, tick: ms => { now += ms; },
+  return { view, el, body, words, shot, img, send, fingers, drawn, flags, make, tick: ms => { now += ms; },
     resized: () => observers.forEach(fn => fn()) } satisfies { tick: (ms: number) => void; [part: string]: unknown };
 }
 
@@ -3075,10 +3079,14 @@ test("a picture in a markdown box is shown alone in the expanded box, and the wo
   assert.ok(body.classList.contains("alone"), "the words hidden under it (.alone)");
   assert.equal(words!.parent, body, "and kept where they are");
   const alone = img();
-  assert.ok(alone && alone !== shot && alone.classList.contains("mbimg"), "a picture of its own, as an image box shows");
-  assert.equal(alone.src, shot!.src);
+  assert.ok(alone && alone.classList.contains("mbimg") && !alone.classList.contains("shot"), "drawn as an image box's own picture");
+  assert.equal(alone, shot, "the words' own picture, already in, so it is drawn at once: a copy would be fetched again");
   assert.equal(alone.draggable, false);
   assert.equal(view.alone, alone);
+  // a copy at its size holds its place in the words, so they keep their height under it
+  const stand = words!.children[0];
+  assert.ok(stand !== shot && stand.tag === "img" && stand.classList.contains("shot") && stand.src === "/uploads/chart.png" && stand.alt === "chart");
+  assert.deepEqual([stand.width, stand.height, stand.style.height], [2000, 1000, "auto"]);
   // it zooms as an image box's picture does
   view.expand(true);
   Object.assign(alone, { offsetWidth: 1000, offsetHeight: 600, offsetLeft: 0, offsetTop: 0, naturalWidth: 2000, naturalHeight: 1000 });
@@ -3088,13 +3096,22 @@ test("a picture in a markdown box is shown alone in the expanded box, and the wo
   const want = view.want({ width: 400, height: 800 });
   assert.equal(want.height, 700 + 2 + 30 + 8, "the words' height, the edges, the bar and the words' own white");
   assert.ok(body.classList.contains("alone"), "and the picture still stands alone after");
-  // gone, the words come back at the scroll they had
+  // gone, the words come back at the scroll they had, with their own picture back in the
+  // copy's place as it was, and nothing still running on it (the zoom carried back to its fit)
   body.scrollTop = 0;
+  view.expand(false);
+  const glide = shot!.anims[shot!.anims.length - 1];
+  assert.ok(glide && !glide.cancelled && (glide.keys as { transform: string }[])[1].transform === "none", "zoomed, it is carried back to its fit as the box shrinks");
   view.solo(null);
   assert.ok(!body.classList.contains("alone"));
   assert.equal(img(), null);
   assert.equal(view.alone, null);
   assert.equal(body.scrollTop, 240);
+  assert.deepEqual(words!.children, [shot]);
+  assert.equal(shot!.parent, words);
+  assert.equal(shot!.className, "shot");
+  assert.ok(!("draggable" in shot!));
+  assert.ok(glide.cancelled, "and stops there");
   // an image box has no words to stand over
   const image = zoomBox();
   image.view.solo(image.img());
@@ -3192,6 +3209,42 @@ test("a picture clicked open in the box expands it through the page, a picture i
   assert.equal(image.view.alone, null);
   // with no way to expand, nothing
   assert.equal(zoomBox().view.picture(zoomBox().img(), null), false);
+});
+
+test("words that are one picture and nothing else open on it shown alone; words beside a picture open as words", () => {
+  const { view, body, words, shot, make } = zoomBox({ kind: "markdown" });
+  // the picture's own download button beside it, with its mark, is not something else drawn
+  make("svg", "", make("button", "dlbtn", words));
+  view.expand(true);
+  assert.ok(body.classList.contains("alone"), "the words hidden under it from the first frame (.alone)");
+  assert.ok(view.alone && view.alone.classList.contains("mbimg") && view.alone.src === shot!.src, "the picture shown alone, as a tap on it shows it");
+  // back at its size the page lets it go as the box lands (phoneMagicLand, magicMove), and the next expand shows it alone again
+  view.expand(false);
+  view.solo(null);
+  assert.ok(!body.classList.contains("alone"));
+  view.expand(true);
+  assert.ok(body.classList.contains("alone") && view.alone);
+  // a picture already shown alone by a tap on it is the one shown: no second copy
+  const tapped = zoomBox({ kind: "markdown" });
+  tapped.view.solo(tapped.shot);
+  const first = tapped.view.alone;
+  tapped.view.expand(true);
+  assert.equal(tapped.view.alone, first);
+  // words beside the picture, a second picture, or anything else drawn: the words, as before
+  const said = zoomBox({ kind: "markdown" });
+  said.words!.text = "Some words over the picture.";
+  const two = zoomBox({ kind: "markdown" });
+  two.make("img", "shot", two.words);
+  const ruled = zoomBox({ kind: "markdown" });
+  ruled.make("hr", "", ruled.words);
+  for (const box of [said, two, ruled]) {
+    box.view.expand(true);
+    assert.ok(!box.body.classList.contains("alone") && !box.view.alone);
+  }
+  // an image box shows its own picture, with nothing shown alone
+  const image = zoomBox();
+  image.view.expand(true);
+  assert.equal(image.view.alone, null);
 });
 
 test("both pages hand the view their expand, say when the box is moving, and show the words again as it lands", () => {

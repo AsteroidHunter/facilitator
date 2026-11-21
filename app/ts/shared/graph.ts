@@ -78,7 +78,13 @@ function model(answer: AllLinksAnswer | null, lanes: { id: string; name?: string
     if (seen.has(key)) continue;
     seen.add(key);
     edges.push({ from: l.from, to: l.to, ts: isTime(l.ts) ? l.ts : null,
-      agent: typeof l.agent === "string" ? l.agent : "", step: edges.length + 1, mutual: false, at: null });
+      agent: typeof l.agent === "string" ? l.agent : "",
+      // the name the board sent for the person; from a board that sent none, card-logic.js's shownName when
+      // the page has it (the tests load this file alone), else the real name
+      agentShown: typeof l.agentShown === "string" ? l.agentShown
+        : typeof l.agent !== "string" ? ""
+        : typeof (root as { shownName?: unknown }).shownName === "function" ? shownName(l.agent) : l.agent,
+      step: edges.length + 1, mutual: false, at: null });
   }
   const adj = new Map(nodes.map(n => [n.id, new Set<string>()]));
   for (const e of edges){
@@ -710,7 +716,7 @@ function showTip(){
     tip.append(el("div", "lg-tip-hint", S.opts.openCard ? "Click to open · Option-click for its local graph" : "Option-click for its local graph"));
   } else {
     const e = S.hoverArc!, a = m.byId.get(e.from)!, b = m.byId.get(e.to)!;
-    tip.append(el("div", "lg-tip-top lg-tip-line", "Linked " + when(e.ts, m.now) + (e.agent ? " by " + e.agent : "")));
+    tip.append(el("div", "lg-tip-top lg-tip-line", "Linked " + when(e.ts, m.now) + (e.agentShown ? " by " + e.agentShown : "")));
     tip.append(el("div", "lg-tip-title", a.title || "Untitled"));
     tip.append(el("div", "lg-tip-line", (e.mutual ? "↔ " : "→ ") + (b.title || "Untitled")));
   }

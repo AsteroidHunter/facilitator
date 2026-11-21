@@ -97,7 +97,11 @@ run ended, ready, or failed and why. Before each poll it looks for a copy a pull
 moved the pin of while it ran, and downloads that ahead the same way
 (lanes.Lanes.look_for_missing). While they download, each poll asks the
 board to hold it SETUP_HOLD seconds at most, so the board hears how far they are
-every second; the board's pages cover the board until they are done. An answer
+every second; the board's pages cover the board until they are done. Only a
+first setup is told: a copy of an agent that has an older working copy on disk (a
+new pin after an update) is downloaded without a word to the board, and the
+agents start and come back on the older copy meanwhile and after a failed
+download, which the next operator start tries again. An answer
 saying setup "again", which the board sends once the person asks after a
 failure, starts the downloads again.
 
@@ -163,7 +167,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "49"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "50"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
                                 # the app puts in its folder; one before it kept them in the app's agent host
@@ -653,6 +657,8 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
         if connected is not True:
             note(rec, "connected to the board")
             write_state(rec, True)
+            if lanes is not None:
+                lanes.live_resend()     # the board may have forgotten every list of cards with work running
         connected = True
         asks = said.get("asks") if isinstance(said.get("asks"), list) else []
         answers = []

@@ -146,10 +146,10 @@ function pageHelpers() {
 const phonePainter = () => new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
   "spinGlyph", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
   "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen", "questionRows", "questionNode",
-  `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
+  "agentShown", `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
 )(queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], "none", testReady, appendOmniRowArt, sandbox.omniRowFace,
   record("select"), record("closeDrawer"), logic("onFold"), logic("unfoldTicket"), false, record("setHome"), () => false,
-  sandbox.questionRows, sandbox.questionNode);
+  sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
 
 // each surface's painter, handed one pool and the view it is drawing, answers
 // with the rows it drew
@@ -158,9 +158,9 @@ const PAINT = {
     const paint = new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
-      `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
+      "agentShown", `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
     )(DateStub, queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], () => view, "none", null, testReady,
-      appendOmniRowArt, record("select"), logic("onFold"), logic("unfoldTicket"), sandbox.questionRows, sandbox.questionNode);
+      appendOmniRowArt, record("select"), logic("onFold"), logic("unfoldTicket"), sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
     const pane = new FakeElement("div");
     paint(pane, pool, view, { agents: {} }, "lane");
     return pane.children;
@@ -178,10 +178,10 @@ const PAINT = {
       "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeProject",
       "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket",
-      `${functionSource(HTML.page, "renderCarousel", "ord")}; return renderCarousel;`,
+      "spinNote", "spinGreen", "spinGlyph", `${functionSource(HTML.page, "renderCarousel", "ord")}; return renderCarousel;`,
     )(document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true, queueState, cardState, h, {},
       () => "5m", noop, SPIN, 0, "lane", () => view, noop, "none", null, testReady, appendOmniRowArt,
-      record("select"), own.onFold, own.unfoldTicket);
+      record("select"), own.onFold, own.unfoldTicket, () => {}, new Map(), () => SPIN[0]);
     render({ agents: {}, boxes: pool });
     return tiklist.children;
   },
@@ -491,11 +491,14 @@ const TOKENS = read("card-tokens.css");
 // each page's own sheet, then the shared one where the page links it
 const SHEETS = { desktop: styleOf(HTML.desktop) + "\n" + TOKENS, phone: styleOf(HTML.phone) + "\n" + TOKENS, page: styleOf(HTML.page) };
 
-test("ticket inner layers carry only the fold and the phone drawer's keyboard glass", () => {
+// the Mac's working shimmer draws in the inner box's ::after, which clips it, since the row
+// clips nothing (the pin stands in the margin); a ready-to-test row is never a working one
+test("ticket inner layers carry only the fold, the Mac's working shimmer and the phone drawer's keyboard glass", () => {
   for (const [where, css] of Object.entries(SHEETS)) {
     const layers = new Set(rulesOf(css).flatMap(r => r.sels).filter(s => /trowin::?(before|after)/.test(s)));
     const expected = where === "phone" ? ["#tickets .trow.drawer-pick > .trowin::after",
       "#tickets .trow.drawer-pick.testc > .trowin::before", ".trow.testc > .trowin::before"]
+      : where === "desktop" ? [".trow.working > .trowin::after", ".trow.testc > .trowin::before"]
       : [".trow.testc > .trowin::before"];
     assert.deepEqual([...layers], expected,
       `${where}: an unexpected mark draws on a ticket's inner layers`);

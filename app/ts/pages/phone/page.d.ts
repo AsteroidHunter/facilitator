@@ -156,6 +156,10 @@ interface PhoneSendOp extends PhoneOpBase {
   // they stood: not sent until they are in (doSend), and put down by a reload, which sends it
   // as it stands (loadOps)
   hold?: boolean;
+  // made at the press while files were still on their way (sendWithFiles): its words are the
+  // typed ones, and it is not sent until they are all stored (letFilesGo), which also puts the
+  // files in its words. a reload keeps it, and keeps its place in the card's order meanwhile
+  waitFiles?: boolean;
   followView?: () => boolean;
   project?: undefined;
 }
@@ -218,6 +222,7 @@ interface PhoneRowParts {
   age: HTMLSpanElement;
   eng: HTMLSpanElement;
   marks: number;
+  short: boolean;
 }
 // one section of the card list as it was last painted (phonePanes): its rows by card,
 // and the note it shows while it has none
@@ -325,6 +330,18 @@ interface ServedCards {
   boxes: PhoneBox[];
 }
 
+// the cards the page keeps between opens (copyRecord, in the page's own IndexedDB): the
+// format of the code that made it, the address it belongs to, the revision and the board's
+// run of the reading it holds, and the cards in the board's order as one JSON text, so
+// that a copy that does not parse is thrown away whole
+interface KeptCopy {
+  format: string;
+  origin: string;
+  rev: number;
+  epoch: string;
+  text: string;
+}
+
 // an Enter as the developer trace reads it (notePhoneEnter): the key's press or the
 // input it makes, in the row, its editor or the page, each read only for the fields it
 // has
@@ -384,7 +401,7 @@ type PhoneMagicCard = PhoneBox & { magic: CardMagic };
 
 // a reading as readBoard lays it out, before it takes the reading's own bookkeeping off
 // (the deletes after it): the board as the phone draws it, still holding those fields
-type PhoneBoardRaw = PhoneBoard & Partial<Pick<PhoneState, "live" | "ops" | "epoch" | "delta" | "gone" | "after" | "ids" | "count">>;
+type PhoneBoardRaw = PhoneBoard & Partial<Pick<PhoneState, "live" | "ops" | "epoch" | "delta" | "gone" | "after" | "ids" | "count" | "orderMark">>;
 
 // the Mac board's white over a message waiting at the card's foot (waitAir, the board's
 // script): card-logic.js adds it to the band of a turn's picture (turnPicture) only after

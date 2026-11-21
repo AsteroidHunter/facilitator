@@ -156,6 +156,35 @@ test("the setup runs the folder's install.sh through an interactive login shell,
     assert.equal(ended.get(s.id), 3, "the installer's own exit status is the shell's");
   });
 
+test("the phone's steps run the folder's app/phone-setup.sh the way the installer runs, in app mode and with the person's PATH, and the app's Python is not handed to them",
+  { timeout: 30000 }, async () => {
+    const phoneHome = path.join(scratch, "phone home");
+    const board = path.join(scratch, "phone board");
+    fs.mkdirSync(path.join(phoneHome, "bin"), { recursive: true });
+    fs.mkdirSync(path.join(board, "app"), { recursive: true });
+    fs.writeFileSync(path.join(phoneHome, ".zshrc"), 'export PATH="$HOME/bin:$PATH"\n');
+    fs.writeFileSync(path.join(phoneHome, ".bashrc"), 'export PATH="$HOME/bin:$PATH"\n');
+    fs.writeFileSync(path.join(phoneHome, "bin", "tailscale"), "#!/bin/sh\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(board, "app", "phone-setup.sh"),
+      '#!/usr/bin/env bash\nprintf "[mode=%s][tailscale=%s][cwd=%s][profile=%s][py=%s][arg=%s]\\n" "$FACILITATOR_INSTALL_FROM_APP" ' +
+      '"$(command -v tailscale)" "$PWD" "$FACILITATOR_APP_PROFILE" "$FACILITATOR_APP_PYTHON" "$0"\nexit 3\n');
+    const got = new Map<number, string>();
+    const ended = new Map<number, number>();
+    const phone = new Shells({
+      pty,
+      env: { HOME: phoneHome, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", FACILITATOR_APP_PROFILE: "/nowhere" },
+      onData: (id, data) => got.set(id, (got.get(id) || "") + data),
+      onExit: (id, code) => ended.set(id, code),
+    });
+    const s = phone.startPhone({ folder: board, cols: 90, rows: 30 });
+    assert.equal(s.lane, "phone");
+    assert.equal(s.folder, board);
+    await until(() => ended.has(s.id));
+    const text = got.get(s.id)!;
+    assert.ok(text.includes(`[mode=1][tailscale=${phoneHome}/bin/tailscale][cwd=${board}][profile=][py=][arg=${path.join(board, "app", "phone-setup.sh")}]`), text);
+    assert.equal(ended.get(s.id), 3, "the script's own exit status is the shell's");
+  });
+
 test("a command needs an absolute program and a folder that is there", () => {
   assert.throws(() => shells.startCommand({ argv: ["sh"], cwd: scratch, env: {} }), /absolute/);
   assert.throws(() => shells.startCommand({ argv: [], cwd: scratch, env: {} }), /absolute/);

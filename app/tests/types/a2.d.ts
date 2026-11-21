@@ -471,6 +471,8 @@ interface NewCardPlusFakeButton {
 interface NewCardPlusFitElement {
   style: { getPropertyValue(k: string): string; setProperty(k: string, v: string): void };
   querySelector(sel: string): object | null;
+  // the pinned strip's element is this one too: it says it is not on
+  classList: { contains(name: string): boolean };
 }
 
 // the vm sandbox next-card-logic.test.cts runs card-logic.js in: the page's globals and

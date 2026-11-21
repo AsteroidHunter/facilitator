@@ -1,7 +1,7 @@
 // A setting turned in one Mac board window is drawn in another open window as
 // soon as that window has read it from the board, with nothing else on the
-// board changing: the New layout (developer mode's switch) and the order of
-// the Cards waiting on you. The other window hears that the settings moved on
+// board changing: the order of the Cards waiting on you. The other window
+// hears that the settings moved on
 // the live line and fetches them; the fetched value is what it draws with.
 //
 // Nothing here launches a browser: it connects to the test Chrome already
@@ -30,6 +30,7 @@ before(async () => {
   }
   session = await browser.target().createCDPSession();
   board = await startBoard({ extra: EXTRA, config: { compose_format_default: false } });
+  await board.call("POST", "/settings", JSON.stringify({ chimemuted: "1" }));
   // two cards waiting on the reader, the first one's turn the older
   for (const title of ["Older turn", "Newer turn"]) {
     const madeCard = await board.call("POST", "/create?project=facilitator", title);
@@ -48,7 +49,7 @@ after(async () => {
   if (board) await board.stop();
 });
 
-// one board window of its own, in developer mode, on the facilitator lane
+// one board window of its own, on the facilitator lane
 async function open() {
   const { targetId } = await session.send("Target.createTarget", { url: "about:blank", newWindow: true, background: true });
   made.push(targetId);
@@ -57,7 +58,17 @@ async function open() {
   const cdp = await page.createCDPSession();
   await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await page.setViewport({ width: 1512, height: 949 });
-  await page.evaluateOnNewDocument(() => localStorage.setItem("macDeveloperMode", "on"));
+  // no sound from these pages: nothing played, nothing sent to the speakers
+  await page.evaluateOnNewDocument(() => {
+    try { HTMLMediaElement.prototype.play = function () { return Promise.resolve(); }; } catch (_) {}
+    try {
+      const connect = AudioNode.prototype.connect;
+      AudioNode.prototype.connect = function (this: AudioNode, dest: AudioNode, ...rest: never[]) {
+        if (dest instanceof AudioDestinationNode) return dest;
+        return (connect as (...a: unknown[]) => AudioNode).call(this, dest, ...rest);
+      } as typeof AudioNode.prototype.connect;
+    } catch (_) {}
+  });
   await page.goto(board.origin + "/", { waitUntil: "domcontentloaded" });
   await page.waitForFunction(() => document.body.classList.contains("layout-ready") && typeof lastState !== "undefined" &&
     lastState && deskLine && deskLine.up);
@@ -85,18 +96,9 @@ async function caughtUp(page: import("puppeteer-core").Page) {
 const order: (page: import("puppeteer-core").Page) => Promise<string[]> = page => page.evaluate(ids => [...document.querySelectorAll('.tikpane[data-view="todo"] .trow.yours')]
   .map(r => r.dataset.id!).filter(id => ids.includes(id)), cards);
 
-test("another window takes the New layout and the waiting order once it has read them", async () => {
+test("another window takes the waiting order once it has read it", async () => {
   const one = await open(), two = await open();
-  assert.equal(await two.evaluate(() => document.body.classList.contains("newlayout")), false);
   assert.deepEqual(await order(two), cards, "the waiting cards are not oldest first to begin with");
-
-  await flip(one, "setlayout");
-  assert.equal(await one.evaluate(() => document.body.classList.contains("newlayout")), true);
-  await caughtUp(two);
-  await settle(300);
-  assert.equal(await two.evaluate(() => settingsStore.getItem("newlayout")), "1");
-  assert.equal(await two.evaluate(() => document.body.classList.contains("newlayout")), true,
-    "the other window read the New layout but kept the old one");
 
   await flip(one, "setwait");
   assert.deepEqual(await order(one), [...cards].reverse());
@@ -105,11 +107,9 @@ test("another window takes the New layout and the waiting order once it has read
   assert.equal(await two.evaluate(() => settingsStore.getItem("waitnewest")), "1");
   assert.deepEqual(await order(two), [...cards].reverse(), "the other window read newest first but kept the old order");
 
-  // and back off, both
-  await flip(one, "setlayout");
+  // and back off
   await flip(one, "setwait");
   await caughtUp(two);
   await settle(300);
-  assert.equal(await two.evaluate(() => document.body.classList.contains("newlayout")), false);
   assert.deepEqual(await order(two), cards);
 });

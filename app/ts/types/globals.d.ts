@@ -43,8 +43,13 @@ interface Window {
   macPhoneHost?: PhoneViewHost;
   macPhoneProject?: string | null;
   // the Facilitator app's bridge into its board window (board-preload.js): Restart now, for the
-  // downloaded update's ready box, answers "restarting", "kept" or "none" (see updateView)
-  facilitatorApp?: { restartForUpdate(): Promise<string | null>; signIn?: AgentSignInBridge };
+  // downloaded update's ready box, answers "restarting", "kept" or "none" (see updateView); Check for
+  // Updates, for Settings' row, answers with the line the check came to (see updateCheckRow); Open at Login, for
+  // Settings' first row, reads and sets the setting the app's menus show (see loginRow); Phone setup, for the bar's phone
+  // button and a row of General, opens the app's setup screen with the phone's steps in it, or answers "ask" for a phone not set up
+  // yet, which the page asks about first (see phoneSetupItems)
+  facilitatorApp?: { restartForUpdate(): Promise<string | null>; checkForUpdates?(): Promise<{ line?: string } | null>; login?: AppLoginBridge; signIn?: AgentSignInBridge;
+    phoneSetup?(confirmed?: boolean): Promise<string> };
   // the shared sign-in box, which the first Sign in on an agent's row has the app hand over and puts into
   // this page (card-logic.js, agentSignInRows)
   FacilitatorSignInBox?: AgentSignInBoxApi;

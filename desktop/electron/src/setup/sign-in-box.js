@@ -264,7 +264,7 @@
     const wrap = wrapper(() => term.cols, text => term.write(text));
     term.onData(tell.keys);
     new ResizeObserver(refit).observe(box);
-    return { term, box, refit, lines, wrap, told: () => { sent = { cols: term.cols, rows: term.rows }; } };
+    return { term, box, refit, lines, wrap, told: () => { sent = { cols: term.cols, rows: term.rows }; }, pad };
   }
 
   // addresses a program printed as plain text, as links: the https:// ones on a line, the rows

@@ -61,9 +61,13 @@ about() {
 # True right after a section title: its blank line is already printed, so a
 # stop message does not add a second one.
 FRESH=0
+# section <title> [first]: a title with its underline, after a blank line unless it is the first thing in the box
 section() {
   local title="$1" underline="" i=0
-  printf '\n%s%s%s\n' "$BOLD" "$title" "$RESET"
+  # in the app's phone box (phone-setup.sh) the sub-steps of the Mobile app step are not numbered: "3.1 Tailscale" reads "Tailscale"
+  if [ "${FACILITATOR_PHONE_SETUP:-}" = 1 ]; then title="${title#[0-9].[0-9] }"; fi
+  if [ "${2:-}" != first ]; then printf '\n'; fi
+  printf '%s%s%s\n' "$BOLD" "$title" "$RESET"
   while [ "$i" -lt "${#title}" ]; do
     underline="${underline}─"
     i=$((i+1))
@@ -188,7 +192,8 @@ phone_client() {
 # The installer's "Mobile app" step, whole: its title, the phone client
 # questions, and the one line it ends on when there is nobody to ask.
 mobile_app() {
-  section '3. Mobile app'
+  # in the app's phone box the title has no step number and no blank line above it: it is the first thing there
+  if [ "${1:-}" = phone ]; then section 'Mobile app' first; else section '3. Mobile app'; fi
   if [ ! -t 0 ]; then
     skipped 'Skipped the phone client: there is no interactive terminal.'
   elif ! phone_client; then
@@ -200,7 +205,14 @@ mobile_app() {
 # only the step above.
 bridge_setup() {
   EXIT_NAME='bridge setup'
-  banner
-  about
-  mobile_app
+  # in the app's window (phone-setup.sh, install.sh) the logo above the box is the banner
+  if [ "${FACILITATOR_INSTALL_FROM_APP:-}" != 1 ]; then banner; fi
+  if [ "${FACILITATOR_PHONE_SETUP:-}" = 1 ]; then
+    # the app's phone box (phone-setup.sh) holds this step and nothing else: no intro about Facilitator, and
+    # a title with no step number, since there are no steps 1 and 2 before it
+    mobile_app phone
+  else
+    about
+    mobile_app
+  fi
 }

@@ -325,8 +325,12 @@ function macPage(stored: Record<string, string> = {}) {
     document: { getElementById: element, body: { classList: { add() {}, remove() {} } } },
     settingsStore: { getItem: (k: string) => store.has(k) ? store.get(k) : null, setItem: (k: string, v: string) => store.set(k, String(v)),
                      removeItem: (k: string) => store.delete(k), onChange: (fn: (keys: string[]) => void) => changed.push(fn) },
-    window: {},
+    window: { addEventListener() {} },   // the page listens for the app's login and focus events
     agentSignInRows: () => ({ read() {}, close() {}, lines: () => [], begin() {}, press() {}, stop() {}, isOpen: () => false }),
+    // the Updates row and the Open at Login row of General (updateCheckRow, loginRow), tested in update-check-row.test.cts and general-section.test.cts
+    updateCheckRow: () => ({ reset() {}, running: () => false }), loginRow: () => ({ read() {} }),
+    // the phone's setup items of the bar and General (phoneSetupItems), tested in phone-setup-button.test.cts
+    phoneSetupItems: () => ({ shown: () => false, asking: () => false }),
     settingsOverlay: (host: unknown, source: unknown, opts: { onOpen(): void; onClose(): void }) => { hooks = opts; return { open: () => opts.onOpen(), page: { shows: () => false, focus() {} } }; },
     ComposeFormat: { enabled: () => false, setEnabled() {}, onChange() {}, preload() {} },
     waitNewestFirst: () => false, lastState: null, renderCarousel() {},

@@ -96,7 +96,7 @@ function geometry(page: string, viewport: number, width: number, edge: number) {
 }
 function element(): DockedArrowsElement {
   const classes = new Set(), attrs = new Map(), listeners = new Map();
-  return { style: { setProperty(k, v) { this[k] = v; } }, animations: [], dataset: {}, inert: false,
+  return { style: { setProperty(k, v) { this[k] = v; } }, animations: [], dataset: {}, inert: false, children: [],
     offsetLeft: 10, offsetWidth: 290, clientHeight: 800,
     classList: { contains: c => classes.has(c), add: (...cs) => cs.forEach(c => classes.add(c)),
       remove: (...cs) => cs.forEach(c => classes.delete(c)),

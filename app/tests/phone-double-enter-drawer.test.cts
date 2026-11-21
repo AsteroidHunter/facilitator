@@ -55,6 +55,7 @@ function phonePage({ view = 'todo' } = {}): PhoneDoubleEnterDrawerPage {
     speechHeard: () => false,   // speech to text, off here: no words held back for the box
     notePhoneEnter() {}, tracePhone() {}, saveOps() {}, drawSent() {}, ensureCard: id => ctx.els[id],
     undone() {}, drawerNote() {}, endPhoneTrace() {},
+    sendHoldPress() {}, sendHoldDone() {},   // the card's grey while a send is out (send-grey-hold.test.cts)
     sentCursesRead() {},   // the next send's saved words, tested in curse-words-switch.test.cjs
     navigationPool: state => state.boxes,
     jumpNextYellow: (id: string) => { calls.push('jump'); return null; },

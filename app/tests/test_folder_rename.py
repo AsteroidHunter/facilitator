@@ -894,7 +894,7 @@ class FindFolder(Base):
         self.assertEqual((found["dir"], found["name"], found["folder_id"]), (str(other), "another", self.ident(other)))
         self.assertNotIn(self.lane, S._folder_trouble)
         self.assertEqual(self.trusted_dirs(), [], "the old path's entry is dropped and the new folder is not trusted yet")
-        self.assertFalse(self.trusted_here(other), "Claude Code's question runs when the project opens")
+        self.assertFalse(self.trusted_here(other), "the trust question runs when the project opens")
         self.claude({str(other): {"hasTrustDialogAccepted": True}})
         self.assertTrue(self.trusted_here(other), "unless Claude Code already trusts the folder")
 

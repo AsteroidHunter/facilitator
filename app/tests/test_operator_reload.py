@@ -214,7 +214,7 @@ class Reload(unittest.TestCase):
         self.assertEqual(self.reply_of(card), "ECHO: words of the first card")
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
         started, name = self.entry(lane)["started"], self.entry(lane)["name"]
-        self.assertRegex(name, r"^haiku-[0-9a-z]{3}\d{2}$")
+        self.assertRegex(name, r"^haiku-default-[0-9a-z]{3}-\d{2}-[1-9]$")
         self.ended(first, lane)
         self.assertEqual(self.entry(lane)["state"], "running")
 
@@ -310,7 +310,7 @@ class Reload(unittest.TestCase):
         kept = self.entry(lane)
         # the person's name for the agent is replaced, once it is picked up, by a code name from the class its
         # set-up found and the day its record says it started; the record had no names and was never told them
-        code = "haiku-" + lanes.agent_names.date_code(1793800000)
+        code = "haiku-high-%s-1" % lanes.agent_names.date_code(1793800000)
         self.assertEqual((kept["name"], kept["names"], kept["started"], kept["model"], kept["effort"], kept["mode"]),
                          (code, [code], 1793800000, "Haiku", "high", "auto"))
         card = self.say(lane, "Older", "words for the older agent")

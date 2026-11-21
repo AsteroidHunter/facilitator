@@ -103,7 +103,7 @@ test("only a release build, outside a test run and outside Applications, moves i
   assert.equal(movesToApplications(yes), true);
   assert.equal(movesToApplications({ ...yes, inApplications: true }), false);
   assert.equal(movesToApplications({ ...yes, testRun: true }), false);
-  for (const layout of ["checkout", null]) assert.equal(movesToApplications({ ...yes, layout }), false, String(layout));
+  for (const layout of ["uno", null]) assert.equal(movesToApplications({ ...yes, layout }), false, String(layout));
 });
 
 test("the test channel's setup verb takes state, type, lines and again, and for the sign-in box type, lines, press, yes, no and places", () => {
@@ -1153,4 +1153,144 @@ test("the page loads the shared box's script and sheet, which hold the box and i
   assert.doesNotMatch(box, /\b60px\b/, "the bar's height is the app's number");
   assert.doesNotMatch(box, /#432BFF/i, "no purple");
   assert.doesNotMatch(box, /var\(--(?!sib-)/, "it leans on none of either page's variables");
+});
+
+// setup.js as the phone's box (mode=phone): which of its buttons stand under the box as the steps run, end well and stop. the box
+// is 626 wide and boxHeight high, and the code's ink stands on the buffer's lines ink[0] to ink[1], in columns 10 to 29
+async function phoneBox({ boxHeight = 30 * 20 + 32, ink = [2, 5] } = {}) {
+  const els: Record<string, any> = {};
+  for (const id of ["homeversion", "xtermcss", "term", "action", "again", "close"]) els[id] = fakeElement(id);
+  els.again.focus = () => {};
+  const screen = { style: {} as Record<string, string>, getBoundingClientRect: () => ({ left: 18, top: 16 }) };
+  Object.assign(els.term, { clientWidth: 59 * 10 + 36, clientHeight: boxHeight, firstElementChild: { style: {} },
+                            querySelector: () => screen, getBoundingClientRect: () => ({ left: 0, top: 0, width: 626, height: boxHeight }) });
+  let listen: (message: any) => void = () => {};
+  const properties: Record<string, string> = {};
+  const classes: string[] = [];
+  const calls: string[] = [];
+  const lines = Math.max(24, ink[1] + 1);
+  class Terminal {
+    cols = 80; rows = 24; options: any; written: string[] = []; scrolled: (string | number)[] = [];
+    _core: any;
+    constructor(options: any) {
+      this.options = options;
+      const term = this;
+      // the cells grow and shrink with the type: 10 by 20 at the installer's 17px
+      this._core = { _renderService: { dimensions: { css: { get cell() { return { width: 10 * term.options.fontSize / 17, height: 20 * term.options.fontSize / 17 }; } } } } };
+      terminals.push(this);
+    }
+    // the code's ink for the centring: lines ink[0] to ink[1], columns 10 to 29, each cell with a character
+    buffer = { active: { length: lines, viewportY: 0, getNullCell: () => ({}),
+      getLine: (y: number) => (y < 0 || y >= lines ? undefined : { getCell: (x: number) => ({ getChars: () => (y >= ink[0] && y <= ink[1] && x >= 10 && x <= 29 ? "X" : ""), getBgColorMode: () => 0, getWidth: () => 1 }) }) } };
+    open() {} resize(c: number, r: number) { this.cols = c; this.rows = r; }
+    write(text?: string, done?: () => void) { if (text) this.written.push(text); if (done) done(); }
+    onData() {} focus() {} reset() {}
+    scrollToTop() { this.scrolled.push("top"); } scrollToLine(line: number) { this.scrolled.push(line); }
+  }
+  const terminals: Terminal[] = [];
+  const bridge = { start: async () => true, write() {}, resize() {}, again: () => calls.push("again"), reload() {}, open() {},
+                   close: () => calls.push("close"), on: (f: (message: any) => void) => { listen = f; } };
+  const document = {
+    getElementById: (id: string) => els[id],
+    createElement: (tag: string) => fakeElement(tag),
+    documentElement: { style: { setProperty: (name: string, value: string) => { properties[name] = value; } },
+                       classList: { add: (name: string) => { classes.push(name); } } },
+    head: { appendChild: (script: any) => setTimeout(() => script.onload()) },
+  };
+  runSetupPage({
+    document, location: { search: "?vendor=/vendor&version=v0.0.0&mode=phone" }, URLSearchParams, setTimeout, clearTimeout,
+    window: { facilitatorSetup: bridge, setTimeout, clearTimeout }, Promise, Error, Terminal,
+    ResizeObserver: class { observe() {} },
+  });
+  await new Promise(done => setTimeout(done, 20));
+  const send = (message: any) => listen(message);
+  return { els, send, properties, classes, calls, terminals, screen };
+}
+
+test("the phone's box: Close while the steps run and after a stop, Done alone after a good end, and Close again for the next run", async () => {
+  const box = await phoneBox();
+  assert.equal(box.els.close.hidden, false, "Close stands under the box from the start");
+  assert.equal(box.els.again.hidden, true, "no other button while the steps run");
+  box.send({ type: "stopped", button: "Try again", report: false });
+  assert.equal(box.els.again.hidden, false);
+  assert.equal(box.els.again.textContent, "Try again");
+  assert.equal(box.els.close.hidden, false, "Close stays after a stop");
+  box.send({ type: "clear" });
+  assert.equal(box.els.again.hidden, true);
+  assert.equal(box.els.close.hidden, false);
+  box.send({ type: "finished", button: "Done" });
+  assert.equal(box.els.again.textContent, "Done");
+  assert.equal(box.els.again.hidden, false);
+  assert.equal(box.els.close.hidden, true, "Done stands alone: it puts the box away as Close does");
+  box.els.again.click();
+  assert.deepEqual(box.calls, ["close"]);
+  // the next run (Set up your phone pressed again) brings Close back
+  box.send({ type: "clear" });
+  assert.equal(box.els.close.hidden, false);
+  assert.equal(box.els.again.hidden, true);
+});
+
+test("the phone's box is the installer's page as it is, on the whole window: the same box and type, the rows touching only while the code is on show", async () => {
+  const box = await phoneBox();
+  assert.deepEqual(box.classes, ["phone"], "the page is the phone's: setup.css keeps the logo and the box where the installer has them");
+  assert.equal("--boxw" in box.properties, false, "no size of its own: the box is the installer's size");
+  const term = box.terminals[0];
+  assert.equal(term.options.lineHeight, 1.3, "the steps stand as the installer's do");
+  box.send({ type: "data", text: "The phone client puts your board on your phone.\r\n" });
+  assert.equal(term.options.lineHeight, 1.3);
+  // the steps clear the box just before the code: its half-blocks meet only where the rows have no space between them
+  box.send({ type: "data", text: "\x1b[2J\x1b[H  code\r\n" });
+  assert.equal(term.options.lineHeight, 1);
+  // the code and its line stand as one group in the middle of the white box, both ways: the ink's middle (here rows 2 to 5, columns 10
+  // to 29 of 10 by 20 cells, in a screen that starts 18 across and 16 down) is moved to the middle of the 626 by 632 box
+  assert.equal(box.screen.style.transform, "translate(95px, 220px)");
+  box.send({ type: "finished", button: "Done" });
+  assert.equal(term.options.lineHeight, 1, "the code stays as it is while Done is shown");
+  assert.equal(box.screen.style.transform, "translate(95px, 220px)", "and so does its place");
+  box.send({ type: "clear" });
+  assert.equal(term.options.lineHeight, 1.3, "the next run begins with the installer's spacing");
+  assert.equal(box.screen.style.transform, "", "and the steps stand where the installer's words do");
+  box.send({ type: "data", text: "\x1b[2J\x1b[H" });
+  box.send({ type: "stopped", button: "Try again", report: false });
+  assert.equal(term.options.lineHeight, 1.3, "a stop shows its words with the installer's spacing");
+  assert.equal(box.screen.style.transform, "", "and where the installer's words stand");
+});
+
+test("in a box too short for the code at the installer's type, the type is made smaller until the code and its line fit, whole and centred, and the next run has the installer's type again", async () => {
+  // 19 lines (the code and its line, buffer lines 0 to 18) in a box with 300px for them: at 17px a line is 20px, 380 in all, so the
+  // type is the largest that fits, 13px, where a line is 15.3px
+  const box = await phoneBox({ boxHeight: 300 + 32, ink: [0, 18] });
+  const term = box.terminals[0];
+  box.send({ type: "data", text: "The phone client puts your board on your phone.\r\n" });
+  box.send({ type: "data", text: "\x1b[2J\x1b[H" });
+  box.send({ type: "data", text: "  code\r\n" });
+  await new Promise(done => setTimeout(done, 50));
+  assert.ok(term.written.some(text => text.includes("\x1b[2J\x1b[3J")), "the code's clear empties the scrollback too, so the box holds the code alone");
+  assert.equal(term.options.fontSize, 13);
+  assert.equal(term.rows, 19, "the box holds every line of the code and its line");
+  // the ink's middle (columns 10 to 29 and lines 0 to 18 of 7.65 by 15.3 cells, in a screen 18 across and 16 down) to the box's
+  assert.equal(box.screen.style.transform, "translate(142px, 5px)");
+  box.send({ type: "finished", button: "Done" });
+  assert.equal(term.options.fontSize, 13, "the code stays as it is while Done is shown");
+  box.send({ type: "clear" });
+  assert.equal(term.options.fontSize, 17, "the next run's words are in the installer's type");
+  assert.equal(term.options.lineHeight, 1.3);
+  assert.equal(box.screen.style.transform, "");
+});
+
+test("the code fits at the installer's type where there is room, and a box too short for the smallest type shows the code from its top and scrolls", async () => {
+  const roomy = await phoneBox({ boxHeight: 380 + 32, ink: [0, 18] });
+  roomy.send({ type: "data", text: "\x1b[2J\x1b[H  code\r\n" });
+  await new Promise(done => setTimeout(done, 50));
+  assert.equal(roomy.terminals[0].options.fontSize, 17, "19 lines of 20px fit 380px");
+  assert.deepEqual(roomy.terminals[0].scrolled, []);
+  // 150px: 19 lines need 224px even at 10px, below which a phone may not read the code. the type stops at 10px, the group stands
+  // from the box's top (moved across only), and the box is scrolled to the code's first line
+  const short = await phoneBox({ boxHeight: 150 + 32, ink: [0, 18] });
+  const term = short.terminals[0];
+  short.send({ type: "data", text: "\x1b[2J\x1b[H  code\r\n" });
+  await new Promise(done => setTimeout(done, 50));
+  assert.equal(term.options.fontSize, 10);
+  assert.ok(term.scrolled.includes("top"));
+  assert.equal(short.screen.style.transform, "translate(177px, 0px)");
 });

@@ -26,6 +26,12 @@ The versions are pinned in `package.json` and its lockfile:
 | `eslint`, `typescript-eslint` | lint |
 | `@types/node` | the tools and the board's tests |
 
+One package is held by an override in `package.json`: typescript-eslint's
+`@typescript-eslint/typescript-estree` gets `minimatch` 11, past the advisory on
+minimatch 10 (GHSA-g3hv-75wg-m249). typescript-eslint 8.73.0 asks for minimatch 11
+itself, but it also wants a nightly TypeScript 7.1 as `@typescript/native`, so it stays
+at 8.72.2. Drop the override when typescript-eslint next moves.
+
 ## Editing a file
 
 1. Edit the `.ts` source, never its JavaScript output.

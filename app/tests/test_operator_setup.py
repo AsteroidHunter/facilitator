@@ -21,6 +21,11 @@ the agent started is the scripted one (fixtures/fake_acp_agent.py).
           installed since counts as ready; one run at a time; a pin a pull moved
           is looked for and downloaded, and a pin that failed is not tried again
           until the person asks
+  update  a pin that moved while an older working copy of the agent is on disk is
+          downloaded and never told: no run in the poll for the pages to cover the
+          board for, no start waits for it, tidy keeps the older copy, and a first
+          setup (no copy on disk) is told in full as before; with one agent of
+          each kind, only the first setup's is told, in its own bytes
   poll    each poll says how the run stands, and is short while it runs; an
           answer saying again starts the run again
   board   the board keeps what a poll says, in the shape the pages read, only from
@@ -410,6 +415,7 @@ class Run(unittest.TestCase):
         until(lambda: not self.lanes.finishing(), 10)
         self.assertEqual((self.fetched, self.report()["state"]), (["claude"], "ready"))
         self.assertFalse(self.lanes.look_for_missing())     # nothing missing now
+        shutil.rmtree(str(self.folder / "agents" / "claude"))      # no copy on disk to start on: a first setup
         # a pull moves the pin, and the download of it fails
         (Path(self.table["claude"]["package"]) / "package-lock.json").write_text('{"lockfileVersion": 3, "new": 1}')
         self.fail = {"claude": "disk"}
@@ -421,6 +427,103 @@ class Run(unittest.TestCase):
         self.fail = {}
         self.lanes.finish_installs().join(20)           # the person's Try again
         self.assertEqual((self.report()["run"], self.report()["state"]), (3, "ready"))
+
+    def moved_pin(self, name):
+        """A pull moves the pin of one agent: its older copy folder, and the folder its new copy goes to."""
+        package = Path(self.table[name]["package"])
+        old = agents.installed(name, self.table[name], folder=self.folder)
+        (package / "package-lock.json").write_text('{"lockfileVersion": 3, "moved": "%s"}' % secrets.token_hex(4))
+        return old, agents.pin_folder(name, self.folder, agents.lock_sha256(package))
+
+    def first_setup(self, claude=True, codex=True):
+        """Both copies downloaded by a first setup, told in full, none held."""
+        self.answer(claude, codex)
+        for gate in self.gates.values():
+            gate.set()
+        self.lanes.finish_installs().join(20)
+        self.assertEqual(self.report()["state"], "ready")
+        self.fetched.clear()
+        self.gates = {name: threading.Event() for name in agents.CHOICE}
+
+    def waits_for(self, name):
+        """Whether a start of this agent waits for the run: it is still blocked after a second."""
+        thread = threading.Thread(target=self.lanes._await_copies, args=(name,), daemon=True)
+        thread.start()
+        thread.join(1)
+        blocked = thread.is_alive()
+        for gate in self.gates.values():
+            gate.set()
+        thread.join(20)
+        return blocked
+
+    def test_a_pin_move_with_an_older_copy_is_downloaded_and_not_told_and_no_start_waits(self):
+        self.first_setup()
+        self.assertEqual(self.report()["run"], 1)
+        olds = {name: self.moved_pin(name) for name in agents.CHOICE}
+        self.assertTrue(self.lanes.look_for_missing())
+        self.assertTrue(until(lambda: self.fetched, 10), "the download did not start")
+        self.assertTrue(self.lanes.finishing())
+        self.assertIsNone(self.report(), "a run of copies that have older ones was told to the board")
+        self.assertFalse(self.waits_for("claude"), "a start waited for a copy it has an older one of")
+        self.lanes.finish_installs().join(20)
+        self.assertEqual(sorted(self.fetched), ["claude", "codex"])     # still downloaded, both
+        self.assertIsNone(self.report())
+        for name, (old, new) in olds.items():
+            self.assertEqual(agents.installed(name, self.table[name], folder=self.folder), new)
+
+    def test_a_first_setup_is_told_and_waited_for_beside_an_update_that_is_not(self):
+        self.first_setup(codex=False)
+        old, new = self.moved_pin("claude")
+        self.answer(True, True)         # codex has no copy at all: its setup is the first
+        self.assertTrue(self.lanes.look_for_missing())
+        told = until(lambda: (lambda r: r if r and r["now"] is None and r["state"] == "running" else None)(
+            self.report()), 10)
+        # claude, whose older copy stands in, is downloading (held) and is not in what the board hears
+        self.assertEqual(told, {"run": 2, "state": "running", "now": None, "done": 0, "total": 500,
+                                "items": [{"agent": "codex", "state": "waiting"}]})
+        self.assertFalse(self.waits_for("claude"))
+        self.assertEqual(self.lanes.downloads.standing(), {"claude"})
+        self.gates["claude"].set()
+        self.assertTrue(until(lambda: "codex" in self.fetched, 10))
+        self.gates["codex"].set()
+        until(lambda: not self.lanes.finishing(), 10)
+        self.assertEqual(self.report(), {"run": 2, "state": "ready", "now": None, "done": 500, "total": 500,
+                                         "items": [{"agent": "codex", "state": "ready"}]})
+
+    def test_a_first_setups_run_is_still_waited_for(self):
+        self.answer(True, False)
+        thread = self.lanes.finish_installs()
+        self.assertEqual([i["agent"] for i in self.report()["items"]], ["claude"])
+        self.assertTrue(self.waits_for("claude"))       # no copy on disk to start on: nothing changed
+        thread.join(20)
+
+    def test_tidy_keeps_the_older_copy_until_the_new_one_is_in(self):
+        self.first_setup(codex=False)
+        old, new = self.moved_pin("claude")
+        self.assertTrue(self.lanes.look_for_missing())
+        self.assertTrue(until(lambda: self.fetched, 10))
+        self.lanes.tidy()
+        self.assertTrue(old.is_dir(), "tidy removed the copy starts run on while the new one downloads")
+        self.gates["claude"].set()
+        until(lambda: not self.lanes.finishing(), 10)
+        self.lanes.tidy()
+        self.assertTrue(new.is_dir())
+        self.assertFalse(old.exists(), "the older copy was kept after the new one was in")
+
+    def test_a_failed_download_of_an_update_is_not_told_and_keeps_the_older_copy(self):
+        self.first_setup(codex=False)
+        old, new = self.moved_pin("claude")
+        self.fail = {"claude": "network"}
+        self.gates["claude"].set()
+        self.assertTrue(self.lanes.look_for_missing())
+        until(lambda: not self.lanes.finishing(), 10)
+        self.assertIsNone(self.report())
+        self.assertFalse(self.waits_for("claude"))
+        self.assertEqual(self.lanes.downloads.standing(), {"claude"})
+        self.lanes.tidy()
+        self.assertTrue(old.is_dir())
+        self.assertIsNone(agents.installed("claude", self.table["claude"], folder=self.folder))
+        self.assertFalse(self.lanes.look_for_missing())     # tried again at the next operator start, not by itself
 
     def test_a_replaced_operators_runs_are_told_apart_by_its_own_mark(self):
         first, second = agents.Downloads(), agents.Downloads()
@@ -639,12 +742,15 @@ class Covered(unittest.TestCase):
     def setUp(self):
         self.registry.pause = 0
 
-    def new_pin(self, served=None):
+    def new_pin(self, served=None, update=False):
         """A pin a pull moved while the operator runs: a lockfile of the same
         package no run has tried, with served at its address (the pinned tarball
         by default), and the person's answers on record. The number the run the
-        operator starts for it is to have."""
-        before = (self.lanes.downloads.report() or {}).get("run", 0)
+        operator starts for it is to have. Unless update, no copy of the agent is
+        on disk, so the person's first setup is what it downloads."""
+        if not update:
+            shutil.rmtree(str(self.folder / "agents" / "claude"), ignore_errors=True)
+        before = self.lanes.downloads._runs
         entry = self.registry.put("acp", self.good)
         if served is not None:
             self.registry.served["/acp.tgz"] = served
@@ -699,6 +805,59 @@ class Covered(unittest.TestCase):
         said = [m["text"] for m in thread["messages"] if m["kind"] == "agent"]
         self.assertEqual(said, ["ECHO: words sent meanwhile"])
         self.assertFalse([n for n in self.notes if "did not start an agent" in n], self.notes)
+
+    def an_older_copy(self):
+        """A first setup finished, so the next pin is an update: the copy installed."""
+        self.new_pin()
+        self.assertTrue(until(lambda: agents.installed("claude", self.table["claude"], folder=self.folder)
+                              and not self.lanes.finishing(), 60), "the first copy did not come")
+        return agents.installed("claude", self.table["claude"], folder=self.folder)
+
+    def runs_from(self, lane_name):
+        """The folder the program of the agent running for this project's lane was started from."""
+        return next((o.program_folder for o in list(self.lanes._running.values()) if o.folder.endswith(lane_name)), None)
+
+    def test_an_update_shows_no_cover_and_a_card_is_answered_on_the_older_copy(self):
+        older = self.an_older_copy()
+        self.registry.pause = 1.5        # about nine seconds for the new copy to come
+        lane = self.lane("older-while")
+        noted = len(self.notes)
+        self.new_pin(update=True)
+        card = self.board.new_card(lane, "While it updates")
+        self.board.say(card, "words sent during the update")
+        # answered at once, on the older copy, while the new one is still downloading
+        self.assertEqual(until(lambda: self.board.card(card).get("reply"), 40), "ECHO: words sent during the update")
+        self.assertTrue(self.lanes.finishing(), "the card waited for the download")
+        self.assertFalse([n for n in self.notes[noted:] if "waits for the copy being downloaded" in n], self.notes[noted:])
+        self.assertEqual(self.runs_from("older-while"), str(older))
+        while self.lanes.finishing():
+            self.assertIsNone(self.setup_now(), "the board was covered for an update")
+            time.sleep(0.3)
+        self.assertIsNone(self.setup_now())
+        new = until(lambda: (lambda n: n if n and n != older else None)(
+            agents.installed("claude", self.table["claude"], folder=self.folder)), 20)
+        self.assertTrue(new, "the new copy did not come")
+        # once the new copy is ready, the next start uses it
+        lane = self.lane("newer-after")
+        card = self.board.new_card(lane, "After it updated")
+        self.board.say(card, "words sent after")
+        self.assertEqual(until(lambda: self.board.card(card).get("reply"), 40), "ECHO: words sent after")
+        self.assertEqual(self.runs_from("newer-after"), str(new))
+
+    def test_a_failed_update_is_not_covered_and_a_start_after_it_runs_on_the_older_copy(self):
+        older = self.an_older_copy()
+        run = self.new_pin(update=True, served=tarball({"agent.py": "not the pinned one"}))
+        self.assertTrue(until(lambda: self.lanes.downloads._runs == run and not self.lanes.finishing(), 30),
+                        "the run did not end")
+        self.assertIsNone(self.setup_now(), "the board was covered for a failed update")
+        self.assertIsNone(agents.installed("claude", self.table["claude"], folder=self.folder))
+        lane = self.lane("older-after-failure")
+        card = self.board.new_card(lane, "After it failed")
+        self.board.say(card, "words sent after the failure")
+        self.assertEqual(until(lambda: self.board.card(card).get("reply"), 40), "ECHO: words sent after the failure")
+        self.assertEqual(self.runs_from("older-after-failure"), str(older))
+        self.assertTrue(older.is_dir(), "tidy removed the copy the agent runs on")
+        self.assertIsNone(self.setup_now())
 
     def test_a_failed_run_says_why_and_try_again_runs_it_once_more(self):
         run = self.new_pin(served=tarball({"agent.py": "not the pinned one"}))

@@ -1055,6 +1055,7 @@ function homeBlock({ serve = true, stored = {} }: { serve?: boolean; stored?: Re
     LOCKED: null, URLSearchParams, location: { search: "", pathname: "/", hash: "" },
     setEditMode: on => { ctx.editMode = on; },
     renderTabs: st => tabs.push(st),
+    squidHome: () => {},   // the Settings squid's turn on going home, which this test does not look at
     magicSync: () => {},   // the card's magic box goes with the board and comes back with it
     boardFadeStop: () => {},   // a crossfade between projects gives way to home
     handMadeMoved: () => {},   // a new card left empty is judged when the card on screen changes (card-logic.js)

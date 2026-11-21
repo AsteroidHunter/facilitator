@@ -154,7 +154,7 @@ function loadCli() {
     "cli.bridge_note = lambda port: None",
     "OPENED = []",
     "cli.open_desktop_app = lambda bundle, dry, background=False: OPENED.append(str(bundle))",
-    `cli.APP_FOLDER = pathlib.Path(${JSON.stringify(nest)}) / "Applications"`,
+    `cli.USER_APPS = pathlib.Path(${JSON.stringify(nest)}) / "Applications"`,
     // the stand-in app is /bin/sleep where it lies: a copy of a system binary run
     // from a bundle is refused by Gatekeeper, which says on the Mac's screen that
     // Facilitator is damaged. the kernel's path for its pid is read as the bundle's
@@ -417,6 +417,16 @@ const NO_REBUILD = [
   "cli.app_install_step = _no",
 ].join("\n");
 
+// a stand-in that fails the case when the command builds the app or reads its source; the
+// comparison itself (app_change) is left real, since a cloned folder's answers without either
+const NO_BUILD = [
+  "def _no(*a, **k):",
+  "    raise AssertionError('the command built the app or read its source')",
+  "cli.app_fingerprints_now = _no",
+  "cli.build_new_copy = _no",
+  "cli.app_install_step = _no",
+].join("\n");
+
 test("in an app layout restart goes through the app and never looks at, or rebuilds, the app", { skip: !DARWIN }, async () => {
   await writeFile(path.join(clone, "program.json"), APP_LAYOUT);
   try {
@@ -474,13 +484,46 @@ test("app_layout is true only for a program.json of the app's layout", { skip: !
   }
 });
 
-test("a cloned folder still compares the app's code before restart, so only app layouts skip it", { skip: !DARWIN }, async () => {
-  const running = await appRunning();
-  const got = await py(`calls = []\ncli.app_change = lambda app: (calls.append('change'), (False, False))[1]\n`
-    + command("cli.cmd_restart(['restart'])", "print('calls=' + ','.join(calls))"));
-  assert.equal(lastJson(got.out).exit, 0, got.out + got.err);
-  assert.match(got.out, /^calls=change$/m);
-  assert.deepEqual(await marks(running.marker), ["usr1"]);
+test("a cloned folder builds no app: restart goes through the app as it is, whatever desktop/electron holds", { skip: !DARWIN }, async () => {
+  // a developer's folder with the app's source in it: nothing is compared, built or put in place
+  await mkdir(path.join(clone, "desktop", "electron", "scripts"), { recursive: true });
+  await writeFile(path.join(clone, "desktop", "electron", "package.json"), "{}");
+  await writeFile(path.join(clone, "desktop", "electron", "scripts", "source.mjs"), "throw new Error('read the app source');");
+  try {
+    const running = await appRunning();
+    const got = await py(`${NO_BUILD}\n`
+      + command("cli.cmd_restart(['restart'])", "print('change=' + json.dumps(cli.app_change(cli.desktop_app())))"));
+    assert.equal(lastJson(got.out).exit, 0, got.out + got.err);
+    assert.match(got.out, /^change=\[false, false\]$/m);
+    assert.doesNotMatch(got.out, /app: |rebuilt|building/);
+    assert.deepEqual(lastJson(got.out).opened, []);
+    assert.deepEqual(await marks(running.marker), ["usr1"]);
+  } finally {
+    await rm(path.join(clone, "desktop"), { recursive: true, force: true });
+  }
+});
+
+test("facilitator app restart in a cloned folder builds nothing and opens the recorded app again as it is", { skip: !DARWIN }, async () => {
+  await mkdir(path.join(clone, "desktop", "electron"), { recursive: true });
+  await writeFile(path.join(clone, "desktop", "electron", "package.json"), "{}");
+  try {
+    await writeFile(path.join(clone, "data", "desktop-app.json"), JSON.stringify({ engine: "electron", bundle }));
+    const got = await py(`${NO_BUILD}\ncli.wait_for_new_copy = lambda old, port: cli.desktop_app()\n`
+      + command("cli.cmd_app(['app', 'restart'])"));
+    assert.equal(lastJson(got.out).exit, 0, got.out + got.err);
+    assert.deepEqual(lastJson(got.out).opened, [bundle]);
+    assert.doesNotMatch(got.out, /rebuilt|building/);
+    // with no app installed it says so, and does not send a developer to a command that does nothing
+    await rm(path.join(clone, "data", "desktop-app.json"));
+    const none = await py(command("cli.cmd_app(['app', 'restart'])"));
+    assert.equal(lastJson(none.out).exit, "Facilitator is not installed for this folder; run facilitator app install first.");
+    await writeFile(path.join(clone, "data", ".facilitator-install.json"), JSON.stringify({ ".venv": "directory", "tests/node_modules": "directory" }));
+    const dev = await py(command("cli.cmd_app(['app', 'restart'])"));
+    assert.equal(lastJson(dev.out).exit, "Facilitator is not installed for this folder.");
+  } finally {
+    await rm(path.join(clone, "desktop"), { recursive: true, force: true });
+    await rm(path.join(clone, "data", ".facilitator-install.json"), { force: true });
+  }
 });
 
 test("a stale record is not believed: dead pids, or a pid whose start time differs", { skip: !DARWIN }, async () => {
@@ -508,82 +551,76 @@ test("a stale record is not believed: dead pids, or a pid whose start time diffe
   assert.equal(lastJson(gone.out).running, false);
 });
 
-test("app install stops before building when the board's own Python is missing, and says what to run", { skip: !DARWIN }, async () => {
-  // a developer's folder, which keeps today's build with node and npm
-  await writeFile(path.join(clone, "data", ".facilitator-install.json"), JSON.stringify({ ".venv": "directory", "tests/node_modules": "directory" }));
+// what a developer's folder is, three ways: set up with the tests, a built app recorded with its node, or
+// both (app_move.is_dev_install)
+const DEVELOPER_MARKS: [string, (dataDir: string) => Promise<void>][] = [
+  ["its install record lists the tests' packages", async dir =>
+    writeFile(path.join(dir, ".facilitator-install.json"), JSON.stringify({ ".venv": "directory", "tests/node_modules": "directory" }))],
+  ["its app record names a node", async dir =>
+    writeFile(path.join(dir, "desktop-app.json"), JSON.stringify({ engine: "electron", bundle: "/gone/Facilitator.app", node: "/usr/bin/node" }))],
+];
+
+test("app install in a developer's folder prints nothing, builds nothing and changes nothing", { skip: !DARWIN }, async () => {
+  // the app's source is there, as in a developer's clone; with no data/.venv, with a bad npm, with nothing
+  // to move into: nothing is looked for, run, written or said, whatever the folder holds
   await mkdir(path.join(clone, "desktop", "electron"), { recursive: true });
   await writeFile(path.join(clone, "desktop", "electron", "package.json"), "{}");
-  const got = await py(command([
-    "RAN = []",
-    "    cli.find_node_tools = lambda: '/usr/bin/npm-stand-in'",
-    "    cli.run_held = lambda argv, cwd=None: (RAN.append([str(a) for a in argv]),",
-    "                                           subprocess.CompletedProcess(argv, 0, '', None))[1]",
-    "    cli.cmd_app(['app', 'install'])",
-  ].join("\n"), [
-    "print(json.dumps({'ran': RAN, 'record': cli.DESKTOP_APP.exists()}))",
-  ].join("\n")));
-  const lines = String(got.out).trim().split("\n");
-  const facts = JSON.parse(lines.at(-2)!);
-  assert.deepEqual(facts.ran, [], "something was built");
-  assert.equal(facts.record, false, "the app was noted as installed");
-  assert.equal(lastJson(got.out).exit,
-    "\n⚠ The board's own Python (data/.venv) is missing, and the Facilitator app needs it to start the board.\n"
-    + `  Run ./install.sh in ${clone} first, then run: facilitator app install`);
-  assert.doesNotMatch(got.out, /Installing the app's packages/);
-  // data/.venv with no python3 in it is as missing
-  await mkdir(path.join(clone, "data", ".venv", "bin"), { recursive: true });
-  const empty = await py(command("cli.find_node_tools = lambda: '/usr/bin/npm-stand-in'\n    cli.cmd_app(['app', 'install'])"));
-  assert.match(String(lastJson(empty.out).exit), /data\/\.venv\) is missing/);
-  await rm(path.join(clone, "data", ".venv"), { recursive: true, force: true });
-  await rm(path.join(clone, "desktop"), { recursive: true, force: true });
-  await rm(path.join(clone, "data", ".facilitator-install.json"), { force: true });
+  try {
+    for (const [why, mark] of DEVELOPER_MARKS) {
+      await mark(path.join(clone, "data"));
+      const before = (await execFileAsync("/bin/ls", ["-lAR", "--", path.join(clone, "data"), path.join(clone, "desktop")])).stdout;
+      const got = await py(command([
+        "RAN = []",
+        "    def boom(*a, **k):",
+        "        RAN.append('looked for or ran a tool')",
+        "        raise AssertionError('looked for or ran a tool')",
+        "    cli.find_node_tools = boom",
+        "    cli.app_npm = boom",
+        "    cli.app_node = boom",
+        "    cli.run_held = boom",
+        "    cli.shutil.which = boom",
+        "    cli.subprocess.run = boom",
+        "    cli.open_desktop_app = boom",
+        "    cli.cmd_app(['app', 'install'])",
+      ].join("\n"), "print(json.dumps({'ran': RAN}))"));
+      const lines = String(got.out).trim().split("\n");
+      assert.equal(lines.length, 2, `${why}: it printed:\n${got.out}${got.err}`);
+      assert.deepEqual(JSON.parse(lines[0]).ran, [], why);
+      assert.equal(lastJson(got.out).exit, 0, `${why}: ${got.out}${got.err}`);
+      assert.equal(got.err, "", why);
+      assert.equal((await execFileAsync("/bin/ls", ["-lAR", "--", path.join(clone, "data"), path.join(clone, "desktop")])).stdout, before,
+                   `${why}: a file was written`);
+      assert.equal(await stat(path.join(clone, "data", "desktop-app.json")).then(() => true, () => false),
+                   why.includes("app record"), `${why}: the app was noted as installed`);
+      await rm(path.join(clone, "data", ".facilitator-install.json"), { force: true });
+      await rm(path.join(clone, "data", "desktop-app.json"), { force: true });
+    }
+  } finally {
+    await rm(path.join(clone, "desktop"), { recursive: true, force: true });
+    await rm(path.join(clone, "data", ".facilitator-install.json"), { force: true });
+    await rm(path.join(clone, "data", "desktop-app.json"), { force: true });
+  }
 });
 
-test("app install builds, installs and writes the record that run then honours", { skip: !DARWIN }, async () => {
-  // a developer's folder, which keeps today's build with node and npm
+test("run in a developer's folder with no app points at Facilitator Uno, not at app install, which does nothing there", { skip: !DARWIN }, async () => {
   await writeFile(path.join(clone, "data", ".facilitator-install.json"), JSON.stringify({ ".venv": "directory", "tests/node_modules": "directory" }));
-  await mkdir(path.join(clone, "desktop", "electron"), { recursive: true });
-  await writeFile(path.join(clone, "desktop", "electron", "package.json"), "{}");
-  await mkdir(path.join(clone, "data", ".venv", "bin"), { recursive: true });
-  await writeFile(path.join(clone, "data", ".venv", "bin", "python3"), "");
-  const got = await py(command([
-    "RAN = []",
-    "    cli.find_node_tools = lambda: '/usr/bin/npm-stand-in'",
-    "    cli.run_held = lambda argv, cwd=None: (RAN.append([str(a) for a in argv]),",
-    "                                           subprocess.CompletedProcess(argv, 0, '', None))[1]",
-    "    cli.cmd_app(['app', 'install'])",
-  ].join("\n"), [
-    "rec = json.loads(cli.DESKTOP_APP.read_text())",
-    "mode = cli.DESKTOP_APP.stat().st_mode & 0o777",
-    "print(json.dumps({'ran': RAN, 'record': rec, 'mode': mode}))",
-  ].join("\n")));
-  const lines = String(got.out).trim().split("\n");
-  const facts = JSON.parse(lines.at(-2)!);
-  assert.equal(lastJson(got.out).exit, 0, got.out + got.err);
-  const project = path.join(clone, "desktop", "electron");
-  const apps = path.join(nest, "Applications");
-  assert.deepEqual(facts.ran, [
-    ["/usr/bin/npm-stand-in", "--prefix", project, "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
-    ["/usr/bin/npm-stand-in", "--prefix", project, "run", "fetch-electron"],
-    ["/usr/bin/npm-stand-in", "--prefix", project, "run", "build:test"],
-    ["/usr/bin/npm-stand-in", "--prefix", project, "run", "build:owner", "--", "--checkout", clone, "--install", apps],
-  ]);
-  assert.equal(facts.record.engine, "electron");
-  assert.equal(facts.record.bundle, path.join(apps, "Facilitator.app"));
-  assert.equal(facts.record.npm, "/usr/bin/npm-stand-in", "the npm of the build is recorded");
-  assert.match(facts.record.node, /\/node$/, "the node of the build is recorded");
-  assert.equal("sign_identity" in facts.record, false);
-  assert.equal(facts.mode, 0o600);
-  // the app is installed once its bundle is there, and run opens it
-  await mkdir(path.join(apps, "Facilitator.app", "Contents", "MacOS"), { recursive: true });
-  const seen = await py("print(json.dumps(cli.desktop_app()))");
-  assert.deepEqual(lastJson(seen.out), { installed: true, running: false, bundle: path.join(apps, "Facilitator.app"),
-                                         app_pid: null, guard_pid: null });
-  const run = await py(command("cli.APP_WAIT = 0.5\n    cli.cmd_run(['run'])"));
-  assert.deepEqual(lastJson(run.out).opened, [path.join(apps, "Facilitator.app")]);
-  await rm(path.join(clone, "desktop"), { recursive: true, force: true });
-  await rm(path.join(clone, "data", ".venv"), { recursive: true, force: true });
-  await rm(path.join(clone, "data", ".facilitator-install.json"), { force: true });
+  try {
+    const got = await py(command([
+      "cli.place_board = lambda port, dry: (port, None)",
+      "    cli.OPERATOR_PROGRAM = pathlib.Path('/no/operator')",
+      "    cli.cmd_run(['run'])",
+    ].join("\n")));
+    assert.equal(lastJson(got.out).exit, 0, got.out + got.err);
+    assert.match(got.out, /^To see the board on your Mac, set up Facilitator Uno from this folder, as desktop\/electron\/README\.md says\.$/m);
+    assert.doesNotMatch(got.out, /facilitator app install/);
+    // and macOS not opening a recorded app gets the same pointer
+    await writeFile(path.join(clone, "data", "desktop-app.json"), JSON.stringify({ engine: "electron", bundle, node: "/usr/bin/node" }));
+    const failed = await py(command("cli.APP_WAIT = 1.0\n    cli.open_desktop_app = lambda bundle, dry, background=False: (print('could not open the Facilitator app (stand-in)'), False)[1]\n    cli.cmd_run(['run'])"));
+    assert.equal(lastJson(failed.out).exit, "Set up Facilitator Uno from this folder instead, as desktop/electron/README.md says.", failed.out + failed.err);
+  } finally {
+    await rm(path.join(clone, "data", ".facilitator-install.json"), { force: true });
+    await rm(path.join(clone, "data", "desktop-app.json"), { force: true });
+  }
 });
 
 test("app install in a cloned folder that is not a developer's moves into the app the release holds, with no node or npm", { skip: !DARWIN }, async () => {
@@ -636,6 +673,8 @@ test("app install in the app's own board folder says there is nothing to install
   }
 });
 
+// the folder here stands in for a Uno board's cloned folder: the rebuild runs the same
+// steps (npm ci and the Electron download only when asked, then build:uno)
 test("the app's rebuild finds the node the install recorded where the board's PATH has none",
   { skip: !DARWIN }, async () => {
     const tools = path.join(nest, "recorded-tools");
@@ -669,7 +708,8 @@ test("the app's rebuild finds the node the install recorded where the board's PA
     assert.equal(facts.failed, null);
     const written = (await readFile(calls, "utf8")).trim().split("\n");
     assert.match(written[0], /^node .*source\.mjs$/);
-    assert.equal(written.length, 3, written.join("\n"));
+    assert.equal(written.length, 2, written.join("\n"));
+    assert.match(written[1], /^npm --prefix \S+ run build:uno PATH=/, "the rebuild is Uno's, and only that");
     for (const line of written.slice(1)) {
       assert.match(line, new RegExp(`PATH=${tools}:`), "the recorded node's folder leads PATH");
       assert.match(line, /IDENTITY=Local Identity$/);

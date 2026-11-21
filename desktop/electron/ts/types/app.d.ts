@@ -65,8 +65,8 @@ type ConfigSource = "env" | "file" | "app" | "uno" | "none";
 
 // how a bundle keeps its board (pure/profile.js): "app" for a release build's own board
 // folder, "uno" for Facilitator Uno's (its own folder, whose program a cloned folder copies
-// in), "checkout" for a cloned folder baked in, null for neither
-type Layout = "app" | "uno" | "checkout" | null;
+// in), null for neither (the test build)
+type Layout = "app" | "uno" | null;
 
 // how a board folder gets its program as the app starts (board-folder.js): copied out of
 // the bundle (a release build), or already there, copied in from a cloned folder
@@ -143,7 +143,7 @@ interface PythonList {
 // Contents/Resources/facilitator-app.json as the build bakes it
 interface BakedApp {
   layout?: string;
-  checkout?: string | null;
+  checkout?: null;
   env?: Record<string, unknown>;
   source?: string;
   packages?: string | null;
@@ -253,6 +253,7 @@ interface MenuOptions {
   appName: string;
   fullScreen: boolean;
   terminalShown?: boolean;
+  updateChecking?: boolean;
   login?: LoginItem | null;
   on: MenuHandlers;
 }
@@ -260,6 +261,7 @@ interface MenuOptions {
 interface MenuHandlers {
   terminal: (name: string) => void;
   login: () => void;
+  checkForUpdates: () => void;
   find: () => void;
   zoom: (direction: number) => void;
   board: () => void;
@@ -327,6 +329,14 @@ interface UpdaterState {
 }
 // what one answer of the board asks of the updater (pure/app-update.js, nextStep)
 type UpdaterStep = { do: "none" } | { do: "check"; version: string; key: string };
+// what a Check for Updates came to (pure/app-update.js, checkResult), and the one line the app menu and Settings
+// both show: the look failed, found nothing newer, found a newer version (not yet asked of the updater, being
+// downloaded, downloaded, or the download failed), or this copy of the app does not update itself
+interface CheckResult {
+  kind: "failed" | "current" | "found" | "downloading" | "downloaded" | "download-failed" | "none";
+  latest?: string;
+  line: string;
+}
 // the failure report (pure/failure-report.js): its one shape, as the board's
 // app/failure-report.json defines it; the fields a place hands in, each text (lines may be
 // a list of them); the properties as they go, in the shape's order; and the whole event

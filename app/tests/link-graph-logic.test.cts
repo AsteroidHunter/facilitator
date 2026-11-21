@@ -209,3 +209,15 @@ test("times are written as the sheet writes them, with the year only when it is 
   assert.equal(L.when(null), "an unknown time");
   assert.equal(L.day(0), "an unknown day");
 });
+
+test("a link's agent is shown by the name the board sent; from a board that sent none, by the page's shownName when it has one", () => {
+  const answer = { now: T0 + 20 * DAY, cards: ANSWER.cards.slice(0, 2),
+    links: [{ from: "m2", to: "m1", ts: T0 + 3 * DAY + 60, agent: "opus-irm-19-3", agentShown: "opus-19-3" },
+      { from: "m1", to: "m2", ts: T0 + 9 * DAY + 90, agent: "opus-irm-19-3" }] };
+  // no shownName here (the file is loaded alone): the real name is all there is
+  same(L.model(answer, LANES).edges.map(e => e.agentShown), ["opus-19-3", "opus-irm-19-3"]);
+  // on the board card-logic.js is loaded first and its shownName is a global
+  const page = vm.createContext({ shownName: (name: string) => name.replace("irm-", "") });
+  vm.runInContext(readFileSync(path.join(ROOT, "graph.js"), "utf8"), page, { filename: "graph.js" });
+  same(page.LinkGraph.logic.model(answer, LANES).edges.map((e: { agentShown: string }) => e.agentShown), ["opus-19-3", "opus-19-3"]);
+});

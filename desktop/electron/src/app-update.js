@@ -13,11 +13,16 @@
 // the person's Restart now on the "Update ready" pop-up asks the updater to restart the
 // app (restartPlan, install), after the quit it starts is done (update-restart.js).
 // the updater is pointed only at the release feed's own address for this chip, and in a
-// test run only at a loopback address the test names (pure/app-update.js, feedToUse)
-const { nextStep, reportDue, feedToUse, restartPlan } = require("./pure/app-update");
+// test run only at a loopback address the test names (pure/app-update.js, feedToUse).
+// the person's Check for Updates (the app menu, and Settings through the app's bridge) is
+// the one thing that does not wait for the minute: the board looks at once (POST
+// /update/look, the call `facilitator update` makes too), the board is asked about the
+// look's find straight away, and what came of it is one line (checkNow)
+const { nextStep, reportDue, feedToUse, restartPlan, checkResult } = require("./pure/app-update");
 
 const POLL_MS = 60 * 1000;
 const ASK_MS = 3000;     // one request to the board
+const LOOK_MS = 40 * 1000;   // the board's look at once: its read of the update file alone waits 20 seconds
 
 class AppUpdate {
 
@@ -80,6 +85,29 @@ class AppUpdate {
     }
     const step = nextStep(answer, this.state, this.appVersion, feed);
     if (step.do === "check") this.check(feed, step.version, step.key);
+  }
+
+  // Check for Updates: the board looks now, and a newer version it found goes the way any other does
+  // (poll: the updater asked, the download told to the board, the "Update ready" box once it is there),
+  // with no wait for the next minute. the answer is a line: failed when the board did not answer, was not
+  // reached, or its look failed, or one of what was found and how far the download stands. it asks the
+  // person nothing, and nothing here quits the app
+  async checkNow() {
+    const origin = this.origin();
+    let answer = null;
+    if (origin) {
+      try {
+        const got = await this.fetch(origin + "/update/look", { method: "POST", headers: this.headers(), body: "",
+                                                                signal: AbortSignal.timeout(LOOK_MS) });
+        answer = got.ok ? await got.json() : null;
+      } catch (e) {
+        answer = null;
+      }
+    }
+    if (answer && answer.outcome === "ok" && typeof answer.latest === "string") await this.poll().catch(() => {});
+    const result = checkResult(answer, this.state, this.appVersion);
+    this.log({ kind: "update", event: "look", found: result.kind, version: result.latest });
+    return result;
   }
 
   // Squirrel.Mac pointed at the update file and asked; it downloads by itself

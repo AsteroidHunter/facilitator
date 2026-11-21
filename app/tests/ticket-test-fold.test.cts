@@ -275,9 +275,9 @@ const PAINT: Record<string, (pool: Partial<BoardBox>[]) => FakeElement[]> = {
   "the desktop board": pool => {
     const paint = new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt", "questionRows", "questionNode",
-      `${functionSource(SURFACES["the desktop board"].html, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
+      "agentShown", `${functionSource(SURFACES["the desktop board"].html, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
     )(DateStub, queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], () => "todo", "none", null, testReady, appendOmniRowArt,
-      sandbox.questionRows, sandbox.questionNode);
+      sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
     const pane = new FakeElement("div");
     paint(pane, pool, "todo", { agents: {} }, "lane");
     return pane.children;
@@ -285,9 +285,9 @@ const PAINT: Record<string, (pool: Partial<BoardBox>[]) => FakeElement[]> = {
   "the phone": pool => {
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace", "questionRows", "questionNode",
-      `${functionSource(SURFACES["the phone"].html, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
+      "agentShown", `${functionSource(SURFACES["the phone"].html, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
     )(queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], "none", testReady, appendOmniRowArt, sandbox.omniRowFace,
-      sandbox.questionRows, sandbox.questionNode);
+      sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
     const pane = new FakeElement("div");
     paint(pane, pool, "todo", { agents: {} }, noop);
     return pane.children;
@@ -298,9 +298,9 @@ const PAINT: Record<string, (pool: Partial<BoardBox>[]) => FakeElement[]> = {
     const render = new Function("document", "Date", "curWs", "poolOf", "viewFilter", "queueState",
       "cardState", "h", "seenReplies", "shortAge", "syncSpinner", "SPIN_FRAMES", "spinFrame", "activeProject",
       "curView", "paintViewTabs", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
-      `${functionSource(SURFACES["the typed page"].html, "renderCarousel", "ord")}; return renderCarousel;`,
+      "spinNote", "spinGreen", "spinGlyph", `${functionSource(SURFACES["the typed page"].html, "renderCarousel", "ord")}; return renderCarousel;`,
     )(document, DateStub, () => null, (state: { boxes: Partial<BoardBox>[] }) => state.boxes, () => true, queueState, cardState, h, {},
-      () => "5m", noop, SPIN, 0, "lane", () => "todo", noop, "none", null, testReady, appendOmniRowArt);
+      () => "5m", noop, SPIN, 0, "lane", () => "todo", noop, "none", null, testReady, appendOmniRowArt, () => {}, new Map(), () => SPIN[0]);
     render({ agents: {}, boxes: pool });
     return tiklist.children;
   },
@@ -569,7 +569,8 @@ for (const [where, surface] of Object.entries(SURFACES)) {
     assert.equal(units(base["border-radius"]), 5);
     assert.equal(base.border, "var(--edge) solid var(--line)");
     assert.equal(base["box-shadow"], "0 1px 4px rgba(60,45,20,.05)");
-    assert.equal(base.overflow, "hidden");
+    // the shared sheet's rows clip nothing, so the pin shows in the paper beside the ticket; the typed page has no pin
+    assert.equal(base.overflow, surface.tokens ? undefined : "hidden");
     assert.equal(style(css, ".trow.on").transform, "translateY(-1px)");
   });
 }

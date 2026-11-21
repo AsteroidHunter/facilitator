@@ -76,7 +76,7 @@ test("the key files are for this account alone and carry the key for curl", asyn
 test("no key and no cookie is a 401 on every route, and the route never runs", async () => {
   const asked = [["GET", "/state"], ["GET", "/thread?box=1.1"], ["POST", "/send?box=1.1", "from another account"],
     ["POST", "/navsave?lane=pastureland&path=a.md", "overwritten"], ["GET", "/dirs?path=~"],
-    ["POST", "/remote/pair/new?name=lab"], ["GET", "/settings"], ["GET", "/sw.js"]];
+    ["POST", "/remote/pair/new?name=lab"], ["GET", "/settings"], ["GET", "/sw.js"], ["POST", "/pin?box=1.1&v=1"]];
   for (const [method, route, body] of asked) {
     for (const headers of [{}, { "User-Agent": "curl/8.7.1" }, page(), OPEN] as Record<string, string>[]) {
       const r = await raw(method, route, { body, headers });
@@ -91,6 +91,8 @@ test("no key and no cookie is a 401 on every route, and the route never runs", a
     assert.equal((await raw("GET", "/state", { headers })).status, 401, JSON.stringify(headers));
   const thread = json(await raw("GET", "/thread?box=1.1", { headers: key() }));
   assert.equal(JSON.stringify(thread).includes("from another account"), false, "a refused send was stored");
+  const pinned = (json(await raw("GET", "/state", { headers: key() })) as { boxes: { id: string; pinnedTs: number }[] }).boxes.find(b => b.id === "1.1");
+  assert.equal(pinned?.pinnedTs, 0, "a refused pin was kept");
   const logged = (await Promise.all((await readdir(board.logs)).filter(n => n.startsWith("server-"))
     .map(n => readFile(path.join(board.logs, n), "utf8")))).join("");
   assert.match(logged, /"reason": ?"no key or window cookie"/);

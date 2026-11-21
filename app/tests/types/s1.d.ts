@@ -66,12 +66,12 @@ interface PortProbeNetServer extends PortProbeNetServerBase {
 }
 
 // the board's /state answer as claim-rollback.test reads it (stateUntil): each
-// lane's listening flag and held card, and each card's id, colour state and place
-// in its lane's queue (server.py _ui_state)
+// lane's listening flag and held card, and each card's id, colour state, whether
+// its lane's confirmed claim holds it and place in its lane's queue (server.py _ui_state)
 interface ClaimRollbackState {
   listening: Record<string, boolean>;
   busy: Record<string, string | null>;
-  boxes: { id: string; state: string; queuePos: number }[];
+  boxes: { id: string; state: string; writing: boolean; queuePos: number }[];
 }
 
 // the tab bar's record as the board keeps and answers it (board-tabs-and-read-state

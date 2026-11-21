@@ -359,19 +359,19 @@ test("the round glass Home button is back at the bar's left as it was, pressed w
   const list = html.slice(html.indexOf('<div id="projmenu"'), html.indexOf("</div>\n", html.indexOf('<button id="projnew"')) + 7);
   assert.deepEqual([...list.matchAll(/id="(\w+)"/g)].map(m => m[1]), ["projmenu", "projlist", "projsep", "projnew"]);
   // its look: the 32px glass circle, the sub ink and the full ink under a pointer, 11px of glass gap to the pill
-  const c = rule(sheet, "body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn)");
+  const c = rule(sheet, "body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn)");
   assert.equal(decl(c, "width"), "32px"); assert.equal(decl(c, "height"), "32px"); assert.equal(decl(c, "border-radius"), "50%");
   assert.equal(decl(c, "color"), "var(--sub)");
-  assert.equal(decl(rule(sheet, "body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn):hover"), "color"), "var(--ink)");
+  assert.equal(decl(rule(sheet, "body.focus :is(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn):hover"), "color"), "var(--ink)");
   assert.equal(parseFloat(decl(rule(sheet, "body.focus #tabrow"), "gap")), 11);
   // the press, and stays pressed while Home is up
-  assert.match(sheet, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #setbtn, #projpill\)\.pressed\{transform:scale\(1\.06\)/);
+  assert.match(sheet, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn, #projpill\)\.pressed\{transform:scale\(1\.06\)/);
   assert.match(sheet, /body\.focus\.home #homeico\{color:var\(--ink\); --qn-tint:\.95; --qn-edge:3\}/);
-  assert.match(html, /for \(const btn of \["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "setbtn"\]/);
+  assert.match(html, /for \(const btn of \["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"\]/);
   assert.match(html, /document\.getElementById\("homeico"\)\.setAttribute\("aria-pressed", String\(homeOpen\)\)/);
   // Command + 0 clicks it, and a press on it opens Home
   assert.match(html, /if \(!homeOpen\) document\.getElementById\("homeico"\)\.click\(\)/);
-  assert.match(html, /document\.getElementById\("homeico"\)\.addEventListener\("click", \(\) => \{ if \(!homeOpen\) setHome\(true\); \}\)/);
+  assert.match(html, /document\.getElementById\("homeico"\)\.addEventListener\("click", \(\) => \{ if \(!homeOpen\)\{ setHome\(true\); squidHome\(\); \} \}\)/);
 });
 
 test("a project's own window shows its name on a pill that opens nothing, and no faint names", () => {
@@ -687,7 +687,7 @@ test("a click on a home row opens its project, a row carried out opens its own w
 
 test("the house, the pill and the right-hand circles keep their places: no plus, no lens, no row of names", () => {
   const bar = html.slice(html.indexOf('<div class="bar">'), html.indexOf("<!-- the pill's list"));
-  const order = ["homeico", "projpill", "tabbar", "searchbtn", "chimebtn", "feedbackbtn", "setbtn"].map(id => bar.indexOf('id="' + id + '"'));
+  const order = ["homeico", "projpill", "tabbar", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"].map(id => bar.indexOf('id="' + id + '"'));
   assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), "the bar's order changed");
   assert.doesNotMatch(html, /installbtn|beforeinstallprompt|Install app/, "the install button is gone for good");
   assert.doesNotMatch(html, /ptabplus|class="ptab"|"ptab"\)|tabKillMark|function placeSeat/);
@@ -1065,7 +1065,7 @@ test("unread names are Plex's 600 and the rest its 400, in the pill, the faint n
 test("the magnifier, the speaker, the bug and the squid stand the house's gap to the pill apart, and the squid the house's inset from its edge", () => {
   const houseToPill = parseFloat(decl(rule(sheet, "body.focus #tabrow"), "gap"));
   const barGap = parseFloat(decl(rule(sheet, "body.focus .bar"), "gap"));
-  const squid = parseFloat(decl(rule(sheet, "body.focus .bar :is(#chimebtn, #feedbackbtn, #setbtn)"), "margin-left"));
+  const squid = parseFloat(decl(rule(sheet, "body.focus .bar :is(#chimebtn, #feedbackbtn, #phonebtn, #setbtn)"), "margin-left"));
   assert.equal(barGap + squid, houseToPill, "magnifier to speaker to bug to squid is not house to pill");
   assert.equal(houseToPill, 11);
   // the bar is inset the same on both sides and has no side padding, so the squid is as far from the right

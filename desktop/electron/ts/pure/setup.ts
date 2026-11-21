@@ -21,6 +21,40 @@ function setupOutcome(code: number | null | undefined): "done" | "check-again" |
 
 const BUTTONS = { "check-again": "Check again", "try-again": "Try again" };
 
+// the phone's steps in the same box (setup-view.ts, "Set up your phone": the bar's round button and Settings'
+// Phone app row): app/phone-setup.sh runs `facilitator bridge setup`, then `facilitator bridge on` with its QR
+// code, and a phone already set up goes straight to `bridge on`. exit 0 is done: the code is on show and the box
+// stays, with Done, until the person puts it away; every other end (the script's own 3 when no phone was set up,
+// a failure of either command, Ctrl+C) keeps the box with Try again, which runs the steps again. the box is never
+// left but by its Close, so the person is never held in it
+function phoneOutcome(code: number | null | undefined): "done" | "try-again" {
+  return code === 0 ? "done" : "try-again";
+}
+
+const PHONE_WORDS = { done: "Done" };
+
+// whether the phone has its password: the text of the board's data/bridge-auth.json (null where there is none) is the
+// record bridge_auth.configured() (app/bridge_auth.py) reads, version 1 with a list of sessions; anything else is a phone not
+// set up. a phone set up has its screen opened at once, with the code, and one not is asked about first
+function phoneIsSetUp(text: string | null | undefined): boolean {
+  if (typeof text !== "string") return false;
+  try {
+    const record = JSON.parse(text);
+    return !!record && typeof record === "object" && record.version === 1 && Array.isArray(record.sessions);
+  } catch (e) {
+    return false;
+  }
+}
+
+// the version the box shows under the logo: the board's own, as the label on its home page (app/index.html, the npversion
+// element) has it, which is what Settings says "You are on" and what the build stamps the app with. a program copied into the
+// board's folder after the app was built moves the label on while the app's own version stays the build's. "" where the text has
+// no label
+function boardVersionLabel(html: string | null | undefined): string {
+  const label = typeof html === "string" ? /id="npversion">v([0-9]+\.[0-9]+\.[0-9]+)</.exec(html) : null;
+  return label ? label[1] : "";
+}
+
 // the sign-in box's layout and motion, in one place. the app hands them to the page in its
 // query and the page sets them as CSS variables before anything is drawn, so setup.css holds
 // no copy. the box comes from the window's right edge (ENTER_FROM; "below" is the other way
@@ -168,6 +202,6 @@ function setupReport(output: string, code: number | null, signal = 0): ReportFie
   return { step, reason, error: under || `The setup ended with exit status ${code}.`, lines: shown };
 }
 
-module.exports = { setupOutcome, BUTTONS, LINKS, movesToApplications, setupReport, SIGN_IN_LAYOUT, SIGN_IN_WORDS, SIGN_IN_AGENTS, SIGN_IN_HOSTS,
+module.exports = { setupOutcome, phoneOutcome, phoneIsSetUp, boardVersionLabel, PHONE_WORDS, BUTTONS, LINKS, movesToApplications, setupReport, SIGN_IN_LAYOUT, SIGN_IN_WORDS, SIGN_IN_AGENTS, SIGN_IN_HOSTS,
                    isSignInAddress, signInLine, installLine } satisfies Api;
-export type Api = { setupOutcome: typeof setupOutcome; BUTTONS: typeof BUTTONS; LINKS: typeof LINKS; movesToApplications: typeof movesToApplications; setupReport: typeof setupReport; SIGN_IN_LAYOUT: typeof SIGN_IN_LAYOUT; SIGN_IN_WORDS: typeof SIGN_IN_WORDS; SIGN_IN_AGENTS: typeof SIGN_IN_AGENTS; SIGN_IN_HOSTS: typeof SIGN_IN_HOSTS; isSignInAddress: typeof isSignInAddress; signInLine: typeof signInLine; installLine: typeof installLine };
+export type Api = { setupOutcome: typeof setupOutcome; phoneOutcome: typeof phoneOutcome; phoneIsSetUp: typeof phoneIsSetUp; boardVersionLabel: typeof boardVersionLabel; PHONE_WORDS: typeof PHONE_WORDS; BUTTONS: typeof BUTTONS; LINKS: typeof LINKS; movesToApplications: typeof movesToApplications; setupReport: typeof setupReport; SIGN_IN_LAYOUT: typeof SIGN_IN_LAYOUT; SIGN_IN_WORDS: typeof SIGN_IN_WORDS; SIGN_IN_AGENTS: typeof SIGN_IN_AGENTS; SIGN_IN_HOSTS: typeof SIGN_IN_HOSTS; isSignInAddress: typeof isSignInAddress; signInLine: typeof signInLine; installLine: typeof installLine };

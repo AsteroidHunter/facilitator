@@ -72,8 +72,8 @@ test("a project whose folder is untrusted shows the box first, with its folder",
   const text = w.boxes[0].replace(/<[^>]+>/g, " ").replace(/&#39;/g, "'").replace(/\s+/g, " ");
   assert.match(text, /Accessing workspace:/);
   assert.match(text, /\/Users\/robin\/projects\/garden/);
-  assert.match(text, /Quick safety check/);
-  assert.match(text, /Claude Code'll be able to read, edit, and execute files here\./);
+  assert.match(text, /Facilitator will be able to read, edit and run files here\./);
+  assert.doesNotMatch(text, /Quick safety check|Security guide/);
   assert.match(text, /No, exit/);
   assert.match(text, /Yes, I trust this folder/);
 });

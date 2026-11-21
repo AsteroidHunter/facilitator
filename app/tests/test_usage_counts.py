@@ -479,12 +479,19 @@ class Counts(Board):
         self.assertEqual(uc.agent_kind(""), "other")
 
     def test_a_code_name_counts_as_its_models_agent(self):
-        # guard: a card now stores the agent's whole code name (opus-irm15), and only the word it gives is counted
+        # guard: a card now stores the agent's whole code name (opus-irm-15-1), and only the word it gives is counted
+        for name in ("opus-irm-15-1", "sonnet-irm-15-2", "haiku-irm-15-12", "fable-irn-01-1",
+                     "opus-irm-15-1/sonnet-irm-15-1"):
+            self.assertEqual(uc.agent_kind(name), "claude", name)
+        for name in ("astra-irm-15-1", "sol-irm-15-1", "terra-irm-15-3", "luna-iro-01-1", "codex-irm-15-1"):
+            self.assertEqual(uc.agent_kind(name), "codex", name)
+        # a worker of one agent under the other's name (a code name starts with its orchestrator's) counts as claude's
+        self.assertEqual(uc.agent_kind("opus-irm-15-1/astra-irm-15-1"), "claude")
+        # the names given before the number are counted the same way
         for name in ("opus-irm15", "sonnet-irm15", "haiku-irm15.2", "fable-irn01", "opus-irm15/sonnet-irm15.1"):
             self.assertEqual(uc.agent_kind(name), "claude", name)
         for name in ("astra-irm15", "sol-irm15", "terra-irm15.3", "luna-iro01", "codex-irm15"):
             self.assertEqual(uc.agent_kind(name), "codex", name)
-        # a worker of one agent under the other's name (a code name starts with its orchestrator's) counts as claude's
         self.assertEqual(uc.agent_kind("opus-irm15/astra-irm15.1"), "claude")
 
     def test_a_name_matching_both_lists_is_claude(self):

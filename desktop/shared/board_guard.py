@@ -399,8 +399,8 @@ class Guard:
         if not self.own_board or self.cli is None:
             return
         record = {"engine": self.engine, "bundle": self.bundle}
-        # the tools the install recorded stay, so an update the board starts,
-        # which has no node on its PATH, can build the app again
+        # the tools the install recorded on a Uno board stay, so a restart with
+        # no node on its PATH can build Uno again
         try:
             kept = json.loads((Path(self.cli.DATA) / RECORD).read_text())
         except (OSError, ValueError):
