@@ -5167,11 +5167,21 @@ function answeredText(m: PanelMessage | null){
 // where the batch has ink: one box per line of text that has something on it,
 // and one per picture, player or rule, each measured down from the top of the
 // column of messages and stood on the whole line it sits in rather than on its
-// letters alone, so the boxes meet where the lines do
+// letters alone, so the boxes meet where the lines do. a line of text is
+// marked as text, so a cut is told running through words from one running
+// through a picture
 function answeredInk(stack: Element){
-  const top = stack.getBoundingClientRect().top;
+  // measured from the cut's own top, not the stack's: a space above the first line (an attachment's
+  // margin, which runs out through the stack) is inside the cut and takes its share of its height
+  const cut = stack.closest(".answclip") || stack;
+  const frame = cut.getBoundingClientRect();
+  const top = frame.top;
+  // and in the sheet's own pixels, the ones its cut and its lines are counted in: the Mac board scales
+  // its whole stage to the window, and the screen's pixels are that scale of the sheet's
+  const sheet = parseFloat(getComputedStyle(cut).width);
+  const scale = sheet > 0 && frame.width > 0 && Math.abs(frame.width - sheet) > .5 ? frame.width / sheet : 1;
   const range = document.createRange();
-  const boxes: { top: number; bottom: number }[] = [];
+  const boxes: { top: number; bottom: number; text?: boolean }[] = [];
   const walk: (node: Node) => void = node => {
     for (const child of node.childNodes as NodeListOf<ChildNode & MaybeElement>){
       if (child.nodeType === 3){
@@ -5180,13 +5190,13 @@ function answeredInk(stack: Element){
         range.selectNodeContents(child);
         for (const r of range.getClientRects()){
           if (!r.height) continue;
-          const spare = line > r.height ? (line - r.height) / 2 : 0;
-          boxes.push({ top: r.top - top - spare, bottom: r.bottom - top + spare });
+          const spare = line > r.height / scale ? (line - r.height / scale) / 2 : 0;
+          boxes.push({ top: (r.top - top) / scale - spare, bottom: (r.bottom - top) / scale + spare, text: true });
         }
       } else if (child.nodeType === 1){
         if (ANSWERED_SEEN.has(child.tagName!.toUpperCase())){
           const r = child.getBoundingClientRect!();
-          if (r.height) boxes.push({ top: r.top - top, bottom: r.bottom - top });
+          if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale });
         } else walk(child);
       }
     }
@@ -5249,8 +5259,6 @@ function fitAnswered(panel: AnsweredPanel){
   // the sheet's own cut to say
   // a bubble with a message that has not gone yet is never cut: its files and the line that says how far
   // they have gone are what it is there to show, and they stand whole, at the height they have
-  // (the ink is measured in the screen's pixels, which on the Mac board's scaled stage are not the
-  // sheet's, so no height is written for it)
   const pending = !!panel.querySelector(".answmsg[data-pend]");
   const more = !pending && (line > 0 ? end > cut + line / 2 : end > cut + 1);
   let stop = 0;
@@ -5260,7 +5268,16 @@ function fitAnswered(panel: AnsweredPanel){
     // stands in the last line before it, or runs across it with at least half
     // of itself showing
     const through = ink.some(box => box.bottom > cut - line / 2 && box.top <= cut - line / 2 + 1);
-    if (!through) stop = ink.reduce((low, box) => box.bottom <= cut + 1 ? Math.max(low, box.bottom) : low, 0);
+    const above = ink.reduce((low, box) => box.bottom <= cut + 1 ? Math.max(low, box.bottom) : low, 0);
+    // a space above the first line (an attachment's margin) stands the lines off the sheet's line steps,
+    // so the cut runs through the middle of a line and slices its letters: that line is shown whole
+    // down to its foot when at least half of it shows, and the line above it is the last one shown
+    // when less does. a picture the cut runs through is its preview, and keeps the cut
+    const lifted = ink.reduce((high, box) => Math.min(high, box.top), Infinity) > 1;
+    const sliced = lifted ? ink.filter(box => box.text && box.top < cut - 1 && box.bottom > cut + 1) : [];
+    if (!through) stop = above;
+    else if (sliced.length)
+      stop = sliced.some(box => box.top > cut - line / 2 + 1) ? above : Math.max(...sliced.map(box => box.bottom));
   } else if (end && Math.abs(end - cut) > 1) stop = end;
   if (pending) clip.style.setProperty("--answ-stop", "none");
   else if (stop) clip.style.setProperty("--answ-stop", Math.round(stop * 100) / 100 + "px");

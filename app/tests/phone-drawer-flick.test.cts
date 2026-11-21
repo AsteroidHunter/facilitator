@@ -441,3 +441,81 @@ test('compatibility mouse events after a slow touch drag cannot restore tap dism
   assert.equal(f.shown(), 'left');
   assert.deepEqual(f.runs, []);
 });
+
+// Two fingers, each with its own identifier, as the phone gives them: a thumb
+// pulling the list from the left edge and another finger landing on the card,
+// or on the typing row, while it does. The second finger used to start the
+// pull over with no menu, so the pull's moves and its release threw, and the
+// list stood part way out with the card taking no touch (Nov 20, 8:38 PM).
+function twoFingers(f: ReturnType<typeof fixture>) {
+  const at = (id: number, x: number, y: number) => ({ identifier: id, clientX: x, clientY: y });
+  const send = (type: string, t: number, touches: object[], changed: object[], target: unknown = null) =>
+    f.listeners.get(type)!.fn({ type, timeStamp: t, target, touches, changedTouches: changed });
+  return { at, send };
+}
+
+for (const [name, second] of [['the card', null], ['the typing row', { closest: (s: string) => s === '.bottombar' ? {} : null }]] as [string, unknown][]) {
+  test(`a second finger on ${name} during a pull leaves the pull to the first finger`, () => {
+    const f = fixture();
+    const { at, send } = twoFingers(f);
+    send('touchstart', 1000, [at(0, 8, 400)], [at(0, 8, 400)]);
+    send('touchmove', 1030, [at(0, 20, 401)], [at(0, 20, 401)]);
+    send('touchmove', 1060, [at(0, 34, 402)], [at(0, 34, 402)]);
+    assert.ok(f.paints.length > 0, 'the pull brought the list part way out');
+    const painted = f.paints.length;
+    send('touchstart', 1100, [at(0, 34, 402), at(1, 200, 520)], [at(1, 200, 520)], second);
+    send('touchmove', 1130, [at(0, 35, 402), at(1, 200, 480)], [at(1, 200, 480)]);
+    send('touchmove', 1160, [at(0, 36, 402), at(1, 200, 440)], [at(1, 200, 440)]);
+    send('touchend', 1190, [at(0, 36, 402)], [at(1, 200, 440)]);
+    assert.deepEqual(f.runs, [], 'the second finger lifting does not end the first finger\'s pull');
+    assert.ok(f.paints.slice(painted).every(p => p.side === 'left' && p.at < 0.2), 'the list follows the first finger only');
+    send('touchend', 1400, [], [at(0, 36, 402)]);
+    assert.deepEqual(f.runs, [{ side: 'left', at: 0, release: true }], 'the short pull settles shut when its finger lifts');
+    assert.equal(f.shown(), null);
+    assert.ok(!f.classes.has('menudrag'), 'nothing is left marking a pull under way');
+  });
+}
+
+test('a pull ends when its own finger lifts, though another stays down', () => {
+  const f = fixture();
+  const { at, send } = twoFingers(f);
+  send('touchstart', 1000, [at(4, 8, 400)], [at(4, 8, 400)]);
+  send('touchmove', 1100, [at(4, 60, 401)], [at(4, 60, 401)]);
+  send('touchmove', 1300, [at(4, 160, 402)], [at(4, 160, 402)]);
+  send('touchstart', 1350, [at(4, 160, 402), at(7, 250, 600)], [at(7, 250, 600)]);
+  send('touchend', 1500, [at(7, 250, 600)], [at(4, 160, 402)]);
+  assert.deepEqual(f.runs, [{ side: 'left', at: 1, release: true }], 'a pull past its commit opens the list');
+  const painted = f.paints.length;
+  send('touchmove', 1530, [at(7, 250, 560)], [at(7, 250, 560)]);
+  send('touchend', 1560, [], [at(7, 250, 560)]);
+  assert.equal(f.paints.length, painted, 'the finger left behind moves nothing');
+  assert.equal(f.runs.length, 1);
+  assert.equal(f.shown(), 'left');
+});
+
+test('both fingers lifting together end the pull where its own finger lifted', () => {
+  const f = fixture();
+  const { at, send } = twoFingers(f);
+  send('touchstart', 1000, [at(4, 8, 400)], [at(4, 8, 400)]);
+  send('touchmove', 1100, [at(4, 60, 401)], [at(4, 60, 401)]);
+  send('touchmove', 1300, [at(4, 160, 402)], [at(4, 160, 402)]);
+  send('touchstart', 1350, [at(4, 160, 402), at(7, 20, 600)], [at(7, 20, 600)]);
+  send('touchend', 1500, [], [at(7, 20, 600), at(4, 160, 402)]);
+  assert.ok(f.paints.every(p => p.at > 0.1), 'the other finger\'s place is never painted as the pull\'s');
+  assert.deepEqual(f.runs, [{ side: 'left', at: 1, release: true }], 'a pull past its commit opens the list');
+});
+
+test('a second finger\'s tap that shuts the list leaves the first finger no pull to drag it back', () => {
+  const f = fixture({ open: 'left' });
+  const { at, send } = twoFingers(f);
+  send('touchstart', 1000, [at(2, 200, 400)], [at(2, 200, 400)]);
+  send('touchstart', 1050, [at(2, 200, 400), at(5, 120, 500)], [at(5, 120, 500)], f.page);
+  send('touchend', 1100, [at(2, 200, 400)], [at(5, 120, 500)], f.page);
+  f.click(1110);
+  assert.equal(f.shown(), null, 'the tap on the card shut the list');
+  send('touchmove', 1300, [at(2, 240, 401)], [at(2, 240, 401)]);
+  send('touchend', 1400, [], [at(2, 240, 401)]);
+  assert.deepEqual(f.paints, [], 'the shut list is not painted out again under the first finger');
+  assert.equal(f.shown(), null);
+  assert.ok(!f.classes.has('menudrag'));
+});

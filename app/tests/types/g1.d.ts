@@ -142,6 +142,7 @@ interface AnsweredPanelComputed {
   readonly lineHeight: string;
   readonly opacity: string;
   getPropertyValue(name: string): string;
+  width?: string;
   marginTop?: string;
   marginBottom?: string;
   display?: string;
