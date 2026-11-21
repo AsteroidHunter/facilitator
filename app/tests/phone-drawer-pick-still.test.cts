@@ -149,6 +149,8 @@ function fixture({ reduced = false, selected = "r14", count = 20, keyed = false,
     matchMedia: () => ({ matches: reduced }),
     requestAnimationFrame() {},
     getComputedStyle: () => ({ getPropertyValue: name => name === "--sink" ? ".015" : name === "--drawer-pick-scale" ? "1" : "none", opacity: "1" }),
+    // this page's getComputedStyle gives no transform, which a browser reads as the identity matrix
+    DOMMatrix: class { a = 1; m41 = 0; },
     queueMicrotask: fn => microtasks.push(fn),
     MutationObserver: class { constructor(fn: (batch: PhoneDrawerPickStillMutation[]) => void) { (this as any).fn = fn; } observe(this: PhoneDrawerPickStillObserver) { observers.push(this.fn); } },
     addEventListener() {}, settingsPage: () => ({ reset() {} }),
