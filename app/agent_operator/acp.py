@@ -330,7 +330,7 @@ class AcpClosed(AcpError):
 # a pin change that alters that list is a one-line update here, and test_operator_acp.py fails whenever the
 # pinned SDK is not the one named in CLAUDE_LIMIT_PREFIXES_CHECKED_SDK, so no pin moves without a re-check
 # of the list. Its errorKind "rate_limit" alone is not
-# definite, since a passing 429 gives it too. Codex's (codex-acp 2.5.0): code -32603 and, in the error's
+# definite, since a passing 429 gives it too. Codex's (codex-acp 2.9.0): code -32603 and, in the error's
 # data, codexErrorInfo "usageLimitExceeded"; "rateLimitExceeded" is a separate, passing category. A full
 # bar on the home page is no sign either: with usage credits an agent keeps working past it.
 INTERNAL_ERROR = -32603
