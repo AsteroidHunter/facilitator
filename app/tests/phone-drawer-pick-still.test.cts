@@ -149,6 +149,8 @@ function fixture({ reduced = false, selected = "r14", count = 20, keyed = false,
     matchMedia: () => ({ matches: reduced }),
     requestAnimationFrame() {},
     getComputedStyle: () => ({ getPropertyValue: name => name === "--sink" ? ".015" : name === "--drawer-pick-scale" ? "1" : "none", opacity: "1" }),
+    // the parts here are never moved or scaled, so every matrix read off them is the identity
+    DOMMatrix: class { a = 1; m41 = 0; },
     queueMicrotask: fn => microtasks.push(fn),
     MutationObserver: class { constructor(fn: (batch: PhoneDrawerPickStillMutation[]) => void) { (this as any).fn = fn; } observe(this: PhoneDrawerPickStillObserver) { observers.push(this.fn); } },
     addEventListener() {}, settingsPage: () => ({ reset() {} }),

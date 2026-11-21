@@ -186,6 +186,8 @@ function fixture({ eased = true, keyed = true, reduced = false } = {}): PhoneDra
     matchMedia: query => ({ matches: reduced && /prefers-reduced-motion:\s*reduce/.test(query) }),
     requestAnimationFrame: fn => frames.push(fn),
     getComputedStyle: () => ({ getPropertyValue: name => name === "--sink" ? ".015" : "none", opacity: "1" }),
+    // the parts here are never moved or scaled, so every matrix read off them is the identity
+    DOMMatrix: class { a = 1; m41 = 0; },
     addEventListener() {}, settingsPage: () => ({ reset() {} }),
     tracePhone() {}, endPhoneTrace() {}, traceFrameOpportunity() {},
     editing: () => false, closeProjects() {}, dropResponseScroll() {}, renderTickets() {},
