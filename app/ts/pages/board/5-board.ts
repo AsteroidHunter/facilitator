@@ -8599,7 +8599,7 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
                       // which rebuilt the whole section while nothing shown changed
                       shortAge(ticketTs(b)) + (b.agent || "") +
                       // a question card's step-in, and whether it is the last under its card
-                      (shape?.get(b.id) ? (shape.get(b.id)!.last ? "K" : "k") : "")).join(",") +
+                      (shape?.get(b.id) ? (shape.get(b.id)!.last ? "K" : "k") + (shape.get(b.id)!.short ? "s" : "") : "")).join(",") +
               "|" + selectedTask;
   if (pane.dataset.sig === sig) return;
   pane.dataset.sig = sig;
@@ -8626,8 +8626,9 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
   // on in place (drawClock); a working row shows its spinner instead
   const ages: PaneAge[] = [];
   for (const [i, b] of pool.entries()){
-    const r = ticketRow(b, state, ages);
-    const node = questionNode(r, shape?.get(b.id) || null);
+    const kid = shape?.get(b.id) || null;
+    const r = ticketRow(b, state, ages, !!kid?.short, false);
+    const node = questionNode(r, kid);
     if (!inPlace){ pane.appendChild(node); continue; }
     const old = kept[i];
     if (!old.style.transition){ pane.replaceChild(node, old); continue; }
@@ -8663,8 +8664,9 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
 }
 // one ticket's row: its fill from the card's state, its title, its time (or the
 // spinner while the card works) and the agent that answered it, or, for the pinned
-// strip's short, pinned row (short), no agent. ages is where the time is kept for drawClock
-function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = false){
+// strip's short, pinned row (short), no agent; a question card the reader has answered is a short row
+// that is not pinned. ages is where the time is kept for drawClock
+function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = false, pinned = short){
   const s = queueState(b);   // working covers claimed and a worker's job behind it
   // quirks kept: a claimed done row still pulses, and an untouched row
   // falls in with yours or queued by where the ball sits
@@ -8679,7 +8681,7 @@ function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = fal
               (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
               (s === "done" && !busy ? " donec" : "") +
               (isMatch ? " match" : "") +
-              (isTest ? " testc" : "") + (short ? " short pinned" : ""));
+              (isTest ? " testc" : "") + (short ? " short" : "") + (pinned ? " pinned" : ""));
   const inner = h("div", "trowin");
   const omni = appendOmniRowArt(r, inner, b);
   const ttl = h("div", "ttl", b.title);
@@ -8697,6 +8699,7 @@ function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = fal
   if (!short) meta.appendChild(engTag);
   inner.appendChild(meta);
   r.appendChild(inner);
+  r.appendChild(h("i", "pinmark"));   // the pin, in the paper left of the ticket (card-tokens.css)
   r.dataset.id = b.id;
   // a click on the folded corner unfolds the ticket and leaves the selection
   // where it is; anywhere else on the row opens the card. the fold is read
@@ -8903,12 +8906,12 @@ if (FOCUS){
 }
 
 // ---- pinning a ticket ---------------------------------------------------------------
-// two ways: the pin that shows on a ticket's right as the pointer comes over it (a press
+// two ways: the pin that shows on a ticket's left as the pointer comes over it (a press
 // on it pins, and on a pinned row unpins), and a right click on a ticket, which offers
 // Pin or Unpin in a small menu at the pointer. a card in Done cannot be pinned, so its rows show no pin and offer nothing.
-// the pin is the time's ::before and takes no press of its own (card-tokens.css), so the
-// list is listening for the pointer where the pin stands (pinZone, card-logic.js); the
-// click is taken before the row's own, which would open the card
+// the pin stands in the paper left of the ticket, centred on it (the row's .pinmark,
+// card-tokens.css), and the list is listening for the pointer where its drawing is (pinZone,
+// card-logic.js); the click is taken before the row's own, which would open the card
 const pinMenuEl = document.getElementById("pinmenu");
 let pinMenuId: string | null = null;
 function shutPinMenu(){
@@ -8955,7 +8958,12 @@ if (FOCUS){
   list?.addEventListener("pointerleave", () => heat(null));
   list?.addEventListener("click", e => {
     const row = pinRowOf(e.target);
-    if (!row || e.button !== 0 || !pinZone(row, e.clientX, e.clientY)) return;
+    if (!row || e.button !== 0) return;
+    if (!pinZone(row, e.clientX, e.clientY)){
+      // the paper between the pin and the ticket opens nothing
+      if ((e.target as Element).closest?.(".pinmark")){ e.stopPropagation(); e.preventDefault(); }
+      return;
+    }
     e.stopPropagation();
     e.preventDefault();
     togglePin(row.dataset.id!);

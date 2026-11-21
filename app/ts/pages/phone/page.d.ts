@@ -222,6 +222,7 @@ interface PhoneRowParts {
   age: HTMLSpanElement;
   eng: HTMLSpanElement;
   marks: number;
+  short: boolean;
 }
 // one section of the card list as it was last painted (phonePanes): its rows by card,
 // and the note it shows while it has none

@@ -2703,7 +2703,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
     let part = rows.get(b.id);
     if (!part){
       touch();
-      part = phoneRow(b, marks, age, eng);
+      part = phoneRow(b, marks, age, eng, !!kid?.short, false);
       part.node = questionNode(part.row, kid);
       rows.set(b.id, part);
       if (marks & 1) spin = true;
@@ -2719,6 +2719,14 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
       if (part.ttl.textContent !== b.title){ touch(); omniRowFace(r, b.title); }
       if (part.age.textContent !== age){ touch(); part.age.textContent = age; }
       if (part.eng.textContent !== eng){ touch(); part.eng.textContent = eng; part.eng.title = eng; }
+      // a question card turns short once the reader has answered it, and full again when it waits on the reader
+      const short = !!kid?.short;
+      if (part.short !== short){
+        touch();
+        part.short = short;
+        r.classList.toggle("short", short);
+        if (short) part.eng.remove(); else part.age.after(part.eng);
+      }
       // the step-in: a row moves into a wrapper or out of one, or the last question changes.
       // the node it stood in leaves the section (it is gone from it, or holds the row no
       // more) and the walk below puts the new one where it belongs
@@ -2775,10 +2783,10 @@ function pickTicket(id: string){
   lastTicketTap = drawerOpen() && !twice ? { id, project: activeProject, view: curView(), at } : null;
   if (twice) closeDrawer();
 }
-function phoneRow(b: HostBox, marks: number, age: string, eng: string, short = false): PhoneRowParts{
+function phoneRow(b: HostBox, marks: number, age: string, eng: string, short = false, pinned = short): PhoneRowParts{
   const r = h("div", "trow" + (b.id === selectedId ? " on" : "") +
               ROW_MARKS.map((name, i) => (marks & (1 << i) ? " " + name : "")).join("") +
-              (short ? " short pinned" : ""));
+              (short ? " short" : "") + (pinned ? " pinned" : ""));
   const inner = h("div", "trowin");
   appendOmniRowArt(r, inner, b);
   const ttl = h("div", "ttl", b.title);
@@ -2787,11 +2795,12 @@ function phoneRow(b: HostBox, marks: number, age: string, eng: string, short = f
   const ageEl = h("span", "tage", age), engEl = h("span", "teng", eng);
   engEl.title = eng;   // the whole name on hover: the label cuts a long one short
   meta.appendChild(ageEl);
-  if (!short) meta.appendChild(engEl);   // the pinned strip's short row names no agent
+  if (!short) meta.appendChild(engEl);   // a short row (pinned, or a question the reader answered) names no agent
   inner.appendChild(meta);
   r.appendChild(inner);
+  r.appendChild(h("i", "pinmark"));   // the pin, in the paper left of the ticket (card-tokens.css)
   r.dataset.id = b.id;
-  const part: PhoneRowParts = { row: r, node: r, ttl, age: ageEl, eng: engEl, marks };
+  const part: PhoneRowParts = { row: r, node: r, ttl, age: ageEl, eng: engEl, marks, short };
   // a tap on the folded corner unfolds the ticket; anywhere else on the row
   // selects the card below immediately. a second tap on the same ticket also
   // shuts the list, including touch clicks that never produce a dblclick
@@ -3191,7 +3200,18 @@ function dropList(px: number){
   listDrop = +px.toFixed(2);
   for (const el of [cardPane, tikwin, tickets]) el.style.setProperty("--list-drop", listDrop + "px");
 }
+// the margin left of a ticket, from the screen's edge to the drawer's: where the drawer is laid, less
+// the shift its run puts on it, so it holds while the drawer moves. the settings draw the page back
+// from its middle (--page-scale), the drawer with it, so a measure taken while they go (the list
+// pulled out as they shut) is taken back to the page's own size
+let pinMargin = -1;
+function fitPinMargin(){
+  const back = new DOMMatrix(getComputedStyle(page).transform).a, box = page.getBoundingClientRect(), mid = box.left + box.width / 2;
+  const m = +((tickets.getBoundingClientRect().left - mid) / back + mid - new DOMMatrix(getComputedStyle(tickets).transform).m41).toFixed(2);
+  if (m !== pinMargin){ pinMargin = m; page.style.setProperty("--pin-margin", m + "px"); }
+}
 function fitList(now?: boolean){
+  fitPinMargin();
   // shut or on the move: it fits as it comes on show, or once it is out and at rest
   if (!now && (!tickets.classList.contains("drawer-settled") || listPlay.some(a => a.playState === "running"))) return;
   const room = Math.round(document.body.clientHeight * LIST_DROP);
@@ -3578,6 +3598,11 @@ let cancelMenuDrag: (target: HTMLElement) => void;
     document.body.classList.remove("menudrag", "menurelease");
   };
   const start = (x: number, y: number, t: number, target: MaybeElement | null) => {
+    // a second finger that comes down while one pulls a menu is no part of
+    // the pull. it used to start over here, which left the pull going with no
+    // menu: its moves and release threw, and the list stood part way out with
+    // the card taking no touch until something else shut it
+    if (live) return;
     suppressCardDrawerClick = false;
     onCard = false; vertical = false;
     const out = menuOut();
@@ -3607,6 +3632,9 @@ let cancelMenuDrag: (target: HTMLElement) => void;
     const dx = x - x0;
     if (!decided){
       if (Math.abs(dx) < 6 && Math.abs(y - y0) < 6) return;
+      // the menu went in or came out some other way since this touch began,
+      // by another finger's tap: what it began is no pull now
+      if (menuOut() !== (opening ? null : panel)){ live = false; return; }
       if (Math.abs(y - y0) > Math.abs(dx)){
         if (!onCard){ live = false; return; }   // a scroll, not a pull
         vertical = true;
@@ -3634,7 +3662,7 @@ let cancelMenuDrag: (target: HTMLElement) => void;
     if (!live) return;
     if (decided && panel === tickets && e.type !== "touchcancel"){
       // The last bit of a short flick may arrive with the release itself.
-      const point = e.changedTouches?.[0] || (e.type === "mouseup" ? e as MouseEvent : null);
+      const point = (e.changedTouches && (pulling(e.changedTouches) || e.changedTouches[0])) || (e.type === "mouseup" ? e as MouseEvent : null);
       const last = samples[samples.length - 1];
       if (point && (vertical ? point.clientY : point.clientX) !== last.x) move(point.clientX, point.clientY, time(e));
       else sample(last.x, time(e));   // holding still before lifting must lose its speed
@@ -3669,12 +3697,18 @@ let cancelMenuDrag: (target: HTMLElement) => void;
   // then stands still under the finger, and a swipe made in a long stall is
   // lost. sideways pulls do not pan the answer, and card touches with the list
   // open land on the page, whose touch-action keeps it still.
+  // the finger a pull began with, which moves it and whose lifting ends it,
+  // whatever another finger does meanwhile
+  let finger: number | null = null;
+  const pulling = (list: TouchList) => Array.from(list).find(p => p.identifier === finger);
   document.addEventListener<"touchstart", Targeted<TouchEvent, MaybeElement>>("touchstart", e => {
     touchUntil = Infinity;
-    const t = e.touches[0]; if (t) start(t.clientX, t.clientY, time(e), e.target);
+    const t = e.touches[0]; if (!t) return;
+    if (!live) finger = t.identifier;
+    start(t.clientX, t.clientY, time(e), e.target);
   }, { passive: true });
-  document.addEventListener("touchmove", e => { const t = e.touches[0]; if (t) move(t.clientX, t.clientY, time(e)); }, { passive: true });
-  const touchEnd: (e: TouchEvent) => void = e => { touchUntil = time(e) + 700; end(e); };
+  document.addEventListener("touchmove", e => { const t = pulling(e.touches) || e.touches[0]; if (t) move(t.clientX, t.clientY, time(e)); }, { passive: true });
+  const touchEnd: (e: TouchEvent) => void = e => { touchUntil = time(e) + 700; if (!pulling(e.touches)) end(e); };
   document.addEventListener("touchend", touchEnd, { passive: true });
   document.addEventListener("touchcancel", touchEnd, { passive: true });
   // a mouse pulls it too, for the desktop browser that opens this page

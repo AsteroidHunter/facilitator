@@ -113,7 +113,7 @@ const stripShown = (page: Page, want: string[]) => page.waitForFunction((want: s
   .catch(async () => { throw new Error("the strip was not " + JSON.stringify(want) + " but " + JSON.stringify(await stripTitles(page))); });
 const listTitles = (page: Page, view = "todo") => page.evaluate((view: string) =>
   [...document.querySelectorAll(`#tiksheet .tikpane[data-view="${view}"] .trow .ttl`)].map(t => t.textContent!), view);
-// where a row's pin stands, in the page: left of its time by the pin's own width and gap
+// where a row's pin stands, in the page: in the paper left of the ticket, centred on it
 const pinSpot = async (page: Page, title: string) => {
   await page.evaluate((title: string) => [...document.querySelectorAll<HTMLElement>("#tiklist .trow")].find(r => r.querySelector(".ttl")!.textContent === title)!
     .scrollIntoView({ block: "center", behavior: "instant" }), title);
@@ -132,14 +132,16 @@ async function openByClick(page: Page, title: string) {
 }
 const pinSpotAt = (page: Page, title: string) => page.evaluate((title: string) => {
   const row = [...document.querySelectorAll<HTMLElement>("#tiklist .trow")].find(r => r.querySelector(".ttl")!.textContent === title)!;
-  const r = row.getBoundingClientRect(), a = row.querySelector(".tage")!.getBoundingClientRect();
-  const size = parseFloat(getComputedStyle(row.querySelector(".tage")!).fontSize);
-  return { pin: { x: a.left - size * .36 - size / 2, y: (a.top + a.bottom) / 2 }, row: { x: r.left + 40, y: (r.top + r.bottom) / 2 }, title: { x: r.left + 60, y: r.top + r.height / 3 } };
+  const r = row.getBoundingClientRect(), a = row.querySelector(".pinmark")!.getBoundingClientRect();
+  const size = parseFloat(getComputedStyle(row.querySelector(".pinmark")!, "::before").width);
+  return { pin: { x: a.left + size / 2, y: (a.top + a.bottom) / 2 }, gap: r.left - (a.left + size), row: { x: r.left + 40, y: (r.top + r.bottom) / 2 }, title: { x: r.left + 60, y: r.top + r.height / 3 } };
 }, title);
 const pseudo = (page: Page, title: string) => page.evaluate((title: string) => {
   const row = [...document.querySelectorAll<HTMLElement>("#tiklist .trow")].find(r => r.querySelector(".ttl")!.textContent === title)!;
-  const cs = getComputedStyle(row.querySelector(".tage")!, "::before");
-  return { content: cs.content, width: parseFloat(cs.width) || 0, opacity: Number(cs.opacity), pinned: row.classList.contains("pinned") };
+  const mark = row.querySelector(".pinmark")!, cs = getComputedStyle(mark, "::before"), r = row.getBoundingClientRect(), m = mark.getBoundingClientRect();
+  const t = row.querySelector(".ttl")!.getBoundingClientRect();
+  return { content: cs.content, width: parseFloat(cs.width) || 0, opacity: Number(cs.opacity), pinned: row.classList.contains("pinned"),
+    gap: r.left - (m.left + parseFloat(cs.width)), rowMid: (r.top + r.bottom) / 2, pinMid: (m.top + m.bottom) / 2, titleMid: (t.top + t.bottom) / 2 };
 }, title);
 // the same two gaps from the page's own boxes (the baseline is where a probe of no size, put in the name, stands)
 const boxGaps = async (page: Page) => {
@@ -214,13 +216,14 @@ test("Mac: a pin shows under the pointer on a ticket, and pressing it pins the c
   await unpinAll();
   const { page } = await mac();
   const at = await pinSpot(page, "Charlie card");
-  assert.equal((await pseudo(page, "Charlie card")).content, "none", "no pin on a ticket the pointer is not over");
+  assert.equal((await pseudo(page, "Charlie card")).opacity, 0, "no pin on a ticket the pointer is not over");
   await page.mouse.move(at.row.x, at.row.y);
   await settle(300);
   const hint = await pseudo(page, "Charlie card");
-  assert.equal(hint.content, '""', "a pin shows as the pointer comes over the ticket");
-  assert.ok(hint.width > 10 && hint.width < 14, "the pin is the time's size, 1em: " + hint.width);
-  assert.ok(hint.opacity > .3 && hint.opacity < .6, "fainter than a pin on a pinned row: " + hint.opacity);
+  assert.ok(Math.abs(hint.opacity - .4) < .02, "a pin shows, at 40%, as the pointer comes over the ticket: " + hint.opacity);
+  assert.ok(Math.abs(hint.width - 12.5) < .1, "the pin is 12.5 px: " + hint.width);
+  assert.ok(Math.abs(hint.gap - 8) < 1.1, "8 px of paper between the pin and the ticket: " + hint.gap);
+  assert.ok(Math.abs(hint.pinMid - hint.rowMid) < .6 && Math.abs(hint.pinMid - hint.titleMid) < .6, "centred on the ticket and its title");
   await page.mouse.move(at.pin.x, at.pin.y);
   await settle(200);
   assert.equal(await page.evaluate(() => !!document.querySelector(".trow.pinhot")), true, "and darker while the pointer is on it");
@@ -232,7 +235,8 @@ test("Mac: a pin shows under the pointer on a ticket, and pressing it pins the c
   const again = await pinSpot(page, "Charlie card");
   const lit = await pseudo(page, "Charlie card");
   assert.equal(lit.pinned, true);
-  assert.equal(lit.content, '""', "a pinned row always wears its pin");
+  assert.ok(Math.abs(lit.opacity - .75) < .02, "a pinned row always wears its pin, at 75%: " + lit.opacity);
+  assert.ok(Math.abs(lit.pinMid - lit.rowMid) < .6 && Math.abs(lit.pinMid - lit.titleMid) < .6, "centred on the short row and its title");
   await page.mouse.click(again.pin.x, again.pin.y);
   await stripShown(page, []);
   assert.deepEqual(await pins(), []);
@@ -314,7 +318,7 @@ test("Mac: the strip holds the pinned cards from every section, in the order the
   assert.equal(geo.oneLine, true);
   assert.ok(geo.heights.every(h => Math.abs(h - geo.plain * .62) < .6), `short rows are .62 of a ticket: ${geo.heights} of ${geo.plain}`);
   assert.equal(new Set(geo.left).size, 1, "the rows stand across the list as the tickets do");
-  for (const title of ["Golf docked", "Alpha card", "Hotel deferred"]) assert.equal((await pseudo(page, title)).content, '""', title + " wears the pin");
+  for (const title of ["Golf docked", "Alpha card", "Hotel deferred"]) assert.ok(Math.abs((await pseudo(page, title)).opacity - .75) < .02, title + " wears the pin");
   // a row opens its card
   await openByClick(page, "Hotel deferred");
   assert.equal(await page.evaluate(() => document.querySelector("#tikpins > .trow.on .ttl")!.textContent), "Hotel deferred", "and stands raised");
@@ -511,7 +515,21 @@ test("phone: the strip holds the pinned cards from every section, in the order t
   });
   assert.equal(geo.agent, false);
   assert.ok(geo.heights.every(h => Math.abs(h - geo.plain * .62) < .6), `${geo.heights} of ${geo.plain}`);
-  for (const title of ["Hotel deferred", "Charlie card", "Golf docked"]) assert.equal((await pseudo(page, title)).content, '""', title + " wears the pin");
+  for (const title of ["Hotel deferred", "Charlie card", "Golf docked"]) assert.ok(Math.abs((await pseudo(page, title)).opacity - .75) < .02, title + " wears the pin");
+  // each pin stands midway between the screen's edge and its ticket, level with the title; in a window
+  // too wide for that (the Mac's narrow view) it stays where the strip still draws all of its drawing
+  const spots = () => page.evaluate(() => [...document.querySelectorAll<HTMLElement>("#tikpins > .trow")].map(row => {
+    const r = row.getBoundingClientRect(), m = row.querySelector(".pinmark")!, cs = getComputedStyle(m, "::before"), box = m.getBoundingClientRect();
+    const left = box.left + parseFloat(cs.left), size = parseFloat(cs.width), t = row.querySelector(".ttl")!.getBoundingClientRect();
+    return { edge: left, ticket: r.left - left - size, ink: left + size / 6 - document.getElementById("tikpins")!.getBoundingClientRect().left,
+      pin: (box.top + box.bottom) / 2, title: (t.top + t.bottom) / 2 };
+  }));
+  for (const at of await spots()) assert.ok(Math.abs(at.edge - at.ticket) < .1 && Math.abs(at.pin - at.title) < .6, "midway and level: " + JSON.stringify(at));
+  await page.setViewport({ ...PHONE, width: 640 });
+  await settle(400);
+  for (const at of await spots()) assert.ok(at.ink > -.05 && at.ticket > 8, "drawn whole in a wide window: " + JSON.stringify(at));
+  await page.setViewport(PHONE);
+  await settle(400);
   // a tap on a row opens its card
   const at = await pinSpot(page, "Golf docked");
   await page.touchscreen.tap(at.title.x, at.title.y);

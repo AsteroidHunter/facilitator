@@ -1545,7 +1545,7 @@
     border:var(--edge) solid var(--line); border-radius:5px; background:#fff;
     box-shadow:0 1px 4px rgba(60,45,20,.05);
     display:flex; flex-direction:column;
-    cursor:pointer; overflow:hidden;
+    cursor:pointer;
     transition:border-color .3s, background-color .3s;
   }
   .trow:hover{border-color:var(--line)}
@@ -1618,8 +1618,9 @@
   #tikpins > .trow.on:last-child{margin-bottom:-1px}
   #tiklist.pins #tiksheet .tikpane > .trow.on:first-child{margin-top:1px}
   #tikhead:has(+ #tiklist.pins)::after{display:none}
-  #tikpins .trow.short{height:calc(var(--ch)*0.072*.62)}
-  #tikpins .trow.short .ttl{-webkit-line-clamp:1; display:block; white-space:nowrap; text-overflow:ellipsis}
+  /* a short row: a pinned ticket in the strip above, and a question card the reader has answered in its group, one rule */
+  .trow.short{height:calc(var(--ch)*0.072*.62)}
+  .trow.short .ttl{-webkit-line-clamp:1; display:block; white-space:nowrap; text-overflow:ellipsis}
   .tikpane.allpinned .tempty{display:none}
   /* the garbage can (binCanAt below): in the paper left of the ticket the
      pointer is over or beside, faded in and out over .2s. it hangs off the
@@ -3061,8 +3062,12 @@
   .ccard.wait{background:var(--green-bg); border-color:var(--line)}  /* answered: theirs */
   .ccard.donec{background:var(--green-bg); border-color:var(--line); opacity:.7}
   /* the working shimmer, kept identical to the iterated version: a
-     full width soft wash crossing the row, transform driven, only while green */
-  .trow.working::after{
+     full width soft wash crossing the row, transform driven, only while green.
+     the row clips nothing (the pin stands in the margin), so the row's inner box
+     clips the wash. it takes no z-index, so the open row's shade above it still
+     falls over it, as it did when the wash was the row's own ::after */
+  .trow.working > .trowin{position:relative; overflow:hidden; border-radius:inherit}
+  .trow.working > .trowin::after{
     content:""; position:absolute; inset:0;
     background:linear-gradient(90deg, transparent 0%, rgba(255,255,255,.55) 50%, transparent 100%);
     animation:ticket-working-shimmer 1.6s linear infinite;
@@ -4816,7 +4821,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.67</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.84</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -13480,7 +13485,7 @@ function paintTicketPane(pane, pool, view, state, laneSig){
                       // which rebuilt the whole section while nothing shown changed
                       shortAge(ticketTs(b)) + (b.agent || "") +
                       // a question card's step-in, and whether it is the last under its card
-                      (shape?.get(b.id) ? (shape.get(b.id).last ? "K" : "k") : "")).join(",") +
+                      (shape?.get(b.id) ? (shape.get(b.id).last ? "K" : "k") + (shape.get(b.id).short ? "s" : "") : "")).join(",") +
               "|" + selectedTask;
   if (pane.dataset.sig === sig) return;
   pane.dataset.sig = sig;
@@ -13507,8 +13512,9 @@ function paintTicketPane(pane, pool, view, state, laneSig){
   // on in place (drawClock); a working row shows its spinner instead
   const ages = [];
   for (const [i, b] of pool.entries()){
-    const r = ticketRow(b, state, ages);
-    const node = questionNode(r, shape?.get(b.id) || null);
+    const kid = shape?.get(b.id) || null;
+    const r = ticketRow(b, state, ages, !!kid?.short, false);
+    const node = questionNode(r, kid);
     if (!inPlace){ pane.appendChild(node); continue; }
     const old = kept[i];
     if (!old.style.transition){ pane.replaceChild(node, old); continue; }
@@ -13544,8 +13550,9 @@ function paintTicketPane(pane, pool, view, state, laneSig){
 }
 // one ticket's row: its fill from the card's state, its title, its time (or the
 // spinner while the card works) and the agent that answered it, or, for the pinned
-// strip's short, pinned row (short), no agent. ages is where the time is kept for drawClock
-function ticketRow(b, state, ages, short = false){
+// strip's short, pinned row (short), no agent; a question card the reader has answered is a short row
+// that is not pinned. ages is where the time is kept for drawClock
+function ticketRow(b, state, ages, short = false, pinned = short){
   const s = queueState(b);   // working covers claimed and a worker's job behind it
   // quirks kept: a claimed done row still pulses, and an untouched row
   // falls in with yours or queued by where the ball sits
@@ -13560,7 +13567,7 @@ function ticketRow(b, state, ages, short = false){
               (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
               (s === "done" && !busy ? " donec" : "") +
               (isMatch ? " match" : "") +
-              (isTest ? " testc" : "") + (short ? " short pinned" : ""));
+              (isTest ? " testc" : "") + (short ? " short" : "") + (pinned ? " pinned" : ""));
   const inner = h("div", "trowin");
   const omni = appendOmniRowArt(r, inner, b);
   const ttl = h("div", "ttl", b.title);
@@ -13578,6 +13585,7 @@ function ticketRow(b, state, ages, short = false){
   if (!short) meta.appendChild(engTag);
   inner.appendChild(meta);
   r.appendChild(inner);
+  r.appendChild(h("i", "pinmark"));   // the pin, in the paper left of the ticket (card-tokens.css)
   r.dataset.id = b.id;
   // a click on the folded corner unfolds the ticket and leaves the selection
   // where it is; anywhere else on the row opens the card. the fold is read
@@ -13784,12 +13792,12 @@ if (FOCUS){
 }
 
 // ---- pinning a ticket ---------------------------------------------------------------
-// two ways: the pin that shows on a ticket's right as the pointer comes over it (a press
+// two ways: the pin that shows on a ticket's left as the pointer comes over it (a press
 // on it pins, and on a pinned row unpins), and a right click on a ticket, which offers
 // Pin or Unpin in a small menu at the pointer. a card in Done cannot be pinned, so its rows show no pin and offer nothing.
-// the pin is the time's ::before and takes no press of its own (card-tokens.css), so the
-// list is listening for the pointer where the pin stands (pinZone, card-logic.js); the
-// click is taken before the row's own, which would open the card
+// the pin stands in the paper left of the ticket, centred on it (the row's .pinmark,
+// card-tokens.css), and the list is listening for the pointer where its drawing is (pinZone,
+// card-logic.js); the click is taken before the row's own, which would open the card
 const pinMenuEl = document.getElementById("pinmenu");
 let pinMenuId = null;
 function shutPinMenu(){
@@ -13836,7 +13844,12 @@ if (FOCUS){
   list?.addEventListener("pointerleave", () => heat(null));
   list?.addEventListener("click", e => {
     const row = pinRowOf(e.target);
-    if (!row || e.button !== 0 || !pinZone(row, e.clientX, e.clientY)) return;
+    if (!row || e.button !== 0) return;
+    if (!pinZone(row, e.clientX, e.clientY)){
+      // the paper between the pin and the ticket opens nothing
+      if ((e.target).closest?.(".pinmark")){ e.stopPropagation(); e.preventDefault(); }
+      return;
+    }
     e.stopPropagation();
     e.preventDefault();
     togglePin(row.dataset.id);

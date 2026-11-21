@@ -3106,30 +3106,33 @@ function restedSince(b: HostBox, field: "dockedTs" | "parkedTs" | "doneTs"){ ret
 function poolOf(state: HostState, real = false){
   return sortedPool(state, real ? null : heldCards());
 }
+// the order of the cards of Doing, one comparator for the whole board: the sort of
+// Doing below and the order of the question cards under a card (sortedPool) read it
+function legacyDoingOrder(a: HostBox, b: HostBox, newest?: boolean){
+  // an untouched new card stays on top; the first send drops it into the
+  // waiting group; anything green (in progress) sinks below all of that
+  const g: (x: HostBox) => number = x => ({ "new": 0, yours: 1, queued: 2, working: 3, done: 4 } as Record<string, number>)[queueState(x)];
+  if (g(a) !== g(b)) return g(a) - g(b);
+  if (g(a) === 0) return (b.ts || 0) - (a.ts || 0);   // newest created on top
+  // the waiting group is a queue: oldest turn first, so old turns do not go
+  // stale below newer ones. this is the same measure the post-send jump uses
+  // to pick the longest-waiting card; equal stamps keep the board's order.
+  // the reader may choose newest turn first instead (waitNewestFirst), which
+  // turns only this comparison over: the jump does not read it, and the other
+  // sections reach here with newest false, so they keep their fallback order
+  if (g(a) === 1) return newest ? waitingSince(b) - waitingSince(a) : waitingSince(a) - waitingSince(b);
+  return (b.ts || 0) - (a.ts || 0);                    // queued and working: newest first
+}
 // the order the board's record gives, narrowed to the page's own scope (poolScope),
 // which leaves the order of the cards it keeps as it was: Doing runs new cards, then
-// each card an agent asked a question about while its work runs with its question
-// cards under it, then the waiting group and the rest as they stood. held: the
+// each card with a question card waiting on the reader, its question cards under it, then the
+// waiting group and the rest as they stood, a card whose questions are all answered
+// standing among them with its question cards under it. held: the
 // cards that sort in Doing as they stood when they were sent on, each by its
 // copy from that moment, while the rest sort as they are
 function sortedPool(state: HostState, held: Map<string, HostBox> | null = null){
   const keep = poolScope ? poolScope(state) : null;
   const sortAs = (x: HostBox) => held?.get(x.id) || x;
-  const legacy = (a: HostBox, b: HostBox, newest?: boolean) => {
-    // an untouched new card stays on top; the first send drops it into the
-    // waiting group; anything green (in progress) sinks below all of that
-    const g: (x: HostBox) => number = x => ({ "new": 0, yours: 1, queued: 2, working: 3, done: 4 } as Record<string, number>)[queueState(x)];
-    if (g(a) !== g(b)) return g(a) - g(b);
-    if (g(a) === 0) return (b.ts || 0) - (a.ts || 0);   // newest created on top
-    // the waiting group is a queue: oldest turn first, so old turns do not go
-    // stale below newer ones. this is the same measure the post-send jump uses
-    // to pick the longest-waiting card; equal stamps keep the board's order.
-    // the reader may choose newest turn first instead (waitNewestFirst), which
-    // turns only this comparison over: the jump does not read it, and the other
-    // sections reach here with newest false, so they keep their fallback order
-    if (g(a) === 1) return newest ? waitingSince(b) - waitingSince(a) : waitingSince(a) - waitingSince(b);
-    return (b.ts || 0) - (a.ts || 0);                    // queued and working: newest first
-  };
   // the four sections lie one after another: doing, docked, deferred, done. doing keeps
   // the order above; other sections run by when each card entered them, most
   // recent first, and cards with equal stamps
@@ -3142,53 +3145,53 @@ function sortedPool(state: HostState, held: Map<string, HostBox> | null = null){
     .sort((a, b) => {
       const pa = part(a), pb = part(b);
       if (pa !== pb) return pa - pb;
-      if (pa) return restedSince(b, stamp[pa]) - restedSince(a, stamp[pa]) || legacy(a, b);
-      return legacy(sortAs(a), sortAs(b), newest);
+      if (pa) return restedSince(b, stamp[pa]) - restedSince(a, stamp[pa]) || legacyDoingOrder(a, b);
+      return legacyDoingOrder(sortAs(a), sortAs(b), newest);
     });
-  // the question cards hang under the card they ask about, and each such card with
-  // its questions goes up under the new cards (questionKids). a card whose question
-  // is answered is no question card, but a card held where it was sent on is read by
-  // its copy, so it keeps its place until the reader moves away
+  // the question cards stay under the card they ask about once the reader answers them, and the
+  // card with its questions moves as one group (questionKids). the group stands where
+  // its card belongs in Doing, and goes up under the new cards while a question in it
+  // waits on the reader (yellow). inside the group the questions run in the board's own order
+  // (legacyDoingOrder), so the ones waiting on the reader come first. a card held where it was sent
+  // on (heldCards) is read by its copy, so it keeps its place until the reader moves away
   const found = sorted.findIndex(b => part(b) !== 0);
   const end = found < 0 ? sorted.length : found;
   const doing = sorted.slice(0, end);
   const kids = questionKids(doing, held);
   if (!kids.size) return sorted;
-  const askedAt = (b: HostBox) => askedFor(sortAs(b))!.ts;
   const under = new Map<string, HostBox[]>();
   for (const b of doing){
     const parent = kids.get(b.id);
     if (parent !== undefined) under.set(parent, [...(under.get(parent) || []), b]);
   }
-  // the questions under one card, oldest first; the cards, by their newest question
-  const parents = doing.filter(b => under.has(b.id));
-  const latest = (b: HostBox) => Math.max(...under.get(b.id)!.map(askedAt));
-  parents.sort((a, b) => newest ? latest(b) - latest(a) : latest(a) - latest(b));
-  const groups = parents.flatMap(b => [b, ...under.get(b.id)!.sort((x, y) => askedAt(x) - askedAt(y))]);
-  const grouped = new Set(groups);
-  const loose = doing.filter(b => !grouped.has(b));
-  return [...loose.filter(b => queueState(sortAs(b)) === "new"), ...groups,
-          ...loose.filter(b => queueState(sortAs(b)) !== "new"), ...sorted.slice(end)];
+  for (const list of under.values()) list.sort((x, y) => legacyDoingOrder(sortAs(x), sortAs(y), newest));
+  const waits = (b: HostBox) => queueState(sortAs(b)) === "yours";
+  const groups = doing.filter(b => !kids.has(b.id)).map(b => [b, ...(under.get(b.id) || [])]);
+  const rising = groups.filter(g => g.slice(1).some(waits))
+    .sort((x, y) => legacyDoingOrder(sortAs(x[1]), sortAs(y[1]), newest));
+  const stay = groups.filter(g => !rising.includes(g));
+  const fresh = (g: HostBox[]) => queueState(sortAs(g[0])) === "new";
+  return [...stay.filter(fresh).flat(), ...rising.flat(), ...stay.filter(g => !fresh(g)).flat(), ...sorted.slice(end)];
 }
 
 // ---- question cards ------------------------------------------------------------
 // an agent that is asked something about work still running on a card makes a card of
 // its own for the question (asks for:: [[Title]], server.py "question cards"). the
-// board's reading carries the open question as asks: {to, ts} on that card, and the
+// board's reading carries the question as asks: {to, ts} on that card, and the
 // lists draw the question card stepped in under the card it asks about, joined to it
-// by a thin line, the two together at the top of Doing (sortedPool)
+// by a thin line, the group at the top of Doing while a question waits (sortedPool)
 //
-// a card's open question: the card it asks about and when it asked, or null
+// a card's question: the card it asks about and when it asked, or null
 function askedFor(b: HostBox | null | undefined){
   const a = b?.asks;
   return a && typeof a.to === "string" && typeof a.ts === "number" ? a : null;
 }
 // the question cards among some cards of Doing, each with the card it hangs under:
-// a card whose open question names another of them, one that asks nothing about a
+// a card whose question names another of them, one that asks nothing about a
 // card among them itself (one level only: a question card about a question card is
 // an ordinary card). a card held where it was sent on (heldCards) is read off its
-// copy, so a question answered while the card is on screen keeps its place until the
-// reader moves away. Map of the question card's id to the id of the card it hangs under
+// copy, so a card keeps its place in the group until the reader moves away. the question
+// stays after the reader answers it. Map of the question card's id to the id of the card it hangs under
 function questionKids(doing: HostBox[], held: Map<string, HostBox> | null){
   const as = (b: HostBox) => held?.get(b.id) || b;
   const byId = new Map(doing.map(b => [b.id, b] as const));
@@ -3204,23 +3207,28 @@ function questionKids(doing: HostBox[], held: Map<string, HostBox> | null){
   return kids;
 }
 // the rows of a drawn section of Doing that hang under the card above them: the
-// card's id to whether it is the last question under that card
+// card's id to whether it is the last question under that card and whether it shows
+// as a short row (answered, and not yet taken up by the agent)
 function questionRows(pool: HostBox[]){
   const kids = questionKids(pool, heldCards());
-  const rows = new Map<string, { last: boolean }>();
+  const rows = new Map<string, { last: boolean, short: boolean }>();
   pool.forEach((b, i) => {
     const parent = kids.get(b.id);
     const next = pool[i + 1];
-    if (parent !== undefined) rows.set(b.id, { last: !next || kids.get(next.id) !== parent });
+    // a question the reader has answered (grey, or green while the agent works on it) is a short row,
+    // as a pinned one; one still waiting on the reader stays a full ticket
+    const state = queueState(b);
+    if (parent !== undefined)
+      rows.set(b.id, { last: !next || kids.get(next.id) !== parent, short: state === "queued" || state === "working" });
   });
   return rows;
 }
 // the node a ticket row stands in the list as: the row itself, or for a question card
 // a .qkid holding it (card-tokens.css draws the step-in and the line). node is the
 // one it stood in before, kept when it is still a .qkid. the .qkid carries the row's
-// data-id, so the Mac's glide moves it, line and all, and each page's .trow keeps
-// its clipping while the line is drawn outside it
-function questionNode(row: HTMLElement, kid: { last: boolean } | null, node: HTMLElement | null = null): HTMLElement {
+// data-id, so the Mac's glide moves it, line and all, and the line is the .qkid's
+// own drawing, outside the row
+function questionNode(row: HTMLElement, kid: { last: boolean, short?: boolean } | null, node: HTMLElement | null = null): HTMLElement {
   if (!kid) return row;
   const wrap = node && node.classList.contains("qkid") ? node : document.createElement("div");
   wrap.className = "qkid" + (kid.last ? " qlast" : "");
@@ -5159,11 +5167,21 @@ function answeredText(m: PanelMessage | null){
 // where the batch has ink: one box per line of text that has something on it,
 // and one per picture, player or rule, each measured down from the top of the
 // column of messages and stood on the whole line it sits in rather than on its
-// letters alone, so the boxes meet where the lines do
+// letters alone, so the boxes meet where the lines do. a line of text is
+// marked as text, so a cut is told running through words from one running
+// through a picture
 function answeredInk(stack: Element){
-  const top = stack.getBoundingClientRect().top;
+  // measured from the cut's own top, not the stack's: a space above the first line (an attachment's
+  // margin, which runs out through the stack) is inside the cut and takes its share of its height
+  const cut = stack.closest(".answclip") || stack;
+  const frame = cut.getBoundingClientRect();
+  const top = frame.top;
+  // and in the sheet's own pixels, the ones its cut and its lines are counted in: the Mac board scales
+  // its whole stage to the window, and the screen's pixels are that scale of the sheet's
+  const sheet = parseFloat(getComputedStyle(cut).width);
+  const scale = sheet > 0 && frame.width > 0 && Math.abs(frame.width - sheet) > .5 ? frame.width / sheet : 1;
   const range = document.createRange();
-  const boxes: { top: number; bottom: number }[] = [];
+  const boxes: { top: number; bottom: number; text?: boolean }[] = [];
   const walk: (node: Node) => void = node => {
     for (const child of node.childNodes as NodeListOf<ChildNode & MaybeElement>){
       if (child.nodeType === 3){
@@ -5172,13 +5190,13 @@ function answeredInk(stack: Element){
         range.selectNodeContents(child);
         for (const r of range.getClientRects()){
           if (!r.height) continue;
-          const spare = line > r.height ? (line - r.height) / 2 : 0;
-          boxes.push({ top: r.top - top - spare, bottom: r.bottom - top + spare });
+          const spare = line > r.height / scale ? (line - r.height / scale) / 2 : 0;
+          boxes.push({ top: (r.top - top) / scale - spare, bottom: (r.bottom - top) / scale + spare, text: true });
         }
       } else if (child.nodeType === 1){
         if (ANSWERED_SEEN.has(child.tagName!.toUpperCase())){
           const r = child.getBoundingClientRect!();
-          if (r.height) boxes.push({ top: r.top - top, bottom: r.bottom - top });
+          if (r.height) boxes.push({ top: (r.top - top) / scale, bottom: (r.bottom - top) / scale });
         } else walk(child);
       }
     }
@@ -5241,8 +5259,6 @@ function fitAnswered(panel: AnsweredPanel){
   // the sheet's own cut to say
   // a bubble with a message that has not gone yet is never cut: its files and the line that says how far
   // they have gone are what it is there to show, and they stand whole, at the height they have
-  // (the ink is measured in the screen's pixels, which on the Mac board's scaled stage are not the
-  // sheet's, so no height is written for it)
   const pending = !!panel.querySelector(".answmsg[data-pend]");
   const more = !pending && (line > 0 ? end > cut + line / 2 : end > cut + 1);
   let stop = 0;
@@ -5252,7 +5268,16 @@ function fitAnswered(panel: AnsweredPanel){
     // stands in the last line before it, or runs across it with at least half
     // of itself showing
     const through = ink.some(box => box.bottom > cut - line / 2 && box.top <= cut - line / 2 + 1);
-    if (!through) stop = ink.reduce((low, box) => box.bottom <= cut + 1 ? Math.max(low, box.bottom) : low, 0);
+    const above = ink.reduce((low, box) => box.bottom <= cut + 1 ? Math.max(low, box.bottom) : low, 0);
+    // a space above the first line (an attachment's margin) stands the lines off the sheet's line steps,
+    // so the cut runs through the middle of a line and slices its letters: that line is shown whole
+    // down to its foot when at least half of it shows, and the line above it is the last one shown
+    // when less does. a picture the cut runs through is its preview, and keeps the cut
+    const lifted = ink.reduce((high, box) => Math.min(high, box.top), Infinity) > 1;
+    const sliced = lifted ? ink.filter(box => box.text && box.top < cut - 1 && box.bottom > cut + 1) : [];
+    if (!through) stop = above;
+    else if (sliced.length)
+      stop = sliced.some(box => box.top > cut - line / 2 + 1) ? above : Math.max(...sliced.map(box => box.bottom));
   } else if (end && Math.abs(end - cut) > 1) stop = end;
   if (pending) clip.style.setProperty("--answ-stop", "none");
   else if (stop) clip.style.setProperty("--answ-stop", Math.round(stop * 100) / 100 + "px");
@@ -10015,16 +10040,16 @@ function glideRows(was: Record<string, number>){
     row.addEventListener("transitionend", () => { row.style.transition = ""; }, { once: true });
   }
 }
-// the pin drawn left of a row's time is the time's ::before (card-tokens.css) and no
-// element of its own, so a press on it is found by where it stands: one pin and its
-// gap to the left of the time's box, a few pixels wider on every side to be hit by
-const PIN_GAP = .36, PIN_HIT = 7;
+// the pin drawn in the paper left of a row is the ::before of the row's .pinmark
+// (card-tokens.css), which stands up to the ticket's edge so the pointer going to it stays on
+// the row. a press on it is found by where its drawing stands, a few pixels wider on every side
+const PIN_HIT = 7;
 function pinZone(row: Element, x: number, y: number){
-  const tage = row.querySelector(".tage");
-  if (!tage) return false;
-  const r = tage.getBoundingClientRect(), size = parseFloat(getComputedStyle(tage).fontSize) || 12.5;
-  const right = r.left - size * PIN_GAP, left = right - size;
-  return x >= left - PIN_HIT && x <= right + PIN_HIT && y >= r.top - PIN_HIT && y <= r.bottom + PIN_HIT;
+  const mark = row.querySelector(":scope > .pinmark");
+  if (!mark || row.parentElement?.classList.contains("qkid")) return false; // a question card wears no pin
+  const r = mark.getBoundingClientRect(), size = parseFloat(getComputedStyle(mark, "::before").width) || 12.5;
+  const mid = (r.top + r.bottom) / 2;
+  return x >= r.left - PIN_HIT && x <= r.left + size + PIN_HIT && y >= mid - size / 2 - PIN_HIT && y <= mid + size / 2 + PIN_HIT;
 }
 
 // ---- the card's title -----------------------------------------------------------
@@ -10825,6 +10850,14 @@ function greenTime(since: number | undefined, now: number){
   const min = Math.floor(sec / 60);
   return min < 60 ? min + "m" : Math.floor(min / 60) + "h " + (min % 60) + "m";
 }
+// the card's own spinner shows the same time as a clock, hours then two-digit
+// minutes ("0:02", "0:47", "1:05", "12:30"), the hours running on past 24 for a
+// card green a day or more ("25:10"). empty on the same terms as greenTime
+function greenClock(since: number | undefined, now: number): string{
+  if (!greenTime(since, now)) return "";
+  const m = Math.floor((now - since!) / 60);
+  return Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0");
+}
 // the clock every frame is read from: the one the last tick took, so a row and
 // a card drawn between ticks still agree, and the present while no timer runs
 function spinClock(){ return spinTimer != null && spinNow ? spinNow : Date.now(); }
@@ -10832,6 +10865,13 @@ function spinGlyph(id: string, b?: HostBox){
   spinNote(b);
   const timed = greenTime(spinGreen.get(id), spinClock() / 1000);
   if (timed) return timed;
+  return spinFrameOf(id);
+}
+// the card's own spinner: the clock once green two minutes, else the frame
+function cardGlyph(id: string){
+  return greenClock(spinGreen.get(id), spinClock() / 1000) || spinFrameOf(id);
+}
+function spinFrameOf(id: string){
   let ts = spinTs.get(id);
   if (ts === undefined && typeof lastState !== "undefined" && lastState && lastState.boxes){
     const known = lastState.boxes.find(x => x.id === id);
@@ -10882,14 +10922,33 @@ function spinStamp(rows = document.querySelectorAll("#tiklist .trow.working"),
   }
   for (const c of cards){
     const id = spinCardId(c);
-    if (id) cardFace(c, spinGlyph(id));
+    if (id) cardFace(c, cardGlyph(id));
   }
 }
-// the card's own spinner shows the text in its data-f, and a time, which is
-// wider than a frame, in its own class (.timed, card-tokens.css)
-function cardFace(spin: Element, text: string){
+// the card's own spinner shows the text in its data-f, and a clock, which is
+// wider than a frame, in its own class (.timed, card-tokens.css). when the kind
+// changes on a spinner that is showing, from frame to clock, it fades out, takes
+// the new text and fades in (.swapping, on the spinner's own fade), the way the
+// frame fades in and out; frames and clock digits that only change within a kind
+// are written straight away, as the frames always were
+const SPIN_FADE_MS = 260;   // card-tokens.css --spin-fade
+const spinSwaps = new Map<Element, string>();   // spinner -> the text it takes when it has faded out
+function cardPaint(spin: Element, text: string){
   if (spin.dataset.f !== text) spin.dataset.f = text;
   spin.classList.toggle("timed", !SPIN_FRAMES.includes(text));
+}
+function cardFace(spin: Element, text: string){
+  if (spinSwaps.has(spin)){ spinSwaps.set(spin, text); return; }
+  const timed = !SPIN_FRAMES.includes(text);
+  if (timed === spin.classList.contains("timed") || !spin.classList.contains("on")){ cardPaint(spin, text); return; }
+  spinSwaps.set(spin, text);
+  spin.classList.add("swapping");
+  setTimeout(() => {
+    const next = spinSwaps.get(spin);
+    spinSwaps.delete(spin);
+    if (next !== undefined) cardPaint(spin, next);
+    spin.classList.remove("swapping");
+  }, SPIN_FADE_MS);
 }
 function syncSpinner(){
   const has = document.querySelector("#tiklist .trow.working, .cardspin.on");
@@ -10932,7 +10991,7 @@ function setCardSpinner(spin: HTMLElement | null, on: boolean){
   if (!spin || spin.classList.contains("on") === on) return;
   if (on){
     const id = spinCardId(spin);
-    cardFace(spin, id ? spinGlyph(id) : SPIN_FRAMES[0]);
+    cardFace(spin, id ? cardGlyph(id) : SPIN_FRAMES[0]);
   }
   spin.classList.toggle("on", on);
   spin.setAttribute("aria-hidden", on ? "false" : "true");
@@ -13139,6 +13198,9 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   };
   zoomTouch("touchend", zoomLift);
   zoomTouch("touchcancel", zoomLift);
+  // an agent's page drawn held (view.draw's hold): its box, whose frame is not
+  // made until view.load
+  let held: MagicShown | null = null;
   // everything in it gone, so a frame that was showing stops running. an
   // agent's page is kept instead where the board asks (hooks.keep, below):
   // hidden and drawing nothing, and shown again as it was when its card comes
@@ -13148,6 +13210,7 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     copyDone(false);
     saves = [];
     if (view.page) keep(view.page);
+    held = null;
     view.url = ""; view.page = null; view.natural = null; view.fade = null; view.lead = null; view.known = false;
     view.widget = null;
     if (view.alone){ view.alone = null; view.body.classList.remove("alone"); }
@@ -13166,6 +13229,8 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   // again), out of sight and out of every .mbframe and .mbcover rule
   const kept = new Map<string | null, MagicPage>();
   const keyOf: (box: MagicShown | null | undefined) => string | null = box => box && box.box != null && box.rev != null ? box.box + ":" + box.rev : null;
+  // a page that has loaded: it has said its word since its holder last said it loaded
+  const loaded: (run: MagicPage) => boolean = run => run.said > 0 && run.said >= run.loads;
   // a box page that held the keys is gone from sight (hidden, dropped, replaced): the
   // board's own document takes them back at once. blurring the frame is not enough
   // in WebKit, where the focused frame stays the page's until something in the
@@ -13214,9 +13279,12 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   // the page shown, as its card goes: kept, still loading or loaded, with
   // the oldest let go past hooks.keep, and another revision of the same
   // card's let go at once. one with frames of its own goes, as every page
-  // went before, since it could not be made quiet
+  // went before, since it could not be made quiet. with hooks.keepLoaded
+  // only a page that has loaded is kept: one still loading goes with its
+  // card, so the rest of its load never runs (the phone's frames run on the
+  // page's own thread, where it would hold the next swipe)
   function keep(run: MagicPage){
-    if (!(hooks.keep! > 0) || !run.key || deep(run)){ drop(run); return; }
+    if (!(hooks.keep! > 0) || !run.key || deep(run) || (hooks.keepLoaded && !loaded(run))){ drop(run); return; }
     for (const other of [...kept.values()]) if (other !== run && other.box === run.box) drop(other);
     hide(run, true);
     kept.delete(run.key);
@@ -13258,8 +13326,11 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   // how long ago it was made or last shown, in ms
   view.kept = () => [...kept.values()].map(run => ({ key: run.key, said: run.said >= run.loads && run.said > 0, age: Date.now() - run.since! }));
   // seen: a picture the page has already fetched and read, {src, natural}, so
-  // the box is sized and shown at once rather than when the picture arrives
-  view.draw = (box, seen) => {
+  // the box is sized and shown at once rather than when the picture arrives.
+  // hold: an agent's page not kept is not made yet: the box holds it, shown as
+  // on its way (view.loading), until view.load makes it. a box with no html yet
+  // (its body still on its way) is held the same and is not made by view.load
+  view.draw = (box, seen, hold) => {
     view.clear!();
     view.url = box.kind === "url" ? box.url || "" : "";
     view.body.dataset.kind = box.kind;
@@ -13300,7 +13371,8 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
       if (was) show(was);
       else {
         for (const other of [...kept.values()]) if (other.box === box.box) drop(other);
-        page(box.html || "", 0, box);
+        if (hold) held = box;
+        else page(box.html || "", 0, box);
       }
     } else if (box.kind === "url" && box.shown === "frame"){
       const frame = h("iframe", "mbframe");
@@ -13324,6 +13396,18 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
       view.body.appendChild(away);
     }
   };
+  // the page held (view.draw's hold) made now, as a page drawn is made; false
+  // with none held, or one whose body has not come yet
+  view.load = () => {
+    const box = held;
+    if (!box || typeof box.html !== "string") return false;
+    held = null;
+    page(box.html, 0, box);
+    return true;
+  };
+  // an agent's page on its way: held, or made and not yet loaded (its word not
+  // said since its holder last said it loaded)
+  view.loading = () => view.body.dataset.kind === "html" && (!!held || !!view.page && !loaded(view.page));
   // an agent's page in its sealed frame, inside the holder that keeps the
   // frame from being sent anywhere (MagicBox.holderDoc). each time the page
   // finishes loading it says so with a word only it and the board know
@@ -13427,10 +13511,12 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     if (typeof e.data !== "string") return;
     // a kept page that has loaded is told to go quiet, which it could not hear
     // before it had loaded, and is said to the board, which makes the next one
-    // ahead (hooks.made)
+    // ahead (hooks.made). the page shown is said to the board too, which stops
+    // showing it as on its way (hooks.loaded)
     if (e.data === run.word){
       run.said++;
       if (run !== view.page){ hush(run, true); if (hooks.made) hooks.made(); }
+      else if (hooks.loaded) hooks.loaded();
     }
     // a kept page is out of sight: it has no keys, nothing to scroll and no
     // height the box could take, since it is laid out at none

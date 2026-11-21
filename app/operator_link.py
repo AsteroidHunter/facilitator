@@ -203,13 +203,16 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # page drawn and checked without posting it (/magic/check-page). An agent sets, reads and cancels a
 # scheduled message on its lane's own cards (/schedule, /schedules and
 # /schedule/cancel, which names the card too, so the lane can be read from it
-# and the board refuses a schedule that is on another card), and marks its
-# lane's cards' work done (/work-done), which posts the follow-ups waiting on it
-# (the board lets a follow-up set through here wait on the lane's cards alone),
-# asks for a sound when one of its lane's cards' work is done (/sound, by the
-# card), and reads its lane's reminder history (/schedules/history, which names a card
-# or the lane and is handed the lane, so it answers that lane's events alone,
-# a card deleted for good included). The server's operator lets a claim go
+# and the board refuses a schedule that is on another card), and sets, reads and
+# changes the rules that wait on an event of its lane's cards (/rule, /rules and
+# /rule/cancel, the same way; the board lets a rule set through here wait on the
+# lane's cards alone, and /rules/events, the table of events, is handed the lane
+# and answers the same for any), and says a lane's cards' work is done (/work-done),
+# which the board now answers and ignores, asks for a sound when one of its lane's
+# cards' work is done (/sound, by the card, an alias for a rule on card.settled),
+# and reads its lane's reminder history (/schedules/history and /rules/history, which
+# name a card or the lane and are handed the lane, so they answer that lane's events
+# alone, a card deleted for good included). The server's operator lets a claim go
 # with nothing posted (/release, by the card), as this Mac's does, says that
 # the agent is writing on the card it holds (/agent-typing, by the card), as
 # this Mac's does too, says its agent stopped unexpectedly on one of its lane's cards
@@ -240,6 +243,10 @@ AGENT_ROUTES = {
     ("POST", "/live-work"): "project",
     ("POST", "/sound"): "box",
     ("GET", "/schedules/all"): "project", ("GET", "/schedules/history"): "own",
+    ("POST", "/rule"): "box", ("GET", "/rules"): "box", ("POST", "/rule/cancel"): "box",
+    ("POST", "/rule/pause"): "box", ("POST", "/rule/resume"): "box", ("POST", "/rule/edit"): "box",
+    ("POST", "/rule/snooze"): "box", ("GET", "/rules/all"): "project", ("GET", "/rules/history"): "own",
+    ("GET", "/rules/events"): "own",
     ("GET", "/titles"): "own", ("GET", "/remote/cards"): "cards",
 }
 # the door's own routes, which the gate answers itself

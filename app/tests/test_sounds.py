@@ -1,23 +1,21 @@
-"""A sound when a card's work is done (server.py: POST /sound, POST /work-done,
-and the card turning to the person's turn), driven through the board's own
-application on the board tests/test_schedules.py sets up: m1 and m2 on the
-facilitator lane, m3 on demo's.
+"""A sound when a card's work is done (server.py: POST /sound, and the card turning to the person's turn), driven
+through the board's own application on the board tests/test_schedules.py sets up: m1 and m2 on the facilitator
+lane, m3 on demo's. A finish sound is a rule now, {"on": "card.settled", "do": "sound"} on the card (see events
+and rules, and tests/test_rules.py for the engine): it rings, once, when work on the card has stopped and the
+agent's reply has made it the person's turn, as the operator's lists tell the board (POST /live-work). POST
+/sound is its alias; the agent's /work-done mark arms nothing.
 
-  set       a request is kept on its card and answered; no level is gentle; a
-            different level changes the one kept (its made time stays); the
-            same again is the one kept and saves nothing; off takes it away
-  refused   a page, no card, a card not on the board and a level it does not
-            know each answer in words
-  rings     a mark while the lane holds the card rings at the reply, once; a
-            mark under a live working flag with a reply posted under it rings
-            when the flag drops; a mark when the done note is already the
-            person's turn rings at once; a mark while the person's own words
-            wait rings at the answer; no mark means no ring at the reply
-  once      a second mark or reply rings nothing more, and a reply on a card
-            with no sound changes nothing
-  readings  /props, /links/all, /state and the phone's card carry sound and
-            rang, and the transcript keeps a row of kind sound for each event
-  restart   the request and the ring are read back from the file
+  set       a request is kept on its card as that rule and answered; no level is gentle; a different level
+            changes the one kept (its made time stays); the same again is the one kept and saves nothing;
+            off takes it away
+  refused   a page, no card, a card not on the board and a level it does not know each answer in words
+  rings     it rings once, at the reply, when the turn ends with nothing running; a reply under a worker's
+            green rings when the worker's end hands the turn over; a stopped or cut off worker, a turn
+            with no reply and a card that is not the person's turn ring nothing; /work-done rings nothing
+  once      a second settle rings nothing more, and a reply on a card with no sound changes nothing
+  readings  /props, /links/all, /state and the phone's card carry sound and rang, and the transcript keeps a
+            row of kind sound for each event
+  restart   the rule and the ring are read back from the file
   lanes     a server's agent asks for one on its own lane's cards only
 
     python3 -m unittest tests/test_sounds.py
@@ -41,9 +39,21 @@ except ImportError:
 
 S = ts.S
 operator_link = ts.operator_link
+RUN = "9f2c4e1a7b3d5f60"
 
 
 class Base(ts.Base):
+    def setUp(self):
+        super().setUp()
+        S._live_work.clear()
+        S._settled_ts.clear()
+        S._unsettled.clear()
+        self.seq, self.n = 0, 0
+
+    def tearDown(self):
+        S._live_work.clear()
+        super().tearDown()
+
     def sound(self, box="m1", level=None, who="opus"):
         more = "" if level is None else f"&level={level}"
         return self.agent("POST", "/sound", f"box={box}&agent={who}{more}")
@@ -66,11 +76,32 @@ class Base(ts.Base):
         status, said = self.agent("POST", "/reply", f"box={box}", words)
         self.assertEqual(status, 200, said)
 
+    def live(self, cards=(), turns=(), *facts):
+        """The operator's list for the lane, with the facts it tells in the same call: each fact is (what, state,
+        card[, how])."""
+        events = []
+        for fact in facts:
+            self.n += 1
+            what, state, card, *how = fact
+            events.append({"n": self.n, "card": card, "what": what, "state": state, **({"how": how[0]} if how else {})})
+        self.seq += 1
+        body = {"run": RUN, "seq": self.seq, "cards": list(cards), "turns": list(turns), "events": events}
+        status, said = self.agent("POST", "/live-work", "project=facilitator", json.dumps(body).encode())
+        self.assertEqual(status, 200, said)
+
+    def turn(self, box="m1", reply=True):
+        """A turn on the card as the operator tells it: it starts, the agent answers it and it ends."""
+        self.take(box)
+        self.live((), (box,), ("turn", "started", box))
+        if reply:
+            self.reply(box)
+        self.live((), (), ("turn", "ended", box))
+
     def card(self, box="m1"):
         return S._box(box)
 
     def waiting(self, box="m1"):
-        return S._sound_waiting(self.card(box))
+        return S._sound_rule(self.card(box))
 
     def rang(self, box="m1"):
         return S._sound_rang(self.card(box))
@@ -84,16 +115,23 @@ class Base(ts.Base):
                 out.append(row)
         return out
 
+    def settle(self):
+        """The board's look at the rules that are ready."""
+        return self.tick()
+
 
 class Set(Base):
-    def test_a_request_is_kept_and_answered(self):
+    def test_a_request_is_kept_as_a_rule_and_answered(self):
         status, said = self.sound(level="attention")
         self.assertEqual(status, 200, said)
         self.assertEqual((said["ok"], said["box"], said["added"]), (True, "m1", True))
         self.assertEqual(said["sound"], {"level": "attention", "by": "opus", "made": said["sound"]["made"],
-                                         "marked": None})
-        self.assertEqual(self.saved_card()["sound"]["level"], "attention")
-        self.assertNotIn("sound", self.saved_card("m2"))
+                                         "marked": None, "rule": said["sound"]["rule"]})
+        [rule] = self.saved_card()["schedules"]
+        self.assertEqual((rule["kind"], rule["on"], rule["do"], rule["sound"], rule["card"]),
+                         ("on", "card.settled", "sound", "attention", "m1"))
+        self.assertNotIn("sound", self.saved_card())
+        self.assertNotIn("schedules", self.saved_card("m2"))
 
     def test_no_level_is_gentle(self):
         self.assertEqual(self.sound()[1]["sound"]["level"], "gentle")
@@ -109,17 +147,10 @@ class Set(Base):
         self.later(60)
         status, said = self.sound(level="urgent")
         self.assertEqual((status, said["added"], said["sound"]["level"]), (200, True, "urgent"))
-        self.assertEqual(said["sound"]["made"], first["made"])
-        self.assertEqual(self.waiting()["level"], "urgent")
+        self.assertEqual((said["sound"]["made"], said["sound"]["rule"]), (first["made"], first["rule"]))
+        self.assertEqual(len(self.card()["schedules"]), 1)
+        self.assertEqual(S._sched_sound(self.waiting()), "urgent")
         self.assertEqual([r["event"] for r in self.rows()], ["set", "changed"])
-
-    def test_a_change_after_the_mark_keeps_the_mark(self):
-        self.send()
-        self.sound(level="gentle")
-        self.mark()
-        marked = self.waiting()["marked"]
-        self.assertEqual(self.sound(level="attention")[1]["sound"]["marked"], marked)
-        self.assertEqual(self.waiting()["marked"], marked)
 
     def test_the_same_request_again_is_the_one_kept(self):
         self.sound(level="attention")
@@ -135,7 +166,7 @@ class Set(Base):
         status, said = self.sound(level="off")
         self.assertEqual((status, said), (200, {"ok": True, "box": "m1", "sound": None, "removed": True}))
         self.assertIsNone(self.waiting())
-        self.assertNotIn("sound", self.saved_card())
+        self.assertNotIn("schedules", self.saved_card())
         status, said = self.sound(level="off")
         self.assertEqual((status, said["removed"]), (200, False))
         self.assertEqual([r["event"] for r in self.rows()], ["set", "off"])
@@ -143,7 +174,14 @@ class Set(Base):
     def test_a_card_is_asked_for_by_itself_and_one_card_does_not_hold_anothers(self):
         self.sound(box="m2", level="urgent")
         self.assertIsNone(self.waiting("m1"))
-        self.assertEqual(self.waiting("m2")["level"], "urgent")
+        self.assertEqual(S._sched_sound(self.waiting("m2")), "urgent")
+
+    def test_a_sound_rule_of_another_kind_is_not_the_cards_finish_sound(self):
+        self.agent("POST", "/rule", "box=m1&agent=opus", json.dumps(
+            {"on": "card.renamed", "card": "m2", "do": "sound", "sound": "urgent"}).encode())
+        self.assertIsNone(self.waiting())
+        self.assertEqual(self.sound(level="gentle")[1]["added"], True)
+        self.assertEqual(len(self.card()["schedules"]), 2)
 
 
 class Refused(Base):
@@ -170,140 +208,117 @@ class Refused(Base):
 
 
 class Rings(Base):
-    def test_a_mark_while_the_lane_holds_the_card_rings_at_the_reply_once(self):
+    def test_it_rings_at_the_reply_once_the_turn_ends_with_nothing_running(self):
         self.send()
         self.sound(level="attention")
+        self.live()                                     # the lane's first list
         self.take()
-        status, said = self.mark()
-        self.assertEqual((status, said["sound"]), (200, {"level": "attention", "rang": False}))
-        self.assertIsNone(self.rang())
-        self.assertIsNotNone(S._sound_waiting(self.card())["marked"])
-        self.assertEqual(S._sound_reading(self.card()), {"sound": {"level": "attention", "marked": True}})
+        self.live((), ("m1",), ("turn", "started", "m1"))
         self.reply()
+        self.assertIsNone(self.rang(), "the turn has not ended: no ring at the reply")
+        self.live((), (), ("turn", "ended", "m1"))
+        self.assertEqual(self.card()["schedules"][0]["ready"]["why"], "event")
+        self.assertEqual(self.settle(), 1)
         rang = self.rang()
-        self.assertEqual((rang["level"], rang["at"]), ("attention", self.card()["turn_ts"]))
-        self.assertIsNone(self.waiting())
-        self.assertNotIn("sound", self.card())
+        self.assertEqual(rang["level"], "attention")
+        self.assertIsNone(self.waiting(), "a once rule is let go after it rings")
         self.assertEqual(S._sound_reading(self.card()), {"rang": {"level": "attention", "at": rang["at"]}})
         self.assertEqual([(r["event"], r.get("level")) for r in self.rows()],
                          [("set", "attention"), ("rang", "attention")])
 
-    def test_a_mark_under_a_live_flag_with_a_reply_under_it_rings_when_the_flag_drops(self):
+    def test_a_reply_under_a_workers_green_rings_when_the_workers_end_hands_the_turn_over(self):
         self.send()
         self.sound(level="urgent")
-        self.assertEqual(self.agent("POST", "/working", "box=m1&v=1&agent=opus")[0], 200)
+        self.live()
         self.take()
-        self.assertEqual(self.mark()[1]["sound"], {"level": "urgent", "rang": False})
+        self.live(("m1",), ("m1",), ("turn", "started", "m1"), ("worker", "started", "m1"))
         self.reply()
-        self.assertIsNone(self.rang(), "the reply is held while the flag is up")
-        self.assertEqual(self.waiting()["level"], "urgent")
-        self.assertEqual(self.card()["state"], "deferred")
-        self.assertEqual(self.agent("POST", "/working", "box=m1&v=0&agent=opus")[0], 200)
+        self.assertEqual(self.card()["state"], "deferred", "the reply lands under the green")
+        self.live(("m1",), (), ("turn", "ended", "m1"))
+        self.assertEqual(self.settle(), 0)
+        self.assertIsNone(self.rang(), "the worker still runs")
+        self.live((), (), ("worker", "ended", "m1", "finished"))
+        self.assertEqual(self.settle(), 1)
         self.assertEqual(self.rang()["level"], "urgent")
-        self.assertIsNone(self.waiting())
 
-    def test_a_mark_when_the_done_note_is_already_the_persons_turn_rings_at_once(self):
+    def test_a_card_that_already_is_the_persons_turn_waits_for_its_next_answer(self):
         self.send()
-        self.take()
-        self.reply()
+        self.live()
+        self.turn()
         self.sound(level="gentle")
-        status, said = self.mark()
-        self.assertEqual((status, said["sound"]), (200, {"level": "gentle", "rang": True}))
-        self.assertEqual(self.rang()["level"], "gentle")
-        self.assertIsNone(self.waiting())
-        self.assertEqual([r["event"] for r in self.rows()], ["set", "rang"])
-
-    def test_a_mark_on_a_card_that_is_the_persons_with_no_message_at_all_rings_at_once(self):
-        self.sound()
-        self.assertEqual(self.mark()[1]["sound"], {"level": "gentle", "rang": True})
+        self.live((), ("m1",), ("turn", "started", "m1"))
+        self.live((), (), ("turn", "ended", "m1"))
+        self.assertEqual(self.settle(), 0)
+        self.assertIsNone(self.rang(), "a turn with no new answer settles nothing")
+        self.send(words=b"One more")
+        self.turn()
+        self.assertEqual(self.settle(), 1)
         self.assertEqual(self.rang()["level"], "gentle")
 
-    def test_a_mark_while_the_persons_own_words_wait_rings_at_the_answer(self):
-        self.sound(level="attention")
-        self.send(words=b"One more thing")
-        self.assertEqual(self.mark()[1]["sound"], {"level": "attention", "rang": False})
-        self.assertIsNone(self.rang())
-        self.take()
-        self.assertIsNone(self.rang(), "taking the card is not the answer")
-        self.reply()
-        self.assertEqual(self.rang()["level"], "attention")
-
-    def test_a_mark_while_a_flag_is_up_and_nothing_replied_waits_for_the_reply(self):
-        self.sound(level="gentle")
-        self.assertEqual(self.agent("POST", "/working", "box=m1&v=1&agent=opus")[0], 200)
-        self.assertEqual(self.mark()[1]["sound"], {"level": "gentle", "rang": False})
-        self.assertIsNone(self.rang())
-        self.assertEqual(self.agent("POST", "/working", "box=m1&v=0&agent=opus")[0], 200)
-        self.assertIsNone(self.rang(), "dropping the flag with no reply held turns nothing")
-        self.send()
-        self.take()
-        self.reply()
-        self.assertEqual(self.rang()["level"], "gentle")
-
-    def test_no_mark_means_no_ring_at_the_reply(self):
-        self.send()
-        self.sound(level="urgent")
-        self.take()
-        self.reply()
-        self.assertIsNone(self.rang())
-        self.assertEqual(self.waiting()["level"], "urgent")
-        self.assertEqual(S._sound_reading(self.card()), {"sound": {"level": "urgent", "marked": False}})
-        # the work is marked done later, with the turn already the person's: it rings then
-        self.assertEqual(self.mark()[1]["sound"], {"level": "urgent", "rang": True})
-
-    def test_a_second_mark_or_reply_rings_nothing_more(self):
+    def test_a_stopped_or_cut_off_worker_a_turn_with_no_reply_and_the_work_done_mark_ring_nothing(self):
         self.send()
         self.sound(level="attention")
+        self.live()
         self.take()
-        self.mark()
-        self.reply()
+        self.live(("m1",), ("m1",), ("turn", "started", "m1"), ("worker", "started", "m1"))
+        self.assertEqual(self.mark()[1]["ignored"], True)
+        self.live((), ("m1",), ("worker", "ended", "m1", "stopped"))
+        self.live((), (), ("turn", "ended", "m1"))
+        self.assertEqual(self.settle(), 0)
+        self.assertIsNone(self.rang(), "a turn that ended with no reply and a worker stopped")
+        self.assertEqual(S._sched_sound(self.waiting()), "attention", "the rule waits for the next answer")
+
+    def test_a_second_settle_rings_nothing_more_and_a_reply_with_no_sound_changes_nothing(self):
+        self.send()
+        self.sound(level="attention")
+        self.live()
+        self.turn()
+        self.assertEqual(self.settle(), 1)
         rang = dict(self.rang())
-        status, said = self.mark()
-        self.assertEqual((status, said["sound"]), (200, None))
         self.send(words=b"And again")
-        self.take()
-        self.reply(words=b"Again.")
-        self.mark()
+        self.turn()
+        self.assertEqual(self.settle(), 0)
         self.assertEqual(self.rang(), rang)
         self.assertEqual([r["event"] for r in self.rows()], ["set", "rang"])
+        card = self.card("m2")
+        for field in ("sound", "rang", "schedules"):
+            self.assertNotIn(field, card)
+        self.assertEqual(S._sound_reading(card), {})
 
     def test_asking_again_after_a_ring_is_a_new_request(self):
+        self.send()
         self.sound(level="gentle")
-        self.mark()
+        self.live()
+        self.turn()
+        self.settle()
         first = dict(self.rang())
         self.later(30)
         status, said = self.sound(level="urgent")
         self.assertEqual((status, said["added"], said["sound"]["marked"]), (200, True, None))
         self.assertEqual(self.rang(), first, "the last ring is kept until the next one")
-        self.mark()
+        self.send(words=b"More")
+        self.turn()
+        self.settle()
         self.assertEqual(self.rang()["level"], "urgent")
 
-    def test_a_reply_with_no_sound_changes_nothing(self):
-        self.send()
-        self.take()
-        self.reply()
-        card = self.card()
-        for field in ("sound", "rang"):
-            self.assertNotIn(field, card)
-        self.assertEqual(S._sound_reading(card), {})
-        self.assertEqual(self.mark()[1]["sound"], None)
-        self.assertEqual(self.rows(), [])
-
-    def test_a_sound_marked_then_taken_away_does_not_ring(self):
+    def test_a_sound_taken_away_before_the_turn_ends_does_not_ring(self):
         self.send()
         self.sound(level="urgent")
+        self.live()
         self.take()
-        self.mark()
-        self.sound(level="off")
+        self.live((), ("m1",), ("turn", "started", "m1"))
         self.reply()
+        self.sound(level="off")
+        self.live((), (), ("turn", "ended", "m1"))
+        self.assertEqual(self.settle(), 0)
         self.assertIsNone(self.rang())
         self.assertEqual([r["event"] for r in self.rows()], ["set", "off"])
 
     def test_a_damaged_request_is_none_and_rings_nothing(self):
-        self.card()["sound"] = {"level": "booming", "made": 1.0, "marked": 2.0}
-        self.assertIsNone(self.waiting())
+        self.card()["sound_due"] = "booming"
         self.assertFalse(S._sound_ring(self.card(), 5.0))
-        self.card()["sound"] = {"level": "gentle", "made": "yesterday"}
+        self.card()["schedules"] = [{"id": "r1", "kind": "on", "on": "card.settled", "do": "sound", "text": "",
+                                     "card": "m1", "sound": "booming", "next": 1.0}]
         self.assertIsNone(self.waiting())
         self.card()["rang"] = {"level": "gentle", "at": None}
         self.assertIsNone(self.rang())
@@ -315,26 +330,32 @@ class Readings(Base):
         super().setUp()
         self.send()
         self.sound(level="attention")
+        self.live()
         self.take()
-        self.mark()
+        self.live((), ("m1",), ("turn", "started", "m1"))
+        self.reply()
+
+    def ring(self):
+        self.live((), (), ("turn", "ended", "m1"))
+        self.assertEqual(self.settle(), 1)
 
     def test_props_carries_the_request_then_the_ring(self):
         status, props = self.agent("GET", "/props", "box=m1")
         self.assertEqual(status, 200, props)
         self.assertEqual(props["sound"]["level"], "attention")
-        self.assertEqual((props["sound"]["by"], props["sound"]["marked"] is not None), ("opus", True))
+        self.assertEqual((props["sound"]["by"], props["sound"]["marked"]), ("opus", None))
         self.assertIsNone(props["rang"])
-        self.reply()
+        self.ring()
         props = self.agent("GET", "/props", "box=m1")[1]
         self.assertIsNone(props["sound"])
-        self.assertEqual(props["rang"], {"level": "attention", "at": self.card()["turn_ts"]})
+        self.assertEqual(props["rang"], {"level": "attention", "at": self.rang()["at"]})
         self.assertEqual(self.agent("GET", "/props", "box=m2")[1]["rang"], None)
 
     def test_links_all_carries_them_on_the_cards_it_lists(self):
         self.assertEqual(self.agent("POST", "/link", "from=m1&to=m2&agent=opus")[0], 200)
         row = next(c for c in self.agent("GET", "/links/all")[1]["cards"] if c["id"] == "m1")
         self.assertEqual((row["sound"]["level"], row["rang"]), ("attention", None))
-        self.reply()
+        self.ring()
         row = next(c for c in self.agent("GET", "/links/all")[1]["cards"] if c["id"] == "m1")
         self.assertEqual((row["sound"], row["rang"]["level"]), (None, "attention"))
 
@@ -348,9 +369,9 @@ class Readings(Base):
         for card in readings():
             self.assertEqual(card["sound"], {"level": "attention", "marked": True})
             self.assertNotIn("rang", card)
-        self.reply()
+        self.ring()
         for card in readings():
-            self.assertEqual(card["rang"], {"level": "attention", "at": self.card()["turn_ts"]})
+            self.assertEqual(card["rang"], {"level": "attention", "at": self.rang()["at"]})
             self.assertNotIn("sound", card)
         # a card with neither carries neither field
         for card in (next(b for b in self.page("GET", "/state")[1]["boxes"] if b["id"] == "m2"),
@@ -361,7 +382,7 @@ class Readings(Base):
     def test_the_readings_carry_the_level_and_whether_marked_and_nothing_more(self):
         card = next(b for b in self.page("GET", "/state")[1]["boxes"] if b["id"] == "m1")
         self.assertEqual(sorted(card["sound"]), ["level", "marked"])
-        self.reply()
+        self.ring()
         card = next(b for b in self.page("GET", "/state")[1]["boxes"] if b["id"] == "m1")
         self.assertEqual(sorted(card["rang"]), ["at", "level"])
 
@@ -371,7 +392,7 @@ class Readings(Base):
                 return self.page("GET", path, query)[1]
             return asyncio.run(ts.ask(self.app, "GET", path, query, b"", ts.PAGE_READ, server=("127.0.0.1", S.BRIDGE_PORT)))[1]
         held = {path: read(path, "since=") for path in ("/state", "/m/state")}
-        self.reply()
+        self.ring()
         for path, first in held.items():
             lean = read(path, f"since={first['rev']}&delta={first['epoch']}")
             cards = {b["id"]: b for b in lean["boxes"]}
@@ -380,21 +401,24 @@ class Readings(Base):
             self.assertNotIn("sound", cards["m1"], path)
 
     def test_a_card_with_a_request_is_not_an_empty_card(self):
-        self.assertIn("sound", S._DISCARD_KEEPS)
+        self.assertIn("schedules", S._DISCARD_KEEPS)
 
 
 class Restart(Base):
-    def test_the_request_and_the_ring_are_read_back(self):
+    def test_the_rule_and_the_ring_are_read_back(self):
         self.send()
         self.sound(level="urgent")
-        self.take()
-        self.mark()
-        waiting = dict(self.waiting())
+        self.live()
+        waiting = json.loads(json.dumps(self.waiting()))
         S._state = {}
         S._load()
         self.assertEqual(self.waiting(), waiting)
         self.assertIsNone(self.rang())
-        self.reply()
+        S._live_work.clear()
+        self.seq = 0
+        self.live()
+        self.turn()
+        self.assertEqual(self.settle(), 1)
         rang = dict(self.rang())
         S._state = {}
         S._load()
@@ -422,7 +446,7 @@ class Lanes(Base):
     def test_a_servers_agent_asks_for_a_sound_on_its_own_lanes_cards_only(self):
         status, said = self.door("POST", "/sound", "box=m3&level=attention&agent=claude")
         self.assertEqual((status, said["sound"]["level"]), (200, "attention"), said)
-        self.assertEqual(self.waiting("m3")["level"], "attention")
+        self.assertEqual(S._sched_sound(self.waiting("m3")), "attention")
         for box in ("m1", "m2", "nope"):
             self.assertEqual(self.door("POST", "/sound", f"box={box}&level=urgent")[0], 403, box)
             self.assertEqual(self.door("POST", "/sound", f"box={box}&level=off")[0], 403, box)
@@ -441,11 +465,11 @@ class Lanes(Base):
         self.door("POST", "/sound", "box=m3")
         self.assertIn("demo", S._lane_heard)
 
-    def test_a_servers_agent_marks_its_card_and_it_rings(self):
+    def test_a_servers_agents_mark_rings_nothing(self):
         self.door("POST", "/sound", "box=m3&level=urgent&agent=claude")
         status, said = self.door("POST", "/work-done", "box=m3&agent=claude")
-        self.assertEqual((status, said["sound"]), (200, {"level": "urgent", "rang": True}), said)
-        self.assertEqual(self.rang("m3")["level"], "urgent")
+        self.assertEqual((status, said["ignored"]), (200, True), said)
+        self.assertIsNone(self.rang("m3"))
 
 
 if __name__ == "__main__":

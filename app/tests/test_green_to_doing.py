@@ -8,8 +8,11 @@ its new section until the work ends.
   flag      the working flag raised (/working v=1) on a card in each section; a
             flag raised on a card already green leaves it where it is
   claim     the lane's claim on a card in each section: a reminder going off,
-            and a message on a card in Done
-  bin       a card that comes back from the Bin under a live flag
+            and a message on a card in Done; the card moves when the claim
+            turns it green, at /ack, so a claim not confirmed yet moves
+            nothing, a press made before the ack is the newer move, and a
+            claim never confirmed leaves the card where it was
+  bin      a card that comes back from the Bin under a live flag
   stays     a card that is not green stays where it is, a reply with no flag
             included; a card whose green ends stays in Doing
   refused   the agent's own /park, /dock and /done with v=1, /close and /delete
@@ -177,7 +180,7 @@ class Base(unittest.TestCase):
         self.assertEqual(status, 200, (path, query, said))
         return said
 
-    def wait(self):
+    def wait(self, ack=True):
         """What the lane's listener is handed, the connection held open until
         the board has answered."""
         async def listen():
@@ -190,6 +193,9 @@ class Base(unittest.TestCase):
                 done.set()
         status, got = asyncio.run(listen())
         self.assertEqual(status, 200, got)
+        # a claim paints its card green once confirmed (server.py: _claim_paints)
+        if ack and got.get("ack"):
+            self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
         return got
 
     def answer(self, got, words=b"Handled it."):
@@ -247,6 +253,18 @@ class Base(unittest.TestCase):
         self.assertTrue(self.saved(bid)[flag])
         self.assertNotIn("move_after", self.saved(bid))
 
+    def assertNotGreenIn(self, bid, flag):
+        """The card stands in the section, not green and with no move, on the
+        Mac's reading and the phone's and as saved."""
+        self.assertEqual((self.section(bid), self.moves(bid)), (flag, []))
+        for read in (self.desk, self.phone):
+            card = read(bid)
+            self.assertTrue(card[flag], read.__name__)
+            self.assertFalse(card["writing"] or card["bg"], read.__name__)
+            self.assertNotEqual(card["state"], "working", read.__name__)
+            self.assertFalse(card["greenTs"], read.__name__)
+        self.assertTrue(self.saved(bid)[flag])
+
     def assertInDoingGreen(self, bid, move):
         self.assertEqual((self.section(bid), self.moves(bid)), ("doing", [move]))
         for read in (self.desk, self.phone):
@@ -283,9 +301,14 @@ class TurnsGreen(Base):
         # going off moves nothing: the card is not green until it is handed out
         self.assertEqual([self.section(bid) for bid in shelved], ["parked", "docked", "done"])
         for _ in shelved:
-            got = self.wait()
+            got = self.wait(ack=False)
             bid = got["box"]
             self.assertEqual(len(got["reminder_messages"]), 1)
+            self.assertNotIn("filed", got)
+            # the claim not confirmed yet has not turned the card green, so it
+            # has not moved it either: the move lands with the green, at /ack
+            self.assertNotGreenIn(bid, shelved[bid][1])
+            self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
             self.assertInDoingGreen(bid, shelved[bid][3])
             self.assertTrue(self.desk(bid)["writing"])
             self.answer(got)
@@ -955,6 +978,42 @@ class Filed(Base):
         self.assertEqual(self.section("m1"), "doing")
         self.assertEqual(self.rows("m1"), ["done", "undone"])
 
+    def reminder_claimed_unconfirmed(self, route):
+        """A reminder goes off on m1, put in the route's section, and the lane
+        claims it without confirming the claim yet."""
+        self.agent("POST", "/schedule", "box=m1&agent=opus",
+                   json.dumps({"text": "Come back to m1", "at": "2026-11-03T10:05"}).encode())
+        self.page("POST", f"/{route}", "box=m1&v=1")
+        self.now += 5 * MINUTE
+        self.assertEqual(S._schedule_tick(), 1)
+        got = self.wait(ack=False)
+        self.assertEqual((got["box"], len(got["reminder_messages"])), ("m1", 1))
+        self.assertNotIn("filed", got)
+        return got
+
+    def test_a_press_before_the_ack_is_the_newer_move(self):
+        got = self.reminder_claimed_unconfirmed("done")
+        self.assertNotGreenIn("m1", "done")
+        # the person files the card elsewhere between the claim and its ack: the
+        # ack turns it green there and leaves their press standing
+        self.page("POST", "/dock", "box=m1&v=1")
+        self.agent("POST", "/ack", f"project=facilitator&token={got['ack']}")
+        self.assertGreenIn("m1", "docked")
+        self.assertEqual(self.rows("m1"), ["done", "dock"])
+
+    def test_a_claim_never_confirmed_moves_nothing_and_the_next_one_does(self):
+        self.reminder_claimed_unconfirmed("park")
+        with S._lock:
+            S._state["ack"]["facilitator"]["ts"] -= S.ACK_GRACE + 1
+            S._release_unacked()
+            S._sweep()
+        self.assertIsNone(S._state["busy"]["facilitator"])
+        self.assertNotGreenIn("m1", "parked")
+        self.assertIn("m1", S._state["inbox"], "the reminder waits for the next claim")
+        got = self.wait()
+        self.assertEqual((got["box"], len(got["reminder_messages"])), ("m1", 1))
+        self.assertInDoingGreen("m1", "unpark")
+
     def test_a_message_written_after_the_card_was_put_away_brings_it_to_doing_for_good(self):
         self.page("POST", "/done", "box=m1&v=1")
         # the page reopens a done card once its message is in; if it never does, the card is still Done here
@@ -1052,7 +1111,7 @@ class Filed(Base):
     def test_a_hand_off_taken_back_leaves_the_card_where_it_was_put(self):
         self.file_after_writing("m1", "done")
         filed_at = self.saved("m1")["done_ts"]
-        self.wait()
+        self.wait(ack=False)
         # the claim was never confirmed: after the grace the card goes back to the queue, in its section
         with S._lock:
             S._state["ack"]["facilitator"]["ts"] -= S.ACK_GRACE + 1

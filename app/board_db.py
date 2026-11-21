@@ -46,7 +46,7 @@ STEPS = (
     --             edited, paused, resumed or snoozed; for ended: ran out,
     --             cancelled, work done, awaited card deleted or card deleted;
     --             empty for set and answered
-    --   reminder  its id (r7); kind once, every or after (a follow-up)
+    --   reminder  its id (r7); kind once, every, after (a follow-up) or on (a rule)
     --   box, lane the card it is on, and that card's lane then
     --   actor     who acted: the agent's name, or board for the board's own clock
     --   text      its words then

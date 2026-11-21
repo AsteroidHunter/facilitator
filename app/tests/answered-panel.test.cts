@@ -1006,6 +1006,56 @@ test("a sent bubble whose second line is blank is cut at three lines, and dissol
   assert.equal(context.fitAnswered(panel), false, "a second look changed the bubble");
 }));
 
+test("a sent bubble holds its words below an attachment: a space above the first line is inside the cut and counted", () => shown(() => {
+  // an attachment's margin runs out through the stack, so the first line stands 8px below the cut's top and
+  // the words after its blank line stand at 48 where, measured from the stack, they would be read at 40
+  const line = 20, lift = 8;
+  const { context, panel, clip } = sentShown(["Invented-report.pdf\n\nthe words"], [lift, lift + 40], { line });
+  panel.querySelector(".answstack")!.rect = { top: lift, bottom: lift + 60 };
+  clip.rect = { top: 0, bottom: 60 };
+  context.fitAnswered(panel);
+  assert.equal(panel.classList.contains("more"), false, "words below the attachment were taken for a long batch");
+  const ink = lift + 40 + line - (line - line * 6 / 7) / 2;
+  assert.ok(parseFloat(stopOf(panel)) >= ink - 1, `the cut stands at ${stopOf(panel) || "the sheet's 60px"}, above the foot of the words at ${ink}`);
+}));
+
+test("a long sent bubble below an attachment shows the line its cut runs through whole, down to that line's foot", () => shown(() => {
+  // the attachment's margin stands every line 8px off the sheet's line steps, so the three-line cut at 60
+  // runs through the middle of the words' first line, 48 to 68, and sliced its letters under the dissolve
+  const line = 20;
+  const long = sentShown(["Invented-report.pdf\n\nInvented words wrapped onto three lines"], [8, [48, 68, 88]], { line });
+  assert.equal(long.panel.classList.contains("more"), true, "the words past the cut were not marked");
+  assert.equal(gapOf(long.panel), true, "the air under the attachment did not deepen the cut");
+  assert.equal(stopOf(long.panel), "68px", "the cut slices the words' first line");
+  assert.equal(long.context.fitAnswered(long.panel), false, "a second look changed the bubble");
+  // a line with less than half of itself above the cut stays under it, and the line above is the last shown
+  const deep = sentShown(["Invented-report.pdf\nInvented words wrapped onto two lines"], [12, [32, 52]], { line });
+  assert.equal(gapOf(deep.panel), false);
+  assert.equal(stopOf(deep.panel), "32px", "a line mostly past the cut was shown, or the line above it sliced");
+  // a picture the cut runs through is its preview: the cut stands where the sheet puts it
+  const pic = sentShown(["Invented caption"], [180], { line });
+  const img = element("img");
+  img.rect = { top: 8, bottom: 168 };
+  pic.panel.querySelector(".answmsg")!.appendChild(img);
+  pic.context.fitAnswered(pic.panel);
+  assert.equal(pic.panel.classList.contains("more"), true);
+  assert.equal(stopOf(pic.panel), "", "the picture's preview was moved");
+}));
+
+test("on the Mac board's scaled stage a sent bubble is measured in the sheet's pixels, so its foot is not cut off", () => shown(() => {
+  // the stage drawn at three quarters of its size: the screen's pixels are three quarters of the sheet's,
+  // while the sheet's cut and its line are counted in its own, and two lines stand whole
+  const line = 20, scale = .75;
+  const { context, panel, clip } = sentShown(["Invented line a\nInvented line b"], [0, line * scale], { line: line * scale });
+  context.line = line; sheetLine = line;
+  clip.rect = { top: 0, bottom: 2 * line * scale, width: 300 * scale };
+  const natural = context.getComputedStyle;
+  context.getComputedStyle = (node, pseudo) => node === clip ? { ...natural(node, pseudo), width: "300px" } : natural(node, pseudo);
+  context.fitAnswered(panel);
+  assert.equal(panel.classList.contains("more"), false, "two lines were taken for a long batch");
+  assert.equal(stopOf(panel), "", `the bubble was cut at ${stopOf(panel)}, short of its two lines`);
+}));
+
 test("a blank second line and a third with nothing past it is shown whole: nothing is hidden, so nothing is cut or faded", () => shown(() => {
   const { context, panel, clip } = sentShown(["Invented line a\n\nInvented line c"], [0, 42]);
   assert.equal(gapOf(panel), true, "a blank second line did not deepen the cut");

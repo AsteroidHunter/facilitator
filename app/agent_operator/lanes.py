@@ -339,17 +339,36 @@ it, or the threshold was raised, which clears it at once for a running agent and
 at the next look for one picked up again. The safe moment is the first moment
 after that when nothing of the agent runs, by the test going off uses
 (Orchestrator._nothing_running) with no quiet time, workers running and their
-own steps left out (they are brought to a close first, below), and with nothing waiting
-for the lane on the board: it is looked for at the top of each listen call,
-after the agent model setting, where a listen call that does not wait first
-asks the board whether it hands the lane a card now, and GET /unread whether
-anything else waits for it (the board hands a lane one card at a time, so a
-card sent during a turn waits until that turn's reply lands, and holds a card
-back for a few seconds after each message while the person may be writing
-more); a card or a reminder that waits came before the moment and goes to the
-conversation as any card does. No listen call is ever cut for the moment: the
-board may be handing it the lane's next card at that instant, which would then
-wait out the board's 90 seconds for a confirmation and come after the moment.
+own steps left out (they are brought to a close first, below). Cards and
+reminders waiting for the lane do not hold it back: once a handoff is due, the
+next moment when the agent's turn has ended and nothing of the agent runs is the
+safe moment, however much waits on the board, so a person writing on cards
+never keeps a due handoff from going ahead (an agent just started is first
+handed a card, the one that started it or the one a crash or a restart hands
+it again, and the moment is looked for from that turn's end). A turn already
+running is never cut: the handoff waits for it to end. It is looked for at the
+top of each listen call, after the agent model setting, and no listen call is
+opened for it, since that would hand the old conversation a waiting card; the
+waiting cards and reminders stay on the board and the new conversation takes
+them after the handoff. The board hands a lane one card at a time, so a card
+sent during a turn waits until that turn's reply lands, and it would hand that
+card the instant the reply lands to the listen call open then: so while a
+turn runs holding its card's claim, the listen calls hand over no card (take=0
+on /wait) and only keep the turn's claim, unless a request for the person's OK
+or its answer waits, since that answer comes as a claim (_claims_owed), and
+only for an agent whose turns end while its workers go on (the Claude agent
+taking background subagents, Codex): one that holds a turn open for a worker
+until the next card comes is handed its cards as before.
+Whatever else runs (a background command, a process one started, a worker,
+steps owed to a card, a result being posted) leaves the listen calls handing
+cards over as any, since its end does not come with a turn's. The
+usage report that makes a conversation due comes as its turn ends: the listen
+call open then, made before, is cut (_judge), which is safe while the lane
+holds the turn's claim, as the board hands no card until its reply lands, so
+the end of the turn that made it due is already the moment. A board
+from before take=0 hands the card over all the same, and the moment comes at
+the end of that card's turn. No listen call is ever cut for the
+moment: the board may be handing it the lane's next card at that instant.
 Instead, once a handoff can go ahead (HANDOFF_GOES_AHEAD), the listen calls of
 a due conversation wait HANDOFF_LISTEN seconds at most, so the loop looks again
 soon after the agent's work ends. From the safe moment the lane takes no card:
@@ -437,8 +456,10 @@ file is at the path, not a link, UTF-8 text, not empty and at most
 HANDOFF_DOC_MOST bytes; the record then says written, with the path and never
 the text. Otherwise the handoff rolls back: the record says due again with the
 try counted, the agent takes cards again, and the handoff is tried again at its
-next safe moment, once something of the agent has run since, so a failing
-handoff is tried once per stretch of work and never in a loop of its own; there
+next safe moment, once something of the agent has run since and the lane's cards
+that waited when it rolled back are all taken (Orchestrator._catch_up), so a
+failing handoff is tried once per stretch of work, never in a loop of its own,
+and never leaves the person's cards one per try; there
 is no limit to the tries, and the count stays in the record and the log. It
 stops being due only when the conversation is due no more (its agent compacts
 it, or the threshold is raised above it). A record an earlier operator left at
@@ -830,6 +851,15 @@ nothing. The operator's end tells every lane's list empty (close_all), and after
 restart of the board the next poll's connection tells every list again
 (live_resend).
 
+What the board's rules hear. The same call carries the rules' facts, so there is no
+second report: the cards a turn of the agent is open on (Orchestrator.live_turns),
+and each time a worker or a turn on a card started or ended, one fact with the next
+n of the lane (work_event, kept at most WORK_KEPT until a board takes them, and
+told at once, the sender being woken). A worker is reported as started once its
+card is known (_report_workers: the card the agent named for it, else its turn's),
+as ended when it ends (a stop as stopped; a pause is none), and as cut off when the
+agent is ended with it running (end). The board makes each fact once, by its n.
+
 Several messages in one turn. Claude Code can take several waiting messages
 into one model turn, or a message into a turn that runs, and the Claude agent
 then ends each earlier turn as the next message is taken in, with no result of
@@ -994,6 +1024,9 @@ LIVE_SETTLE = 1.0               # seconds a card must stay off its lane's list b
                                 # ended, so the instants between one holder of the card and the next show nothing
 LIVE_FLUSH = 5.0                # seconds at most a turn's end waits for the board to be told of work it started
                                 # (Lanes.live_flush), so its reply is never posted before the card turns green
+WORK_KEPT = 200                 # facts for the board's rules (work_event) kept for a board that cannot be reached:
+                                # the most one /live-work message may carry (the board's LIVE_EVENTS_MAX)
+WORK_ID_MAX = 200               # characters of a worker's id or name in one fact, as the board takes it
 LIVE_CLOSE = 3                  # seconds each empty list told at the operator's end may take (Lanes.close_all)
 RESULT_WAIT = 10                # seconds a hand-over waits for a result post on its card that is under way
 STOPPED = ("stopped", "killed")     # how a worker someone stopped ends (acp.TASK_ENDS): nothing is posted for it
@@ -1048,7 +1081,7 @@ INTRO = """You are the Facilitator orchestrator for the project "{project}" (boa
 - Your last message in a turn is your reply to the card. The operator posts it for you after it checks for new words, so write it as the reply should show on the card: complete, and understood without the question. A message that opens by naming the cards in your turn can share the turn with them: your last message is posted only on the last card, so answer each other card with its own reply call.
 - Post a reply yourself only for a card that is not this turn's. A card you answered yourself is not answered again. When a worker you started ends, what you write about it is posted on the card it was started for. Right before you start a subagent, name the card it is for with one call, the runbook's POST /worker-card, so its results go there whichever card you are answering.
 - A message marked "typed in the small card" gets a reply of at most 100 words.
-- The rules for a reply, and the two calls that post one yourself, are in the section "Agents the operator starts" of the Facilitator runbook, app/RUNBOOK.md in the Facilitator folder. The facilitator skill's scripts/onboard.py inspect names the board and its key file.
+- The rules for a reply, and the two calls that post one yourself, are in the sections "Agents the operator starts" and "Replies" of the Facilitator runbook, app/RUNBOOK.md in the Facilitator folder. The facilitator skill's scripts/onboard.py inspect names the board and its key file.
 {naming}
 
 The first card for you follows. Answer it by these rules."""
@@ -1483,7 +1516,11 @@ class Orchestrator:
         self._handoff_lock = threading.Lock()   # one judge of the auto-handoff rule at a time (_judge)
         self._settling = threading.Lock()       # held while going off or a handoff's safe moment is decided
         self._looked = False            # the listen loop took the safe moment of a due handoff, and nothing ran since
-        self._held_back = False         # at its last look for the moment, something waited for the lane all the same
+                                        # ("late": it took it for workers past their time, _winding_late)
+        self._handed_one = False        # a card was handed to the agent since it started (_hand_over)
+        self._backed = False            # a doc try rolled back since the safe moment was last taken (_handoff_back)
+        self._catch_up = 0              # cards still to take before a due handoff is tried again: those that waited
+                                        # when a doc try rolled back (_moment)
         self._moment_said = False       # the log says the safe moment came, since the conversation became due
         self._handoff_skips = set()     # why a handoff did not start, as the log said, since the conversation became due
         self._moved_from = None         # the folder this conversation was last told of, while its project's folder has
@@ -2095,6 +2132,7 @@ class Orchestrator:
         hand.workers = workers
         with self._handed_lock:
             self._open_hands.add(hand)
+        self._work_event("turn", "started", card)
         self.owner.record.start_turn(self.lane, card)
         self._live()
         try:
@@ -2140,6 +2178,7 @@ class Orchestrator:
         hand.recorded = False
         with self._handed_lock:
             self._open_hands.add(hand)
+        self._work_event("turn", "started", card)
         try:
             turn = self._prompt(hand, hand.text)
         except acp.AcpError as problem:
@@ -2222,17 +2261,24 @@ class Orchestrator:
         while not self.stopping.is_set():
             if not self._follow():
                 return      # it ended: the agent model setting asks for the other agent
-            # a due handoff whose safe moment may have come: a listen call that does not wait asks the
-            # board first whether a card or a reminder waits for the lane, which this conversation takes;
-            # with none, this is the safe moment (_moment)
-            wait, near = self._listen_wait()
+            # a due handoff whose safe moment may have come (_listen_wait): the agent's turn has ended and
+            # nothing of it runs, so no listen call is opened, which would hand this conversation a waiting
+            # card; the cards stay on the board for the new conversation (_moment). While the turn whose end
+            # is that moment runs, holding its card's claim, the listen calls hand over no card (take)
+            wait, near, take = self._listen_wait()
+            if near:
+                if not self._moment():
+                    return      # it ended: its handoff went ahead
+                continue
             with self._handed_lock:
                 keep = self._kept[1] if self._kept is not None else None
             try:
-                claim = cards.take_card(self.api, self.lane, self.name, wait, keep=keep)
+                claim = cards.take_card(self.api, self.lane, self.name, wait, keep=keep, take=take)
                 fails = 0
             except cards.Cut:
-                continue    # cut for the agent model setting (nudge): it is taken before the next call
+                # cut for the agent model setting (nudge), taken before the next call, or as the conversation
+                # became due (_judge), whose next call hands over no card
+                continue
             except cards.BoardError as problem:
                 if self.stopping.is_set():
                     return
@@ -2241,15 +2287,14 @@ class Orchestrator:
                 self.stopping.wait(BACKOFF[min(fails, len(BACKOFF) - 1)])
                 fails += 1
                 continue
-            if claim is None and near:
-                if self._lane_waits():
-                    # a card or a reminder waits for the lane, held back a moment (the person may be
-                    # writing more): it came before the moment, so the next listen call waits for it
-                    self._held_back = True
-                    continue
-                if not self._moment():
-                    return      # it ended: its handoff went ahead
-                continue
+            if self._catch_up:
+                # the cards that waited when a doc try rolled back, taken before the next try (_listen_wait):
+                # one fewer for each card taken, and none once a call with no claim held finds nothing waiting
+                if claim is not None:
+                    self._catch_up -= 1
+                    self._looked = False        # its turn runs: the next moment may come at its end
+                elif keep is None:
+                    self._catch_up = 0
             if claim is not None and not self._claim_taken(claim):
                 return      # the agent is going off: the card was let go
             try:
@@ -2500,6 +2545,7 @@ class Orchestrator:
         if lead:
             text = lead + "\n\n" + text
         with self._handed_lock:
+            self._handed_one = True     # a due handoff's moment is looked for from this turn's end on (_listen_wait)
             self._handings += 1
             mine = self._handed[card] = self._handings
             if claim.get("ack"):
@@ -2507,6 +2553,7 @@ class Orchestrator:
             hand = _Hand(claim, mine, text)
             hand.workers = self._carried.pop(card, [])      # the cut-off workers this hand-over tells of
             self._open_hands.add(hand)
+        self._work_event("turn", "started", card)
         self._last_card = card
         self.owner.record.add_card(self.lane, card)
         self.owner.record.start_turn(self.lane, card)
@@ -2575,6 +2622,7 @@ class Orchestrator:
             self._open_hands.discard(hand)
             if self._kept is not None and hand.mine is not None and self._kept[0] == hand.mine:
                 self._kept = None
+        self._work_event("turn", "ended", hand.card)
         self._live()
         self._let_go_if_quiet()
 
@@ -3190,6 +3238,37 @@ class Orchestrator:
         if wake is not None:
             wake(self.lane)
 
+    def _work_event(self, what, state, card, ident=None, how=None):
+        """One fact for the board's rules (events and rules, the top of the board's server.py): a worker or a turn
+        of this agent on card started or ended. It joins the next message of the lane's list of cards with work
+        running (Lanes.work_event), which goes at once. An owner that is no Lanes (a test's) keeps none."""
+        send = getattr(self.owner, "work_event", None)
+        if send is not None and card:
+            ident = ident[:WORK_ID_MAX] if isinstance(ident, str) else None    # a longer one would be refused whole
+            send(self.lane, {"card": card, "what": what, "state": state, "id": ident, "how": how})
+
+    def _report_workers(self):
+        """Tell the board of each worker running that it started, once its card is known: the card the agent named
+        for it, once the board has said so (a worker named for card B is never reported on the card of the turn that
+        started it), else the card of its turn. Called as a worker starts and as each answer of the board to which
+        card the agent named for one comes in, so a worker tied to a card only after its start is reported once
+        tied."""
+        told = []
+        with self._ask_lock:
+            for key, one in self._workers.items():
+                if one.get("reported"):
+                    continue
+                with self._bind_lock:
+                    binding = self._bindings.get(key)
+                if binding is not None and not binding.done.is_set():
+                    continue
+                card = self._card_for(key, one.get("id"), one["tag"], wait=False)
+                if card is not None:
+                    one["reported"] = card
+                    told.append((card, one.get("id") or one.get("name") or str(key)))
+        for card, ident in told:
+            self._work_event("worker", "started", card, ident)
+
     def _live_flush(self):
         """Wait, before a turn's reply is posted, until the board was told of the work the turn started
         (Lanes.live_flush), LIVE_FLUSH seconds at most."""
@@ -3240,6 +3319,15 @@ class Orchestrator:
                         if isinstance(tag, _Hand) and not tag.open())
         live.discard(asking)
         return live
+
+    def live_turns(self):
+        """The cards a turn of this agent is open on now (a hand-over not finished, a message with no claim
+        included), as the board is told them beside the list of cards with work running, for the rules'
+        card.settled. Empty once the agent is ending."""
+        if self.stopping.is_set():
+            return set()
+        with self._handed_lock:
+            return {h.card for h in self._open_hands if not h.finished and h.card}
 
     def live_bindings(self, ends):
         """Wait, until the monotonic time ends at most, for the board to say which card the agent named for each
@@ -3356,6 +3444,7 @@ class Orchestrator:
             self._untell_held(card)     # its _Result holds the card on the list from here
         with self._handed_lock:
             self._open_hands.add(hand)
+        self._work_event("turn", "started", card)
         self.owner.record.start_turn(self.lane, card)
         try:
             turn = self._prompt(hand, hand.text)
@@ -3425,6 +3514,7 @@ class Orchestrator:
                 if binding is not None:
                     binding.done.set()
                     self._live()        # the worker's card is known now (or is its turn's): it joins the list
+                    self._report_workers()
 
     def _bind_one(self, job, task, binding):
         if not self._worker_card_known:
@@ -3521,6 +3611,7 @@ class Orchestrator:
             self._workers[key]["kind"] = info.get("kind") or "task"
         self._record_workers()
         self._live()
+        self._report_workers()
 
     def _record_workers(self):
         """The record's workers: each worker running now, with its card (the
@@ -3567,6 +3658,13 @@ class Orchestrator:
         self._looked = False        # something ran outside the listen loop: a due handoff looks for its moment again
         self._record_workers()
         self._live()        # its card stays on the list while its result waits (below); one stopped leaves
+        if gone is not None and not self.stopping.is_set() and gone.get("reported") != "cut off":
+            # the board's rules hear it: started first if no card was known yet, then ended (a stop is not a finish)
+            card = gone.get("reported") or self._card_for(key, gone.get("id"), gone["tag"], wait=False)
+            ident = gone.get("id") or gone.get("name") or str(key)
+            if not gone.get("reported"):
+                self._work_event("worker", "started", card, ident)
+            self._work_event("worker", "ended", card, ident, "stopped" if status in STOPPED else "finished")
         if gone is not None and gone.get("kind") == "thread":
             return      # a Codex subagent: its result comes through late work (_late), as for any step it started
         if status in STOPPED:
@@ -3941,19 +4039,26 @@ class Orchestrator:
         A record an earlier operator left (stage left, after three tries) is read
         as due first (_left_is_due). Nothing is judged on a report with no
         positive size, and a handoff that is further on than due is left to its
-        own steps."""
+        own steps. A conversation that becomes due while the lane holds the
+        claim of a turn has the listen call open now cut (_listen_wait): the
+        board hands that call no card while the lane holds the claim, and the
+        next one, made while the turn runs, hands over none (take=0), so the
+        end of the turn that made it due is its safe moment."""
         percent = _threshold(self.owner)
         over = _over(use, percent)
         if over is None:
             return
         self._left_is_due()
+        became = False
         with self._handoff_lock:
             marks = self._own().get("handoff")
             stage = marks.get("stage") if isinstance(marks, dict) else None
             if over and stage is None:
                 self._record_own(handoff={"stage": "due", "since": int(now()), "doc": None, "tries": 0})
                 self._looked = self._moment_said = False
+                self._catch_up = 0
                 self._handoff_skips = set()
+                became = True
                 self.owner.note("a handoff is due for lane %s: its conversation is at %d%% of its context window "
                                 "(%d of %d tokens), at or above the auto-handoff threshold of %d%%"
                                 % (self.lane, _percent_of(use), use["used"], use["size"], percent))
@@ -3968,6 +4073,11 @@ class Orchestrator:
                     self.owner.note("a handoff is no longer due for lane %s: the auto-handoff threshold is now "
                                     "%d%%, above the conversation's %d%% of its context window"
                                     % (self.lane, percent, _percent_of(use)))
+        if became:
+            with self._handed_lock:
+                holding = self._kept is not None
+            if holding and self._listening and not self.stopping.is_set():
+                self.api.cut(cards.WAIT_ROUTE)
 
     def _left_is_due(self):
         """A record whose handoff an earlier operator left (stage left, after
@@ -4052,47 +4162,88 @@ class Orchestrator:
         handoff (_listen, then _moment). The moment may have come when a step
         of a handoff waits for it (_handoff_step), nothing of the agent runs
         (looked at only) and the loop has not taken this moment since something
-        last ran (looked): the call then does not wait, so it only asks the
-        board whether it hands the lane a card now. After a look that found
-        something waiting all the same (held back), the next call waits for
-        it. While a step waits for its moment and can go ahead
+        last ran (looked): no listen call is then opened at all, so none hands
+        the conversation a card that waits (cards and reminders waiting for the
+        lane do not hold the moment back). While a step waits for its moment and can go ahead
         (HANDOFF_GOES_AHEAD; for a doc still to be written, in a project where
         it can be: _handoff_places), the calls wait HANDOFF_LISTEN at most, so
         the next look comes soon after the agent's work; no listen call is ever
         cut for it, since the board may be handing it the lane's next card at
-        that instant. Else the call waits as any does."""
+        that instant. Else the call waits as any does. (wait, settles, take):
+        take False while such a step waits and can go ahead, the agent has
+        been handed a card since it started, and a turn of it runs holding its
+        card's claim (kept), for an agent whose turns end of themselves
+        (_turns_end_of_themselves), so that turn's end may be the moment:
+        the call hands over no card (cards.take_card, take=0), which the board
+        would hand it the instant the turn's reply lands, and only keeps the
+        turn's claim; not while a request for the person's OK, or its answer,
+        waits, whose answer comes as a claim (_claims_owed). Whatever else
+        runs (a background command, a process it started, a worker, steps owed
+        to a card, a result being posted) leaves the calls handing cards over
+        as any, since its end does not come with a turn's. After a doc try
+        that rolled back, the cards that waited then are taken first, as any
+        are, before the moment is looked for again (catch_up, _moment). A
+        moment taken for workers past their time (_winding_late) is not taken
+        again for them until something has run."""
         wait = getattr(self.owner, "wait_seconds", WAIT_SECONDS)
         step = self._handoff_step()
         if step is None:
-            self._looked = self._held_back = False
-            return wait, False
+            self._looked = False
+            return wait, False, True
         can = HANDOFF_GOES_AHEAD and (step != "due" or self._handoff_places()[2] is None)
         short = min(wait, HANDOFF_LISTEN) if can else wait
+        if not self._handed_one:
+            # an agent just started takes the card that started it first, and the moment is looked for at its end
+            return short, False, True
+        if self._catch_up:
+            # a doc try rolled back: the cards that waited then go first, each as any card does (_listen), the
+            # calls waiting as long as any, so a card held back while the person may still be writing comes too
+            return wait, False, True
         if not self._nothing_running(hold=False, workers_ok=step == "due"):
-            self._looked = self._held_back = False
-            return short, False
-        if self._looked and not self._winding_late():
-            return wait, False
-        if self._held_back:
-            self._held_back = False
-            return short, False
-        return 0, True
+            self._looked = False
+            with self._handed_lock:
+                kept = self._kept is not None
+            return short, False, not (can and kept and self._turns_end_of_themselves()) or self._claims_owed()
+        if self._looked and (self._looked == "late" or not self._winding_late()):
+            return wait, False, True
+        return 0, True, True
 
-    def _lane_waits(self):
-        """Whether anything waits for the lane on the board (GET /unread, which
-        hands nothing over): a message, a widget's or a reminder, one the board
-        holds back while the person may still be writing included. True when
-        the board does not say."""
+    def _turns_end_of_themselves(self):
+        """Whether the agent's turns end while its workers and background work
+        go on: a client that takes background subagents (the Claude agent's,
+        acp.py), or an agent woken for work that ended after its turn
+        (late_work wake, Codex). Any other may hold a turn open for a worker
+        after posting the card's reply itself, until the next card comes
+        (acp.py), which a listen call handing no card would never bring."""
+        return bool(getattr(self.client, "background_subagents", False)) or self._late_work_wakes()
+
+    def _claims_owed(self):
+        """Whether a request for the person's OK waits, is asked, or has an
+        answer read off the board's state that waits for its claim (_route):
+        its answer comes as a claim on a listen call, which a turn waits on,
+        so the calls hand cards over as any. A request that ended unanswered
+        (ended) leaves no turn waiting: the next words on its card come as the
+        card does."""
+        client = self.client
+        with self._ask_lock:
+            owed = self._asking is not None or bool(self._requests) or bool(self._early)
+        return owed or (client is not None and bool(client.asking()))
+
+    def _waiting_cards(self):
+        """How many of the lane's cards wait on the board now, in its queue
+        (the board's state: queuePos), or 0 when the board does not say."""
         try:
-            status, unread = self.api.call("GET", "/unread", {"project": self.lane}, timeout=30)
+            status, state = self.api.call("GET", "/state", timeout=60)
         except cards.BoardError:
-            return True
-        queued = unread.get("queued") if status == 200 and isinstance(unread, dict) else None
-        return not (_whole(queued) and queued == 0)
+            return 0
+        if status != 200 or not isinstance(state, dict):
+            return 0
+        return sum(1 for box in state.get("boxes") or []
+                   if isinstance(box, dict) and box.get("project") == self.lane and box.get("queuePos"))
 
     def _moment(self):
-        """The safe moment, on the listen thread, once a listen call that did
-        not wait found nothing waiting for the lane (_listen_wait): when a step
+        """The safe moment, on the listen thread, when the loop found it may
+        have come (_listen_wait) and opened no listen call: when a step
         of the handoff still waits for it (_handoff_step: the doc is to be
         written, or the conversation is to end for its doc) and nothing of the
         agent runs (_nothing_running),
@@ -4101,8 +4252,11 @@ class Orchestrator:
         each time the conversation becomes due, and to Lanes.hand_off, on this
         thread; when the handoff does not go ahead the agent takes cards again
         at once (stay_on), and the loop takes this moment no more until
-        something has run. Going off is decided apart from it (_settling).
-        False when the agent ended (its handoff went ahead)."""
+        something has run. When its doc try rolled back (_handoff_back), the
+        lane's cards waiting then are counted (_waiting_cards), and taken
+        before the next try (catch_up, _listen_wait), so a failing doc never
+        leaves the person's cards one per try. Going off is decided apart from
+        it (_settling). False when the agent ended (its handoff went ahead)."""
         if self._handoff_step() is None:
             self._looked = False
             return True
@@ -4112,20 +4266,24 @@ class Orchestrator:
             if not self._nothing_running(workers_ok=self._handoff_step() == "due"):
                 self._looked = False
                 return True
-            self._looked = True
+            self._looked = "late" if self._winding_late() else True
             if not self._moment_said:
                 self._moment_said = True
                 self.owner.note("reached a safe moment for the due handoff of lane %s: nothing of its agent runs"
                                 % self.lane)
             went = False
+            self._backed = False
             try:
                 went = self.owner.hand_off(self)
             finally:
                 if not went:
                     self.stay_on()
-            return not self.stopping.is_set()
+            backed = not went and self._backed
         finally:
             self._settling.release()
+        if backed and not self.stopping.is_set():
+            self._catch_up = self._waiting_cards()
+        return not self.stopping.is_set()
 
     # -- the handoff turn and the doc (see the top of this file)
     def write_handoff(self):
@@ -4479,7 +4637,8 @@ class Orchestrator:
     def _handoff_back(self, since, tries, why):
         """The handoff rolled back: the record says due again (since: when it
         became due), with its tries, so it is tried again at the next safe
-        moment, with no limit to the tries. The conversation goes on; a file the
+        moment, with no limit to the tries, once the cards waiting now are
+        taken (backed, _moment). The conversation goes on; a file the
         turn left is not removed. A switch doc's turn (the marks carry switch)
         puts the handoff back as it was instead (_switch_back)."""
         with self._handoff_lock:
@@ -4492,6 +4651,7 @@ class Orchestrator:
             notes = _notes(self._own().get("handoff"))     # the notes stopped workers left stay named
             self._record_own(handoff={"stage": "due", "since": since, "doc": None, "tries": tries,
                                       **({"notes": notes} if notes else {})})
+        self._backed = True
         self.owner.note("the handoff of lane %s did not go ahead (%s); the conversation goes on, and the handoff "
                         "is tried again at its next safe moment (try %d done)" % (self.lane, why, tries))
 
@@ -4740,7 +4900,14 @@ class Orchestrator:
         the state given, if any. The own program of an agent whose entry says
         end_program_first (Claude Code) is ended before its adapter (see the top
         of this file). Safe to call twice."""
+        with self._ask_lock:
+            cut = [(one.get("reported"), one.get("id") or one.get("name") or str(key))
+                   for key, one in self._workers.items() if one.get("reported") not in (None, "cut off")]
+            for one in self._workers.values():
+                one["reported"] = "cut off"
         self.stopping.set()
+        for card, ident in cut:
+            self._work_event("worker", "ended", card, ident, "cut off")     # a restart is not a finish
         self._live()        # nothing of this agent runs any more: the lane's list becomes empty
         with self._ask_ready:
             self._ask_ready.notify_all()
@@ -5677,6 +5844,9 @@ class Lanes:
         self._live_cv = threading.Condition()
         self._live_run = secrets.token_hex(8)   # made once for each start of the operator, the same for all its lanes
         self._live_send_lock = threading.Lock()     # one list on the wire at a time: each lane's seq rises in the order sent
+        self._work_out = {}             # lane -> the facts for the board's rules (turns and workers that started or
+                                        # ended) not told yet, each with its n (WORK_KEPT at most); told beside the lists
+        self._work_n = {}               # lane -> the n of the last fact made, counted from 1 within this run
         self._live_seq = {}             # lane -> the seq of the last list sent
         self._live_sent = {}            # lane -> the cards of the last list the board took
         self._live_out = {}             # lane -> {card: when it left the list}, told gone once LIVE_SETTLE has passed
@@ -7234,6 +7404,22 @@ class Lanes:
             self._live_gone.discard(lane)       # something of the lane happens: it is running again
             self._live_cv.notify_all()
 
+    def work_event(self, lane, fact):
+        """A turn or a worker of the lane's agent started or ended (an Orchestrator's fact, for the board's rules):
+        it is kept with the next n of the lane and the sender is woken, which tells it beside the lane's list in
+        the same call (POST /live-work, so no second report runs beside it). The newest WORK_KEPT wait at most, for
+        a board that cannot be reached. Never blocks the caller."""
+        with self._live_cv:
+            n = self._work_n[lane] = self._work_n.get(lane, 0) + 1
+            kept = self._work_out.setdefault(lane, [])
+            kept.append({"n": n, **{k: v for k, v in fact.items() if v is not None}})
+            del kept[:-WORK_KEPT]
+            self._live_tick += 1
+            self._live_want[lane] = self._live_tick
+            self._live_dirty.add(lane)
+            self._live_gone.discard(lane)
+            self._live_cv.notify_all()
+
     def live_resend(self):
         """The board may have forgotten every list (it was away, or restarted): the next pass tells every lane's
         list at once, and a lane an older board did not know the route for is tried again. Called where the poll
@@ -7332,6 +7518,7 @@ class Lanes:
             now = time.monotonic()
             with self._live_cv:
                 if lane in self._live_gone and not everyone:
+                    self._work_out.pop(lane, None)
                     self._live_due.pop(lane, None)
                     self._live_done[lane] = marks.get(lane, 0)
                     continue
@@ -7364,7 +7551,10 @@ class Lanes:
                     self._live_due.pop(lane, None)
             wanted = current | held
             changed = sent is None or wanted != sent
-            if not (rounds or (changed and not old)):
+            with self._live_cv:
+                facts = bool(self._work_out.get(lane))
+            # facts go at once to a board that takes them; one that knows no such route hears the rounds alone
+            if not (rounds or ((facts or changed) and not old)):
                 with self._live_cv:
                     self._live_done[lane] = marks.get(lane, 0)
                     self._live_cv.notify_all()
@@ -7375,10 +7565,19 @@ class Lanes:
         """One list on the wire for lane. True when the board took it. A list the board did not take is tried
         again after the usual BACKOFF; a board with no such route is told at the rounds only (one line in the log),
         and one with no such project is left out of the rounds until the lane runs again."""
+        with self._live_cv:
+            facts = list(self._work_out.get(lane, ()))
+        with self._lock:
+            mine = self._running.get(lane)
         try:
-            said, known = self._live_send(lane, wanted)
+            turns = mine.live_turns() if mine is not None else set()
+        except Exception:
+            turns = set()
+        try:
+            said, known = self._live_send(lane, wanted, turns=turns, events=facts)
         except cards.Refused as problem:
             with self._live_cv:
+                self._work_out.pop(lane, None)
                 self._live_gone.add(lane)
                 self._live_sent.pop(lane, None)
                 self._live_due.pop(lane, None)
@@ -7397,6 +7596,14 @@ class Lanes:
             return False
         with self._live_cv:
             self._live_fails.pop(lane, None)
+            # the board took these facts (or does not know them: an older board, which hears of none)
+            if facts:
+                last = facts[-1]["n"]
+                left = [f for f in self._work_out.get(lane, ()) if f["n"] > last]
+                if left:
+                    self._work_out[lane] = left
+                else:
+                    self._work_out.pop(lane, None)
             if not known:
                 told = lane in self._live_old
                 self._live_old.add(lane)
@@ -7414,14 +7621,16 @@ class Lanes:
                       "keep the green (lane %s)" % lane)
         return known
 
-    def _live_send(self, lane, ids, timeout=cards.LIVE_TIMEOUT):
-        """(said, known) of one list for lane, under the next seq."""
+    def _live_send(self, lane, ids, timeout=cards.LIVE_TIMEOUT, turns=None, events=None):
+        """(said, known) of one list for lane, under the next seq, with the cards a turn is open on and the facts
+        for the board's rules when they are given."""
         with self._live_send_lock:
             seq = self._live_seq[lane] = self._live_seq.get(lane, 0) + 1
             board = self._live_boards.get(lane)
             if board is None:
                 board = self._live_boards[lane] = board_of(self, lane)
-            return cards.send_live_work(board, lane, self._live_run, seq, ids, timeout)
+            more = {name: value for name, value in (("turns", turns), ("events", events)) if value is not None}
+            return cards.send_live_work(board, lane, self._live_run, seq, ids, timeout, **more)
 
     def _live_close(self, mine):
         """The operator ends: every lane told an empty list, best effort, one try each and a short wait, so the

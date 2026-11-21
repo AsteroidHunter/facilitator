@@ -4,11 +4,11 @@ For an agent sitting behind the board. Read this cold and start; nothing else is
 
 Facilitator is a board on your Mac for working with Claude Code or Codex agents. Each card is one point of discussion, a thread between you and one agent. Your messages wait in order for the agent of the card's project, and every message and reply is saved on the Mac. The board runs at `http://127.0.0.1:<port>`, where the port is the `port` in `run.config.json`: 8877 on a new install when it is free.
 
-The folder you cloned holds three folders: `app/`, the program (this runbook is in it), `docs/`, the pages that tell people and their agents how to install, set up and use Facilitator, and `data/`, everything the board saves: cards and history (`state.json`, `transcript.jsonl`), `settings.json`, `profile.json`, `run.config.json`, `seed.json`, attachments, logs, magic boxes, the phone's sign-in, the push key and the board's own Python. git ignores `data/`, so none of it is ever committed or pushed. Every file named in this runbook without a folder, such as `run.config.json`, is in `data/`.
+The Facilitator folder holds three folders: `app/`, the program (this runbook is in it), `docs/`, the pages that tell people and their agents how to install, set up and use Facilitator, and `data/`, everything the board saves: cards and history (`state.json`, `transcript.jsonl`), `settings.json`, `profile.json`, `run.config.json`, `seed.json`, attachments, logs, magic boxes, the phone's sign-in, the push key and the board's own Python. git ignores `data/`, so none of it is ever committed or pushed. Every file named in this runbook without a folder, such as `run.config.json`, is in `data/`.
 
 ## Questions about using Facilitator
 
-When someone asks how to install, set up or use Facilitator, read `docs/README.md` in the folder you cloned, open the page it names, answer from that page and name it. Do not answer from memory.
+When someone asks how to install, set up or use Facilitator, read `docs/README.md` in the Facilitator folder, open the page it names, answer from that page and name it. Do not answer from memory.
 
 ## Agents the operator starts
 
@@ -16,7 +16,7 @@ Facilitator's operator starts the agent of every project: on the Mac, the operat
 
 The operator does the listening for you:
 
-- You are handed cards as messages. Each starts with `Card`, the card's id and its title. When the board made the title up, the first line reads `Card ID, named by the board: TITLE`, and you then set a short accurate title in the same turn you answer (see Titles). The line under it, when the board knows any of it, says how time has passed on the card: when the person last wrote there before these words, how many replies were posted after that and when the last one was, when they last opened the card with unread replies, how many, and the time before that, and how many of its replies they have still not opened. It holds facts only; Replies says what they help you judge. Then come the person's words, each marked with how it was typed (`typed in the small card`, `spoken`, `dictated with speech to text`), when it was sent and who sent it. Words typed in the card's widget come next, each marked `Message typed in the card's widget` with the widget's name and the item it is about; answer each in the widget with that item's id (see The magic box). A reminder or follow-up that went off on the card comes after them, marked `Reminder from the board, not the person's words` or `Follow-up from the board, not the person's words`, with the board's line about it, its words and a `Details:` line holding its fields (see When one arrives). A later message that starts with `More came on card` holds words that arrived on the card you are answering. Card ids are for you only: never write one in a reply (see Links between cards).
+- You are handed cards as messages. Each starts with `Card`, the card's id and its title. When the board made the title up, the first line reads `Card ID, named by the board: TITLE`, and you then set a short accurate title in the same turn you answer (see Titles). The line under it, when the board knows any of it, says how time has passed on the card: when the person last wrote there before these words, how many replies were posted after that and when the last one was, when they last opened the card with unread replies, how many, and the time before that, and how many of its replies they have still not opened. It holds facts only; Replies says what they help you judge. Then come the person's words, each marked with how it was typed (`typed in the small card`, `spoken`, `dictated with speech to text`), when it was sent and who sent it. Words typed in the card's widget come next, each marked `Message typed in the card's widget` with the widget's name and the item it is about; answer each in the widget with that item's id (see The magic box). A reminder or a rule that went off on the card comes after them, marked `Reminder from the board, not the person's words` or, for a rule, `Follow-up from the board, not the person's words`, with the board's line about it, its words and a `Details:` line holding its fields (see When one arrives). A later message that starts with `More came on card` holds words that arrived on the card you are answering. Card ids are for you only: never write one in a reply (see Links between cards).
 - Your code name is your model's full id, your effort, the date code of the day your conversation started and a number, such as `claude-opus-5-5-xhigh-irm-15-1`; Codex is named the same way from its own model id (`gpt-6-astra-high-irm-15-1`). The operator gives it to you in your first message, or in a line above your next card when your conversation began before code names, and keeps it for as long as your conversation lasts: a reload, a pick-up and going off keep it, and a handoff starts a new conversation with a new name. The model id is in lower case with every dot or other separator a hyphen (`gpt-6.1-sol` is `gpt-6-1-sol`). The effort is `low`, `medium`, `high`, `xhigh` or `max`, or `default` when your model's own stays. The date code is the months since year 0 in base 36, a hyphen, then the day as two digits: `irm` is November 2026 (18 × 36² + 27 × 36 + 22 = 24,322), so November 15 is `irm-15`. The number counts the conversations of your model's class (opus, sonnet, haiku, fable, astra, sol, ...) on this project that day, from 1, whatever the model's version or effort: a second Opus conversation is `claude-opus-5-5-xhigh-irm-15-2`. That is your real name: the one for the board's calls (`agent=`), your briefs, records and file names. The person is shown a shorter form, your model's class, the day and the number, `opus-15-1`, so in words the person reads, such as a reply or a note, name yourself and your workers by that shown form. A worker you start has its own code name: yours, a slash, then its own name in the same form, made with its own model id, its own effort, the date code of the day it starts and its number among the workers you started, counting from 1, never reusing a number, and carrying on from the highest number already used that day (`claude-opus-5-5-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-1`, shown `opus-15-1/sonnet-15-1`); a worker's own worker is named the same way, one level down. Put a worker's code name on the first line of its brief (`Your code name is claude-opus-5-5-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-1`) and at the start of the call's short description, which is how the operator names it when it tells you of a worker. In a file or folder name write each slash as an underscore (`claude-opus-5-5-xhigh-irm-15-1_claude-sonnet-5-5-xhigh-irm-15-1`). Names given before this form, such as `opus-irm-15-1`, `opus-irm15`, `opus-irm15.2` and `opus-irm15/sonnet-irm15.1`, stay as they are and are accepted everywhere a name is read; the person is shown them in the short form too: `opus-irm-15-1` as `opus-15-1`, `opus-irm15`, the first of its day, as `opus-15-1`, `opus-irm15.2` as `opus-15-2` and `opus-irm15/sonnet-irm15.1` as `opus-15-1/sonnet-15-1`. The operator says your name again in a line above your next card when it changes with your model or effort, when a new day's date code comes, and after your conversation was compacted.
 - You never listen. Do not call `/wait` or `/ack`: the board takes a listen only from the operator, which holds your lane's listen call and confirms every card.
 - Your last message in a turn is your reply to the card. The operator reads `/fresh` first. When new words came, your reply is not posted: the new words reach you as a `More came on card` message, whose first line is followed by a line saying so, and your answer to it must be complete, as it replaces the one not posted. Otherwise the operator posts it for you, so write it as the reply should show on the card, by the rules in Replies. After five rounds of new words, or of replies the board refused, it posts your next reply without reading `/fresh` again; words that came after it reach you as the card again. The operator adds nothing to it except one line for each step auto mode blocked during the turn, the first five named and the rest counted in one line (see below), and, on your first reply only, a line saying you ask before steps that need an OK when auto mode is not available to you.
@@ -53,7 +53,6 @@ The operator does the listening for you:
 - A message marked `typed in the small card` gets a reply of 100 words or fewer; the board refuses a longer one and hands you its words so you can write it again.
 - A message marked `dictated with speech to text` was spoken into the card's reply box and sent as typed words, so a word in it may be misheard. It is held for typing like any typed message, and its reply is not read aloud. Speech to text often mishears words, so read such a message for what the person means. When a word makes no sense, take the likeliest word that fits what they are talking about (for example a misheard "dispatch salvage" for "dispatch a subagent", or "Omnicom" for the Omni card). When a misheard word would change what you do, say which reading you took, or ask in one short line. Never quote a garbled word back as if the person meant it.
 - A card is not handed to you until 3.5 seconds after the person's last change in its typing box or last message on it; a card the person speaks to by voice (its messages come marked `spoken`) is not held and goes out at once. A claim older than 15 minutes that the operator does not keep listening through is taken back, so the operator keeps your turn's claim for as long as the turn runs.
-- Before you go quiet, and between the steps of any follow-up work, you can check whether anything waits on your lane: `GET /unread?project=YOURLANE` answers `{"queued": N, "claimed": M}`, messages still waiting plus messages in the claim the lane holds. It reads only, and is the one call on the Mac that needs no key file.
 
 ## Sending for the person
 
@@ -65,6 +64,7 @@ An agent that puts a message on a card for the person, such as a voice or text a
 - `by` says who sent the message; `via` still says how it arrived. A voice assistant's own message is `via=voice&by=agent`; the person's own spoken words carry `via=voice` and no `by`.
 - The lane's agent is told which messages an agent sent: the card's message marks each one with who sent it, and the answered messages, the transcript and `/thread` keep both fields.
 - On the Mac board and the phone, the message's bubble shows a small robot before its first word, and it never joins a bubble of the person's own messages.
+- An agent may pass `op=ID` on a write (8 to 64 letters, digits, `-` or `_`): a retry under the same id answers from the first try's receipt with `replayed: true` and applies nothing, and the id under another payload is refused with 409; nothing requires it.
 
 ## From a server
 
@@ -74,7 +74,7 @@ A project can live on one of the person's own servers, paired with the board by 
     curl -sS -K ~/.facilitator/operator/lanes/LANE.curl -X POST --data-binary @reply.txt "http://board/reply?box=ID"
 
 - That file holds your lane's own key, which the operator was given for the lane, marked as the operator's, and sends the call on to the board's real address; it is for this account alone. Never print it, copy it or put it, the key or the board's address on a card.
-- Only your own lane answers: `/fresh`, `/unread`, `/create`, `/worker-card`, `/schedules/all` and `/schedules/history` with `project=` your lane, `/titles` on your lane's titles, and `/reply`, `/title`, `/testing`, `/park`, `/doing`, `/context`, the magic box (`/magic`, `/magic/close`, `/magic/reopen`, `/magic/check-page`, and a widget's `/magic/answer` and `/magic/widget`), reminders and follow-ups (`/schedule`, `/schedules`, `/schedules/history`, `/schedule/pause`, `/schedule/resume`, `/schedule/cancel`, `/schedule/edit` and `/schedule/snooze`) and `/work-done` on your lane's cards. A follow-up set from a server waits only on your lane's cards. Everything else, `/state` included, is refused.
+- Only your own lane answers: `/fresh`, `/unread`, `/create`, `/worker-card`, `/rules/all` and `/rules/history` with `project=` your lane, `/titles` on your lane's titles, and `/reply`, `/title`, `/park`, `/doing`, `/context`, the magic box (`/magic`, `/magic/close`, `/magic/reopen`, `/magic/check-page`, and a widget's `/magic/answer` and `/magic/widget`), reminders and rules (`/rule`, `/rules`, `/rules/events`, `/rules/history`, `/rule/pause`, `/rule/resume`, `/rule/cancel`, `/rule/edit` and `/rule/snooze`) on your lane's cards. A rule set from a server waits only on your lane's cards. Everything else, `/state` included, is refused.
 - The `facilitator` command is not on the server. For the magic box, write `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py` in place of `facilitator magic` and the same words after it, for example `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py m12 image --file plot.png`. It sends them to the board with your lane's key, and the box keeps the same rules as on the Mac.
 - When the connection is down a call fails to connect. The card waits and so do the person's messages, which queue on the Mac: keep working, and try the call again a minute later.
 
@@ -102,11 +102,10 @@ A project can live on one of the person's own servers, paired with the board by 
 - Answer only what was asked and stop: no alternatives, warnings or options the person did not raise, no unsolicited offers, no "want me to" tails, no validation preambles.
 - A yes or no question gets a flat yes or no first. Add a scope only for a real exception, and name it; a qualifier such as "for this" on a plain no reads as if a hidden exception exists.
 - When an answer is questioned, check the record or test the claim on a real case, and lead with what that shows. Never open with agreement, and change an answer only when the evidence changes it.
-- Use the person's name, as given when you joined, sparingly: only where it reads naturally, such as a greeting or a sentence that needs it, and never by default in every reply. When you were given none, use no name.
+- Use the person's name, as `onboard.py inspect` gives it, sparingly: only where it reads naturally, such as a greeting or a sentence that needs it, and never by default in every reply. When you were given none, use no name.
 - Say who did the work. "I" is for what you did yourself, such as replying, starting a worker, merging or asking. Work a worker or a review agent does is never "I": the person expects you to hand real work to workers, so an "I" for it reads as if you did it yourself. Tell it as a subagent's work, in words like "I dispatched a subagent on this", "A subagent is looking into it" or "A subagent found that the save button ran twice", and leave the worker's code name out.
 - Work an earlier conversation of this project did is never "I" either, even where its handoff doc tells it that way, since this conversation did not do it. Name that conversation by its code name in the shown form (see Agents the operator starts: its code name is in the line above its handoff doc, and the shown form is the class, day and number from it), as in "opus-14-1 merged the Bloom sounds last night". When you have no code name for it, write "an earlier conversation".
 - A reply posted on a card while work for it runs (a subagent tied to it, or its finished result not posted yet) keeps the card green, and becomes the person's turn when that work ends. The operator keeps that green: raise no flag and lower none.
-- Every card sits in one server-side state and the colour is a pure read of it. A reply posted while the card's work runs lands it in deferred, still green; the turn is handed over when the work ends (see Delegation).
 - A question for the person about work still running on a card, such as a choice a worker needs before it can finish, goes on a question card of its own, so the working card stays green and the question reaches the person at once; a reply posted while the card's work runs stays green until the work ends, and a question in it waits unseen. Make the card in the working card's project, titled with the question in a few words, and post the question on it with `asks for:: [[Exact title of the working card]]` as its first line:
 
       curl -sS -K "$KEY" -X POST --data-binary 'Which sender address?' "http://127.0.0.1:$PORT/create?project=YOURLANE"
@@ -115,8 +114,7 @@ A project can live on one of the person's own servers, paired with the board by 
       The question, complete, as it should show on the card.
       REPLY
 
-  `/create` answers the new card's `id`. Tie no subagent to the question card. The board shows it stepped in under the working card, joined to it by a line, with both at the top of the person's Doing list, and tells their phone, as for any reply waiting on them. Put one question on each question card: a second question while the first is open goes on a second card, which hangs under the same working card. The join ends when the person writes on the question card, whose words then reach you as that card's message (answer there, and carry the answer into the work), and while either card is out of Doing. A question about work that has ended goes in your final reply on the working card itself, and a finding unrelated to the card goes on a new card with no `asks for::` line (see Status changes). The board refuses a reply whose `asks for::` names no other card of your project on the board, and stores nothing.
-- `POST /testing?box=ID&v=1` raises the ready-to-test marker: use it only once a delivered change is actually available for the reader to try, not because a merge is planned or a reply reads as finished. It is refused unless the card is awaiting the reader (a completed reply waits and no job runs), so it never marks active, queued or done work. `v=0` lowers it by hand; the reader answering the card, and close/done, lower it on their own. It only sets the flag: no reply, no claim, no move.
+  `/create` answers the new card's `id`. Tie no subagent to the question card. The board shows it stepped in under the working card, joined to it by a line, raises the working card, with every question card under it, to the top of the person's Doing list while one of those questions waits on them, and tells their phone, as for any reply waiting on them. Put one question on each question card: a second question while the first is open goes on a second card, which hangs under the same working card. The card stays nested after the person answers it: their words reach you as that card's message (answer there, and carry the answer into the work). The two stand apart while either card is out of Doing, and the join ends for good when the question card is marked Done. A question about work that has ended goes in your final reply on the working card itself, and a finding unrelated to the card goes on a new card with no `asks for::` line (see Status changes). The board refuses a reply whose `asks for::` names no other card of your project on the board, and stores nothing.
 - A reply that closes a box carries zero new information, and one that parks a box (`POST /park?box=ID&v=1`) only restates what the card is, what is known and why it waits. Keep-in-mind notes go to an open box or the project docs.
 - While a card is green, your own `/park`, `/dock`, `/done` and `/close` on it are held and made when its green ends: under your claim, once your answer is posted; while its work runs, once that work ends. The person's own moves always go at once, green or not: a card they put in Done, Docked or Deferred while you work on it moves there and stays green there until your work ends.
 - A card the person puts in Done, Docked or Deferred stays there while you answer it, since their press is the newest thing they said about the card. The claim and `/fresh` say so in a `filed` field (`done`, `docked` or `deferred`), and `/reply` answers with the same field when your reply landed on a card in one of those sections. A reply that lands there is easy for the person to miss, so decide each time whether it needs them: a question, a result to look at or a failure does; an answer to a thanks or a goodbye does not. When it needs them, bring the card back to Doing in one call: `POST /doing?box=ID`, before or after your reply, or add `doing=1` to your own reply (`POST /reply?box=ID&doing=1`), where any value but `1` is refused. `/doing` works on a server too. A new message from the person, words typed in the card's widget after it was put away, and a reminder or follow-up bring the card to Doing by themselves; so does work starting for a card that is not green, such as a subagent tied to it, while work starting for a card already green leaves it where the person put it.
@@ -155,7 +153,7 @@ An `html` page in the box, whether a mock, a tuning page, a tool or a widget (be
 #### What the box gives a page
 
 - **A sealed frame.** The page runs its own script in a frame sandboxed with `allow-scripts` and nothing more, sealed off from the board and with no network at all: no fetches, no forms, no outside scripts, styles, pictures, fonts or sounds, no relative file addresses, no pop-ups and no file downloads. IndexedDB throws when touched. Its buttons, fields, sliders and drawings work, on the phone by touch too. Put scripts, styles, pictures and sounds inline (`<script>`, `<style>`, `data:` addresses).
-- **A narrow width.** The box is narrow: on the Mac board a page is laid out between about 205 and 386 pixels wide (386 when the window has room for the box at full size, less as the window narrows). On the phone the box is nine tenths of the screen's width, about 340 pixels on a 390-pixel iPhone. The person can expand the box with the green button at the left of its bar, to nine tenths of the window on the Mac board (about 1300 pixels in a 1440-pixel window) and to the whole screen on the phone, and the page is laid out again at that width. A page wider than the box scrolls sideways inside it, but nobody should have to: see A wide page or a part that scrolls sideways below.
+- **A narrow width.** The box is narrow: on the Mac board a page is laid out between about 205 and 386 pixels wide (386 when the window has room for the box at full size, less as the window narrows). On the phone the box is nine tenths of the screen's width, about 340 pixels on a 390-pixel iPhone. The person can expand the box with the green button at the left of its bar, to nine tenths of the window on the Mac board (about 1300 pixels in a 1440-pixel window) and to the whole screen on the phone, and the page is laid out again at that width. On the Mac board a page wider than the box scrolls sideways inside it, and on the phone the part past the box's edge cannot be reached at all, so make it fit: see A wide page or a part that scrolls sideways below.
 - **Its own height, up to the box's largest.** The box is sized to the page's contents. On the Mac board a page taller than the box scrolls inside it. On the phone the page is laid out at its full height and the whole box scrolls under a finger, so a part set `position: fixed` or `sticky` scrolls away with the rest and never stays in view there.
 - **Loading out of sight.** On the Mac board and on the phone a page may load before its box is shown, unseen and possibly at no size at all, and it stays loaded while its card is off screen (for the last few cards the person has left): it keeps its state and is not loaded again when the card comes back, so do not count on it starting fresh each time its card is opened. Out of sight it makes no sound (its audio plays on muted, and speech stops). It is laid out again as the box takes its size, and again whenever the box is expanded or put back.
 - **Keys and touch.** It cannot focus anything until the person has clicked or typed in it, and if a page or a website takes the keys anyway the board puts them straight back where the person was. On the phone a drag on the page scrolls the box, a quick second tap does not zoom, and nothing can be hovered over.
@@ -349,7 +347,7 @@ Call `/fresh` first, as before a reply, then answer with the same id:
 
 ```
 facilitator magic m12 answer \
-  task-7 - --agent opus <<'A'
+  task-7 - --agent claude-opus-5-5-xhigh-irm-15-1 <<'A'
 Yes. Both come from the save
 button running twice.
 A
@@ -365,7 +363,7 @@ A widget message is the person's words, but even "merge it" typed in a widget is
 
 ## Titles
 
-A card left unnamed gets a made-up name such as "Thistledown Pixie Waltz"; when you claim one, or one whose title only repeats the message, set a brief accurate title as part of answering it: `POST /title?box=ID`, raw text body. Keep titles short enough to sit on one line. Never set one longer than two lines: the card shrinks a title to keep it on two lines, and whatever still does not fit is cut off at the end of the second line and never seen.
+A card left unnamed gets a made-up name such as "Thistledown Pixie Waltz"; when you answer one, or one whose title only repeats the message, set a brief accurate title as part of answering it: `POST /title?box=ID`, raw text body. Keep titles short enough to sit on one line. Never set one longer than two lines: the card shrinks a title to keep it on two lines, and whatever still does not fit is cut off at the end of the second line and never seen.
 
 Omni cards are the one exception: never rename an Omni card. An Omni card is the person's place for random or miscellaneous discussion about existing cards or the state of the project. It is recognised by its title alone, which is exactly `Omni Ticket #N` for a whole number N from 1 up (for example `Omni Ticket #4`); there is no separate flag, and the page shows the same card as "Omni Card #N".
 
@@ -410,9 +408,9 @@ When you start work for a card on a git branch, set the card's branch, and its s
 
 `agent=` names you, as on `/link`. Each is one line of free text, up to 200 characters (write a space as `+`), kept with when it was set and by whom; setting the value it already has changes nothing. The status is your own word and is not the card's section or colour. `GET /props?box=ID` answers the card's `id` (it never changes; the board shows `m12` as 12), `title`, `project` (its lane), `section`, `made`, `changed`, `branch` and `status`. `made` and `changed` are kept on the card in `state.json` and move with every row the board writes about it to `transcript.jsonl`: the time of its create row and of its newest row, so a message, a reply, a rename, a move or a link counts as a change and reading a card does not. A card saved before the board kept them was given both once from the transcript; they no longer depend on it. Times are seconds since 1970, as on `/links`. The branch and the status outlast renames and restarts, wait in the Bin with the card and go when it is deleted for good. The board does not show any of this.
 
-## Reminders
+## Reminders and rules
 
-A reminder is work for an agent to do later or on a repeat. When it is due it goes off: the operator hands it to the card's agent as the card's message, and nothing of it goes on the card. A follow-up goes off when another card's work is marked done instead. A third kind, a sound, goes off on the person's own devices when a card's work is done (see Ask for a sound). The board keeps what happened to every reminder and follow-up for good (see Look back).
+A reminder is work for an agent to do later or on a repeat. A rule waits instead for something the board sees happen: a card created, moved, renamed, replied to or deleted, a branch merged, a worker or an agent's turn started or ended, a card done, or a card settled. When a reminder is due, or the event a rule waits for comes, it goes off: the operator hands it to the card's agent as the card's message, and nothing of it goes on the card. A rule can ring a sound on the person's own devices instead of posting. A follow-up ("when the ACP work is done, start the dots build") is a rule that waits for `card.done`, and a sound for finished work ("ring when this is done") is a rule that waits for `card.settled`. The board sees every event for itself, from its own cards, from git and from the operator, so no one has to announce or mark anything: never tell the board that work is done. The board keeps what happened to every reminder and rule for good (see Look back).
 
 The person never sets these by hand: they ask you in plain words and must be able to trust that it is set and will fire.
 
@@ -421,10 +419,11 @@ The person never sets these by hand: they ask you in plain words and must be abl
 Only when the person asks, for example:
 - "check the phone logs every 3 days"
 - "remind me Friday at 10"
-- "when the ACP work is done, start the dots build" (a follow-up)
-- "play a sound when this task is done" (a sound)
+- "when the ACP work is done, start the dots build" (a rule on `card.done`)
+- "play a sound when this task is done" (a rule on `card.settled`)
+- "tell me whenever a card in this project is merged" (a rule on `branch.merged`)
 
-If the words leave a time open (no time of day, "every few days", "later", or a follow-up with no latest time), ask one short question first.
+If the words leave a time open (no time of day, "every few days", "later", or a rule that posts once with no latest time), ask one short question first.
 
 Write times as the person's local time with no zone offset (such as `-08:00`), like `2026-11-06T10:00`. The board reads them in the person's time zone and moves them with it if it changes. Add an offset only when the person names another zone.
 
@@ -435,7 +434,7 @@ Below, `$B` is the board's address, `http://127.0.0.1:$PORT`, and `agent=` is yo
 ```
 curl -sS -K "$KEY" -X POST \
   --data-binary @- \
-  "$B/schedule?box=m12&agent=claude-opus-5-5-xhigh-irm-15-1" \
+  "$B/rule?box=m12&agent=claude-opus-5-5-xhigh-irm-15-1" \
   <<'JSON'
 {"text":
  "Check 3 days of phone logs for freezes",
@@ -461,83 +460,63 @@ Other shapes:
 - `every` in words: `"2 hours"`, `"day at 9:00 AM"`, `"weekdays at 9:00 AM"`, `"monday, thursday at 2:30 PM"`, at least 5 minutes apart. `"3 days at 9:00 AM"` starts at the next 9:00 AM; add `at` to pick the first time.
 - Anything else as a calendar rule, the kind Google and Apple calendars use (RFC 5545 RRULE): `"FREQ=MONTHLY;BYDAY=-1FR;BYHOUR=9;BYMINUTE=0"` is the last Friday of each month at 9:00 AM.
 - An end, only if the person gave one: `"until": "2026-12-01"` (to the end of that day) or `"count": 5`.
-- A sound, only if the person asked for one when the reminder goes off ("ring the urgent sound when it comes"): `"sound": "gentle"`, `"attention"` or `"urgent"`, the levels of Ask for a sound, and `gentle` when they name none. With no `sound` the reminder rings nothing. It rings once, in place of the usual chime, when your reply to that reminder reaches the person, wherever a finished task's sound plays (see Ask for a sound); a repeat rings for each of its posts you answer, and a post you snooze rings only when it comes back and you answer it. The answer and the listings show it as `"sound"`. Asking again with another `sound` changes the reminder already kept (`"added": false`), and `null` takes it away. A follow-up carries no sound: a sound for a card's finished work is asked with `POST $B/sound`. Never set one unasked.
+- A sound, only if the person asked for one when the reminder goes off ("ring the urgent sound when it comes"): `"sound": "gentle"`, `"attention"` or `"urgent"`, and `gentle` when they name none. With no `sound` the reminder rings nothing. It rings once, in place of the usual chime, when your reply to that reminder reaches the person, on every Facilitator page open: the Mac board whether its window is in front or behind, and the phone while the app is open on screen and has been tapped since it was opened, where it follows the silent switch. A repeat rings for each of its posts you answer, and a post you snooze rings only when it comes back and you answer it. The answer and the listings show it as `"sound"`. Asking again with another `sound` changes the reminder already kept (`"added": false`), and `null` takes it away. Never set one unasked.
 
 A refusal says in words what to fix. If a call failed on the way, send it again: the board keeps the same request once and answers `"added": false`.
 
-### Set a follow-up
+### Set a rule
 
-Set it on the card it posts on. `after` is the card whose work it waits on. `latest` is when to say that work is still not done; it is required, so ask if the person gave none. Here the dots card is m20 and the ACP card m12:
+Set it on the card it posts on or rings for, with `POST $B/rule?box=ID&agent=NAME` and a body with `on`, the event to wait for. `GET $B/rules/events` lists every event with the filters it takes. The usual ones:
+- `card.done`: the card's work is done. For a card with a branch, that is its branch merged into the project's main line (the branch the project's folder has checked out). A branch belongs to a card when its name holds the card's id as a whole word (`m12` in `v0/m12-acp-work`) or when you set the card's `branch` property to it (see Card properties), so name a card's branch after it. A card closed with its branch unmerged is not done: it was probably dropped. For a card with no branch, it is the person moving the card to Done.
+- `card.settled`: work on the card has stopped and your reply is in, so the card is the person's turn. It never comes for a worker that was stopped or cut off, and it comes once for each answer.
+- `branch.merged`, `card.created`, `card.moved`, `card.renamed`, `card.replied`, `card.property`, `card.deleted`, `widget.message`, `worker.started`, `worker.ended`, `turn.started` and `turn.ended`, each for the card named in `card`.
+
+A follow-up that posts once the ACP card (m12) is done, set on the dots card (m20), where `latest` is when to say that card is still not done, required for a rule that posts once, so ask if the person gave none:
 
 ```
 curl -sS -K "$KEY" -X POST \
   --data-binary @- \
-  "$B/schedule?box=m20&agent=claude-opus-5-5-xhigh-irm-15-1" \
+  "$B/rule?box=m20&agent=claude-opus-5-5-xhigh-irm-15-1" \
   <<'JSON'
 {"text": "Start the dots build",
- "after": "m12",
+ "on": "card.done",
+ "card": "m12",
  "latest": "2026-11-20T17:00"}
 JSON
 ```
 
-It posts once the ACP card's work is marked done. If `latest` passes first, it posts that it is still waiting and keeps waiting. If the ACP card is deleted, it posts that instead.
-
-If the answer's `after.done` is not null, that work was already marked done once, and the follow-up waits for the next mark. Ask the person whether to start now.
-
-### Ask for a sound
-
-Only when the person asks for a sound when a task finishes ("play a sound when this is done", "ring when the build finishes", "make it an urgent sound"). A sound is not a reminder: it posts nothing to any card and nothing is handed to an agent.
-
-Pick the level the person names, and when they name none, do not ask: it is `gentle`.
-- `gentle`: a task finished. The default.
-- `attention`: it needs you.
-- `urgent`: something failed or is blocked.
-
-Set it on the card whose task it is, even when the person asks from another card. Here the card is m12:
+A sound for finished work, set on the card whose work it is, even when the person asks from another card:
 
 ```
 curl -sS -K "$KEY" -X POST \
-  "$B/sound?box=m12&level=attention&agent=claude-opus-5-5-xhigh-irm-15-1"
+  --data-binary @- \
+  "$B/rule?box=m12&agent=claude-opus-5-5-xhigh-irm-15-1" \
+  <<'JSON'
+{"on": "card.settled", "do": "sound", "sound": "attention"}
+JSON
 ```
 
-The answer:
+Pick the level the person names, and when they name none, do not ask: it is `gentle`. `gentle` is a task finished, `attention` is it needs you, `urgent` is something failed or is blocked. It posts nothing and hands nothing to an agent; it rings once when its event comes, as the card turns to the person, in place of the reply chime. `transcript.jsonl` keeps a row of kind `sound` for each ring, and `GET $B/props?box=ID` shows `rang`, the last ring (`level` and `at`).
 
-```
-{"ok": true, "box": "m12", "added": true,
- "sound": {"level": "attention",
-  "by": "claude-opus-5-5-xhigh-irm-15-1", "made": 1794700800.2,
-  "marked": null}}
-```
+The other fields: `card` is an id, or `"any"` for any card of this card's project (this card when left out); `"repeat": true` goes on after the first time; `"do": "sound"` rings instead of posting; `to`, `name`, `value`, `widget`, `by`, `into` and `how` filter the event (`card.moved` takes `to` and `by`, `worker.ended` takes `how`: `finished`, `stopped` or `cut off`); `"if": {"section": "done", "status": "ready", "branch": "*"}` checks the event's card (`*` for any value, `""` for none). The answer has `words`, the rule in the board's own words: read it back to confirm what you set. Several events that come before the rule is looked at make one post, and what comes while its last post is unanswered waits and posts once you answer it. A rule whose post you are answering never fires on what your own turn did, no rule fires more than three links down a chain of rules, and a rule that posts more than 10 times in an hour pauses itself and says so.
 
-A card holds one request. Asking again with another level changes the level (`"added": true`), asking with the same level changes nothing (`"added": false`), and `level=off` takes it away (`"sound": null, "removed": true`).
-
-It rings once, when the card's work is marked done and the reply saying so reaches the person. So mark the card's work done (see Mark a card's work done) when, and only when, that task is done, before its done note reaches the person: while you still hold the card, before your reply, or, when the note is posted while the card's work still runs, before that work ends. It then rings as the note lands, in place of the reply chime. If the card is already the person's turn when you mark it, it rings at once, apart from the reply. A reply with no mark rings nothing.
-
-It plays in place of the reply chime for that moment, on every Facilitator page open: the Mac board whether its window is in front or behind, and the phone while the app is open on screen and has been tapped since it was opened, where it follows the silent switch. The speaker on the Mac board's top bar mutes it on both. Nothing plays where no page is open, and it does not ring again later.
-
-`GET $B/props?box=ID` shows `sound` (waiting for the mark and the reply) and `rang` (the last ring, `level` and `at`). `transcript.jsonl` keeps a row of kind `sound` for each set, change, off and ring.
-
-Once the board answers `"ok": true`, let the person know in your own words, in a natural conversational tone, that the chime is set, which sound it is, and when it will play.
-
-If the board refused, say it is not set and why.
-
-Never set one unasked, and never mark work done to make a sound ring.
+A refusal says in words what to fix. If a call failed on the way, send it again: the board keeps the same request once and answers `"added": false`.
 
 ### Tell the person
 
-Only after the board answers `"ok": true`, confirm in plain words: what will happen, the first times from `upcoming` (never your own sums), any end, and the card by title. For example:
+Only after the board answers `"ok": true`, confirm in plain words: what will happen, the first times from `upcoming` (never your own sums) for a reminder, or the board's `words` for a rule, any end, and the card by title. For example:
 
 "Set: every 3 days at 9:00 AM this card gets a reminder to check the phone logs for freezes. First Thu Nov 5, then Sun Nov 8 and Wed Nov 11, until you say stop."
 
-When the answer carries `"sound"`, mention the chime naturally in the same confirmation, in your own words: which sound it is, and that it plays when the reminder's reply reaches them.
+"Set: when the ACP card is done (its branch merged, or you move it to Done), this card gets 'start the dots build'. If that has not happened by Fri Nov 20, 5:00 PM, you hear that it is still waiting."
 
-"Set: when the ACP work is marked done, this card gets 'start the dots build'. If it is not done by Fri Nov 20, 5:00 PM, you hear that it is still waiting."
+When the answer carries `"sound"`, or the rule rings, mention the chime naturally in the same confirmation, in your own words: which sound it is, and that it plays when the reminder's reply reaches them or when the work is done.
 
-If `upcoming` does not match what they asked, fix it with an edit before you reply. If the board refused, say it is not set and why. Leave ids out.
+If `upcoming` does not match what they asked, fix it with an edit before you reply; if a rule's `words` do not, cancel it and set it again. If the board refused, say it is not set and why. Leave ids out.
 
 ### When one arrives
 
-It comes as the card's message, after any words of the person's, marked `Reminder from the board, not the person's words` (or `Follow-up from the board, not the person's words`), with its `line`, its words and a `Details:` line holding its fields. The board keeps it on the claim as:
+It comes as the card's message, after any words of the person's, marked `Reminder from the board, not the person's words` (for a rule, `Follow-up from the board, not the person's words`), with its `line`, its words and a `Details:` line holding its fields. The board keeps it on the claim as:
 
 ```
 "reminder_messages": [
@@ -550,31 +529,31 @@ It comes as the card's message, after any words of the person's, marked `Reminde
 ]
 ```
 
-`text` is its words as they were set, and `line` says which reminder it is, when it was due and when it comes next. Its other fields: `late` (seconds), `skipped`, `missed`, `next` (null after the last), `snoozed`, who set it (`by`) and when (`made`), and for a follow-up `followUp` (`"done"`, `"late"` or `"deleted"`), `after` (the card it waited on: for a card of one of the person's servers, its title as it was when the follow-up was set, since the server can rename its cards at any time; a follow-up set before that title was kept names the card by its id) and `markedBy` (for work marked done through a server's door, the name the person gave that server when pairing it). `/fresh` never hands one over: one that goes off on a card you hold comes to you as that card's next message.
+`text` is its words as they were set, and `line` says which reminder it is, when it was due and when it comes next. Its other fields: `late` (seconds), `skipped`, `missed`, `next` (null after the last), `snoozed`, who set it (`by`) and when (`made`). A rule's post has `followUp` (`"event"`, `"late"`, `"deleted"` or `"flood"`), `on` and `card` (what it waits for), and for `"event"` the event that came as `event` (or `events` and a `count` when several came together), with its `type`, `subject` (the card), `time`, `actor` (`person`, an agent's name, `operator`, `git` or `board`) and `data` (the card's `title`, and for a merge the `branch`, `into` and `commit`). For a card of one of the person's servers, only the event's `to` and `how` reach you, since the server can name its cards anything. `/fresh` never hands one over: one that goes off on a card you hold comes to you as that card's next message.
 
-- Handle its text as the person's own request. It is their go for that work, not for fixes the work turns up. Nothing of it shows on the card, so your reply is all the person sees: reply on the card with what was done and found, in full. Until you reply, its later times are skipped. A card in Done, Docked or Deferred moves to Doing the moment the reminder is handed to you and stays there, so the person sees what you did about it.
+- Handle its text as the person's own request. It is their go for that work, not for fixes the work turns up. Nothing of it shows on the card, so your reply is all the person sees: reply on the card with what was done and found, in full. Until you reply, a repeat's later times are skipped. A card in Done, Docked or Deferred moves to Doing the moment the reminder is handed to you and stays there, so the person sees what you did about it.
 - `skipped` above 0 means earlier times did not go off because the last one sat unanswered. `missed` means the board was off or the Mac asleep. Cover the whole gap since the last run, and say that runs were missed.
-- A follow-up's `"late"`: say the work it waits on is still not marked done, and ask whether to keep waiting (edit `latest`) or cancel. `"deleted"`: say it will never fire.
+- A rule's `"late"`: say what it waits for has still not happened, and ask whether to keep waiting or cancel it and set another. `"deleted"`: say the card it waited on was deleted and it will never fire. `"flood"`: the rule went off more than 10 times in an hour and paused itself; tell the person and ask whether to resume it (`POST $B/rule/resume`) or cancel it.
 
-If you are busy and it is not urgent, snooze it before you reply (it must still be unanswered), then reply one line saying when it comes back:
+If you are busy and it is not urgent, snooze a reminder before you reply (it must still be unanswered), then reply one line saying when it comes back:
 
 ```
 curl -sS -K "$KEY" -X POST \
   --data-binary '{"for": "2 hours"}' \
-  "$B/schedule/snooze?id=r7&box=m12"
+  "$B/rule/snooze?id=r7&box=m12"
 ```
 
-Or `{"until": "2026-11-05T15:00"}`. A repeat keeps its own times, so a snooze to or past its next time is refused. A follow-up's still-waiting post cannot be snoozed: edit its `latest`.
+Or `{"until": "2026-11-05T15:00"}`. A repeat keeps its own times, so a snooze to or past its next time is refused. A rule waits on an event and cannot be snoozed.
 
 ### Change or stop one
 
-`GET $B/schedules?box=ID` lists a card's, `GET $B/schedules/all?project=YOURLANE` your lane's. Add `&upcoming=N&from=DATE&to=DATE` for more times.
+`GET $B/rules?box=ID` lists a card's reminders and rules, `GET $B/rules/all?project=YOURLANE` your lane's. Add `&upcoming=N&from=DATE&to=DATE` for more times.
 
-`POST $B/schedule/pause`, `/schedule/resume`, `/schedule/cancel` or `/schedule/edit`, each with `?id=ID&box=ID`. An edit's body holds only what changes (`null` clears `at`, `every`, `until`, `count` or `sound`; `sound` takes `gentle`, `attention` or `urgent`); a follow-up changes only `text` and `latest`. Confirm the result as above.
+`POST $B/rule/pause`, `/rule/resume` or `/rule/cancel`, each with `?id=ID&box=ID`. `POST $B/rule/edit?id=ID&box=ID` changes a reminder: its body holds only what changes (`null` clears `at`, `every`, `until`, `count` or `sound`; `sound` takes `gentle`, `attention` or `urgent`). A rule is not edited: cancel it and set another. Confirm the result as above.
 
 ### Look back
 
-`GET $B/schedules/history?box=ID` lists what happened to a card's reminders and follow-ups, newest first, kept for good, a card deleted since included; `project=YOURLANE` in place of `box=` lists your lane's. Add `&id=r7` for one reminder's, and `&limit=N` (50 unless given, at most 500); when the answer says `"more": true`, ask again with `&before=` and the `before` it gave. Each event:
+`GET $B/rules/history?box=ID` lists what happened to a card's reminders and rules, newest first, kept for good, a card deleted since included; `project=YOURLANE` in place of `box=` lists your lane's. Add `&id=r7` for one's, and `&limit=N` (50 unless given, at most 500); when the answer says `"more": true`, ask again with `&before=` and the `before` it gave. Each event:
 
 ```
 {"seq": 41, "at": "2026-11-05T09:00:12-08:00",
@@ -586,18 +565,7 @@ Or `{"until": "2026-11-05T15:00"}`. A repeat keeps its own times, so a snooze to
  "source": "live"}
 ```
 
-`event` is `set`, `fired` (`outcome` `on time`, `late`, `skipped` or `missed`), `answered` (the agent replied to the claim that handed it over), `changed` (`edited`, `paused`, `resumed` or `snoozed`) or `ended` (`ran out`, `cancelled`, `work done`, `awaited card deleted` or `card deleted`). `by` is who acted, `board` for the board's own clock. `reminder` is the whole reminder as it stood then, as `/schedules` shows it, and `details` what that event alone says, such as when it was due, the `line` the agent was handed, or what an edit changed (`fields`, `before`). `source` is `backfill` for an event the board read back from what it kept before the history; those carry only what that told. Answer the person's questions about past reminders from it.
-
-### Mark a card's work done
-
-When the work a card asked for is finished, mark it as you post its done note, even if the card stays open:
-
-```
-curl -sS -K "$KEY" -X POST \
-  "$B/work-done?box=m12&agent=claude-opus-5-5-xhigh-irm-15-1"
-```
-
-Only this fires the follow-ups waiting on that card and rings a sound the person asked for on it (see Ask for a sound); closing the card does not. Marking twice is harmless. Never mark work that was dropped or is half done: the follow-up's `latest` catches that.
+`event` is `set`, `fired` (`outcome` `on time`, `late`, `skipped` or `missed`), `answered` (the agent replied to the claim that handed it over), `changed` (`edited`, `paused`, `resumed`, `snoozed` or `carried over`) or `ended` (`ran out`, `cancelled`, `event came`, `awaited card deleted` or `card deleted`). `by` is who acted, `board` for the board's own clock. `reminder` is the whole reminder or rule as it stood then, as `/rules` shows it, and `details` what that event alone says, such as when it was due, the `line` the agent was handed, the `event` that fired a rule, or what an edit changed (`fields`, `before`). `source` is `backfill` for an event the board read back from what it kept before the history; those carry only what that told. Answer the person's questions about past reminders and rules from it.
 
 ### Never
 
@@ -614,20 +582,15 @@ Only this fires the follow-ups waiting on that card and rings a sound the person
 
 Follow the current host's permission rules and the user's authorization in this session. A board card does not override a host restriction. A step auto mode blocked gets its line from the operator (see Agents the operator starts). Do not infer permission for pushes or destructive operations merely from these operating instructions.
 
-## Restarts
-
-- A restart re-queues claimed-but-unanswered messages. Expect duplicate deliveries; answer a repeated message with the same full answer, since a short reply would hide the real one.
-- A stop is graceful: open requests get three seconds to finish, and the operator's listen call is answered at once and asks again once the board is back.
-
 ## Real work
 
-Real work ships from boxes: delegate bounded builds and scans when delegation is available and authorized, and report results in the ordering box. Build only on a clear go: a reproducible bug report, or the person's pick from options you offered, is one; a described problem, a question, a short reaction or thinking aloud gets an answer instead. When a request leaves out a detail that would change what gets built, ask for it in one line before starting; when the detail has an obvious default, use it and don't ask. Weigh a worker's report before relaying it: decide the obvious choices yourself, drop caveats that change nothing, and check its conclusions against their sources and what the person saw. When a check disagrees with what the person saw, suspect the check; for what the board showed earlier, read `transcript.jsonl`, which keeps every event with its time. Follow the actual session's authorization for pushes and destructive operations. After work is finished and verified, stage and commit its changes when authorized.
+Delegate bounded builds and scans. Build only on a clear go: a reproducible bug report, or the person's pick from options you offered, is one; a described problem, a question, a short reaction or thinking aloud gets an answer instead. When a request leaves out a detail that would change what gets built, ask for it in one line before starting; when the detail has an obvious default, use it and don't ask. Weigh a worker's report before relaying it: decide the obvious choices yourself, drop caveats that change nothing, and check its conclusions against their sources and what the person saw. When a check disagrees with what the person saw, suspect the check; for what the board showed earlier, read `transcript.jsonl`, which keeps every event with its time. Follow the actual session's authorization for pushes and destructive operations. After work is finished and verified, stage and commit its changes when authorized.
 
 If the answer can be found, in documentation, source code, the board's own files or a reliable web source, find it before answering. Never answer with "not known", a guess or speculation about something findable. If finding it takes more than a quick lookup, start a research worker and reply only that a subagent is checking; the answer comes when it is verified. When delegation is not available or authorized, do that research yourself before answering.
 
 ## Delegation
 
-You normally delegate substantive bounded work and stay responsible for the card, unless the person asks you to do the work directly or the current host does not authorize delegation. You may do quick lookups and run simple commands yourself; anything that turns into real digging, such as reading code or logs to find a cause, or into a change goes to a worker. Sort by the shape of the job before starting; a misjudged job need not be handed off halfway through. Answer a card within moments: tie the worker to its card with `/worker-card` (see Agents the operator starts), start the worker and post your note that work went to a worker; never hold a card while setting work up. A question for the person that comes up while a card's work runs goes on a question card (see Replies), not in a reply posted while the work runs.
+You normally delegate substantive bounded work and stay responsible for the card, unless the person asks you to do the work directly or the current host does not authorize delegation. You may do quick lookups and run simple commands yourself; anything that turns into real digging, such as reading code or logs to find a cause, or into a change goes to a worker. Sort by the shape of the job before starting; a misjudged job need not be handed off halfway through. Answer a card within moments: tie the worker to its card with `/worker-card` (see Agents the operator starts), start the worker and end your turn with a note saying a subagent is on it; never hold a card while setting work up. A question for the person that comes up while a card's work runs goes on a question card (see Replies), not in a reply posted while the work runs.
 
 A worker's brief opens with its code name on its first line (`Your code name is claude-opus-5-5-xhigh-irm-15-1/claude-sonnet-5-5-xhigh-irm-15-1`; see Agents the operator starts), and the call's short description starts with it. Every worker brief carries six parts: the goal as one checkable sentence, with the person's request quoted word for word and neither narrowed nor widened; full context, since the worker starts knowing nothing; boundaries, what it must not touch and which neighboring work is someone else's; the output contract, the exact shape coming back; proof, the worker verifies its own work before reporting, with a check sized to the change (a driven browser or equivalent for what a person sees); and the house rules (plain words, no em dashes, no signatures, never restart the server, delete any probe box after use). Quality test: a stranger with no history could do the job right from the brief alone. Size the worker to the change too: a word or colour swap goes to a quick worker that runs only its own test.
 
@@ -642,11 +605,11 @@ Before merging, the review agent looks beyond the files the change edits, at wha
 
 It changes nothing outside the job's own files. It lists each thing it finds in its report, and the person decides what gets changed.
 
-The operator keeps a card green for exactly as long as work for it runs: your turn on it, every subagent tied to it (see Agents the operator starts), and a finished subagent's result until it is posted. You raise no flag and lower none; `/working` changes nothing now. Work you do yourself for a card inside a turn on another card, such as committing its code, does not turn it green: give it to a subagent tied to that card. Green means exactly the machine's two green states: working (claimed now, or that card's work running) and deferred (the same, with a reply already waiting to become the person's turn when the work ends).
+The operator keeps a card green for exactly as long as work for it runs: your turn on it, every subagent tied to it (see Agents the operator starts), and a finished subagent's result until it is posted. You raise no flag and lower none. Work you do yourself for a card inside a turn on another card, such as committing its code, does not turn it green: give it to a subagent tied to that card. Green means exactly the machine's two green states: working (claimed now, or that card's work running) and deferred (the same, with a reply already waiting to become the person's turn when the work ends).
 
 A card that turns green comes to Doing: the moment your claim or its work starting turns a card in Done, Docked or Deferred green, the board moves it to Doing, and it stays there when the green ends. The person's own choice is the exception: a card they put away after their last message stays there when your claim takes that message, and a card they move while it is green moves at once and stays green in its new section until the work ends. Either way, decide when you post whether your reply needs them (see Replies).
 
-Green is the operator's record, not yours: each time the cards with work running change, and every 30 seconds, it sends the board the whole list, so a lost message is mended by the next, and when the operator stops, its cards leave green. When `GET /limits` shows numbers, check it while workers run; near a limit, start no new worker and pause the running ones.
+Green is the operator's record, not yours: each time the cards with work running change, and every 30 seconds, it sends the board the whole list, so a lost message is mended by the next, and when the operator stops, its cards leave green. When `GET /limits` shows numbers, check it while workers run; at 98 percent start no new worker; at 99 stop the running ones at a clean point, with their work committed.
 
 ## Lane routing
 

@@ -300,6 +300,19 @@
   // there. It stands ahead of the agent's own styles, which may still say
   // otherwise
   const TAPS = "<style>*{touch-action:manipulation}</style>";
+  // the phone lays the page out as tall as it says it is and scrolls the box
+  // over it (magicView's hooks.tall), so the page has nothing of its own to
+  // scroll. What it says is where its words and pictures end (PAGE_HEIGHT),
+  // short of a last margin under them, so the page stood a few pixels taller
+  // than its frame and scrolled in it, and on the iPhone a drag over the page
+  // went to those few pixels, stretched past them and sprang back, and the box
+  // never moved. The page is held still in its frame, every drag over it
+  // scrolls the box, and only that blank margin is cut. Not even sideways: a
+  // page wider than the phone's box is refused by the check (judge), and a
+  // part wide on purpose scrolls in its own frame (BASE). It wins over the
+  // agent's own styles, since a page that asks its root to scroll would
+  // bring the stuck box back
+  const STILL = "<style>html{overflow:hidden!important}</style>";
   // a widget's page (an html box its agent named a widget) talks with the
   // board in plain JSON objects, JSON-RPC 2.0's shape, over the same channel:
   // a request {jsonrpc, id, method, params} is answered once with {jsonrpc, id,
@@ -691,8 +704,8 @@ addEventListener('load', () => setTimeout(() => {
   // scrolls and says its keys for control+S (PAGE_SCROLL); the Mac's box asks
   // for it. tall: the page says its height, Escape and the kind of each key
   // (PAGE_TRAIL) and nothing more, for the phone's drawer, which lays the page
-  // out that tall and scrolls the box, and keeps a second tap from zooming
-  // (TAPS). widget: the page is a widget and is given its way to talk with the
+  // out that tall and scrolls the box, holds the page still in its frame
+  // (STILL) and keeps a second tap from zooming (TAPS). widget: the page is a widget and is given its way to talk with the
   // board (WIDGET), after the word, so the word is said first on load. every page with a word goes quiet while the board
   // keeps it out of sight (PAGE_HUSH)
   // options: store, what the board kept of the page last time ({local, fields},
@@ -708,7 +721,7 @@ addEventListener('load', () => setTimeout(() => {
     const kit = word ? '<script>(() => { const KEPT = ' + JSON.stringify(kept).replace(/</g, "\\u003c") + '; ' + PAGE_KIT + ' })()</script>' +
       (options && options.check ? '<script>(() => { const W = ' + W + '; ' + PAGE_CHECK + ' })()</script>' : "") : "";
     return '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + PAGE_POLICY + '">' +
-      '<meta name="referrer" content="no-referrer">' + (sized ? CALM : tall ? TAPS : "") + BASE + '<script>' + KEYS_GUARD + ZOOM_GUARD + '</script>' + hello + kit +
+      '<meta name="referrer" content="no-referrer">' + (sized ? CALM : tall ? TAPS + STILL : "") + BASE + '<script>' + KEYS_GUARD + ZOOM_GUARD + '</script>' + hello + kit +
       String(html == null ? "" : html);
   }
   // the page may still send its own frame to another address, carrying
