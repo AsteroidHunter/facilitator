@@ -84,7 +84,7 @@ def agent_class(name) -> str:
 # a version that knows it, and a model the pin does not know is not offered: a
 # saved value naming one is Default (picked), on the board and the operator.
 # Fable 5.2 came in Claude Code 2.1.321 (its CHANGELOG), which SDK 0.3.321 carries
-# and claude-agent-acp 0.102.0 is the first adapter on (0.109.0 is pinned now)
+# and claude-agent-acp 0.102.0 is the first adapter on (0.109.1 is pinned now)
 MODELS = (
     ("claude-fable-5-2", "claude", "Fable 5.2", "fable", "0.3.321"),
     ("claude-opus-5-5", "claude", "Opus 5.5", "opus", None),

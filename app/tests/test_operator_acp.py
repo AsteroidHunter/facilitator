@@ -897,7 +897,7 @@ def _gone(pid):
 
 
 # the twelve phrases the Claude SDK's usage-limit errors start with (USAGE_LIMIT_ERROR_PREFIXES, sdk.d.ts line
-# 10748 of claude-agent-sdk 0.3.328), as the pinned adapter (claude-agent-acp 0.109.0) passes them after
+# 10786 of claude-agent-sdk 0.3.330), as the pinned adapter (claude-agent-acp 0.109.1) passes them after
 # "Internal error: "
 CLAUDE_PREFIXES = ("You've hit your", "You've reached your", "You're out of usage credits",
                    "Your org is out of usage \u00b7 add funds to continue",

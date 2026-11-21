@@ -479,10 +479,10 @@ class Entry(unittest.TestCase):
         self.assertEqual(entry["env"], {"INITIAL_AGENT_MODE": "agent", "NO_BROWSER": "1"})
         package = agents.HERE / entry["package"]
         pinned = json.loads((package / "package.json").read_text())["dependencies"]
-        self.assertEqual(pinned, {"@agentclientprotocol/codex-acp": "2.8.0"})
+        self.assertEqual(pinned, {"@agentclientprotocol/codex-acp": "2.9.0"})
         lock = json.loads((package / "package-lock.json").read_text())["packages"]
-        self.assertEqual(lock["node_modules/@agentclientprotocol/codex-acp"]["version"], "2.8.0")
-        self.assertEqual(lock["node_modules/@openai/codex"]["version"], "0.170.0")
+        self.assertEqual(lock["node_modules/@agentclientprotocol/codex-acp"]["version"], "2.9.0")
+        self.assertEqual(lock["node_modules/@openai/codex"]["version"], "0.171.0")
         self.assertTrue(lock["node_modules/@openai/codex-darwin-arm64"]["optional"])
         self.assertFalse((package / ".npmrc").exists())
         self.assertEqual(agents.CHOICE, ("claude", "codex"))
