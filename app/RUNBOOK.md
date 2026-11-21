@@ -511,7 +511,7 @@ Only after the board answers `"ok": true`, confirm in plain words: what will hap
 
 When the answer carries `"sound"`, or the rule rings, mention the chime naturally in the same confirmation, in your own words: which sound it is, and that it plays when the reminder's reply reaches them or when the work is done.
 
-If `upcoming` does not match what they asked, cancel it and set it again before you reply. If the board refused, say it is not set and why. Leave ids out.
+If `upcoming` does not match what they asked, fix it with an edit before you reply; if a rule's `words` do not, cancel it and set it again. If the board refused, say it is not set and why. Leave ids out.
 
 ### When one arrives
 
