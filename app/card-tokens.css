@@ -158,9 +158,14 @@
    never jumps, at nine tenths of the spinner's size (a four character clock then
    fits the seat, ten characters at the seat's own width cannot), and spills
    evenly into the gaps on either side when it has more characters. its ink is the
-   app's working green, the one a working card wears. a change between frame and
-   clock fades out, swaps and fades in, on the spinner's own fade (.swapping) */
-.cardspin.timed{color:var(--green)}
+   app's working green, the one a working card wears. in doing the off sun's seat,
+   a white square at the off fade, is drawn over the spinner, which veils a frame
+   to the tone it has always had but would veil a clock's green to a pale one, and
+   only its middle where a longer clock reaches past the seat, so the clock is
+   lifted over that seat and reads the app's green whole in every section. a
+   change between frame and clock fades out, swaps and fades in, on the spinner's
+   own fade (.swapping) */
+.cardspin.timed{color:var(--green); z-index:1}
 .cardspin.timed::before{width:auto; font-size:calc(var(--cardspin-s) * .9); line-height:var(--cardspin-s); height:var(--cardspin-s); font-variant-numeric:tabular-nums}
 .cardspin.swapping{opacity:0}
 .topbar > .cardspin{grid-area:sun; place-self:center}

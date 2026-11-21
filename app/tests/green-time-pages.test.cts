@@ -388,11 +388,11 @@ test("the Mac board and the phone both draw it from the shared files", () => {
 });
 
 // ---- the time in the card's top bar ------------------------------------------------------
-// a time is wider than a chip's seat, so it never stands on one. the bar is checked in a
-// browser against the pictures (every section, 1360, 900 and 390 wide); what is held here is
-// the sheet's own rules, which the pictures depend on: the time ends at the bar's first column,
-// every rule that seats a spinner on a chip or hides a chip's mark leaves a timed spinner out,
-// and the time reads in one tone
+// the clock stands exactly where the frame does, in the sun's seat in Doing and on its own
+// section's off chip elsewhere. the bar is checked in a browser against the pictures (every
+// section, the Mac and the phone); what is held here is the sheet's own rules, which the
+// pictures depend on: no rule seats a clock anywhere else, every rule that hides a chip's mark
+// hides it under a clock too, and the clock reads the app's green whole, over the off seat
 const SHEET = read("card-tokens.css");
 // the sheet's rules, as [selector, declarations]; the sheet has no nested blocks in this part
 const rules: [string, string][] = [...SHEET.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)]
@@ -405,7 +405,7 @@ const rule = (selector: string) => {
 
 test("a timed spinner stands exactly where the frame does, and hides the chip's mark as the frame does", () => {
   assert.equal(rule(".topbar > .cardspin"), "grid-area:sun; place-self:center");
-  assert.equal(rules.filter(([sel]) => /\.cardspin\.timed/.test(sel) && /grid-area|place-self|position/.test(sel)).length, 0,
+  assert.equal(rules.filter(([sel, body]) => /\.cardspin\.timed/.test(sel) && /grid-area|place-self|position|left:/.test(body)).length, 0,
     "no rule seats a timed spinner anywhere else");
   assert.equal(rules.filter(([sel]) => /:not\(\.timed\)/.test(sel)).length, 0, "no seat or fade rule leaves a time out");
   const hiding = rules.filter(([sel, body]) => /\.cardspin\.on/.test(sel) && /opacity:0/.test(body));
@@ -414,6 +414,9 @@ test("a timed spinner stands exactly where the frame does, and hides the chip's 
 
 test("the time is the app's working green, in tabular digits at nine tenths of the frame, and fades with the frame", () => {
   assert.match(rule(".cardspin.timed"), /color:var\(--green\)/);
+  // in Doing the off sun's seat, a white square at the off fade drawn after the spinner, would
+  // veil the clock to a pale green, and only its middle where a longer clock reaches past it
+  assert.match(rule(".cardspin.timed"), /z-index:1/, "the clock is not lifted over the off seat");
   assert.match(SHEET, /--green:#2F6B3C;/);
   const timed = rule(".cardspin.timed::before");
   assert.match(timed, /width:auto/);
