@@ -412,7 +412,17 @@ Endpoints:
                                characters, made once per operator start,
                                "seq": a whole number from 1, counted per lane
                                within a run, "cards": [ids, at most 500; an
-                               empty list is none]}. Answers {"ok": true,
+                               empty list is none]}, and, for the rules
+                               (events and rules), the operator's facts of
+                               the same moment: "turns": [the cards a turn of
+                               the agent is open on, at most 500] and
+                               "events": [at most 200 of {"n": a whole number
+                               from 1, counted per lane within a run, "card",
+                               "what": "worker" or "turn", "state": "started"
+                               or "ended", "id": the worker's, "how": for a
+                               worker's end, finished, stopped or cut off}],
+                               an event whose n is not above the last taken
+                               being one already taken. Answers {"ok": true,
                                "cards": [the ids it took: cards of the lane on
                                the board, sorted]}, or {"ok": true, "stale":
                                true} for the same run with a seq no higher
@@ -3655,6 +3665,7 @@ OP_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ012
 LANE_QUIET = 600.0   # seconds a lane's agent may go unheard before its working cards stop counting as green
 LIVE_WORK_MAX = 500     # cards one /live-work list may name
 LIVE_ID_MAX = 64        # characters of a card id in a /live-work list
+LIVE_EVENTS_MAX = 200   # operator events one /live-work message may carry (events and rules)
 LIVE_RUN = re.compile(r"[0-9a-f]{16,64}")   # a /live-work run: once per operator start, the same for all its lanes
 # view pages a project may hold at once. A page is four short fields, so the cap
 # is not about disk: it is what keeps the switcher at the foot of the workspace a
@@ -3779,6 +3790,11 @@ _worker_cards: dict = {}
 # only, like _lane_heard: a board restart forgets it, and each lane falls back to its cards' saved flags and
 # the lane being in touch until its operator sends its list again
 _live_work: dict = {}
+# the rules' view of the operator's facts, runtime only like _live_work: card -> the turn_ts it was last
+# settled at (card.settled makes one event for each turn handed to the person), and card -> when a worker
+# on it was stopped or cut off, which keeps the card from settling until the agent takes a turn on it again
+_settled_ts: dict = {}
+_unsettled: dict = {}
 # the listeners that keep listening through their agent's turn (/wait keep=ACK, the
 # operator's), per lane and per claim they name by its receipt: how many such
 # /waits are open ({ack: count}), and when the last one ended ({ack: time}, on
@@ -4790,6 +4806,8 @@ def _load() -> None:
     global _state, _LANE_DIRS, _title_rows, _events_muted
     _events_muted = True    # what loading and migrating logs is the board catching up, not news
     _events_due.clear()
+    _settled_ts.clear()
+    _unsettled.clear()
     try:
         _load_state()
     finally:
@@ -16476,6 +16494,81 @@ def _post_working(q: Query, text: str):
         return 200, {"ok": True}
 
 
+def _operator_event_ok(e) -> bool:
+    """One of the operator's events as a /live-work body carries it, in shape."""
+    if not isinstance(e, dict) or not (isinstance(e.get("n"), int) and not isinstance(e.get("n"), bool) and e["n"] >= 1):
+        return False
+    if not (isinstance(e.get("card"), str) and 0 < len(e["card"]) <= LIVE_ID_MAX):
+        return False
+    if e.get("what") not in ("worker", "turn") or e.get("state") not in ("started", "ended"):
+        return False
+    if e.get("id") is not None and not (isinstance(e["id"], str) and len(e["id"]) <= 200):
+        return False
+    how = e.get("how")
+    return how is None or (e["what"] == "worker" and e["state"] == "ended" and how in WORKER_ENDS)
+
+
+def _operator_events(lane: str, events: list, picture: dict) -> bool:
+    """The operator's events of a /live-work message made into the board's own
+    (worker.started, worker.ended, turn.started, turn.ended; see events and
+    rules), each only once: one whose n is not above the last taken for the
+    lane's run was taken already. A worker stopped or cut off keeps its card
+    from settling until the agent takes a turn on it again. Events of a card
+    that is not on the board, or is another lane's, are let go. Caller holds
+    _lock and saves; True when an event was made."""
+    made = False
+    for e in sorted(events, key=lambda e: e["n"]):
+        if e["n"] <= picture["n"]:
+            continue
+        picture["n"] = e["n"]
+        card = _followup_card(e["card"])
+        if card is None or card.get("project", "facilitator") != lane:
+            continue
+        kind = f'{e["what"]}.{e["state"]}'
+        data = {"title": card.get("title", "")}
+        if e["what"] == "worker":
+            data["worker"] = e.get("id") or ""
+            if e["state"] == "ended":
+                data["how"] = e.get("how") or "finished"
+                if data["how"] != "finished":
+                    _unsettled[card["id"]] = _lane_now()
+        elif e["state"] == "started":
+            _unsettled.pop(card["id"], None)
+        made = bool(_event_make(kind, card["id"], data, lane, "operator")) or made
+    return made
+
+
+def _settle_checks(lane: str, before: dict | None, now: dict, events: list) -> bool:
+    """card.settled for the cards of the lane that just stopped having work
+    (see events and rules): a card that left the lane's list of cards with
+    work running or its turns, or that a turn or worker of the operator's
+    events ended on, is checked once the sweep has run. It settles when it is
+    the person's turn (its newest thing is the agent's reply, no claim holds
+    it and no flag), nothing runs on it by this picture, no worker of it was
+    stopped or cut off since its agent last took a turn (_unsettled), and it has not settled
+    at this turn already. Never for the first picture of a lane after the
+    board starts (nothing is known to have stopped), nor for one of a new run
+    of the operator. Caller holds _lock and saves; True when an event was
+    made."""
+    if before is None:
+        return False
+    ended = {e["card"] for e in events if e["state"] == "ended"}
+    candidates = ((before["cards"] | before["turns"]) - (now["cards"] | now["turns"])) | ended
+    made = False
+    for bid in sorted(candidates):
+        card = _box(bid)
+        if card is None or card.get("project", "facilitator") != lane or bid in now["cards"] or bid in now["turns"]:
+            continue
+        if _shown(card) != "yours" or _green_now(card) or bid in _unsettled:
+            continue
+        turn = card.get("turn_ts", 0)
+        if _settled_ts.get(bid) == turn:
+            continue
+        _settled_ts[bid] = turn
+        made = bool(_event_make("card.settled", bid, {"title": card.get("title", "")}, lane, "board")) or made
+    return made
+
+
 def _post_live_work(q: Query, text: str):
     """The lane's operator tells the board, whole, which cards of the lane have
     work running (POST /live-work, the endpoint text at the top): the cards on
@@ -16520,13 +16613,23 @@ def _post_live_work(q: Query, text: str):
         return 400, {"error": "cards is the list of the lane's card ids that have work running"}
     if len(ids) > LIVE_WORK_MAX:
         return 400, {"error": f"cards names at most {LIVE_WORK_MAX} cards"}
+    turns, events = told.get("turns", []), told.get("events", [])
+    if not isinstance(turns, list) or not all(isinstance(i, str) and 0 < len(i) <= LIVE_ID_MAX for i in turns) \
+            or len(turns) > LIVE_WORK_MAX:
+        return 400, {"error": "turns is the list of the lane's card ids a turn of the agent is open on"}
+    if not isinstance(events, list) or len(events) > LIVE_EVENTS_MAX or not all(_operator_event_ok(e) for e in events):
+        return 400, {"error": f"events is at most {LIVE_EVENTS_MAX} of {{n, card, what (worker or turn), state "
+                              "(started or ended), id, how (for a worker's end)}"}
     listed = set(ids)
     with _lock:
         last = _live_work.get(project)
         if last is not None and last["run"] == run and seq <= last["seq"]:
             return 200, {"ok": True, "stale": True}
-        _live_work[project] = {"run": run, "seq": seq, "at": _lane_now()}
-        taken, moved = [], False
+        again = last is not None and last["run"] == run
+        _live_work[project] = {"run": run, "seq": seq, "at": _lane_now(), "cards": listed, "turns": set(turns),
+                               "n": last["n"] if again else 0}
+        moved = _operator_events(project, events, _live_work[project])
+        taken = []
         for b in _state["boxes"]:
             if b.get("project", "facilitator") != project:
                 continue
@@ -16541,6 +16644,7 @@ def _post_live_work(q: Query, text: str):
                 moved = True
         # the sweep ends the green of each card taken off, handing over a deferred turn
         moved = _sweep(persist=False) or moved
+        moved = _settle_checks(project, last if again else None, _live_work[project], events) or moved
         if moved:
             _save()
         return 200, {"ok": True, "cards": sorted(taken)}

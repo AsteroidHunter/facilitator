@@ -112,7 +112,7 @@ class Routes(unittest.TestCase):
         self.assertIn("/live-work", operator_link.KNOWN_ROUTES)
 
     def test_the_operator_is_of_a_later_version(self):
-        self.assertEqual(agent_operator.VERSION, "50")
+        self.assertEqual(agent_operator.VERSION, "51")
 
 
 class BoardSide(unittest.TestCase):
@@ -928,8 +928,8 @@ class Scratch(unittest.TestCase):
         self.sent = []          # (lane, [cards]) of each list the operator told the board, as the board took it
         real = getattr(cards, "send_live_work", None)
 
-        def watch(board, lane, run, seq, ids, timeout=10):
-            said, known = real(board, lane, run, seq, ids, timeout)
+        def watch(board, lane, run, seq, ids, timeout=10, **more):
+            said, known = real(board, lane, run, seq, ids, timeout, **more)
             if known:
                 self.sent.append((lane, sorted(ids)))
             return said, known

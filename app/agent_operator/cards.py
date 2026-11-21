@@ -1518,13 +1518,16 @@ def take_worker_card(board, lane, agent, timeout=WORKER_CARD_TIMEOUT):
     return (box if isinstance(box, str) and box else None), True
 
 
-def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT):
+def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT, turns=None, events=None):
     """Tell the board, whole, which cards of the lane have work running
     (POST /live-work): the board makes exactly those cards' flags up and every
     other card of the lane's down, so which cards are green is the operator's
     to say. run is made once for each start of the operator, seq counted for
     each lane within it, so the board takes a message that arrives late or
-    twice for what it is (stale). (said, known): said is the board's answer
+    twice for what it is (stale). turns and events are the rules' view of the
+    same moment (events and rules in the board's server.py): the cards a turn
+    of the agent is open on, and what started or ended since the last list the
+    board took, each with its n. (said, known): said is the board's answer
     when it took the list, {"ok": true, "cards": [the ids it took]}, or
     {"ok": true, "stale": true}; known is False, with no answer, for a 404 or a
     403, sealed or not (an Unsealed with that status too): a board older than
@@ -1533,7 +1536,12 @@ def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT):
     turns the list down (a 400, as for a project that is gone from it), and
     BoardError when it cannot be reached, answers something else or the answer
     cannot be checked as the board's."""
-    body = json.dumps({"run": run, "seq": seq, "cards": sorted(ids)}).encode("utf-8")
+    sent = {"run": run, "seq": seq, "cards": sorted(ids)}
+    if turns is not None:
+        sent["turns"] = sorted(turns)       # the cards a turn is open on, for the board's rules (card.settled)
+    if events:
+        sent["events"] = list(events)       # turns and workers that started or ended, each once by its n
+    body = json.dumps(sent).encode("utf-8")
     try:
         status, said = board.call("POST", "/live-work", {"project": lane}, body=body, timeout=timeout)
     except Unsealed as unsealed:

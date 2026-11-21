@@ -27,6 +27,11 @@ the facilitator lane, m3 on demo's (a server's), the Mac in Phoenix.
   manage    pause holds a ready rule, cancel takes one away, snooze and edit are
             refused in words
   restart   a rule and its ready marker are read back from the file
+  operator  the operator's facts, carried by the list of cards with work running (POST /live-work, so no
+            second report), make worker and turn events each once by their n; a pause is not an end;
+            card.settled when the person's turn comes with nothing running, not while a worker, a
+            turn or the claim holds the card, not for a stop or a cut off, not before the lane's
+            first list after the board starts, and once for each turn handed over
 
     python3 -m unittest tests/test_rules.py
 """
@@ -50,6 +55,7 @@ except ImportError:
 S = ts.S
 HOUR, DAY = ts.HOUR, ts.DAY
 LATEST = "2026-11-10T17:00"     # the Tuesday after, 5:00 PM in Phoenix
+RUN = "9f2c4e1a7b3d5f60"
 
 
 class Base(ts.Base):
@@ -628,3 +634,166 @@ class Manage(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Operator(Base):
+    """The operator's lists as they come in POST /live-work, with the facts the rules hear."""
+
+    def setUp(self):
+        super().setUp()
+        S._live_work.clear()
+        self.seq = 0
+
+    def tearDown(self):
+        S._live_work.clear()
+        super().tearDown()
+
+    def live(self, cards=(), turns=None, events=None, project="facilitator", seq=None):
+        self.seq = self.seq + 1 if seq is None else seq
+        body = {"run": RUN, "seq": self.seq, "cards": list(cards)}
+        if turns is not None:
+            body["turns"] = list(turns)
+        if events is not None:
+            body["events"] = events
+        before = len(self.seen)
+        status, said = self.agent("POST", "/live-work", f"project={project}", json.dumps(body).encode())
+        self.assertEqual(status, 200, said)
+        return [e for e in self.seen[before:]]
+
+    @staticmethod
+    def fact(n, what, state, card="m2", ident=None, how=None):
+        return {"n": n, "card": card, "what": what, "state": state,
+                **({"id": ident} if ident else {}), **({"how": how} if how else {})}
+
+    def types(self, events):
+        return [(e["type"], e["subject"]) for e in events]
+
+    def persons_turn(self, bid="m2"):
+        """The card the person has the turn on: the agent replied and nothing holds it."""
+        with S._lock:
+            box = S._box(bid)
+            box["state"] = "yours"
+            S._turn_to_you(box)
+            S._save()
+
+    def test_worker_and_turn_facts_make_events_with_the_cards_title_and_the_operator_as_actor(self):
+        made = self.live(events=[self.fact(1, "worker", "started", ident="a-1"),
+                                 self.fact(2, "worker", "ended", ident="a-1", how="finished"),
+                                 self.fact(3, "turn", "started"), self.fact(4, "turn", "ended")])
+        self.assertEqual(self.types(made), [("worker.started", "m2"), ("worker.ended", "m2"),
+                                            ("turn.started", "m2"), ("turn.ended", "m2")])
+        self.assertEqual(made[0]["data"], {"title": "Second card", "worker": "a-1"})
+        self.assertEqual(made[1]["data"], {"title": "Second card", "worker": "a-1", "how": "finished"})
+        self.assertEqual((made[2]["actor"], made[2]["lane"], made[2]["source"]), ("operator", "facilitator", "/board"))
+
+    def test_a_fact_is_made_once_whatever_the_number_of_times_it_is_told(self):
+        facts = [self.fact(1, "worker", "started"), self.fact(2, "turn", "started")]
+        self.assertEqual(len(self.live(events=facts)), 2)
+        self.assertEqual(self.live(events=facts), [], "told again after a lost answer")
+        self.assertEqual(self.types(self.live(events=facts + [self.fact(3, "turn", "ended")])), [("turn.ended", "m2")])
+        # a stale list changes nothing, its facts included
+        self.assertEqual(self.agent("POST", "/live-work", "project=facilitator", json.dumps(
+            {"run": RUN, "seq": 1, "cards": [], "events": [self.fact(9, "turn", "ended")]}).encode()),
+            (200, {"ok": True, "stale": True}))
+        self.assertEqual(self.live(events=[self.fact(9, "turn", "ended")])[0]["type"], "turn.ended")
+
+    def test_a_new_run_counts_its_facts_from_one_again(self):
+        self.live(events=[self.fact(1, "turn", "started"), self.fact(2, "turn", "ended")])
+        body = {"run": "a" * 16, "seq": 1, "cards": [], "events": [self.fact(1, "turn", "started")]}
+        before = len(self.seen)
+        self.assertEqual(self.agent("POST", "/live-work", "project=facilitator", json.dumps(body).encode())[0], 200)
+        self.assertEqual(self.types(self.seen[before:]), [("turn.started", "m2")])
+
+    def test_a_fact_of_another_lanes_card_or_a_card_not_on_the_board_makes_none(self):
+        self.assertEqual(self.live(events=[self.fact(1, "turn", "started", card="m3"),
+                                           self.fact(2, "turn", "started", card="m99")]), [])
+
+    def test_wrong_shapes_are_refused_in_words_and_change_nothing(self):
+        for body in ({"turns": "m2"}, {"turns": [1]}, {"events": {}}, {"events": [{"n": 0}]},
+                     {"events": [self.fact(1, "worker", "paused")]}, {"events": [self.fact(1, "tea", "started")]},
+                     {"events": [self.fact(1, "turn", "ended", how="stopped")]},
+                     {"events": [self.fact(1, "worker", "ended", how="lost")]},
+                     {"events": [self.fact(1, "worker", "started")] * 201}):
+            status, said = self.agent("POST", "/live-work", "project=facilitator", json.dumps(
+                {"run": RUN, "seq": 1, "cards": [], **body}).encode())
+            self.assertEqual(status, 400, body)
+            self.assertIn("error", said)
+        self.assertNotIn("facilitator", S._live_work)
+
+    def test_a_rule_waiting_on_a_worker_end_fires_with_the_how(self):
+        self.made("worker.ended", card="m2", how="stopped")
+        self.live(events=[self.fact(1, "worker", "ended", how="finished")])
+        self.assertEqual(self.ready(), [None])
+        self.live(events=[self.fact(2, "worker", "ended", how="stopped")])
+        self.assertEqual(self.tick(), 1)
+        self.assertIn("had a worker end (stopped)", self.texts()[0])
+
+    def test_card_settled_comes_when_the_work_on_a_card_stops_and_the_persons_turn_has_come(self):
+        self.live()                                     # the lane's first list after the board starts
+        self.live(cards=["m2"], events=[self.fact(1, "worker", "started")])
+        self.persons_turn()                                 # the reply landed under the green, as deferred
+        self.assertEqual(self.types(self.live(events=[self.fact(2, "worker", "ended", how="finished")])), [
+            ("worker.ended", "m2"), ("card.settled", "m2")])
+
+    def test_a_card_does_not_settle_while_a_worker_a_turn_or_the_claim_holds_it(self):
+        self.live()
+        self.persons_turn()
+        self.assertEqual(self.live(cards=["m2"]), [], "a worker runs")
+        self.assertEqual(self.live(cards=["m2"], turns=["m2"]), [])
+        self.assertEqual(self.live(cards=[], turns=["m2"], events=[self.fact(1, "worker", "ended")]),
+                         [self.live_event("worker.ended")], "a turn is open: no settle")
+        S._state["busy"]["facilitator"] = "m2"
+        self.assertEqual(self.types(self.live(turns=[])), [], "the lane holds its claim on the card")
+        S._state["busy"]["facilitator"] = None
+
+    def live_event(self, kind):
+        return next(e for e in self.seen if e["type"] == kind)
+
+    def test_a_card_that_is_not_the_persons_turn_does_not_settle(self):
+        self.live()
+        self.live(cards=["m2"])
+        self.assertEqual(self.live(cards=[]), [], "nothing has been answered yet")
+
+    def test_a_stop_or_a_cut_off_never_settles_and_the_next_turn_lifts_it(self):
+        self.live()
+        self.live(cards=["m2"])
+        self.persons_turn()
+        for how in ("stopped", "cut off"):
+            self.assertEqual(self.types(self.live(events=[self.fact(1 if how == "stopped" else 3, "worker", "ended", how=how)])),
+                             [("worker.ended", "m2")])
+            self.live(cards=["m2"])
+            self.assertEqual(self.live(cards=[]), [], how)
+        self.live(turns=["m2"], events=[self.fact(5, "turn", "started")])
+        self.persons_turn()
+        self.assertEqual(self.types(self.live(turns=[], events=[self.fact(6, "turn", "ended")])),
+                         [("turn.ended", "m2"), ("card.settled", "m2")])
+
+    def test_nothing_settles_for_the_first_list_after_the_board_starts_or_a_new_run(self):
+        self.persons_turn()
+        self.assertEqual(self.live(cards=[], events=[self.fact(1, "turn", "ended")]), [self.live_event("turn.ended")])
+        self.assertNotIn("card.settled", [e["type"] for e in self.seen])
+        S._settled_ts.clear()
+        body = {"run": "b" * 16, "seq": 1, "cards": [], "events": [self.fact(1, "turn", "ended")]}
+        self.agent("POST", "/live-work", "project=facilitator", json.dumps(body).encode())
+        self.assertNotIn("card.settled", [e["type"] for e in self.seen])
+
+    def test_a_card_settles_once_for_each_turn_handed_to_the_person(self):
+        self.live()
+        self.persons_turn()
+        self.assertEqual(len(self.live(turns=["m2"], events=[self.fact(1, "turn", "started")])), 1)
+        self.assertEqual(self.types(self.live(events=[self.fact(2, "turn", "ended")])),
+                         [("turn.ended", "m2"), ("card.settled", "m2")])
+        self.assertEqual(self.types(self.live(events=[self.fact(3, "worker", "ended")])), [("worker.ended", "m2")],
+                         "the same turn does not settle twice")
+        self.persons_turn()
+        self.assertEqual(self.types(self.live(events=[self.fact(4, "turn", "ended")])),
+                         [("turn.ended", "m2"), ("card.settled", "m2")])
+
+    def test_a_settled_sound_rule_rings_at_the_persons_turn(self):
+        self.made("card.settled", card="m2", do="sound", sound="attention")
+        self.live()
+        self.persons_turn()
+        self.live(turns=["m2"], events=[self.fact(1, "turn", "started")])
+        self.live(events=[self.fact(2, "turn", "ended")])
+        self.assertEqual(self.tick(), 1)
+        self.assertEqual(S._box("m1").get("rang", {}).get("level"), "attention")
