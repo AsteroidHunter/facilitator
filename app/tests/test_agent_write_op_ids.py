@@ -7,6 +7,10 @@ is 400, and the phone's ops reading (GET /m/state?ops=) answers applied for
 the id. A call with no op is untouched.
 
   families   a representative write of each route family, by table
+  one save   the effect and its receipt reach the disk in the same save, so a
+             board stopped right after that save answers the retry from it
+  the lock   a slow write (/magic waiting for its page check) holds no lock,
+             and a retry sent meanwhile waits for it and lands nothing
   nothing    a call with no op answers as before and leaves no receipt
   same id    one id on two different routes is a mismatch, not a replay
 
@@ -17,17 +21,24 @@ folder.
 """
 
 import asyncio
+import contextlib
 import importlib.util
 import json
 import os
 import shutil
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = Path(tempfile.mkdtemp(prefix="agent-op-logs-"))
+
+
+def tearDownModule():
+    shutil.rmtree(LOGS, ignore_errors=True)
 
 
 def _load_server():
@@ -94,6 +105,9 @@ FAMILIES = {
                  ("box=m1&agent=claude", b'{"text": "look again", "at": "2027-03-05T10:00"}')),
     "worker-card": ("POST", "/worker-card", "project=facilitator&agent=claude&box=m1", b"", ("project=facilitator&agent=claude&box=m2", b"")),
 }
+
+# the families whose write, as the table makes it, changes nothing on the disk
+SAVES_NOTHING = {"testing", "doing", "work-done", "crash", "worker-card"}
 
 
 class Base(unittest.TestCase):
@@ -195,6 +209,133 @@ class Families(Base):
         S._load()
         status, said = self.call("POST", "/title", f"box=m1&agent=claude&op={op}", b"Kept title")
         self.assertTrue(said["replayed"])
+
+
+class Stopped(Exception):
+    """The board stopped dead right after a save, before anything else ran."""
+
+
+class OneSave(Base):
+    @contextlib.contextmanager
+    def stopping(self):
+        """Every save installs its file and then stops the request, as if the
+        board had died there; the board answers such a request 500. Yields the
+        list of saves made."""
+        real, saves = S._save, []
+
+        def save():
+            real()
+            saves.append(1)
+            raise Stopped()
+
+        with mock.patch.object(S, "_save", save):
+            yield saves
+
+    def test_every_save_a_write_makes_carries_its_receipt(self):
+        for name, (method, path, query, body, _other) in FAMILIES.items():
+            with self.subTest(route=name):
+                self.fresh()
+                op = f"op-{name}-0000008"
+                real, carried = S._save, []
+
+                def save():
+                    real()
+                    carried.append(op in json.loads((self.dir / "state.json").read_text()).get("ops", {}))
+
+                with mock.patch.object(S, "_save", save):
+                    status, said = self.call(method, path, f"{query}&op={op}", body)
+                self.assertEqual(status, 200, said)
+                if name in SAVES_NOTHING:
+                    # its receipt waits in memory for the board's next save, as anything it changed would
+                    self.assertEqual(carried, [])
+                    self.assertIn(op, S._state["ops"])
+                else:
+                    self.assertTrue(carried and all(carried), carried)
+
+    def test_a_board_stopped_right_after_the_effect_answers_the_retry_from_its_receipt(self):
+        stopped = set()
+        for name, (method, path, query, body, _other) in FAMILIES.items():
+            with self.subTest(route=name):
+                self.fresh()
+                op = f"op-{name}-0000009"
+                with self.stopping() as saves:
+                    self.call(method, path, f"{query}&op={op}", body)
+                if not saves:
+                    continue   # this write saves nothing: there is nothing on the disk to stop after
+                stopped.add(name)
+                S._load()   # the board as the disk has it after the stop
+                rev, rows = self.rev(), self.rows()
+                status, again = self.call(method, path, f"{query}&op={op}", body)
+                self.assertEqual(status, 200, again)
+                self.assertTrue(again.get("replayed"), again)
+                self.assertEqual((self.rev(), self.rows()), (rev, rows))
+        self.assertEqual(stopped, set(FAMILIES) - SAVES_NOTHING)
+
+    def test_a_page_posted_again_after_the_stop_is_not_posted_twice(self):
+        op = "op-magic-0000010"
+        with self.stopping() as saves:
+            status, _ = self.call("POST", "/magic", f"box=m1&kind=text&agent=claude&op={op}", b"a page")
+        self.assertEqual((status, saves), (500, [1]))
+        S._load()
+        self.assertEqual(S._box("m1")["magic"]["rev"], 1)
+        status, said = self.call("POST", "/magic", f"box=m1&kind=text&agent=claude&op={op}", b"a page")
+        self.assertEqual((status, said["replayed"]), (200, True))
+        self.assertEqual(S._box("m1")["magic"]["rev"], 1)
+
+
+class TheLock(Base):
+    def test_a_page_check_waits_with_the_lock_free(self):
+        free = []
+
+        def take():
+            got = S._lock.acquire(timeout=2)
+            if got:
+                S._lock.release()
+            free.append(got)
+
+        def check(bid, html, design, widget):
+            # another request's thread, as a board page asking for the page to draw would be
+            t = threading.Thread(target=take)
+            t.start()
+            t.join()
+            return {"ran": False, "refuse": [], "warn": []}
+
+        with mock.patch.object(S, "_check_page", check):
+            status, said = self.call("POST", "/magic", "box=m1&kind=html&agent=claude&op=op-check-0000011",
+                                     b"<p>a page</p>")
+        self.assertEqual(status, 200, said)
+        self.assertEqual(free, [True])
+
+    def test_a_retry_sent_while_the_first_try_works_waits_and_lands_nothing(self):
+        op = "op-retry-0000012"
+        go, inside = threading.Event(), threading.Event()
+
+        def check(bid, html, design, widget):
+            inside.set()
+            go.wait(5)
+            return {"ran": False, "refuse": [], "warn": []}
+
+        answers = {}
+
+        def post(key):
+            answers[key] = self.call("POST", "/magic", f"box=m1&kind=html&agent=claude&op={op}", b"<p>a page</p>")
+
+        with mock.patch.object(S, "_check_page", check):
+            first = threading.Thread(target=post, args=("first",))
+            first.start()
+            self.assertTrue(inside.wait(5))
+            second = threading.Thread(target=post, args=("second",))
+            second.start()
+            time.sleep(0.3)
+            self.assertNotIn("second", answers)   # it waits for the first
+            go.set()
+            first.join(10)
+            second.join(10)
+        self.assertEqual(answers["first"][0], 200)
+        self.assertNotIn("replayed", answers["first"][1])
+        self.assertEqual(answers["second"][0], 200)
+        self.assertTrue(answers["second"][1]["replayed"])
+        self.assertEqual(S._box("m1")["magic"]["rev"], 1)
 
 
 class Untouched(Base):

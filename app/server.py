@@ -8119,18 +8119,43 @@ def _op_status(op: str) -> dict:
     return {"status": "applied", "kind": rec["kind"], "box": rec.get("box"), "result": rec["result"]}
 
 
+_op_due = threading.local()   # this thread's write under _with_op: .due (op, fp, kind, box), .placed
+_ops_running: set = set()     # ids a write under _with_op is applying now, under _lock
+
+
+def _op_here() -> None:
+    """Called right before the save that stores the effect of a route _with_op
+    wraps: the receipt of the call's id, when it named one, goes into the state
+    that save writes, so the effect and the receipt reach the disk in one rename,
+    as /send's and /reply's do. Its answer is {"ok": true} until the route has
+    answered (_with_op), so only a restart before the board's next save replays
+    that stand-in. Nothing for a call with no id. Callers hold _lock."""
+    due = getattr(_op_due, "due", None)
+    if due is not None:
+        _op_commit(*due, {"ok": True})
+        _op_due.placed = True
+
+
 def _with_op(fn, kind: str):
     """fn, which takes no operation id of its own, made to take an optional one
     (op=) the way /send and /reply do: the same id check, the same 409 for an id
     reused with another payload, the same answer from the receipt with
     replayed: true, the same retention and eviction (_op_commit). A call with no
-    op is fn, untouched. The whole call runs under the board's lock, so two tries
-    with one id cannot both apply. The receipt is made only from a 2xx answer that
-    is a JSON object, and is saved right after the effect (a second save: a crash
-    between the two leaves the effect with no receipt, so a retry would apply it
-    again; the routes wrapped here are idempotent or harmless to repeat, and the
-    ones that are not, /send and /reply, keep the one-save receipt). The
-    payload is part of the fingerprint with every other query field."""
+    op is fn, untouched. The payload is part of the fingerprint with every other
+    query field.
+
+    The receipt is written by the route's own save of its effect (_op_here, right
+    before it), and the route's answer then takes the stand-in's place in memory,
+    written with the board's next save. A 2xx answer from a route that saved
+    nothing (it changed nothing, or only memory) leaves its receipt in memory, to
+    be written with the next save, as anything it changed would be. A refusal
+    leaves no receipt, so a retry is checked afresh. Should a route save its
+    effect without calling _op_here, the receipt follows in a save of its own.
+
+    fn takes the board's lock itself, and some (/magic, /schedule) do slow work
+    outside it, such as waiting for a board page to check a page, so the lock is
+    not held across fn; a try of an id while an earlier try of it is still at
+    work waits for that one, then answers from its receipt."""
     def wrapped(q: Query, payload):
         op = q.one("op")
         if not op:
@@ -8140,22 +8165,51 @@ def _with_op(fn, kind: str):
         body = payload if isinstance(payload, (bytes, bytearray)) else str(payload or "").encode("utf-8", "surrogatepass")
         fields = sorted((k, list(v)) for k, v in q.items() if k != "op")
         fp = _fingerprint(kind, q.path, json.dumps(fields), hashlib.sha256(body).hexdigest())
+        box = q.one("box") or q.one("project") or q.one("from")
         with _lock:
+            while op in _ops_running:
+                _lock.wait(1.0)
             found, rec = _op_lookup(op, fp)
             if found == "mismatch":
                 return 409, {"error": "operation id reused with a different payload"}
             if found == "same":
                 return 200, {**rec["result"], "replayed": True}
+            _ops_running.add(op)
+            rev = _committed_rev
+        _op_due.due, _op_due.placed = (op, fp, kind, box), False
+        try:
             out = fn(q, payload)
-            if (isinstance(out, tuple) and len(out) == 2 and isinstance(out[0], int)
-                    and 200 <= out[0] < 300 and isinstance(out[1], dict)):
-                _op_commit(op, fp, kind, q.one("box") or q.one("project") or q.one("from"), out[1])
-                try:
-                    _save()
-                except SaveFailed:
-                    pass   # the effect stands; _save has put memory back and logged it
+            placed = _op_due.placed
+            ok = (isinstance(out, tuple) and len(out) == 2 and isinstance(out[0], int)
+                  and 200 <= out[0] < 300 and isinstance(out[1], dict))
+            with _lock:
+                ops = _state.get("ops", {})
+                mine = ops.get(op, {}).get("fp") == fp
+                if placed and mine and ok:
+                    ops[op]["result"] = out[1]
+                elif placed and mine:
+                    del ops[op]   # refused after the save that took its receipt
+                    _save_quietly()
+                elif ok and not placed:
+                    _op_commit(op, fp, kind, box, out[1])
+                    if _committed_rev != rev:
+                        _save_quietly()   # something was saved meanwhile without the receipt
             return out
+        finally:
+            _op_due.due = None
+            with _lock:
+                _ops_running.discard(op)
+                _lock.notify_all()
     return wrapped
+
+
+def _save_quietly() -> None:
+    """A save whose failure changes nothing for the request that asked for it:
+    _save has put memory back to the disk and written the line."""
+    try:
+        _save()
+    except SaveFailed:
+        pass
 
 
 # ---- what the phone reads ------------------------------------------------------
@@ -11342,6 +11396,7 @@ def _magic_store(bid: str, kind: str, title: str, record: dict, picture: bytes |
         # it holds, the way a quick note is kept by its length. The log line
         # leaves out the host as well: which site someone opened is theirs
         _log("magic", bid, "", log_fields={k: v for k, v in note.items() if k != "host"}, **note)
+        _op_here()
         _save()
         answer = {"ok": True, "box": bid, "kind": kind, "rev": rev, "shown": record.get("shown", "inline"),
                   **({"widget": widget} if widget else {})}
@@ -11434,6 +11489,7 @@ def _magic_flag(q: Query, opened: bool):
             magic["open"] = opened
             action = "reopen" if opened else "close"
             _log("magic", bid, "", log_fields={"action": action}, action=action)
+            _op_here()
             _save()
         return 200, {"ok": True, "box": bid, "open": opened, "rev": magic["rev"]}
 
@@ -11807,6 +11863,7 @@ def _post_magic_answer(q: Query, text: str):
         box["magic"]["wrev"] = int(box["magic"].get("wrev", 0)) + 1
         _log("widget_answer", bid, text, log_fields={"widget": name, "answered": answered},
              widget=name, about=about, wid=wid, answered=answered, **({"agent": agent} if agent else {}))
+        _op_here()
         _widget_saved(bid, name, before)
         return 200, {"ok": True, "box": bid, "id": wid, "answered": answered, "released": released}
 
@@ -13780,6 +13837,7 @@ def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float, 
             _sched_set_sound(same, sound)
             _history("changed", "edited", box, same, actor=_history_actor(q, box), ts=now, fields=["sound"],
                      before=before)
+            _op_here()
             _save()
             _info("schedule", bid, outcome="edited", id=same["id"], fields="sound")
         return 200, {"ok": True, "id": same["id"], "next": _sched_iso(same["next"], _sched_tz(same)),
@@ -13804,6 +13862,7 @@ def _schedule_add(q: Query, bid: str, words: str, plan: dict, zone, now: float, 
     # the whole list is written back, so a damaged record already there is kept as it is
     _set_schedules(box, [*(box.get("schedules") or []), rec])
     _history("set", "", box, rec, actor=agent, ts=now)
+    _op_here()
     _save()
     _info("schedule", bid, outcome="set", id=sid, repeat=rec["kind"] == "every",
           rule=bool(plan["rule"]) and plan["rule"]["unit"] == "rrule" or None)
@@ -14004,6 +14063,7 @@ def _post_schedule_cancel(q: Query, text: str):
                 if s["id"] == sid:
                     _history("ended", "cancelled", box, s, actor=_history_actor(q, box))
             _set_schedules(box, [s for s in held if not (isinstance(s, dict) and s.get("id") == sid)])
+            _op_here()
             _save()
             _info("schedule", box["id"], outcome="cancelled", id=sid)
             return 200, {"ok": True, "id": sid, "cancelled": True}
@@ -14112,6 +14172,7 @@ def _post_schedule_snooze(q: Query, text: str):
             s.pop("lastMid")    # handled: the repeat's next time does not wait on it
         s["snooze"] = snooze
         _history("changed", "snoozed", box, s, actor=agent, ts=now, snooze=_snooze_out(snooze, tz), post=post["mid"])
+        _op_here()
         _save()
         _info("schedule", bid, outcome="snoozed", id=sid, length=round(at - now))
         nxt = s["next"] if s["kind"] == "every" else None
@@ -14165,11 +14226,13 @@ def _schedule_hold(q: Query, pause: bool):
                         _drop_schedule(box, s)
                         _history("changed", "resumed", box, s, actor=_history_actor(q, box), ts=now)
                         _history("ended", "ran out", box, s, ts=now)
+                        _op_here()
                         _save()
                         _info("schedule", box["id"], outcome="ended", id=sid)
                         return 200, {"ok": True, "id": sid, "paused": False, "ended": True}
                     _sched_move(s, nxt, wall)
             _history("changed", "paused" if pause else "resumed", box, s, actor=_history_actor(q, box), ts=now)
+            _op_here()
             _save()
             _info("schedule", box["id"], outcome="paused" if pause else "resumed", id=sid)
         nxt = _rule_next(s) if s["kind"] == "on" else _sched_iso(s["next"], tz)
@@ -14299,6 +14362,7 @@ def _schedule_apply(q: Query, seen: dict, change: dict, words, zone, now: float,
             s[name] = value
     _history("changed", "edited", box, s, actor=_history_actor(q, box), ts=now, fields=sorted(asked),
              before=before)
+    _op_here()
     _save()
     _info("schedule", box["id"], outcome="edited", id=s["id"], fields=",".join(sorted(asked)))
     return 200, {"ok": True, "id": s["id"], "next": _sched_iso(s["next"], _sched_tz(s)), "edited": True,
@@ -14889,6 +14953,7 @@ def _sound_alias(q: Query, bid: str, level: str, now: float, zone):
         _drop_schedule(box, rule)
         _history("ended", "cancelled", box, rule, actor=_history_actor(q, box), ts=now)
         _log("sound", bid, "", event="off")
+        _op_here()
         _save()
         _info("sound", bid, outcome="off")
         return 200, {"ok": True, "box": bid, "sound": None, "removed": True}
@@ -14900,6 +14965,7 @@ def _sound_alias(q: Query, bid: str, level: str, now: float, zone):
         _history("changed", "edited", box, rule, actor=_history_actor(q, box), ts=now, fields=["sound"],
                  before=before)
         _log("sound", bid, "", event="changed", level=level)
+        _op_here()
         _save()
         _info("sound", bid, outcome="set", level=level)
         return 200, {"ok": True, "box": bid, "sound": _sound_out(rule), "added": True}
@@ -14908,6 +14974,7 @@ def _sound_alias(q: Query, bid: str, level: str, now: float, zone):
         return status, said
     rule = _sound_rule(box)
     _log("sound", bid, "", event="set", level=level)
+    _op_here()
     _save()
     _info("sound", bid, outcome="set", level=level)
     return 200, {"ok": True, "box": bid, "sound": _sound_out(rule), "added": True}
@@ -15464,6 +15531,7 @@ def _rule_add(q: Query, bid: str, asked: dict, now: float, zone):
             _sched_set_sound(same, sound)
             _history("changed", "edited", box, same, actor=_history_actor(q, box), ts=now, fields=["sound"],
                      before=before)
+            _op_here()
             _save()
             _info("schedule", bid, outcome="edited", id=same["id"], fields="sound")
         return 200, {"ok": True, "id": same["id"], "next": _rule_next(same), "added": False,
@@ -15479,6 +15547,7 @@ def _rule_add(q: Query, bid: str, asked: dict, now: float, zone):
     # the whole list is written back, so a damaged record already there is kept as it is
     _set_schedules(box, [*(box.get("schedules") or []), rec])
     _history("set", "", box, rec, actor=agent, ts=now)
+    _op_here()
     _save()
     _info("schedule", bid, outcome="set", id=sid, rule=rec["on"], repeat=bool(rec.get("repeat")))
     return 200, {"ok": True, "id": sid, "next": _rule_next(rec), "added": True,
@@ -16437,6 +16506,7 @@ def _post_release(q: Query, text: str):
         _last_wait[lane] = time.time()   # the lane's agent is alive, as a reply shows
         _log("release", bid, "")
         _move_after(box)   # the turn ended with no answer: a move it asked for is made
+        _op_here()
         _save()
         return 200, {"ok": True}
 
@@ -16653,6 +16723,7 @@ def _post_doing(q: Query, text: str):
         _to_doing(box)
         if held or before:
             _log("keep", bid, "agent brought the card back to Doing")
+            _op_here()
             _save()
         return 200, {"ok": True, "doing": True, **_section_fields(box)}
 
@@ -16697,6 +16768,7 @@ def _post_working(q: Query, text: str):
         _sweep(persist=False)
         if not want:
             _log("workdone", bid, "")
+        _op_here()
         _save()
         return 200, {"ok": True}
 
@@ -16857,6 +16929,7 @@ def _post_live_work(q: Query, text: str):
         if project in _rule_turns:
             _rule_turn_over(project, _rule_turns[project]["card"])
         if moved:
+            _op_here()
             _save()
         return 200, {"ok": True, "cards": sorted(taken)}
 
@@ -16974,6 +17047,7 @@ def _post_testing(q: Query, text: str):
             return 200, {"ok": True, "testing": want, "unchanged": True}
         box["testing"] = want
         _log("testmark" if want else "testclear", bid, "")
+        _op_here()
         _save()
         return 200, {"ok": True, "testing": want}
 
@@ -17153,6 +17227,7 @@ def _post_shelf(q: Query, flag: str, event: str):
             box["parked" if flag == "docked" else "docked"] = False
         _stamp_rest(box, time.time())
         _log(event if want else "un" + event, bid, "")
+        _op_here()
         _save()
         return 200, {"ok": True, **_section_fields(box)}
 
@@ -17193,6 +17268,7 @@ def _post_context(q: Query, text: str):
         if len(text.split()) > 50:
             return 400, {"error": "context strip over 50 words"}
         box["context"] = text  # agent-maintained; refused over 50 words
+        _op_here()
         _save()
         return 200, {"ok": True}
 
@@ -17215,6 +17291,7 @@ def _post_link(q: Query, text: str):
         if kept is not None:
             return 200, {"ok": True, "added": False, "from": src, **kept}
         made = _add_link(card, dst, agent, time.time())
+        _op_here()
         _save()
         return 200, {"ok": True, "added": True, "from": src, **made}
 
@@ -17358,6 +17435,7 @@ def _post_props(q: Query, text: str):
                  agent=agent, **{name: value})
             saved = True
         if saved:
+            _op_here()
             _save()
         return 200, {"ok": True, "saved": saved, "id": bid,
                      **{name: _card_prop(card, name) for name in CARD_PROPS}}
@@ -17466,6 +17544,7 @@ def _post_title(q: Query, text: str):
             box["title"] = random.choice(free or FAIRY_NAMES)
         else:
             box["title"] = _entered_title(box.get("project", "facilitator"), text)
+        _op_here()
         _log("title", bid, box["title"])
         _connect_waiting(box)
         _save()
