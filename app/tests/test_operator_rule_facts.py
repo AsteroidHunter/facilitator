@@ -15,6 +15,7 @@ this is that call's sender and the Orchestrator's facts, with a scripted board.
 """
 
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -108,6 +109,16 @@ class Join(unittest.TestCase):
         mine.work_event("demo", {"card": "m2", "what": "turn", "state": "started"})
         self.assertTrue(until(lambda: self.boards["demo"].calls, 3))
         self.assertTrue(until(lambda: "demo" not in mine._work_out, 3))
+        # from then on it hears the rounds alone, as before the facts: a new fact sends nothing at once
+        calls = len(self.boards["demo"].calls)
+        mine.work_event("demo", {"card": "m2", "what": "turn", "state": "ended"})
+        time.sleep(1)
+        self.assertEqual(len(self.boards["demo"].calls), calls)
+
+    def test_the_most_kept_is_the_most_the_board_takes_in_one_message(self):
+        # a message with more would be refused whole, and the lane's list with it
+        board = re.search(r"^LIVE_EVENTS_MAX = (\d+)", (HERE.parent / "server.py").read_text(), re.M)
+        self.assertEqual(lanes.WORK_KEPT, int(board[1]))
 
     def test_at_most_the_newest_ones_are_kept(self):
         mine = self.make()
@@ -177,6 +188,13 @@ class Facts(unittest.TestCase):
         mine._worker_ended("k1", {"id": "a-k1", "tag": mine._workers.get("k1", {}).get("tag"), "name": "beta",
                                   "run": 1}, "stopped")
         self.assertEqual([f[1] for f in self.told(mine)], ["started", "ended"])
+
+    def test_a_workers_long_name_is_cut_to_what_the_board_takes(self):
+        mine = self.orchestrator()
+        self.worker(mine, "k1", lanes._Hand({"box": "m2"}, 1, "text"), id=None, name="n" * 400)
+        mine._report_workers()
+        [(_, _, _, ident, _)] = self.told(mine)
+        self.assertEqual(len(ident), lanes.WORK_ID_MAX)
 
     def test_a_pause_is_no_end(self):
         mine = self.orchestrator()

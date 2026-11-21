@@ -1003,7 +1003,9 @@ LIVE_SETTLE = 1.0               # seconds a card must stay off its lane's list b
                                 # ended, so the instants between one holder of the card and the next show nothing
 LIVE_FLUSH = 5.0                # seconds at most a turn's end waits for the board to be told of work it started
                                 # (Lanes.live_flush), so its reply is never posted before the card turns green
-WORK_KEPT = 500                 # facts for the board's rules (work_event) kept for a board that cannot be reached
+WORK_KEPT = 200                 # facts for the board's rules (work_event) kept for a board that cannot be reached:
+                                # the most one /live-work message may carry (the board's LIVE_EVENTS_MAX)
+WORK_ID_MAX = 200               # characters of a worker's id or name in one fact, as the board takes it
 LIVE_CLOSE = 3                  # seconds each empty list told at the operator's end may take (Lanes.close_all)
 RESULT_WAIT = 10                # seconds a hand-over waits for a result post on its card that is under way
 STOPPED = ("stopped", "killed")     # how a worker someone stopped ends (acp.TASK_ENDS): nothing is posted for it
@@ -3210,6 +3212,7 @@ class Orchestrator:
         running (Lanes.work_event), which goes at once. An owner that is no Lanes (a test's) keeps none."""
         send = getattr(self.owner, "work_event", None)
         if send is not None and card:
+            ident = ident[:WORK_ID_MAX] if isinstance(ident, str) else None    # a longer one would be refused whole
             send(self.lane, {"card": card, "what": what, "state": state, "id": ident, "how": how})
 
     def _report_workers(self):
@@ -7456,7 +7459,8 @@ class Lanes:
             changed = sent is None or wanted != sent
             with self._live_cv:
                 facts = bool(self._work_out.get(lane))
-            if not (rounds or facts or (changed and not old)):
+            # facts go at once to a board that takes them; one that knows no such route hears the rounds alone
+            if not (rounds or ((facts or changed) and not old)):
                 with self._live_cv:
                     self._live_done[lane] = marks.get(lane, 0)
                     self._live_cv.notify_all()
