@@ -1895,7 +1895,7 @@ Endpoints:
                                when anything was typed in the card's widget
                                since, on the same hold. Agents only, as /wait:
                                a page asking it is a 403
-  GET  /wait?project=P&timeout=S[&agent=NAME][&keep=ACK] -> agent long-poll; claims the oldest
+  GET  /wait?project=P&timeout=S[&agent=NAME][&keep=ACK][&take=0] -> agent long-poll; claims the oldest
                                queued box of P (facilitator or a project
                                lane; defaults to facilitator) + its pending
                                messages. agent= states the caller's name, kept
@@ -1915,7 +1915,15 @@ Endpoints:
                                handed the claim knows its receipt, so a later
                                listener on the lane keeps no claim it never
                                received. A claim no /wait names is taken back
-                               after 15 minutes with no reply. A claim answers
+                               after 15 minutes with no reply. take=0 hands
+                               no card at all: the call keeps the claim it
+                               names and counts as the lane's listener, and
+                               answers idle at its timeout, while every card
+                               waits on the board (the operator listens so
+                               through the turn of a conversation due for a
+                               handoff, which hands off at that turn's end
+                               and leaves the cards to the new conversation).
+                               A claim answers
                                {box, title, messages, message_via, message_by,
                                message_agent, message_ts, queued_after, ack, filed,
                                named_by_board}:
@@ -22063,6 +22071,9 @@ class WaitRoute:
         agent = q.one("agent") or None
         # the receipt of the claim this listener keeps listening through, if any
         keep = q.one("keep")[:KEEP_MAX] or None
+        # take=0: a listener that hands over no card, only keeps its claim and the lane in touch (the
+        # operator's, through the turn of a conversation due for a handoff); the board clock runs the clocks
+        take = q.one("take") != "0"
         operator = q.operator
         if not operator and _board_lock:
             # only the operator listens on a lane (see the operator listens): refused before a
@@ -22098,7 +22109,8 @@ class WaitRoute:
                         return   # nobody is listening any more: claim nothing, say nothing
                     seen = _change_version
                     try:
-                        outcome, held = await run_in_threadpool(_run_state_request, _wait_poll, project)
+                        outcome, held = (await run_in_threadpool(_run_state_request, _wait_poll, project)
+                                         if take else (None, None))
                     except SaveFailed:
                         # a claim, a bounce or a steal-back could not be saved
                         # and has been put back; the listener is told the same

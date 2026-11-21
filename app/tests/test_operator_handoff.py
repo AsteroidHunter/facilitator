@@ -49,9 +49,19 @@ with FAKE_ACP_USAGE):
             log saying the agent compacted the conversation
   moment    the safe moment comes once nothing of the agent runs: the lane takes
             no card from it, the board keeps the cards and the reminders that
-            come meanwhile waiting, no second agent starts for the lane, and
-            when no handoff goes ahead the old conversation takes them all;
-            cards that come before the moment go to the old conversation
+            wait or come meanwhile waiting, no second agent starts for the lane,
+            and when no handoff goes ahead the old conversation takes them all;
+            a card already waiting when a due turn ends does not hold the
+            moment back, and goes to the new conversation after the handoff,
+            one that waits past the board's typing hold too, since the listen
+            calls of a turn holding its card's claim hand over no card (take=0)
+            unless an answer to a request for the person's OK may come as one;
+            whatever else runs (a background command, a process, owed steps, a
+            result) leaves the calls handing cards over, so a due lane answers
+            its cards while a background command runs; a turn running is
+            never cut for it; a moment taken for workers past their time is
+            not taken again until something ran; a reminder that goes off while
+            the doc is written reaches the new conversation
   running   no safe moment while a turn, a turn held for a worker, a background
             command's tool call, a process a command started or a request for
             the person's OK is open; nor, with a scripted client, while a card
@@ -90,8 +100,9 @@ the person's):
             the conversation takes its next card
   tries     there is no limit to the tries: a handoff whose turns wrote no doc
             stays due and is tried again at each later safe moment (once per
-            stretch of work, never in a loop of its own); a compaction clears
-            it, and it is due anew when the conversation fills again; a record
+            stretch of work, never in a loop of its own); every card that waited
+            when a try rolled back is answered before the next try; a compaction
+            clears it, and it is due anew when the conversation fills again; a record
             an earlier operator left (stage left) is due again with its tries
   asked     a request for the person's OK in the handoff turn is asked on the
             project's newest free Omni ticket (a new one when none is free) and
@@ -306,6 +317,9 @@ DOC = "---\nstatus: complete\n---\n\n# Handoff\n\nThe icon is approved; the rele
 PREVIOUS_WORDS = "has ended, and this one continues its work"    # in the line that names the previous conversation
 ASKED = "Run your handoff skill"        # how the handoff turn's message asks for the doc (cards.HANDOFF_NOTE)
 SERVER = {}
+# an agent whose turns end while its workers go on, as the Claude agent's do (it takes background subagents): the
+# listen calls of its due turns hand over no card (Orchestrator._turns_end_of_themselves)
+TURNS_END = {"background_subagents": True}
 
 
 def server():
@@ -393,6 +407,8 @@ class Handoff(unittest.TestCase):
         mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file, table=table, home=str(self.allowed),
                            note=notes.append, session_meta={"marker": "meta"})
         mine.notes = notes
+        # the stand-in skill, never the one in the home folder of whoever runs the tests
+        mine.handoff_skill = str(self.skill)
         self.addCleanup(mine.close_all)
         return mine
 
@@ -560,13 +576,14 @@ class Handoff(unittest.TestCase):
         text = (self.handoffs_of(lane) / "handover.md").read_text()
         return [line for line in text.splitlines() if line.startswith("- [[")]
 
-    def writes(self, name, how="write", **env):
+    def writes(self, name, how="write", entry=None, **env):
         """A running agent whose handoff can go ahead, answering its handoff
         turn as how says (FAKE_ACP_HANDOFF), with the handoff skill in place:
-        and the lane's handoffs folder, where its doc goes."""
+        and the lane's handoffs folder, where its doc goes. entry adds fields
+        to its table entry."""
         self.goes_ahead()
         self.use(1000)
-        mine, lane, folder = self.started(name, wait=2, FAKE_ACP_HANDOFF=how, FAKE_ACP_HANDOFF_TEXT=DOC, **env)
+        mine, lane, folder = self.started(name, entry, wait=2, FAKE_ACP_HANDOFF=how, FAKE_ACP_HANDOFF_TEXT=DOC, **env)
         mine.handoff_skill = str(self.skill)
         return mine, lane, folder, self.handoffs_of(lane)
 
@@ -884,6 +901,7 @@ class Handoff(unittest.TestCase):
 
     # -- due
     def test_a_conversation_at_or_above_the_threshold_is_due_once_while_it_stays_so(self):
+        self.no_handoff()
         self.use(133999)        # just under 67 percent of 200000
         mine, lane, _ = self.started("due-once")
         self.assertIsNone(self.entry(lane).get("handoff"))
@@ -978,6 +996,7 @@ class Handoff(unittest.TestCase):
 
     # -- compact
     def test_the_agents_own_compaction_clears_a_due_handoff(self):
+        self.no_handoff()
         self.use(150000)
         mine, lane, _ = self.started("compacted")
         self.assertTrue(until(lambda: self.stage(lane) == "due", 10))
@@ -1040,10 +1059,115 @@ class Handoff(unittest.TestCase):
         self.assertEqual(mine.running(), [lane])
         self.assertEqual(self.stage(lane), "due")
 
-    def test_cards_that_come_before_the_safe_moment_go_to_the_old_conversation(self):
+    def test_a_card_waiting_at_the_end_of_a_due_turn_does_not_hold_the_safe_moment_back(self):
         self.use(150000)
-        mine, lane, _ = self.started("before", wait=2, FAKE_ACP_TAKES="2")
+        mine, lane, _ = self.started("before", TURNS_END, wait=2, FAKE_ACP_TAKES="2")
         self.assertTrue(until(lambda: self.said(mine, "reached a safe moment") == 1, 10), mine.notes)
+        self.goes_ahead()
+        hold = threading.Event()
+        self.addCleanup(hold.set)
+        calls = self.hook(mine, hold)
+        first = self.say(lane, "Long", "take your time")
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [first], 10))
+        second = self.say(lane, "Meanwhile", "words that came meanwhile")
+        self.assertEqual(self.reply_of(first), "ECHO: take your time")
+        # the moment comes as the turn ends, with the second card waiting on the board
+        self.assertTrue(until(lambda: calls, 10), mine.notes)
+        self.assertEqual((calls[0]["off_now"], calls[0]["open"]), (True, 0))
+        self.assertFalse(self.board.card(second).get("reply"))
+        self.assertEqual(sum("words that came meanwhile" in p for p in self.prompts_seen()), 0)
+        self.assertGreaterEqual(self.unread(lane), 1)
+        # no handoff went ahead (the hook), so the same conversation takes it afterwards
+        hold.set()
+        self.assertEqual(self.reply_of(second), "ECHO: words that came meanwhile")
+        self.assertEqual(self.logged("new_session"), ["fake-session-1"])
+
+    def test_a_due_conversation_hands_off_at_its_turns_end_and_the_waiting_card_goes_to_the_new_conversation(self):
+        mine, lane, folder, handoffs = self.writes("first-end", entry=TURNS_END, FAKE_ACP_TAKES="2")
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            self.use(150000)
+            first = self.say(lane, "Long", "take your time")
+            self.assertTrue(until(lambda: self.entry(lane)["working"] == [first], 10))
+            waiting = self.say(lane, "Meanwhile", "words that wait for the new conversation")
+            self.assertEqual(self.reply_of(first), "ECHO: take your time")
+            self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 30), (self.entry(lane), mine.notes[-8:]))
+        self.assertTrue(until(lambda: mine.running() == [], 15), mine.notes)
+        # the old conversation never saw the card: it stayed on the board
+        self.assertFalse(self.board.card(waiting).get("reply"))
+        self.assertEqual(sum("words that wait for the new conversation" in p for p in self.prompts_seen()), 0)
+        self.assertEqual(len(self.handoff_prompts()), 1)
+        self.use(20000)
+        self.wants(mine, lane, folder)
+        self.assertEqual(self.reply_of(waiting), "ECHO: words that wait for the new conversation")
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
+        self.assertEqual(self.posts()[waiting], 1)
+
+    def test_a_reminder_that_goes_off_while_the_doc_is_written_reaches_the_new_conversation(self):
+        # the doc turn outlasts the board's look at its schedules (every 30 seconds), so the reminder goes off in it
+        mine, lane, folder, handoffs = self.writes("reminder-doc", FAKE_ACP_HANDOFF_SECONDS="40")
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            card = self.due_now(lane)
+            self.assertTrue(until(lambda: len(self.handoff_prompts()) == 1, 20), mine.notes)
+            at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 2))
+            status, said = self.board.call("POST", "/schedule?box=" + card,
+                                           json.dumps({"text": "Check the build", "at": at}))
+            self.assertEqual(status, 200, said)
+            self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 60), (self.entry(lane), mine.notes[-8:]))
+        self.assertTrue(until(lambda: mine.running() == [], 15), mine.notes)
+        # it went off while the doc was written, and the old conversation never saw it
+        self.assertGreaterEqual(self.unread(lane), 1)
+        self.assertFalse(any("Check the build" in p for p in self.prompts_seen()))
+        self.use(20000)
+        self.wants(mine, lane, folder)
+        self.assertTrue(until(lambda: any("Check the build" in p for p in self.prompts_seen()), 20))
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
+        self.assertTrue(until(lambda: self.unread(lane) == 0, 10))
+
+    def test_a_card_waiting_past_the_boards_hold_at_a_due_turns_end_is_not_handed_over_as_the_reply_lands(self):
+        # the card waits longer than the board holds a card back while the person may still be writing (3.5
+        # seconds), so the board would hand it to the listen call open the instant the turn's reply lands
+        mine, lane, folder, handoffs = self.writes("past-hold", entry=TURNS_END, FAKE_ACP_TAKES="6")
+        real, passed = mine.hand_off, []
+
+        def hand_off(one):
+            if not passed:
+                passed.append(True)
+                return False        # the first moment, at the end of the card that makes it due, passes
+            return real(one)
+
+        mine.hand_off = hand_off
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            self.due_now(lane)
+            self.assertTrue(until(lambda: passed, 10), mine.notes[-8:])
+            first = self.say(lane, "Long", "take your time")
+            self.assertTrue(until(lambda: self.entry(lane)["working"] == [first], 10))
+            waiting = self.say(lane, "Meanwhile", "words that wait past the hold")
+            self.assertEqual(self.reply_of(first), "ECHO: take your time")
+            self.assertTrue(until(lambda: self.stage(lane) == "fresh due", 30), (self.entry(lane), mine.notes[-8:]))
+        self.assertTrue(until(lambda: mine.running() == [], 15), mine.notes)
+        # the old conversation never saw the card: it stayed on the board
+        self.assertFalse(self.board.card(waiting).get("reply"))
+        self.assertEqual(sum("words that wait past the hold" in p for p in self.prompts_seen()), 0)
+        self.assertEqual(len(self.handoff_prompts()), 1)
+        self.use(20000)
+        self.wants(mine, lane, folder)
+        self.assertEqual(self.reply_of(waiting), "ECHO: words that wait past the hold")
+        self.assertEqual((self.posts()[first], self.posts()[waiting]), (1, 1))
+
+    def test_a_turn_running_at_a_due_handoff_is_never_cut_with_cards_waiting(self):
+        mine, lane, calls = self.due_and_idle("moment-waiting", FAKE_ACP_TAKES="3")
+        first = self.say(lane, "Long", "take your time")
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [first], 10))
+        self.say(lane, "Meanwhile", "a card that waits")
+        self.assertEqual(mine._running[lane].client.turns_open(), 1)
+        self.nothing_comes(calls, 1, 1.5)       # the turn is open: no moment, though a card waits
+        self.assertEqual(self.reply_of(first), "ECHO: take your time")      # it ran to its end
+        self.assertTrue(until(lambda: len(calls) == 2, 10), mine.notes)
+        self.assertEqual(calls[1]["open"], 0)
+
+    def test_a_conversation_that_is_not_due_takes_waiting_cards_as_before(self):
+        self.use(1000)
+        mine, lane, _ = self.started("not-due", wait=2, FAKE_ACP_TAKES="2")
         self.goes_ahead()
         calls = self.hook(mine)
         first = self.say(lane, "Long", "take your time")
@@ -1051,16 +1175,41 @@ class Handoff(unittest.TestCase):
         second = self.say(lane, "Meanwhile", "words that came meanwhile")
         self.assertEqual(self.reply_of(first), "ECHO: take your time")
         self.assertEqual(self.reply_of(second), "ECHO: words that came meanwhile")
-        self.assertTrue(until(lambda: calls, 10), mine.notes)
-        # the moment came only after both were handed to the same conversation
-        self.assertEqual(calls[0]["open"], 0)
-        self.assertGreaterEqual(calls[0]["prompts"], 3)
+        self.assertEqual(calls, [])
+        self.assertIsNone(self.entry(lane).get("handoff"))
         self.assertEqual(self.logged("new_session"), ["fake-session-1"])
+
+    def test_a_due_lane_whose_handoff_can_go_ahead_answers_its_cards_while_a_background_command_runs(self):
+        # a background command (a build, a worker in a terminal) runs on after its turn: the moment waits for it,
+        # however long it runs, and the lane's cards are handed over and answered meanwhile
+        mine, lane, folder, handoffs = self.writes("call-cards", FAKE_ACP_BACKGROUND="1")
+        calls = self.hook(mine)
+        self.use(150000)
+        build = self.say(lane, "Build", "open a call")      # its report makes it due, and its call runs on
+        self.assertTrue(self.reply_of(build))
+        self.assertTrue(until(lambda: self.stage(lane) == "due", 10))
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
+        self.assertEqual(mine._running[lane].client.open_calls(), 1)
+        for words in ("words while the call runs", "more words while it runs"):
+            card = self.say(lane, "Meanwhile", words)
+            self.assertEqual(self.reply_of(card, 20), "ECHO: " + words)
+        self.assertEqual(calls, [])
+        card = self.say(lane, "End", "end the call")
+        self.assertEqual(self.reply_of(card), "ECHO: end the call")
+        self.assertTrue(until(lambda: len(calls) == 1, 10), mine.notes)
+        self.assertEqual(calls[0]["open"], 0)
 
     # -- running
     def nothing_comes(self, calls, count, seconds=1.5):
         time.sleep(seconds)
         self.assertEqual(len(calls), count)
+
+    def no_handoff(self):
+        """For this test, no handoff goes ahead (HANDOFF_GOES_AHEAD off): the
+        due mark alone is looked at, with no doc tried at a due turn's end."""
+        patch = mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", False)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def goes_ahead(self):
         """For this test, a handoff can go ahead (HANDOFF_GOES_AHEAD), and a due
@@ -1569,6 +1718,25 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.posts()[waiting], 1)
         self.assertEqual(self.logged("new_session"), ["fake-session-1"])
         self.assertEqual(mine.running(), [lane])
+
+    def test_after_a_doc_try_rolls_back_every_card_that_waited_is_answered_before_the_next_try(self):
+        # the doc turn outlasts the board's hold on a card the person may still be writing on (3.5 seconds)
+        mine, lane, folder, handoffs = self.writes("catch-up", "empty", FAKE_ACP_HANDOFF_SECONDS="6")
+        self.due_now(lane)
+        self.assertTrue(until(lambda: len(self.handoff_prompts()) == 1, 20), mine.notes)
+        waiting = [self.say(lane, "Meanwhile %d" % n, "words %d that came during the handoff" % n) for n in (1, 2, 3)]
+        for n, card in enumerate(waiting, 1):
+            self.assertEqual(self.reply_of(card), "ECHO: words %d that came during the handoff" % n)
+        self.assertTrue(self.said(mine, "the handoff of lane %s did not go ahead (its file is empty)" % lane))
+        # the next try comes once all three are answered, never between them
+        self.assertTrue(until(lambda: len(self.handoff_prompts()) == 2, 30), mine.notes[-8:])
+        seen = self.prompts_seen()
+        tries = [i for i, p in enumerate(seen) if ASKED in p]
+        came = [i for i, p in enumerate(seen) if "that came during the handoff" in p]
+        self.assertEqual(len(came), 3)
+        self.assertTrue(tries[0] < min(came) and max(came) < tries[1], (tries, came))
+        self.assertEqual([self.posts()[card] for card in waiting], [1, 1, 1])
+        self.assertEqual(self.logged("new_session"), ["fake-session-1"])
 
     # -- decides
     def test_where_a_skill_says_to_ask_the_person_the_handoff_turn_has_the_agent_decide(self):
@@ -3047,6 +3215,8 @@ class Moment(unittest.TestCase):
                                        str(self.project), "demo")
         self.mine.handoffs, _ = lanes.handoff_folder(self.owner.folder, "demo", "demo", LATER)
         self.mine.client, self.mine.table, self.mine._listening = Client(), {"fake": {"group_check": True}}, True
+        self.mine._handed_one = True      # it was handed a card since it started
+        self.mine.client.background_subagents = True      # its turns end while its workers go on, as Claude's do
         self.owner.record.put({"lane": "demo", "name": self.mine.name, "agent": "fake", "state": "running",
                                "usage": None})
 
@@ -3122,52 +3292,147 @@ class Moment(unittest.TestCase):
                 self.setUp()
                 self.report(150000)
                 start(self.mine)
-                self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))
+                self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
                 self.assertTrue(self.mine._moment())
                 self.assertEqual(self.owner.calls, [])
                 self.assertFalse(self.mine._off_now)
 
-    def test_a_due_handoff_asks_the_board_at_its_moment_and_never_shortens_a_wait_with_no_step(self):
-        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))      # nothing is due
+    def test_a_due_handoff_looks_for_its_moment_with_no_listen_call_and_never_shortens_a_wait_with_no_step(self):
+        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))      # nothing is due
         self.report(150000)
-        self.assertEqual(self.mine._listen_wait(), (0, True))       # the moment may have come: the board is asked
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))       # the moment may have come: no listen call is opened
         self.assertFalse(self.mine._off_now)                        # and looking takes no card away
         self.mine._moment()
-        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))      # taken: not again yet
-        self.mine.client.turns = 1
-        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))      # no handoff step: as any
+        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))      # taken: not again yet
+        self.mine.client.turns, self.mine._kept = 1, (1, "receipt")     # a turn holding its card's claim
+        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))      # no handoff step: as any
         with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True):
-            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False))
-        self.mine.client.turns = 0
-        self.assertEqual(self.mine._listen_wait(), (0, True))       # something ran since: looked for again
+            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, False))
+        self.mine.client.turns, self.mine._kept = 0, None
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))       # something ran since: looked for again
 
-    def test_after_a_look_that_found_a_card_waiting_the_next_listen_call_waits_for_it(self):
+    def test_an_agent_just_started_takes_its_first_card_before_the_moment_is_looked_for(self):
         self.report(150000)
-        self.mine._held_back = True
-        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))
-        self.assertEqual(self.mine._listen_wait(), (0, True))
-        self.mine._held_back = True
-        with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True):
-            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False))
+        self.mine._handed_one = False
+        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
+        self.mine._handed_one = True
+        self.assertEqual(self.mine._listen_wait(), (0, True, True))
 
-    def test_what_waits_for_the_lane_is_read_off_the_boards_unread_count(self):
+    def test_the_listen_calls_of_a_due_turn_hand_over_no_card_unless_an_answer_may_come_as_one(self):
+        owed = {
+            "nothing": lambda m: None,
+            "a request that ended unanswered, which no turn waits on": lambda m: m._ended.add("m1"),
+            "a request for the person's OK open": lambda m: setattr(m.client, "asks", 1),
+            "a request waiting to be asked": lambda m: m._requests.append(object()),
+            "a request asked on a card": lambda m: setattr(m, "_asking", object()),
+            "an answer read off the board's state waiting for its claim": lambda m: m._early.update(m1=[]),
+        }
+        for name, start in owed.items():
+            with self.subTest(name):
+                self.setUp()
+                with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True):
+                    self.mine.client.turns, self.mine._kept = 1, (1, "receipt")    # a turn holding its card's claim
+                    self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))    # not due
+                    self.report(150000)
+                    start(self.mine)
+                    takes = name not in ("nothing", "a request that ended unanswered, which no turn waits on")
+                    self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, takes))
+                    self.mine._handed_one = False       # the turn of the card that started it: as any
+                    self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, True))
+                # a handoff that cannot go ahead takes cards as before
+                self.mine._handed_one = True
+                self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
+
+    def test_whatever_else_runs_leaves_a_due_lanes_listen_calls_handing_cards_over(self):
+        # none of these ends with a turn's reply, so a call that handed no card would hold the lane's cards back for
+        # as long as it runs (a background build, a worker, hours), and the board hands none while a claim is held
+        work = {
+            "a background command's tool call, no turn open": lambda m: setattr(m.client, "calls", 1),
+            "a process a command started, no turn open": lambda m: setattr(m.client, "processes", 1),
+            "steps owed a card, no turn open": lambda m: m._owed.setdefault("m1", []).append({}),
+            "a worker's result waiting to be posted": lambda m: m._results.append(lanes._Result("m1")),
+            "a turn whose claim the lane no longer keeps": lambda m: setattr(m.client, "turns", 1),
+            "a turn holding its card's claim, for an agent that may hold a turn open for a worker until the next card":
+                lambda m: (setattr(m.client, "turns", 1), setattr(m, "_kept", (1, "receipt")),
+                           setattr(m.client, "background_subagents", False)),
+        }
+        for name, start in work.items():
+            with self.subTest(name):
+                self.setUp()
+                with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True):
+                    self.report(150000)
+                    start(self.mine)
+                    self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, True))
+                    # a turn holding its card's claim beside it: that turn's calls hand none, but for an agent that
+                    # may hold it open for a worker
+                    self.mine.client.turns, self.mine._kept = 1, (1, "receipt")
+                    held = not self.mine.client.background_subagents
+                    self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, held))
+
+    def test_after_a_doc_try_that_rolled_back_the_cards_that_waited_then_are_taken_first(self):
         class Api:
             def __init__(self, answer):
                 self.answer, self.asked = answer, []
 
             def call(self, method, route, query=None, timeout=30):
-                self.asked.append((method, route, query))
+                self.asked.append((method, route))
                 if isinstance(self.answer, Exception):
                     raise self.answer
                 return self.answer
 
-        for answer, waits in (((200, {"queued": 0, "claimed": 0}), False), ((200, {"queued": 2, "claimed": 0}), True),
-                              ((403, {"error": "no"}), True), ((200, None), True),
-                              (lanes.cards.BoardError("the board did not answer"), True)):
+        boxes = [{"id": "m1", "project": "demo", "queuePos": 1}, {"id": "m2", "project": "demo", "queuePos": 2},
+                 {"id": "m3", "project": "demo", "queuePos": 0}, {"id": "m4", "project": "other", "queuePos": 1}]
+        for answer, waiting in (((200, {"boxes": boxes}), 2), ((200, {"boxes": []}), 0), ((403, {"error": "no"}), 0),
+                                ((200, None), 0), (lanes.cards.BoardError("the board did not answer"), 0)):
             with self.subTest(answer=answer):
                 self.mine.api = Api(answer)
-                self.assertEqual(self.mine._lane_waits(), waits)
-                self.assertEqual(self.mine.api.asked, [("GET", "/unread", {"project": "demo"})])
+                self.assertEqual(self.mine._waiting_cards(), waiting)
+                self.assertEqual(self.mine.api.asked, [("GET", "/state")])
+        with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True):
+            self.report(150000)
+            self.mine.api = Api((200, {"boxes": boxes}))
+
+            def rolled_back(mine):
+                mine._handoff_back(1, 1, "its file is empty")
+                return False
+
+            self.owner.hand_off = rolled_back
+            self.assertEqual(self.mine._listen_wait(), (0, True, True))
+            self.assertTrue(self.mine._moment())
+            self.assertEqual(self.mine._catch_up, 2)
+            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))     # cards, as any
+            self.mine.client.turns, self.mine._kept = 1, (1, "receipt")
+            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))     # through turns too
+            self.mine._catch_up = 0
+            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, False))
+            # a moment that passes with no doc try counts nothing
+            self.mine.client.turns, self.mine._kept = 0, None
+            self.owner.hand_off = lambda mine: False
+            self.assertEqual(self.mine._listen_wait(), (0, True, True))
+            self.assertTrue(self.mine._moment())
+            self.assertEqual(self.mine._catch_up, 0)
+            # and becoming due anew forgets what was left
+            self.mine._catch_up = 1
+            self.report(1000)
+            self.report(150000)
+            self.assertEqual(self.mine._catch_up, 0)
+
+    def test_a_moment_taken_for_workers_past_their_time_is_not_taken_again_until_something_ran(self):
+        with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True):
+            self.report(150000)
+            marks = self.owner.record.get("demo")["handoff"]
+            self.owner.record.update("demo", handoff={**marks, "stage": "winding", "notes": [], "late": False,
+                                                      "wound": int(lanes.now()) - lanes.HANDOFF_FINISH - 1})
+            self.mine._workers["k1"] = {"name": "alpha", "tag": None}
+            self.assertTrue(self.mine._winding_late())
+            self.assertEqual(self.mine._listen_wait(), (0, True, True))
+            self.assertTrue(self.mine._moment())        # no handoff went ahead, and the workers are still late
+            self.assertTrue(self.mine._winding_late())
+            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))    # cards, not the moment
+            self.mine.client.turns, self.mine._kept = 1, (1, "receipt")
+            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, False))
+            self.mine.client.turns, self.mine._kept = 0, None
+            self.assertEqual(self.mine._listen_wait(), (0, True, True))     # something ran since: looked for again
 
     def test_going_off_and_the_safe_moment_are_never_decided_together(self):
         self.report(150000)
@@ -3433,20 +3698,20 @@ class Moment(unittest.TestCase):
     def test_a_project_where_no_doc_can_be_written_listens_as_any_does(self):
         self.report(150000)
         with mock.patch.object(lanes, "HANDOFF_GOES_AHEAD", True):
-            self.mine.client.turns = 1
-            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False))
+            self.mine.client.turns, self.mine._kept = 1, (1, "receipt")
+            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, False))
             handoffs = Path(self.mine.handoffs)
             shutil.rmtree(str(handoffs))
             handoffs.write_text("a file, not a folder")
-            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))
+            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
             handoffs.unlink()       # a folder that went is made again in the same place, with its list
-            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False))
+            self.assertEqual(self.mine._listen_wait(), (lanes.HANDOFF_LISTEN, False, False))
             self.assertTrue((handoffs / "handover.md").is_file())
             given, self.mine.handoffs = self.mine.handoffs, None        # a session opened without it
-            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))
+            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
             self.mine.handoffs = given
             self.owner.handoff_skill = self.root / "no-skill.md"
-            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False))
+            self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
 
     def test_a_left_handoff_an_earlier_operator_wrote_is_due_when_picked_up_with_its_tries_and_a_written_one_is_left_to_its_steps(self):
         self.owner.record.update("demo", handoff={"stage": "left", "since": 1, "doc": None, "tries": 3})

@@ -711,6 +711,29 @@ class Workers(unittest.TestCase):
         self.assertLess(max(i for i, p in enumerate(order) if "These workers are still running" in p),
                         min(i for i, p in enumerate(order) if ASKED in p))
 
+    def test_workers_are_wound_down_at_the_turns_end_with_a_card_waiting(self):
+        mine, lane, _ = self.handing_off("wind-waiting", FAKE_ACP_TAKES="2")
+        alpha = self.worker(lane, "alpha", "Nearly done")
+        beta = self.worker(lane, "beta", "Long job")
+        self.usage.write_text(json.dumps({"used": 150000, "size": 200000}))
+        due = self.say(lane, "Due", "take your time")
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [due], 10))
+        waiting = self.say(lane, "Meanwhile", "a card that waits at the due turn")
+        self.assertEqual(self.reply_of(due), "ECHO: take your time")
+        # the moment comes at the turn's end, card or not: the workers are told, as before
+        self.assertTrue(until(lambda: self.logged("wind_down"), 20), mine.notes[-10:])
+        told = self.logged("wind_down")[0]
+        self.assertIn("- alpha, started for card %s: note to " % alpha, told)
+        self.assertIn("- beta, started for card %s: note to " % beta, told)
+        self.assertIn("A worker you expect to finish within 10 minutes: let it run.", told)
+        order = self.prompts_seen()
+        said = [i for i, p in enumerate(order) if "a card that waits at the due turn" in p]
+        wound = min(i for i, p in enumerate(order) if "These workers are still running" in p)
+        self.assertTrue(all(i > wound for i in said), order[-6:])
+        self.assertTrue(until(lambda: self.stage(lane) == "winding", 10), self.entry(lane))
+        # alpha runs on, so the lane goes on and answers the card
+        self.assertEqual(self.reply_of(waiting), "ECHO: a card that waits at the due turn")
+
     def test_a_codex_subagent_is_wound_down_before_a_handoff_like_a_claude_code_worker(self):
         mine, lane, _ = self.handing_off("thread-wind", {"stop": ["gamma"]})
         gamma = self.say(lane, "Thread job", "please start a thread worker called gamma")

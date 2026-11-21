@@ -112,7 +112,7 @@ class Routes(unittest.TestCase):
         self.assertIn("/live-work", operator_link.KNOWN_ROUTES)
 
     def test_the_operator_is_of_a_later_version(self):
-        self.assertEqual(agent_operator.VERSION, "51")
+        self.assertEqual(agent_operator.VERSION, "52")
 
 
 class BoardSide(unittest.TestCase):
