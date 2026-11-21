@@ -64,6 +64,7 @@ An agent that puts a message on a card for the person, such as a voice or text a
 - `by` says who sent the message; `via` still says how it arrived. A voice assistant's own message is `via=voice&by=agent`; the person's own spoken words carry `via=voice` and no `by`.
 - The lane's agent is told which messages an agent sent: the card's message marks each one with who sent it, and the answered messages, the transcript and `/thread` keep both fields.
 - On the Mac board and the phone, the message's bubble shows a small robot before its first word, and it never joins a bubble of the person's own messages.
+- An agent may pass `op=ID` on a write (8 to 64 letters, digits, `.`, `-` or `_`): a retry under the same id answers from the first try's receipt with `replayed: true` and applies nothing, and the id under another payload is refused with 409; nothing requires it.
 
 ## From a server
 

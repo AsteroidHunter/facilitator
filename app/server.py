@@ -8119,6 +8119,45 @@ def _op_status(op: str) -> dict:
     return {"status": "applied", "kind": rec["kind"], "box": rec.get("box"), "result": rec["result"]}
 
 
+def _with_op(fn, kind: str):
+    """fn, which takes no operation id of its own, made to take an optional one
+    (op=) the way /send and /reply do: the same id check, the same 409 for an id
+    reused with another payload, the same answer from the receipt with
+    replayed: true, the same retention and eviction (_op_commit). A call with no
+    op is fn, untouched. The whole call runs under the board's lock, so two tries
+    with one id cannot both apply. The receipt is made only from a 2xx answer that
+    is a JSON object, and is saved right after the effect (a second save: a crash
+    between the two leaves the effect with no receipt, so a retry would apply it
+    again; the routes wrapped here are idempotent or harmless to repeat, and the
+    ones that are not, /send and /reply, keep the one-save receipt). The
+    payload is part of the fingerprint with every other query field."""
+    def wrapped(q: Query, payload):
+        op = q.one("op")
+        if not op:
+            return fn(q, payload)
+        if not _op_id_ok(op):
+            return 400, {"error": "bad operation id"}
+        body = payload if isinstance(payload, (bytes, bytearray)) else str(payload or "").encode("utf-8", "surrogatepass")
+        fields = sorted((k, list(v)) for k, v in q.items() if k != "op")
+        fp = _fingerprint(kind, q.path, json.dumps(fields), hashlib.sha256(body).hexdigest())
+        with _lock:
+            found, rec = _op_lookup(op, fp)
+            if found == "mismatch":
+                return 409, {"error": "operation id reused with a different payload"}
+            if found == "same":
+                return 200, {**rec["result"], "replayed": True}
+            out = fn(q, payload)
+            if (isinstance(out, tuple) and len(out) == 2 and isinstance(out[0], int)
+                    and 200 <= out[0] < 300 and isinstance(out[1], dict)):
+                _op_commit(op, fp, kind, q.one("box") or q.one("project") or q.one("from"), out[1])
+                try:
+                    _save()
+                except SaveFailed:
+                    pass   # the effect stands; _save has put memory back and logged it
+            return out
+    return wrapped
+
+
 # ---- what the phone reads ------------------------------------------------------
 # The phone reads through a tunnel, so it names the
 # revision it has and gets a short answer when nothing has changed, and when
@@ -22431,10 +22470,10 @@ ROUTES = [
     # takes the board's lock itself, only for the store, and nothing slow
     # happens while it is held
     Route("/magic", _endpoint(_get_magic), methods=["GET"]),
-    Route("/magic", _endpoint(_post_magic, "raw", MAGIC_IMAGE_MAX,
+    Route("/magic", _endpoint(_with_op(_post_magic, "magic"), "raw", MAGIC_IMAGE_MAX,
                               "text and pages are limited to 1 MiB, pictures to 10 MiB"), methods=["POST"]),
-    Route("/magic/close", _state_endpoint(_post_magic_close, "text"), methods=["POST"]),
-    Route("/magic/reopen", _state_endpoint(_post_magic_reopen, "text"), methods=["POST"]),
+    Route("/magic/close", _state_endpoint(_with_op(_post_magic_close, "magic/close"), "text"), methods=["POST"]),
+    Route("/magic/reopen", _state_endpoint(_with_op(_post_magic_reopen, "magic/reopen"), "text"), methods=["POST"]),
     Route("/magic/body", _endpoint(_get_magic_body), methods=["GET"]),
     Route("/magic/img", _endpoint(_get_magic_img), methods=["GET"]),
     # a widget: its record, read by its page and its agent; the person's
@@ -22444,7 +22483,7 @@ ROUTES = [
     Route("/magic/send", _state_endpoint(_post_magic_send, "text", 64 * 1024), methods=["POST"]),
     Route("/magic/state", _endpoint(_post_magic_state, "text", WIDGET_STATE_MAX + 4096,
                                     "a widget's state is at most 64 KiB"), methods=["POST"]),
-    Route("/magic/answer", _state_endpoint(_post_magic_answer, "text"), methods=["POST"]),
+    Route("/magic/answer", _state_endpoint(_with_op(_post_magic_answer, "magic/answer"), "text"), methods=["POST"]),
     # the check before a page is posted: the open board page fetches a page
     # waiting to be drawn and answers with its verdict; an agent asks for a page
     # to be drawn without posting it (the check section above)
@@ -22461,51 +22500,51 @@ ROUTES = [
     Route("/send", _state_endpoint(_post_send, "message"), methods=["POST"]),
     # set and edit work a schedule out before they take the lock, then keep it
     # as one locked transaction of their own (_run_state_request)
-    Route("/schedule", _endpoint(_post_schedule, "text"), methods=["POST"]),
-    Route("/rule", _endpoint(_post_rule, "text"), methods=["POST"]),
-    Route("/rule/cancel", _state_endpoint(_post_schedule_cancel, "text"), methods=["POST"]),
-    Route("/rule/pause", _state_endpoint(_post_schedule_pause, "text"), methods=["POST"]),
-    Route("/rule/snooze", _state_endpoint(_post_schedule_snooze, "text"), methods=["POST"]),
-    Route("/rule/resume", _state_endpoint(_post_schedule_resume, "text"), methods=["POST"]),
-    Route("/rule/edit", _endpoint(_post_schedule_edit, "text"), methods=["POST"]),
+    Route("/schedule", _endpoint(_with_op(_post_schedule, "schedule"), "text"), methods=["POST"]),
+    Route("/rule", _endpoint(_with_op(_post_rule, "rule"), "text"), methods=["POST"]),
+    Route("/rule/cancel", _state_endpoint(_with_op(_post_schedule_cancel, "schedule/cancel"), "text"), methods=["POST"]),
+    Route("/rule/pause", _state_endpoint(_with_op(_post_schedule_pause, "schedule/pause"), "text"), methods=["POST"]),
+    Route("/rule/snooze", _state_endpoint(_with_op(_post_schedule_snooze, "schedule/snooze"), "text"), methods=["POST"]),
+    Route("/rule/resume", _state_endpoint(_with_op(_post_schedule_resume, "schedule/resume"), "text"), methods=["POST"]),
+    Route("/rule/edit", _endpoint(_with_op(_post_schedule_edit, "schedule/edit"), "text"), methods=["POST"]),
     Route("/rules", _endpoint(_get_rules), methods=["GET"]),
     Route("/rules/all", _endpoint(_get_rules_all), methods=["GET"]),
     Route("/rules/events", _endpoint(_get_rules_events), methods=["GET"]),
     Route("/rules/history", _endpoint(_get_schedules_history), methods=["GET"]),
-    Route("/schedule/cancel", _state_endpoint(_post_schedule_cancel, "text"), methods=["POST"]),
-    Route("/schedule/pause", _state_endpoint(_post_schedule_pause, "text"), methods=["POST"]),
-    Route("/schedule/snooze", _state_endpoint(_post_schedule_snooze, "text"), methods=["POST"]),
-    Route("/schedule/resume", _state_endpoint(_post_schedule_resume, "text"), methods=["POST"]),
-    Route("/schedule/edit", _endpoint(_post_schedule_edit, "text"), methods=["POST"]),
+    Route("/schedule/cancel", _state_endpoint(_with_op(_post_schedule_cancel, "schedule/cancel"), "text"), methods=["POST"]),
+    Route("/schedule/pause", _state_endpoint(_with_op(_post_schedule_pause, "schedule/pause"), "text"), methods=["POST"]),
+    Route("/schedule/snooze", _state_endpoint(_with_op(_post_schedule_snooze, "schedule/snooze"), "text"), methods=["POST"]),
+    Route("/schedule/resume", _state_endpoint(_with_op(_post_schedule_resume, "schedule/resume"), "text"), methods=["POST"]),
+    Route("/schedule/edit", _endpoint(_with_op(_post_schedule_edit, "schedule/edit"), "text"), methods=["POST"]),
     Route("/schedules", _endpoint(_get_schedules), methods=["GET"]),
     Route("/schedules/all", _endpoint(_get_schedules_all), methods=["GET"]),
     Route("/schedules/history", _endpoint(_get_schedules_history), methods=["GET"]),
-    Route("/work-done", _state_endpoint(_post_work_done, "text"), methods=["POST"]),
-    Route("/sound", _state_endpoint(_post_sound, "text"), methods=["POST"]),
+    Route("/work-done", _state_endpoint(_with_op(_post_work_done, "work-done"), "text"), methods=["POST"]),
+    Route("/sound", _state_endpoint(_with_op(_post_sound, "sound"), "text"), methods=["POST"]),
     Route("/typing", _state_endpoint(_post_typing), methods=["POST"]),
     Route("/ack", _state_endpoint(_post_ack, "text"), methods=["POST"]),
     Route("/reply", _state_endpoint(_post_reply, "text"), methods=["POST"]),
-    Route("/release", _state_endpoint(_post_release, "text"), methods=["POST"]),
-    Route("/agent-typing", _state_endpoint(_post_agent_typing, "text"), methods=["POST"]),
+    Route("/release", _state_endpoint(_with_op(_post_release, "release"), "text"), methods=["POST"]),
+    Route("/agent-typing", _state_endpoint(_with_op(_post_agent_typing, "agent-typing"), "text"), methods=["POST"]),
     # a refusal and nothing else, so a plain endpoint: it never takes the lock
     Route("/note", _endpoint(_post_note_removed, "text"), methods=["POST"]),
     Route("/done", _state_endpoint(_post_done, "text"), methods=["POST"]),
-    Route("/doing", _state_endpoint(_post_doing, "text"), methods=["POST"]),
-    Route("/working", _state_endpoint(_post_working, "text"), methods=["POST"]),
-    Route("/worker-card", _state_endpoint(_post_worker_card, "text"), methods=["POST"]),
-    Route("/worker-card/take", _state_endpoint(_post_worker_card_take, "text"), methods=["POST"]),
-    Route("/live-work", _state_endpoint(_post_live_work, "text"), methods=["POST"]),
-    Route("/ping", _state_endpoint(_post_ping, "text"), methods=["POST"]),
-    Route("/testing", _state_endpoint(_post_testing, "text"), methods=["POST"]),
+    Route("/doing", _state_endpoint(_with_op(_post_doing, "doing"), "text"), methods=["POST"]),
+    Route("/working", _state_endpoint(_with_op(_post_working, "working"), "text"), methods=["POST"]),
+    Route("/worker-card", _state_endpoint(_with_op(_post_worker_card, "worker-card"), "text"), methods=["POST"]),
+    Route("/worker-card/take", _state_endpoint(_with_op(_post_worker_card_take, "worker-card/take"), "text"), methods=["POST"]),
+    Route("/live-work", _state_endpoint(_with_op(_post_live_work, "live-work"), "text"), methods=["POST"]),
+    Route("/ping", _state_endpoint(_with_op(_post_ping, "ping"), "text"), methods=["POST"]),
+    Route("/testing", _state_endpoint(_with_op(_post_testing, "testing"), "text"), methods=["POST"]),
     Route("/pin", _state_endpoint(_post_pin, "text"), methods=["POST"]),
-    Route("/park", _state_endpoint(_post_park, "text"), methods=["POST"]),
+    Route("/park", _state_endpoint(_with_op(_post_park, "park"), "text"), methods=["POST"]),
     Route("/dock", _state_endpoint(_post_dock, "text"), methods=["POST"]),
     Route("/worktree", _state_endpoint(_post_worktree, "text"), methods=["POST"]),
-    Route("/context", _state_endpoint(_post_context, "text"), methods=["POST"]),
-    Route("/link", _state_endpoint(_post_link, "text"), methods=["POST"]),
+    Route("/context", _state_endpoint(_with_op(_post_context, "context"), "text"), methods=["POST"]),
+    Route("/link", _state_endpoint(_with_op(_post_link, "link"), "text"), methods=["POST"]),
     Route("/unlink", _state_endpoint(_post_unlink, "text"), methods=["POST"]),
-    Route("/props", _state_endpoint(_post_props, "text"), methods=["POST"]),
-    Route("/title", _state_endpoint(_post_title, "text"), methods=["POST"]),
+    Route("/props", _state_endpoint(_with_op(_post_props, "props"), "text"), methods=["POST"]),
+    Route("/title", _state_endpoint(_with_op(_post_title, "title"), "text"), methods=["POST"]),
     Route("/create", _state_endpoint(_post_create, "text"), methods=["POST"]),
     # a plain endpoint that takes the lock itself, once a server's folder has
     # been read: a folder on this Mac goes straight into the state request
@@ -22550,7 +22589,7 @@ ROUTES = [
     Route("/active", _endpoint(_post_active), methods=["POST"]),
     Route("/feedback", _endpoint(_post_feedback, "text", FEEDBACK_BODY_MAX), methods=["POST"]),
     Route("/report", _endpoint(_post_report, "text", REPORT_BODY_MAX), methods=["POST"]),
-    Route("/crash", _endpoint(_post_crash, "text", CRASH_BODY_MAX), methods=["POST"]),
+    Route("/crash", _endpoint(_with_op(_post_crash, "crash"), "text", CRASH_BODY_MAX), methods=["POST"]),
     Route("/crash/seen", _endpoint(_post_crash_seen), methods=["POST"]),
     # speech to text: the key, kept in settings.json and never answered, and
     # the listening sessions, on the board's loop where their provider
