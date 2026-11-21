@@ -346,8 +346,8 @@ class Permissions(unittest.TestCase):
             status, made = self.board.call("POST", "/schedule?box=%s&agent=opus" % asking,
                                            json.dumps({"text": "Check the logs again", "after": work, "latest": latest}))
             self.assertEqual(status, 200, made)
-            status, marked = self.board.call("POST", "/work-done?box=%s&agent=opus" % work, "")
-            self.assertEqual((status, marked.get("posted")), (200, [made["id"]]), marked)
+            status, pressed = self.board.call("POST", "/done?box=%s&v=1" % work, "", page=True)
+            self.assertEqual(status, 200, pressed)
             self.board.say(asking, "1")
             self.reply_is(other, "ECHO: a plain question", 40)
             self.assertTrue(until(lambda: len(self.rows(asking)) == 2, 40), self.rows(asking))

@@ -1300,8 +1300,9 @@ class OneCard(unittest.TestCase):
         status, made = self.board.call("POST", "/schedule?box=%s&agent=opus" % card,
                                        json.dumps({"text": "Check the logs again", "after": work, "latest": latest}))
         self.assertEqual(status, 200, made)
-        status, marked = self.board.call("POST", "/work-done?box=%s&agent=opus" % work, "")
-        self.assertEqual((status, marked.get("posted")), (200, [made["id"]]), marked)
+        # the work is done when the person moves its card, which has no branch, to Done: the board sees that itself
+        status, pressed = self.board.call("POST", "/done?box=%s&v=1" % work, "", page=True)
+        self.assertEqual(status, 200, pressed)
         client = self.agent()
         asked = []
 
@@ -1313,9 +1314,9 @@ class OneCard(unittest.TestCase):
         self.assertEqual((done["card"], len(asked)), (card, 1), done)
         self.assertTrue(asked[0].startswith(
             'Card %s: Phone logs\n\nFollow-up from the board, not the person\'s words:\n'
-            'Follow-up %s: the work on "Fix the freeze" was marked done ' % (card, made["id"])), asked[0])
+            'Rule %s: card %s ("Fix the freeze") is done (moved).' % (card, made["id"], work)), asked[0])
         self.assertIn("\nCheck the logs again\nDetails: id: %s; " % made["id"], asked[0])
-        self.assertIn("; followUp: done; after: box %s, title Fix the freeze; markedBy: opus; " % work, asked[0])
+        self.assertIn("; followUp: event; on: card.done; card: %s; " % work, asked[0])
         self.assertTrue(done["reply"].startswith("ECHO: Details: id: "), done)
         self.assertEqual(self.board.card(card)["reply"], done["reply"])
         # the reply answered it: nothing waits for the lane, and the history says who answered

@@ -250,11 +250,10 @@ Endpoints:
                                /wait's reminder_messages, and nothing is put on
                                the card (see "scheduled messages" below).
                                {"text": "...", "after": "m12", "latest":
-                               "2026-12-15T17:00"} sets a follow-up instead:
-                               it goes off when card m12's work is marked done
-                               (POST /work-done), or once at latest to say it
-                               is still waiting and goes on waiting (see
-                               "follow-ups" below). Only an agent asks this
+                               "2026-12-15T17:00"} is the old way to set a
+                               follow-up, answered as the rule it is now,
+                               {"on": "card.done", "card": "m12", "latest":
+                               ...} (see POST /rule). Only an agent asks this
   GET  /schedules?box=ID[&upcoming=N&from=T&to=T] -> the card's schedules,
                                each as set answers it plus its id, text, by,
                                made, paused, last run, misses, skips,
@@ -301,8 +300,8 @@ Endpoints:
   POST /schedule/edit?id=ID&box=ID -> body JSON with any of the fields POST
                                /schedule takes (null clears at, every, until or
                                count, and sound): its text, time, repeat, end or
-                               sound, keeping its id; a follow-up's are text
-                               and latest.
+                               sound, keeping its id; a rule is not edited:
+                               cancel it and set another.
                                Each of these names the card the schedule is
                                on, as cancel does
   POST /rule?box=ID[&agent=NAME] -> body JSON: a rule that waits on an event
@@ -324,22 +323,25 @@ Endpoints:
                                paused, resumed and cancelled with the schedule
                                calls. A body with no "on" is a reminder's (see
                                "events and rules" below)
-  POST /work-done?box=ID[&agent=NAME] -> the agent working the card marks its
-                               work finished: kept on the card as workDone
-                               {ts, agent}, which GET /props reads, and every
-                               follow-up waiting on the card posts, and a
-                               sound the card asks for (POST /sound) is marked
-                               and rings when the done note reaches the person.
-                               Closing a card does not do this. Answers {ok,
-                               box, workDone, posted, later, sound}
+  POST /work-done?box=ID[&agent=NAME] -> no longer used: the board sees work
+                               finish by itself (a card's branch merged, or
+                               the person's Done press, for a follow-up; work
+                               stopped and the answer in, for a finish sound).
+                               Answers {ok: true, ignored: true, box, why} and
+                               changes nothing, so an agent with the old
+                               instructions goes on without an error. An old
+                               mark stays on its card as workDone {ts, agent},
+                               which GET /props reads, as a record
   POST /sound?box=ID[&level=gentle|attention|urgent|off][&agent=NAME] -> the
                                agent working the card asks for a sound to play
-                               when its work is done (see "a sound when a
-                               card's work is done" below): gentle when no
-                               level is named, off takes the request away, and
-                               asking again changes the level. Kept on the
-                               card as sound {level, by, made}, which GET
-                               /props reads with rang {level, at}, the last
+                               when work on it stops and the answer is in (see
+                               "a sound when a card's work is done" below):
+                               gentle when no level is named, off takes the
+                               request away, and asking again changes the
+                               level. An alias that keeps the rule {"on":
+                               "card.settled", "do": "sound"} on the card;
+                               GET /props reads it as sound {level, by, made,
+                               marked, rule} with rang {level, at}, the last
                                time one rang. Answers {ok, box, sound, added},
                                or {ok, box, sound: null, removed} for off.
                                Only an agent asks this
@@ -5755,7 +5757,6 @@ def _remove_empty_meta_box(box: dict) -> str:
     # its links go with it, both ways, what waits on its work is told, and
     # its own reminders end with it
     _drop_links(box)
-    _followups_orphaned(box)
     _rules_orphaned(box)
     _history_gone_with(box)
     # its magic box goes with it, once the save that removes the card lands
@@ -5864,7 +5865,6 @@ def _bin_expire(now: float | None = None) -> list:
             if note.get("card") == card["id"]:
                 note["card"] = None
         _drop_links(card)
-        _followups_orphaned(card)
         _rules_orphaned(card)
         _history_gone_with(card)
         if card.get("magic"):
@@ -6629,8 +6629,9 @@ def _get_titles(q: Query, _):
 # card's worktree (_post_worktree), which a page picks from the lane's own
 # checkouts. Both live on the card's own record, so they outlast renames and
 # restarts, wait in the Bin with the card, and go when it is deleted for good.
-# So does box["workDone"], {ts, agent}, the agent's mark that the card's work
-# is finished (POST /work-done, see follow-ups), which /props reads beside them.
+# So does box["workDone"], {ts, agent}, an old agent's mark that the card's work
+# was finished (POST /work-done, now ignored, see follow-ups), kept as a record,
+# which /props reads beside them.
 CARD_PROPS = ("branch", "status")
 PROP_MAX = 200
 
@@ -7387,7 +7388,7 @@ def _reminder_entry(m: dict) -> dict:
     """One reminder that went off, as its card's agent is handed it in
     reminder_messages: marked as the reminder's, its words as they were set,
     the line the board writes about it, when it went off, and its details
-    (_reminder_meta, or _followup_meta for a follow-up) beside them."""
+    (_reminder_meta, or _rule_meta for a rule) beside them."""
     meta = m.get("reminder") if isinstance(m.get("reminder"), dict) else {}
     return {"from": "reminder", **meta, "text": m.get("text", ""), "line": m.get("line", ""),
             "ts": m.get("ts", 0)}
@@ -12446,8 +12447,8 @@ def _post_send(q: Query, text: str):
 # Going off adds a post to the card's reminder queue, box["reminder_pending"],
 # each {mid, id, text, line, ts, reminder}: a message id from the board's own
 # counter, the reminder's id, its words as set, the line the board writes about
-# it (_reminder_head, _followup_head), when it went off, and its details
-# (_reminder_meta, _followup_meta). A post in the queue puts the card in its
+# it (_reminder_head, _rule_line), when it went off, and its details
+# (_reminder_meta, _rule_meta). A post in the queue puts the card in its
 # lane's queue as a message does. The claim /wait makes hands the whole queue
 # over as reminder_messages, beside the card's messages and never among them,
 # and notes what it handed over in reminder_held; the reply that answers the
@@ -12475,8 +12476,8 @@ def _post_send(q: Query, text: str):
 # with it and the board does not look at them there; a restore has them due
 # again if their time went by. A card deleted for good takes them along.
 #
-# Each record: id, kind ("once" or "every", "after" for a follow-up, see
-# follow-ups, or "on" for a rule that waits on an event, see events and rules), text, by (the agent that set it), sound (gentle, attention or
+# Each record: id, kind ("once" or "every", or "on" for a rule that waits on an event, which
+# is what a follow-up is, see events and rules), text, by (the agent that set it), sound (gentle, attention or
 # urgent: the sound its post asks to ring when the reply to it reaches the
 # person; a reminder only, see a sound when a reminder goes off),
 # made, next (the next time it is due, seconds since 1970), zone (the IANA time
@@ -12542,8 +12543,6 @@ SCHEDULE_SENDER = "reminder"    # the agent name a post carried when it was put 
 HISTORY_BOARD = "board"         # who acted, in the reminder history, for what the board's own clock did
 SCHEDULE_FIELDS = ("text", "at", "every", "until", "count", "sound")
 SCHEDULE_SOUND_WORDS = "sound is gentle, attention or urgent, or null to take the sound away"
-FOLLOWUP_SOUND_WORDS = ("a follow-up carries no sound: for a sound when a card's work is done, "
-                        "ask that card with POST /sound")
 _SOUND_UNASKED = object()       # a set or an edit that names no sound leaves the reminder's as it is
 SCHEDULE_COUNT_MAX = 10000      # due times in all, for a repeat that ends after a number of them
 SCHEDULE_SHOWN = 5              # upcoming times an answer gives unless asked for another number
@@ -13270,8 +13269,6 @@ def _sched_upcoming(s: dict, low: float, high, n: int) -> tuple[list, bool]:
     when given), and whether more follow. Nothing is stored ahead: they are
     worked out from the rule each time, as far ahead as asked."""
     nxt = s["next"]
-    if s["kind"] == "after" and _followup_due_at(s) != nxt:
-        return [], False    # one that fired, or has said it still waits, has no time ahead
     if s["kind"] == "on" and (_rule_latest(s) is None or _rule_due_at(s) != nxt):
         return [], False    # a rule waits on an event: only its latest time lies ahead
     if s["kind"] != "every":
@@ -13453,10 +13450,9 @@ def _card_schedules(card: dict) -> list:
         return []
     return [s for s in held
             if isinstance(s, dict) and isinstance(s.get("id"), str) and isinstance(s.get("text"), str)
-            and (s["text"] or s.get("do") == "sound") and s.get("kind") in ("once", "every", "after", "on")
+            and (s["text"] or s.get("do") == "sound") and s.get("kind") in ("once", "every", "on")
             and _a_time(s.get("next"))
             and (s["kind"] == "once"
-                 or (s["kind"] == "after" and isinstance(s.get("after"), str) and bool(s["after"]))
                  or (s["kind"] == "on" and s.get("on") in EVENT_TYPES and isinstance(s.get("card"), str)
                      and bool(s["card"]) and s.get("do", "remind") in ("remind", "sound")
                      and isinstance(s.get("filters", {}), dict) and isinstance(s.get("if", {}), dict))
@@ -13515,9 +13511,7 @@ def _schedule_copies(card: dict, zone) -> list:
     for s in _card_schedules(card):
         copy = json.loads(json.dumps(s))
         _sched_rebase(copy, zone)
-        if copy["kind"] == "after":
-            copy = _followup_seen(copy)
-        elif copy["kind"] == "on":
+        if copy["kind"] == "on":
             copy = _rule_seen(copy)
         rows.append((copy, _sched_unanswered(card, s)))
     return sorted(rows, key=lambda row: row[0]["next"])
@@ -13553,9 +13547,7 @@ def _sched_set_sound(s: dict, sound) -> None:
 
 def _sched_due_at(s: dict) -> float:
     """When a schedule next needs the board's look: its next time, or its
-    snooze's when that is sooner; a follow-up's as _followup_due_at says."""
-    if s["kind"] == "after":
-        return _followup_due_at(s)
+    snooze's when that is sooner; a rule's as _rule_due_at says."""
     if s["kind"] == "on":
         return _rule_due_at(s)
     z = _sched_snooze(s)
@@ -13592,8 +13584,6 @@ def _schedule_out(s: dict, waiting: bool = False) -> dict:
             out["until"] = _sched_iso(s["until"], tz)
         if type(s.get("count")) is int:
             out["count"], out["left"] = s["count"], _sched_left(s)
-    elif s["kind"] == "after":
-        out.update(_followup_out(s, tz))
     elif s["kind"] == "on":
         out.update(_rule_out(s, tz))
     else:
@@ -13982,9 +13972,6 @@ def _post_schedule_snooze(q: Query, text: str):
         if any(x["id"] == sid for b in _state["boxes"] if b is not box for x in _card_schedules(b)):
             return 400, {"error": f"schedule {sid} is not on card {bid}"}
         s = next((x for x in _card_schedules(box) if x["id"] == sid), None)
-        if s is not None and s["kind"] == "after":
-            return 400, {"error": f"follow-up {sid} is still waiting on its card's work: "
-                                  "to be told again later, edit its latest time"}
         if s is not None and s["kind"] == "on":
             return 400, {"error": f"rule {sid} waits on an event, not a time, so it cannot be snoozed: "
                                   "cancel it and set it again if it should wait for a later one"}
@@ -14090,8 +14077,7 @@ def _schedule_hold(q: Query, pause: bool):
             _history("changed", "paused" if pause else "resumed", box, s, actor=_history_actor(q, box), ts=now)
             _save()
             _info("schedule", box["id"], outcome="paused" if pause else "resumed", id=sid)
-        nxt = (_followup_next(s) if s["kind"] == "after" else _rule_next(s) if s["kind"] == "on"
-               else _sched_iso(s["next"], tz))
+        nxt = _rule_next(s) if s["kind"] == "on" else _sched_iso(s["next"], tz)
         return 200, {"ok": True, "id": sid, "paused": pause, "next": nxt}
 
 
@@ -14124,12 +14110,10 @@ def _post_schedule_edit(q: Query, text: str):
             box, s = _schedule_named(q)
             if box is None:
                 return s
-            if s["kind"] == "after":
-                return _run_state_request(_followup_edit, box, s, asked, words, now, zone, _history_actor(q, box))
             if s["kind"] == "on":
                 return 400, {"error": f"rule {s['id']} is changed by cancelling it and setting another"}
             if asked.keys() & set(FOLLOWUP_FIELDS):
-                return 400, {"error": f"after and latest belong to a follow-up, and {s['id']} is a reminder"}
+                return 400, {"error": f"after and latest belong to a rule, and {s['id']} is a reminder"}
             seen = json.loads(json.dumps(s))
         _sched_rebase(seen, zone)
         try:
@@ -14320,8 +14304,6 @@ def _schedule_fire(bid: str, sid: str, now: float) -> bool:
     s = next((x for x in _card_schedules(box) if x["id"] == sid), None) if box else None
     if s is None or s.get("paused"):
         return False
-    if s["kind"] == "after":
-        return _followup_fire(box, s, now)
     if s["kind"] == "on":
         return _rule_fire(box, s, now)
     snooze = _sched_snooze(s)
@@ -14486,65 +14468,19 @@ def _post_timezone(q: Query, text: str):
     return 200, {"ok": True, "timeZone": name, "changed": True}
 
 
-# ---- follow-ups ------------------------------------------------------------------
-# A follow-up is a schedule that waits on another card's work instead of a
-# time: "when the ACP work is done, start the dots build". An agent sets it on
-# the card it is to post on, with POST /schedule and the body {"text": ...,
-# "after": the card whose work it waits on, "latest": a date and time}. It is
-# kept with the card's schedules (kind "after"), so it is listed, counted
-# toward their limits, paused, resumed, edited and cancelled as a reminder is,
-# and its latest time follows the person's zone as a reminder's time does.
-#
-# It fires on a mark, not on a card's state or on git: closing a card says
-# nothing about whether its work is finished, and a branch can carry other
-# work or be merged late or never. The agent working the other card marks its
-# work done when it is (POST /work-done?box=ID), and the card keeps the mark,
-# workDone {ts, agent}, which GET /props reads. Every follow-up waiting on that
-# card is readied in the same save as the mark and goes off at once on its own
-# card as a reminder does (_reminder_deliver): handed to that card's agent in
-# reminder_messages, its line saying it is a follow-up and what it waited on,
-# with nothing put on the card, and the follow-up is let go. One that cannot go
-# off at once (its card in the Bin, it paused, or the save refused) goes off at
-# the board's next look that finds it free. A mark fires only what waits at
-# that moment: one set later waits for the next mark, so marking again is
-# harmless and a card that is worked on again can be waited on again.
-#
-# Its latest time is when the mark should have come by. Past it with no mark,
-# it posts once that it is still waiting (overdue holds when) and goes on
-# waiting, for the mark or a cancel; an edit to a new latest time is how it
-# is told again. The other card deleted for good (from the Bin after its days
-# there, or an empty card removed) readies it in that deletion's save, and it
-# posts at the board's next look that the card was deleted, and is let go.
-#
-# A record is a once reminder's (id, kind "after", text, by, made, next, said,
-# start, zone, fixed), next and start its latest time, plus after (the other
-# card's id), overdue (when its still-waiting post went) and ready (the mark or
-# the deletion came and its post is still to go: at, why "done" or "deleted",
-# and the agent that marked it and the card's title then). A server's agent
-# waits only on its own lane's cards; an agent on this Mac on any card.
+# ---- follow-ups (retired) ---------------------------------------------------------
+# A follow-up ("when X is done, start Y") is a rule now: on "card.done", on the
+# card that is to post (see events and rules). POST /schedule with {"text",
+# "after": the card, "latest"} still answers, as an alias that sets that rule
+# (_post_followup); nothing else of the kind "after" is left, and a board that
+# held some has them carried over once (_migrate_rules). The agent's /work-done
+# mark no longer fires anything (_post_work_done); old marks stay on their
+# cards as records.
 FOLLOWUP_FIELDS = ("after", "latest")
 
 
-def _followup_ready(s: dict) -> dict | None:
-    """What fired a follow-up, while its post is still to go, or None while it
-    waits (and for a record damaged on disk)."""
-    ready = s.get("ready")
-    ok = isinstance(ready, dict) and _a_time(ready.get("at")) and ready.get("why") in ("done", "deleted")
-    return ready if ok else None
-
-
-def _followup_due_at(s: dict) -> float:
-    """When a follow-up next needs the board's look: at once when it fired,
-    at its latest time while that is to come, and never once it has said it
-    still waits, until the mark or the deletion comes."""
-    ready = _followup_ready(s)
-    if ready is not None:
-        return ready["at"]
-    return float("inf") if _a_time(s.get("overdue")) else s["next"]
-
-
 def _followup_card(bid: str) -> dict | None:
-    """The card a follow-up waits on, on the board or in the Bin, or None."""
+    """A card on the board or in the Bin, or None."""
     card = _box(bid)
     if card is None:
         entry = _binned(bid)
@@ -14553,44 +14489,16 @@ def _followup_card(bid: str) -> dict | None:
 
 
 def _work_done(card: dict) -> dict | None:
-    """A card's work-done mark, {ts, agent}, or None for none or one damaged on disk."""
+    """A card's old work-done mark, {ts, agent}, or None for none or one damaged on disk. A record only:
+    no trigger reads it."""
     mark = card.get("workDone")
     if not isinstance(mark, dict) or not _a_time(mark.get("ts")):
         return None
     return {"ts": mark["ts"], "agent": mark.get("agent") if isinstance(mark.get("agent"), str) else ""}
 
 
-def _followup_seen(s: dict) -> dict:
-    """A follow-up as a listing or an answer shows it: a copy, with the card
-    it waits on as it is now, its title and its mark. Callers hold _lock."""
-    card = _followup_card(s["after"])
-    return {**s, "afterCard": {"title": card.get("title", "") if card else "",
-                               "done": _work_done(card) if card else None}}
-
-
-def _followup_out(s: dict, tz) -> dict:
-    """The fields a follow-up has in a listing in place of a reminder's
-    repeat: the card it waits on (its title and its last mark, read when
-    _followup_seen made the copy), its latest time, when it said it still
-    waits, and what fired it while its post is still to go. Its next is its
-    latest time while that is to come, and null after."""
-    seen = s.get("afterCard") if isinstance(s.get("afterCard"), dict) else {}
-    done = seen.get("done")
-    out = {"after": {"box": s["after"], "title": seen.get("title", ""),
-                     "done": {"at": _sched_iso(done["ts"], tz), "agent": done["agent"]} if done else None},
-           "latest": _sched_iso(s["next"], tz)}
-    if _a_time(s.get("overdue")):
-        out["overdue"] = _sched_iso(s["overdue"], tz)
-    ready = _followup_ready(s)
-    if ready is not None:
-        out["ready"] = {"at": _sched_iso(ready["at"], tz), "why": ready["why"]}
-    if _followup_due_at(s) != s["next"]:
-        out["next"] = None
-    return out
-
-
 def _followup_latest(value, now: float, tz) -> float:
-    """A follow-up's latest time as an agent named it, to come and within a
+    """A rule's latest time as an agent named it, to come and within a
     year. A ValueError says why not."""
     latest = _sched_at(value, tz, "latest")
     if latest <= now:
@@ -14601,267 +14509,65 @@ def _followup_latest(value, now: float, tz) -> float:
 
 
 def _post_followup(q: Query, bid: str, asked: dict, words: str):
-    """Set a follow-up on card bid (see follow-ups), from a body POST
-    /schedule has read: after and latest, and none of a reminder's times."""
+    """POST /schedule with after and latest, the old way to set a follow-up: set
+    as the rule it is now, {"on": "card.done", "card": after, "latest"} on card
+    bid (_rule_add), answered as a rule is."""
     if asked.keys() & {"at", "every", "until", "count"}:
         return 400, {"error": "a follow-up waits on a card's work, not on a time: "
                               "give after and latest, without at, every, until or count"}
-    if "sound" in asked:
-        return 400, {"error": FOLLOWUP_SOUND_WORDS}
     after = asked.get("after")
     if not isinstance(after, str) or not after.strip():
         return 400, {"error": 'after is the id of the card whose work it waits on, like "m12"'}
     if asked.get("latest") is None:
         return 400, {"error": "latest is the date and time to say it is still waiting, "
-                              "if that card's work is not marked done by then, like 2026-12-15T17:00"}
-    now = _sched_now()
-    zone = _person_zone()
-    try:
-        latest = _followup_latest(asked["latest"], now, _sched_zone(zone))
-    except ValueError as refused:
-        return 400, {"error": str(refused)}
-    return _run_state_request(_followup_add, q, bid, after.strip(), words, latest,
-                              _sched_has_offset(asked["latest"]), zone, now)
-
-
-def _followup_add(q: Query, bid: str, after: str, words: str, latest: float, fixed: bool, zone, now: float):
-    """Keep a follow-up, under the board's lock: the same request again is the
-    one already kept. The card it waits on must be on the board, and in the
-    asking server's own lane when one asks."""
-    box = _box(bid)
-    if box is None:
-        return 400, {"error": f"no card {bid} on the board"}
-    other = _box(after)
-    if other is None:
-        return 400, {"error": f"after names no card on the board: {after}"}
-    if q.remote_lane is not None and other.get("project", "facilitator") != q.remote_lane:
-        return 403, {"error": "after names another project's card: an agent on a server "
-                              "waits only on its own project's cards"}
-    _schedules_follow(zone)
-    held = _card_schedules(box)
-    same = next((s for s in held if s["kind"] == "after" and s["after"] == after and s["text"] == words
-                 and s.get("start") == latest and bool(s.get("fixed")) == fixed), None)
-    if same is not None:
-        return 200, {"ok": True, "id": same["id"], "next": _followup_next(same), "added": False,
-                     **_schedule_answer(_followup_seen(same), now)}
-    if len(held) >= SCHEDULE_PER_CARD:
-        return 400, {"error": f"a card holds at most {SCHEDULE_PER_CARD} schedules: cancel one first"}
-    if sum(len(_card_schedules(b)) for b in _state["boxes"]) >= SCHEDULE_PER_BOARD:
-        return 400, {"error": f"the board holds at most {SCHEDULE_PER_BOARD} schedules: cancel some first"}
-    sid = f"r{int(_state.get('next_schedule', 1))}"
-    _state["next_schedule"] = int(_state.get("next_schedule", 1)) + 1
-    agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
-    rec = {"id": sid, "kind": "after", "text": words, "by": agent, "made": now, "next": latest,
-           "said": "", "start": latest, "zone": zone, "after": after, "afterTitle": other.get("title", "")}
-    if fixed:
-        rec["fixed"] = True
-    _set_schedules(box, [*(box.get("schedules") or []), rec])
-    _history("set", "", box, rec, actor=agent, ts=now)
-    _save()
-    _info("schedule", bid, outcome="set", id=sid, repeat=False, followUp=True)
-    return 200, {"ok": True, "id": sid, "next": _followup_next(rec), "added": True,
-                 **_schedule_answer(_followup_seen(rec), now)}
-
-
-def _followup_next(s: dict) -> str | None:
-    """A follow-up's next time as a set or an edit answers it: its latest
-    while that is to come, else null."""
-    return _sched_iso(s["next"], _sched_tz(s)) if _followup_due_at(s) == s["next"] else None
-
-
-def _followup_edit(box: dict, s: dict, asked: dict, words, now: float, zone, actor: str = ""):
-    """Change a follow-up's text or its latest time, keeping its id. A new
-    latest time sets it to say again that it still waits, if the mark has not
-    come by then. Callers hold _lock."""
-    if asked.keys() - {"text", "latest"}:
-        return 400, {"error": "a follow-up changes only its text and latest: "
-                              "to wait on other work, cancel it and set another"}
-    latest = None
-    if "latest" in asked:
-        try:
-            latest = _followup_latest(asked["latest"], now, _sched_zone(zone))
-        except ValueError as refused:
-            return 400, {"error": str(refused)}
-    _schedules_follow(zone)
-    before = _history_record(box, s)
-    if words is not None:
-        s["text"] = words
-    if latest is not None:
-        s["next"] = s["start"] = latest
-        if _sched_has_offset(asked["latest"]):
-            s["fixed"] = True
-        else:
-            s.pop("fixed", None)
-        s.pop("overdue", None)
-    _history("changed", "edited", box, s, actor=actor, ts=now, fields=sorted(asked), before=before)
-    _save()
-    _info("schedule", box["id"], outcome="edited", id=s["id"], fields=",".join(sorted(asked)))
-    return 200, {"ok": True, "id": s["id"], "next": _followup_next(s), "edited": True,
-                 **_schedule_answer(_followup_seen(s), now)}
-
-
-def _followups_on(bid: str) -> list:
-    """Every follow-up still waiting on one card's work, on the board's cards
-    and in the Bin, each with the card it is on. Callers hold _lock."""
-    return [(card, s) for card in _state["boxes"] + [e["card"] for e in _bin_entries()]
-            for s in _card_schedules(card)
-            if s["kind"] == "after" and s["after"] == bid and _followup_ready(s) is None]
-
-
-def _server_name(sid: str) -> str:
-    """A paired server by the name the person gave it when pairing it, or by its
-    id when its record has none: what a mark through its door is said to be by."""
-    record = _remote.server(sid) if _remote is not None else None
-    return _agent_cut((record or {}).get("name")) or _agent_cut(sid)
-
-
-def _followup_title(s: dict, box: dict, card: dict | None) -> str:
-    """The title a follow-up's post names the card it waited on by. A card of a
-    paired server's project, waited on from a card that is not on that server,
-    goes by the title it had when the follow-up was set (afterTitle), or by its
-    id for a follow-up set before that title was kept: the server can rename
-    its card at any time, and those words must not reach an agent here. Any
-    other card goes by the title it has now, and a card that is gone by its id.
-    box is the card the follow-up is on, card the one it waits on. Callers hold
-    _lock."""
-    if card is None:
-        return s["after"]
-    there = _lane_server(card.get("project", "facilitator"))
-    if there and there != _lane_server(box.get("project", "facilitator")):
-        kept = s.get("afterTitle")
-        return kept if isinstance(kept, str) else s["after"]
-    return card.get("title", "")
-
-
-def _followups_orphaned(card: dict) -> None:
-    """A card deleted for good: every follow-up waiting on its work is
-    readied, to post at the board's next look that the card was deleted.
-    Caller holds _lock and saves."""
-    now = _sched_now()
-    for box, s in _followups_on(card["id"]):
-        s["ready"] = {"at": now, "why": "deleted", "title": _followup_title(s, box, card)}
+                              "if that card is not done by then, like 2026-12-15T17:00"}
+    rule = {"text": words, "on": "card.done", "card": after.strip(), "latest": asked["latest"]}
+    if "sound" in asked:
+        rule["sound"] = asked["sound"]
+    return _run_state_request(_rule_add, q, bid, rule, _sched_now(), _person_zone())
 
 
 def _post_work_done(q: Query, text: str):
-    """The agent working a card marks its work finished (see follow-ups). The
-    mark is kept on the card, and every follow-up waiting on the card is
-    readied in the same save and posted at once. A sound the card asks for
-    (POST /sound) is marked, and rings now when the card already is the
-    person's turn, else when the reply lands. Answers {ok, box, workDone,
-    posted, later, sound}: posted the follow-ups that posted now, later those
-    that post when they can (their card in the Bin, paused, or a save
-    refused), sound {level, rang} or null when none waited."""
+    """The agent's mark that a card's work is finished, from before the board
+    saw work finish for itself (see events and rules): answered and ignored, so
+    an agent with the old instructions (a paired server not updated yet, a
+    conversation that began before the update) goes on without an error. It
+    keeps no mark, posts no follow-up and arms no sound; the board makes
+    card.done when the card's branch is merged or, for a card with no branch,
+    when the person moves it to Done, and card.settled when work on the card
+    stops and the answer is in."""
     if not q.agent:
         return 403, {"error": AGENT_ONLY}
     bid = q.one("box")
     if not bid:
         return 400, {"error": "name the card: box=ID"}
-    now = _sched_now()
-    with _lock:
-        box = _box(bid)
-        if box is None:
-            return 400, {"error": f"no card {bid} on the board"}
-        if q.remote_server is not None:
-            # a server's agent is named by the name the person gave the server when pairing it, never by
-            # one the server sends: the name reaches an agent here in the follow-up's post
-            agent = _server_name(q.remote_server)
-        else:
-            agent = _agent_cut(q.one("agent")) or _lane_agent(box.get("project", "facilitator"))
-        box["workDone"] = {"ts": now, "agent": agent}
-        waiting = _followups_on(bid)
-        for carrier, s in waiting:
-            s["ready"] = {"at": now, "why": "done", "agent": agent, "title": _followup_title(s, carrier, box)}
-        _log("workdone", bid, "", agent=agent)
-        # a sound the card asks for is marked now and rings at the person's
-        # turn: at once when the card already is theirs, else when the reply lands
-        sound, rang = _sound_waiting(box), False
-        if sound is not None:
-            if not _a_time(sound.get("marked")):
-                sound["marked"] = now
-            if _sound_turn_now(box):
-                rang = _sound_ring(box, time.time())
-        _save()
-        _info("schedule", bid, outcome="workdone", followUps=len(waiting) or None)
-        mark, posted = _work_done(box), []
-        for card, s in waiting:
-            try:
-                if _box(card["id"]) is card and _schedule_fire(card["id"], s["id"], now):
-                    posted.append(s["id"])
-            except SaveFailed:
-                break   # the mark is kept; the board's next look posts the rest
-        return 200, {"ok": True, "box": bid, "workDone": mark, "posted": posted,
-                     "later": [s["id"] for _, s in waiting if s["id"] not in posted],
-                     "sound": {"level": sound["level"], "rang": rang} if sound is not None else None}
-
-
-def _followup_head(s: dict, why: str, due: float, title: str, now: float) -> str:
-    """The line the board writes about a follow-up that went off: that it is
-    one, and what it waited on."""
-    tz = _sched_tz(s)
-    if why == "done":
-        return f'Follow-up {s["id"]}: the work on "{title}" was marked done {_sched_when(due, tz, now)}.'
-    if why == "deleted":
-        return f'Follow-up {s["id"]}: "{title}" was deleted, so its work will not be marked done.'
-    return (f'Follow-up {s["id"]}: still waiting on "{title}", whose work was not marked done by '
-            f'{_sched_when(due, tz, now)}. It goes on waiting.')
-
-
-def _followup_meta(s: dict, why: str, due: float, title: str, marked: str | None, now: float) -> dict:
-    """What a follow-up's post carries for the agent handed it, in
-    reminder_messages: a reminder's fields, and followUp (done, late or
-    deleted), after (the card it waited on), markedBy and latest."""
-    tz = _sched_tz(s)
-    return {"id": s["id"], "due": _sched_iso(due, tz), "late": max(0, round(now - due)), "skipped": 0, "missed": 0,
-            "followUp": why, "after": {"box": s["after"], "title": title}, "markedBy": marked,
-            "latest": _sched_iso(s["next"], tz), "next": None, "last": why != "late",
-            "zone": s.get("zone") or _machine_zone(), "by": s.get("by") if isinstance(s.get("by"), str) else "",
-            "made": _sched_iso(s["made"], tz) if _a_time(s.get("made")) else None, "snoozed": None}
-
-
-def _followup_fire(box: dict, s: dict, now: float) -> bool:
-    """A follow-up that fired goes off, and is let go; or, its latest time gone
-    by with no mark, it goes off once to say it still waits, and is kept. One
-    save each, as a reminder's. Callers hold _lock."""
-    ready = _followup_ready(s)
-    if ready is None:
-        if _a_time(s.get("overdue")) or s["next"] > now:
-            return False
-        s["overdue"] = now
-        why, due = "late", s["next"]
-        title = _followup_title(s, box, _followup_card(s["after"]))
-    else:
-        _drop_schedule(box, s)
-        why, due = ready["why"], ready["at"]
-        title = ready.get("title") if isinstance(ready.get("title"), str) else s["after"]
-    marked = ready.get("agent") if ready is not None and why == "done" else None
-    meta = _followup_meta(s, why, due, title, marked if isinstance(marked, str) else None, now)
-    bid = box["id"]
-    _reminder_deliver(box, s, _followup_head(s, why, due, title, now), meta, now,
-                      ends={"done": "work done", "deleted": "awaited card deleted"}.get(why, ""),
-                      ended_by=marked if isinstance(marked, str) and marked else HISTORY_BOARD)
-    _info("schedule", bid, outcome="posted", id=s["id"], repeat=False, followUp=why, late=round(now - due))
-    return True
+    if _box(bid) is None:
+        return 400, {"error": f"no card {bid} on the board"}
+    return 200, {"ok": True, "ignored": True, "box": bid,
+                 "why": "Facilitator's board now sees work finish by itself, so this call changes nothing and is no "
+                        "longer needed: a follow-up waits for the card's branch to be merged (or the person's Done "
+                        "press), and a finish sound rings when work on the card stops and the answer is in"}
 
 
 # ---- a sound when a card's work is done -------------------------------------------
-# The person can ask, on a card, for a sound to play when that card's task is
-# done (POST /sound?box=ID[&level=...], by the agent working it). The card keeps
-# the request, sound {level, by, made}, beside its work-done mark; it is not one
-# of the card's schedules, which all need words and a time. One request to a
-# card: asking again changes the level, and level=off takes it away. No level is
-# gentle.
+# The person can ask, on a card, for a sound to play when work on that card
+# stops and the answer is in (POST /sound?box=ID[&level=...], by the agent
+# working it). That is a rule now, {"on": "card.settled", "do": "sound"} on the
+# card itself (see events and rules): the board makes card.settled by itself
+# when nothing runs on the card and the agent's reply has made it the person's
+# turn, so no agent has to remember to mark anything. POST /sound is kept as an
+# alias that sets that rule (a second one at another level changes the first;
+# level=off takes it away), and the old request a board held is carried over
+# once (_migrate_rules).
 #
-# It rings once, at the moment the done note reaches the person. The agent marks
-# the card's work done (POST /work-done, see follow-ups) as it posts that note,
-# and the mark stamps the request (marked). The ring is the board's one "card
-# turns to the person's turn" moment (_turn_to_you), the one the reply chime and
-# a phone's notification are made at: at the mark when the card already is the
-# person's turn, otherwise when the reply lands or the working flag drops under
-# a reply already posted. A request with no mark never rings, and a request
-# rings once: the card then keeps rang {level, at} in its place, and a page
-# that reads rang rise plays the sound in place of the reply chime for that
-# moment (card-logic.js, alertRings). Nothing plays where no page is open, and
-# the board does not ring again later.
+# The ring is the board's one "card turns to the person's turn" moment
+# (_turn_to_you), the one the reply chime and a phone's notification are made
+# at: the rule leaves sound_due on the card, which rings at once when the card
+# already is the person's turn, else when the reply lands or the working flag
+# drops under a reply already posted. A ring leaves rang {level, at} on the
+# card in its place, and a page that reads rang rise plays the sound in place
+# of the reply chime for that moment (card-logic.js, alertRings). Nothing plays
+# where no page is open, and the board does not ring again later.
 #
 # New code here never reads a card's lane key: who set the request is
 # _history_actor, and whether the lane holds the card is a look through
@@ -14879,22 +14585,19 @@ def _followup_fire(box: dict, s: dict, now: float) -> bool:
 # else, a note, a dismissal and a claim let go unanswered ring nothing, and so
 # does the reply to a post a snooze put off: that one rings when it goes off
 # again and the reply to it reaches the person. One
-# ring serves a reminder's sound and a finish sound that are both due, at the
-# louder level, as rang {level, at} in place of the reply chime; a repeat rings
-# again for each of its posts that is answered. The person's own message sent
-# under a live flag ends the held turn and the sound with it. A follow-up
-# carries no sound: a card's finish sound is asked with POST /sound.
+# ring serves every sound that is due, at the loudest level, as rang {level,
+# at} in place of the reply chime; a repeat rings again for each of its posts
+# that is answered. The person's own message sent under a live flag ends the
+# held turn and the sound with it.
 SOUND_LEVELS = ("gentle", "attention", "urgent")
 SOUND_LEVEL_ERROR = "level is gentle, attention or urgent, or off to take the sound away"
 
 
-def _sound_waiting(card: dict) -> dict | None:
-    """The sound a card asks for, {level, by, made} and marked once the mark has
-    come, or None for none and for a record damaged on disk."""
-    sound = card.get("sound")
-    if not isinstance(sound, dict) or sound.get("level") not in SOUND_LEVELS or not _a_time(sound.get("made")):
-        return None
-    return sound
+def _sound_rule(card: dict) -> dict | None:
+    """The sound rule a card asks for its own finish, {"on": "card.settled", "do":
+    "sound"} on the card itself (the one POST /sound keeps), or None."""
+    return next((x for x in _card_schedules(card) if x["kind"] == "on" and x["on"] == "card.settled"
+                 and x.get("do") == "sound" and x["card"] == card["id"] and _sched_sound(x) in SOUND_LEVELS), None)
 
 
 def _sound_rang(card: dict) -> dict | None:
@@ -14907,28 +14610,30 @@ def _sound_rang(card: dict) -> dict | None:
 
 def _sound_reading(card: dict) -> dict:
     """What a page's reading carries of a card's sound: sound {level, marked}
-    while one waits, rang {level, at} once one rang, both when both hold, and
-    nothing for neither."""
+    while the card holds a rule that rings for its finish (marked is always
+    true: the board needs no mark), rang {level, at} once one rang, both when
+    both hold, and nothing for neither."""
     out = {}
-    waiting = _sound_waiting(card)
+    waiting = _sound_rule(card)
     if waiting is not None:
-        out["sound"] = {"level": waiting["level"], "marked": _a_time(waiting.get("marked"))}
+        out["sound"] = {"level": _sched_sound(waiting), "marked": True}
     rang = _sound_rang(card)
     if rang is not None:
         out["rang"] = {"level": rang["level"], "at": rang["at"]}
     return out
 
 
-def _sound_out(sound: dict) -> dict:
-    """A waiting sound as an answer shows it."""
-    return {"level": sound["level"], "by": sound.get("by") if isinstance(sound.get("by"), str) else "",
-            "made": sound["made"], "marked": sound["marked"] if _a_time(sound.get("marked")) else None}
+def _sound_out(rule: dict) -> dict:
+    """A card's finish sound as an answer shows it."""
+    return {"level": _sched_sound(rule), "by": rule.get("by") if isinstance(rule.get("by"), str) else "",
+            "made": rule["made"] if _a_time(rule.get("made")) else None, "marked": None, "rule": rule["id"]}
 
 
 def _sound_row(card: dict) -> dict:
     """The sound and the last ring a card has in /props and /links/all, as
-    copies: sound {level, by, made, marked} or null, rang {level, at} or null."""
-    waiting, rang = _sound_waiting(card), _sound_rang(card)
+    copies: sound {level, by, made, marked, rule} or null, rang {level, at} or
+    null."""
+    waiting, rang = _sound_rule(card), _sound_rang(card)
     return {"sound": _sound_out(waiting) if waiting is not None else None,
             "rang": {"level": rang["level"], "at": rang["at"]} if rang is not None else None}
 
@@ -14936,25 +14641,16 @@ def _sound_row(card: dict) -> dict:
 def _sound_ring(card: dict, at: float) -> bool:
     """A sound rings as the card turns to the person: the card keeps rang in its
     place, with a row in the transcript and a line in the log. True when one
-    rang. Two kinds of sound wait for this moment: the one the card asks for
-    once its work is marked done, and the one a reminder carries, left on the
-    card by the reply to it (sound_due, see a sound when a reminder goes off).
-    One ring serves both, at the louder level, and each that was waiting is
-    spent: the reminder's always, the card's own only when it was marked. A
-    ring for a reminder says why=reminder. Callers hold _lock and save."""
-    waiting = _sound_waiting(card)
-    finish = waiting["level"] if waiting is not None and _a_time(waiting.get("marked")) else None
-    due = _sound_due(card)
+    rang. What waits for this moment is the level a rule or a reminder's reply
+    left on the card (sound_due, see a sound when a reminder goes off), the
+    loudest of them, spent by the ring. Callers hold _lock and save."""
+    level = _sound_due(card)
     card.pop("sound_due", None)
-    level = _sound_louder(finish, due)
     if level is None:
         return False
-    card["rang"] = {"level": level, "at": at}
-    if finish is not None:
-        card.pop("sound", None)
-    more = {"why": "reminder"} if due == level else {}
-    _log("sound", card["id"], "", event="rang", level=level, **more)
-    _info("sound", card["id"], outcome="rang", level=level, **more)
+    card["rang"] = {"level": level, "at": at, "turn": card.get("turn_ts")}
+    _log("sound", card["id"], "", event="rang", level=level, why="reminder")
+    _info("sound", card["id"], outcome="rang", level=level, why="reminder")
     return True
 
 
@@ -14981,9 +14677,11 @@ def _sound_turn_now(card: dict) -> bool:
 
 
 def _post_sound(q: Query, text: str):
-    """The agent working a card asks for a sound when its work is done, or takes
-    the request away (see a sound when a card's work is done). Answers {ok,
-    box, sound, added}, sound being {level, by, made, marked} and added false
+    """The agent working a card asks for a sound when work on it stops and the
+    answer is in, or takes the request away (see a sound when a card's work is
+    done): an alias that keeps the rule {"on": "card.settled", "do": "sound"} on
+    the card, a second request at another level changing it. Answers {ok, box,
+    sound, added}, sound being {level, by, made, marked, rule} and added false
     when the same level already waited; with level=off, {ok, box, sound: null,
     removed}."""
     if not q.agent:
@@ -14991,33 +14689,46 @@ def _post_sound(q: Query, text: str):
     bid = q.one("box")
     if not bid:
         return 400, {"error": "name the card: box=ID"}
-    with _lock:
-        box = _box(bid)
-        if box is None:
-            return 400, {"error": f"no card {bid} on the board"}
-        level = (q.one("level") or "gentle").strip().lower()
-        if level != "off" and level not in SOUND_LEVELS:
-            return 400, {"error": SOUND_LEVEL_ERROR}
-        waiting = _sound_waiting(box)
-        if level == "off":
-            removed = "sound" in box
-            if removed:
-                box.pop("sound", None)
-                _log("sound", bid, "", event="off")
-                _save()
-                _info("sound", bid, outcome="off")
-            return 200, {"ok": True, "box": bid, "sound": None, "removed": removed}
-        if waiting is not None and waiting["level"] == level:
-            return 200, {"ok": True, "box": bid, "sound": _sound_out(waiting), "added": False}
-        if waiting is not None:
-            waiting["level"] = level
-            _log("sound", bid, "", event="changed", level=level)
-        else:
-            box["sound"] = {"level": level, "by": _history_actor(q, box), "made": time.time()}
-            _log("sound", bid, "", event="set", level=level)
+    level = (q.one("level") or "gentle").strip().lower()
+    if level != "off" and level not in SOUND_LEVELS:
+        return 400, {"error": SOUND_LEVEL_ERROR}
+    return _run_state_request(_sound_alias, q, bid, level, _sched_now(), _person_zone())
+
+
+def _sound_alias(q: Query, bid: str, level: str, now: float, zone):
+    """POST /sound worked under the board's lock."""
+    box = _box(bid)
+    if box is None:
+        return 400, {"error": f"no card {bid} on the board"}
+    rule = _sound_rule(box)
+    if level == "off":
+        if rule is None:
+            return 200, {"ok": True, "box": bid, "sound": None, "removed": False}
+        _drop_schedule(box, rule)
+        _history("ended", "cancelled", box, rule, actor=_history_actor(q, box), ts=now)
+        _log("sound", bid, "", event="off")
+        _save()
+        _info("sound", bid, outcome="off")
+        return 200, {"ok": True, "box": bid, "sound": None, "removed": True}
+    if rule is not None and _sched_sound(rule) == level:
+        return 200, {"ok": True, "box": bid, "sound": _sound_out(rule), "added": False}
+    if rule is not None:
+        before = _history_record(box, rule)
+        _sched_set_sound(rule, level)
+        _history("changed", "edited", box, rule, actor=_history_actor(q, box), ts=now, fields=["sound"],
+                 before=before)
+        _log("sound", bid, "", event="changed", level=level)
         _save()
         _info("sound", bid, outcome="set", level=level)
-        return 200, {"ok": True, "box": bid, "sound": _sound_out(box["sound"]), "added": True}
+        return 200, {"ok": True, "box": bid, "sound": _sound_out(rule), "added": True}
+    status, said = _rule_add(q, bid, {"on": "card.settled", "do": "sound", "sound": level}, now, zone)
+    if status != 200:
+        return status, said
+    rule = _sound_rule(box)
+    _log("sound", bid, "", event="set", level=level)
+    _save()
+    _info("sound", bid, outcome="set", level=level)
+    return 200, {"ok": True, "box": bid, "sound": _sound_out(rule), "added": True}
 
 
 # ---- events and rules -------------------------------------------------------------
@@ -15315,7 +15026,7 @@ def _rules_orphaned(card: dict) -> None:
 
 def _rule_title(s: dict, box: dict, card: dict | None) -> str:
     """The title a rule's post names the card it waits on by, as a follow-up's
-    does (_followup_title): the title the card had when the rule was set for a
+    did: the title the card had when the rule was set for a
     card of another server's project, the card's own title as it is for any
     other, and its id for a card that is gone. Callers hold _lock."""
     if card is None:
@@ -15691,10 +15402,16 @@ def _rule_fire(box: dict, s: dict, now: float) -> bool:
         rang = False
         if why == "event":
             level = _sched_sound(s) or "gentle"
-            box["sound_due"] = _sound_louder(_sound_due(box), level)
-            rang = _sound_turn_now(box) and _sound_ring(box, time.time())
+            rung = _sound_rang(box)
+            # a ring already made for this very turn (a reminder's reply) serves a sound that is no louder
+            covered = (rung is not None and rung.get("turn") is not None and rung.get("turn") == box.get("turn_ts")
+                       and SOUND_LEVELS.index(level) <= SOUND_LEVELS.index(rung["level"]))
+            if not covered:
+                box["sound_due"] = _sound_louder(_sound_due(box), level)
+                rang = _sound_turn_now(box) and _sound_ring(box, time.time())
             _history("fired", "on time", box, s, ts=now, details={
-                "on": s["on"], "count": count, "sound": level, "rang": rang, "events": events})
+                "on": s["on"], "count": count, "sound": level, "rang": rang, "events": events,
+                **({"covered": True} if covered else {})})
         if ends:
             _history("ended", ends, box, s, ts=now)
         _save()
@@ -15971,7 +15688,7 @@ def _history_write(rows: list) -> None:
 
 def _history_record(box: dict, s: dict) -> dict:
     """A reminder as it stands, as GET /schedules shows it. Callers hold _lock."""
-    seen = _followup_seen(s) if s["kind"] == "after" else _rule_seen(s) if s["kind"] == "on" else s
+    seen = _rule_seen(s) if s["kind"] == "on" else s
     return _schedule_out(seen, _sched_unanswered(box, s))
 
 
