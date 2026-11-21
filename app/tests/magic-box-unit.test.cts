@@ -2513,6 +2513,9 @@ test("on the phone the box's page is held still in its frame, so a drag over it 
   // the Mac's page scrolls in its own frame as it always did, and a plain one is left alone
   for (const doc of [MB.pageDoc("<p>x</p>", "w", true), MB.pageDoc("<p>x</p>", "w")])
     assert.ok(!doc.includes("overflow:hidden"), "only the phone's page is held still");
+  // held still, a page wider than the phone's box no longer scrolls sideways
+  // there, and the runbook says so to the agents who write the pages
+  assert.match(read("RUNBOOK.md"), /On the Mac board a page wider than the box scrolls sideways inside it, and on the phone the part past the box's edge cannot be reached at all/);
 });
 
 test("on the phone a page taller than the box is laid out at its own height, takes a finger itself and the box scrolls it", () => {
