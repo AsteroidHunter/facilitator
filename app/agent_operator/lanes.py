@@ -373,10 +373,14 @@ When a due handoff (or a step of one) finds no safe moment at a listen call's
 check, one line in the log (operator.log) names every condition that blocks it
 (Orchestrator._say_what_blocks): the open tool calls (id, tool, title or
 command cut, whether a worker's, when it started), the processes counted as
-work (pid, start, command cut, parent), and each non-empty list or flag of
-_nothing_running, with a short summary and no key, address, prompt or message
-text. It is said again only when what blocks changes, and at most once every
-HANDOFF_BLOCK_EVERY seconds while it stays the same.
+work (pid, start, command cut, parent), each non-empty list or flag of
+_nothing_running, and the listen check's own holds (no card handed since the
+agent started, cards to take first after a doc try rolled back), with a short
+summary and no key, address, prompt or message text. It is looked at and said
+at most once every HANDOFF_BLOCK_GAP seconds, so an agent at work, whose calls
+change all the time, writes few lines: a block that changed is said at the
+first look after that, and one that stays the same once every
+HANDOFF_BLOCK_EVERY seconds.
 Instead, once a handoff can go ahead (HANDOFF_GOES_AHEAD), the listen calls of
 a due conversation wait HANDOFF_LISTEN seconds at most, so the loop looks again
 soon after the agent's work ends. From the safe moment the lane takes no card:
@@ -1061,7 +1065,9 @@ HANDOFF_GOES_AHEAD = True       # whether a handoff goes ahead at its safe momen
 HANDOFF_LISTEN = 5              # seconds a listen call waits while a handoff is due and can go ahead, so the top of
                                 # the listen loop, where the safe moment is taken, comes soon after the agent's work
 HANDOFF_BLOCK_EVERY = 10 * 60   # seconds a due handoff's block, unchanged, is said again in the log
-                                # (Orchestrator._say_what_blocks); a block that changes is said at once
+                                # (Orchestrator._say_what_blocks); a block that changes is said at the next look
+HANDOFF_BLOCK_GAP = 60          # seconds at least between two looks at what blocks a due handoff, and between two
+                                # lines saying it (the log keeps 256 KB, and an agent at work changes its calls often)
 BLOCK_SHOWN = 80                # characters of a tool call's title or a process's command the line holds
 BLOCK_ROWS = 8                  # the most tool calls, processes or list items one condition names in the line
 HANDOFF_TURN_SECONDS = 30 * 60  # how long a handoff turn may take before it is stopped
@@ -1534,8 +1540,9 @@ class Orchestrator:
         self._catch_up = 0              # cards still to take before a due handoff is tried again: those that waited
                                         # when a doc try rolled back (_moment)
         self._moment_said = False       # the log says the safe moment came, since the conversation became due
-        self._block_said = None         # (what the log last said blocks a due handoff's safe moment, when: acp.clock),
-                                        # None once nothing blocks or nothing is due (_say_what_blocks)
+        self._block_said = None         # (what the log last said blocks a due handoff's safe moment, when it said it,
+                                        # when it last looked: acp.clock), None once nothing blocks or nothing is due
+                                        # (_say_what_blocks)
         self._handoff_skips = set()     # why a handoff did not start, as the log said, since the conversation became due
         self._moved_from = None         # the folder this conversation was last told of, while its project's folder has
                                         # been renamed since and the next message is to say so (_take_move)
@@ -4209,10 +4216,13 @@ class Orchestrator:
         short = min(wait, HANDOFF_LISTEN) if can else wait
         if not self._handed_one:
             # an agent just started takes the card that started it first, and the moment is looked for at its end
+            self._say_what_blocks(step, [("_handed_one", "False (no card handed to the agent since it started)")])
             return short, False, True
         if self._catch_up:
             # a doc try rolled back: the cards that waited then go first, each as any card does (_listen), the
             # calls waiting as long as any, so a card held back while the person may still be writing comes too
+            self._say_what_blocks(step, [("_catch_up", "%d card(s) to take first, that waited when a doc try "
+                                                       "rolled back" % self._catch_up)])
             return wait, False, True
         if not self._nothing_running(hold=False, workers_ok=step == "due"):
             self._looked = False
@@ -4851,7 +4861,7 @@ class Orchestrator:
                     "%s %s" % (one.card, one.state) for one in self._results)) if self._results else ""),
                 ("_settling_ends", "True" if self._settling_ends else ""),
                 ("_workers", "%d running: %s" % (len(self._workers), _rows(
-                    acp.masked(one.get("name") or key, 30) for key, one in self._workers.items()))
+                    acp.one_line(one.get("name") or key, 40) for key, one in self._workers.items()))
                  if self._workers and not workers_ok else ""),
             )
         found.extend((name, said) for name, said in lists if said)
@@ -4881,37 +4891,45 @@ class Orchestrator:
                 ("_kept", "hand-over %s" % (self._kept[0],) if self._kept is not None else ""),
                 ("_cut_off", "cards %s" % _rows(self._cut_off) if self._cut_off else ""),
                 ("_cut_off_workers", "%d: %s" % (len(self._cut_off_workers), _rows(
-                    acp.masked(one.get("name") or one.get("id") or "", 30) for one in self._cut_off_workers
+                    acp.one_line(one.get("name") or one.get("id") or "", 40) for one in self._cut_off_workers
                     if isinstance(one, dict))) if self._cut_off_workers else ""),
             )
         found.extend((name, said) for name, said in handed if said)
         return found
 
-    def _say_what_blocks(self, step):
+    def _say_what_blocks(self, step, found=None):
         """A due handoff (or a step of one: written, fresh due) found no safe
         moment at a listen call's check: one line in the log naming every
-        condition that blocks it (_blockers), with the open tool calls (id,
-        tool, title or command cut, whether a worker's, when it started) and
-        the processes counted as work (pid, start, command cut, parent) that
-        make up the counts. Said again only when what blocks changes, and at
-        most once every HANDOFF_BLOCK_EVERY seconds while it stays the same.
-        No key, token, address, prompt or message text is in it (acp.masked).
-        Never raises: the listen loop goes on whatever it finds."""
+        condition that blocks it (found, the listen check's own, else
+        _blockers), with the open tool calls (id, tool, title or command cut,
+        whether a worker's, when it started) and the processes counted as work
+        (pid, start, command cut, parent) that make up the counts. Looked at at
+        most once every HANDOFF_BLOCK_GAP seconds, and said then when what
+        blocks changed since the line before, or HANDOFF_BLOCK_EVERY seconds
+        passed with it the same (a process's start, read from ps's elapsed
+        time, may read a second apart, which is no change). No key, token,
+        address, prompt or message text is in it (acp.masked). Never raises:
+        the listen loop goes on whatever it finds."""
+        at = acp.clock()
+        said = self._block_said
+        if said is not None and at - said[2] < HANDOFF_BLOCK_GAP:
+            return
         try:
-            found = self._blockers(workers_ok=step == "due")
+            if found is None:
+                found = self._blockers(workers_ok=step == "due")
             if not found:
                 self._block_said = None
                 return
             words = "handoff of lane %s (%s) found no safe moment, blocked by: %s" % (
                 self.lane, step, "; ".join("%s = %s" % one for one in found))
-            said = self._block_said
-            if said is not None and said[0] == words and acp.clock() - said[1] < HANDOFF_BLOCK_EVERY:
-                return
-            self._block_said = (words, acp.clock())
-            self.owner.note(words)
         except Exception as problem:
-            self._block_said = None
-            self.owner.note("could not tell what blocks the handoff of lane %s: %s" % (self.lane, type(problem).__name__))
+            words = "could not tell what blocks the handoff of lane %s: %s" % (self.lane, type(problem).__name__)
+        same = _PROCESS_START.sub(r"\1", words)
+        if said is not None and said[0] == same and at - said[1] < HANDOFF_BLOCK_EVERY:
+            self._block_said = (same, said[1], at)
+            return
+        self._block_said = (same, at, at)
+        self.owner.note(words)
 
     def stay_on(self):
         """The agent will not go off after all: it takes cards again."""
@@ -5486,9 +5504,12 @@ def _clock_of(epoch):
 def _call_words(one):
     """One open tool call (acp.Client.open_call_details) as the log says it."""
     return '[id %s, tool %s, "%s", %s, started %s]' % (
-        acp.masked(one.get("id"), 40), acp.masked(one.get("tool") or "unknown", 30),
+        acp.one_line(one.get("id"), 40), acp.masked(one.get("tool") or "unknown", 30),
         acp.masked(one.get("title"), BLOCK_SHOWN), "a worker's" if one.get("worker") else "not a worker's",
         _clock_of(one.get("started")))
+
+
+_PROCESS_START = re.compile(r"(\[pid \d+, started )\d\d:\d\d:\d\d")    # a process's start in the line (_process_words)
 
 
 def _process_words(one):
