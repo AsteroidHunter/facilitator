@@ -1015,7 +1015,7 @@ interface SendHold {
   seen: number;
   grey: boolean;
   stamp: number;
-  truth: { state: CardShownState | null | undefined; pending: number | undefined; ball: HostBox["ball"]; ts: number | undefined } | null;
+  truth: { state: CardShownState | null | undefined; pending: number | undefined; ball: HostBox["ball"]; ts: number | undefined; settled?: number } | null;
   boxRef: StateCard | null;
 }
 // the board's answer to a flag's tap (POST /dock, /park, /done): taken or not, why it kept

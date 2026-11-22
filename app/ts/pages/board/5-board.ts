@@ -8594,6 +8594,8 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
                       // the marker rides the signature so a mark or a clear
                       // repaints the row
                       (testReady(b) ? "T" : "") +
+                      // a settled question card is drawn white; the mark alone changes with no state moving
+                      (b.settled && queueState(b) === "queued" ? "S" : "") +
                       // the age the row shows ("5m", "3h"), not the minute: with
                       // hundreds of rows some minute turns on nearly every poll,
                       // which rebuilt the whole section while nothing shown changed
@@ -8679,6 +8681,7 @@ function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = fal
               (s === "yours" && read >= (b.replies || 0) ? " seen" : "") +
               (isYours ? " yours" : "") +
               (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
+              (b.settled && s === "queued" ? " settled" : "") +
               (s === "done" && !busy ? " donec" : "") +
               (isMatch ? " match" : "") +
               (isTest ? " testc" : "") + (short ? " short" : "") + (pinned ? " pinned" : ""));

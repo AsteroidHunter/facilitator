@@ -487,6 +487,14 @@
   border-bottom:var(--q-line) solid var(--q-ink); border-bottom-left-radius:var(--q-round)}
 .qkid:not(.qlast)::after{top:calc(50% + var(--q-line) / 2 - var(--q-round)); bottom:0}
 
+/* a question card its agent has settled (the person's answer is in and nothing is left for them to do,
+   .settled beside .queuedc, which the board and the phone both write): drawn white with the board's
+   grey edge, its title relaxed as a read card's is, and short like any question card the reader has answered
+   (.short, each page's own rule). the fill is on the row, inside the wrapper, and the joining line is
+   the wrapper's own drawing outside the row's box, so no fill ever lies over it */
+.trow.queuedc.settled{background:#FFFFFF; border-color:var(--line)}
+.trow.settled .ttl{color:#847A6B}
+
 /* ---- no scrollbars, only scrolling --------------------------------------- */
 /* Every scroller hides its bar and keeps its scroll: wheel, trackpad and touch
    still move the content, and no lane or gutter is drawn for a bar. Written once
