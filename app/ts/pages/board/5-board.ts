@@ -4902,7 +4902,9 @@ function magicFetch(id: string, rev: number){
   });
   ask.wait = body.then(box => {
     if (MB.bodies.get(id) !== ask) return box;
-    if (!box){ MB.bodies.delete(id); return null; }
+    // nothing came: the ring stops at no share it reached and turns until the
+    // board is asked again
+    if (!box){ MB.bodies.delete(id); if (MB.id === id) magicLoading(); return null; }
     ask.rev = box.rev; ask.box = box;
     if (box.kind === "image" && box.src) magicPicture(id + ":" + box.rev, box.src);
     if (box.kind === "html") magicMeasure();

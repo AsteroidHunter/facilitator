@@ -10723,7 +10723,9 @@ function phoneMagicFetch(id, rev){
   });
   ask.wait = body.then(async box => {
     if (PB.bodies.get(id) !== ask) return null;
-    if (!box){ PB.bodies.delete(id); return null; }
+    // nothing came: the ring stops at no share it reached and turns until the
+    // board is asked again
+    if (!box){ PB.bodies.delete(id); if (PB.id === id) phoneMagicLoading(); return null; }
     const seen = box.kind === "image" && box.src ? await phoneMagicPicture(box.src) : null;
     if (PB.bodies.get(id) !== ask) return null;
     Object.assign(ask, { rev: box.rev, box, seen });

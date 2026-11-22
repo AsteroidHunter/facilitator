@@ -59,17 +59,35 @@ test("a letter cut between two pieces is read whole", async () => {
   assert.deepEqual(body, JSON.parse(text));
 });
 
-test("the size is the board's, never a guess: an answer that names none is read whole and says nothing of progress", async () => {
+test("the size is the board's, never a guess: an answer that names none is read whole and says it cannot tell, which turns the ring", async () => {
   const text = JSON.stringify({ kind: "html", html: "<p>a</p>" });
-  const shares: number[] = [];
+  const shares: (number | null)[] = [];
   const body = await reader(async () => pieces([new Uint8Array(Buffer.from(text))], null))("/x", {}, s => shares.push(s));
   assert.deepEqual(body, JSON.parse(text));
-  assert.deepEqual(shares, []);
+  assert.deepEqual(shares, [null], "no share at all left the ring standing empty and still");
   // and a size of nothing is none
-  const heard: number[] = [];
+  const heard: (number | null)[] = [];
   const zero = await reader(async () => pieces([new Uint8Array(Buffer.from(text))], 0))("/x", {}, s => heard.push(s));
   assert.deepEqual(zero, JSON.parse(text));
-  assert.deepEqual(heard, []);
+  assert.deepEqual(heard, [null]);
+  // a board that names none, as one not restarted since the ring came: both pages keep
+  // the null as the share, which turns the ring (magicSign), never a fill of nothing
+  const k = ringView();
+  k.view.draw({ kind: "html", box: "m1", rev: 1 }, null, true);
+  k.sign(true, shares[0]);
+  assert.deepEqual([(k.view.ring as Fake).classes.has("turn"), (k.view.ring as Fake).style.props["--mb-load"]], [true, "1"]);
+  for (const [name, page] of [["m.html", read("m.html")], ["index.html", read("index.html")]] as const)
+    assert.match(page, /magicBodyRead\("\/magic\/body\?box=" \+ encodeURIComponent\(id\), \{[^}]*\}, share => \{\n\s+ask\.share = share;/, name);
+});
+
+test("a download that fails leaves no share standing: the ring turns until the board is asked again", () => {
+  // the Mac's and the phone's fetch, on nothing come: the record goes, and the ring is drawn
+  // again with no share, which turns it, rather than left at the share it had reached
+  assert.match(read("index.html"), /if \(!box\)\{ MB\.bodies\.delete\(id\); if \(MB\.id === id\) magicLoading\(\); return null; \}/);
+  assert.match(read("m.html"), /if \(!box\)\{ PB\.bodies\.delete\(id\); if \(PB\.id === id\) phoneMagicLoading\(\); return null; \}/);
+  // with the record gone the share both pages hand the ring is null
+  assert.match(read("index.html"), /const ask = MB\.id === null \? null : MB\.bodies\.get\(MB\.id\);\n\s+magicSign\(MB\.view, true, ask && !ask\.box \? ask\.share : null\)/);
+  assert.match(read("m.html"), /const ask = PB\.id === null \? null : PB\.bodies\.get\(PB\.id\);\n\s+magicSign\(PB\.view, PB\.drawn, ask && !ask\.box \? ask\.share : null\)/);
 });
 
 test("a share is never past the whole, whatever the size said", async () => {

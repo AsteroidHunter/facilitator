@@ -37,8 +37,9 @@ interface MacMagicFetch {
   rev: number;
   box: MagicBody | null;
   wait?: Promise<MagicBody | null>;
-  // how much of the text is in, 0 to 1, for the loading ring (magicBodyRead)
-  share: number;
+  // how much of the text is in, 0 to 1, for the loading ring (magicBodyRead), or null
+  // when the board named no size for it
+  share: number | null;
   // the width a page was last measured at (magicMeasure), so it is measured there once
   tried?: number;
 }

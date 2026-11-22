@@ -12989,14 +12989,15 @@ function magicSign(view: MagicViewMade, on: boolean, share: number | null){
 // ring can show how much is in: onShare is told the share of the whole in (0 to 1)
 // as each piece arrives. the whole is the size the board names for it
 // (X-Magic-Size, which is the text's own: the length a compressed answer carries
-// is not). an answer that names none is read whole, and its ring turns until it
-// is in. null when it did not come or was not the text
-async function magicBodyRead(url: string, init: RequestInit, onShare: (share: number) => void): Promise<MagicBody | null>{
+// is not). an answer that names none (a board not restarted since the ring came)
+// is read whole, and onShare is told null, so its ring turns until it is in
+// rather than standing empty. null when it did not come or was not the text
+async function magicBodyRead(url: string, init: RequestInit, onShare: (share: number | null) => void): Promise<MagicBody | null>{
   try {
     const r = await fetch(url, init);
     if (!r.ok) return null;
     const size = Number(r.headers.get("X-Magic-Size")) || 0;
-    if (!r.body || !(size > 0)) return await r.json();
+    if (!r.body || !(size > 0)){ onShare(null); return await r.json(); }
     const reader = r.body.getReader(), utf8 = new TextDecoder();
     let text = "", got = 0;
     for (;;){
