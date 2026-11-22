@@ -361,6 +361,9 @@ for (const surface of SURFACES) {
       const fromLeft = round(marks[0].left - read.bar.left), fromRight = round(read.bar.right - read.up!.right);
       t.diagnostic(JSON.stringify({ surface: surface.name, crossFromLeft: fromLeft, upFromRight: fromRight }));
       assert.ok(Math.abs(fromLeft - fromRight) <= 0.9, `${surface.name}: the cross is drawn ${fromLeft} from the left edge and the up arrow ${fromRight} from the right edge`);
+      // and both stand 3.5% of the card's width in from their edges, a share and not a px value
+      const share = round((read.bar.right - read.bar.left) * 0.035);
+      assert.ok(Math.abs(fromLeft - share) <= 0.9 && Math.abs(fromRight - share) <= 0.9, `${surface.name}: 3.5% of the bar is ${share}, the cross is drawn ${fromLeft} from the left edge and the up arrow ${fromRight} from the right edge`);
     } finally { await closeTab(page); }
   });
 
