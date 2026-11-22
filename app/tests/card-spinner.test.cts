@@ -7,6 +7,11 @@
 // clock, and showing or hiding it moves nothing else on the card. It is sized by
 // its own named size, 11px, and the sun, the moon and the cross by the top row's
 // mark size, 10px; both names are written once, in the shared sheet.
+//
+// It launches no browser: it connects to the test Chrome already running with a
+// remote debugging port (CHROME_CDP_URL, http://127.0.0.1:9222 by default), opens
+// each page as a background tab it never brings forward, silences it before its
+// scripts run, closes its own tabs and leaves the browser standing.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const { spawn }: typeof import("node:child_process") = require("node:child_process");
@@ -19,13 +24,15 @@ const { REST }: import("./phone-rest-geometry.cts").Api = require("./phone-rest-
 const { appFolder, dataOf }: import("./fixture-auth.cts").Api = require("./fixture-auth.cts");
 
 const ROOT = path.resolve(__dirname, "..");
-const CHROME = process.env.CHROME_PATH ||
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CDP_URL = process.env.CHROME_CDP_URL || "http://127.0.0.1:9222";
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 const FRAMES = ["|", "/", "-", "\\"];
 
 let browser: import("puppeteer-core").Browser;
+let session: import("puppeteer-core").CDPSession;
+const opened = new Set<import("puppeteer-core").Page>();
+let made = 0;
 let child: CardComposeChild;
 let fixtureDir: string;
 let origin: string;
@@ -246,8 +253,35 @@ function countIntervals() {
   window.clearInterval = timer => { live.delete(timer); return clear(timer); };
 }
 
+// a page that makes no sound: its media play nothing and nothing it builds in the
+// audio graph reaches the speakers, hung on the page before its own scripts run
+function silence() {
+  HTMLMediaElement.prototype.play = () => Promise.resolve();
+  const connect: (this: AudioNode, ...args: unknown[]) => unknown = AudioNode.prototype.connect as never;
+  AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]) {
+    return args[0] instanceof AudioDestinationNode ? args[0] : connect.apply(this, args);
+  } as never;
+}
+
+// a background tab of the running browser, made on a blank page carrying a nonce so
+// the target that comes back is certainly this one. a background tab is hidden and
+// paints no frame, so it is told it has the focus, which makes it draw and run its
+// animation frames without bringing anything forward
+async function backgroundPage() {
+  const nonce = "cardspin" + Date.now().toString(36) + (made++).toString(36);
+  const found = browser.waitForTarget(t => t.type() === "page" && t.url().includes(nonce), { timeout: 30000 });
+  await session.send("Target.createTarget", { url: "about:blank#" + nonce, background: true });
+  const page = (await (await found).page())!;
+  opened.add(page);
+  page.once("close", () => opened.delete(page));
+  const emulation = await page.createCDPSession();
+  await emulation.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await page.evaluateOnNewDocument(silence);
+  return page;
+}
+
 async function openCard(kind: string, id: string, init?: () => void) {
-  const page: BrowserFixturePage = await browser.newPage();
+  const page: BrowserFixturePage = await backgroundPage();
   const problems: string[] = [];
   page.on("console", message => {
     if (message.type() !== "error") return;
@@ -324,15 +358,18 @@ before(async () => {
   }
   if (!ready) throw new Error(`fixture server did not start:\n${output}`);
 
-  browser = await puppeteer.launch({
-    executablePath: CHROME,
-    headless: true,
-    args: ["--disable-background-networking", "--no-first-run"],
-  });
+  // the copy board's chime is muted, so no page it serves rings
+  assert.equal((await api("/settings", JSON.stringify({ chimemuted: "1" }))).status, 200);
+  browser = await puppeteer.connect({ browserURL: CDP_URL, defaultViewport: null });
+  // the browser's own session, which is where Target.createTarget lives
+  session = await browser.target().createCDPSession();
 });
 
 after(async () => {
-  if (browser) await browser.close();
+  // only the tabs this file made are closed, and the browser is let go of, never closed
+  for (const page of [...opened]) { try { await page.close(); } catch {} }
+  if (session) { try { await session.detach(); } catch {} }
+  if (browser) await browser.disconnect();
   if (child && child.exitCode === null) {
     child.kill("SIGTERM");
     await new Promise(resolve => child.once("exit", resolve));
