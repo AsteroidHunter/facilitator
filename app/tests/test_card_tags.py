@@ -138,10 +138,14 @@ class Tags(unittest.TestCase):
     def test_the_normal_form(self):
         for given, kept in (("Needs Review", "needs-review"), ("  BUG  ", "bug"), ("needs_review", "needs-review"),
                             ("a   b\tc", "a-b-c"), ("-edge--case-", "edge-case"), ("v2", "v2"), ("Ünï", "ünï"),
-                            ("ＡＢＣ", "abc")):
+                            ("ＡＢＣ", "abc"), ("日本語 タグ", "日本語-タグ"),
+                            # a letter's own marks count with it: vowel signs, points, a dotted capital I
+                            ("हिंदी", "हिंदी"), ("עִבְרִית", "עִבְרִית"), ("İstanbul", "i\u0307stanbul")):
             with self.subTest(given=given):
                 self.assertEqual(S._tag_form(given), (kept, ""))
-        for bad in ("", "   ", "---", "#bug", "a,b", "a/b", "two\nlines", "x" * 41, "a.b", "💥"):
+                self.assertEqual(S._tag_form(kept), (kept, ""), "a kept tag reads as itself")
+        for bad in ("", "   ", "---", "#bug", "a,b", "a/b", "two\nlines", "x" * 41, "a.b", "💥",
+                    "\u0301abc", "a-\u0301b", "a\u200db"):
             with self.subTest(bad=bad):
                 self.assertNotEqual(S._tag_form(bad)[1], "")
         self.assertEqual(S._tag_form("x" * 40), ("x" * 40, ""))

@@ -6699,8 +6699,11 @@ def _tag_form(raw) -> tuple[str, str]:
     in. Normal form: unicode-normalised (NFKC), trimmed, lower case, every run
     of spaces, tabs and underscores a single hyphen, hyphens at either end and
     doubled ones dropped; what is left is letters, digits and single hyphens,
-    1 to TAG_MAX characters. Anything else (a #, a comma, a slash, a second
-    line) is refused rather than guessed at, so near-duplicates do not pile up."""
+    1 to TAG_MAX characters. A letter's own marks count with it (the vowel
+    signs of हिंदी, the points of עִבְרִית), so a word in any script is a
+    tag, but a mark that starts a word is not. Anything else (a #, a comma, a
+    slash, a second line, an emoji) is refused rather than guessed at, so
+    near-duplicates do not pile up."""
     text = unicodedata.normalize("NFKC", str(raw or "")).strip().lower()
     if not text:
         return "", "name the tag: tag=WORD"
@@ -6712,7 +6715,9 @@ def _tag_form(raw) -> tuple[str, str]:
         return "", "a tag needs letters or digits"
     if len(text) > TAG_MAX:
         return "", f"a tag is at most {TAG_MAX} characters"
-    if not all(c.isalnum() or c == "-" for c in text):
+    if not all(c.isalnum() or c == "-"
+               or (i and text[i - 1] != "-" and unicodedata.category(c).startswith("M"))
+               for i, c in enumerate(text)):
         return "", "a tag is letters, digits and hyphens only (spaces become hyphens), such as needs-review"
     return text, ""
 
