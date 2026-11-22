@@ -46,6 +46,7 @@ function harness(opts: { reduced?: boolean; hidden?: boolean; squid?: boolean; h
   const document: any = {
     visibilityState: opts.hidden ? "hidden" : "visible",
     querySelector: (sel: string) => { asked.push(sel); return opts.squid === false ? null : mark; },
+    getElementById: () => null,   // no gear drawing on the page: the squid only turns (squid-gear.test.cts has the gear)
     addEventListener: (type: string, fn: () => void) => { (docListeners[type] ||= []).push(fn); },
   };
   const calm = { matches: !!opts.reduced, listeners: [] as (() => void)[],

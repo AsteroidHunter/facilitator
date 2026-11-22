@@ -2267,3 +2267,23 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
   border:1px solid rgba(33,29,23,.2); background:rgba(255,255,255,.7); color:var(--ink); vertical-align:baseline}
 .rptbtn.rptnote{margin-left:4px; padding:3px 8px; font-size:11px; pointer-events:auto}
 .answmsg[data-badge=refused]{padding-right:calc(46 * var(--u))}
+
+/* the Settings button's gear (squidHome, card-logic.js): the drawing is put in the squid's own
+   box (#setbtn .squidmark), so it is the squid's size, centred where the squid sits, in the same
+   glass, and turns with it. while the box wears .gear the gear shows and the squid does not; the
+   two cross over in place (.6s) as the gear goes back to the squid ten seconds later, and as they
+   swap under reduced motion. .gearsnap is the swap made mid-turn, while the mark is side-on, with
+   no crossfade. the drawing's own width and height give way to the box's */
+#setbtn .squidmark{position:relative}
+#setbtn .squidmark img{transition:opacity .6s var(--gentle)}
+#setbtn .squidmark .gearmark{position:absolute; left:0; top:0; display:block; width:100%; height:100%;
+  opacity:0; transition:opacity .6s var(--gentle)}
+#setbtn .squidmark.gear img{opacity:0}
+#setbtn .squidmark.gear .gearmark{opacity:1}
+#setbtn .squidmark.gearsnap img, #setbtn .squidmark.gearsnap .gearmark{transition:none}
+/* reduced motion keeps the crossfade: the pages stop every other transition under it (the phone's and the Mac's
+   reduced-motion rule on *), and the gear and the squid swapping by a plain fade, with no turn, is what the person
+   is shown in place of the turn */
+@media (prefers-reduced-motion: reduce){
+  #setbtn .squidmark img, #setbtn .squidmark .gearmark{transition:opacity .6s var(--gentle) !important}
+}
