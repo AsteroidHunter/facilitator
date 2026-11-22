@@ -18992,7 +18992,7 @@ def _post_delete(q: Query, text: str):
 
 # what a card holds that only some other hand could have put there: a reminder, a magic
 # box, the agent's context strip, a link from it (and one to it, which the other card
-# holds), its work-done mark or its worktree. /discard leaves a card holding any of them
+# holds), its tags, its work-done mark or its worktree. /discard leaves a card holding any of them
 _DISCARD_KEEPS = ("schedules", "magic", "context", "links", "tags", "workDone", "worktree", "sound")
 
 

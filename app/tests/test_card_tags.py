@@ -321,6 +321,16 @@ class Tags(unittest.TestCase):
         self.assertNotIn("bug", json.dumps(saved["boxes"]))
         self.assertEqual(self.agent("GET", "/tags", "project=facilitator")[1]["tags"], [])
 
+    def test_a_page_never_discards_a_card_that_carries_a_tag(self):
+        def discard(box):
+            return self.run_(ask(self.app, "POST", "/discard", f"box={box}", b"", PAGE_WRITE))[1]["action"]
+        for box in ("m1", "m2"):   # each as a page's card made by hand and left untitled
+            S._box(box).update(by_hand=True, title="")
+        self.tag("m1", "bug")
+        self.assertEqual(discard("m1"), "kept")
+        self.assertEqual(self.names("m1"), ["bug"])
+        self.assertEqual(discard("m2"), "deleted")
+
     def test_a_board_saved_before_tags_reads_as_it_was(self):
         state = json.loads(S.STATE_PATH.read_text())
         self.assertTrue(all("tags" not in b for b in state["boxes"]))

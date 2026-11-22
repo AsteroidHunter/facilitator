@@ -198,7 +198,7 @@ class Gate(unittest.TestCase):
     # -- keys
     def test_a_key_works_its_own_lane_by_project(self):
         for method, path in (("GET", "/wait"), ("POST", "/ack"), ("GET", "/fresh"),
-                             ("GET", "/unread"), ("POST", "/create")):
+                             ("GET", "/unread"), ("POST", "/create"), ("GET", "/tags"), ("GET", "/tags/cards")):
             with self.subTest(route=path):
                 self.assertTrue(self.reached(method, path, "project=demo&timeout=1", key=self.demo))
                 self.assertEqual(call(self.gate, method, path, "project=notes", key=self.demo)[0], 403)
@@ -253,7 +253,7 @@ class Gate(unittest.TestCase):
         # them in words that say to send progress as a normal /reply under /working
         # /doing keeps a card of the lane in Doing that the person put away; /done and /dock stay behind
         for path in ("/reply", "/note", "/working", "/ping", "/title", "/testing", "/park",
-                     "/progress", "/context", "/doing"):
+                     "/progress", "/context", "/doing", "/tag", "/untag"):
             with self.subTest(route=path):
                 self.assertTrue(self.reached("POST", path, "box=m1", key=self.demo))
                 for box in ("m2", "m3", "m4", "nope"):
