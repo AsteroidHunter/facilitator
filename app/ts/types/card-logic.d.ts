@@ -591,6 +591,9 @@ interface MagicView {
   // the page held by a draw made, and whether an agent's page is on its way (held, or not yet loaded)
   load?: () => boolean;
   loading?: () => boolean;
+  // which part of that wait it is in, and the ring it shows (magicSign)
+  stage?: () => "" | "text" | "start";
+  ring?: HTMLElement;
   pageScroller?: () => MagicScroller | null;
   want?: (room: { width: number; height: number }, scale?: number) => MagicWant | null;
   waiting?: () => boolean;
@@ -611,7 +614,7 @@ interface MagicView {
 // the picture it shows alone, all set on it before it is returned (the view starts as a
 // literal without them, and the page guard finds it on its box from that moment)
 type MagicViewMade = MagicView & Required<Pick<MagicView, "clear" | "draw" | "widgetSync" | "pageScroller" | "want" |
-  "waiting" | "expand" | "solo" | "picture" | "big" | "alone" | "prepare" | "keepOnly" | "kept" | "widgetKey" | "load" | "loading">>;
+  "waiting" | "expand" | "solo" | "picture" | "big" | "alone" | "prepare" | "keepOnly" | "kept" | "widgetKey" | "load" | "loading" | "stage">>;
 
 // a card the search found (/search's results, card_search.py): the card, its title,
 // lane and section, when it was made and last changed, and the message it matched in,

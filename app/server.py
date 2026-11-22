@@ -762,7 +762,9 @@ Endpoints:
   GET  /magic/body?box=ID   -> what the box holds, for the page, as JSON (with
                                nosniff), never as a page: text, html, src for
                                a picture, or url, shown, reason and preview
-                               {title, description, site} for a website
+                               {title, description, site} for a website. The
+                               X-Magic-Size header names its size in bytes, for
+                               the box's loading ring to fill against
   GET  /magic/img?box=ID    -> the box's picture, with nosniff and a sandbox
                                policy, as a panel picture is served
   GET  /magic/widget?box=ID -> a widget's record, as JSON with nosniff: {box,
@@ -11667,8 +11669,12 @@ def _get_magic_body(q: Query, _):
         store = _store_read(bid, record.get("widget") or STORE_PAGE)
         if store["local"] or store["fields"]:
             out["store"] = store
-    return Response(json.dumps(out).encode(), media_type="application/json",
-                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+    body = json.dumps(out).encode()
+    # X-Magic-Size is the text's own size, which a page that reads it as it comes
+    # counts against (the box's loading ring): a compressed answer's length is not
+    return Response(body, media_type="application/json",
+                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                             "X-Magic-Size": str(len(body))})
 
 
 def _get_magic_img(q: Query, _):

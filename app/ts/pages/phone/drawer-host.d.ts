@@ -9,6 +9,8 @@
 // pages only, global, types only
 interface PhoneDrawerHost {
   magicView: (el: MagicBoxElement, hooks?: MagicHooks) => MagicViewMade;
+  magicSign: (view: MagicViewMade, on: boolean, share: number | null) => void;
+  magicBodyRead: (url: string, init: RequestInit, onShare: (share: number) => void) => Promise<MagicBody | null>;
   cardPictureShown: CardPictureView | null;
   trailPhone: <K extends keyof InputTrail>(action: K, ...args: Parameters<InputTrail[K]>) => ReturnType<InputTrail[K]> | undefined;
   activityTouch: () => void;

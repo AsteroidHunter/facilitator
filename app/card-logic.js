@@ -12952,6 +12952,63 @@ function magicSiteName(box){
   try { host = new URL(box.url || "").hostname; } catch (e) {}
   return (site && site !== host ? site : host.replace(/^www\./, "")) || site || box.url || "";
 }
+// the ring a box shows while its agent's page is on its way, drawn the same on
+// the board and on the phone (.mbring, card-tokens.css): a thin light track with a
+// darker arc growing clockwise from the top as the page's text comes from the
+// board, as much of it as is in against its whole size (magicBodyRead). once the
+// text is in, until the page says it has loaded, the arc is full and turns, as
+// the arc of a ring that cannot say how far along it is does: the ring is whole
+// and its dark end goes round it. it shows only if the page is not in within
+// about 150 ms (the sheet's delay), so a page that comes at once shows none.
+// on: the box has something to wait for. share: how much of the text is in, 0
+// to 1, or null when that is not known, which turns the ring all the while. the
+// ring stands in the body, which the view keeps it in as it empties the rest
+const MAGIC_RING = '<svg class="mbtrack" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/></svg>' +
+  '<svg class="mbarc" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" pathLength="100"/></svg>' +
+  '<svg class="mbspin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/></svg>';
+function magicSign(view, on, share){
+  const stage = on ? view.stage() : "";
+  view.el.classList.toggle("loading", stage !== "");
+  let ring = view.ring;
+  if (!ring){
+    if (!stage) return;
+    ring = view.ring = h("div", "mbring");
+    ring.setAttribute("aria-hidden", "true");
+    ring.innerHTML = MAGIC_RING;
+    view.body.appendChild(ring);
+  }
+  const turning = stage === "start" || stage === "text" && share === null;
+  ring.classList.toggle("turn", turning);
+  const fill = stage === "text" && share !== null ? Math.min(1, Math.max(0, share)) : stage ? 1 : 0;
+  if (ring.dataset.fill !== String(fill)){
+    ring.dataset.fill = String(fill);
+    ring.style.setProperty("--mb-load", String(fill));
+  }
+}
+// a box's text asked of the board (GET /magic/body) and read as it comes, so the
+// ring can show how much is in: onShare is told the share of the whole in (0 to 1)
+// as each piece arrives. the whole is the size the board names for it
+// (X-Magic-Size, which is the text's own: the length a compressed answer carries
+// is not). an answer that names none is read whole, and its ring turns until it
+// is in. null when it did not come or was not the text
+async function magicBodyRead(url, init, onShare){
+  try {
+    const r = await fetch(url, init);
+    if (!r.ok) return null;
+    const size = Number(r.headers.get("X-Magic-Size")) || 0;
+    if (!r.body || !(size > 0)) return await r.json();
+    const reader = r.body.getReader(), utf8 = new TextDecoder();
+    let text = "", got = 0;
+    for (;;){
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += utf8.decode(value, { stream: true });
+      got += value.length;
+      onShare(Math.min(1, got / size));
+    }
+    return JSON.parse(text + utf8.decode());
+  } catch (e){ return null; }
+}
 function magicView(el, hooks = {}){
   const view = { el, body: el.querySelector(".mbbody"), bar: el.querySelector(".mbbar"), url: "", natural: null, page: null };
   // the page guard finds the view by its box, for a click on a picture in it (magicBoxPicture)
@@ -13325,8 +13382,9 @@ function magicView(el, hooks = {}){
   }
   // the body emptied of everything but the kept pages
   const empty = () => {
-    if (!kept.size){ view.body.textContent = ""; return; }
+    if (!kept.size && !view.ring){ view.body.textContent = ""; return; }
     const stay = new Set();
+    if (view.ring) stay.add(view.ring);
     for (const run of kept.values()) stay.add(run.frame).add(run.cover);
     for (const node of [...view.body.childNodes]) if (!stay.has(node)) node.remove();
   };
@@ -13440,6 +13498,11 @@ function magicView(el, hooks = {}){
   // an agent's page on its way: held, or made and not yet loaded (its word not
   // said since its holder last said it loaded)
   view.loading = () => view.body.dataset.kind === "html" && (!!held || !!view.page && !loaded(view.page));
+  // which part of that wait it is in: "text" while the page's text is still coming
+  // from the board (a box drawn held before its body is in), "start" once the text
+  // is in and the page is held, being made or has not said it loaded, and "" when
+  // the page is not on its way (magicSign shows it)
+  view.stage = () => !view.loading() ? "" : view.page || typeof held?.html === "string" ? "start" : "text";
   // an agent's page in its sealed frame, inside the holder that keeps the
   // frame from being sent anywhere (MagicBox.holderDoc). each time the page
   // finishes loading it says so with a word only it and the board know
@@ -13933,7 +13996,7 @@ function magicView(el, hooks = {}){
   // page is never waited for
   view.waiting = () => {
     const run = view.page;
-    if (hooks.sized && !view.big && run && view.body.dataset.kind === "html" && !run.height && Date.now() - run.since < PAGE_WAIT) return true;
+    if (hooks.sized && !view.big && run && view.body.dataset.kind === "html" && !run.height && Date.now() - run.since < PAGE_WAIT && !view.loading()) return true;
     const img = view.body.dataset.kind === "image" && view.body.querySelector(".mbimg");
     return !!img && (!view.natural || !img.complete && !view.known);
   };

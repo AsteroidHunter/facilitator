@@ -46,6 +46,8 @@ interface MagicFetch {
   box: MagicBody | null;
   seen: MagicPicture | null;
   wait?: Promise<MagicFetch | null>;
+  // how much of the text is in, 0 to 1, for the loading ring (magicBodyRead)
+  share: number;
 }
 
 // the card on screen's magic box in the drawer (PB): its element and view (magicView,

@@ -4757,6 +4757,8 @@ if (MB.el){
     // pages kept once their cards are left, and made ahead for the project on
     // screen, the next as each one loads (magicPrepare)
     keep: MAGIC_KEEP, made: () => magicPrepare(),
+    // the page shown has loaded: the box stops showing it as on its way
+    loaded: () => magicLoading(),
     // the person is at the box, for a widget's message: the keys are in it (its
     // page's frame has the focus), or the pointer is over it (magicPointer)
     // and nothing else on the board has the keys, so keys typed on the card
@@ -4867,7 +4869,18 @@ function magicLoad(id: string, rev: number, fresh: boolean){
   // same frame as the card
   const have = MB.bodies.get(id);
   if (have && have.rev === rev && have.box){ magicDraw(have.box); return; }
-  magicFetch(id, rev).then(box => {
+  const fetching = magicFetch(id, rev);
+  // an agent's page is the one box drawn before its text is in: the card says its
+  // box holds one (magic.kind), so the box comes up at once, held, and shows the
+  // ring while the text comes (magicLoading), as the phone's does
+  const magic = lastState!.boxes.find(x => x.id === id)?.magic;
+  if (magic && magic.kind === "html"){
+    MB.view!.draw({ kind: "html", box: id, rev, widget: magic.widget }, null, true);
+    magicLoading();
+    MB.el.classList.add("on");
+    magicPlace();
+  }
+  fetching.then(box => {
     // the card on screen or its box changed while this was in the air
     if (asked !== MB.asked) return;
     // nothing came: the next reading of the board asks again
@@ -4881,18 +4894,32 @@ function magicLoad(id: string, rev: number, fresh: boolean){
 function magicFetch(id: string, rev: number){
   const have = MB.bodies.get(id);
   if (have && have.rev === rev) return have.wait!;
-  const ask: MacMagicFetch = { rev, box: null };
-  ask.wait = fetch("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store" })
-    .then(r => r.ok ? r.json() : null).catch<null>(() => null).then(box => {
-      if (MB.bodies.get(id) !== ask) return box;
-      if (!box){ MB.bodies.delete(id); return null; }
-      ask.rev = box.rev; ask.box = box;
-      if (box.kind === "image" && box.src) magicPicture(id + ":" + box.rev, box.src);
-      if (box.kind === "html") magicMeasure();
-      return box;
-    });
+  const ask: MacMagicFetch = { rev, box: null, share: 0 };
+  // the share of the text in so far is the loading ring's, while the box is this card's
+  const body = magicBodyRead("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store" }, share => {
+    ask.share = share;
+    if (MB.id === id && MB.bodies.get(id) === ask) magicLoading();
+  });
+  ask.wait = body.then(box => {
+    if (MB.bodies.get(id) !== ask) return box;
+    if (!box){ MB.bodies.delete(id); return null; }
+    ask.rev = box.rev; ask.box = box;
+    if (box.kind === "image" && box.src) magicPicture(id + ":" + box.rev, box.src);
+    if (box.kind === "html") magicMeasure();
+    return box;
+  });
   MB.bodies.set(id, ask);
+  if (MB.id === id) magicLoading();
   return ask.wait;
+}
+// the box showing its page is on its way: its body wears the card's paper with a
+// small ring in the middle (#magicbox.loading, magicSign) until the page has
+// loaded. the ring fills as the page's text comes from the board (its fetch's
+// share), then turns while the page starts. the phone's box shows the same
+function magicLoading(){
+  if (!MB.el) return;
+  const ask = MB.id === null ? null : MB.bodies.get(MB.id);
+  magicSign(MB.view!, true, ask && !ask.box ? ask.share : null);
 }
 // a box's picture loaded, decoded and its size read before it is shown, so the
 // box takes its shape at once (the view's seen). from its own address, which
@@ -5000,6 +5027,7 @@ function magicDraw(box: MagicBody){
   MB.view!.draw(box, box.kind === "image" ? MB.pictures.get(box.box + ":" + box.rev) : null);
   const words = MB.body!.querySelector(".mbtext");
   if (words && MB.words) MB.words.observe(words);
+  magicLoading();
   MB.el.classList.add("on");
   magicPlace();
 }

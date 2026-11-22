@@ -1421,26 +1421,13 @@
   #mbface .mbframe, #mbface .mbcover{height:max(100%, var(--mb-page, 0px))}
   #mbface .mbcover{bottom:auto}
   #mbface .mbbody[data-kind="html"] > .mbcover{display:none}
-  /* an agent's page on its way (phoneMagicLoading): the box comes out at once,
-     and its body wears the card's paper over the page's frame with a soft light
-     running across it, as the setup bar's light runs along what it has filled
-     (.su-veil, card-tokens.css), until the page has loaded. the light is moved
-     by a transform alone, which the phone draws off the page's thread, so it
-     keeps moving while the page is read in. with reduced motion it runs
-     slower, never still, as the setup bar's does. the body stands where the
-     page's frame will, with no white over it, so nothing moves as the page
-     comes */
+  /* an agent's page on its way (phoneMagicLoading, magicSign): the box comes out at
+     once, and its body wears the card's paper over the page's frame with the loading
+     ring in the middle (.magicbox.loading, card-tokens.css, the board's own) until
+     the page has loaded. the body stands where the page's frame will, with no white
+     over it, so nothing moves as the page comes; expanded it clears the status bar */
   #mbface.loading .mbbody[data-kind="html"]{margin:0}
   #mbface.full.loading .mbbody[data-kind="html"]{margin-top:env(safe-area-inset-top, 0px)}
-  #mbface.loading .mbbody::before, #mbface.loading .mbbody::after{content:""; position:absolute; top:0; bottom:0; pointer-events:none}
-  #mbface.loading .mbbody::before{left:0; right:0; z-index:1; background:var(--card)}
-  #mbface.loading .mbbody::after{left:0; width:45%; z-index:2;
-    background:linear-gradient(90deg, transparent, color-mix(in srgb, var(--ink) 8%, transparent), transparent);
-    animation:mbwait 1.6s linear infinite}
-  @keyframes mbwait{from{transform:translateX(-100%)} to{transform:translateX(222%)}}
-  @media (prefers-reduced-motion: reduce){
-    #mbface.loading .mbbody::after{animation:mbwait 4s linear infinite !important}
-  }
   #tickets.boxface > #tikhead, #tickets.boxface > #tiklist{display:none}
   #tickets.boxface > #mbface{display:flex; flex:none; align-self:center}
   /* a page in the box stays laid out at the box's width, unseen and taking no
@@ -10712,12 +10699,13 @@ for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"]) addEv
   if (phoneMagicSettle) phoneMagicSoon(type === "touchend" && phoneMagicOut());
 }, { capture: true, passive: true });
 // the box showing its page is on its way: its body wears the board's paper with
-// a soft light running across it (#mbface.loading, m.html) until the page has
+// a small ring in the middle (#mbface.loading, magicSign) until the page has
 // loaded, so a box brought out before its page is made, or while it loads, is
-// seen to be coming and never stands blank
+// seen to be coming and never stands blank. the ring fills as the page's text
+// comes from the board (its fetch's share), then turns while the page starts
 function phoneMagicLoading(){
-  if (PB.drawn && PB.view.loading()) PB.el.classList.add("loading");
-  else PB.el.classList.remove("loading");
+  const ask = PB.id === null ? null : PB.bodies.get(PB.id);
+  magicSign(PB.view, PB.drawn, ask && !ask.box ? ask.share : null);
 }
 // what a card's box holds, fetched once for each revision and kept, with its
 // picture fetched and decoded before the box counts as in. a newer revision
@@ -10727,17 +10715,22 @@ function phoneMagicFetch(id, rev){
   const have = PB.bodies.get(id);
   if (have && (have.asked === rev || have.rev === rev)) return have.wait;
   if (have) phoneMagicForget(have);
-  const ask = { asked: rev, rev, box: null, seen: null };
-  ask.wait = fetch("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store", credentials: "same-origin" })
-    .then(r => r.ok ? r.json() : null).catch(() => null).then(async box => {
-      if (PB.bodies.get(id) !== ask) return null;
-      if (!box){ PB.bodies.delete(id); return null; }
-      const seen = box.kind === "image" && box.src ? await phoneMagicPicture(box.src) : null;
-      if (PB.bodies.get(id) !== ask) return null;
-      Object.assign(ask, { rev: box.rev, box, seen });
-      return ask;
-    });
+  const ask = { asked: rev, rev, box: null, seen: null, share: 0 };
+  // the share of the text in so far is the loading ring's, while the box is this card's
+  const body = magicBodyRead("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store", credentials: "same-origin" }, share => {
+    ask.share = share;
+    if (PB.id === id && PB.bodies.get(id) === ask) phoneMagicLoading();
+  });
+  ask.wait = body.then(async box => {
+    if (PB.bodies.get(id) !== ask) return null;
+    if (!box){ PB.bodies.delete(id); return null; }
+    const seen = box.kind === "image" && box.src ? await phoneMagicPicture(box.src) : null;
+    if (PB.bodies.get(id) !== ask) return null;
+    Object.assign(ask, { rev: box.rev, box, seen });
+    return ask;
+  });
   PB.bodies.set(id, ask);
+  if (PB.id === id) phoneMagicLoading();
   return ask.wait;
 }
 // a box's picture loaded, decoded and its size read, so the box takes its shape
