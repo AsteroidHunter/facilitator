@@ -91,6 +91,7 @@ FAMILIES = {
     "working": ("POST", "/working", "box=m1&v=1&agent=claude", b"", ("box=m1&v=0&agent=claude", b"")),
     "title": ("POST", "/title", "box=m1&agent=claude", b"A new title", ("box=m1&agent=claude", b"Another title")),
     "props": ("POST", "/props", "box=m1&agent=claude&status=one+line", b"", ("box=m1&agent=claude&status=two+lines", b"")),
+    "tag": ("POST", "/tag", "box=m1&agent=claude&tag=one", b"", ("box=m1&agent=claude&tag=two", b"")),
     "context": ("POST", "/context", "box=m1&agent=claude", b"what this card is", ("box=m1&agent=claude", b"something else")),
     "link": ("POST", "/link", "from=m1&to=m2&agent=claude", b"", ("from=m1&to=m3&agent=claude", b"")),
     "testing": ("POST", "/testing", "box=m1&v=0&agent=claude", b"", ("box=m1&v=0&agent=claude&again=1", b"")),

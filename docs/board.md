@@ -24,6 +24,8 @@ Agents link cards to each other, across projects too, by default: related cards,
 
 Agents also note on a card the git branch its work is on and a few words on where that work stands, and read them back with the card's number, project, section and when it was made and last changed, which the board keeps on each card and moves with every change to it; the notes stay with the card, through the Bin as well, and the board does not show any of it yet.
 
+A card can also carry tags, up to 20 short words such as needs-review that group cards together. Agents put them on and take them off; there is no button for them yet, so ask your agent to tag a card. The board keeps who put each tag on, keeps the tags with the card in the same way, and shows none yet.
+
 ## The Mac board's top bar
 
 Along the top of the Mac board, from the left: a Home button, which opens the home page and stays pressed while it is open; a pill with the open project's name (while the home page is up, the name of the project you came from, with a down chevron after it); and a few faint project names. At the right end, evenly spaced, the magnifier opens the search (see [Searching the cards](#searching-the-cards)), the speaker mutes the reply chime, the bug opens the feedback box on its own (see "Improvements" under [The settings page](settings.md#the-settings-page)), the phone (in the Facilitator app only) opens the box that sets up your phone (see [Setting up the phone from the app](phone.md#setting-up-the-phone-from-the-app)), and the squid opens the settings page.

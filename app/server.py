@@ -361,6 +361,18 @@ Endpoints:
                                time one rang. Answers {ok, box, sound, added},
                                or {ok, box, sound: null, removed} for off.
                                Only an agent asks this
+  POST /tag?box=ID&tag=WORD[&agent=NAME] -> put one tag on a card; POST
+                               /untag takes one off. A tag is kept in one
+                               normal form (see tags): lower case, spaces as
+                               hyphens, letters, digits and hyphens, 40
+                               characters, 20 to a card; anything else is
+                               refused. Both agents and the person may tag (a
+                               page's or the phone's tag is the person's).
+                               Answers {ok, added|removed, id, tag, tags}
+  GET /tags?project=LANE -> the tags in use in a lane with their counts,
+                               {tags: [{tag, count}]}, most used first
+  GET /tags/cards?project=LANE&tag=WORD -> the lane's cards carrying a tag.
+                               GET /props answers a card's tags as well
   POST /done?box=ID&v=1|0[&sid=S&seq=N] -> mark a box done / not done
   POST /close?box=ID[&sid=S&seq=N] -> atomically close from the authoritative card:
                                a card with a reply, reply count, or pending
@@ -3897,7 +3909,8 @@ _lane_start = time.monotonic()
 LANE_ROUTES = {
     "/ack": "project", "/fresh": "project", "/unread": "project", "/create": "project",
     "/reply": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/ping": "box", "/title": "box",
-    "/testing": "box", "/park": "box", "/doing": "box", "/props": "box", "/context": "box", "/link": "from",
+    "/testing": "box", "/park": "box", "/doing": "box", "/props": "box", "/tag": "box", "/untag": "box", "/tags": "project", "/tags/cards": "project",
+    "/context": "box", "/link": "from",
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
     "/magic/answer": "box", "/magic/widget": "box", "/magic/check-page": "box",
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
@@ -6663,6 +6676,67 @@ def _get_titles(q: Query, _):
 # which /props reads beside them.
 CARD_PROPS = ("branch", "status")
 PROP_MAX = 200
+
+# Tags are a third kind of card property: any number of short words an agent or
+# the person puts on a card to group it (POST /tag, POST /untag; GET /tags says
+# which are in use in a lane with their counts, GET /tags/cards which cards carry
+# one). box["tags"] is a list, oldest first, of {tag, ts, by, agent}: the tag in
+# its one normal form (_tag_form), when it was put on, who did it (by is agent or
+# person, and agent the agent's own name, empty for the person), and a card
+# without tags carries no field. Each add and each removal writes a transcript
+# row (kind tag or untag), so the card's changed time moves. Like the branch and
+# the status they live on the card's own record: they outlast renames and
+# restarts, wait in the Bin with the card and go when it is deleted for good.
+# Only the board's own pages, the phone's sign-in and agents with the key can
+# call the routes (the same locks as every route); a page's or the phone's tag
+# is the person's. The board shows none of this yet.
+TAG_MAX = 40
+TAGS_PER_CARD = 20
+
+
+def _tag_form(raw) -> tuple[str, str]:
+    """(tag, error): a tag as the board keeps it, or the words it is refused
+    in. Normal form: unicode-normalised (NFKC), trimmed, lower case, every run
+    of spaces, tabs and underscores a single hyphen, hyphens at either end and
+    doubled ones dropped; what is left is letters, digits and single hyphens,
+    1 to TAG_MAX characters. A letter's own marks count with it (the vowel
+    signs of हिंदी, the points of עִבְרִית), so a word in any script is a
+    tag, but a mark that starts a word is not. Anything else (a #, a comma, a
+    slash, a second line, an emoji) is refused rather than guessed at, so
+    near-duplicates do not pile up."""
+    text = unicodedata.normalize("NFKC", str(raw or "")).strip().lower()
+    if not text:
+        return "", "name the tag: tag=WORD"
+    if any((ord(c) < 32 and c != "\t") or ord(c) == 127 for c in text):
+        return "", "a tag is one line of plain text"
+    text = re.sub(r"[\s_]+", "-", text)
+    text = re.sub(r"-{2,}", "-", text).strip("-")
+    if not text:
+        return "", "a tag needs letters or digits"
+    if len(text) > TAG_MAX:
+        return "", f"a tag is at most {TAG_MAX} characters"
+    if not all(c.isalnum() or c == "-"
+               or (i and text[i - 1] != "-" and unicodedata.category(c).startswith("M"))
+               for i, c in enumerate(text)):
+        return "", "a tag is letters, digits and hyphens only (spaces become hyphens), such as needs-review"
+    return text, ""
+
+
+def _card_tags(card: dict) -> list:
+    """One card's tags as kept, oldest first; a missing or malformed list or
+    entry reads as none, so a board saved before tags reads exactly as it was."""
+    tags = card.get("tags")
+    if not isinstance(tags, list):
+        return []
+    out = []
+    for t in tags:
+        if isinstance(t, dict) and isinstance(t.get("tag"), str) and t["tag"]:
+            ts, agent = t.get("ts", 0), t.get("agent", "")
+            agent = agent if isinstance(agent, str) else ""
+            out.append({"tag": t["tag"], "ts": ts if _a_time(ts) else 0,
+                        "by": "agent" if t.get("by") == "agent" else "person",
+                        "agent": agent, "agentShown": _agent_shown(agent)})
+    return out
 
 
 def _a_time(value) -> bool:
@@ -17382,7 +17456,7 @@ def _get_links_all(q: Query, _):
             cards.append({"id": card["id"], "title": card.get("title", ""),
                           "project": card.get("project", "facilitator"), "section": _section_name(card),
                           "made": made, "changed": changed,
-                          **{name: _card_prop(card, name) for name in CARD_PROPS}, "workDone": _work_done(card),
+                          **{name: _card_prop(card, name) for name in CARD_PROPS}, "tags": _card_tags(card), "workDone": _work_done(card),
                           **_sound_row(card)})
         now = time.time()
     links.sort(key=lambda link: link["ts"])   # stable, so a tie keeps board order
@@ -17404,7 +17478,7 @@ def _get_props(q: Query, _):
         return 200, {"id": bid, "title": card.get("title", ""),
                      "project": card.get("project", "facilitator"), "section": _section_name(card),
                      "made": made, "changed": changed,
-                     **{name: _card_prop(card, name) for name in CARD_PROPS}, "workDone": _work_done(card),
+                     **{name: _card_prop(card, name) for name in CARD_PROPS}, "tags": _card_tags(card), "workDone": _work_done(card),
                      **_sound_row(card)}
 
 
@@ -17447,6 +17521,118 @@ def _post_props(q: Query, text: str):
             _save()
         return 200, {"ok": True, "saved": saved, "id": bid,
                      **{name: _card_prop(card, name) for name in CARD_PROPS}}
+
+
+def _tag_asked(q: Query):
+    """(card id, tag, error) of a /tag or /untag call: exactly one box and one tag."""
+    given = parse_qs(q.raw, keep_blank_values=True)
+    bid = q.one("box")
+    if not bid:
+        return "", "", "name the card: box=ID"
+    if len(given.get("tag", [])) > 1:
+        return "", "", "one tag at a time: tag=WORD"
+    tag, error = _tag_form(q.one("tag"))
+    return bid, tag, error
+
+
+def _post_tag(q: Query, text: str):
+    # one tag put on a card by an agent or the person (see tags). a tag the card
+    # already carries is kept as it stands, with its own time and by whom
+    bid, tag, error = _tag_asked(q)
+    if error:
+        return 400, {"error": error}
+    by = "agent" if q.agent else "person"
+    agent = _agent_cut(q.one("agent")) if q.agent else ""
+    with _lock:
+        card = _box(bid)
+        if card is None:
+            return 400, {"error": f"no card {bid} on the board"}
+        tags = _card_tags(card)
+        kept = next((t for t in tags if t["tag"] == tag), None)
+        if kept is not None:
+            return 200, {"ok": True, "added": False, "id": bid, "tag": tag, "tags": tags}
+        if len(tags) >= TAGS_PER_CARD:
+            return 400, {"error": f"a card holds at most {TAGS_PER_CARD} tags: take one off first"}
+        now = time.time()
+        card["tags"] = [{"tag": t["tag"], "ts": t["ts"], "by": t["by"], "agent": t["agent"]} for t in tags] + \
+                       [{"tag": tag, "ts": now, "by": by, "agent": agent}]
+        _log("tag", bid, "", log_fields={"action": "add"}, tag=tag, action="add", by=by, agent=agent)
+        _op_here()
+        _save()
+        return 200, {"ok": True, "added": True, "id": bid, "tag": tag, "tags": _card_tags(card)}
+
+
+def _post_untag(q: Query, text: str):
+    # one tag taken off a card; one that is not there is answered as already gone
+    bid, tag, error = _tag_asked(q)
+    if error:
+        return 400, {"error": error}
+    by = "agent" if q.agent else "person"
+    agent = _agent_cut(q.one("agent")) if q.agent else ""
+    with _lock:
+        card = _box(bid)
+        if card is None:
+            return 400, {"error": f"no card {bid} on the board"}
+        tags = _card_tags(card)
+        left = [t for t in tags if t["tag"] != tag]
+        if len(left) == len(tags):
+            return 200, {"ok": True, "removed": False, "id": bid, "tag": tag, "tags": tags}
+        if left:
+            card["tags"] = [{"tag": t["tag"], "ts": t["ts"], "by": t["by"], "agent": t["agent"]} for t in left]
+        else:
+            card.pop("tags", None)
+        _log("untag", bid, "", log_fields={"action": "remove"}, tag=tag, action="remove", by=by, agent=agent)
+        _op_here()
+        _save()
+        return 200, {"ok": True, "removed": True, "id": bid, "tag": tag, "tags": _card_tags(card)}
+
+
+def _tags_lane(q: Query):
+    """(lane, error) for the two tag readings: project=LANE names a known lane,
+    and a server's key reads only its own."""
+    lane = q.one("project")
+    if not lane:
+        return "", (400, {"error": "name the project: project=LANE"})
+    if q.remote_lane is not None and lane != q.remote_lane:
+        return "", (403, {"error": "this key is for another project"})
+    if lane not in LANES:
+        return "", (400, {"error": "unknown project"})
+    return lane, None
+
+
+def _get_tags(q: Query, _):
+    """The tags in use in one lane's cards on the board (a card in the Bin is
+    not counted until it is restored), each with how many cards carry it, most
+    used first and then by name, so an agent can reuse one that exists."""
+    lane, refused = _tags_lane(q)
+    if refused:
+        return refused
+    with _lock:
+        counts: dict = {}
+        for card in _state["boxes"]:
+            if card.get("project", "facilitator") == lane:
+                for t in _card_tags(card):
+                    counts[t["tag"]] = counts.get(t["tag"], 0) + 1
+    return 200, {"project": lane, "tags": [{"tag": t, "count": n} for t, n in
+                                           sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]}
+
+
+def _get_tags_cards(q: Query, _):
+    """The cards of one lane on the board that carry a tag, in board order,
+    each with its id, title, section and tags. The tag is read in its normal
+    form, so Needs Review finds needs-review."""
+    lane, refused = _tags_lane(q)
+    if refused:
+        return refused
+    tag, error = _tag_form(q.one("tag"))
+    if error:
+        return 400, {"error": error}
+    with _lock:
+        cards = [{"id": c["id"], "title": c.get("title", ""), "section": _section_name(c),
+                  "tags": _card_tags(c)}
+                 for c in _state["boxes"]
+                 if c.get("project", "facilitator") == lane and any(t["tag"] == tag for t in _card_tags(c))]
+    return 200, {"project": lane, "tag": tag, "cards": cards}
 
 
 def _omni_number(title: str) -> int | None:
@@ -18806,8 +18992,8 @@ def _post_delete(q: Query, text: str):
 
 # what a card holds that only some other hand could have put there: a reminder, a magic
 # box, the agent's context strip, a link from it (and one to it, which the other card
-# holds), its work-done mark or its worktree. /discard leaves a card holding any of them
-_DISCARD_KEEPS = ("schedules", "magic", "context", "links", "workDone", "worktree", "sound")
+# holds), its tags, its work-done mark or its worktree. /discard leaves a card holding any of them
+_DISCARD_KEEPS = ("schedules", "magic", "context", "links", "tags", "workDone", "worktree", "sound")
 
 
 def _post_discard(q: Query, text: str):
@@ -22491,6 +22677,8 @@ ROUTES = [
     Route("/links", _endpoint(_get_links), methods=["GET"]),
     Route("/links/all", _endpoint(_get_links_all), methods=["GET"]),
     Route("/props", _endpoint(_get_props), methods=["GET"]),
+    Route("/tags", _endpoint(_get_tags), methods=["GET"]),
+    Route("/tags/cards", _endpoint(_get_tags_cards), methods=["GET"]),
     Route("/titles", _endpoint(_get_titles), methods=["GET"]),
     Route("/log", _endpoint(_get_log), methods=["GET"]),
     Route("/tokens/daily", _endpoint(_get_tokens_daily), methods=["GET"]),
@@ -22635,6 +22823,8 @@ ROUTES = [
     Route("/link", _state_endpoint(_with_op(_post_link, "link"), "text"), methods=["POST"]),
     Route("/unlink", _state_endpoint(_post_unlink, "text"), methods=["POST"]),
     Route("/props", _state_endpoint(_with_op(_post_props, "props"), "text"), methods=["POST"]),
+    Route("/tag", _state_endpoint(_with_op(_post_tag, "tag"), "text"), methods=["POST"]),
+    Route("/untag", _state_endpoint(_with_op(_post_untag, "untag"), "text"), methods=["POST"]),
     Route("/title", _state_endpoint(_with_op(_post_title, "title"), "text"), methods=["POST"]),
     Route("/create", _state_endpoint(_post_create, "text"), methods=["POST"]),
     # a plain endpoint that takes the lock itself, once a server's folder has

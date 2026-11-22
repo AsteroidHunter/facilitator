@@ -78,7 +78,7 @@ test("/props reads a card's id, lane, section and times from what the board keep
   const a = await make("Props of a new card");
   const read = await props(a);
   // sound and rang are the card's finished-work sound and its last ring (c0a400aa)
-  assert.deepEqual(Object.keys(read), ["id", "title", "project", "section", "made", "changed", "branch", "status", "workDone", "sound", "rang"]);
+  assert.deepEqual(Object.keys(read), ["id", "title", "project", "section", "made", "changed", "branch", "status", "tags", "workDone", "sound", "rang"]);
   assert.equal(read.id, a);
   assert.equal(read.title, "Props of a new card");
   assert.equal(read.project, "facilitator");

@@ -224,6 +224,8 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # reaches the route and gets its plain refusal there, not this door's),
 # and tells the board, whole, which of the lane's cards have work running, which
 # is what keeps them green (/live-work, by project=),
+# and tags its lane's cards and reads the tags in use there (/tag and /untag, by the card;
+# /tags and /tags/cards, by project=),
 # and reads its own lane's cards (/remote/cards, "cards", which the door answers itself)
 # where this Mac's reads the board's whole state, which stays refused here
 AGENT_ROUTES = {
@@ -242,6 +244,8 @@ AGENT_ROUTES = {
     ("POST", "/worker-card"): "project", ("POST", "/worker-card/take"): "project",
     ("POST", "/live-work"): "project",
     ("POST", "/sound"): "box",
+    ("POST", "/tag"): "box", ("POST", "/untag"): "box",
+    ("GET", "/tags"): "project", ("GET", "/tags/cards"): "project",
     ("GET", "/schedules/all"): "project", ("GET", "/schedules/history"): "own",
     ("POST", "/rule"): "box", ("GET", "/rules"): "box", ("POST", "/rule/cancel"): "box",
     ("POST", "/rule/pause"): "box", ("POST", "/rule/resume"): "box", ("POST", "/rule/edit"): "box",
