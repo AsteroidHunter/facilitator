@@ -341,10 +341,17 @@ FAKE_ACP_KEY_FILE as post_own_reply uses them:
                            which is still running when the worker's end comes, as Claude Code reports a
                            worker that only waits on its own background work; the next NAME.end of it
                            ends that task (its task_notification) before the worker's end;
+                           "kill": true is TaskStop of a worker that waits on such a task: task_updated
+                           killed for the worker's run and for the task, no notification for the worker,
+                           and an empty list; "vanish": true is the same list with none of those messages;
                            "cycle_blocked": "TITLE" sends, inside the cycle, one step of the agent's
                            own that auto mode blocked, in FAKE_ACP_BLOCKED's two updates; "touch": true
                            sends a usage report of the agent's own once every NAME.end found in that look
                            is done, so ends that came together are all as old as the agent's quiet
+
+With FAKE_ACP_WORKERS it also sends Claude Code's list of live tasks (background_tasks_changed: each task
+not ended, and each task a worker started itself with parent_task_id naming the worker) before each task's
+start and after each end, and the new run of a worker that waited on such a task when that task ends.
 
 With FAKE_ACP_WORKERS (the session asked for Claude Code's own messages) each prompt's turn also
 gets its result (origin human) right before its answer, as the Claude agent passes Claude Code's
@@ -910,6 +917,30 @@ def raw(message):
     send({"jsonrpc": "2.0", "method": "_claude/sdkMessage", "params": {"sessionId": CURRENT[0], "message": message}})
 
 
+def send_live():
+    """Claude Code's list of every live background task (background_tasks_changed), which it sends whenever
+    one starts, changes or ends: each task of TASKS that is a background worker, command or subagent in
+    front and not ended, and each task a worker started itself (its "owned"), with parent_task_id naming the
+    worker. A worker that ended while it waits on such a task is not on it, as in Claude Code."""
+    if not RAW[0]:
+        return
+    tasks = []
+    for name, one in TASKS.items():
+        if one["kind"] == "thread":
+            continue
+        if not one.get("ended"):
+            entry = {"task_id": one["task"], "run_id": one["run"],
+                     "task_type": "local_bash" if one["kind"] == "command" else "local_agent", "description": name}
+            if one["kind"] != "command":
+                entry["subagent_type"] = "general-purpose"
+            tasks.append(entry)
+        if one.get("owned"):
+            tasks.append({"task_id": one["owned"], "run_id": "r" + one["owned"], "task_type": "local_bash",
+                          "description": "npm run build", "parent_task_id": one["task"]})
+    raw({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks, "uuid": "live-%d" % COUNT[0],
+         "session_id": CURRENT[0]})
+
+
 def turn_result():
     """The result of a prompt's own model turn (origin human), which the Claude agent passes on right
     before it answers the prompt, to a session that asked for Claude Code's own messages."""
@@ -1067,6 +1098,7 @@ def cut_off_tasks():
         one["ended"] = True
         one["cut_off"] = True
     if cut:
+        send_live()
         raw({"type": "result", "subtype": "success", "is_error": False, "num_turns": 0,
              "origin": {"kind": "task-notification"}, "result": "", "session_id": CURRENT[0], "uuid": "res-cut"})
         save_tasks()
@@ -1100,6 +1132,7 @@ def carry_on(text):
                 "content": [{"type": "content", "content": {"type": "text", "text": "Resuming agent " + task}}],
                 "_meta": {"claudeCode": {"toolName": "SendMessage"}}})
         old.update(run="r%dx" % n, run_call=send_call, ended=False, cut_off=False)
+        send_live()
         raw({"type": "system", "subtype": "task_started", "task_id": task, "tool_use_id": send_call,
              "run_id": old["run"], "description": name, "task_type": "local_agent",
              "subagent_type": "general-purpose", "is_backgrounded": True, "uuid": "u-%s-%d" % (task, n),
@@ -1135,10 +1168,13 @@ def start_task(text, name, kind, card=None):
                "is_backgrounded": kind != "foreground", "uuid": "u-" + task, "session_id": CURRENT[0]}
     if kind != "command":
         started["subagent_type"] = "general-purpose"
+    send_live()
     raw(started)
     if kind == "foreground":
+        TASKS[name]["ended"] = True
         raw({"type": "system", "subtype": "task_updated", "task_id": task, "run_id": run,
              "patch": {"status": "completed"}})
+        send_live()
     update({"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed",
             "_meta": {"claudeCode": {"toolName": tool, "toolResponse": {"status": "async_launched"}}}})
     log({"worker": name, "call": call, "run": run})
@@ -1164,6 +1200,7 @@ def end_task(name, status="completed"):
          "run_id": one["run"], "status": status, "output_file": "/nowhere/%s.output" % one["task"],
          "summary": "%s %s" % (name, status), "uuid": "n-" + one["task"], "session_id": CURRENT[0]})
     one["ended"] = True
+    send_live()
     save_tasks()
 
 
@@ -1227,15 +1264,43 @@ def idle_workers():
         if said.get("blocked"):
             blocked(0, said["blocked"], "both", parent=TASKS[name]["call"])
         one = TASKS[name]
+        if said.get("kill") or said.get("vanish"):
+            # TaskStop of a worker that waits on a command of its own: Claude Code sends task_updated killed for
+            # the worker's run (and for the command) and no notification for the worker, then an empty list;
+            # "vanish": the same list and none of the messages, as when they are lost
+            if said.get("kill"):
+                for task, run in ((one["task"], one["run"]), (one.get("owned"), "r" + str(one.get("owned")))):
+                    if task:
+                        raw({"type": "system", "subtype": "task_updated", "task_id": task, "run_id": run,
+                             "patch": {"status": "killed", "end_time": 1}})
+                if one.get("owned"):
+                    raw({"type": "system", "subtype": "task_notification", "task_id": one["owned"],
+                         "run_id": "r" + one["owned"], "tool_use_id": "tu" + one["owned"], "status": "stopped",
+                         "output_file": "", "summary": "build", "uuid": "k-" + one["owned"],
+                         "session_id": CURRENT[0]})
+            one["owned"], one["ended"] = None, True
+            send_live()
+            save_tasks()
+            continue
         if one.get("owned"):
             # the background task it started itself ends first, and the worker then goes on to its real end
             raw({"type": "system", "subtype": "task_notification", "task_id": one["owned"], "run_id": "r" + one["owned"],
                  "tool_use_id": "tu" + one["owned"], "status": "completed", "output_file": "", "summary": "build",
                  "uuid": "n-" + one["owned"], "session_id": CURRENT[0]})
             one["owned"] = None
+            send_live()     # the list holds nothing of the worker for a moment, then its new run
+            if one.get("ended") and not said.get("pause"):
+                one["run"] = said.get("run") or one["run"] + "x"
+                one["ended"] = False
+                send_live()
+                raw({"type": "system", "subtype": "task_started", "task_id": one["task"], "run_id": one["run"],
+                     "tool_use_id": one["call"], "description": name, "task_type": "local_agent",
+                     "subagent_type": "general-purpose", "is_backgrounded": True, "uuid": "u2-" + one["task"],
+                     "session_id": CURRENT[0]})
         if said.get("pause"):
             # a background task of its own, still running when Claude Code reports the worker's end
             one["owned"] = "b" + one["task"]
+            send_live()
             raw({"type": "system", "subtype": "task_started", "task_id": one["owned"], "run_id": "r" + one["owned"],
                  "owned_by_subagent": True, "tool_use_id": "tu" + one["owned"], "description": "npm run build",
                  "is_backgrounded": True, "parent_task_id": one["task"], "task_type": "local_bash",

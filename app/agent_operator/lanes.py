@@ -280,11 +280,20 @@ no cycle of the agent's own open (below), no worker's result waiting to be
 posted, no card being handed over or answered, no request for the person's OK,
 no step the operator owes a card, no
 tool call the agent reported starting and not ending (a subagent's and a
-background terminal's included), no session/update for the whole time, and for
-an agent whose entry says group_check (Claude Code, which reports no end of a
-background shell) no process below the program that one of its commands started
-after it was ready (acp.py, new_processes; a server Claude Code starts for the
-session is not one). Going off sends session/close when the agent offers it,
+background terminal's included), no background command or monitor on Claude
+Code's own list of live tasks (acp.py, own_tasks), no session/update for the
+whole time, and for an agent whose entry says group_check (no list holds what a
+command left behind) no process below the program that one of its commands
+started after it was ready (acp.py, new_processes; a server Claude Code starts
+for the session is not one). Every count of what an agent runs is compared with
+the agent program's own word before it is read: Claude Code's list of live
+tasks (background_tasks_changed, which holds every worker, running or waiting,
+and the commands each started, by parent_task_id) and its main-thread state, and
+Codex's agentsStates; the client sets a count right and says so in one line of
+the log naming the source (acp.Client.reconcile, called by _reconcile at the
+green list, the going-off and handoff checks, the record and the quiet word the
+operator publishes). A start or end message only says which card a task is for
+and what is posted. Going off sends session/close when the agent offers it,
 then ends the program's whole process group and the listen call, and writes a
 line to the log.
 The record also keeps the ids of the conversations the lane had before
@@ -793,7 +802,11 @@ card, measured against the card's last reply as it was when the worker ended,
 so a reply the agent posted there since keeps it off. Nothing is posted for a
 worker that was stopped, and nothing for an end Claude Code reports while the
 worker only waits on background work of its own (acp.PAUSED): it runs on, in
-the record too, and its next end is its real one. A
+the record too, and its next end is its real one, whether Claude Code reports
+it (a later run's end, or killed, failed or stopped: a TaskStop, the agent's
+interrupt, a session/cancel) or only its list of live tasks no longer holds
+the worker or anything below it, which ends it as completed, once, and has the
+agent told as for any end no cycle answered. A
 result is posted with no claim (cards.post_result) under one operation id for
 every try, so a post sent again after the board's answer to it was lost shows
 once; only while the card's last reply is the one read when the worker ended,
@@ -1693,7 +1706,19 @@ class Orchestrator:
                           on_words=self._wrote,
                           background_subagents=bool((self.table.get(self.agent) or {}).get("background_subagents")),
                           on_worker=self._worker_started, on_worker_end=self._worker_ended, on_cycle=self._cycle_ended,
-                          on_subagent=self._subagent_started)
+                          on_subagent=self._subagent_started, on_correction=self._corrected)
+
+    def _corrected(self, line):
+        """Claude Code's own list or state, or Codex's own word, set a count right (acp.Client.reconcile): one line in
+        the log, naming its source."""
+        self.owner.note("%s (lane %s)" % (line, self.lane))
+
+    def _reconcile(self):
+        """What this agent counts, compared with what the agent program says it runs, before a decision reads the
+        counts (acp.Client.reconcile)."""
+        client = self.client
+        if client is not None and callable(getattr(client, "reconcile", None)):
+            client.reconcile("a decision")
 
     def _record_program(self):
         """The program just started is written in the record: its process id and
@@ -3316,6 +3341,7 @@ class Orchestrator:
         slips between two reads is held by the sender's settle (LIVE_SETTLE). Empty once the agent is ending."""
         if self.stopping.is_set():
             return set()
+        self._reconcile()
         live, asking = set(), None
         with self._ask_lock:
             for key, one in self._workers.items():
@@ -3644,7 +3670,11 @@ class Orchestrator:
         and not at all once the agent is being ended (stopping): the ends
         Claude Code and its adapter report as they shut down are not written,
         so the record holds exactly the workers that were running when the end
-        began, which are the ones it cut off."""
+        began, which are the ones it cut off. What the agent program's own list
+        says is compared first (_reconcile), so a worker it no longer holds is
+        not written."""
+        if not self.stopping.is_set():
+            self._reconcile()
         with self._record_workers_lock:
             if self.stopping.is_set():
                 return
@@ -4492,6 +4522,7 @@ class Orchestrator:
 
     def _running_workers(self):
         """[(key, name, card)] of each worker running now, oldest first."""
+        self._reconcile()
         with self._ask_lock:
             return [(key, one["name"], self._card_for(key, one.get("id"), one["tag"], wait=False))
                     for key, one in self._workers.items()]
@@ -4510,6 +4541,7 @@ class Orchestrator:
         if not (isinstance(marks, dict) and marks.get("stage") == "winding") or marks.get("late"):
             return False
         wound = marks.get("wound")
+        self._reconcile()
         with self._ask_lock:
             running = bool(self._workers)
         return running and _whole(wound) and now() - wound >= HANDOFF_FINISH
@@ -4794,6 +4826,7 @@ class Orchestrator:
         client = self.client
         if client is None or self.stopping.is_set():
             return False
+        self._reconcile()
         if client.turns_open() or client.asking() or client.cycle_open():
             return False
         with self._ask_lock:
@@ -4805,8 +4838,10 @@ class Orchestrator:
             apart = workers_ok and bool(self._workers)      # the workers' own steps are left out
         if (client.open_calls(workers=False) if apart else client.open_calls()):
             return False
+        if self._own_tasks(client, apart):
+            return False        # a background command or monitor Claude Code's list of live tasks holds
         if (self.table.get(self.agent) or {}).get("group_check"):
-            # no end of a background shell is reported, so a process a command started is work
+            # a process no list holds: no end of a background shell is reported, so a process a command started is work
             if (client.new_processes(workers=False) if apart else client.new_processes()) != 0:
                 return False
         with self._handed_lock:
@@ -4816,6 +4851,13 @@ class Orchestrator:
             if hold:
                 self._off_now = True
         return True
+
+    @staticmethod
+    def _own_tasks(client, apart):
+        """The agent's own background commands and monitors that the agent program's list of live tasks holds
+        (acp.Client.own_tasks), [] for a client that keeps none; apart leaves out a worker's own."""
+        tasks = getattr(client, "own_tasks", None)
+        return tasks(workers=not apart) if callable(tasks) else []
 
     def _blockers(self, workers_ok):
         """What _nothing_running finds, condition by condition, for the log
@@ -4865,6 +4907,10 @@ class Orchestrator:
                  if self._workers and not workers_ok else ""),
             )
         found.extend((name, said) for name, said in lists if said)
+        tasks = self._own_tasks(client, apart)
+        if tasks:
+            found.append(("live_tasks", "%d: %s" % (len(tasks), _rows(
+                acp.one_line(one["name"], 40) + (" (a worker's)" if one["worker"] else "") for one in tasks))))
         calls = None
         details = getattr(client, "open_call_details", None)
         if callable(details):

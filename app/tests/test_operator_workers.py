@@ -246,7 +246,9 @@ class Workers(unittest.TestCase):
                          {"jetbrains": {"air": {"version": 1, "capabilities": ["backgroundSubagents"]}}})
         self.assertEqual(self.logged("session_meta")[0]["claudeCode"]["emitRawSDKMessages"],
                          [{"type": "system", "subtype": "task_started"}, {"type": "system", "subtype": "task_updated"},
-                          {"type": "system", "subtype": "task_notification"}, {"type": "result"}])
+                          {"type": "system", "subtype": "task_notification"},
+                          {"type": "system", "subtype": "background_tasks_changed"},
+                          {"type": "system", "subtype": "session_state_changed"}, {"type": "result"}])
 
     # -- record
     def test_the_record_keeps_each_workers_card_name_id_and_call_while_it_runs(self):
@@ -617,6 +619,53 @@ class Workers(unittest.TestCase):
         self.assertTrue(until(lambda: self.workers_kept(lane) == [], 10), self.workers_kept(lane))
         time.sleep(3)
         self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha", "Alpha's result."])
+
+    # -- lists
+    def test_a_worker_stopped_while_it_waits_stops_counting_and_its_card_leaves_the_cards_at_work(self):
+        mine, lane, _ = self.started("stopped-waiting")
+        card = self.worker(lane, "alpha", "Land the move")
+        orchestrator = mine._running[lane]
+        self.end("alpha", pause=True, text="Waiting on the build.")
+        self.assertTrue(until(lambda: any("paused" in n for n in mine.notes), 20), mine.notes[-5:])
+        self.assertEqual(orchestrator.live_cards(), {card})
+        # TaskStop: Claude Code says killed for the worker's run, sends no notification, and its list empties
+        self.end("alpha", kill=True)
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [], 10), self.workers_kept(lane))
+        self.assertTrue(until(lambda: orchestrator.live_cards() == set(), 10), orchestrator.live_cards())
+        self.assertTrue(until(lambda: any("was stopped" in n for n in mine.notes), 10), mine.notes[-5:])
+        self.assertTrue(until(lambda: orchestrator._nothing_running(hold=False), 10), orchestrator._blockers(False))
+        time.sleep(3)
+        self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha"])
+        self.assertFalse([p for p in self.prompts_seen() if p.startswith("Work you started")], self.prompts_seen())
+
+    def test_a_worker_the_list_drops_with_no_end_message_is_ended_once_with_a_line_naming_the_list(self):
+        mine, lane, _ = self.started("vanished")
+        card = self.worker(lane, "alpha", "Land the move")
+        orchestrator = mine._running[lane]
+        self.end("alpha", pause=True, text="Waiting on the build.")
+        self.assertTrue(until(lambda: any("paused" in n for n in mine.notes), 20), mine.notes[-5:])
+        self.end("alpha", vanish=True)
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [], 10), self.workers_kept(lane))
+        lines = [n for n in mine.notes if "no longer holds" in n]
+        self.assertEqual(len(lines), 1, mine.notes[-6:])
+        self.assertIn("source: background_tasks_changed", lines[0])
+        # an end no cycle answered: the agent is told once it is quiet, as for any such end
+        self.assertTrue(until(lambda: any(p.startswith("Work you started") for p in self.prompts_seen()), 30),
+                        self.prompts_seen())
+        self.assertTrue(until(lambda: orchestrator.live_cards() == set(), 15), orchestrator.live_cards())
+
+    def test_a_background_command_the_list_holds_keeps_the_agent_from_going_off_until_it_ends(self):
+        mine, lane, _ = self.started("command-listed")
+        tests = self.say(lane, "Tests", "please start a background command called tests")
+        self.assertEqual(self.reply_of(tests), "ECHO: please start a background command called tests")
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        orchestrator = mine._running[lane]
+        self.assertFalse(orchestrator._nothing_running(hold=False))
+        self.assertEqual([name for name, _ in orchestrator._blockers(False)], ["live_tasks"])
+        self.assertFalse(mine.nothing_running())
+        self.end("tests", cycle=False)
+        self.assertTrue(until(lambda: orchestrator._nothing_running(hold=False), 15), orchestrator._blockers(False))
+        self.assertTrue(mine.nothing_running())
 
     # -- asks
     def test_a_workers_request_and_another_cards_request_never_wait_on_each_other(self):

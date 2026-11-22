@@ -1577,6 +1577,13 @@ class Workers(unittest.TestCase):
         self.raw(client, type="system", subtype="task_notification", task_id=task, tool_use_id=call, run_id=run,
                  status=status, output_file="/nowhere", summary="done")
 
+    def live(self, client, *tasks):
+        """Claude Code's list of live tasks: each task is (task id, run, parent task id or None, task type)."""
+        self.raw(client, type="system", subtype="background_tasks_changed", tasks=[
+            {"task_id": task, "run_id": run, "task_type": kind, "description": task,
+             **({"subagent_type": "general-purpose"} if kind == "local_agent" else {}),
+             **({"parent_task_id": parent} if parent else {})} for task, run, parent, kind in tasks])
+
     def result(self, client, run=None, turns=1, error=False):
         origin = {"kind": "task-notification"}
         if run is not None:
@@ -1761,6 +1768,7 @@ class Workers(unittest.TestCase):
         client = self.client()
         self.start(client, "toolu_A", "a1", "r1", "Land the move")
         # the worker starts a build in the background, a task of its own
+        self.live(client, ("a1", "r1", None, "local_agent"), ("bb1", "rb1", "a1", "local_bash"))
         self.raw(client, type="system", subtype="task_started", task_id="bb1", tool_use_id="toolu_X", run_id="rb1",
                  description="npm run build", task_type="local_bash", is_backgrounded=True, owned_by_subagent=True,
                  parent_task_id="a1")
@@ -1770,6 +1778,8 @@ class Workers(unittest.TestCase):
         # the build ends; the worker goes on in a later run and ends for good, which is its end
         self.raw(client, type="system", subtype="task_notification", task_id="bb1", tool_use_id="toolu_X",
                  run_id="rb1", status="completed", output_file="", summary="build")
+        self.live(client)
+        self.live(client, ("a1", "r2", None, "local_agent"))
         self.end(client, "toolu_A", "a1", "r2")
         self.assertEqual(self.ended[-1], ("toolu_A", "r2", "completed"))
         # a worker whose own step in the foreground had ended, or never ran in the background, simply ends
@@ -1784,6 +1794,7 @@ class Workers(unittest.TestCase):
     def test_a_pause_told_twice_is_one_pause_and_only_a_later_run_ends_the_worker(self):
         client = self.client()
         self.start(client, "toolu_A", "a1", "r1", "Land the move")
+        self.live(client, ("a1", "r1", None, "local_agent"), ("bb1", "rb1", "a1", "local_bash"))
         self.raw(client, type="system", subtype="task_started", task_id="bb1", tool_use_id="toolu_X", run_id="rb1",
                  description="npm run build", task_type="local_bash", is_backgrounded=True, parent_task_id="a1")
         # Claude Code tells an end twice, its task_updated and then its notification; the build may end between
@@ -1793,7 +1804,9 @@ class Workers(unittest.TestCase):
                  run_id="rb1", status="completed", output_file="", summary="build")
         self.end(client, "toolu_A", "a1", "r1")
         self.assertEqual(self.ended, [("toolu_A", "r1", acp.PAUSED)])
-        # the run that goes on after the build is the worker's end
+        # the build ends, and the run that goes on after it is the worker's end
+        self.live(client)
+        self.live(client, ("a1", "r2", None, "local_agent"))
         self.end(client, "toolu_A", "a1", "r2")
         self.assertEqual(self.ended, [("toolu_A", "r1", acp.PAUSED), ("toolu_A", "r2", "completed")])
 

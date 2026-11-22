@@ -90,6 +90,28 @@ background command, or a subagent. The agent then reports a tool call ending
 of the turn the step was started in (a subagent's end names its thread, which
 the call that started it named), or None when that turn is not known.
 
+What the client counts as running is the agent program's own word. Claude Code's list of
+every live task (background_tasks_changed, which the SDK says a consumer replaces its set
+with, so a missed end cannot wedge a count) holds each worker, running or waiting (PAUSED),
+and each task a worker started, by parent_task_id; a task flagged ambient is no activity and
+is never counted. reconcile compares the counts with the newest list at every list and
+before every decision the operator makes (going off, a handoff's safe moment, the lists of
+cards at work, the record, the quiet word): a worker the list holds nothing of for LIVE_GAP
+seconds has ended (the gap is only the moment, a tenth of a second, in which the list is
+empty between a waiting worker's last command ending and its new run, so it only ever makes
+work count longer), a subagent it holds that no start message named counts from now, and each
+correction is one line to on_correction naming its source. The main thread's state
+(session_state_changed) closes what a lost message left open: idle ends a cycle whose
+result never came, the placeholder results kept for it and the tool calls that never reported
+an end, and a request for an OK that Claude Code said it waited on, and no longer does, is
+closed (withdrawn). The agent's own background commands and monitors count while the list holds
+them (own_tasks), tied to the card of the call that started them. The start and end messages
+below only say which card a task is for and what is posted; a waiting worker is also ended by
+any end of it that is not the repeat of the one that paused it. For Codex, a collab call's
+agentsStates show each child it names: one shown ended is ended, and one shown running
+counts, which a call that only names an ended child (a wait, a close) never starts again. The
+process tree stays for what no list holds (group_check).
+
 The client keeps the subagents running now (subagents), each by an exact id,
 never by matching a tool's name or a line of text: a Claude subagent by the id
 of the Agent call that started it, a Codex one by its thread. The Claude agent
@@ -149,9 +171,10 @@ turn took in, and goes to on_cycle as a cycle taken by that turn, with no words.
 A result whose origin names no run, a placeholder's included, attributes
 nothing to any run.
 
-A worker that Claude Code reports completed while a task it started itself
-(parent_task_id) runs on in the background only waits on that work: its end is
-told to on_worker_end as PAUSED, and the end of its later run is its real end.
+A worker that Claude Code reports completed while its list of live tasks holds a task
+below it (parent_task_id) only waits on that work: its end is told to on_worker_end as
+PAUSED, and the end of its later run, or of the run that paused it as killed, failed or
+stopped, or the list's no longer holding it, is its real end.
 
 Claude Code can also take several waiting prompts into one model turn, or a
 prompt into a turn that runs; the Claude agent then answers each earlier
@@ -167,7 +190,7 @@ tool calls seen starting whose end has not come (open_calls, a subagent's and a
 background terminal's included; open_call_tags names the turn each was started in,
 so a command that runs on after its turn is known for its card, which the card
 list the operator tells the board is made of), when the last session/update came (idle_seconds),
-and, for an agent whose background shells it is not told the end of, the
+and, for an agent whose background shells no list holds (group_check), the
 processes below it (by parent process id, so a shell in a session of its own counts) that were not there when it was ready (mark_ready,
 new_processes) and are its work. A process is work when the one at the head
 of its branch is in a process group of its own, not the program's, and
@@ -301,7 +324,8 @@ BACKGROUND_SUBAGENTS_META = {"jetbrains": {"air": {"version": 1, "capabilities":
 # background tasks, and each result, which says what started the model cycle it ends (origin)
 RAW_SDK = "_claude/sdkMessage"
 SDK_MESSAGES = [{"type": "system", "subtype": "task_started"}, {"type": "system", "subtype": "task_updated"},
-                {"type": "system", "subtype": "task_notification"}, {"type": "result"}]
+                {"type": "system", "subtype": "task_notification"}, {"type": "system", "subtype": "background_tasks_changed"},
+                {"type": "system", "subtype": "session_state_changed"}, {"type": "result"}]
 TASK_ENDS = ("completed", "failed", "killed", "stopped")     # a task's status once it has ended
 TASK_ORIGIN = "task-notification"   # a result's origin kind when background tasks' ends started its cycle
 HANDBACK_ORIGIN = "peer"            # and when Claude Code hands a finished subagent's report back (handback, senderTaskId)
@@ -310,7 +334,16 @@ HANDBACK_ORIGIN = "peer"            # and when Claude Code hands a finished suba
 # (user_message_uuid, user_message_uuids)
 AUTONOMOUS_ORIGINS = ("task-notification", "peer", "coordinator", "observer", "observer-activity")
 PAUSED = "paused"                   # how a worker's end is told when it only waits on background work of its own
+LIVE_GAP = 1.0                      # seconds a worker may be missing from Claude Code's newest list of live tasks, or a
+                                    # live task may be missing from the client's workers, before the list is believed:
+                                    # when a waiting worker's last command ends the list is empty for a tenth of a
+                                    # second before it names the worker's new run. It only ever makes work count longer
+REQUIRES_ACTION = "requires_action"     # Claude Code's main-thread state while a request for a person's OK waits
+SUBAGENT_RUNNING = ("running", "pendingInit")   # what Codex's agentsStates show of a child that is not ended
+SUBAGENT_ENDS_SHOWN = ("completed", "interrupted", "errored", "shutdown", "notFound")   # and of one that is
+SUBAGENT_RESUMES = ("resumeAgent", "sendInput", "followupTask")     # the Codex calls that carry an ended child on
 NESTING_MOST = 20                   # calls walked up from a tool call to the worker it belongs to
+MAIN_SESSION = "main-session"       # the subagent_type of a main session Claude Code ran in the background: no subagent's
 
 
 class AcpError(Exception):
@@ -1197,6 +1230,7 @@ class Request:
         self.turn = turn
         self.worker = worker
         self.ended = None
+        self.confirmed = False  # Claude Code's state said it waits for an OK (requires_action) since it was made
         self.done = threading.Event()
 
     def close(self, how):
@@ -1216,7 +1250,8 @@ class _Waiter:
 class Client:
     def __init__(self, argv, cwd, env_extra=None, on_update=None, environ=None, on_permission=None,
                  on_blocked=None, on_late=None, limits_file=None, on_words=None,
-                 background_subagents=False, on_worker=None, on_worker_end=None, on_cycle=None, on_subagent=None):
+                 background_subagents=False, on_worker=None, on_worker_end=None, on_cycle=None, on_subagent=None,
+                 on_correction=None):
         self.argv = list(argv)
         self.background_subagents = background_subagents   # declared at initialize (BACKGROUND_SUBAGENTS_META)
         self.on_subagent = on_subagent      # called with (its key, its WORKER_INFO) as a subagent the agent itself
@@ -1227,6 +1262,8 @@ class Client:
         self.on_worker_end = on_worker_end  # called with (its key, {name, tag, task, run}, status) as a worker
                                             # ends, on the reader thread
         self.on_cycle = on_cycle            # called with each Cycle once its result came, on the reader thread
+        self.on_correction = on_correction  # called with one line of words for each count the agent program's own
+                                            # list or state set right (reconcile), naming its source
         self.cwd = str(cwd)
         self.env = clean_environment(env_extra, environ)
         self.on_update = on_update
@@ -1278,9 +1315,23 @@ class Client:
         self._parents = {}                  # tool call id -> the call of the subagent that made it, CALLS_KEPT
         self._cycle = None                  # the Cycle open now, or None
         self._joined = []                   # runs placeholder results answered, for the cycle that answers them
-        self._owned = {}                    # task id -> {parent, background} of a task a subagent started itself, until
-                                            # it ends: a worker that ends while one of its own runs in the background
-                                            # only waits on it (PAUSED)
+        self._live = None                   # Claude Code's newest list of live tasks, {task id: {run, type, parent,
+                                            # ambient, subagent, name}}, or None until it has sent one (it belongs to
+                                            # one Claude Code process, so a client starts with none)
+        self._live_seq = 0                  # how many lists came, so a count made after one is judged by a later one
+        self._parent_of = {}                # task id -> the task that started it (parent_task_id), the newest kept
+        self._cmds = {}                     # task id -> {call, tag, name} of each task that is no subagent's, from its
+                                            # start: the card an agent's own background command is tied to
+        self._waiting = {}                  # task id -> {key, one, seq}: a worker that only waits on background work of
+                                            # its own (PAUSED), counted until the list holds nothing of it
+        self._absent = {}                   # task id -> when the newest list first held nothing of a worker counted
+        self._unseen = {}                   # task id -> when the list first held a subagent no start message named
+        self._state = None                  # Claude Code's main-thread state (session_state_changed) last said
+        self._state_at = 0                  # how many requests were closed when it said so (_answered)
+        self._answered = 0                  # how many requests for a person's OK were closed, so a state that came
+                                            # before the last one closed is not taken for a request made after it
+        self._over = {}                     # Codex thread -> True once its subagent ended, until a call carries it on
+        self._recheck = None                # the timer that looks at the list again once LIVE_GAP has passed
 
     # -- the program
     def start(self):
@@ -1352,6 +1403,8 @@ class Client:
         with self._lock:
             self._ended = True
             self._cycle, self._joined = None, []    # the model never reported it done: nothing of it is told
+            if self._recheck is not None:
+                self._recheck.cancel()
             waiting, self._pending = list(self._pending.values()), {}
             asked, self._asking = list(self._asking.values()), {}
         for request in asked:
@@ -1409,6 +1462,8 @@ class Client:
         elif method == "$/cancel_request" and isinstance(message.get("params"), dict):
             with self._lock:
                 request = self._asking.pop(message["params"].get("requestId"), None)
+                if request is not None:
+                    self._answered += 1
             if request is not None:
                 request.close("withdrawn")
         elif method == "session/update" and isinstance(message.get("params"), dict):
@@ -1564,12 +1619,33 @@ class Client:
         raw = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
         ended = update.get("status") in ENDED
         began, over = [], []
-        for thread in raw.get("receiverThreadIds") if isinstance(raw.get("receiverThreadIds"), list) else ():
-            if isinstance(thread, str) and thread and ("thread " + thread) not in self._subagents:
-                named = raw.get("prompt") if isinstance(raw.get("prompt"), str) else update.get("title")
-                one = self._subagents["thread " + thread] = self._thread_subagent(
-                    one_line(named or "a subagent", TITLE_SHOWN), self._tags.get(ident), thread, None)
-                began.append(("thread " + thread, one))
+        # Codex's adapter shows the last known state of each child a collab call names (agentsStates), which is
+        # the child's own word: one shown ended is ended, and one shown running (or starting) counts, which a call
+        # that only names a child that ended (a wait, a close) never starts again, as one that carries it on does
+        states = raw.get("agentsStates") if isinstance(raw.get("agentsStates"), dict) else {}
+        named = raw.get("receiverThreadIds") if isinstance(raw.get("receiverThreadIds"), list) else []
+        resumes = update.get("title") in SUBAGENT_RESUMES
+        for thread in [t for t in named if isinstance(t, str) and t] + [t for t in states if t not in named]:
+            state = states.get(thread)
+            shown = state.get("status") if isinstance(state, dict) else None
+            key = "thread " + thread
+            if shown in SUBAGENT_ENDS_SHOWN:
+                one = self._subagents.pop(key, None)
+                self._over[thread] = True
+                _trim(self._over)
+                if one is not None:
+                    over.append((key, one, shown))
+                continue
+            if key in self._subagents or (shown is None and thread not in named) \
+                    or (self._over.get(thread) and not resumes):
+                continue
+            if shown is not None and shown not in SUBAGENT_RUNNING:
+                continue
+            prompt = raw.get("prompt") if isinstance(raw.get("prompt"), str) else update.get("title")
+            one = self._subagents[key] = self._thread_subagent(
+                one_line(prompt or "a subagent", TITLE_SHOWN), self._tags.get(ident), thread, None)
+            self._over.pop(thread, None)
+            began.append((key, one))
         thread, kind = raw.get("agentThreadId"), raw.get("activityKind")
         if isinstance(thread, str) and thread:
             key = "thread " + thread
@@ -1579,12 +1655,14 @@ class Client:
                 name = (path or "").rstrip("/").rsplit("/", 1)[-1] or "a subagent"
                 one = self._subagents[key] = self._thread_subagent(
                     one_line(name, TITLE_SHOWN), self._tags.get(key) or self._tags.get(ident), thread, path)
+                self._over.pop(thread, None)
                 began.append((key, one))
             elif ended and kind in SUBAGENT_ENDS:
                 one = self._subagents.pop(key, None)
+                self._over[thread] = True
+                _trim(self._over)
                 if one is not None:
                     over.append((key, one, kind))
-        _trim(self._subagents)
         return began, over
 
     @staticmethod
@@ -1687,8 +1765,9 @@ class Client:
 
     def _raw(self, params):
         """One of Claude Code's own messages, which the Claude agent passed on
-        (RAW_SDK): a background task's start, change or end (_task), or a
-        result (_result)."""
+        (RAW_SDK): a background task's start, change or end (_task), the list
+        of live tasks (_live_list), the main thread's state (_session_state)
+        or a result (_result)."""
         message = params.get("message")
         if params.get("sessionId") != self.session_id or not isinstance(message, dict):
             return
@@ -1698,77 +1777,88 @@ class Client:
             self._seen_at = clock()
             if message.get("type") == "result":
                 self._own_at = self._seen_at
-        if message.get("type") == "system" and message.get("subtype") in ("task_started", "task_updated",
-                                                                          "task_notification"):
+        subtype = message.get("subtype") if message.get("type") == "system" else None
+        if subtype in ("task_started", "task_updated", "task_notification"):
             self._task(message)
+        elif subtype == "background_tasks_changed":
+            self._live_list(message)
+        elif subtype == "session_state_changed":
+            self._session_state(message)
         elif message.get("type") == "result":
             self._result(message)
 
     def _task(self, message):
-        """A background task started, changed or ended. A subagent's task that
-        its own starter is not another subagent's is kept from its start, by
-        its call's id, with the tag of the turn that call was started in (or
-        the cycle open then, else the oldest open turn's); it runs in the
-        background while its start or a change says so, and ends at its first
-        end (a notification, or a change to an ending status). A run that ends
-        with no start of its own, a resumed subagent's, is one of the subagent
-        its task names, in the background, tied to the turn the call that
-        resumed it was started in when known. Each subagent's start is told
+        """A background task started, changed or ended: which card a task is for
+        and what is posted for it. Whether it still runs is the list's word
+        (_live_list, reconcile). A subagent's task that its own starter is not
+        another subagent's is kept from its start, by its call's id, with the
+        tag of the turn that call was started in (or the cycle open then, else
+        the oldest open turn's); it runs in the background while its start or a
+        change says so, and ends at its first end (a notification, or a change
+        to an ending status). A run that ends with no start of its own, a
+        resumed subagent's, is one of the subagent its task names, in the
+        background, tied to the turn the call that resumed it was started in
+        when known. A task that is no subagent's is kept only for the call that
+        started it, which says its card. Each subagent's start is told
         (on_subagent), in the foreground or the background; workers are told
-        (on_worker, on_worker_end)."""
+        (on_worker, on_worker_end). A worker that completed while the list held
+        a task it started itself only waits (PAUSED); any end of it after that
+        but the repeat of the end that paused it, a stop or a failure of the
+        run that paused it too, ends it, which Claude Code reports with no
+        notification when the worker is stopped while it waits."""
         kind, task = message.get("subtype"), message.get("task_id")
         if not isinstance(task, str) or not task:
             return
         run = message.get("run_id") if isinstance(message.get("run_id"), str) and message.get("run_id") else None
         call = message.get("tool_use_id") if isinstance(message.get("tool_use_id"), str) else None
+        patch = message.get("patch") if isinstance(message.get("patch"), dict) else {}
         began = started = ended = status = None
         with self._lock:
             key = self._tasks.get(task)
             one = self._subagents.get(key) if key is not None else None
             parent = message.get("parent_task_id")
-            if kind == "task_started" and isinstance(parent, str) and parent:
-                # a task a subagent started itself: kept until it ends, so its starter's end while it runs in the
-                # background is known for a pause
-                self._owned[task] = {"parent": parent, "background": message.get("is_backgrounded") is True}
-                _trim(self._owned)
-            elif task in self._owned:
-                patch = message.get("patch") if isinstance(message.get("patch"), dict) else {}
-                if kind == "task_notification" or patch.get("status") in TASK_ENDS:
-                    self._owned.pop(task, None)
-                elif patch.get("is_backgrounded") is not None:
-                    self._owned[task]["background"] = patch["is_backgrounded"] is True
-                return
             if kind == "task_started":
-                if not message.get("subagent_type") or parent:
-                    return      # not a subagent, or one a subagent started
-                key = call or "task " + task
-                now = self._taken_in()
-                if key in self._tags:
-                    tag = self._tags[key]
-                elif now is not None:
-                    tag = now.tag
-                else:
-                    tag = self._cycle
-                # the Agent call that first started the task: a run resumed later (a SendMessage call's) is
-                # known by it from the one that ended here, or from the call the operator's record kept
-                origin = (self._done_tasks.get(task) or {}).get("call") or self._resumed.get(task) or call
-                if origin is not None and origin != key:
-                    self._aliases[origin] = key
-                    _trim(self._aliases)
-                one = self._subagents[key] = {
-                    "name": one_line(message.get("description") or "a subagent", TITLE_SHOWN), "tag": tag,
-                    "task": task, "run": run, "background": message.get("is_backgrounded") is True,
-                    "id": task, "call": origin, "path": None, "kind": "task"}
-                _trim(self._subagents)
-                self._tasks[task] = key
-                _trim(self._tasks)
-                began = (key, one)
-                if one["background"]:
-                    started = (key, one)
-            elif kind == "task_updated":
-                patch = message.get("patch") if isinstance(message.get("patch"), dict) else {}
-                if one is None:
+                if isinstance(parent, str) and parent:
+                    self._parent_of[task] = parent
+                    _trim(self._parent_of, COMMANDS_KEPT)
+                if not message.get("subagent_type"):
+                    # an agent's own background command, monitor or the like: its card is its call's
+                    now = self._taken_in()
+                    self._cmds[task] = {"call": call, "name": one_line(message.get("description") or "a task",
+                                                                        TITLE_SHOWN),
+                                        "tag": self._tags[call] if call in self._tags
+                                        else (now.tag if now is not None else self._cycle)}
+                    _trim(self._cmds, COMMANDS_KEPT)
                     return
+                if parent:
+                    return      # a subagent another subagent started: its starter's business, which the list holds
+                key = call or "task " + task
+                waiting = self._waiting.pop(task, None)
+                self._absent.pop(task, None)
+                self._unseen.pop(task, None)
+                if waiting is not None:
+                    self._subagents.pop(waiting["key"], None)
+                began, started = self._begin(key, task, run, call, message.get("description"),
+                                             message.get("is_backgrounded") is True)
+            elif one is None:
+                wait = self._waiting.get(task)
+                status = patch.get("status") if kind == "task_updated" else message.get("status")
+                if wait is not None:
+                    repeat = status == "completed" and (run is None or run == wait["one"]["run"])
+                    if status in TASK_ENDS and not repeat:
+                        ended = (wait["key"], wait["one"])
+                elif kind == "task_notification":
+                    done = self._done_tasks.get(task)
+                    if done is not None and not (run is not None and run == done["run"]) and not (
+                            run is None and not done.get("paused")):
+                        # a resumed subagent's run that ended with no start of its own
+                        tag = self._tags.get(call, done["tag"]) if call else done["tag"]
+                        ended = (done["key"], {"name": done["name"], "tag": tag, "task": task, "run": run,
+                                               "background": True, "id": task, "call": done.get("call"),
+                                               "path": None, "kind": "task"})
+                if ended is None:
+                    return
+            elif kind == "task_updated":
                 if patch.get("is_backgrounded") is True and not one["background"]:
                     one["background"] = True
                     started = (key, one)
@@ -1777,31 +1867,58 @@ class Client:
                 if patch.get("status") in TASK_ENDS:
                     ended, status = (key, one), patch["status"]
             else:
-                if one is None:
-                    done = self._done_tasks.get(task)
-                    if done is None or (run is not None and run == done["run"]) \
-                            or (run is None and not done.get("paused")):
-                        return      # a task not kept, or the end of a run already told (a pause, too: its run
-                                    # told no end, and only a later run's end is the worker's)
-                    key = done["key"]
-                    tag = self._tags.get(call, done["tag"]) if call else done["tag"]
-                    one = {"name": done["name"], "tag": tag, "task": task, "run": run, "background": True,
-                           "id": task, "call": done.get("call"), "path": None, "kind": "task"}
                 ended, status = (key, one), message.get("status")
             if ended is not None:
-                key, one = ended
-                if run is not None:
-                    one["run"] = run
-                # completed while a task it started itself runs on in the background: it only waits on that work,
-                # and its real end comes later, in a run of its own
-                paused = status == "completed" and any(o["parent"] == task and o["background"]
-                                                       for o in self._owned.values())
-                if paused:
-                    status = PAUSED
-                self._subagents.pop(key, None)
-                self._done_tasks[task] = {"key": key, "name": one["name"], "tag": one["tag"], "run": one["run"],
-                                          "call": one["call"], "paused": paused}
-                _trim(self._done_tasks)
+                status = self._worker_over(task, ended, status, run)
+        self._tell_task(began, started, ended, status)
+
+    def _worker_over(self, task, ended, status, run):
+        """A worker's task ended (callers hold _lock): it leaves the subagents and the waiting, and the status
+        it is told with, PAUSED when it completed while the list holds a task it started itself."""
+        key, one = ended
+        if run is not None:
+            one["run"] = run
+        self._waiting.pop(task, None)
+        self._absent.pop(task, None)
+        paused = bool(one.get("background")) and status == "completed" and self._held_below(task)
+        if paused:
+            status = PAUSED
+            self._waiting[task] = {"key": key, "one": one, "seq": self._live_seq}
+        self._subagents.pop(key, None)
+        self._done_tasks[task] = {"key": key, "name": one["name"], "tag": one["tag"], "run": one["run"],
+                                  "call": one["call"], "paused": paused}
+        _trim_but(self._done_tasks, CALLS_KEPT, set(self._waiting))
+        return status
+
+    def _begin(self, key, task, run, call, description, background):
+        """A subagent's task starts (callers hold _lock): its entry, kept under key and tied to the turn or
+        cycle its call was started in. Gives back ((key, entry) to tell on_subagent of, (key, entry) to tell
+        on_worker of or None)."""
+        now = self._taken_in()
+        if key in self._tags:
+            tag = self._tags[key]
+        elif now is not None:
+            tag = now.tag
+        else:
+            tag = self._cycle
+        # the Agent call that first started the task: a run resumed later (a SendMessage call's) is
+        # known by it from the one that ended here, or from the call the operator's record kept
+        origin = (self._done_tasks.get(task) or {}).get("call") or self._resumed.get(task) or call
+        if origin is not None and origin != key:
+            self._aliases[origin] = key
+            _trim(self._aliases)
+        one = self._subagents[key] = {
+            "name": one_line(description or "a subagent", TITLE_SHOWN), "tag": tag,
+            "task": task, "run": run, "background": background, "seq": self._live_seq,
+            "id": task, "call": origin, "path": None, "kind": "task"}
+        self._tasks[task] = key
+        kept = {o["task"] for o in self._subagents.values()} | set(self._waiting)
+        _trim_but(self._tasks, CALLS_KEPT, kept)
+        return (key, one), ((key, one) if background else None)
+
+    def _tell_task(self, began, started, ended, status):
+        """The operator told, outside _lock, of a subagent that began, one that runs in the background now, and
+        a worker that ended (with its status)."""
         if began is not None and self.on_subagent is not None:
             try:
                 self.on_subagent(began[0], {k: began[1][k] for k in WORKER_INFO})
@@ -1815,6 +1932,236 @@ class Client:
         if ended is not None and ended[1]["background"] and self.on_worker_end is not None:
             try:
                 self.on_worker_end(ended[0], {k: ended[1][k] for k in WORKER_INFO}, status)
+            except Exception:
+                pass
+
+    # -- Claude Code's own count: the list of live tasks and the main thread's state
+    def _live_list(self, message):
+        """Claude Code's list of every live background task (background_tasks_changed): replaces the one
+        before, as the SDK's own doc says a consumer should, and the counts are compared with it
+        (reconcile). A task is a worker's, or the starter's of the others, by parent_task_id; a task flagged
+        ambient is not activity and is kept out."""
+        listed = {}
+        for entry in message.get("tasks") if isinstance(message.get("tasks"), list) else ():
+            if not isinstance(entry, dict) or not isinstance(entry.get("task_id"), str) or not entry["task_id"]:
+                continue
+            parent, run, kind = entry.get("parent_task_id"), entry.get("run_id"), entry.get("subagent_type")
+            listed[entry["task_id"]] = {
+                "run": run if isinstance(run, str) and run else None,
+                "type": entry.get("task_type") if isinstance(entry.get("task_type"), str) else None,
+                "parent": parent if isinstance(parent, str) and parent else None,
+                "ambient": entry.get("ambient") is True,
+                "agent": kind if isinstance(kind, str) and kind else None,
+                "name": one_line(entry.get("description") or "a task", TITLE_SHOWN)}
+        with self._lock:
+            if self._replaying:
+                return
+            self._live = listed
+            self._live_seq += 1
+            for task, entry in listed.items():
+                if entry["parent"]:
+                    self._parent_of[task] = entry["parent"]
+            _trim(self._parent_of, COMMANDS_KEPT)
+        self.reconcile("background_tasks_changed")
+
+    def _chain(self, task):
+        """The tasks above a task, nearest first: its parent_task_id, that task's own, and so on (the newest
+        list first, else what the start messages said), NESTING_MOST at most. Callers hold _lock."""
+        above, seen = [], {task}
+        live = self._live or {}
+        while len(above) < NESTING_MOST:
+            entry = live.get(task)
+            parent = (entry or {}).get("parent") or self._parent_of.get(task)
+            if not parent or parent in seen:
+                break
+            above.append(parent)
+            seen.add(parent)
+            task = parent
+        return above
+
+    def _held(self, task):
+        """Whether the newest list holds a task, or any task that was started below it (a worker's own
+        commands and subagents, the ones below those). Ambient entries are no activity. Callers hold _lock."""
+        live = self._live or {}
+        return any(not entry["ambient"] and (name == task or task in self._chain(name))
+                   for name, entry in live.items())
+
+    def _held_below(self, task):
+        """Whether the newest list holds a task started below this one, not the task itself. Callers hold _lock."""
+        live = self._live or {}
+        return any(not entry["ambient"] and name != task and task in self._chain(name) for name, entry in live.items())
+
+    def reconcile(self, source="a decision"):
+        """Compare what the client counts with Claude Code's newest list of live tasks, and correct it:
+        a worker, running or waiting, the list holds nothing of for LIVE_GAP seconds has ended; a subagent
+        the list holds that the client does not count, past LIVE_GAP, counts from now (a worker that
+        waited and runs again, a run whose start was never read). Each correction is told to
+        on_correction in one line naming its source, and a worker is told on_worker_end (completed: an
+        end no result came for) or on_worker as any other. Called at every list, and by the operator
+        before every decision (going off, the handoff's safe moment, the lists of cards at work, an
+        operator update, the record). Nothing is compared before the first list of this program came."""
+        with self._lock:
+            if self._live is None or self._ended:
+                return
+            ends, begins, notes = self._reconcile(source)
+        self._fire(ends, begins, notes)
+
+    def _reconcile(self, source):
+        """What reconcile finds: ([(key, one, status)] ended, [(began, started)] begun, [lines for the log]);
+        callers hold _lock."""
+        ends, begins, notes = [], [], []
+        now, waiting = clock(), False
+        # a subagent in front is not a background task, so the list says nothing of it until it moves to the background
+        counted = [(key, one, one["seq"], False) for key, one in self._subagents.items()
+                   if one["kind"] == "task" and one["background"]]
+        counted += [(w["key"], w["one"], w["seq"], True) for w in self._waiting.values()]
+        for key, one, seq, wait in counted:
+            task = one["task"]
+            if self._held(task):
+                self._absent.pop(task, None)
+                continue
+            if seq >= self._live_seq:
+                continue        # no list has come since it was counted: the one at hand is older than the count
+            since = self._absent.setdefault(task, now)
+            if now - since < LIVE_GAP:
+                waiting = True
+                continue
+            status = self._worker_over(task, (key, one), "completed", None)
+            ends.append((key, one, status))
+            notes.append("Claude Code's list of live tasks no longer holds %s %s, so it is counted as ended (source: %s)"
+                         % ("the waiting worker" if wait else "the worker", _named(one), source))
+        running = {o["task"] for o in self._subagents.values()}
+        for task, entry in self._live.items():
+            if entry["ambient"] or entry["parent"] or not entry["agent"] or entry["agent"] == MAIN_SESSION \
+                    or entry["type"] != "local_agent":
+                continue
+            wait = self._waiting.get(task)
+            if task in running or (wait is not None and (wait["seq"] >= self._live_seq or entry["run"] is None
+                                                         or entry["run"] == wait["one"]["run"])):
+                self._unseen.pop(task, None)
+                continue
+            since = self._unseen.setdefault(task, now)
+            if now - since < LIVE_GAP:
+                waiting = True
+                continue
+            self._unseen.pop(task, None)
+            if wait is not None:
+                self._waiting.pop(task, None)
+                self._absent.pop(task, None)
+            began, started = self._begin("task " + task, task, entry["run"], None, entry["name"], True)
+            begins.append((began, started))
+            notes.append("Claude Code's list of live tasks holds %s %s that no start message told of, so it is "
+                         "counted from now (source: %s)" % ("the worker" if wait is None else "the resumed worker",
+                                                          _named(began[1]), source))
+        for task in [t for t in self._unseen if t not in self._live]:
+            del self._unseen[task]
+        if waiting:
+            self._schedule_recheck()
+        return ends, begins, notes
+
+    def _schedule_recheck(self):
+        """Look at the list again once LIVE_GAP has passed, if nothing else asks sooner (callers hold _lock)."""
+        if self._recheck is not None or self._ended:
+            return
+        timer = threading.Timer(LIVE_GAP + 0.05, self._rechecked)
+        timer.daemon = True
+        self._recheck = timer
+        timer.start()
+
+    def _rechecked(self):
+        with self._lock:
+            self._recheck = None
+        self.reconcile("background_tasks_changed")
+
+    def _fire(self, ends, begins, notes):
+        """Tell the operator what a reconcile found, outside _lock."""
+        for line in notes:
+            if self.on_correction is not None:
+                try:
+                    self.on_correction(line)
+                except Exception:
+                    pass
+        for began, started in begins:
+            self._tell_task(began, started, None, None)
+        for key, one, status in ends:
+            self._tell_task(None, None, (key, one), status)
+
+    def own_tasks(self, workers=True):
+        """The agent's own tasks the newest list holds that no worker counts: its background commands and
+        monitors (and a subagent running in front), one dict each: id (the task), call (the call that started
+        it), tag (the turn's or cycle's it was started in, whose card it is for), name, and worker (the task
+        of the worker whose command it is, else None). A task flagged ambient is none. workers=False leaves
+        out what a worker's own commands started. Empty before the first list came."""
+        with self._lock:
+            live = self._live or {}
+            counted = {o["task"] for o in self._subagents.values()} | set(self._waiting)
+            found = []
+            for task, entry in live.items():
+                if entry["ambient"] or task in counted:
+                    continue
+                owner = next((t for t in self._chain(task) if t in counted), None)
+                if owner is not None and not workers:
+                    continue
+                kept = self._cmds.get(task) or {}
+                found.append({"id": task, "call": kept.get("call"), "tag": kept.get("tag"),
+                              "name": kept.get("name") or entry["name"], "worker": owner})
+        return found
+
+    def _session_state(self, message):
+        """Claude Code's main-thread state (session_state_changed). While it is not requires_action no request
+        for a person's OK waits: one the adapter forgot, with no $/cancel_request, that the state said it
+        waited on is closed ("withdrawn"). Idle closes whatever the model's last cycle left open: a cycle of
+        the agent's own whose result never came (its runs unknown, so nothing is taken as answered), the
+        placeholder results kept for it, and the main thread's tool calls that never reported an end."""
+        state = message.get("state")
+        if not isinstance(state, str):
+            return
+        cycle, gone, stale, notes = None, [], 0, []
+        with self._lock:
+            if self._replaying:
+                return
+            self._state, self._state_at = state, self._answered
+            if state == REQUIRES_ACTION:
+                for request in self._asking.values():
+                    request.confirmed = True
+            else:
+                gone = [r for r in self._asking.values() if r.confirmed]
+                for request in gone:
+                    del self._asking[request.id]
+                    self._answered += 1
+            if state == "idle":
+                self._joined = []
+                if self._cycle is not None:
+                    cycle, self._cycle = self._cycle, None
+                    cycle.runs = []
+                if not self._turns:
+                    for ident in [i for i in self._open if self._worker_of(i) is None]:
+                        self._open.pop(ident, None)
+                        self._opened.pop(ident, None)
+                        command = self._commands.get(ident)
+                        if command is not None and command[1] is None:
+                            command[1] = time.time()
+                        stale += 1
+        if gone:
+            notes.append("%d request(s) for the person's OK that Claude Code no longer waits on were closed "
+                         "(source: session_state_changed)" % len(gone))
+        if cycle is not None:
+            notes.append("a model cycle of the agent's own whose result never came was closed, as Claude Code is "
+                         "idle (source: session_state_changed)")
+        if stale:
+            notes.append("%d tool call(s) that never reported an end were closed, as Claude Code is idle "
+                         "(source: session_state_changed)" % stale)
+        for request in gone:
+            request.close("withdrawn")
+        for line in notes:
+            if self.on_correction is not None:
+                try:
+                    self.on_correction(line)
+                except Exception:
+                    pass
+        if cycle is not None and self.on_cycle is not None:
+            try:
+                self.on_cycle(cycle)
             except Exception:
                 pass
 
@@ -2026,7 +2373,7 @@ class Client:
                 for thread in threads:
                     if isinstance(thread, str) and thread:
                         self._tags["thread " + thread] = turn.tag
-                _trim(self._tags)
+                _trim_but(self._tags, CALLS_KEPT, set(self._open) | set(self._subagents))
                 return None
             if update.get("status") not in ENDED:
                 return None
@@ -2067,6 +2414,8 @@ class Client:
         worker = self._worker_of(parent_stamp(call)) if parent_stamp(call) else self._worker_of(called)
         with self._lock:
             request = Request(message["id"], params, self._taken_in(), worker)
+            # Claude Code said it waits for an OK since the last request closed: this is the one it waits on
+            request.confirmed = self._state == REQUIRES_ACTION and self._state_at == self._answered
             if request.options:
                 self._asking[request.id] = request
         if not request.options:
@@ -2117,6 +2466,7 @@ class Client:
             if option_id not in [o["optionId"] for o in request.options]:
                 raise AcpError("the request offers no option %r" % (option_id,))
             del self._asking[ident]
+            self._answered += 1
         request.close("answered")
         self._send({"jsonrpc": "2.0", "id": ident,
                     "result": {"outcome": {"outcome": "selected", "optionId": option_id}}})
@@ -2134,6 +2484,7 @@ class Client:
             self._open = {}     # the work a cancel stops reports no end
             self._opened = {}
             asked, self._asking = list(self._asking.values()), {}
+            self._answered += len(asked)
         for request in asked:
             request.close("cancelled")
             try:
@@ -2409,6 +2760,9 @@ class Client:
         proc = self._proc
         if proc is None:
             return
+        with self._lock:
+            if self._recheck is not None:
+                self._recheck.cancel()
         if program_first and proc.poll() is None and self._walked():
             self.program_killed = _end_program(proc.pid)[1]
         tree = {}
@@ -2452,3 +2806,18 @@ def _trim(kept, most=None):
     """Drop the oldest entries of a dict past most, or past CALLS_KEPT."""
     while len(kept) > (CALLS_KEPT if most is None else most):
         del kept[next(iter(kept))]
+
+
+def _trim_but(kept, most, alive):
+    """Drop the oldest entries of a dict past most whose keys are not in alive: what still runs is never
+    forgotten for the want of room."""
+    for key in list(kept):
+        if len(kept) <= most:
+            break
+        if key not in alive:
+            del kept[key]
+
+
+def _named(one):
+    """A worker as the log names it: its name in quotes, cut."""
+    return '"%s"' % one_line(one.get("name") or "a worker", 40)

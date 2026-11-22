@@ -98,12 +98,15 @@ An entry says:
                with Claude Code already gone nothing receives the interrupt
                (lanes.py, Workers). Left out, a close ends the adapter and its
                program together, which Codex's workers carried on after
-  group_check  True when the agent reports no end of a background shell it
-               started (the Claude agent), so the operator counts a process
-               below the agent that one of its commands started (acp.py,
-               new_processes) as work still going, and does not take the
-               agent off while one runs (lanes.py, quiet); left out, only the
-               calls the agent reports are counted
+  group_check  True when no list of the agent program's own holds every
+               background shell it started: Codex reports no end of a
+               background terminal, and Claude Code's list of live tasks
+               holds a command only while its task runs, not a program it left
+               behind. The operator then counts a process below the agent that
+               one of its commands started (acp.py, new_processes) as work
+               still going, and does not take the agent off while one runs
+               (lanes.py, quiet); left out, only the calls the agent reports
+               are counted
 
 Starting an agent (launch) goes in this order: the name is looked up, Node is
 found (to run the adapter), the installed package is found or installed, the
@@ -214,7 +217,7 @@ KNOWN = {
         "mode": "auto",
         "manual_mode": "default",
         "words": "cancel",      # a plain No does not end a Claude turn, so the turn is stopped first
-        "group_check": True,    # it reports no end of a background shell: its group is looked at
+        "group_check": True,    # its list holds tasks, not a program one left behind: its group is looked at too
         "background_subagents": True,   # its turns end while a background subagent goes on
         # the adapter's own shutdown interrupts Claude Code, which takes that for a person's stop and marks every
         # background worker stopped by the person, so a worker the quit cut off is refused when the agent
@@ -245,6 +248,7 @@ KNOWN = {
         "words": "option:cancel",       # "No, and tell Codex what to do differently" ends the turn
         "cancel_ends_queued": False,
         "late_work": "wake",
+        "group_check": True,    # it reports no end of a background terminal: its group is looked at
     },
 }
 
