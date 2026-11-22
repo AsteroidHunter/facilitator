@@ -91,3 +91,20 @@ test("a green card in Docked, Deferred or Done keeps its sun, and its spinner ta
   assert.ok(keep !== -1, "the sun loses its mark on a green card in Docked, Deferred or Done");
   assert.ok(hide < keep, "the sun's mark comes back before the rule that hides it, which weighs the same");
 });
+
+// the history arrows stand at the bar's right edge as the cross stands at its left: --hist-edge, written
+// once in the sheet from the cross's own edge, is the bar's right padding on both pages, so the up arrow's
+// drawn edge is as far from the right edge as the cross's drawn edge is from the left
+test("the arrows hug the right edge as the four marks hug the left, one value in the sheet and both pages' bars use it", async () => {
+  const css = await readFile(path.join(ROOT, "card-tokens.css"), "utf8");
+  assert.equal((css.match(/--cross-edge:calc\(var\(--bar-tail\) \+ var\(--bar-sq\) \/ 2 - var\(--bar-mark\) \* var\(--cross-ink\)\);/g) || []).length, 1,
+    "the cross's drawn edge from the bar's left edge is not written once");
+  assert.equal((css.match(/--hist-edge:calc\(var\(--cross-edge\) - var\(--bar-lead, 0px\) - \(var\(--hist-cell\) - var\(--hist-glyph-w\)\) \/ 2 - var\(--hist-ink-r\)\);/g) || []).length, 1,
+    "the arrows' edge is not the cross's, less the arrow's own room, written once");
+  assert.equal((css.match(/--hist-ink-r:\.25px;/g) || []).length, 1, "the chevron's round end past its path is not written once");
+  for (const name of ["index.html", "m.html"]) {
+    const html = await readFile(path.join(ROOT, name), "utf8");
+    assert.match(html, /padding:0 var\(--hist-edge\) 0 calc\(var\(--cross-edge\) - var\(--half\)\);/, `${name}: the bar's padding is not the arrows' edge and the cross's`);
+    assert.doesNotMatch(html, /padding:0 var\(--pad-x\) 0 calc\(var\(--bar-tail\)|padding:0 calc\(var\(--pad-x\)\*2\/3\) 0 calc\(var\(--bar-tail\)/, `${name}: the bar still holds the arrows in from the right by the card's side padding`);
+  }
+});

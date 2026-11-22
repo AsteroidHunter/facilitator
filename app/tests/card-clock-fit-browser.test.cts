@@ -104,6 +104,7 @@ interface ClockRead {
   digits: ClockInk | null;
   clock: ClockInk | null;
   marks: Partial<Record<Mark, ClockInk>>;
+  up: ClockInk | null;
   bar: { left: number; right: number };
 }
 
@@ -128,11 +129,12 @@ async function readBar(page: ComposeCdpPage): Promise<ClockRead> {
     document.body.dataset.inkmode = "1";
     document.getAnimations().forEach(a => { a.pause(); a.currentTime = 0; });
   });
-  const read: ClockRead = { digits: await one(".cardspin", true), clock: await one(".cardspin", false), marks: {}, bar: { left: geo.x, right: geo.x + geo.w } };
+  const read: ClockRead = { digits: await one(".cardspin", true), clock: await one(".cardspin", false), marks: {}, up: null, bar: { left: geo.x, right: geo.x + geo.w } };
   for (const [name, selector] of Object.entries(MARKS) as [Mark, string][]) {
     const ink = await one(selector, false);
     if (ink && ink.right - ink.left < 40) read.marks[name] = ink;   // a mark faded out, or a seat only, is not a mark
   }
+  read.up = await one(".histbtn.older", false);
   await page.evaluate(() => {
     delete document.body.dataset.inkmode;
     document.querySelectorAll("[data-ink]").forEach(el => { el.removeAttribute("data-ink"); el.removeAttribute("data-nocolon"); });
@@ -311,6 +313,12 @@ for (const surface of SURFACES) {
         return { cross: left(".xbtn"), sun: left(".sunbtn"), down: left(".histbtn.newer"), up: left(".histbtn.older") };
       });
       assert.ok(places.cross < places.sun && places.sun < places.down && places.down < places.up, `${surface.name}: the places left to right are ${JSON.stringify(places)}`);
+      // the arrows hug the right edge as the four marks hug the left: the up arrow's drawn edge is as far from the bar's right edge
+      // as the cross's drawn edge is from its left edge, within the pixel the page is drawn on and the half a pixel the two shapes' edges differ by
+      assert.ok(read.up && marks[0], `${surface.name}: the up arrow is drawn`);
+      const fromLeft = round(marks[0].left - read.bar.left), fromRight = round(read.bar.right - read.up!.right);
+      t.diagnostic(JSON.stringify({ surface: surface.name, crossFromLeft: fromLeft, upFromRight: fromRight }));
+      assert.ok(Math.abs(fromLeft - fromRight) <= 0.9, `${surface.name}: the cross is drawn ${fromLeft} from the left edge and the up arrow ${fromRight} from the right edge`);
     } finally { await closeTab(page); }
   });
 
