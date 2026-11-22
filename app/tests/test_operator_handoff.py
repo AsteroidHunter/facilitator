@@ -67,6 +67,13 @@ with FAKE_ACP_USAGE):
             the person's OK is open; nor, with a scripted client, while a card
             is being handed over or claimed, a cut-off card waits, an answer or
             blocked steps are owed, or late work is being gathered
+  blocked   a due handoff that finds no safe moment writes one line to the log
+            naming each condition that blocks it (the open tool calls and the
+            processes counted as work with their details, each non-empty list
+            or flag, the listen check's own holds), looked at once a minute at
+            most and said again only when what blocks changes (a process's
+            start a second apart is no change) or ten minutes pass, with no
+            key or address in it and a call's id and a worker's name in full
   alone     while a handoff cannot go ahead (HANDOFF_GOES_AHEAD off for this test),
             a due lane at its safe moment takes and answers its next card, no
             listen call is cut for it, no handoff turn is sent and no doc is
@@ -1272,6 +1279,56 @@ class Handoff(unittest.TestCase):
         self.addCleanup(self.end_process, pid)
         self.assertEqual(mine._running[lane].client.new_processes(), 1)
         self.nothing_comes(calls, 1)
+        os.kill(pid, 9)
+        self.assertTrue(until(lambda: len(calls) == 2, 15), mine.notes)
+
+    def look_each_time(self):
+        """For this test, what blocks a due handoff is looked at on each listen
+        call (HANDOFF_BLOCK_GAP), so the line comes as soon as a turn ends."""
+        patch = mock.patch.object(lanes, "HANDOFF_BLOCK_GAP", 0)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_due_handoff_held_back_by_a_tool_call_says_which_in_the_log_once(self):
+        self.look_each_time()
+        mine, lane, calls = self.due_and_idle("moment-log-call", FAKE_ACP_BACKGROUND="1")
+        card = self.say(lane, "Build", "open a call")
+        self.assertTrue(self.reply_of(card))
+        # the turn's end: a line said while the turn was still open names it, and is not this one
+        held = lambda: [n for n in list(mine.notes)
+                        if "found no safe moment" in n and "open_calls" in n and "turns_open" not in n]
+        self.assertTrue(until(held, 15), mine.notes)
+        said = len([n for n in list(mine.notes) if "found no safe moment" in n])
+        time.sleep(2.5)         # more listen calls look, with nothing changed
+        self.assertEqual(len([n for n in list(mine.notes) if "found no safe moment" in n]), said,
+                         [n for n in list(mine.notes) if "found no safe moment" in n])
+        [line] = held()
+        self.assertEqual([n for n in mine.notes if "found no safe moment" in n][-1], line)
+        self.assertIn("lane %s (due)" % lane, line)
+        self.assertTrue(line.endswith("blocked by: open_calls = 1: [id tbg, tool execute, \"Run a build\", "
+                                      "not a worker's, started %s]" % line[-9:-1]), line)
+        self.assertNotIn("words of", line)      # no message text
+        card = self.say(lane, "End", "end the call")
+        self.assertEqual(self.reply_of(card), "ECHO: end the call")
+        self.assertTrue(until(lambda: len(calls) == 2, 10), mine.notes)
+        # once the moment came nothing more is said
+        said = len([n for n in list(mine.notes) if "found no safe moment" in n])
+        time.sleep(2.5)
+        self.assertEqual(len([n for n in list(mine.notes) if "found no safe moment" in n]), said)
+
+    def test_a_due_handoff_held_back_by_a_process_says_which_in_the_log(self):
+        self.look_each_time()
+        mine, lane, calls = self.due_and_idle("moment-log-process", {"group_check": True}, FAKE_ACP_BACKGROUND="1")
+        card = self.say(lane, "Spawn", "spawn a process")
+        self.assertTrue(self.reply_of(card))
+        pid = self.logged("spawned")[0]
+        self.addCleanup(self.end_process, pid)
+        # the turn's end: a line said while the turn was still open names it, and is not this one
+        held = lambda: [n for n in list(mine.notes) if "found no safe moment" in n and "turns_open" not in n]
+        self.assertTrue(until(held, 15), mine.notes)
+        [line] = held()
+        self.assertIn("new_processes = 1: [pid %d, started " % pid, line)
+        self.assertIn('"sleep 300", parent %d' % mine._running[lane].client._proc.pid, line)
         os.kill(pid, 9)
         self.assertTrue(until(lambda: len(calls) == 2, 15), mine.notes)
 
@@ -3172,6 +3229,27 @@ class Client:
         return self.cycles
 
 
+class DetailClient(Client):
+    """A Client that also says what its counts are made of, as acp.Client does
+    (open_call_details, new_process_details)."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows, self.work = [], []
+
+    def open_call_details(self, workers=True):
+        return [one for one in self.rows if workers or not one["worker"]]
+
+    def new_process_details(self, workers=True):
+        return self.work
+
+    def open_calls(self, workers=True):
+        return len(self.open_call_details(workers))
+
+    def new_processes(self, workers=True):
+        return None if self.work is None else len(self.work)
+
+
 class Owner:
     """The few parts of the Lanes the safe moment and the rule reach."""
 
@@ -3296,6 +3374,156 @@ class Moment(unittest.TestCase):
                 self.assertTrue(self.mine._moment())
                 self.assertEqual(self.owner.calls, [])
                 self.assertFalse(self.mine._off_now)
+
+    def blocked_lines(self):
+        return [n for n in self.owner.notes if "found no safe moment" in n]
+
+    def test_a_due_handoff_with_no_safe_moment_says_what_blocks_it_in_one_log_line_once(self):
+        self.mine.client = client = DetailClient()
+        started = LATER - 700
+        client.rows = [
+            {"id": "toolu_01abc", "tool": "Bash", "title": "sleep 600 && " + "x" * 200, "worker": False,
+             "started": started},
+            {"id": "toolu_02def", "tool": "Task", "title": "Explore the repo", "worker": True, "started": started + 5}]
+        client.work = [{"pid": 4242, "parent": 4100, "parent_command": "claude-agent-acp", "started": started + 9,
+                        "command": "uv tool run docent-mcp --key sk-live-0123456789abcdef0123456789abcdef"}]
+        client.turns, self.mine._kept = 1, (3, "receipt")
+        self.mine._owed["m7"] = [{}, {}]
+        self.mine._results.append(lanes._Result("m7"))
+        self.report(150000)
+        for _ in range(3):
+            self.mine._listen_wait()
+        [line] = self.blocked_lines()
+        at = time.strftime("%H:%M:%S", time.localtime(started))
+        self.assertIn("lane demo (due)", line)
+        for named in ("turns_open = 1", "_owed = blocked steps owed a reply, cards m7 x2", "_results = 1: m7 pending",
+                      "_kept = hand-over 3", "open_calls = 2:", '[id toolu_01abc, tool Bash, "sleep 600 && ',
+                      "not a worker's, started " + at + "]", '[id toolu_02def, tool Task, "Explore the repo", a worker\'s',
+                      "new_processes = 1: [pid 4242, started ", "parent 4100 \"claude-agent-acp\"]"):
+            self.assertIn(named, line)
+        self.assertIn("\u2026", line)                    # the long command is cut
+        self.assertNotIn("x" * 81, line)
+        self.assertNotIn("sk-live", line)                 # a key in a command line never reaches the log
+        self.assertIn("--key ***", line)
+        self.assertNotIn("\n", line)
+        for quiet in ("_asking", "_requests", "_early", "_stray", "_gathering", "_late_work", "_cut_off", "asking =",
+                      "cycle_open"):
+            self.assertNotIn(quiet, line)                 # only the conditions that block are named
+
+    def test_what_blocks_is_said_again_when_it_changes_and_every_ten_minutes_while_it_stays(self):
+        self.mine.client = client = DetailClient()
+        client.rows = [{"id": "t1", "tool": "Bash", "title": "make build", "worker": False, "started": LATER}]
+        self.report(150000)
+        real = acp.clock()
+        moved = [0.0]
+        with mock.patch.object(acp, "clock", lambda: real + moved[0]):
+            self.mine._listen_wait()
+            self.assertEqual(len(self.blocked_lines()), 1)
+            moved[0] = lanes.HANDOFF_BLOCK_EVERY - lanes.HANDOFF_BLOCK_GAP
+            self.mine._listen_wait()
+            self.assertEqual(len(self.blocked_lines()), 1)          # the same, under ten minutes: not again
+            moved[0] = lanes.HANDOFF_BLOCK_EVERY
+            self.mine._listen_wait()
+            self.assertEqual(len(self.blocked_lines()), 2)          # the same, ten minutes on: once more
+            self.assertEqual(self.blocked_lines()[0], self.blocked_lines()[1])
+            self.mine._listen_wait()
+            self.assertEqual(len(self.blocked_lines()), 2)
+            # a change within a minute of the last look waits for the next look, which says it
+            client.work = [{"pid": 77, "parent": 5, "parent_command": "", "started": LATER, "command": "sleep 9"}]
+            moved[0] += lanes.HANDOFF_BLOCK_GAP - 1
+            self.mine._listen_wait()
+            self.assertEqual(len(self.blocked_lines()), 2)
+            moved[0] += 1
+            self.mine._listen_wait()
+            lines = self.blocked_lines()
+            self.assertEqual(len(lines), 3)
+            self.assertIn("new_processes = 1: [pid 77", lines[2])
+            self.assertIn("open_calls = 1:", lines[2])
+            # a process's start read a second apart (ps's elapsed time) is no change
+            client.work = [dict(client.work[0], started=LATER + 1)]
+            moved[0] += lanes.HANDOFF_BLOCK_GAP
+            self.mine._listen_wait()
+            self.assertEqual(len(self.blocked_lines()), 3)
+            client.rows, client.work = [], []                       # nothing blocks: the moment, no line
+            self.assertEqual(self.mine._listen_wait(), (0, True, True))
+            self.assertEqual(len(self.blocked_lines()), 3)
+            self.mine._looked = False
+            client.rows = [{"id": "t1", "tool": "Bash", "title": "make build", "worker": False, "started": LATER}]
+            self.mine._listen_wait()                                # blocked again by what blocked before: said again
+            self.assertEqual(len(self.blocked_lines()), 4)
+
+    def test_what_blocks_is_not_looked_at_again_within_a_minute(self):
+        self.mine.client = client = DetailClient()
+        client.rows = [{"id": "t1", "tool": "Bash", "title": "make build", "worker": False, "started": LATER}]
+        self.report(150000)
+        looks = []
+        blockers = self.mine._blockers
+        self.mine._blockers = lambda workers_ok: looks.append(workers_ok) or blockers(workers_ok)
+        real = acp.clock()
+        moved = [0.0]
+        with mock.patch.object(acp, "clock", lambda: real + moved[0]):
+            for _ in range(5):
+                self.assertEqual(self.mine._listen_wait()[1:], (False, True))     # the decision is the check's
+            self.assertEqual(len(looks), 1)
+            moved[0] = lanes.HANDOFF_BLOCK_GAP
+            self.mine._listen_wait()
+            self.assertEqual(len(looks), 2)
+        self.assertEqual(len(self.blocked_lines()), 1)
+
+    def test_a_calls_id_and_a_workers_name_are_said_in_full(self):
+        self.mine.client = client = DetailClient()
+        ident, name = "toolu_01ABCDEFGHJKLMNPQRSTUVWX", "claude-sonnet-5-5-xhigh-irm-21-29"
+        client.rows = [{"id": ident, "tool": "Bash", "title": "sleep 600", "worker": False, "started": LATER}]
+        self.mine._workers["k1"] = {"name": name, "id": "w1"}
+        self.owner.record.update("demo", handoff={"stage": "written", "since": LATER, "doc": None, "tries": 0})
+        self.mine._listen_wait()
+        [line] = self.blocked_lines()
+        self.assertIn("lane demo (written)", line)
+        self.assertIn("[id %s, tool Bash" % ident, line)
+        self.assertIn("_workers = 1 running: %s" % name, line)
+
+    def test_the_listen_checks_own_holds_are_said_too(self):
+        self.report(150000)
+        self.mine._handed_one = False
+        self.mine._listen_wait()
+        [line] = self.blocked_lines()
+        self.assertTrue(line.endswith("blocked by: _handed_one = False (no card handed to the agent since it "
+                                      "started)"), line)
+        self.owner.notes.clear()
+        self.mine._handed_one, self.mine._catch_up, self.mine._block_said = True, 2, None
+        self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))
+        [line] = self.blocked_lines()
+        self.assertIn("_catch_up = 2 card(s) to take first", line)
+
+    def test_nothing_is_said_while_nothing_is_due_or_for_a_step_that_can_go_on(self):
+        self.mine.client = client = DetailClient()
+        client.rows = [{"id": "t1", "tool": "Bash", "title": "make build", "worker": False, "started": LATER}]
+        self.report(1000)
+        self.mine._listen_wait()
+        self.assertEqual(self.blocked_lines(), [])
+        self.report(150000)
+        self.mine._workers["k1"] = {"name": "builder", "id": "w1"}      # a due handoff's workers do not block it
+        client.rows.append({"id": "t2", "tool": "Task", "title": "inside the worker", "worker": True, "started": LATER})
+        self.mine._listen_wait()
+        [line] = self.blocked_lines()
+        self.assertIn("open_calls = 1: [id t1", line)               # the worker's own call is left out, as the check does
+        self.assertNotIn("_workers", line)
+        self.assertNotIn("t2", line)
+
+    def test_processes_that_cannot_be_told_and_a_client_with_counts_only_are_named_too(self):
+        self.mine.client = client = DetailClient()
+        client.work = None
+        self.report(150000)
+        self.mine._listen_wait()
+        [line] = self.blocked_lines()
+        self.assertIn("new_processes = cannot be told", line)       # None blocks, as any count but 0 does
+        self.owner.notes.clear()
+        self.mine.client = counts = Client()
+        counts.calls = 2
+        self.mine._block_said = None
+        self.mine._listen_wait()
+        [line] = self.blocked_lines()
+        self.assertIn("open_calls = 2", line)
 
     def test_a_due_handoff_looks_for_its_moment_with_no_listen_call_and_never_shortens_a_wait_with_no_step(self):
         self.assertEqual(self.mine._listen_wait(), (lanes.WAIT_SECONDS, False, True))      # nothing is due
