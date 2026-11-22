@@ -1013,6 +1013,21 @@
 @media (hover:hover){ .tsq:not(.drawn) .answact:hover{color:var(--ink)} }
 .answfiles .tsq.retry .tsqbang{display:none}
 .answfiles .tsq:is(.failed,.refused):not(.retry) .tsqbang{margin-left:calc(-26 * var(--u))}
+/* a file the row draws as the bubble will (card-logic.js: pendHolders) wears the tray's shade and ring
+   laid over it, where it stands: over a picture or a video the ring sits in the part of it the bubble's
+   preview shows, the middle of the picture when the picture is no taller than that, and over a document or
+   a sound it stands at the line's right end. the face is clear, so the file shows through, and there is no
+   word on it */
+.answmsg .attachment{position:relative}
+.tsq.over{position:absolute; inset:0; width:auto; height:auto; z-index:2}
+.tsq.over .tsqface{background:none; box-shadow:none; border-radius:0}
+.shotwrap > .tsq.over .tsqface, .tsq.over.drawn .tsqface{border-radius:calc(6 * var(--u))}
+.tsq.over:not(.drawn) :is(.tsqring, .tsqbang){top:50%}
+.tsq.over:not(.drawn) :is(.tsqring, .tsqbang){left:auto; right:calc(14 * var(--u)); margin-left:0}
+.tsq.over:not(.drawn) .tsqpair{top:50%; justify-content:end}
+.tsq.over.drawn :is(.tsqring, .tsqbang, .tsqpair){top:min(50%, calc((var(--answ-stop, var(--answ-peek)) - 8 * var(--u)) / 2))}
+.tsq.over.retry .tsqbang{display:none}
+.tsq.over:is(.failed,.refused):not(.retry) .tsqbang{margin-left:calc(-26 * var(--u))}
 .answup{display:flex; align-items:center; margin:calc(2 * var(--u)) 0; white-space:normal}
 .answup .tsqbang{position:static; display:block; flex:none; margin:0 calc(4 * var(--u))}
 .answered[data-mark], .answered.kept{margin-bottom:var(--answ-tag)}

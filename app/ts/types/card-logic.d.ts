@@ -191,6 +191,8 @@ interface TrayItem {
   quiet?: number;
   timer?: number;
   still?: TrayStill;
+  // the address its message's row stands it under until the board gives it one (pendAddress)
+  ghost?: string;
   // who the file's upload reports to (trayOwner, outboxOwner), when it last gave up, how
   // many times in a row the board named another byte than the one sent, whether its bytes
   // are kept in the page's storage (null before that is known), and whether they are gone

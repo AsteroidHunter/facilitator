@@ -3892,11 +3892,11 @@ function trayOpen(el){
 
 // a file's square: its face with the kind and the size, the shade, the ring and
 // the mark, which the tray over a card's row and a sent message's own files wear
-function trayParts(it){
+function trayParts(it, bare){
   const sq = h("div", "tsq");
   const face = h("div", "tsqface");
-  const kind = h("span", "tsqkind", it.ext);
-  kind.appendChild(h("small", "", traySize(it.total)));
+  const kind = h("span", "tsqkind", bare ? "" : it.ext);
+  if (!bare) kind.appendChild(h("small", "", traySize(it.total)));
   const veil = h("span", "tsqveil");
   const ring = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   ring.setAttribute("class", "tsqring");
@@ -3905,7 +3905,9 @@ function trayParts(it){
   ring.innerHTML = '<circle class="track" cx="12" cy="12" r="10.5"/><circle class="arc" cx="12" cy="12" r="10.5"/>';
   const bang = h("span", "tsqbang", "!");
   bang.setAttribute("aria-hidden", "true");
-  face.append(kind, veil, ring, bang);
+  // a square laid over a file the row already draws names no kind of its own
+  if (bare) face.append(veil, ring, bang);
+  else face.append(kind, veil, ring, bang);
   sq.append(face);
   sq.setAttribute("role", "img");
   return { sq, face, veil, arc: ring.querySelector(".arc") };
@@ -5161,7 +5163,8 @@ const ANSWERED_SEEN = new Set(["IMG", "VIDEO", "AUDIO", "CANVAS", "IFRAME", "HR"
 // of this page's whose saved words it has worked out (sentCurseFree) shows
 // those, as the board's copy of it will
 function answeredText(m){
-  return ((m && (typeof m.saved === "string" ? m.saved : m.text)) || "").replace(ANSWERED_TAIL, "");
+  const words = ((m && (typeof m.saved === "string" ? m.saved : m.text)) || "").replace(ANSWERED_TAIL, "");
+  return m && m.pend ? pendText(m.pend, words) : words;
 }
 
 // where the batch has ink: one box per line of text that has something on it,
@@ -5257,9 +5260,10 @@ function fitAnswered(panel){
   // or a small inline box is not another line, and it is more than half a line
   // past the cut that makes a long batch. a line that cannot be read leaves
   // the sheet's own cut to say
-  // a bubble with a message that has not gone yet is never cut: its files and the line that says how far
-  // they have gone are what it is there to show, and they stand whole, at the height they have
-  const pending = !!panel.querySelector(".answmsg[data-pend]");
+  // a bubble with a square at the head of its row (a file of a message that has not gone yet that the
+  // page cannot draw as the bubble will, answeredPending) is never cut: the square and its ring are
+  // what it is there to show, and they stand whole. any other bubble is cut as it will be once sent
+  const pending = !!panel.querySelector(".answmsg[data-pend] > .answfiles");
   const more = !pending && (line > 0 ? end > cut + line / 2 : end > cut + 1);
   let stop = 0;
   if (more){
@@ -5475,16 +5479,21 @@ const PEND_ICON = (body) => '<svg viewBox="0 0 24 24" fill="none" stroke="curren
   'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + body + '</svg>';
 const PEND_RETRY = PEND_ICON('<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>');
 const PEND_CROSS = PEND_ICON('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>');
-// the files of a message that has not gone yet, as squares at the head of its row, each
-// with the tray's ring while it goes up. there is not a word of it on the screen: a file
+// the files of a message that has not gone yet are drawn as the bubble will draw them once it
+// has: the row is laid out from the message's words and an address for each file the page can
+// draw (pendDraws), so a picture stands at its final size and place from the press, cut to the
+// bubble's preview as any sent bubble is, and nothing about it changes size when the board has the
+// file. each such file wears the tray's ring over it while it goes up (pendHolders): a shade and the
+// turning ring on a picture or a video, the ring alone on a document or a sound. a file the page
+// cannot draw yet (a picture or a video it has not decoded) stands as a square at the head of the
+// row, the tray's own 64px one. there is not a word of it on the screen: a file
 // that did not go has its ring turned into the arrow that sends the message again, and
 // beside it the cross that takes the message back (a file the board refused, or the page
 // lost, keeps its red mark in the arrow's place); a message whose files are gone altogether
 // has the mark and the cross on a row of their own. what the marks say is for a screen
-// reader only (aria-label), and on the Mac a hover label (data-tip). none of it is a word of the message: the row's words are the
-// typed ones until the files are in, when the row is drawn again with the files as the board
-// keeps them and these are gone. the squares wear what the tray's squares wore, and are
-// drawn again on every pass and at every step of an upload (outboxPaint)
+// reader only (aria-label), and on the Mac a hover label (data-tip). none of it is a word of the
+// message: the row is drawn again with the files as the board keeps them when they are in. what
+// each file wears is drawn again on every pass and at every step of an upload (outboxPaint)
 function answeredActs(parent, cls, acts){
   let pair = parent.querySelector(":scope > ." + cls);
   if (!acts){
@@ -5506,6 +5515,93 @@ function answeredActs(parent, cls, acts){
     pair.appendChild(button);
   }
 }
+// a file the row can draw as the bubble will: any kind but a picture or a video, and a picture or a
+// video once the page has the still it will wear (trayStill)
+function pendDraws(it){ return (it.kind !== "image" && it.kind !== "video") || !!it.still; }
+// the address a file stands under in the row until the board gives it one. it is made like the
+// board's (a number of thirteen digits, a dash, the name), so the row is laid out and named as the
+// message will be, and it is never asked of the board: a picture wears the file itself (the still
+// kept under this address), and a player is given no source
+let PEND_SEQ = 0;
+function pendAddress(it){
+  if (!it.ghost) it.ghost = "/uploads/" + (1e12 + ++PEND_SEQ) + "-" + encodeURIComponent(it.name);
+  const key = CardMarkdown.safeImageTarget(it.ghost);
+  if (it.still && key && !SENT_STILLS.has(key)) SENT_STILLS.set(key, it.still);
+  return it.ghost;
+}
+// a send's words with the files that are still going laid out as the page lays the message
+// out once the files are in (outboxText), their addresses being these
+function pendText(rec, words){
+  const drawn = rec.items.filter(pendDraws);
+  const lines = (list) => list.map(pendAddress);
+  const pics = drawn.filter(it => it.kind === "image"), others = drawn.filter(it => it.kind !== "image");
+  return rec.layout === "phone"
+    ? [lines(pics).join(" "), lines(others).join("\n"), words].filter(Boolean).join("\n\n")
+    : [words, ...lines(drawn)].filter(Boolean).join("\n");
+}
+// the ring, the shade and the marks of the files the row draws, laid over each file in its row
+function pendHolders(msg, rec){
+  const nodes = [...msg.querySelectorAll("img.shot, video, audio, a.attachment-name")];
+  const failed = rec.state === "failed";
+  for (const it of rec.items){
+    if (!pendDraws(it)) continue;
+    let node = nodes.find(one => one.dataset.pend === it.key);
+    if (!node){
+      const key = CardMarkdown.safeImageTarget(pendAddress(it));
+      node = nodes.find(one => (one.getAttribute("src") || one.getAttribute("href")) === key);
+      if (!node) continue;
+      node.dataset.pend = it.key;
+      node.dataset.ghost = key;
+      // nothing of the board's to ask for yet
+      if (node.tagName === "VIDEO" || node.tagName === "AUDIO") node.removeAttribute("src");
+    }
+    const wrap = node.closest(".shotwrap, .attachment");
+    if (!wrap) continue;
+    let sq = wrap.querySelector(":scope > .tsq.over");
+    if (!sq){
+      sq = trayParts(it, true).sq;
+      sq.classList.add("over");
+      if (it.kind === "image" || it.kind === "video") sq.classList.add("drawn");
+      // it holds buttons when a file did not go, which an image's role would hide
+      sq.setAttribute("role", "group");
+      wrap.appendChild(sq);
+    }
+    trayPaint(it, sq, sq.querySelector(".arc"));
+    const out = failed && (it.state === "failed" || it.state === "refused");
+    const acts = !out ? "" : it.state === "failed" && outboxRetriable(rec) ? "retry cross" : "cross";
+    sq.classList.toggle("retry", acts.includes("retry"));
+    answeredActs(sq, "tsqpair", acts);
+  }
+}
+// the row of a send that has not gone, and the message as the page has it once its files are in:
+// the same words and the same files in the same places, under the addresses the board gave the
+// files in the place of the ones the row stood them under. the row is not drawn again for that, nor
+// is its text changed in the air (sentRewording): each file's own address is set where it stands,
+// so the pictures stay as they are, at their size and place, and only the ring and the grey go
+const ANSWERED_FILES = /\/uploads\/\S+/g;
+function pendAlike(row, m){
+  if (!row.dataset.pend || m.pend || !m.op || row.dataset.op !== m.op) return false;
+  const was = row.dataset.text, now = answeredText(m);
+  const had = was.match(ANSWERED_FILES) || [], has = now.match(ANSWERED_FILES) || [];
+  return had.length > 0 && had.length === has.length && was.replace(ANSWERED_FILES, "") === now.replace(ANSWERED_FILES, "");
+}
+function pendLanded(row, m){
+  if (!pendAlike(row, m)) return false;
+  const was = row.dataset.text.match(ANSWERED_FILES), now = answeredText(m).match(ANSWERED_FILES);
+  const nodes = [...row.querySelectorAll("[data-ghost]")];
+  was.forEach((address, i) => {
+    const from = CardMarkdown.safeImageTarget(address), to = CardMarkdown.safeImageTarget(now[i]);
+    for (const node of nodes){
+      if (node.dataset.ghost !== from || !to) continue;
+      node.setAttribute(node.tagName === "A" ? "href" : "src", to);
+      delete node.dataset.ghost;
+      delete node.dataset.pend;
+    }
+  });
+  row.dataset.text = answeredText(m);
+  sentStills(row);
+  return true;
+}
 function answeredPending(msg, rec){
   if (!rec && !msg.dataset.pend) return;
   let files = msg.querySelector(":scope > .answfiles");
@@ -5513,11 +5609,13 @@ function answeredPending(msg, rec){
   if (!rec || (!rec.items.length && rec.state !== "failed")){
     if (files) files.remove();
     if (note) note.remove();
+    for (const holder of [...msg.querySelectorAll(".tsq.over")]) holder.remove();
     delete msg.dataset.pend;
     return;
   }
   msg.dataset.pend = "1";
-  if (!rec.items.length){
+  const squares = rec.items.filter(it => !pendDraws(it));
+  if (!squares.length){
     if (files) files.remove();
     files = null;
   } else if (!files){
@@ -5527,7 +5625,7 @@ function answeredPending(msg, rec){
   if (files){
     const standing = new Map();
     for (const sq of [...files.children]) standing.set(sq.dataset.key, sq);
-    for (const it of rec.items){
+    for (const it of squares){
       let sq = standing.get(it.key);
       if (!sq){
         sq = trayParts(it).sq;
@@ -5537,15 +5635,6 @@ function answeredPending(msg, rec){
         files.appendChild(sq);
       }
       standing.delete(it.key);
-      // the picture the square wore in the tray, as soon as it has one
-      if (it.still && !sq.querySelector(".tsqpic")){
-        const pic = new Image();
-        pic.alt = ""; pic.src = it.still.url; pic.className = "tsqpic";
-        pic.setAttribute("aria-hidden", "true");
-        const face = sq.querySelector(".tsqface");
-        face.insertBefore(pic, face.querySelector(".tsqveil"));
-        sq.classList.add("drawn");
-      }
       trayPaint(it, sq, sq.querySelector(".arc"));
       // a file that did not go: the arrow where the ring was, when sending again can help, and the cross
       const out = rec.state === "failed" && (it.state === "failed" || it.state === "refused");
@@ -5555,6 +5644,7 @@ function answeredPending(msg, rec){
     }
     for (const sq of standing.values()) sq.remove();
   }
+  pendHolders(msg, rec);
   // a message with no file left to show: its mark, and the cross that takes it back
   if (rec.items.length){
     if (note) note.remove();
@@ -5576,7 +5666,8 @@ function stackAnswered(panel, batch){
   const want = batch.filter(m => !sentBlank(m));
   const have = [...stack.children];
   let keep = 0;
-  while (keep < have.length && keep < want.length && have[keep].dataset.text === answeredText(want[keep])) keep++;
+  while (keep < have.length && keep < want.length &&
+         (have[keep].dataset.text === answeredText(want[keep]) || pendLanded(have[keep], want[keep]))) keep++;
   for (let i = have.length - 1; i >= keep; i--) have[i].remove();
   want.forEach((m, i) => {
     let msg = have[i];
@@ -5984,7 +6075,7 @@ function sentTyped(panel){
   for (const row of sentRows(panel)){
     const m = (panel.sentMsgs || []).find(one => one.op && one.op === row.dataset.op);
     if (!m || typeof m.saved !== "string") continue;
-    const typed = answeredText({ text:m.text });
+    const typed = answeredText({ text:m.text, ...(m.pend ? { pend:m.pend } : {}) });
     if (typed === row.dataset.text) continue;
     swaps.push({ row, typed, kept:[...row.childNodes] });
   }
@@ -7221,7 +7312,7 @@ function sentMarks(panel, shown, live){
 // the press on a badge's arrow or cross. the page says what each does to the
 // message it belongs to (sentMarkAct), the panel's own press is not given it
 function sentBadgePress(el, e){
-  const button = e.target && e.target.closest && e.target.closest(".answmark button, .answfiles button, .answup button");
+  const button = e.target && e.target.closest && e.target.closest(".answmark button, .answfiles button, .answup button, .tsq.over button");
   const row = button && button.closest(".answmsg[data-op]");
   if (!row) return;
   e.stopPropagation();
@@ -7445,7 +7536,8 @@ function syncSent(el, batch, arrive){
 // (no motion, a bubble off screen, open, or folding)
 function sentRewording(el, panel){
   const rows = sentRows(panel);
-  if (!(panel.sentMsgs || []).some(m => m.op && rows.some(row => row.dataset.op === m.op && row.dataset.text !== answeredText(m))))
+  if (!(panel.sentMsgs || []).some(m => m.op && rows.some(row => row.dataset.op === m.op && row.dataset.text !== answeredText(m) &&
+                                                          !pendAlike(row, m))))
     return null;
   if (panel.sentReword) panel.sentReword.land(true);
   const flight = [...(el.sentMotions || [])].find(one => one.panel === panel && one.reword);
