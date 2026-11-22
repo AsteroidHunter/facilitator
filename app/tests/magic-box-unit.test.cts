@@ -2910,8 +2910,8 @@ test("an agent's page the board sizes the box to keeps the height it said at the
   view.page.height = 300;   // what it says laid out at the expanded width
   view.expand(false);
   assert.equal(view.page.height, 640, "the box comes back at the height it had");
-  // and a page is never waited for while the box is expanded, whose size is not the page's
-  assert.match(read("card-logic.js"), /if \(hooks\.sized && !view\.big && run && view\.body\.dataset\.kind === "html" && !run\.height/);
+  // and a page is never waited for, expanded or not: until it says its height the box stands at its whole size
+  assert.match(read("card-logic.js"), /view\.waiting = \(\) => \{\s*const img = view\.body\.dataset\.kind === "image"/);
   // the phone's box takes the page's own height too, so it is kept there as well, and
   // the height the page is laid out at (--mb-page) comes back with it
   const { view: phone, body } = expandView({ tall: true });
@@ -2920,6 +2920,44 @@ test("an agent's page the board sizes the box to keeps the height it said at the
   phone.expand(true); phone.page.height = 300; body.style.setProperty("--mb-page", "300px"); phone.expand(false);
   assert.equal(phone.page.height, 640, "the phone's box comes back at the height it had");
   assert.equal(body.style.getPropertyValue("--mb-page"), "640px", "and the page is laid out that tall again");
+});
+
+test("on the Mac an agent's page that has not said its height is shown at once, the box at its whole size", () => {
+  // the box stood hidden for up to a second waiting for the height, which a page made ahead
+  // and shown again could not say from a box out of sight (Chrome lays out no frame there)
+  const { view, body } = expandView({ sized: true });
+  body.dataset.kind = "html";
+  view.page = { height: 0, since: Date.now() };
+  assert.equal(view.waiting(), false, "not waited for");
+  view.page.height = 640;
+  assert.equal(view.waiting(), false);
+  assert.ok(!/PAGE_WAIT|setTimeout\(placed/.test(read("card-logic.js")), "and nothing shows it later");
+});
+
+test("a page says no height while it is not laid out, and says its own as soon as it is", () => {
+  // the height script as the Mac's page has it (MagicBox.pageDoc, PAGE_HEIGHT), run on stand-ins:
+  // a frame out of sight, or one Chrome has not drawn yet since it was made or shown again, has a
+  // root with no box and measures none of the page, only the body's padding (12 here), which the
+  // board took as the page's height and drew the box as a thin bar
+  const doc = api().pageDoc("<p>x</p>", "w", true), from = doc.indexOf("const say = () => {"), last = "document.addEventListener('load', say, true);";
+  const src = "const W = 'w'; " + doc.slice(from, doc.indexOf(last, from) + last.length);
+  const posted: unknown[] = [], loads: (() => void)[] = [];
+  let laid = false;
+  const observed: { fn: (() => void) | null } = { fn: null };
+  class Observer { constructor(fn: () => void) { observed.fn = fn; } observe() {} }
+  const page = { body: {}, addEventListener() {}, documentElement: { getClientRects: () => laid ? [{}] : [] },
+    createRange: () => ({ selectNodeContents() {}, getBoundingClientRect: () => ({ bottom: laid ? 300 : 0 }) }) };
+  const ctx = vm.createContext({ addEventListener: (type: string, fn: () => void) => { if (type === "load") loads.push(fn); },
+    document: page, getComputedStyle: (el: unknown) => el === page.body ? { paddingBottom: "12px" } : {}, scrollY: 0,
+    parent: { postMessage: (m: unknown) => posted.push(m) },
+    window: { ResizeObserver: Observer }, ResizeObserver: Observer } satisfies MagicBoxUnitSandbox);
+  vm.runInContext(src, ctx);
+  loads.forEach(fn => fn());
+  assert.deepEqual(posted, [], "loaded out of sight: nothing said");
+  assert.ok(observed.fn, "and the page is watched for its size");
+  laid = true;
+  observed.fn();
+  assert.deepEqual(posted, ["w 312"], "laid out: its own height, its words and the body's padding under them");
 });
 
 test("Escape typed in an agent's page is said to the board, unless the page answered it itself", () => {

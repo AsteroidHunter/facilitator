@@ -13483,16 +13483,16 @@ function magicView(el, hooks = {}){
     view.page = null;
     if (tries > 3) return;
     const run = view.page = build(html, tries, box);
-    // a board that sizes the box to the page waits a moment for its height
-    // (view.waiting), then shows it at whatever size it has
-    if (hooks.sized) setTimeout(placed, PAGE_WAIT + 50);
+    // a board that sizes the box to the page shows it at once, at its whole
+    // size until the page says its height (view.want, view.waiting)
     view.body.append(run.frame, run.cover);
     fitDesign();
   };
   // a kept page shown again, as the page in the box. the height it last said
   // at the box's width is the box's again (on the phone, laid out that tall),
   // and it says another if the width has changed meanwhile; a page made ahead
-  // has said none yet and is waited for as a new one is
+  // has said none yet and stands at the box's whole size until it does, as a
+  // new one does
   const show = run => {
     kept.delete(run.key);
     hide(run, false);
@@ -13500,7 +13500,6 @@ function magicView(el, hooks = {}){
     view.body.style.removeProperty("--mb-page");
     if (hooks.tall && run.height) view.body.style.setProperty("--mb-page", run.height + "px");
     run.since = Date.now();
-    if (hooks.sized && !run.height) setTimeout(placed, PAGE_WAIT + 50);
     fitDesign();
   };
   // the page a message came from: the one shown, or a kept one
@@ -13515,7 +13514,6 @@ function magicView(el, hooks = {}){
   // hooks.heard(height, width) is told each height it says and the width it
   // was laid out at, and hooks.pageHeight(width) answers with a height already
   // known for the page at a width, which the box takes at once (view.want)
-  const PAGE_WAIT = 1000;
   // hooks.tall: the page says its height, the box takes it as it takes words'
   // (view.want) up to its own most, and the page is laid out that tall,
   // --mb-page on the body (the phone's sheet), so the box scrolls a taller one
@@ -13926,14 +13924,15 @@ function magicView(el, hooks = {}){
     el.style.width = room.width + "px";
     return { height: words.offsetHeight + edges + head };
   };
-  // a picture still on its way, or a page that has not yet said its height on
-  // a board that sizes the box to it: the box is kept hidden, so it never
-  // shows at the wrong size first. a picture whose size is already known
-  // (seen) is shown at once. expanded, the box's size is not the page's, so a
-  // page is never waited for
+  // a picture still on its way: the box is kept hidden, so it never shows at
+  // the wrong size first. a picture whose size is already known (seen) is
+  // shown at once. an agent's page is never waited for: until it says its
+  // height the box stands at its whole size, where a page on its way is seen
+  // to be coming (view.loading). the Mac's box once stood hidden for up to a
+  // second waiting for the height, but Chrome lays out no frame in a box out
+  // of sight, so a page made ahead and shown again could not say it, and the
+  // box only came once the second was up
   view.waiting = () => {
-    const run = view.page;
-    if (hooks.sized && !view.big && run && view.body.dataset.kind === "html" && !run.height && Date.now() - run.since < PAGE_WAIT) return true;
     const img = view.body.dataset.kind === "image" && view.body.querySelector(".mbimg");
     return !!img && (!view.natural || !img.complete && !view.known);
   };
