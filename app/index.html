@@ -9739,6 +9739,7 @@ function magicOff(keep){
   if (!keep) magicMoveStop();
   magicLineStop();
   MB.line.classList.remove("on");
+  MB.keep = 0;
   if (MB.id === null) return;
   MB.id = null; MB.rev = 0; MB.asked++;
   if (MB.words) MB.words.disconnect();
@@ -9752,7 +9753,12 @@ function magicLoad(id, rev, fresh){
   // risen at once
   const held = id === MB.id && MB.el.classList.contains("held");
   const t = id === MB.id && MB.rise.raf ? MB.rise.t : fresh ? 0 : 1;
+  // the agent's next page stands at the height its last page had beside the
+  // card until it says its own (magicPlace). at the whole room's, a short
+  // page's box stood tall for the moment its page took, then shrank
+  const keep = id === MB.id && !MB.view.big && MB.body.dataset.kind === "html" && MB.el.classList.contains("on") ? parseFloat(MB.el.style.height) || 0 : 0;
   magicOff(id === MB.id);
+  MB.keep = keep;
   MB.el.classList.toggle("held", held);
   boxCome(MB, t);
   const asked = ++MB.asked;
@@ -10045,7 +10051,10 @@ function magicPlace(){
   const { S, rect, fit, most } = room;
   if (!most.shown){ MB.el.style.visibility = "hidden"; return; }
   // what it shows asks for, in stage pixels: the view's want (card-logic.js)
-  const at = MagicBox.place(rect, fit, MB.view.want(most, S));
+  // a page that has not said its height yet takes the whole room, unless it is
+  // the card's next page, which stands at the height the last one had (MB.keep)
+  const want = MB.view.want(most, S) || (MB.keep && MB.body.dataset.kind === "html" ? { height: MB.keep } : null);
+  const at = MagicBox.place(rect, fit, want);
   Object.assign(MB.el.style, { left: at.left + "px", top: at.top + "px", width: at.width + "px",
     height: at.height + "px", visibility: MB.view.waiting() ? "hidden" : "" });
   if (MB.el.style.visibility === "hidden") return;
@@ -10144,11 +10153,14 @@ function magicMoveStop(){
 // to draw it at each new size before it showed the board's frame, which with
 // a heavy page dropped half the frames of an expand or a close. held, the
 // page is laid out once as the move sets off, and the body is already its
-// landing size as it is let go, so nothing is laid out again then
+// landing size as it is let go, so nothing is laid out again then. a page
+// still on its way is not held: its ring stands in the middle of the body
+// (magicSign), which held would leave it off the middle of the box all the
+// way, as far as a quarter of the box's width
 function magicFrameHold(on){
   const b = MB.body;
   if (!b) return;
-  if (on && b.querySelector(":scope > .mbframe")){
+  if (on && b.querySelector(":scope > .mbframe") && !MB.el.classList.contains("loading")){
     const cs = getComputedStyle(b);
     Object.assign(b.style, { flex: "none", width: cs.width, height: cs.height });
   } else if (b.style.flex) Object.assign(b.style, { flex: "", width: "", height: "" });
