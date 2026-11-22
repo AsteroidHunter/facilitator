@@ -342,8 +342,9 @@ LIVE_GAP = 1.0                      # seconds a live task may be missing from th
 WAKE_GAP = 60.0                     # seconds a worker may be missing from Claude Code's newest list of live tasks before
                                     # the list is believed: when a waiting worker's last command ends, Claude Code wakes
                                     # it, and its new run is listed only once the wake has read the worker's
-                                    # conversation and waited on the MCP servers; Claude Code gives a wake 60 seconds
-                                    # before it takes it for stuck (its wakeRouter). It only ever makes work count longer
+                                    # conversation and waited, up to 2 seconds, on MCP servers still connecting, and a
+                                    # wake that fails is tried again; Claude Code gives a wake 60 seconds before it
+                                    # takes it for stuck (its wakeRouter). It only ever makes work count longer
 REQUIRES_ACTION = "requires_action"     # Claude Code's main-thread state while a request for a person's OK waits
 SUBAGENT_RUNNING = ("running", "pendingInit")   # what Codex's agentsStates show of a child that is not ended
 SUBAGENT_ENDS_SHOWN = ("completed", "interrupted", "errored", "shutdown", "notFound")   # and of one that is
