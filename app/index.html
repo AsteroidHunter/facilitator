@@ -9784,7 +9784,7 @@ function magicLoad(id, rev, fresh){
 function magicFetch(id, rev){
   const have = MB.bodies.get(id);
   if (have && have.rev === rev) return have.wait;
-  const ask = { rev, box: null, share: 0 };
+  const ask = { rev, box: null, share: null };
   // the share of the text in so far is the loading ring's, while the box is this card's
   const body = magicBodyRead("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store" }, share => {
     ask.share = share;

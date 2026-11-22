@@ -13545,7 +13545,9 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     empty();
     view.body.style.removeProperty("--mb-page");
     view.page = null;
-    if (tries > 3) return;
+    // a page taken down after its tries is no longer on its way: the board stops
+    // showing it as coming (hooks.loaded), so no ring turns on the empty box
+    if (tries > 3){ if (hooks.loaded) hooks.loaded(); return; }
     const run = view.page = build(html, tries, box);
     // a board that sizes the box to the page waits a moment for its height
     // (view.waiting), then shows it at whatever size it has

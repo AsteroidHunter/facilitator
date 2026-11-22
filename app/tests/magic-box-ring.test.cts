@@ -142,9 +142,11 @@ type Fake = { tag: string; className: string; classes: Set<string>; style: { pro
   classList: { toggle(c: string, on?: boolean): boolean; contains(c: string): boolean; add(c: string): void; remove(c: string): void };
   setAttribute(k: string, v: string): void; addEventListener(): void; querySelector(s: string): Fake | null; appendChild(n: Fake): void; append(...n: Fake[]): void; remove(): void; isConnected: boolean;
   contentWindow?: { id: number; postMessage(): void }; clientWidth?: number };
-function ringView() {
+function ringView(more: { loaded?: () => void } = {}) {
   let onMessage: ((e: { source: unknown; data: unknown }) => void) | null = null;
   let frames = 0;
+  // the timers the view sets, held to be run by a test (a page's half second to say its word)
+  const timers: [() => void, number][] = [];
   const node = (tag: string, cls = ""): Fake => {
     const classes = new Set(cls.split(" ").filter(Boolean));
     const n: Fake = { tag, className: cls, classes, innerHTML: "", dataset: {}, attrs: {}, childNodes: [], isConnected: true,
@@ -161,15 +163,19 @@ function ringView() {
   Object.defineProperty(body, "textContent", { set() { body.childNodes = []; }, get() { return ""; } });
   const el = node("div", "magicbox");
   const ctx = vm.createContext({ MagicBox, getComputedStyle: () => ({ getPropertyValue: () => "0" }), document: { body: node("body"), activeElement: null },
-    setTimeout() {}, Date, navigator: {}, fetch: () => new Promise(() => {}), h: node, JSON, Number, Math, String,
+    setTimeout: (f: () => void, ms: number) => { timers.push([f, ms]); }, Date, navigator: {}, fetch: () => new Promise(() => {}), h: node, JSON, Number, Math, String,
     addEventListener: (type: string, f: typeof onMessage) => { if (type === "message") onMessage = f; } });
   vm.runInContext(LOGIC.match(/function magicView\(el, hooks = \{\}\)\{[\s\S]*?\n  return view;\n\}/)![0] + ";this.magicView = magicView;" +
     LOGIC.match(/const MAGIC_RING = [\s\S]*?\nfunction magicSign\([\s\S]*?\n\}\n/)![0] + ";this.magicSign = magicSign;", ctx);
   Object.assign(el, { querySelector: (s: string) => s === ".mbbody" ? body : null, lastElementChild: null });
-  const made = ctx.magicView(el, { placed() {}, keep: 2, keepLoaded: true });
+  const made = ctx.magicView(el, { placed() {}, keep: 2, keepLoaded: true, ...more });
   // the page says it has loaded, as its holder and the page tell the board
   const load = (run: { frame: Fake; word: string }) => { onMessage!({ source: run.frame.contentWindow, data: true }); onMessage!({ source: run.frame.contentWindow, data: run.word }); };
-  return { view: made, el, body, sign: (on: boolean, share: number | null) => ctx.magicSign(made, on, share), load };
+  // only its holder says it loaded: the page's word never follows
+  const bare = (run: { frame: Fake }) => onMessage!({ source: run.frame.contentWindow, data: true });
+  // the timers set for a time, run and let go
+  const run = (ms: number) => { for (const t of timers.splice(0).filter(([, at]) => at === ms)) t[0](); };
+  return { view: made, el, body, sign: (on: boolean, share: number | null) => ctx.magicSign(made, on, share), load, bare, run };
 }
 
 test("what the box waits for: its text, then its page, and nothing once the page has said it loaded", () => {
@@ -248,6 +254,31 @@ test("the view keeps the ring as it empties the box, whatever the box holds next
   assert.deepEqual(k.body.childNodes, [ring], "cleared, only the ring is left, and it is hidden by the box's class");
   k.sign(true, null);
   assert.equal(k.el.classes.has("loading"), false);
+});
+
+test("a page taken down after its tries is no longer on its way: the board is told, so no ring turns on the empty box", () => {
+  let told = 0;
+  const k = ringView({ loaded: () => { told++; k.sign(true, null); } });
+  k.view.draw({ kind: "html", box: "m1", rev: 1, html: "<p>a</p>" });
+  k.sign(true, null);
+  assert.deepEqual([k.view.stage(), (k.view.ring as Fake).classes.has("turn")], ["start", true]);
+  // each load its word does not follow makes the page afresh, three more times, then takes it down
+  for (let tries = 0; tries <= 3; tries++) {
+    k.bare(k.view.page);
+    k.run(500);
+    assert.equal(told, tries < 3 ? 0 : 1, "told only once it is taken down");
+  }
+  assert.equal(k.view.page, null);
+  assert.equal(k.view.stage(), "");
+  assert.equal(k.el.classes.has("loading"), false, "the ring goes with the page");
+});
+
+test("a share not yet known turns the ring: before the answer has begun to come, and once the text is in while the box still waits", () => {
+  // both pages start a fetch's share as unknown, so a slow first byte turns the ring, never an empty still one
+  assert.match(read("index.html"), /const ask = \{ rev, box: null, share: null \};/);
+  assert.match(read("m.html"), /const ask = \{ asked: rev, rev, box: null, seen: null, share: null \};/);
+  // the phone's text asked again after a download broke off is in before the box is drawn: the ring turns meanwhile
+  assert.match(read("m.html"), /Object\.assign\(ask, \{ rev: box\.rev, box, seen \}\);\n(\s*\/\/.*\n)*\s*if \(PB\.id === id\) phoneMagicLoading\(\);\n\s*return ask;/);
 });
 
 // ---- the look ------------------------------------------------------------------------------

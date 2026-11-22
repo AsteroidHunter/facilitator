@@ -205,7 +205,7 @@ function phoneMagicFetch(id: string, rev: number){
   const have = PB.bodies.get(id);
   if (have && (have.asked === rev || have.rev === rev)) return have.wait!;
   if (have) phoneMagicForget(have);
-  const ask: MagicFetch = { asked: rev, rev, box: null, seen: null, share: 0 };
+  const ask: MagicFetch = { asked: rev, rev, box: null, seen: null, share: null };
   // the share of the text in so far is the loading ring's, while the box is this card's
   const body = magicBodyRead("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store", credentials: "same-origin" }, share => {
     ask.share = share;
@@ -219,6 +219,9 @@ function phoneMagicFetch(id: string, rev: number){
     const seen = box.kind === "image" && box.src ? await phoneMagicPicture(box.src) : null;
     if (PB.bodies.get(id) !== ask) return null;
     Object.assign(ask, { rev: box.rev, box, seen });
+    // the text is in: a box still held for it (one asked again after a download
+    // broke off) turns its ring until it is drawn, never standing full and still
+    if (PB.id === id) phoneMagicLoading();
     return ask;
   });
   PB.bodies.set(id, ask);

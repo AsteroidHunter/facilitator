@@ -4894,7 +4894,7 @@ function magicLoad(id: string, rev: number, fresh: boolean){
 function magicFetch(id: string, rev: number){
   const have = MB.bodies.get(id);
   if (have && have.rev === rev) return have.wait!;
-  const ask: MacMagicFetch = { rev, box: null, share: 0 };
+  const ask: MacMagicFetch = { rev, box: null, share: null };
   // the share of the text in so far is the loading ring's, while the box is this card's
   const body = magicBodyRead("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store" }, share => {
     ask.share = share;

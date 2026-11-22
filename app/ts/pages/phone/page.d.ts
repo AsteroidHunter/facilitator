@@ -47,7 +47,8 @@ interface MagicFetch {
   seen: MagicPicture | null;
   wait?: Promise<MagicFetch | null>;
   // how much of the text is in, 0 to 1, for the loading ring (magicBodyRead), or null
-  // when the board named no size for it
+  // while that is not known: before the answer has begun to come, or when the board
+  // named no size for it (the ring turns, as a ring waiting to start does)
   share: number | null;
 }
 
