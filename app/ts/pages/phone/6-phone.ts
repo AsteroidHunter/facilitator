@@ -403,7 +403,7 @@ function makeBox(b: PhoneBox){
   histDown.innerHTML = chevSVG("");
   histDown.disabled = true;
   const histPos = h("span", "histpos");
-  histctl.append(histUp, histDown, histPos);
+  histctl.append(histPos, histDown, histUp);
   histUp.addEventListener("click", () => histStep(b.id, 1));
   histDown.addEventListener("click", () => histStep(b.id, -1));
   const arc = h("button", "arcbtn");
@@ -413,14 +413,14 @@ function makeBox(b: PhoneBox){
   const x = h("button", "xbtn");
   x.type = "button"; x.title = "done (an empty card is removed instead)\n" + SECTION_KEY_HINTS.done; x.setAttribute("aria-label", "done");
   x.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(x)) closeCard(b.id); });
-  // the sun on the moon's left, so all four read in the order of the sections
+  // the bar reads, from its left edge, the cross, the moon, the cloud and the sun,
+  // then the reply history at the right end; the keyboard goes in that order
   const sun = sunChip("sunbtn", b.id);
   const dock = dockChip("dockbtn", b.id);
-  topbar.append(histctl, sun, dock, arc, x);
-  // the working spinner follows the sun, and the bar's grid seats it in the
-  // sun's own cell; apply() turns it on with the ticket's own green
+  // the working spinner follows the four chips, and the bar's grid seats it in its
+  // own section's cell; apply() turns it on with the ticket's own green
   const cardSpin = makeCardSpinner();
-  topbar.insertBefore(cardSpin, arc);
+  topbar.append(x, arc, dock, sun, cardSpin, histctl);
   box.appendChild(topbar);
 
   const head = h("div", "head");

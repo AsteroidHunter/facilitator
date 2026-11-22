@@ -2827,13 +2827,12 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     histctl.setAttribute("aria-hidden", hasHistory ? "false" : "true");
     histUp.disabled = !hasHistory;
     histDown.disabled = true;
-    histctl.append(histUp, histDown, histPos);
+    histctl.append(histPos, histDown, histUp);
     histUp.addEventListener("click", () => histStep(b.id, 1));
     histDown.addEventListener("click", () => histStep(b.id, -1));
     // the working spinner is placed with the chips below, in the sun's square.
     // apply() turns it on with the ticket's own green
     const cardSpin = makeCardSpinner();
-    topbar.appendChild(histctl);
     box.appendChild(topbar);
 
     const head = h("div", "head");
@@ -2868,18 +2867,19 @@ function makeBox(b: BoardBox, i: number, state: BoardReading){
     arc.dataset.tip = SECTION_CHIP_TIPS.deferred;
     arc.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
     arc.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(arc)) toggleFlag(b.id, "park"); });
-    // the chip stands before the cross in the bar, the order the two corners
-    // held: defer on the left of close
-    topbar.insertBefore(arc, x);
-    // and the sun before the moon, so the four read doing, docked, deferred, done
-    // left to right, the order of the four sections
-    const sun = sunChip("sunbtn", b.id);
-    topbar.insertBefore(sun, arc);
+    // the bar reads, from its left edge, the cross, the moon, the cloud and the
+    // sun, the four sections in order from the last to the first, then the reply
+    // history at the right end; the keyboard goes through them in that order
+    topbar.appendChild(arc);
     const dock = dockChip("dockbtn", b.id);
-    topbar.insertBefore(dock, arc);
-    // the working spinner follows the sun, and the bar's grid seats it in the
-    // sun's own cell
-    topbar.insertBefore(cardSpin, arc);
+    topbar.appendChild(dock);
+    const sun = sunChip("sunbtn", b.id);
+    topbar.appendChild(sun);
+    // the working spinner follows the four, and the bar's grid seats it in its
+    // own section's cell
+    topbar.appendChild(cardSpin);
+    // the reply history is the last of the bar, at its right end
+    topbar.appendChild(histctl);
     box.appendChild(head);
 
 

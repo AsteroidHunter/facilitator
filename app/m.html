@@ -777,8 +777,8 @@
   #home .tk-opt{position:relative}
   #home .tk-opt::after{content:""; position:absolute; left:0; right:0; top:calc(-9 * var(--u)); bottom:calc(-9 * var(--u))}
 
-  /* the card's own top bar: the reply history on the left, the sun, the defer
-     chip and the done cross on the right, over the hairline the desktop bar wears.
+  /* the card's own top bar: the done cross, the defer chip, the cloud and the sun on
+     the left and the reply history on the right, over the hairline the desktop bar wears.
      the top row's own names, for this page only. every element on the row, the
      two arrows and the four chips, stands in a square --bar-sq, a seat sized
      for a finger, and the sun, the cloud, the moon and the cross draw their marks across
@@ -786,29 +786,30 @@
      (card-tokens.css, with --cross-t, the cross's thickness, and --cardspin-s,
      the spinner's own size). --bar-gap is the gap between neighbouring
      squares, its own value and never worked out from the square: with the squares
-     it makes one even step from each mark's seat to the next, and card-tokens.css
-     moves the cloud's and the moon's seats by how far their ink's centre of mass
-     lies from their middle, so the four marks' centres of mass are an even step
-     apart. --bar-tail is how far the cross's square ends short of the bar's right edge */
+     it makes one step from each seat to the next, and card-tokens.css turns that
+     step into --gap-ink, the one gap between the drawn edges of neighbouring marks.
+     --bar-tail is how far the cross's square starts in from the bar's left edge */
   :root, #page{--bar-sq:calc(28 * var(--u)); --bar-gap:calc(5.63 * var(--u)); --bar-tail:calc(6 * var(--u))}
-  /* the bar is a grid of five columns, the history control and then the four
-     chips, so the working spinner can stand in the sun's own cell and share its
-     centre by construction. the first column takes the room that is left,
-     which is what holds the chips against the right end */
+  /* the bar is a grid of five columns, the four chips (cross, moon, cloud, sun) and
+     then the history control, so the working spinner can stand in its own section's
+     cell and share its centre by construction. the last column takes the room that is
+     left, which is what holds the arrows against the right end */
   .topbar{
     --hist-cell:var(--bar-sq);
     display:grid; align-items:center; flex:none; position:relative;
-    grid-template-columns:minmax(0, 1fr) repeat(4, var(--bar-sq));
+    grid-template-columns:repeat(4, auto) minmax(0, 1fr);
     grid-template-rows:minmax(0, 1fr);
-    grid-template-areas:"hist sun dock moon cross";
-    column-gap:var(--bar-gap);
-    height:var(--cardbar-h); padding:0 var(--bar-tail) 0 calc(var(--pad-x)*2/3);
+    grid-template-areas:"cross moon dock sun hist";
+    column-gap:0;
+    --gap-ink:calc(var(--bar-sq) + var(--bar-gap) + var(--clock-k) * var(--mark-u));
+    height:var(--cardbar-h);
+    padding:0 calc(var(--pad-x)*2/3) 0 calc(var(--bar-tail) + var(--bar-sq) / 2 - var(--bar-mark) * var(--cross-ink) - var(--half));
     background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line);
   }
   /* the history control keeps its own width on a card with nothing older, and
      only its marks go. the seats and the chevrons are sized by --hist-cell,
      --hist-glyph-w and --hist-glyph-h */
-  .histctl{grid-area:hist; justify-self:start; min-width:0; display:flex; align-items:center; gap:0;
+  .histctl{grid-area:hist; justify-self:end; min-width:0; display:flex; align-items:center; gap:0;
     font:calc(11.5 * var(--u)) var(--mono); color:var(--sub); white-space:nowrap; visibility:hidden}
   .box.hashist .histctl{visibility:visible}
   .histbtn .chev{width:var(--hist-glyph-w); height:var(--hist-glyph-h)}
@@ -818,12 +819,12 @@
   .histbtn:disabled{opacity:.28}
   .histbtn.older svg{transform:rotate(0deg)}
   .histbtn.newer svg{transform:rotate(180deg)}
-  .histpos{margin-left:calc(4 * var(--u))}
+  .histpos{margin-right:calc(4 * var(--u))}
   .histpos:empty{display:none}
   /* the four chips wear the desktop's mark, --bar-mark, on a seat of --bar-sq,
      the seat being what a finger needs; the mark, the ink and the press are the
-     desktop's. each chip has its own column of the bar's grid, sun, cloud, moon
-     then cross. the marks are sized by the rule below, which wins over the
+     desktop's. each chip has its own column of the bar's grid, cross, moon, cloud
+     then sun from the left edge. the marks are sized by the rule below, which wins over the
      width and height the svg carries as attributes: the sun's come from the
      shared card-logic.js, where the small cards size the same glyph by them,
      and the moon's are not written at all */
@@ -3115,7 +3116,7 @@ function makeBox(b){
   histDown.innerHTML = chevSVG("");
   histDown.disabled = true;
   const histPos = h("span", "histpos");
-  histctl.append(histUp, histDown, histPos);
+  histctl.append(histPos, histDown, histUp);
   histUp.addEventListener("click", () => histStep(b.id, 1));
   histDown.addEventListener("click", () => histStep(b.id, -1));
   const arc = h("button", "arcbtn");
@@ -3125,14 +3126,14 @@ function makeBox(b){
   const x = h("button", "xbtn");
   x.type = "button"; x.title = "done (an empty card is removed instead)\n" + SECTION_KEY_HINTS.done; x.setAttribute("aria-label", "done");
   x.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(x)) closeCard(b.id); });
-  // the sun on the moon's left, so all four read in the order of the sections
+  // the bar reads, from its left edge, the cross, the moon, the cloud and the sun,
+  // then the reply history at the right end; the keyboard goes in that order
   const sun = sunChip("sunbtn", b.id);
   const dock = dockChip("dockbtn", b.id);
-  topbar.append(histctl, sun, dock, arc, x);
-  // the working spinner follows the sun, and the bar's grid seats it in the
-  // sun's own cell; apply() turns it on with the ticket's own green
+  // the working spinner follows the four chips, and the bar's grid seats it in its
+  // own section's cell; apply() turns it on with the ticket's own green
   const cardSpin = makeCardSpinner();
-  topbar.insertBefore(cardSpin, arc);
+  topbar.append(x, arc, dock, sun, cardSpin, histctl);
   box.appendChild(topbar);
 
   const head = h("div", "head");

@@ -640,8 +640,9 @@
   body.focus .box.sel{position:static; animation:none}
 
   /* ---- the card's own top bar -------------------------------------------- */
-  /* a thin band across the head of the card, carrying reply history, the sun,
-     the defer chip and the close cross. it replaces the path line that used to
+  /* a thin band across the head of the card, carrying the close cross, the defer
+     chip, the cloud and the sun from its left edge, and the reply history at its
+     right end. it replaces the path line that used to
      stand here: no filepath is printed on a card any more.
      the card's own tokens, --cardbar-h, --sq, --press, --gentle and
      --sunk-deep, are shared with the phone page and live in card-tokens.css
@@ -658,10 +659,10 @@
      gaps. the chips' gap was 1px for the 10px marks; the marks are drawn 1.2
      times larger now, which took the air between them down by about 2px. 3px
      gave that back, and the 6px gives the marks more room than they had.
-     --bar-lead is how far in the first arrow's square
-     starts, and --bar-tail how far the cross's square ends short of the bar's
-     right edge; with the arrows' gap they hold those marks on the pixel they
-     already stood on, and the cross keeps its place at the right.
+     --bar-lead is how far in the up arrow's square
+     ends short of the pad-x that holds the arrows at the right end, and --bar-tail how far the cross's
+     square starts in from the bar's left edge; with the arrows' gap they hold those marks on the
+     pixels they stood on, turned over, and the cross keeps its place, now at the left.
      --histpos-room is what the "n of m" count keeps ahead of it beyond the
      arrows' gap, and --pathline-h the height of the path line the bar replaced,
      which the bar's bottom margin hands back */
@@ -671,17 +672,20 @@
     --histpos-room:2px; --pathline-h:15px;
   }
   .topbar{display:none}
-  /* the bar is a grid of five columns, the history control and then the four
-     chips, so the working spinner can stand in the sun's own cell and share its
-     centre by construction. the first column takes the room that is left, which
-     is what holds the chips against the right end */
+  /* the bar is a grid of five columns, the four chips (cross, moon, cloud, sun) and
+     then the history control, so the working spinner can stand in its own section's
+     cell and share its centre by construction. the last column takes the room that is
+     left, which is what holds the arrows against the right end. each chip's column is as
+     wide as its seat and its margins, which hold every drawn gap in the row at --gap-ink
+     (card-tokens.css), so --gap-ink is the one gap and the grid has none of its own */
   body.focus .box.sel .topbar{
     --hist-cell:var(--bar-sq);
     display:grid; align-items:center; flex:none; position:relative;
-    grid-template-columns:minmax(0, 1fr) repeat(4, var(--bar-sq));
+    grid-template-columns:repeat(4, auto) minmax(0, 1fr);
     grid-template-rows:minmax(0, 1fr);
-    grid-template-areas:"hist sun dock moon cross";
-    column-gap:var(--bar-gap-chips);
+    grid-template-areas:"cross moon dock sun hist";
+    column-gap:0;
+    --gap-ink:calc(var(--bar-sq) + var(--bar-gap-chips) + var(--clock-k) * var(--mark-u));
     height:var(--cardbar-h);
     /* the bar runs edge to edge: the negative side and top margins eat the
        pane's own padding and the pane's rounded corners clip the two ends.
@@ -690,7 +694,7 @@
        so the title, the answer and the composer keep the y they had */
     margin:calc(var(--ch)*-0.022) calc(var(--pad-x)*-1)
            calc(var(--ch)*0.022 + var(--pathline-h) - var(--cardbar-h));
-    padding:0 var(--bar-tail) 0 var(--pad-x);
+    padding:0 var(--pad-x) 0 calc(var(--bar-tail) + var(--bar-sq) / 2 - var(--bar-mark) * var(--cross-ink) - var(--half));
     background:var(--card);
     /* the divider where the bar meets the card body: the board's own hairline
        ink, the same --line the composer draws its top edge in. an inset shadow
@@ -711,10 +715,10 @@
      bar's own left edge. they arrive with the composer's send arrow's
      opacity-and-scale fade and are inert before then */
   body.focus .box.sel .histctl{
-    grid-area:hist; justify-self:start; min-width:0;
-    display:flex; align-items:center; gap:var(--bar-gap-hist); padding-left:var(--bar-lead);
+    grid-area:hist; justify-self:end; min-width:0;
+    display:flex; align-items:center; gap:var(--bar-gap-hist); padding-right:var(--bar-lead);
     font:11.5px var(--mono); color:var(--sub); white-space:nowrap;
-    visibility:hidden; opacity:0; transform:scale(.5); transform-origin:left center;
+    visibility:hidden; opacity:0; transform:scale(.5); transform-origin:right center;
     pointer-events:none;
     transition:opacity .26s var(--gentle), transform .26s var(--gentle),
                visibility 0s linear .26s;
@@ -733,7 +737,7 @@
   body.focus .box.sel .histbtn.older .histchev{transform:rotate(0deg)}
   body.focus .box.sel .histbtn.newer .histchev{transform:rotate(180deg)}
   body.focus .box.sel .histchev{display:block; flex:none; width:var(--hist-glyph-w); height:var(--hist-glyph-h)}
-  body.focus .box.sel .histpos{margin-left:var(--histpos-room)}
+  body.focus .box.sel .histpos{margin-right:var(--histpos-room)}
   body.focus .box.sel .histpos:empty{display:none}
 
   /* Dormant styles for the commented worktree selector remain beside its old
@@ -7713,13 +7717,12 @@ function makeBox(b, i, state){
     histctl.setAttribute("aria-hidden", hasHistory ? "false" : "true");
     histUp.disabled = !hasHistory;
     histDown.disabled = true;
-    histctl.append(histUp, histDown, histPos);
+    histctl.append(histPos, histDown, histUp);
     histUp.addEventListener("click", () => histStep(b.id, 1));
     histDown.addEventListener("click", () => histStep(b.id, -1));
     // the working spinner is placed with the chips below, in the sun's square.
     // apply() turns it on with the ticket's own green
     const cardSpin = makeCardSpinner();
-    topbar.appendChild(histctl);
     box.appendChild(topbar);
 
     const head = h("div", "head");
@@ -7754,18 +7757,19 @@ function makeBox(b, i, state){
     arc.dataset.tip = SECTION_CHIP_TIPS.deferred;
     arc.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
     arc.addEventListener("click", e => { e.stopPropagation(); if (!chipOff(arc)) toggleFlag(b.id, "park"); });
-    // the chip stands before the cross in the bar, the order the two corners
-    // held: defer on the left of close
-    topbar.insertBefore(arc, x);
-    // and the sun before the moon, so the four read doing, docked, deferred, done
-    // left to right, the order of the four sections
-    const sun = sunChip("sunbtn", b.id);
-    topbar.insertBefore(sun, arc);
+    // the bar reads, from its left edge, the cross, the moon, the cloud and the
+    // sun, the four sections in order from the last to the first, then the reply
+    // history at the right end; the keyboard goes through them in that order
+    topbar.appendChild(arc);
     const dock = dockChip("dockbtn", b.id);
-    topbar.insertBefore(dock, arc);
-    // the working spinner follows the sun, and the bar's grid seats it in the
-    // sun's own cell
-    topbar.insertBefore(cardSpin, arc);
+    topbar.appendChild(dock);
+    const sun = sunChip("sunbtn", b.id);
+    topbar.appendChild(sun);
+    // the working spinner follows the four, and the bar's grid seats it in its
+    // own section's cell
+    topbar.appendChild(cardSpin);
+    // the reply history is the last of the bar, at its right end
+    topbar.appendChild(histctl);
     box.appendChild(head);
 
 
