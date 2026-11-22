@@ -1509,8 +1509,10 @@ test("the Mac's box is as it was: a page drawn is made at once, and one still lo
   assert.equal(k.made.length, 1, "a page drawn waited to be made");
   k.view.draw({ box: "m2", rev: 1, kind: "text", text: "words" });
   assert.deepEqual(Array.from(k.view.kept(), r => [r.key, r.said]), [["m1:1", false]]);
-  // the Mac's own call, as index.html makes it, passes no hold
-  assert.doesNotMatch(read("index.html"), /\.view!?\.draw\([^)]*,\s*true\)/);
+  // the Mac's own call, as index.html makes it, passes no hold: but for the one box drawn before its text is
+  // in, which holds no page to make and shows the loading ring (magicLoad)
+  assert.deepEqual(read("index.html").match(/\.view!?\.draw\([^)]*,\s*true\)/g),
+    ['.view.draw({ kind: "html", box: id, rev, widget: magic.widget }, null, true)']);
   assert.doesNotMatch(read("index.html"), /keepLoaded/);
 });
 
@@ -1912,6 +1914,10 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
     listMoving: () => drawer.runs.length > 0, runMenu() {},
     fitList: now => { if (now){ ctx.listDrop = classes.has("boxface") ? 90 : 120; ctx.listLift = classes.has("boxface") ? 4 : 10; } }, poll() {},
     fetch: url => { calls.push(url); return new Promise(() => {}); },
+    // the page's reading of a box's text and its ring (card-logic.js's magicBodyRead and magicSign, tested in
+    // magic-box-ring.test.cts): here the text read whole from the stand-in fetch, and a ring that is the box's loading class
+    magicBodyRead: (url: string) => ctx.fetch(url).then((r: any) => r.ok ? r.json() : null).catch(() => null),
+    magicSign: (view: MagicBoxUnitPhoneView, on: boolean) => { if (on && view.loading()) boxClasses.add("loading"); else boxClasses.delete("loading"); },
     apply: () => calls.push("apply"), select: () => calls.push("select"), deselect: () => calls.push("deselect"),
     openDrawer: () => calls.push("list"), listSlack: () => ctx.spareRoom ?? 7, drawerPane: () => null,
     // the page's building of the cards near the one on show: here the card on

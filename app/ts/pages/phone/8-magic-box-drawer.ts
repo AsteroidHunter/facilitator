@@ -189,12 +189,13 @@ for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"] as con
   if (phoneMagicSettle) phoneMagicSoon(type === "touchend" && phoneMagicOut());
 }, { capture: true, passive: true });
 // the box showing its page is on its way: its body wears the board's paper with
-// a soft light running across it (#mbface.loading, m.html) until the page has
+// a small ring in the middle (#mbface.loading, magicSign) until the page has
 // loaded, so a box brought out before its page is made, or while it loads, is
-// seen to be coming and never stands blank
+// seen to be coming and never stands blank. the ring fills as the page's text
+// comes from the board (its fetch's share), then turns while the page starts
 function phoneMagicLoading(){
-  if (PB.drawn && PB.view.loading()) PB.el.classList.add("loading");
-  else PB.el.classList.remove("loading");
+  const ask = PB.id === null ? null : PB.bodies.get(PB.id);
+  magicSign(PB.view, PB.drawn, ask && !ask.box ? ask.share : null);
 }
 // what a card's box holds, fetched once for each revision and kept, with its
 // picture fetched and decoded before the box counts as in. a newer revision
@@ -204,17 +205,27 @@ function phoneMagicFetch(id: string, rev: number){
   const have = PB.bodies.get(id);
   if (have && (have.asked === rev || have.rev === rev)) return have.wait!;
   if (have) phoneMagicForget(have);
-  const ask: MagicFetch = { asked: rev, rev, box: null, seen: null };
-  ask.wait = fetch("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store", credentials: "same-origin" })
-    .then<MagicBody | null>(r => r.ok ? r.json() : null).catch((): null => null).then(async box => {
-      if (PB.bodies.get(id) !== ask) return null;
-      if (!box){ PB.bodies.delete(id); return null; }
-      const seen = box.kind === "image" && box.src ? await phoneMagicPicture(box.src) : null;
-      if (PB.bodies.get(id) !== ask) return null;
-      Object.assign(ask, { rev: box.rev, box, seen });
-      return ask;
-    });
+  const ask: MagicFetch = { asked: rev, rev, box: null, seen: null, share: null };
+  // the share of the text in so far is the loading ring's, while the box is this card's
+  const body = magicBodyRead("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store", credentials: "same-origin" }, share => {
+    ask.share = share;
+    if (PB.id === id && PB.bodies.get(id) === ask) phoneMagicLoading();
+  });
+  ask.wait = body.then(async box => {
+    if (PB.bodies.get(id) !== ask) return null;
+    // nothing came: the ring stops at no share it reached and turns until the
+    // board is asked again
+    if (!box){ PB.bodies.delete(id); if (PB.id === id) phoneMagicLoading(); return null; }
+    const seen = box.kind === "image" && box.src ? await phoneMagicPicture(box.src) : null;
+    if (PB.bodies.get(id) !== ask) return null;
+    Object.assign(ask, { rev: box.rev, box, seen });
+    // the text is in: a box still held for it (one asked again after a download
+    // broke off) turns its ring until it is drawn, never standing full and still
+    if (PB.id === id) phoneMagicLoading();
+    return ask;
+  });
   PB.bodies.set(id, ask);
+  if (PB.id === id) phoneMagicLoading();
   return ask.wait;
 }
 // a box's picture loaded, decoded and its size read, so the box takes its shape

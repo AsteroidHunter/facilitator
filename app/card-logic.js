@@ -3126,8 +3126,10 @@ function legacyDoingOrder(a, b, newest){
 // the order the board's record gives, narrowed to the page's own scope (poolScope),
 // which leaves the order of the cards it keeps as it was: Doing runs new cards, then
 // each card with a question card waiting on the reader, its question cards under it, then the
-// waiting group and the rest as they stood, a card whose questions are all answered
-// standing among them with its question cards under it. held: the
+// waiting group and the rest as they stood, a card whose questions are all answered or
+// settled (its agent has marked them as needing nothing of the reader, so they read as at rest,
+// grey, and wait on nobody) standing among them with its question cards under it, and a
+// green one at the foot of Doing as any green card is. held: the
 // cards that sort in Doing as they stood when they were sent on, each by its
 // copy from that moment, while the rest sort as they are
 function sortedPool(state, held = null){
@@ -3216,7 +3218,8 @@ function questionRows(pool){
     const parent = kids.get(b.id);
     const next = pool[i + 1];
     // a question the reader has answered (grey, or green while the agent works on it) is a short row,
-    // as a pinned one; one still waiting on the reader stays a full ticket
+    // as a pinned one, and a settled one, which reads grey, is too; one still waiting on the reader
+    // stays a full ticket
     const state = queueState(b);
     if (parent !== undefined)
       rows.set(b.id, { last: !next || kids.get(next.id) !== parent, short: state === "queued" || state === "working" });
@@ -9779,14 +9782,15 @@ function holdSendsPass(state, asked){
     // of the same cards carries none, and a hold is never judged by a word its reading did not bring
     if (hold.boxRef !== b){
       if (!hold.out.size && asked >= hold.guard){ delete sendHolds[id]; continue; }   // the board's word, asked for after it had the message
-      hold.truth = { state: b.state, pending: b.pending, ball: b.ball, ts: b.ts };
+      hold.truth = { state: b.state, pending: b.pending, ball: b.ball, ts: b.ts, settled: b.settled };
       hold.seen = asked;
       const shown = cardState(b);
-      hold.grey = shown === "yours" || shown === "new";
+      hold.grey = shown === "yours" || shown === "new" || !!b.settled;
     }
     if (hold.grey){
       b.state = "queued";
       b.ball = "me";
+      delete b.settled;   // the reader's words end a question card's settled mark, as the board's send does
       if (!(b.pending > 0)) b.pending = 1;   // the board counts the message it is holding for the agent
       b.ts = Math.max(b.ts || 0, hold.stamp);   // and stamps the card with the moment of the send
     }
@@ -9820,6 +9824,7 @@ function sendHoldDone(id, op, landed){
   const b = hold.boxRef;
   if (b && hold.grey && hold.truth){
     b.state = hold.truth.state; b.pending = hold.truth.pending; b.ball = hold.truth.ball; b.ts = hold.truth.ts;
+    if (hold.truth.settled) b.settled = hold.truth.settled;
   }
   sendHoldRepaint();
 }
@@ -10962,12 +10967,51 @@ function spinStamp(rows = document.querySelectorAll("#tiklist .trow.working"),
 // are written straight away, as the frames always were
 const SPIN_FADE_MS = 260;   // card-tokens.css --spin-fade
 const spinSwaps = new Map();   // spinner -> the text it takes when it has faded out
+// the marks of the card's top bar slide, they never jump, when the room the clock takes changes: it comes
+// in the seat of the mark it replaces, which is wider, goes again, or gains a digit at ten hours, and
+// the bar's grid moves every mark on its right by the difference. each mark is put back where it was
+// drawn, by its own translate (the independent property, so no transform is written), and eased to where
+// the grid has put it, over TOP_SLIDE_MS on the --gentle curve of card-tokens.css. a mark already sliding
+// starts from where it is drawn, so a second change turns it round without a jump. the marks on the
+// clock's left do not move, so they are not touched, and in Doing, where the clock is in the last seat,
+// the arrows are what stands on its right and they are held at the end of the bar. reduced motion gets
+// the jump. the pages draw the marks in the bar's own children: the cross, the moon, the cloud and the sun
+const TOP_SLIDE_MS = 440;
+const TOP_SLIDE_EASE = "cubic-bezier(.42,.06,.38,1)";
+const TOP_MARKS = ":scope > .xbtn, :scope > .arcbtn, :scope > .dockbtn, :scope > .sunbtn";
+const topSlides = new Map();   // mark -> the slide it is running
+function slideTopMarks(spin, change){
+  const bar = typeof spin.closest === "function" ? spin.closest(".topbar") : null;
+  const marks = bar && bar.getClientRects().length ? [...bar.querySelectorAll(TOP_MARKS)] : [];
+  const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!marks.length || still || typeof marks[0].animate !== "function"){ change(); return; }
+  const drawn = marks.map(m => m.getBoundingClientRect().left);
+  for (const m of marks){
+    const running = topSlides.get(m);
+    if (running){ running.cancel(); topSlides.delete(m); }
+  }
+  change();
+  marks.forEach((m, i) => {
+    const by = drawn[i] - m.getBoundingClientRect().left;
+    if (!(Math.abs(by) > .01)) return;
+    const slide = m.animate([{ translate: by + "px 0" }, { translate: "0 0" }], { duration: TOP_SLIDE_MS, easing: TOP_SLIDE_EASE });
+    topSlides.set(m, slide);
+    slide.onfinish = slide.oncancel = () => { if (topSlides.get(m) === slide) topSlides.delete(m); };
+  });
+}
 function cardPaint(spin, text){
-  if (spin.dataset.f !== text) spin.dataset.f = text;
-  const timed = !SPIN_FRAMES.includes(text);
-  spin.classList.toggle("timed", timed);
-  if (timed) clockText(spin, text);
-  else if (spin.firstChild) spin.textContent = "";
+  // a clock that is showing, replaced by a frame, a frame by a clock, or a clock by one with another digit,
+  // takes another room, which the marks beside it slide to (slideTopMarks); the frames and the digits
+  // that only change within their kind, which are most of the writes, change no room
+  const room = spin.classList.contains("on") && (spin.dataset.f || "").length !== text.length;
+  const paint = () => {
+    if (spin.dataset.f !== text) spin.dataset.f = text;
+    const timed = !SPIN_FRAMES.includes(text);
+    spin.classList.toggle("timed", timed);
+    if (timed) clockText(spin, text);
+    else if (spin.firstChild) spin.textContent = "";
+  };
+  if (room) slideTopMarks(spin, paint); else paint();
 }
 function cardFace(spin, text){
   if (spinSwaps.has(spin)){ spinSwaps.set(spin, text); return; }
@@ -11025,8 +11069,12 @@ function setCardSpinner(spin, on){
     const id = spinCardId(spin);
     cardFace(spin, id ? spinGlyph(id) : SPIN_FRAMES[0]);
   }
-  spin.classList.toggle("on", on);
-  spin.setAttribute("aria-hidden", on ? "false" : "true");
+  // a clock takes its room in the bar once it is on, and gives it back when it is not, so the marks beside it slide
+  const turn = () => {
+    spin.classList.toggle("on", on);
+    spin.setAttribute("aria-hidden", on ? "false" : "true");
+  };
+  if (spin.classList.contains("timed")) slideTopMarks(spin, turn); else turn();
 }
 
 // ---- quick notes ------------------------------------------------------------------
@@ -12952,6 +13000,64 @@ function magicSiteName(box){
   try { host = new URL(box.url || "").hostname; } catch (e) {}
   return (site && site !== host ? site : host.replace(/^www\./, "")) || site || box.url || "";
 }
+// the ring a box shows while its agent's page is on its way, drawn the same on
+// the board and on the phone (.mbring, card-tokens.css): a thin light track with a
+// darker arc growing clockwise from the top as the page's text comes from the
+// board, as much of it as is in against its whole size (magicBodyRead). once the
+// text is in, until the page says it has loaded, the arc is full and turns, as
+// the arc of a ring that cannot say how far along it is does: the ring is whole
+// and its dark end goes round it. it shows only if the page is not in within
+// about 150 ms (the sheet's delay), so a page that comes at once shows none.
+// on: the box has something to wait for. share: how much of the text is in, 0
+// to 1, or null when that is not known, which turns the ring all the while. the
+// ring stands in the body, which the view keeps it in as it empties the rest
+const MAGIC_RING = '<svg class="mbtrack" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/></svg>' +
+  '<svg class="mbarc" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" pathLength="100"/></svg>' +
+  '<svg class="mbspin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/></svg>';
+function magicSign(view, on, share){
+  const stage = on ? view.stage() : "";
+  view.el.classList.toggle("loading", stage !== "");
+  let ring = view.ring;
+  if (!ring){
+    if (!stage) return;
+    ring = view.ring = h("div", "mbring");
+    ring.setAttribute("aria-hidden", "true");
+    ring.innerHTML = MAGIC_RING;
+    view.body.appendChild(ring);
+  }
+  const turning = stage === "start" || stage === "text" && share === null;
+  ring.classList.toggle("turn", turning);
+  const fill = stage === "text" && share !== null ? Math.min(1, Math.max(0, share)) : stage ? 1 : 0;
+  if (ring.dataset.fill !== String(fill)){
+    ring.dataset.fill = String(fill);
+    ring.style.setProperty("--mb-load", String(fill));
+  }
+}
+// a box's text asked of the board (GET /magic/body) and read as it comes, so the
+// ring can show how much is in: onShare is told the share of the whole in (0 to 1)
+// as each piece arrives. the whole is the size the board names for it
+// (X-Magic-Size, which is the text's own: the length a compressed answer carries
+// is not). an answer that names none (a board not restarted since the ring came)
+// is read whole, and onShare is told null, so its ring turns until it is in
+// rather than standing empty. null when it did not come or was not the text
+async function magicBodyRead(url, init, onShare){
+  try {
+    const r = await fetch(url, init);
+    if (!r.ok) return null;
+    const size = Number(r.headers.get("X-Magic-Size")) || 0;
+    if (!r.body || !(size > 0)){ onShare(null); return await r.json(); }
+    const reader = r.body.getReader(), utf8 = new TextDecoder();
+    let text = "", got = 0;
+    for (;;){
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += utf8.decode(value, { stream: true });
+      got += value.length;
+      onShare(Math.min(1, got / size));
+    }
+    return JSON.parse(text + utf8.decode());
+  } catch (e){ return null; }
+}
 function magicView(el, hooks = {}){
   const view = { el, body: el.querySelector(".mbbody"), bar: el.querySelector(".mbbar"), url: "", natural: null, page: null };
   // the page guard finds the view by its box, for a click on a picture in it (magicBoxPicture)
@@ -13325,8 +13431,9 @@ function magicView(el, hooks = {}){
   }
   // the body emptied of everything but the kept pages
   const empty = () => {
-    if (!kept.size){ view.body.textContent = ""; return; }
+    if (!kept.size && !view.ring){ view.body.textContent = ""; return; }
     const stay = new Set();
+    if (view.ring) stay.add(view.ring);
     for (const run of kept.values()) stay.add(run.frame).add(run.cover);
     for (const node of [...view.body.childNodes]) if (!stay.has(node)) node.remove();
   };
@@ -13440,6 +13547,11 @@ function magicView(el, hooks = {}){
   // an agent's page on its way: held, or made and not yet loaded (its word not
   // said since its holder last said it loaded)
   view.loading = () => view.body.dataset.kind === "html" && (!!held || !!view.page && !loaded(view.page));
+  // which part of that wait it is in: "text" while the page's text is still coming
+  // from the board (a box drawn held before its body is in), "start" once the text
+  // is in and the page is held, being made or has not said it loaded, and "" when
+  // the page is not on its way (magicSign shows it)
+  view.stage = () => !view.loading() ? "" : view.page || typeof held?.html === "string" ? "start" : "text";
   // an agent's page in its sealed frame, inside the holder that keeps the
   // frame from being sent anywhere (MagicBox.holderDoc). each time the page
   // finishes loading it says so with a word only it and the board know
@@ -13481,7 +13593,9 @@ function magicView(el, hooks = {}){
     empty();
     view.body.style.removeProperty("--mb-page");
     view.page = null;
-    if (tries > 3) return;
+    // a page taken down after its tries is no longer on its way: the board stops
+    // showing it as coming (hooks.loaded), so no ring turns on the empty box
+    if (tries > 3){ if (hooks.loaded) hooks.loaded(); return; }
     const run = view.page = build(html, tries, box);
     // a board that sizes the box to the page shows it at once, at its whole
     // size until the page says its height (view.want, view.waiting)

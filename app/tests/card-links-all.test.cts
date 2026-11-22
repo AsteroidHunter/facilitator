@@ -70,7 +70,7 @@ test("every link oldest first and every card it touches, across lanes, each card
   assert.ok(!ids(read.cards).includes(lone), "a card with no link is not in it");
   for (const card of read.cards) {
     // sound and rang are the card's finished-work sound and its last ring (c0a400aa)
-    assert.deepEqual(Object.keys(card), ["id", "title", "project", "section", "made", "changed", "branch", "status", "tags", "workDone", "sound", "rang"]);
+    assert.deepEqual(Object.keys(card), ["id", "title", "project", "section", "made", "changed", "branch", "status", "tags", "workDone", "sound", "rang", "settled"]);
     assert.deepEqual(card, await get(`/props?box=${card.id}`), `${card.id} reads as /props reads it`);
   }
   const byId = Object.fromEntries(read.cards.map(x => [x.id, x]));
