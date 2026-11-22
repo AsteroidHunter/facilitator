@@ -483,7 +483,7 @@ class Lanes(unittest.TestCase):
                                 notes=[], records=[])
         owner.record = SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: owner.records.append(fields))
         owner.note = owner.notes.append
-        mine = lanes.Orchestrator(owner, "demo", "claude", "opus-irm-22-1", "Opus 5.5", "/", "demo")
+        mine = lanes.Orchestrator(owner, "demo", "claude", "opus-test-1", "Opus 5.5", "/", "demo")
         mine._worker_card_known = False         # no board to ask which card a subagent is for
         self.addCleanup(mine.stopping.set)
         return mine, owner
