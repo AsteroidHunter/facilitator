@@ -2,11 +2,13 @@
 _get_tags_cards): any number of short words on a card, put on and taken off one
 at a time by an agent or the person, no interface.
 
-  form      Obsidian's tag rules (one leading # dropped, no spaces, letters
-            digits _ - / and emoji, not all numbers, case-insensitive, first
-            spelling shown, nested a/b counted under a); 250 characters and
-            100 per card are the board's own limits; what breaks a rule is
-            refused with words, and nothing is stored
+  form      Obsidian's tag rules (one leading # dropped, no spaces, no character
+            that ends a tag there: the other ASCII marks and the punctuation
+            blocks; letters of any script, digits, _ - /, emoji and other
+            symbols; not ASCII digits alone; no leading /; case-insensitive,
+            first spelling shown, a parent counts and finds its nested tags);
+            250 characters and 100 per card are the board's own limits; what
+            breaks a rule is refused with words, and nothing is stored
   add       a tag is added once, kept with when and by whom, with a transcript
             row that moves the card's changed time; adding it again changes nothing
   remove    one tag at a time; one not there is answered as already gone
@@ -142,18 +144,40 @@ class Tags(unittest.TestCase):
                             ("kebab-case", "kebab-case"), ("PascalCase", "PascalCase"), ("y1984", "y1984"),
                             ("inbox/to-read", "inbox/to-read"), ("a/b/c", "a/b/c"), ("🔥", "🔥"), ("bug🔥", "bug🔥"),
                             ("👨\u200d👩\u200d👧", "👨\u200d👩\u200d👧"), ("日本語", "日本語"), ("Ünï", "Ünï"),
-                            ("हिंदी", "हिंदी"), ("עִבְרִית", "עִבְרִית"), ("a1/2", "a1/2"), ("x" * 250, "x" * 250)):
+                            ("हिंदी", "हिंदी"), ("עִבְרִית", "עִבְרִית"), ("a1/2", "a1/2"), ("x" * 250, "x" * 250),
+                            # what Obsidian takes into a tag beyond letters: a middle dot, a full-width
+                            # sign, a currency sign, a symbol, a skin tone, a flag, an emoji newer than
+                            # this Python's Unicode tables, Arabic digits, digits with a /, a trailing /
+                            ("a·b", "a·b"), ("日本・語", "日本・語"), ("Coffee＆Tea", "Coffee＆Tea"), ("q9€euro", "q9€euro"),
+                            ("exam❋ple", "exam❋ple"), ("👍🏽", "👍🏽"), ("🇯🇵", "🇯🇵"),
+                            ("🏴\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",
+                             "🏴\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f"),
+                            ("\U0001faea", "\U0001faea"), ("١٢٣", "١٢٣"), ("2024/12", "2024/12"), ("inbox/", "inbox/"),
+                            ("a//b", "a//b"), ("e\u0301", "é")):
             with self.subTest(given=given):
                 self.assertEqual(S._tag_form(given), (kept, ""))
-        for bad in ("", "   ", "#", "1984", "#1984", "2024/12", "Needs Review", "a b", "a\tb", "two\nlines", "##bug",
-                    "a#b", "a,b", "a.b", "a//b", "/a", "a/", "\u0301abc", "x" * 251):
+        for bad in ("", "   ", "#", "1984", "#1984", "Needs Review", "a b", "a\tb", "two\nlines", "a\u00a0b", "##bug",
+                    "a#b", "a,b", "a.b", "a+b", "a$b", "a&b", "a=b", "a~b", "a^b", "a|b", "a`b", "a<b", "a'b", "a(b)",
+                    "a—b", "a–b", "“a”", "a‼", "a\u200bb", "a\u00adb", "a\u200cb", "bug\u200d", "\u200dbug", "a\u200d/b",
+                    "/a", "/", "x" * 251):
             with self.subTest(bad=bad):
                 self.assertNotEqual(S._tag_form(bad)[1], "")
         self.assertIn("not a number", S._tag_form("1984")[1])
         self.assertIn("no spaces", S._tag_form("a b")[1])
+        self.assertIn("'+'", S._tag_form("a+b")[1])
+        # a reading or a removal is not held to the digits rule: 2024 is the parent of 2024/12
+        self.assertEqual(S._tag_form("2024", False), ("2024", ""))
+
+    def test_case_folds_in_every_script(self):
+        for a, b in (("Straße", "STRASSE"), ("STRAẞE", "straße"), ("ΟΔΟΣ", "οδος"), ("Σίσυφος", "ΣΊΣΥΦΟΣ"),
+                     ("ISTANBUL", "istanbul"), ("İstanbul", "i\u0307stanbul"), ("Ϊ\u0301", "ΐ"), ("ÉTÉ", "e\u0301te\u0301")):
+            with self.subTest(a=a, b=b):
+                self.assertEqual(S._tag_key(S._tag_form(a)[0]), S._tag_key(S._tag_form(b)[0]))
+        # Unicode's own folding, not Turkish: a dotless ı is a letter of its own
+        self.assertNotEqual(S._tag_key("ırmak"), S._tag_key("IRMAK"))
 
     def test_a_tag_that_breaks_the_form_is_refused_with_words_and_nothing_is_kept(self):
-        for tag in ("%231984", "a%2Cb", "x" * 251, "", "%20", "line%0Atwo", "needs%20review", "a%2F%2Fb"):
+        for tag in ("%231984", "a%2Cb", "x" * 251, "", "%20", "line%0Atwo", "needs%20review", "%2Fa", "a%2Bb"):
             with self.subTest(tag=tag):
                 status, said = self.agent("POST", "/tag", f"box=m1&tag={tag}&agent=claude")
                 self.assertEqual(status, 400)
@@ -201,18 +225,32 @@ class Tags(unittest.TestCase):
         self.tag("m2", "inbox/to-read")
         self.tag("m9", "inbox")
         self.tag("m3", "inbox/other-lane")
+        self.tag("m1", "phonebook")
+        # as Obsidian's Tags view, a count is of the times a tag is used: m2's two nested
+        # tags add two to inbox, and the parent shows in the spelling first used
         tags = self.agent("GET", "/tags", "project=facilitator")[1]["tags"]
-        self.assertEqual(tags, [{"tag": "inbox", "count": 3}, {"tag": "inbox/to-read", "count": 2},
-                                {"tag": "Inbox/processing", "count": 1}][:1]
-                         + [{"tag": "inbox/to-read", "count": 2}, {"tag": "Inbox/processing", "count": 1}])
+        self.assertEqual(tags, [{"tag": "inbox", "count": 4}, {"tag": "inbox/to-read", "count": 2},
+                                {"tag": "Inbox/processing", "count": 1}, {"tag": "phonebook", "count": 1}])
         for tag, ids in (("inbox", ["m1", "m2", "m9"]), ("INBOX", ["m1", "m2", "m9"]), ("inbox%2Fto-read", ["m1", "m2"]),
-                         ("inbox%2Fprocessing", ["m2"]), ("inb", []), ("to-read", [])):
+                         ("inbox%2Fprocessing", ["m2"]), ("inb", []), ("to-read", []), ("phone", []),
+                         ("phonebook", ["m1"])):
             with self.subTest(tag=tag):
                 found = self.agent("GET", "/tags/cards", f"project=facilitator&tag={tag}")[1]["cards"]
                 self.assertEqual([c["id"] for c in found], ids)
-        # a card is counted once per tag however many of its nested tags match
         self.assertEqual(self.agent("GET", "/tags", "project=demo")[1]["tags"],
                          [{"tag": "inbox", "count": 1}, {"tag": "inbox/other-lane", "count": 1}])
+
+    def test_a_trailing_slash_is_a_tag_of_its_own_and_digits_can_be_a_parent(self):
+        self.tag("m1", "text%2F")
+        self.tag("m2", "text")
+        self.tag("m2", "2024%2F12")
+        self.assertEqual(self.names("m1"), ["text/"])
+        for tag, ids in (("text", ["m1", "m2"]), ("text%2F", ["m1"]), ("2024", ["m2"]), ("2024%2F12", ["m2"])):
+            with self.subTest(tag=tag):
+                found = self.agent("GET", "/tags/cards", f"project=facilitator&tag={tag}")
+                self.assertEqual([c["id"] for c in found[1]["cards"]], ids)
+        counts = {t["tag"]: t["count"] for t in self.agent("GET", "/tags", "project=facilitator")[1]["tags"]}
+        self.assertEqual(counts, {"text": 2, "text/": 1, "2024": 1, "2024/12": 1})
 
     def test_a_tag_kept_before_obsidian_rules_is_still_valid(self):
         S._box("m1")["tags"] = [{"tag": "exemplar", "ts": 1, "by": "agent", "agent": "claude"}]
@@ -220,6 +258,12 @@ class Tags(unittest.TestCase):
         self.assertEqual(self.names("m1"), ["exemplar"])
         self.assertEqual(self.tag("m1", "Exemplar")[1]["added"], False)
         self.assertEqual(self.agent("GET", "/tags/cards", "project=facilitator&tag=exemplar")[1]["cards"][0]["id"], "m1")
+        # the old form let a tag be digits alone; one kept that way still reads and comes off
+        S._box("m2")["tags"] = [{"tag": "1984", "ts": 1, "by": "person", "agent": ""}]
+        S._save()
+        self.assertEqual([c["id"] for c in self.agent("GET", "/tags/cards", "project=facilitator&tag=1984")[1]["cards"]], ["m2"])
+        self.assertEqual(self.agent("POST", "/untag", "box=m2&tag=1984&agent=claude")[1]["removed"], True)
+        self.assertNotIn("tags", self.kept("m2"))
 
     # -- add and remove
     def test_add_keeps_when_and_by_whom_and_adding_again_changes_nothing(self):
@@ -259,7 +303,7 @@ class Tags(unittest.TestCase):
         before = self.agent("GET", "/props", "box=m1")[1]["changed"]
         time.sleep(0.02)
         self.tag("m1", "bug", who="claude-opus-1")
-        self.agent("POST", "/untag", "box=m1&tag=bug&agent=claude-opus-1")
+        self.agent("POST", "/untag", "box=m1&tag=BUG&agent=claude-opus-1")   # the row names it as the card had it
         rows = [r for r in self.rows() if r["kind"] in ("tag", "untag")]
         self.assertEqual([(r["kind"], r["box"], r["tag"], r["by"], r["agent"]) for r in rows],
                          [("tag", "m1", "bug", "agent", "claude-opus-1"), ("untag", "m1", "bug", "agent", "claude-opus-1")])
