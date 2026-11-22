@@ -5150,8 +5150,10 @@ function magicPlaceBig(){
 // picture zooms out of its card and back into it (openCardPicture,
 // card-logic.js): its own left, top, width and height, in the stage's pixels,
 // eased from where it was drawn (from) to where it now stands, its edges on
-// the picture's path, and what it holds laid out again at every size on the
-// way, so the words stay sharp and a page lays itself out as it goes. the time
+// the picture's path, and words or a picture it holds laid out again at every
+// size on the way, so the words stay sharp. a page or a site, in its frame, is
+// laid out once, at the size it lands at, and held there on the way
+// (magicFrameHold). the time
 // and curve are the picture's (CARD_PICTURE_MS, CARD_PICTURE_EASE): quick to
 // set off and long to settle, with no overshoot, and the shade fades on them
 // too. turned round on its way, it goes back from where it has got to in the
@@ -5183,11 +5185,13 @@ function magicMove(from: ReturnType<typeof magicMoveStop>, lines: number){
   MB.el.classList.add("moving");
   const time = { duration: BIG_MS * from.part, easing: BIG_EASE };
   magicLineFade(lines, time);
+  magicFrameHold(true);
   // no strength in the last frame: the box's own (held or not, .big)
   const move = MB.move = MB.el.animate([from.at, { left: s.left, top: s.top, width: s.width, height: s.height }], time);
   move.onfinish = () => {
     if (MB.move !== move) return;
     MB.move = null;
+    magicFrameHold(false);
     MB.el.classList.remove("moving");
     if (!MB.view!.big) MB.view!.solo(null);
     magicPlace();
@@ -5205,8 +5209,27 @@ function magicMoveStop(){
     at = { at: { left: cs.left, top: cs.top, width: cs.width, height: cs.height, opacity: cs.opacity }, part: cardPictureTurn(MB.move) };
   }
   if (MB.move){ MB.move.cancel(); MB.move = null; }
+  magicFrameHold(false);
   MB.el.classList.remove("moving");
   return at;
+}
+// a page or a site in the box, in its frame, held at the size it lands at
+// while the box moves (on), or let go as it lands or stops (off): its body is
+// given that size, read as the box stands at its new place before the move
+// sets off, and the box cuts off whatever of it is past its edges on the
+// way. a frame sized again at every frame of the move had the page lay
+// itself out again each time, and Chrome waited for the page's own renderer
+// to draw it at each new size before it showed the board's frame, which with
+// a heavy page dropped half the frames of an expand or a close. held, the
+// page is laid out once as the move sets off, and the body is already its
+// landing size as it is let go, so nothing is laid out again then
+function magicFrameHold(on: boolean){
+  const b = MB.body;
+  if (!b) return;
+  if (on && b.querySelector(":scope > .mbframe")){
+    const cs = getComputedStyle(b);
+    Object.assign(b.style, { flex: "none", width: cs.width, height: cs.height });
+  } else if (b.style.flex) Object.assign(b.style, { flex: "", width: "", height: "" });
 }
 // the line to the card on the box's way (magicMove), from strength from, on
 // its time: expanding, the line it had stays where it was drawn and fades

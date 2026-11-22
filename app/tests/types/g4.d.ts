@@ -726,7 +726,7 @@ interface MagicBoxUnitBoardBigAnim {
 interface MagicBoxUnitBoardBigMB {
   el: { classList: MagicBoxUnitBoardBigClasses; style: Record<string, string>; contains: (x: unknown) => boolean; animate: (keys: unknown, opts: unknown) => unknown };
   line: { classList: MagicBoxUnitBoardBigClasses; animate: (keys: unknown, opts: unknown) => unknown };
-  body: { querySelector: () => null };
+  body: { style: Record<string, string>; querySelector: (sel: string) => unknown };
   shade: { style: Record<string, string> };
   came: { ta: MagicBoxUnitBoardBigField } | null;
   view: { big: boolean; waiting: () => boolean; expand(on: boolean): void; solo: (img: unknown) => unknown };

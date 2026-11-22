@@ -3524,7 +3524,7 @@ function boardBig() {
   const field: (name: string) => MagicBoxUnitBoardBigField = name => ({ name, isConnected: true, focus() { doc.activeElement = this; calls.push("focus " + name); } });
   const MB: MagicBoxUnitBoardBigMB = { el: { classList: set(boxClasses), style: {}, contains: x => inBox.has(x), animate() { calls.push("fade"); } },
     line: { classList: set(lines), animate: () => ({ cancel() {} }) },
-    body: { querySelector: () => null }, shade: { style: {} }, came: null,
+    body: { style: {}, querySelector: () => null }, shade: { style: {} }, came: null,
     view: { big: false, waiting: () => false, expand(on) { this.big = on; calls.push("expand " + on); }, solo() {} } };
   const ctx: MagicBoxUnitBoardBigContext = vm.createContext({ MB, document: doc, stageScale: 0.8, innerWidth: 1200, innerHeight: 800, MagicBox: api(), window: {},
     magicPlace: () => { calls.push("place"); if (MB.view.big) ctx.magicPlaceBig(); }, magicRiseStop() {}, magicRiseSet() {},
@@ -3783,6 +3783,44 @@ test("on the phone a page in the box being typed in counts as typing, as the pag
   assert.equal(vm.runInContext("editing()", ctx), false, "anything else is left to the page's own test");
   ctx.document.activeElement = null;
   assert.equal(vm.runInContext("editing()", ctx), false, "nothing focused");
+});
+
+test("on the Mac a page's frame is laid out once, at the size the box lands at, and held there while the box moves", () => {
+  const { ctx, MB } = boardBig();
+  const anims: MagicBoxUnitBoardBigAnim[] = [];
+  MB.el.animate = (keys, opts) => { const a: MagicBoxUnitBoardBigAnim = { keys, opts, playState: "running", currentTime: 0,
+    cancel() { a.cancelled = true; a.playState = "idle"; } }; anims.push(a); return a; };
+  // the box's body holds a page's frame, and its size is the one the box stands at now: the
+  // expanded box's or its own beside the card, the move not yet drawn
+  const body = MB.body, frame = {};
+  body.querySelector = sel => sel === ":scope > .mbframe" ? frame : null;
+  const small = { left: "700px", top: "120px", width: "400px", height: "600px" };
+  Object.assign(ctx, { cardPictureStill: () => false,
+    getComputedStyle: (el: unknown) => el === body ? (MB.view.big ? { width: "1076px", height: "680px" } : { width: "398px", height: "566px" }) : MB.el.style,
+    magicPlace: () => { if (MB.view.big) ctx.magicPlaceBig(); else Object.assign(MB.el.style, small); } });
+  Object.assign(MB.el.style, small);
+  const held = () => ({ flex: body.style.flex || "", width: body.style.width || "", height: body.style.height || "" });
+  ctx.magicBig(null);
+  assert.deepEqual(held(), { flex: "none", width: "1076px", height: "680px" }, "expanding, held at the expanded size from the first frame");
+  anims[0].onfinish!();
+  assert.deepEqual(held(), { flex: "", width: "", height: "" }, "let go as it lands, where it is that size already");
+  ctx.magicSmall();
+  assert.deepEqual(held(), { flex: "none", width: "398px", height: "566px" }, "going back, held at its size beside the card");
+  // turned round on its way: let go, and held again at where it now lands
+  ctx.magicBig(null);
+  assert.ok(anims[1].cancelled);
+  assert.deepEqual(held(), { flex: "none", width: "1076px", height: "680px" });
+  anims[2].onfinish!();
+  // words or a picture are laid out again at every size on the way, and never held
+  body.querySelector = () => null;
+  ctx.magicSmall();
+  assert.deepEqual(held(), { flex: "", width: "", height: "" });
+  // with reduced motion it does not travel, and nothing is held
+  anims[3].onfinish!();
+  body.querySelector = sel => sel === ":scope > .mbframe" ? frame : null;
+  ctx.cardPictureStill = () => true;
+  ctx.magicBig(null);
+  assert.deepEqual(held(), { flex: "", width: "", height: "" });
 });
 
 test("on the Mac the box zooms out of its place beside the card and back into it as a picture does, its own rectangle eased in step with the shade", () => {
