@@ -108,3 +108,25 @@ test("the arrows hug the right edge as the four marks hug the left, one value in
     assert.doesNotMatch(html, /padding:0 var\(--pad-x\) 0 calc\(var\(--bar-tail\)|padding:0 calc\(var\(--pad-x\)\*2\/3\) 0 calc\(var\(--bar-tail\)/, `${name}: the bar still holds the arrows in from the right by the card's side padding`);
   }
 });
+
+// a clock takes more room than the mark it stands in, so the marks on its right slide to their places when it
+// comes, goes or gains a digit, over 440ms on the sheet's --gentle curve, and never jump
+test("the marks beside the clock slide, on the sheet's own curve, when the clock comes, goes or grows", async () => {
+  const css = await readFile(path.join(ROOT, "card-tokens.css"), "utf8");
+  const js = await readFile(path.join(ROOT, "card-logic.js"), "utf8");
+  const curve = css.match(/--gentle:(cubic-bezier\([^)]*\));/)?.[1];
+  assert.ok(curve, "the sheet has no --gentle curve");
+  assert.match(js, /const TOP_SLIDE_MS = 440;/, "the slide is not 440ms");
+  assert.ok(js.includes(`const TOP_SLIDE_EASE = "${curve}";`), "the slide is not on the sheet's own curve");
+  const slide = js.slice(js.indexOf("function slideTopMarks("), js.indexOf("function cardPaint("));
+  assert.match(slide, /translate: by \+ "px 0" \}, \{ translate: "0 0" \}/, "a mark does not slide on its own translate, from where it was drawn to its place");
+  assert.match(slide, /prefers-reduced-motion: reduce/, "reduced motion gets a slide");
+  assert.match(js, /const TOP_MARKS = ":scope > \.xbtn, :scope > \.arcbtn, :scope > \.dockbtn, :scope > \.sunbtn";/, "the four marks of the bar are not the ones that slide");
+  // the places the room changes: a clock showing and replaced by a frame or a frame by a clock or a clock by one of another width (cardPaint),
+  // and a clock turned on or off (setCardSpinner)
+  const paint = js.slice(js.indexOf("function cardPaint("), js.indexOf("function cardFace("));
+  assert.match(paint, /\(spin\.dataset\.f \|\| ""\)\.length !== text\.length/, "a digit gained at ten hours does not slide the marks");
+  assert.match(paint, /if \(room\) slideTopMarks\(spin, paint\); else paint\(\);/, "a changed clock is not painted through the slide");
+  const turn = js.slice(js.indexOf("function setCardSpinner("), js.indexOf("// ---- quick notes"));
+  assert.match(turn, /if \(spin\.classList\.contains\("timed"\)\) slideTopMarks\(spin, turn\); else turn\(\);/, "a clock turned on or off does not slide the marks");
+});

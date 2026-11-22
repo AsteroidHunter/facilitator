@@ -10962,12 +10962,51 @@ function spinStamp(rows = document.querySelectorAll("#tiklist .trow.working"),
 // are written straight away, as the frames always were
 const SPIN_FADE_MS = 260;   // card-tokens.css --spin-fade
 const spinSwaps = new Map<Element, string>();   // spinner -> the text it takes when it has faded out
+// the marks of the card's top bar slide, they never jump, when the room the clock takes changes: it comes
+// in the seat of the mark it replaces, which is wider, goes again, or gains a digit at ten hours, and
+// the bar's grid moves every mark on its right by the difference. each mark is put back where it was
+// drawn, by its own translate (the independent property, so no transform is written), and eased to where
+// the grid has put it, over TOP_SLIDE_MS on the --gentle curve of card-tokens.css. a mark already sliding
+// starts from where it is drawn, so a second change turns it round without a jump. the marks on the
+// clock's left do not move, so they are not touched, and in Doing, where the clock is in the last seat,
+// the arrows are what stands on its right and they are held at the end of the bar. reduced motion gets
+// the jump. the pages draw the marks in the bar's own children: the cross, the moon, the cloud and the sun
+const TOP_SLIDE_MS = 440;
+const TOP_SLIDE_EASE = "cubic-bezier(.42,.06,.38,1)";
+const TOP_MARKS = ":scope > .xbtn, :scope > .arcbtn, :scope > .dockbtn, :scope > .sunbtn";
+const topSlides = new Map<Element, Animation>();   // mark -> the slide it is running
+function slideTopMarks(spin: Element, change: () => void){
+  const bar = typeof spin.closest === "function" ? spin.closest(".topbar") : null;
+  const marks = bar && bar.getClientRects().length ? [...bar.querySelectorAll<HTMLElement>(TOP_MARKS)] : [];
+  const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!marks.length || still || typeof marks[0].animate !== "function"){ change(); return; }
+  const drawn = marks.map(m => m.getBoundingClientRect().left);
+  for (const m of marks){
+    const running = topSlides.get(m);
+    if (running){ running.cancel(); topSlides.delete(m); }
+  }
+  change();
+  marks.forEach((m, i) => {
+    const by = drawn[i] - m.getBoundingClientRect().left;
+    if (!(Math.abs(by) > .01)) return;
+    const slide = m.animate([{ translate: by + "px 0" }, { translate: "0 0" }], { duration: TOP_SLIDE_MS, easing: TOP_SLIDE_EASE });
+    topSlides.set(m, slide);
+    slide.onfinish = slide.oncancel = () => { if (topSlides.get(m) === slide) topSlides.delete(m); };
+  });
+}
 function cardPaint(spin: Element, text: string){
-  if (spin.dataset.f !== text) spin.dataset.f = text;
-  const timed = !SPIN_FRAMES.includes(text);
-  spin.classList.toggle("timed", timed);
-  if (timed) clockText(spin, text);
-  else if (spin.firstChild) spin.textContent = "";
+  // a clock that is showing, replaced by a frame, a frame by a clock, or a clock by one with another digit,
+  // takes another room, which the marks beside it slide to (slideTopMarks); the frames and the digits
+  // that only change within their kind, which are most of the writes, change no room
+  const room = spin.classList.contains("on") && (spin.dataset.f || "").length !== text.length;
+  const paint = () => {
+    if (spin.dataset.f !== text) spin.dataset.f = text;
+    const timed = !SPIN_FRAMES.includes(text);
+    spin.classList.toggle("timed", timed);
+    if (timed) clockText(spin, text);
+    else if (spin.firstChild) spin.textContent = "";
+  };
+  if (room) slideTopMarks(spin, paint); else paint();
 }
 function cardFace(spin: Element, text: string){
   if (spinSwaps.has(spin)){ spinSwaps.set(spin, text); return; }
@@ -11025,8 +11064,12 @@ function setCardSpinner(spin: HTMLElement | null, on: boolean){
     const id = spinCardId(spin);
     cardFace(spin, id ? spinGlyph(id) : SPIN_FRAMES[0]);
   }
-  spin.classList.toggle("on", on);
-  spin.setAttribute("aria-hidden", on ? "false" : "true");
+  // a clock takes its room in the bar once it is on, and gives it back when it is not, so the marks beside it slide
+  const turn = () => {
+    spin.classList.toggle("on", on);
+    spin.setAttribute("aria-hidden", on ? "false" : "true");
+  };
+  if (spin.classList.contains("timed")) slideTopMarks(spin, turn); else turn();
 }
 
 // ---- quick notes ------------------------------------------------------------------
