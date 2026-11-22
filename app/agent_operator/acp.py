@@ -94,13 +94,15 @@ What the client counts as running is the agent program's own word. Claude Code's
 every live task (background_tasks_changed, which the SDK says a consumer replaces its set
 with, so a missed end cannot wedge a count) holds each worker, running or waiting (PAUSED),
 and each task a worker started, by parent_task_id; a task flagged ambient is no activity and
-is never counted. reconcile compares the counts with the newest list at every list and
-before every decision the operator makes (going off, a handoff's safe moment, the lists of
-cards at work, the record, the quiet word): a worker the list holds nothing of for LIVE_GAP
-seconds has ended (the gap is only the moment, a tenth of a second, in which the list is
-empty between a waiting worker's last command ending and its new run, so it only ever makes
-work count longer), a subagent it holds that no start message named counts from now, and each
-correction is one line to on_correction naming its source. The main thread's state
+is never counted, nor is a task whose start says so. reconcile compares the counts with the
+newest list at every list and before every decision the operator makes (going off, a handoff's
+safe moment, the lists of cards at work, the record, the quiet word): a worker the list holds
+nothing of for WAKE_GAP seconds has ended (the gap covers the wake of a waiting worker whose
+last command ended, which Claude Code lists only once the new run starts, so it only ever makes
+work count longer), a subagent it holds that no start message named counts from now, after
+LIVE_GAP and never for a run that already ended (a late list), and each correction is one line
+to on_correction naming its source. One task is one entry: a run that starts replaces any
+other entry of its task. The main thread's state
 (session_state_changed) closes what a lost message left open: idle ends a cycle whose
 result never came, the placeholder results kept for it and the tool calls that never reported
 an end, and a request for an OK that Claude Code said it waited on, and no longer does, is
@@ -334,10 +336,14 @@ HANDBACK_ORIGIN = "peer"            # and when Claude Code hands a finished suba
 # (user_message_uuid, user_message_uuids)
 AUTONOMOUS_ORIGINS = ("task-notification", "peer", "coordinator", "observer", "observer-activity")
 PAUSED = "paused"                   # how a worker's end is told when it only waits on background work of its own
-LIVE_GAP = 1.0                      # seconds a worker may be missing from Claude Code's newest list of live tasks, or a
-                                    # live task may be missing from the client's workers, before the list is believed:
-                                    # when a waiting worker's last command ends the list is empty for a tenth of a
-                                    # second before it names the worker's new run. It only ever makes work count longer
+LIVE_GAP = 1.0                      # seconds a live task may be missing from the client's workers before the list is
+                                    # believed: a task that starts in the background joins the list just before its
+                                    # task_started, which then names its call. It only ever makes a start come later
+WAKE_GAP = 60.0                     # seconds a worker may be missing from Claude Code's newest list of live tasks before
+                                    # the list is believed: when a waiting worker's last command ends, Claude Code wakes
+                                    # it, and its new run is listed only once the wake has read the worker's
+                                    # conversation and waited on the MCP servers; Claude Code gives a wake 60 seconds
+                                    # before it takes it for stuck (its wakeRouter). It only ever makes work count longer
 REQUIRES_ACTION = "requires_action"     # Claude Code's main-thread state while a request for a person's OK waits
 SUBAGENT_RUNNING = ("running", "pendingInit")   # what Codex's agentsStates show of a child that is not ended
 SUBAGENT_ENDS_SHOWN = ("completed", "interrupted", "errored", "shutdown", "notFound")   # and of one that is
@@ -1331,7 +1337,8 @@ class Client:
         self._answered = 0                  # how many requests for a person's OK were closed, so a state that came
                                             # before the last one closed is not taken for a request made after it
         self._over = {}                     # Codex thread -> True once its subagent ended, until a call carries it on
-        self._recheck = None                # the timer that looks at the list again once LIVE_GAP has passed
+        self._recheck = None                # the timer that looks at the list again once a doubt's gap has passed
+        self._recheck_at = 0                # and the clock() time it is due at
 
     # -- the program
     def start(self):
@@ -1821,6 +1828,8 @@ class Client:
                 if isinstance(parent, str) and parent:
                     self._parent_of[task] = parent
                     _trim(self._parent_of, COMMANDS_KEPT)
+                if message.get("ambient") is True:
+                    return      # Claude Code says it is no activity (a watcher, a task kept out of the transcript)
                 if not message.get("subagent_type"):
                     # an agent's own background command, monitor or the like: its card is its call's
                     now = self._taken_in()
@@ -1907,6 +1916,10 @@ class Client:
         if origin is not None and origin != key:
             self._aliases[origin] = key
             _trim(self._aliases)
+        # a task has one run at a time: an entry of its kept under another key (one the list counted before its
+        # start message came, or a run whose end was never read) is this run's, and goes
+        for other in [k for k, o in self._subagents.items() if k != key and o.get("task") == task]:
+            del self._subagents[other]
         one = self._subagents[key] = {
             "name": one_line(description or "a subagent", TITLE_SHOWN), "tag": tag,
             "task": task, "run": run, "background": background, "seq": self._live_seq,
@@ -1993,9 +2006,10 @@ class Client:
 
     def reconcile(self, source="a decision"):
         """Compare what the client counts with Claude Code's newest list of live tasks, and correct it:
-        a worker, running or waiting, the list holds nothing of for LIVE_GAP seconds has ended; a subagent
+        a worker, running or waiting, the list holds nothing of for WAKE_GAP seconds has ended; a subagent
         the list holds that the client does not count, past LIVE_GAP, counts from now (a worker that
-        waited and runs again, a run whose start was never read). Each correction is told to
+        waited and runs again, a run whose start was never read), unless the run it holds already ended,
+        which makes the list a late one. Each correction is told to
         on_correction in one line naming its source, and a worker is told on_worker_end (completed: an
         end no result came for) or on_worker as any other. Called at every list, and by the operator
         before every decision (going off, the handoff's safe moment, the lists of cards at work, an
@@ -2010,7 +2024,7 @@ class Client:
         """What reconcile finds: ([(key, one, status)] ended, [(began, started)] begun, [lines for the log]);
         callers hold _lock."""
         ends, begins, notes = [], [], []
-        now, waiting = clock(), False
+        now, due = clock(), []
         # a subagent in front is not a background task, so the list says nothing of it until it moves to the background
         counted = [(key, one, one["seq"], False) for key, one in self._subagents.items()
                    if one["kind"] == "task" and one["background"]]
@@ -2023,8 +2037,8 @@ class Client:
             if seq >= self._live_seq:
                 continue        # no list has come since it was counted: the one at hand is older than the count
             since = self._absent.setdefault(task, now)
-            if now - since < LIVE_GAP:
-                waiting = True
+            if now - since < WAKE_GAP:
+                due.append(since + WAKE_GAP)
                 continue
             status = self._worker_over(task, (key, one), "completed", None)
             ends.append((key, one, status))
@@ -2036,13 +2050,17 @@ class Client:
                     or entry["type"] != "local_agent":
                 continue
             wait = self._waiting.get(task)
+            done = self._done_tasks.get(task)
             if task in running or (wait is not None and (wait["seq"] >= self._live_seq or entry["run"] is None
-                                                         or entry["run"] == wait["one"]["run"])):
+                                                         or entry["run"] == wait["one"]["run"])) \
+                    or (done is not None and entry["run"] is not None and entry["run"] == done["run"]):
+                # counted, or a run whose end was read already: a run that ended never runs again, so a list that
+                # holds it is one that came late
                 self._unseen.pop(task, None)
                 continue
             since = self._unseen.setdefault(task, now)
             if now - since < LIVE_GAP:
-                waiting = True
+                due.append(since + LIVE_GAP)
                 continue
             self._unseen.pop(task, None)
             if wait is not None:
@@ -2055,22 +2073,26 @@ class Client:
                                                           _named(began[1]), source))
         for task in [t for t in self._unseen if t not in self._live]:
             del self._unseen[task]
-        if waiting:
-            self._schedule_recheck()
+        if due:
+            self._schedule_recheck(min(due))
         return ends, begins, notes
 
-    def _schedule_recheck(self):
-        """Look at the list again once LIVE_GAP has passed, if nothing else asks sooner (callers hold _lock)."""
-        if self._recheck is not None or self._ended:
+    def _schedule_recheck(self, at):
+        """Look at the list again at clock() time at, when the gap of the first doubt it holds has passed, unless a
+        look is due sooner already (callers hold _lock)."""
+        if self._ended or (self._recheck is not None and self._recheck_at <= at):
             return
-        timer = threading.Timer(LIVE_GAP + 0.05, self._rechecked)
+        if self._recheck is not None:
+            self._recheck.cancel()
+        timer = threading.Timer(max(0.0, at - clock()) + 0.05, self._rechecked)
         timer.daemon = True
-        self._recheck = timer
+        self._recheck, self._recheck_at = timer, at
         timer.start()
 
     def _rechecked(self):
         with self._lock:
-            self._recheck = None
+            if self._recheck is threading.current_thread():
+                self._recheck = None
         self.reconcile("background_tasks_changed")
 
     def _fire(self, ends, begins, notes):

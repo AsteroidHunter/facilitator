@@ -10,10 +10,13 @@ Claude Code's list of live tasks (background_tasks_changed), its main-thread sta
             end a waiting worker; a waiting worker whose list empties with no new run is ended once, with its
             line in the log
   waiting   a worker that waits on its own commands ends when it is stopped, interrupted or fails, with or
-            without the list, and the repeat of the end that paused it ends nothing
+            without the list, and the repeat of the end that paused it ends nothing; one the list holds
+            nothing of while Claude Code wakes it (WAKE_GAP) counts on
   lost      a running worker whose end messages were lost ends when the list holds nothing of it; one the list
-            holds that no start message named counts from now; an ambient task counts for nothing; a worker
-            that runs on through hundreds of other tasks is never forgotten
+            holds that no start message named counts from now, and the start message that comes after takes
+            that count over; a list that came late with a run that ended counts nothing again; an ambient task,
+            on the list or in its start, counts for nothing; a worker that runs on through hundreds of other
+            tasks is never forgotten
   state     the main thread going idle closes a cycle whose result never came (and the placeholder results kept
             for it) and the tool calls that never reported an end; a request for an OK that Claude Code no
             longer waits on is closed, one it did not say it waited on, or made after another was answered, is not
@@ -21,6 +24,8 @@ Claude Code's list of live tasks (background_tasks_changed), its main-thread sta
             them, a worker's own left out on request
   codex     a child agentsStates show ended is ended, one shown running counts, a call that only names an ended
             child never starts it again
+  later run the operator's side, with no program: a paused worker the agent carries on in front of its turn,
+            and the list's count of a worker its start message then names, leave the count to the later run
   lanes     the operator's side (against the scripted agent): a worker stopped while it waits stops counting
             and its card leaves the lists of cards with work running; one the list drops with no end message
             does the same, with its line in the log; a background command the list holds keeps the agent from
@@ -37,6 +42,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -44,6 +50,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "agent_operator"))
 
 import acp  # noqa: E402
+import lanes  # noqa: E402
 from scratch_board import until  # noqa: E402
 
 REPLAY = str(HERE / "fixtures" / "replay_acp_agent.py")
@@ -56,9 +63,10 @@ class Recorded(unittest.TestCase):
 
     def play(self, session, drop=None):
         self.started, self.ended, self.lines = [], [], []
-        patch = mock.patch.object(acp, "LIVE_GAP", 0.3)     # a tenth of a second of the recording is a hundredth
-        patch.start()
-        self.addCleanup(patch.stop)
+        # a tenth of a second of the recording is a hundredth
+        for patch in (mock.patch.object(acp, "LIVE_GAP", 0.3), mock.patch.object(acp, "WAKE_GAP", 0.3)):
+            patch.start()
+            self.addCleanup(patch.stop)
         argv = [sys.executable, REPLAY, RECORDED, session, str(SCALE)] + ([] if drop is None else [str(drop)])
         client = acp.Client(argv, "/", background_subagents=True,
                             on_worker=lambda key, info: self.started.append((key, info["run"])),
@@ -124,9 +132,9 @@ class Counts(unittest.TestCase):
     """The client's own bookkeeping, fed the messages of the agent programs, with no program."""
 
     def setUp(self):
-        patch = mock.patch.object(acp, "LIVE_GAP", 0.15)
-        patch.start()
-        self.addCleanup(patch.stop)
+        for patch in (mock.patch.object(acp, "LIVE_GAP", 0.15), mock.patch.object(acp, "WAKE_GAP", 0.15)):
+            patch.start()
+            self.addCleanup(patch.stop)
         self.started, self.ended, self.cycles, self.asked, self.lines = [], [], [], [], []
         self.client = acp.Client(["x"], "/", background_subagents=True, on_permission=self.asked.append,
                                  on_cycle=self.cycles.append, on_correction=self.lines.append,
@@ -223,6 +231,57 @@ class Counts(unittest.TestCase):
         self.raw(type="system", subtype="task_updated", task_id="a1", run_id="r2", patch={"status": "completed"})
         self.assertEqual(self.ended[-1][2], "completed")
 
+    def test_a_waiting_worker_the_list_holds_nothing_of_while_claude_code_wakes_it_is_never_ended(self):
+        # Claude Code lists the new run only once its wake has read the worker's conversation and waited on the MCP
+        # servers, which can take longer than a start's gap: the worker counts on through it
+        with mock.patch.object(acp, "WAKE_GAP", 0.8):
+            self.worker()
+            self.pause()
+            self.live()         # its command ended, and the wake has not listed the new run yet
+            time.sleep(0.5)
+            self.assertEqual((self.ended, self.lines), ([("toolu_A", "a1", acp.PAUSED)], []))
+            self.assertTrue(self.client._waiting)
+            self.live(("a1", "r2", None, "local_agent"))
+            self.raw(type="system", subtype="task_started", task_id="a1", tool_use_id="toolu_A", run_id="r2",
+                     description="Build", task_type="local_agent", subagent_type="general-purpose",
+                     is_backgrounded=True)
+            time.sleep(0.9)
+            self.assertEqual((len(self.ended), self.lines), (1, []))
+            self.raw(type="system", subtype="task_updated", task_id="a1", run_id="r2", patch={"status": "completed"})
+        self.assertEqual(self.ended, [("toolu_A", "a1", acp.PAUSED), ("toolu_A", "a1", "completed")])
+
+    def test_a_task_claude_code_starts_as_ambient_is_no_worker(self):
+        self.live(("o1", "ro", None, "local_agent"), o1={"ambient": True})
+        self.raw(type="system", subtype="task_started", task_id="o1", tool_use_id="toolu_O", run_id="ro",
+                 description="Watch", task_type="local_agent", subagent_type="general-purpose", is_backgrounded=True,
+                 ambient=True)
+        self.raw(type="system", subtype="task_notification", task_id="o1", tool_use_id="toolu_O", run_id="ro",
+                 status="completed", summary="done")
+        time.sleep(0.3)
+        self.assertEqual((self.started, self.ended, self.client.subagents(), self.client.own_tasks()),
+                         ([], [], [], []))
+
+    def test_a_start_that_comes_after_the_list_counted_its_worker_takes_that_count_over(self):
+        self.live(("a7", "r7", None, "local_agent"))
+        self.assertTrue(until(lambda: len(self.started) == 1, 3), self.started)     # counted from the list
+        self.raw(type="system", subtype="task_started", task_id="a7", tool_use_id="toolu_7", run_id="r7",
+                 description="Build", task_type="local_agent", subagent_type="general-purpose", is_backgrounded=True)
+        self.assertEqual([one["id"] for one in self.client.subagents()], ["a7"], "one task, one entry")
+        self.raw(type="system", subtype="task_updated", task_id="a7", run_id="r7", patch={"status": "completed"})
+        self.live()
+        time.sleep(0.4)
+        self.assertEqual(self.ended, [("toolu_7", "a7", "completed")], "ended once")
+        self.assertEqual(self.client.subagents(), [])
+
+    def test_a_list_that_came_late_holding_a_run_that_ended_counts_nothing_again(self):
+        self.worker()
+        self.raw(type="system", subtype="task_updated", task_id="a1", run_id="r1", patch={"status": "completed"})
+        self.assertEqual(self.ended, [("toolu_A", "a1", "completed")])
+        self.live(("a1", "r1", None, "local_agent"))       # from before the end
+        time.sleep(0.4)
+        self.assertEqual((len(self.started), len(self.ended), self.lines), (1, 1, []))
+        self.assertEqual(self.client.subagents(), [])
+
     # -- lost
     def test_a_running_worker_whose_end_messages_were_lost_ends_when_the_list_holds_nothing_of_it(self):
         self.worker()
@@ -257,10 +316,10 @@ class Counts(unittest.TestCase):
         self.assertTrue(until(lambda: len(self.ended) == 1, 3), self.ended)
 
     def test_a_decision_asks_the_list_again_and_an_ended_worker_leaves_the_count_at_once(self):
-        with mock.patch.object(self.client, "_schedule_recheck", lambda: None):
+        with mock.patch.object(self.client, "_schedule_recheck", lambda at: None):
             self.worker()
             self.live()
-            time.sleep(0.25)        # LIVE_GAP passed, and no other list or timer ran yet
+            time.sleep(0.25)        # WAKE_GAP passed, and no other list or timer ran yet
             self.assertEqual(self.ended, [])
             self.client.reconcile("a decision")
         self.assertEqual([e[2] for e in self.ended], ["completed"])
@@ -414,6 +473,50 @@ class Counts(unittest.TestCase):
         self.assertEqual(len(self.started), 1)
         self.collab("wait", {"T5": {"status": "shutdown", "message": None}}, [], ident="c3")
         self.assertEqual(self.ended, [("thread T5", "T5", "shutdown")])
+
+
+class Lanes(unittest.TestCase):
+    """The operator's side of a worker's later run, with no program and no board."""
+
+    def orchestrator(self):
+        owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None,
+                                notes=[], records=[])
+        owner.record = SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: owner.records.append(fields))
+        owner.note = owner.notes.append
+        mine = lanes.Orchestrator(owner, "demo", "claude", "opus-irm-22-1", "Opus 5.5", "/", "demo")
+        mine._worker_card_known = False         # no board to ask which card a subagent is for
+        self.addCleanup(mine.stopping.set)
+        return mine, owner
+
+    def test_a_paused_worker_the_agent_carries_on_in_front_of_its_turn_leaves_the_count(self):
+        mine, owner = self.orchestrator()
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        info = {"name": "beta", "tag": hand, "task": "a1", "run": "r1", "id": "a1", "call": "toolu_1", "path": None,
+                "kind": "task"}
+        mine._subagent_started("toolu_1", info)
+        mine._worker_started("toolu_1", info)
+        mine._worker_ended("toolu_1", info, acp.PAUSED)
+        self.assertEqual((list(mine._workers), mine.live_cards()), (["toolu_1"], {"m1"}))
+        # SendMessage carries it on in front of the agent's turn: a run of the same task, not in the background,
+        # which the turn waits on and whose end is no worker's
+        mine._subagent_started("toolu_2", dict(info, run="r2", call="toolu_1"))
+        self.assertEqual((mine._workers, mine.live_cards(), mine._results), ({}, set(), []))
+        self.assertEqual(owner.records[-1]["workers"], [])
+
+    def test_a_later_run_in_the_background_takes_the_earlier_ones_place(self):
+        mine, _ = self.orchestrator()
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        info = {"name": "beta", "tag": hand, "task": "a1", "run": "r1", "id": "a1", "call": "toolu_1", "path": None,
+                "kind": "task"}
+        # the list counted it before its start message came (key "task a1"); the start message names its call
+        mine._subagent_started("task a1", info)
+        mine._worker_started("task a1", info)
+        later = dict(info, call="toolu_1")
+        mine._subagent_started("toolu_1", later)
+        mine._worker_started("toolu_1", later)
+        self.assertEqual(list(mine._workers), ["toolu_1"])
+        mine._worker_ended("toolu_1", later, "stopped")
+        self.assertEqual((mine._workers, mine.live_cards()), ({}, set()))
 
 
 if __name__ == "__main__":

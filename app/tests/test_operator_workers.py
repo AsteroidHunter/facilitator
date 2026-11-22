@@ -639,6 +639,9 @@ class Workers(unittest.TestCase):
         self.assertFalse([p for p in self.prompts_seen() if p.startswith("Work you started")], self.prompts_seen())
 
     def test_a_worker_the_list_drops_with_no_end_message_is_ended_once_with_a_line_naming_the_list(self):
+        patch = mock.patch.object(acp, "WAKE_GAP", 1.0)    # a minute, the time Claude Code gives a wake, in a second
+        patch.start()
+        self.addCleanup(patch.stop)
         mine, lane, _ = self.started("vanished")
         card = self.worker(lane, "alpha", "Land the move")
         orchestrator = mine._running[lane]

@@ -805,8 +805,12 @@ worker only waits on background work of its own (acp.PAUSED): it runs on, in
 the record too, and its next end is its real one, whether Claude Code reports
 it (a later run's end, or killed, failed or stopped: a TaskStop, the agent's
 interrupt, a session/cancel) or only its list of live tasks no longer holds
-the worker or anything below it, which ends it as completed, once, and has the
-agent told as for any end no cycle answered. A
+the worker or anything below it for a minute (acp.WAKE_GAP, the time Claude Code
+gives itself to wake a waiting worker), which ends it as completed, once, and has the
+agent told as for any end no cycle answered. A later run of a worker, in the
+background or in front, replaces the entry of its earlier one (the same ID): one
+the agent carries on in front of its turn is that turn's, and nothing is posted for
+the earlier one. A
 result is posted with no claim (cards.post_result) under one operation id for
 every try, so a post sent again after the board's answer to it was lost shows
 once; only while the card's last reply is the one read when the worker ended,
@@ -3521,7 +3525,17 @@ class Orchestrator:
         Its _Binding is kept under key at once, so everything about the
         subagent waits for the answer where it may (_card_for). A board that
         does not know the ask is not asked again: the subagent keeps the card
-        of its turn or cycle."""
+        of its turn or cycle. A worker counted under another key with the same ID is
+        an earlier run of this one, which is over (a run in front, which the
+        agent's turn carries, takes its place too), so it goes."""
+        ident = info.get("id")
+        with self._ask_lock:
+            earlier = [k for k, one in self._workers.items() if k != key and ident and one.get("id") == ident]
+            for other in earlier:
+                del self._workers[other]
+        if earlier:
+            self._record_workers()
+            self._live()
         binding = _Binding()
         with self._bind_lock:
             self._bindings[key] = binding
