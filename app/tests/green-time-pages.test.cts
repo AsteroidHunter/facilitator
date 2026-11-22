@@ -540,11 +540,12 @@ test("the Mac board and the phone both draw it from the shared files", () => {
 });
 
 // ---- the time in the card's top bar ------------------------------------------------------
-// the clock stands exactly where the frame does, in the sun's seat in Doing and on its own
-// section's off chip elsewhere. the bar is checked in a browser against the pictures (every
-// section, the Mac and the phone); what is held here is the sheet's own rules, which the
-// pictures depend on: no rule seats a clock anywhere else, every rule that hides a chip's mark
-// hides it under a clock too, and the clock reads the app's green whole, over the off seat
+// the clock stands in the sun's seat in Doing and on its own section's off chip elsewhere. the bar
+// is checked in a browser against the pictures (every section, the Mac and the phone,
+// card-clock-fit-browser.test.cts reads the drawn heights, gaps and middles); what is held here
+// is the sheet's own rules, which the pictures depend on: a clock is seated in its cell by its
+// own four rules and by nothing else, every rule that hides a chip's mark hides it under a clock
+// too, and the clock reads the app's green whole, over the off seat
 const SHEET = read("card-tokens.css");
 // the sheet's rules, as [selector, declarations]; the sheet has no nested blocks in this part
 const rules: [string, string][] = [...SHEET.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)]
@@ -555,19 +556,45 @@ const rule = (selector: string) => {
   return found[0][1];
 };
 
-test("a timed spinner stands exactly where the frame does, and hides the chip's mark as the frame does", () => {
+test("a timed spinner stands in the frame's cell, is placed in it by four rules of its own, and hides the chip's mark as the frame does", () => {
   assert.equal(rule(".topbar > .cardspin"), "grid-area:sun; place-self:center");
-  assert.equal(rules.filter(([sel, body]) => /\.cardspin\.timed/.test(sel) && /grid-area|place-self|position|left:/.test(body)).length, 0,
-    "no rule seats a timed spinner anywhere else");
+  assert.equal(rules.filter(([sel, body]) => /\.cardspin\.timed/.test(sel) && /grid-area|place-self|position/.test(body)).length, 0,
+    "no rule gives a timed spinner another cell, or seats it by position");
   assert.equal(rules.filter(([sel]) => /:not\(\.timed\)/.test(sel)).length, 0, "no seat or fade rule leaves a time out");
+  // the clock is placed by its drawn edges: one rule in doing, and one for each of the three
+  // sections whose off chip it takes the seat of
+  const placing = rules.filter(([sel, body]) => /\.cardspin\.timed$/.test(sel) && /translate:/.test(body));
+  assert.deepEqual(placing.map(([sel]) => sel), [
+    ".topbar > .cardspin.timed",
+    '.topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin.timed',
+    '.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin.timed',
+    '.topbar:has(> .xbtn[aria-disabled="true"]) > .cardspin.timed',
+  ]);
+  for (const [sel, body] of placing) {
+    assert.match(body, /justify-self:end/, `${sel} places it along the row`);
+    assert.match(body, /translate:(calc\([\s\S]*\)|0) var\(--clock-lift\)/, `${sel} lowers the digits to the middle of the marks`);
+  }
+  // in the three sections the clock's own column is as wide as the clock, so the marks to its left give way to it,
+  // and the clock's two margins are the gaps; the sun is brought to the same gap from the cloud
+  const columns = rules.filter(([sel, body]) => /^\.topbar:has\(> \.cardspin\.on\.timed\):has\(> \.\w+\[aria-disabled="true"\]\)$/.test(sel) && /grid-template-columns/.test(body));
+  assert.equal(columns.length, 3, "one wider column for each section the clock takes the seat in");
+  for (const [sel, body] of columns) assert.equal((body.match(/\bauto\b/g) || []).length, 1, `${sel} gives the clock's column its own width`);
+  for (const [sel, body] of placing.slice(1)) assert.match(body, /margin:/, `${sel} leaves the clock's gaps as its margins`);
+  assert.equal(placing[0][1].includes("margin"), false, "in doing the clock takes no room from the row");
+  assert.equal(rules.filter(([sel, body]) => /> \.sunbtn$/.test(sel) && /translate:/.test(body)).length, 1, "the sun gives way beside a cloud, in one rule");
   const hiding = rules.filter(([sel, body]) => /\.cardspin\.on/.test(sel) && /opacity:0/.test(body));
   assert.equal(hiding.length, 3, "the sun's mark, the dock's and the moon's, and the cross's two bars");
 });
 
-test("the card's clock is the app's working green, in tabular digits at nine tenths of the frame, and fades with the frame", () => {
+test("the card's clock is the app's working green, in tabular digits as tall as the marks, and fades with the frame", () => {
   assert.match(rule(".cardspin.timed"), /color:var\(--green\)/);
-  assert.match(rule(".cardspin.timed"), /font:600 calc\(var\(--cardspin-s\) \* \.9\)\/var\(--cardspin-s\) var\(--mono\)/);
+  assert.match(rule(".cardspin.timed"), /font:600 var\(--clock-size, calc\(var\(--cardspin-s\) \* \.9\)\)\/var\(--cardspin-s\) var\(--mono\)/);
   assert.match(rule(".cardspin.timed"), /font-variant-numeric:tabular-nums/);
+  // the digits are the mean drawn height of the cloud, the moon and the cross, over the face's digit height
+  const bar = /\.topbar\{\s*([^}]*)\}/.exec(SHEET.replace(/\/\*[\s\S]*?\*\//g, ""))![1];
+  assert.match(bar, /--clock-digit-h:calc\(var\(--bar-mark\) \* \.925\); --clock-size:calc\(var\(--clock-digit-h\) \/ \.745\);/);
+  // the marks' own unit has a name of its own: --u is the page's pixel, which the phone's history count is sized in
+  assert.doesNotMatch(bar, /(^|[;\s])--u:/, "the bar takes the page's own pixel, --u, from everything it holds");
   // in Doing the off sun's seat, a white square at the off fade drawn after the spinner, would
   // veil the clock to a pale green, and only its middle where a longer clock reaches past it
   assert.match(rule(".cardspin.timed"), /z-index:1/, "the clock is not lifted over the off seat");

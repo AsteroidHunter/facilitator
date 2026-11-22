@@ -136,6 +136,7 @@
   --bar-mark:10px; --cardspin-s:11px;
   --chip-scale:1.2;
   --mass-dock:.465; --mass-moon:-1.829;
+  --ink-dock-l:.4; --ink-dock-r:23.6; --ink-moon-l:3.05; --ink-moon-r:21; --ink-sun-r:23.7;
   --cross-weight:calc(1.2 / 9); --cross-t:calc(var(--bar-mark) * var(--cross-weight));
   --spin-fade:.26s;
 }
@@ -151,25 +152,45 @@
   text-align:center; white-space:nowrap;
 }
 /* after its first two minutes green the card shows how long instead of a frame,
-   as a clock, "0:47", "1:05", "25:10" (card-logic.js greenClock). it stands in
-   exactly the spinner's place, centred on the sun's seat, and the sun's mark
-   makes way for it as it does for the frame. a clock is wider than the frame's
-   one-character square, so it takes its own width, in tabular digits so that it
-   never jumps, at nine tenths of the spinner's size (a four character clock then
-   fits the seat, ten characters at the seat's own width cannot), and spills
-   evenly into the gaps on either side when it has more characters. the clock is
-   the spinner's own children, its hours, a colon (.colon, below) and its minutes,
-   so the frame's ::before makes way for it. its ink is the
-   app's working green, the one a working card wears. in doing the off sun's seat,
-   a white square at the off fade, is drawn over the spinner, which veils a frame
-   to the tone it has always had but would veil a clock's green to a pale one, and
-   only its middle where a longer clock reaches past the seat, so the clock is
-   lifted over that seat and reads the app's green whole in every section. a
-   change between frame and clock fades out, swaps and fades in, on the spinner's
-   own fade (.swapping) */
-.cardspin.timed{color:var(--green); z-index:1; font:600 calc(var(--cardspin-s) * .9)/var(--cardspin-s) var(--mono);
+   as a clock, "0:47", "1:05", "25:10" (card-logic.js greenClock): the spinner's
+   own children, its hours, a colon (.colon, below) and its minutes, so the
+   frame's ::before makes way for it. its ink is the app's working green, the one
+   a working card wears, and the sun's mark makes way for it as it does for the
+   frame. a change between frame and clock fades out, swaps and fades in, on the
+   spinner's own fade (.swapping). in doing the off sun's seat, a white square at
+   the off fade, is drawn over the spinner, which veils a frame to the tone it has
+   always had but would veil a clock's green to a pale one, so the clock is lifted
+   over that seat and reads the app's green whole in every section.
+   its digits are as tall as the marks beside them are drawn: --clock-digit-h is
+   the mean of the cloud's, the moon's and the cross's drawn heights (11.25, 9 and
+   7.5 at --bar-mark 10), and the face's digits stand .745 of its size (a flat 1,
+   4 or 7 at .73, a round 0, 3 or 6 at .76), so --clock-size is that over .745.
+   they are tabular, so they never jump, and the room a longer clock needs is
+   taken leftwards, from the history control's, and in docked, deferred and done
+   from the marks left of it, which give way. --clock-lift lowers the digits so that the middle
+   of their ink, not of their line, is on the middle of the marks, which are drawn
+   on the middle of the bar.
+   the gaps are measured between drawn edges, not between boxes. --ink-* are where
+   each mark's ink starts and ends in its own 24 unit box, measured by drawing it,
+   as --mass-* are, and --cross-ink is the cross's drawn half width in --bar-mark.
+   in doing the clock stands in the sun's cell, whose mark is off, with its right
+   edge on the cell's and then moved by the one amount that puts its drawn right
+   edge as far from the cloud's drawn left edge as the cloud is from the moon (the
+   squares' own gap drops out of that amount). --clock-rsb is the room the last
+   digit leaves at its right, taken as .08em for all ten and set by measuring the
+   drawn gap at every last digit and window size, so a clock's gap and the marks'
+   differ by about half a pixel at most, which is the pixel the page is drawn on.
+   in docked, deferred and done the clock takes its own chip's seat and the marks
+   stand in one row with it, with the same gap everywhere: the clock's room, and
+   the marks' moves, are set below the grid-area rules */
+.cardspin.timed{color:var(--green); z-index:1; font:600 var(--clock-size, calc(var(--cardspin-s) * .9))/var(--cardspin-s) var(--mono);
   font-variant-numeric:tabular-nums; white-space:nowrap; text-align:center}
 .cardspin.timed::before{display:none}
+.topbar > .cardspin.timed{
+  justify-self:end;
+  translate:calc(var(--clock-rsb) - (var(--bar-sq) + var(--chip-w)) / 2
+    + (var(--ink-dock-l) + var(--ink-dock-r) - var(--ink-moon-l) - 2 * var(--mass-dock) + var(--mass-moon)) * var(--mark-u)) var(--clock-lift);
+}
 .cardspin.swapping{opacity:0}
 /* the colon of a clock, on the card's top and on its ticket alike (card-logic.js
    clockText), fades out and back in once a second, as the colon of a clock does,
@@ -191,6 +212,45 @@
 .topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin{grid-area:dock}
 .topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin{grid-area:moon; z-index:1}
 .topbar:has(> .xbtn[aria-disabled="true"]) > .cardspin{grid-area:cross; z-index:1}
+/* in docked, deferred and done the clock takes its own chip's seat, and the marks
+   stand in one row with it, a clock's gap from each neighbour the same as the marks'
+   own. the seat's column then takes the clock's own width (auto) in place of the
+   square, so the room it needs is taken from the history control's, the marks on
+   its right stay where they are and the marks on its left move left by as much as
+   the clock is wider than the square, whatever its width. the clock's margins are
+   the two gaps worked out the way they are in doing, from each neighbour's drawn
+   edge: its square, its mark's ink in its own box and the cloud's and the moon's
+   shifts, and --clock-lsb is the room the first digit leaves at its left. the
+   sun's seat is one step from the cloud's, which leaves the sun a little nearer
+   the cloud than the cloud is to the moon, so where the sun stands beside a
+   cloud, in deferred and done, it moves left by the difference, to the same gap */
+.topbar:has(> .cardspin.on.timed):has(> .dockbtn[aria-disabled="true"]){
+  grid-template-columns:minmax(0, 1fr) var(--bar-sq) auto var(--bar-sq) var(--bar-sq);
+}
+.topbar:has(> .cardspin.on.timed):has(> .arcbtn[aria-disabled="true"]){
+  grid-template-columns:minmax(0, 1fr) var(--bar-sq) var(--bar-sq) auto var(--bar-sq);
+}
+.topbar:has(> .cardspin.on.timed):has(> .xbtn[aria-disabled="true"]){
+  grid-template-columns:minmax(0, 1fr) repeat(3, var(--bar-sq)) auto;
+}
+.topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin.timed{
+  justify-self:end; left:0; translate:0 var(--clock-lift);
+  margin:0 calc(var(--clock-sq2) - (var(--ink-dock-r) - var(--mass-dock)) * var(--mark-u) - var(--clock-rsb))
+           0 calc(var(--clock-sq2) + (var(--clock-k) - 24 + var(--ink-sun-r)) * var(--mark-u) - var(--clock-lsb));
+}
+.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin.timed{
+  justify-self:end; left:0; translate:0 var(--clock-lift);
+  margin:0 calc(var(--bar-sq) / 2 + var(--bar-mark) * var(--cross-ink) + var(--clock-k) * var(--mark-u) - var(--clock-rsb))
+           0 calc(var(--clock-sq2) + (var(--ink-moon-l) - var(--mass-moon) - 24) * var(--mark-u) - var(--clock-lsb));
+}
+.topbar:has(> .xbtn[aria-disabled="true"]) > .cardspin.timed{
+  justify-self:end; left:0; translate:0 var(--clock-lift);
+  margin:0 calc(var(--bar-sq) / 2 - var(--bar-mark) * var(--cross-ink) - var(--clock-rsb))
+           0 calc(var(--clock-sq2) + (var(--clock-k) - var(--mass-moon) - 24 + var(--ink-moon-r)) * var(--mark-u) - var(--clock-lsb));
+}
+.topbar:has(> .cardspin.on.timed):is(:has(> .arcbtn[aria-disabled="true"]), :has(> .xbtn[aria-disabled="true"])) > .sunbtn{
+  translate:calc(-1 * (var(--clock-k) + var(--mass-dock) - var(--ink-dock-l) + var(--ink-sun-r)) * var(--mark-u)) 0;
+}
 .topbar:has(> .cardspin.on) :is(.dockbtn, .arcbtn)[aria-disabled="true"] svg{opacity:0}
 .topbar:has(> .cardspin.on) .xbtn[aria-disabled="true"]::before,
 .topbar:has(> .cardspin.on) .xbtn[aria-disabled="true"]::after{opacity:0}
@@ -212,7 +272,13 @@
    other way, so the four centres of mass stand an even step apart: the seats
    of the sun and the cross keep their places and the two between take the
    spaces. a spinner that stands in the cloud's or the moon's seat moves with it */
-.topbar{--chip-w:calc(var(--bar-mark) * var(--chip-scale))}
+.topbar{
+  --chip-w:calc(var(--bar-mark) * var(--chip-scale)); --mark-u:calc(var(--chip-w) / 24);
+  --clock-digit-h:calc(var(--bar-mark) * .925); --clock-size:calc(var(--clock-digit-h) / .745);
+  --clock-rsb:.08em; --clock-lsb:.06em; --clock-lift:.04em; --cross-ink:.384;
+  --clock-sq2:calc((var(--bar-sq) + var(--chip-w)) / 2);
+  --clock-k:calc(var(--mass-dock) - var(--mass-moon) + var(--ink-moon-l) - var(--ink-dock-r));
+}
 .topbar > .dockbtn{position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
 .topbar > .arcbtn{position:relative; left:calc(var(--mass-moon) * -1 / 24 * var(--chip-w))}
 .topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin{position:relative; left:calc(var(--mass-dock) * -1 / 24 * var(--chip-w))}
