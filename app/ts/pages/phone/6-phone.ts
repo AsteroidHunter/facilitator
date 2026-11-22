@@ -2758,8 +2758,9 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
   return spin;
 }
 const phonePanes = new WeakMap<Element, PhonePane>();   // section -> { rows: card id -> the row's parts, none: its empty note }
-const ROW_MARKS = ["working", "seen", "yours", "queuedc", "donec", "testc"];   // one bit each, in this order
+const ROW_MARKS = ["working", "seen", "yours", "queuedc", "donec", "testc", "settled"];   // one bit each, in this order
 const ROW_FOLDED = 1 << 5;
+const ROW_SETTLED = 1 << 6;
 function rowMarks(b: HostBox, s: string, busy: boolean){
   const read = seenReplies[b.id] || 0;
   return (busy ? 1 : 0) |
@@ -2767,7 +2768,8 @@ function rowMarks(b: HostBox, s: string, busy: boolean){
          (s === "yours" || (s === "new" && b.ball === "you") ? 4 : 0) |
          (s === "queued" || (s === "new" && b.ball !== "you") ? 8 : 0) |
          (s === "done" && !busy ? 16 : 0) |
-         (testReady(b) ? ROW_FOLDED : 0);
+         (testReady(b) ? ROW_FOLDED : 0) |
+         (b.settled && s === "queued" ? ROW_SETTLED : 0);   // a question card its agent has settled, drawn white
 }
 function setRowMarks(row: Element, marks: number){
   for (let i = 0; i < ROW_MARKS.length; i++) row.classList.toggle(ROW_MARKS[i], (marks & (1 << i)) !== 0);
@@ -2838,7 +2840,13 @@ function renderTickets(state: PhoneBoard, action = "state", shown = ticketsShown
       if (strip.spin) spin = true;
       for (const name of TICKET_VIEWS){
         const pane = sheet.querySelector('.tikpane[data-view="' + name + '"]');
-        if (pane && paintPhonePane(pane, pool.filter(b => viewFilterFor(b, name) && !strip.held.has(b.id)) as PhoneBox[], name, state, touch)) spin = true;
+        if (!pane) continue;
+        const here = pool.filter(b => viewFilterFor(b, name) && !strip.held.has(b.id)) as PhoneBox[];
+        // the list is out and still and its rows are about to stand in another order: where each stood
+        // is read first, for the glide after the pass. A pass that moves nothing reads no place
+        const was = name === curView() && tickets.classList.contains("drawer-settled") && paneMoves(pane, here) ? paneTops(pane) : null;
+        if (paintPhonePane(pane, here, name, state, touch)) spin = true;
+        if (was) paneGlide(pane, was);
       }
       // rows that came, went or moved are marked again; until the rows' size is known none is marked
       if (farStride) markAllFarRows(began);
@@ -2851,6 +2859,42 @@ function renderTickets(state: PhoneBoard, action = "state", shown = ticketsShown
     // a tab tap owns its own travel
     if (tikTravelIntent == null && tikShownView !== curView()) moveTicketSheet(curView(), false);
   } finally { if (timing) tracePhone("jobEnd", timing); }
+}
+// a section's rows glide to where a pass leaves them, the 220ms rise of the board's list (paintTicketPane),
+// which a card's group moving down or up the list asks for. the section's children are the rows and the
+// wrappers of its question cards (questionNode), so a question card's line goes with its row
+function paneMoves(pane: Element, pool: PhoneBox[]){
+  let at = 0, moves = false;
+  for (const node of pane.children){
+    const id = (node as HTMLElement).dataset.id;
+    if (!id) continue;
+    if (pool[at]?.id !== id) moves = true;
+    at++;
+  }
+  return at > 0 && (moves || at !== pool.length);
+}
+function paneTops(pane: Element){
+  const tops: Record<string, number> = {};
+  for (const node of pane.children){
+    const id = (node as HTMLElement).dataset.id;
+    if (id) tops[id] = node.getBoundingClientRect().top;
+  }
+  return tops;
+}
+function paneGlide(pane: Element, was: Record<string, number>){
+  if (window.matchMedia as typeof matchMedia | undefined && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const node of pane.children){
+    const row = node as HTMLElement, from = row.dataset.id ? was[row.dataset.id] : undefined;
+    if (from == null || row.style.transition) continue;
+    const dy = from - row.getBoundingClientRect().top;
+    if (Math.abs(dy) < 2) continue;
+    row.style.transition = "none";
+    row.style.translate = "0 " + dy + "px";
+    void row.offsetHeight;
+    row.style.transition = "translate 220ms cubic-bezier(0.25, 1, 0.5, 1)";
+    row.style.translate = "";
+    row.addEventListener("transitionend", () => { row.style.transition = ""; }, { once: true });
+  }
 }
 // ---- the pinned strip -----------------------------------------------------------------
 // the cards the reader pinned (pinnedPool, card-logic.js), one short row each in the order they

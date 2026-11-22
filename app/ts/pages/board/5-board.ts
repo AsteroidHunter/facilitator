@@ -8624,6 +8624,8 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
                       // the marker rides the signature so a mark or a clear
                       // repaints the row
                       (testReady(b) ? "T" : "") +
+                      // a settled question card is drawn white; the mark alone changes with no state moving
+                      (b.settled && queueState(b) === "queued" ? "S" : "") +
                       // the age the row shows ("5m", "3h"), not the minute: with
                       // hundreds of rows some minute turns on nearly every poll,
                       // which rebuilt the whole section while nothing shown changed
@@ -8709,6 +8711,7 @@ function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = fal
               (s === "yours" && read >= (b.replies || 0) ? " seen" : "") +
               (isYours ? " yours" : "") +
               (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
+              (b.settled && s === "queued" ? " settled" : "") +
               (s === "done" && !busy ? " donec" : "") +
               (isMatch ? " match" : "") +
               (isTest ? " testc" : "") + (short ? " short" : "") + (pinned ? " pinned" : ""));
@@ -8817,7 +8820,7 @@ function paintPinStrip(state: BoardReading){
   const ids = pool.map(b => b.id).join(",");
   const sig = ids + "|" + pool.map(b => b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.pending || 0) + queueState(b) +
     ((seenReplies[b.id] || 0) >= (b.replies || 0) ? "r" : "") + (b.id === selectedId ? "!" : "") + (b.task || "") + b.title +
-    (testReady(b) ? "T" : "") + shortAge(ticketTs(b)) + (b.agent || "")).join(",") + "|" + selectedTask;
+    (testReady(b) ? "T" : "") + (b.settled && queueState(b) === "queued" ? "S" : "") + shortAge(ticketTs(b)) + (b.agent || "")).join(",") + "|" + selectedTask;
   if (strip.dataset.sig === sig) return null;
   const moved = strip.dataset.ids !== ids;
   const was = moved ? rowTops() : null;

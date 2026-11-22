@@ -3126,8 +3126,10 @@ function legacyDoingOrder(a, b, newest){
 // the order the board's record gives, narrowed to the page's own scope (poolScope),
 // which leaves the order of the cards it keeps as it was: Doing runs new cards, then
 // each card with a question card waiting on the reader, its question cards under it, then the
-// waiting group and the rest as they stood, a card whose questions are all answered
-// standing among them with its question cards under it. held: the
+// waiting group and the rest as they stood, a card whose questions are all answered or
+// settled (its agent has marked them as needing nothing of the reader, so they read as at rest,
+// grey, and wait on nobody) standing among them with its question cards under it, and a
+// green one at the foot of Doing as any green card is. held: the
 // cards that sort in Doing as they stood when they were sent on, each by its
 // copy from that moment, while the rest sort as they are
 function sortedPool(state, held = null){
@@ -3216,7 +3218,8 @@ function questionRows(pool){
     const parent = kids.get(b.id);
     const next = pool[i + 1];
     // a question the reader has answered (grey, or green while the agent works on it) is a short row,
-    // as a pinned one; one still waiting on the reader stays a full ticket
+    // as a pinned one, and a settled one, which reads grey, is too; one still waiting on the reader
+    // stays a full ticket
     const state = queueState(b);
     if (parent !== undefined)
       rows.set(b.id, { last: !next || kids.get(next.id) !== parent, short: state === "queued" || state === "working" });
@@ -9779,14 +9782,15 @@ function holdSendsPass(state, asked){
     // of the same cards carries none, and a hold is never judged by a word its reading did not bring
     if (hold.boxRef !== b){
       if (!hold.out.size && asked >= hold.guard){ delete sendHolds[id]; continue; }   // the board's word, asked for after it had the message
-      hold.truth = { state: b.state, pending: b.pending, ball: b.ball, ts: b.ts };
+      hold.truth = { state: b.state, pending: b.pending, ball: b.ball, ts: b.ts, settled: b.settled };
       hold.seen = asked;
       const shown = cardState(b);
-      hold.grey = shown === "yours" || shown === "new";
+      hold.grey = shown === "yours" || shown === "new" || !!b.settled;
     }
     if (hold.grey){
       b.state = "queued";
       b.ball = "me";
+      delete b.settled;   // the reader's words end a question card's settled mark, as the board's send does
       if (!(b.pending > 0)) b.pending = 1;   // the board counts the message it is holding for the agent
       b.ts = Math.max(b.ts || 0, hold.stamp);   // and stamps the card with the moment of the send
     }
@@ -9820,6 +9824,7 @@ function sendHoldDone(id, op, landed){
   const b = hold.boxRef;
   if (b && hold.grey && hold.truth){
     b.state = hold.truth.state; b.pending = hold.truth.pending; b.ball = hold.truth.ball; b.ts = hold.truth.ts;
+    if (hold.truth.settled) b.settled = hold.truth.settled;
   }
   sendHoldRepaint();
 }
