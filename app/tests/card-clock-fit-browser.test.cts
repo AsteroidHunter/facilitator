@@ -8,9 +8,9 @@
 // element at a time at eight times the page's size, never a box: the digits' height against the
 // mean height of the cloud, the moon and the cross, the middle of the digits against the middle of
 // the three, and every gap edge to edge. In Doing the clock's gap to the cloud is read against the
-// gaps between the marks themselves, at "0:47", "2:42" and "12:30" and at every last digit. In the
-// other three sections the clock stands between two marks (or between the moon and the bar's end),
-// where its two gaps are read against each other.
+// gaps between the marks themselves, at "0:47", "2:42" and "12:30" and at every last digit. In
+// Docked, Deferred and Done the clock takes its own chip's seat and the marks move around it, in
+// their order, so that every gap in the row, the sun's too, is the marks' own gap.
 //
 // The harness is tests/compose-cdp-fixture.cts, which connects to a browser that is already running
 // and makes every tab in the background, silenced. Nothing here launches, activates or closes a
@@ -276,31 +276,37 @@ for (const surface of SURFACES) {
   });
 
   for (const section of ["docked", "deferred", "done"] as const) {
-    test(`${surface.name}: in ${section} the clock between its neighbours is as tall as the marks and its two gaps are one gap`, async t => {
+    test(`${surface.name}: in ${section} every gap in the row is the marks' own gap, and the clock is as tall as the marks and level with them`, async t => {
       if (!ready) return t.skip("no browser on the debugging port");
       const page = await cardOpen(`Clock fit in ${section} on the ${surface.name}`);
       try {
-      await showClock(page, "2:42");
-      await inSection(page, section);
-      for (const text of ["2:42", "12:30"]) {
-        await showClock(page, text);
-        const read = await readBar(page);
-        const say = `${surface.name} ${section} ${text}`;
-        const { digits, clock, marks } = read;
-        assert.ok(digits && clock, `${say}: a clock is drawn`);
-        const others = Object.entries(marks).filter(([name]) => name !== (section === "docked" ? "dock" : section === "deferred" ? "moon" : "cross"));
-        const left = others.map(([, ink]) => ink).filter(ink => ink.right <= clock!.left).sort((a, b) => b.right - a.right)[0];
-        const right = others.map(([, ink]) => ink).filter(ink => ink.left >= clock!.right).sort((a, b) => a.left - b.left)[0];
-        assert.ok(left, `${say}: no mark stands left of the clock`);
-        t.diagnostic(JSON.stringify({ say, left: gap(left, clock!), right: right ? gap(clock!, right) : round(read.bar.right - clock!.right) }));
-        const wanted = mean(others.map(([, ink]) => ink.bottom - ink.top).filter(h => h > 6));
-        assert.ok(Math.abs((digits!.bottom - digits!.top) - wanted) <= 1.5, `${say}: the digits are ${round(digits!.bottom - digits!.top)} tall and the marks ${round(wanted)}`);
-        assert.ok(Math.abs(midY(digits!) - mean(others.map(([, ink]) => midY(ink)))) <= 0.5, `${say}: the digits are not level with the marks`);
-        // between two marks, or between the moon and the bar's end: one gap on each side, and clear of both
-        const gapLeft = gap(left, clock!), gapRight = right ? gap(clock!, right) : round(read.bar.right - clock!.right);
-        assert.ok(Math.abs(gapLeft - gapRight) <= 0.75, `${say}: the clock's gaps are ${gapLeft} and ${gapRight}`);
-        assert.ok(gapLeft >= 2 && gapRight >= 2, `${say}: the clock touches a mark or the bar's end (${gapLeft}, ${gapRight})`);
-      }
+        // the marks' own gap, read in Doing on this page
+        await showClock(page, "2:42");
+        const doing = await readBar(page);
+        assert.ok(doing.marks.dock && doing.marks.moon && doing.marks.cross, `${surface.name}: the marks are drawn in doing`);
+        const own = mean([gap(doing.marks.dock!, doing.marks.moon!), gap(doing.marks.moon!, doing.marks.cross!)]);
+        await inSection(page, section);
+        const seat = { docked: "dock", deferred: "moon", done: "cross" }[section] as Mark;
+        const order: (Mark | "clock")[] = (["sun", "dock", "moon", "cross"] as Mark[]).map(name => name === seat ? "clock" : name);
+        for (const text of ["0:47", "2:42", "12:30"]) {
+          await showClock(page, text);
+          const read = await readBar(page);
+          const say = `${surface.name} ${section} ${text}`;
+          const { digits, clock, marks } = read;
+          assert.ok(digits && clock, `${say}: a clock is drawn`);
+          const items: [Mark | "clock", ClockInk][] = [["clock", clock!]];
+          for (const [name, ink] of Object.entries(marks) as [Mark, ClockInk][]) if (name !== seat) items.push([name, ink]);
+          items.sort((a, b) => a[1].left - b[1].left);
+          // the marks keep their order, the clock in its chip's place
+          assert.deepEqual(items.map(([name]) => name), order, `${say}: the row's order`);
+          const gaps = items.slice(1).map(([, ink], i) => gap(items[i][1], ink));
+          t.diagnostic(JSON.stringify({ say, own: round(own), gaps, clock: [round(clock!.left), round(clock!.right)] }));
+          for (const g of gaps) assert.ok(Math.abs(g - own) <= 0.9, `${say}: a gap in the row is ${g} and the marks' own is ${round(own)} (${gaps})`);
+          const wanted = mean(items.filter(([name]) => name !== "clock").map(([, ink]) => ink.bottom - ink.top));
+          assert.ok(Math.abs((digits!.bottom - digits!.top) - wanted) <= 1.5, `${say}: the digits are ${round(digits!.bottom - digits!.top)} tall and the marks ${round(wanted)}`);
+          assert.ok(Math.abs(midY(digits!) - mean(items.filter(([name]) => name !== "clock").map(([, ink]) => midY(ink)))) <= 0.5, `${say}: the digits are not level with the marks`);
+          assert.ok(clock!.left > read.bar.left && clock!.right < read.bar.right, `${say}: the clock leaves the bar`);
+        }
       } finally { await closeTab(page); }
     });
   }
