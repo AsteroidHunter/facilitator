@@ -178,7 +178,11 @@ not a direct child of the program. So a server Claude Code starts for the
 session after it was ready (an MCP server, which can come up seconds later),
 and everything that server starts at any time, is the agent's own and not
 work; a command left running in the background, and everything below it, is.
-The times of the newest COMMANDS_KEPT commands are kept. close_session sends
+The times of the newest COMMANDS_KEPT commands are kept. open_call_details and
+new_process_details say which calls and which processes those counts are made of
+(id, tool, title, when each started, which worker it belongs to, each process's
+command and parent), for the line the operator logs while a due handoff finds no
+safe moment (Lanes, _say_what_blocks). close_session sends
 session/close when the agent offers it.
 
 Any other request from the agent is answered "method not found". The program's
@@ -620,7 +624,12 @@ def _elapsed(text):
 
 
 def work_below(found, baseline, root, spans):
-    """How many processes in found (processes_below(root)) are work: not in
+    """How many processes work_pids finds."""
+    return len(work_pids(found, baseline, root, spans))
+
+
+def work_pids(found, baseline, root, spans):
+    """The pids, in order, of the processes in found (processes_below(root)) that are work: not in
     baseline (the pids below root when the agent was ready), not a zombie, and
     the head of their branch started within one of spans ((from, to) epoch
     seconds, slack included). A process's head is found by going up from it
@@ -637,8 +646,60 @@ def work_below(found, baseline, root, spans):
     def within(started):
         return started is None or any(start <= started <= end for start, end in spans)
 
-    return sum(1 for pid, (_, state, _) in found.items()
-               if pid not in baseline and not state.startswith("Z") and within(found[head(pid)][2]))
+    return [pid for pid, (_, state, _) in sorted(found.items())
+            if pid not in baseline and not state.startswith("Z") and within(found[head(pid)][2])]
+
+
+def process_commands(pids):
+    """{pid: the command line ps shows, on one line} for those of pids still
+    running; {} when there are none or ps could not be read."""
+    wanted = sorted({pid for pid in pids if isinstance(pid, int) and pid > 0})
+    if not wanted:
+        return {}
+    try:
+        out = subprocess.run(["ps", "-o", "pid=,command=", "-p", ",".join(str(pid) for pid in wanted)],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10,
+                             universal_newlines=True)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    found = {}
+    for line in (out.stdout or "").splitlines():
+        pid, _, command = line.strip().partition(" ")
+        if pid.isdigit():
+            found[int(pid)] = " ".join(command.split())
+    return found
+
+
+def call_tool(update):
+    """The tool a tool call update is of: the Claude agent's tool name
+    (_meta.claudeCode.toolName), else the call's kind, else ''."""
+    meta = update.get("_meta") if isinstance(update.get("_meta"), dict) else {}
+    claude = meta.get("claudeCode") if isinstance(meta.get("claudeCode"), dict) else {}
+    name = claude.get("toolName") if isinstance(claude.get("toolName"), str) else None
+    kind = update.get("kind") if isinstance(update.get("kind"), str) else None
+    return name or kind or ""
+
+
+MASKS = (
+    (re.compile(r"(?i)(--?[\w-]*(?:key|token|secret|passw\w*|auth\w*|credential\w*)[\w-]*)(=|\s+)\S+"), r"\1\2***"),
+    (re.compile(r"(?i)\b([\w-]*(?:key|token|secret|passw\w*|credential\w*)[\w-]*)=\S+"), r"\1=***"),
+    (re.compile(r"(?i)\b(bearer)\s+\S+"), r"\1 ***"),
+    (re.compile(r"(?i)\b(authorization)\s*[:=]\s*\S+(?:\s+\S+)?"), r"\1: ***"),
+    (re.compile(r"\b[a-z][a-z0-9+.-]*://\S+", re.I), "<url>"),
+    (re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b"), "<address>"),
+    (re.compile(r"\b(?=[A-Za-z_+=-]*\d)(?=[\d_+=-]*[A-Za-z])[A-Za-z0-9_+=-]{28,}\b"), "***"),
+)
+
+
+def masked(text, most):
+    """text on one line with what looks like a key, a token, a password, a web
+    address or an IP address hidden, then cut to most characters with the cut
+    marked: a command or title that goes to the log (operator.log never holds a
+    key or an address)."""
+    plain = " ".join(str(text or "").split())
+    for pattern, hidden in MASKS:
+        plain = pattern.sub(hidden, plain)
+    return one_line(plain, most)
 
 
 def clean_environment(extra=None, environ=None):
@@ -1170,6 +1231,7 @@ class Client:
         self._tags = {}                     # tool call id, or "thread " and a subagent's thread id -> the tag of
                                             # the turn the call was started in, the newest CALLS_KEPT
         self._open = {}                     # tool call id -> True: seen starting, its end not seen yet
+        self._opened = {}                   # tool call id -> [epoch seconds it was first seen starting, its tool]
         self._seen_at = clock()             # when the last session/update came
         self._own_at = clock()              # when the last one of the main conversation came (own_idle_seconds)
         self._baseline = None               # the pids below the program when it was ready
@@ -1435,9 +1497,16 @@ class Client:
             status = update.get("status")
             if status in ENDED:
                 self._open.pop(ident, None)
+                self._opened.pop(ident, None)
             elif update.get("sessionUpdate") == "tool_call" or isinstance(status, str):
                 self._open[ident] = True
                 _trim(self._open)
+                seen = self._opened.get(ident)
+                if seen is None:
+                    self._opened[ident] = [time.time(), call_tool(update)]
+                    _trim(self._opened)
+                elif not seen[1]:
+                    seen[1] = call_tool(update)
             command = self._commands.get(ident)
             if command is None and is_command(update):
                 command = self._commands[ident] = [time.time(), None]
@@ -1801,6 +1870,25 @@ class Client:
             idents = list(self._open)
         return sum(1 for ident in idents if self._worker_of(ident) is None)
 
+    def open_call_details(self, workers=True):
+        """What open_calls counts: one dict for each tool call seen starting and
+        not ending, oldest first: id, tool (the Claude agent's tool name, else
+        the call's kind, '' when neither came), title (one line, as the agent
+        gave it), worker (whether it is a step of a worker, or of a subagent
+        below one) and started (epoch seconds it was first seen, None when not
+        known). workers=False leaves out a worker's own steps, as open_calls
+        does."""
+        with self._lock:
+            rows = [(ident, self._opened.get(ident), self._titles.get(ident, "")) for ident in self._open]
+        found = []
+        for ident, seen, title in rows:
+            worker = self._worker_of(ident) is not None
+            if worker and not workers:
+                continue
+            found.append({"id": ident, "tool": seen[1] if seen else "", "title": title, "worker": worker,
+                          "started": seen[0] if seen else None})
+        return found
+
     def open_call_tags(self, workers=True):
         """The tag of the turn each tool call that was seen starting and not
         ending was started in (None when that is not known, as for a call
@@ -1852,6 +1940,27 @@ class Client:
         spans = [(start - COMMAND_SLACK, (ends if end is None else end) + COMMAND_SLACK)
                  for ident, (start, end) in commands if workers or self._worker_of(ident) is None]
         return work_below(now, self._baseline, self._proc.pid, spans)
+
+    def new_process_details(self, workers=True):
+        """What new_processes counts: one dict for each process that is the
+        agent's work now, in pid order: pid, parent (its parent's pid),
+        parent_command, started (epoch seconds, from ps's elapsed time) and
+        command (its command line, as ps shows it, one line); None when that
+        cannot be told, as for new_processes."""
+        if self._baseline is None or not self._walked():
+            return None
+        now = processes_below(self._proc.pid)
+        if now is None:
+            return None
+        with self._lock:
+            ends = time.time()
+            commands = list(self._commands.items())
+        spans = [(start - COMMAND_SLACK, (ends if end is None else end) + COMMAND_SLACK)
+                 for ident, (start, end) in commands if workers or self._worker_of(ident) is None]
+        pids = work_pids(now, self._baseline, self._proc.pid, spans)
+        lines = process_commands(pids + [now[pid][0] for pid in pids])
+        return [{"pid": pid, "parent": now[pid][0], "parent_command": lines.get(now[pid][0], ""),
+                 "started": now[pid][2], "command": lines.get(pid, "")} for pid in pids]
 
     def close_session(self):
         """Ask the agent to close the session (session/close) when it offers that.
@@ -1992,6 +2101,7 @@ class Client:
         self._send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}})
         with self._lock:
             self._open = {}     # the work a cancel stops reports no end
+            self._opened = {}
             asked, self._asking = list(self._asking.values()), {}
         for request in asked:
             request.close("cancelled")
