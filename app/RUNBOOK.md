@@ -410,14 +410,14 @@ When you start work for a card on a git branch, set the card's branch, and its s
 
 ### Tags
 
-A tag is a short word on a card, to group cards that belong together. A card holds any number of them (20 at most), and both you and the person may tag: the person's go on through the board's own pages and the phone, and the board keeps whose each is. Before you make a tag, list the ones in use and reuse one that fits, so near-duplicates do not pile up:
+A tag is a short word on a card, to group cards that belong together. A card holds up to 20. Both you and the person may tag, and the board keeps whose each tag is. Before you make a tag, list the ones in use and reuse one that fits, so near-duplicates do not pile up:
 
     curl -sS -K "$KEY" "http://127.0.0.1:$PORT/tags?project=LANE"
     curl -sS -K "$KEY" "http://127.0.0.1:$PORT/tags/cards?project=LANE&tag=needs-review"
     curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/tag?box=ID&tag=needs-review&agent=claude-opus-5-5-xhigh-irm-15-1"
     curl -sS -K "$KEY" -X POST "http://127.0.0.1:$PORT/untag?box=ID&tag=needs-review&agent=claude-opus-5-5-xhigh-irm-15-1"
 
-`/tags` answers `tags`, each `{tag, count}` for the cards in that project, most used first; `/tags/cards` answers `cards`, the project's cards carrying the tag, each with its `id`, `title`, `section` and `tags`. `/tag` and `/untag` add or remove one tag at a time and answer `added` or `removed` (false when the card already had, or never had, that tag, and nothing is kept) and the card's `tags`. Each change is kept as `{tag, ts, by, agent}` (`by` is `agent` or `person`) and written to `transcript.jsonl` as a `tag` or `untag` row, so the card's `changed` time moves. `GET /props` answers the card's `tags` too. A tag is kept in one normal form, and one that does not fit is refused with the reason: trimmed, lower case, each run of spaces or `_` one `-`, then only letters, digits and `-`, 1 to 40 characters (`Needs Review` is `needs-review`; `#bug` and `a/b` are refused). Tags outlast renames and restarts, wait in the Bin with the card and go when it is deleted for good. The board shows no tags yet.
+`/tags` answers `tags`, each `{tag, count}` for the cards in that project, most used first; `/tags/cards` answers `cards`, the project's cards carrying the tag, each with its `id`, `title`, `section` and `tags`. `/tag` and `/untag` add or remove one tag at a time and answer `added` or `removed` (false when the card already had, or never had, that tag, and nothing is kept) and the card's `tags`. Each tag on a card is kept as `{tag, ts, by, agent}`, when it was put on and by whom (`by` is `agent` or `person`), and each change is written to `transcript.jsonl` as a `tag` or `untag` row, so the card's `changed` time moves. `GET /props` answers the card's `tags` too. A tag is kept in one normal form, and one that does not fit is refused with the reason: trimmed, lower case, each run of spaces, `_` and `-` one `-` with none at either end, then only letters of any script, digits and `-`, 1 to 40 characters (`Needs Review` is `needs-review`; `#bug`, `a/b` and an emoji are refused). Tags outlast renames and restarts, wait in the Bin with the card and go when it is deleted for good. The board shows no tags yet.
 
 ## Reminders and rules
 
