@@ -362,16 +362,20 @@ Endpoints:
                                or {ok, box, sound: null, removed} for off.
                                Only an agent asks this
   POST /tag?box=ID&tag=WORD[&agent=NAME] -> put one tag on a card; POST
-                               /untag takes one off. A tag is kept in one
-                               normal form (see tags): lower case, spaces as
-                               hyphens, letters, digits and hyphens, 40
-                               characters, 20 to a card; anything else is
+                               /untag takes one off. A tag follows Obsidian's
+                               rules (see tags): one leading # dropped, no
+                               spaces, letters, numbers, _, -, / for nested
+                               tags and emoji, not all numbers, any case
+                               (matched without it); 250 characters, 100 to a
+                               card; anything else is
                                refused. Both agents and the person may tag (a
                                page's or the phone's tag is the person's).
                                Answers {ok, added|removed, id, tag, tags}
-  GET /tags?project=LANE -> the tags in use in a lane with their counts,
+  GET /tags?project=LANE -> the tags in use in a lane with their counts (a
+                               parent counts its nested tags' cards),
                                {tags: [{tag, count}]}, most used first
-  GET /tags/cards?project=LANE&tag=WORD -> the lane's cards carrying a tag.
+  GET /tags/cards?project=LANE&tag=WORD -> the lane's cards carrying a tag
+                               or its nested ones.
                                GET /props answers a card's tags as well
   POST /done?box=ID&v=1|0[&sid=S&seq=N] -> mark a box done / not done
   POST /close?box=ID[&sid=S&seq=N] -> atomically close from the authoritative card:
@@ -6680,8 +6684,8 @@ PROP_MAX = 200
 # Tags are a third kind of card property: any number of short words an agent or
 # the person puts on a card to group it (POST /tag, POST /untag; GET /tags says
 # which are in use in a lane with their counts, GET /tags/cards which cards carry
-# one). box["tags"] is a list, oldest first, of {tag, ts, by, agent}: the tag in
-# its one normal form (_tag_form), when it was put on, who did it (by is agent or
+# one). box["tags"] is a list, oldest first, of {tag, ts, by, agent}: the tag as
+# typed (_tag_form; matched without regard to case), when it was put on, who did it (by is agent or
 # person, and agent the agent's own name, empty for the person), and a card
 # without tags carries no field. Each add and each removal writes a transcript
 # row (kind tag or untag), so the card's changed time moves. Like the branch and
@@ -6690,35 +6694,43 @@ PROP_MAX = 200
 # Only the board's own pages, the phone's sign-in and agents with the key can
 # call the routes (the same locks as every route); a page's or the phone's tag
 # is the person's. The board shows none of this yet.
-TAG_MAX = 40
-TAGS_PER_CARD = 20
+TAG_MAX = 250
+TAGS_PER_CARD = 100
+
+
+def _tag_key(tag: str) -> str:
+    """The form tags are matched in: Obsidian's tags are case-insensitive, so
+    Tag and TAG are one tag."""
+    return tag.casefold()
 
 
 def _tag_form(raw) -> tuple[str, str]:
     """(tag, error): a tag as the board keeps it, or the words it is refused
-    in. Normal form: unicode-normalised (NFKC), trimmed, lower case, every run
-    of spaces, tabs and underscores a single hyphen, hyphens at either end and
-    doubled ones dropped; what is left is letters, digits and single hyphens,
-    1 to TAG_MAX characters. A letter's own marks count with it (the vowel
-    signs of हिंदी, the points of עִבְרִית), so a word in any script is a
-    tag, but a mark that starts a word is not. Anything else (a #, a comma, a
-    slash, a second line, an emoji) is refused rather than guessed at, so
-    near-duplicates do not pile up."""
-    text = unicodedata.normalize("NFKC", str(raw or "")).strip().lower()
+    in. Obsidian's rules (obsidian.md/help/tags): one leading # is not part of
+    the tag; no spaces; letters of any script (with their marks), digits, _, -,
+    / for nested tags and emoji or other symbols; at least one non-numerical
+    character (1984 is refused, y1984 is kept). The spelling typed is kept (the
+    Tags view shows the first spelling a tag was made with; see _get_tags) and
+    tags match without regard to case (_tag_key). A nested tag is a/b/c: its
+    parts are never empty. Only the length is the board's own safety limit."""
+    text = unicodedata.normalize("NFC", str(raw or "")).strip()
+    if text.startswith("#"):
+        text = text[1:]
     if not text:
         return "", "name the tag: tag=WORD"
-    if any((ord(c) < 32 and c != "\t") or ord(c) == 127 for c in text):
-        return "", "a tag is one line of plain text"
-    text = re.sub(r"[\s_]+", "-", text)
-    text = re.sub(r"-{2,}", "-", text).strip("-")
-    if not text:
-        return "", "a tag needs letters or digits"
+    if any(unicodedata.category(c) in ("Cc", "Zs", "Zl", "Zp") for c in text):
+        return "", "a tag has no spaces and is one line (use camelCase, snake_case or kebab-case)"
     if len(text) > TAG_MAX:
         return "", f"a tag is at most {TAG_MAX} characters"
-    if not all(c.isalnum() or c == "-"
-               or (i and text[i - 1] != "-" and unicodedata.category(c).startswith("M"))
-               for i, c in enumerate(text)):
-        return "", "a tag is letters, digits and hyphens only (spaces become hyphens), such as needs-review"
+    for i, c in enumerate(text):
+        cat = unicodedata.category(c)
+        if not (cat[0] in "LNS" or c in "_-/" or c == "\u200d" or (i and cat[0] == "M")):
+            return "", ("a tag holds letters, numbers, _, -, / for nested tags, and emoji; "
+                        f"{c!r} is not allowed")
+    if all(c.isdigit() or c == "/" for c in text):
+        return "", "a tag needs at least one character that is not a number (1984 is refused, y1984 is fine)"
+    if "" in text.split("/"):
+        return "", "a nested tag has a name on each side of every /, such as inbox/to-read"
     return text, ""
 
 
@@ -17548,7 +17560,7 @@ def _post_tag(q: Query, text: str):
         if card is None:
             return 400, {"error": f"no card {bid} on the board"}
         tags = _card_tags(card)
-        kept = next((t for t in tags if t["tag"] == tag), None)
+        kept = next((t for t in tags if _tag_key(t["tag"]) == _tag_key(tag)), None)
         if kept is not None:
             return 200, {"ok": True, "added": False, "id": bid, "tag": tag, "tags": tags}
         if len(tags) >= TAGS_PER_CARD:
@@ -17574,7 +17586,7 @@ def _post_untag(q: Query, text: str):
         if card is None:
             return 400, {"error": f"no card {bid} on the board"}
         tags = _card_tags(card)
-        left = [t for t in tags if t["tag"] != tag]
+        left = [t for t in tags if _tag_key(t["tag"]) != _tag_key(tag)]
         if len(left) == len(tags):
             return 200, {"ok": True, "removed": False, "id": bid, "tag": tag, "tags": tags}
         if left:
@@ -17600,38 +17612,55 @@ def _tags_lane(q: Query):
     return lane, None
 
 
+def _tag_parts(tag: str):
+    """a/b/c as a, a/b and a/b/c: the tag and every parent above it."""
+    parts = tag.split("/")
+    return ["/".join(parts[:n]) for n in range(1, len(parts) + 1)]
+
+
 def _get_tags(q: Query, _):
     """The tags in use in one lane's cards on the board (a card in the Bin is
     not counted until it is restored), each with how many cards carry it, most
-    used first and then by name, so an agent can reuse one that exists."""
+    used first and then by name, so an agent can reuse one that exists. As
+    Obsidian's Tags view: Tag and TAG are one tag, shown in the spelling first
+    used, and a nested tag counts under each parent above it, so a/b on a card
+    adds one to a/b and one to a (a card is counted once per tag)."""
     lane, refused = _tags_lane(q)
     if refused:
         return refused
     with _lock:
-        counts: dict = {}
-        for card in _state["boxes"]:
-            if card.get("project", "facilitator") == lane:
-                for t in _card_tags(card):
-                    counts[t["tag"]] = counts.get(t["tag"], 0) + 1
-    return 200, {"project": lane, "tags": [{"tag": t, "count": n} for t, n in
-                                           sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]}
+        found = [(t["ts"], n, t["tag"], c["id"]) for n, c in enumerate(_state["boxes"])
+                 if c.get("project", "facilitator") == lane for t in _card_tags(c)]
+    shown: dict = {}
+    cards: dict = {}
+    for _, _, tag, box_id in sorted(found, key=lambda f: f[:2]):
+        for part in _tag_parts(tag):
+            shown.setdefault(_tag_key(part), part)
+            cards.setdefault(_tag_key(part), set()).add(box_id)
+    rows = [{"tag": shown[k], "count": len(ids)} for k, ids in cards.items()]
+    return 200, {"project": lane, "tags": sorted(rows, key=lambda r: (-r["count"], r["tag"]))}
 
 
 def _get_tags_cards(q: Query, _):
     """The cards of one lane on the board that carry a tag, in board order,
-    each with its id, title, section and tags. The tag is read in its normal
-    form, so Needs Review finds needs-review."""
+    each with its id, title, section and tags. Case does not matter (Needs
+    finds needs), and as in Obsidian's search the cards of a parent tag include
+    those of its nested tags: inbox finds a card tagged inbox/to-read."""
     lane, refused = _tags_lane(q)
     if refused:
         return refused
     tag, error = _tag_form(q.one("tag"))
     if error:
         return 400, {"error": error}
+    key = _tag_key(tag)
+
+    def carries(card):
+        return any(_tag_key(t["tag"]) == key or _tag_key(t["tag"]).startswith(key + "/")
+                   for t in _card_tags(card))
     with _lock:
         cards = [{"id": c["id"], "title": c.get("title", ""), "section": _section_name(c),
                   "tags": _card_tags(c)}
-                 for c in _state["boxes"]
-                 if c.get("project", "facilitator") == lane and any(t["tag"] == tag for t in _card_tags(c))]
+                 for c in _state["boxes"] if c.get("project", "facilitator") == lane and carries(c)]
     return 200, {"project": lane, "tag": tag, "cards": cards}
 
 
