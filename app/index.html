@@ -706,13 +706,13 @@
     box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line);
   }
   /* the reply-history control keeps its own width whether its marks are
-     showing or not, and the bar's other four columns are fixed, so the defer
-     and close controls, the divider, and everything below the bar keep their
-     exact place when an older reply first becomes available or the working
-     spinner comes and goes. its two marks are the phone page's chevrons on
+     showing or not, and the four chips' columns take only their seats (or a
+     clock), so the chips, the divider, and everything below the bar keep their
+     exact place when an older reply first becomes available. its two marks are
+     the phone page's chevrons on
      squares of --bar-sq here, sized by --hist-glyph-w and --hist-glyph-h. the
      lead-in is padding and not margin so the fade's scale still grows from the
-     bar's own left edge. they arrive with the composer's send arrow's
+     bar's own right edge. they arrive with the composer's send arrow's
      opacity-and-scale fade and are inert before then */
   body.focus .box.sel .histctl{
     grid-area:hist; justify-self:end; min-width:0;

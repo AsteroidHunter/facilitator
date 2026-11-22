@@ -565,16 +565,18 @@ test("a timed spinner stands in the frame's cell, takes its own section's seat, 
     "no seat or fade rule leaves a time out");
   // the clock is placed by its drawn edges, one rule for the sun's seat and the three others: it stands one
   // gap from the mark on each side, the room its first and its last digit leave taken out of its margins
-  const placing = rules.filter(([sel]) => /^\.topbar > \.cardspin\.on\.timed, /.test(sel));
+  const placing = rules.filter(([sel]) => /^\.topbar > \.cardspin\.timed, /.test(sel));
   assert.equal(placing.length, 1, "the clock is placed by one rule");
   const [, body] = placing[0];
   assert.match(body, /justify-self:start/);
   assert.match(body, /translate:0 var\(--clock-lift\)/, "the digits are lowered to the middle of the marks");
   assert.match(body, /margin:0 calc\(var\(--gap-ink\) \/ 2 - var\(--clock-rsb\)\) 0 calc\(var\(--gap-ink\) \/ 2 - var\(--clock-lsb\)\)/, "the clock's two margins are half a gap each, less its digits' side room");
-  assert.match(placing[0][0], /\.dockbtn\[aria-disabled="true"\]\), :has\(> \.arcbtn\[aria-disabled="true"\]\), :has\(> \.xbtn\[aria-disabled="true"\]\)\) > \.cardspin\.on\.timed$/, "it holds in the three other sections too");
+  assert.match(placing[0][0], /\.dockbtn\[aria-disabled="true"\]\), :has\(> \.arcbtn\[aria-disabled="true"\]\), :has\(> \.xbtn\[aria-disabled="true"\]\)\) > \.cardspin\.timed$/, "it holds in the three other sections too");
+  // a clock that is not on, fading out or not yet faded in, is out of the row but stands where it stands when on
+  assert.equal(rule(".topbar > .cardspin.timed:not(.on)"), "position:absolute", "a clock fading out leaves its place");
   // the seat's column is as wide as the widest thing in it (auto), so the clock takes room from the history control
   // and the marks beside it keep their one gap; there is no wider-column rule and no shifted sun any more
-  assert.equal(rules.filter(([sel, b]) => /\.cardspin\.on\.timed/.test(sel) && /grid-template-columns/.test(b)).length, 0);
+  assert.equal(rules.filter(([sel, b]) => /\.cardspin\.(on\.)?timed/.test(sel) && /grid-template-columns/.test(b)).length, 0);
   assert.equal(rules.filter(([sel, b]) => /> \.sunbtn$/.test(sel) && /translate:/.test(b)).length, 0, "the sun is not moved by hand");
   for (const [name, html] of Object.entries(HTML)) {
     assert.match(html, /grid-template-columns:repeat\(4, auto\) minmax\(0, 1fr\);/, `${name}: the four seats take what they hold`);

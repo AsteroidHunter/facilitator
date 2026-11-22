@@ -214,10 +214,10 @@
    its right (the ones after it in the row) move right by as much as the clock is wider
    than the seat; the marks on its left stay where they are. the clock's own margins
    are half a gap less the room its first and its last digit leave at the sides, so
-   its drawn edges stand exactly where a mark's would. a clock not yet on (faded out)
-   keeps no room */
-.topbar > .cardspin.timed:not(.on){position:absolute; margin:0}
-.topbar > .cardspin.on.timed, .topbar:is(:has(> .dockbtn[aria-disabled="true"]), :has(> .arcbtn[aria-disabled="true"]), :has(> .xbtn[aria-disabled="true"])) > .cardspin.on.timed{
+   its drawn edges stand exactly where a mark's would. a clock that is not on, fading
+   in or out, keeps its place, margins and lift, so it fades where it stood, but no room */
+.topbar > .cardspin.timed:not(.on){position:absolute}
+.topbar > .cardspin.timed, .topbar:is(:has(> .dockbtn[aria-disabled="true"]), :has(> .arcbtn[aria-disabled="true"]), :has(> .xbtn[aria-disabled="true"])) > .cardspin.timed{
   display:block; width:auto; justify-self:start; translate:0 var(--clock-lift);
   margin:0 calc(var(--gap-ink) / 2 - var(--clock-rsb)) 0 calc(var(--gap-ink) / 2 - var(--clock-lsb));
 }
