@@ -19,12 +19,12 @@ test("the spinner's sheet rules carry no pixel number, no colour of their own an
   const used = new Set([...rules.matchAll(/var\((--[\w-]+)/g)].map(m => m[1]));
   // --green: the clock's working green (.cardspin.timed). the rest are the clock's own seat in doing: its size, its lift and the marks' sizes and ink it is placed by
   const allowed = new Set(["--cardspin-s", "--spin-fade", "--gentle", "--ink", "--mono", "--green", "--clock-size", "--clock-rsb", "--clock-lift",
-    "--bar-sq", "--chip-w", "--mark-u", "--ink-dock-l", "--ink-dock-r", "--ink-moon-l", "--mass-dock", "--mass-moon"]);
+    "--bar-sq", "--m-sun", "--gap-ink", "--clock-lsb"]);
   for (const name of used) assert.ok(allowed.has(name), `the spinner's rules use ${name}`);
   assert.match(rules, /\.cardspin\{[^}]*color:var\(--ink\)/, "the spinner is not in the ink colour");
   assert.match(rules, /\.cardspin::before\{[^}]*width:var\(--cardspin-s\); height:var\(--cardspin-s\);\s*font:600 var\(--cardspin-s\)\/var\(--cardspin-s\) var\(--mono\)/);
   assert.match(rules, /transition:opacity var\(--spin-fade\) var\(--gentle\)/);
-  assert.match(rules, /\.topbar > \.cardspin\{grid-area:sun; place-self:center\}/, "the spinner does not stand in the sun's cell");
+  assert.match(rules, /\.topbar > \.cardspin\{grid-area:sun; align-self:center; justify-self:start; width:var\(--bar-sq\); margin:var\(--m-sun\)\}/, "the spinner does not stand in the sun's cell");
   assert.match(rules, /\.sunbtn svg\{transition:opacity var\(--spin-fade\) var\(--gentle\)\}/);
   assert.doesNotMatch(rules, /transform/, "the spinner's glyph is moved off the sun's mark");
   assert.doesNotMatch(css, /histrun/, "the run the spinner once stood in is still in the sheet");
@@ -54,14 +54,13 @@ test("the marks and the spinner are named once, in the sheet, and never again on
   }
 });
 
-test("both pages build the spinner after the sun and seat it in the sun's cell", async () => {
+test("both pages build the spinner after the four chips, the arrows last, and seat the spinner in the sun's cell", async () => {
   const board = await readFile(path.join(ROOT, "index.html"), "utf8");
-  assert.match(board, /topbar\.insertBefore\(sun, arc\);\s*const dock = dockChip\("dockbtn", b.id\);\s*topbar\.insertBefore\(dock, arc\);\s*(\/\/[^\n]*\n\s*)*topbar\.insertBefore\(cardSpin, arc\);/, "index.html: the spinner is not built after the sun");
-  assert.match(board, /topbar\.appendChild\(histctl\);/, "index.html: the arrows are not an item of the bar");
+  assert.match(board, /topbar\.appendChild\(x\);[^]*topbar\.appendChild\(arc\);\s*const dock = dockChip\("dockbtn", b.id\);\s*topbar\.appendChild\(dock\);\s*const sun = sunChip\("sunbtn", b.id\);\s*topbar\.appendChild\(sun\);\s*(\/\/[^\n]*\n\s*)*topbar\.appendChild\(cardSpin\);\s*(\/\/[^\n]*\n\s*)*topbar\.appendChild\(histctl\);/, "index.html: the bar is not the cross, the moon, the cloud, the sun, the spinner and the arrows, in that order");
   const phone = await readFile(path.join(ROOT, "m.html"), "utf8");
-  assert.match(phone, /topbar\.append\(histctl, sun, dock, arc, x\);\s*(\/\/[^\n]*\n\s*)*const cardSpin = makeCardSpinner\(\);\s*topbar\.insertBefore\(cardSpin, arc\);/, "m.html: the spinner is not built after the sun");
-  assert.match(phone, /grid-template-areas:"hist sun dock moon cross"/, "m.html: the bar has no cell for the sun");
-  assert.match(board, /grid-template-areas:\s*"hist sun dock moon cross"/, "index.html: the bar has no cell for the sun");
+  assert.match(phone, /const cardSpin = makeCardSpinner\(\);\s*topbar\.append\(x, arc, dock, sun, cardSpin, histctl\);/, "m.html: the bar is not the cross, the moon, the cloud, the sun, the spinner and the arrows, in that order");
+  assert.match(phone, /grid-template-areas:"cross moon dock sun hist"/, "m.html: the bar has no cell for the sun");
+  assert.match(board, /grid-template-areas:"cross moon dock sun hist"/, "index.html: the bar has no cell for the sun");
   for (const [name, html] of [["index.html", board], ["m.html", phone]]) {
     assert.match(html, /setCardSpinner\(el\.cardSpin, cardSpinning\(b\)\)/, `${name}: the spinner is not driven by the shared rule`);
   }

@@ -225,11 +225,11 @@ test("the Mac board offers the pin on hover and in a right click menu, and the p
   assert.doesNotMatch(TOKENS, /\.tage::before/, "no pin before the time");
 });
 
-test("the top bar of each page has no pin: the history control and the four chips, as the bar was before pins", () => {
-  assert.match(MAC, /grid-template-areas:"hist sun dock moon cross";/);
-  assert.match(MAC, /grid-template-columns:minmax\(0, 1fr\) repeat\(4, var\(--bar-sq\)\);/);
-  assert.match(PHONE, /grid-template-areas:"hist sun dock moon cross";/);
-  assert.match(PHONE, /grid-template-columns:minmax\(0, 1fr\) repeat\(4, var\(--bar-sq\)\);/);
+test("the top bar of each page has no pin: the four chips and the history control, as the bar was before pins", () => {
+  assert.match(MAC, /grid-template-areas:"cross moon dock sun hist";/);
+  assert.match(MAC, /grid-template-columns:repeat\(4, auto\) minmax\(0, 1fr\);/);
+  assert.match(PHONE, /grid-template-areas:"cross moon dock sun hist";/);
+  assert.match(PHONE, /grid-template-columns:repeat\(4, auto\) minmax\(0, 1fr\);/);
   // no button, no seat for one, no style and no code for it on either page, in the shared logic or in the sheet
   for (const [where, text] of [["the Mac board", MAC], ["the phone", PHONE], ["card-logic.js", LOGIC], ["card-tokens.css", TOKENS]] as const) {
     assert.doesNotMatch(text, /pinbtn|pinChip|--pin-room|"hist pin|grid-area:pin\b/, where + " has a pin for the bar");

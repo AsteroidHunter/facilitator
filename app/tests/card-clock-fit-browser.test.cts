@@ -7,10 +7,13 @@
 // THEY SHOULD ALWAYS BE EQUIDISTANT". What is read is the drawn ink, from rendered pixels of one
 // element at a time at eight times the page's size, never a box: the digits' height against the
 // mean height of the cloud, the moon and the cross, the middle of the digits against the middle of
-// the three, and every gap edge to edge. In Doing the clock's gap to the cloud is read against the
+// the three, and every gap edge to edge. The row reads, from the card's left edge, the cross, the moon, the
+// cloud and the sun, the history arrows (down, then up) standing at the right end. In Doing the clock
+// stands in the sun's seat, at the right end of the marks, and its gap to the cloud is read against the
 // gaps between the marks themselves, at "0:47", "2:42" and "12:30" and at every last digit. In
 // Docked, Deferred and Done the clock takes its own chip's seat and the marks move around it, in
-// their order, so that every gap in the row, the sun's too, is the marks' own gap.
+// their order, so that every gap in the row, the sun's too, is the marks' own gap. With no clock
+// the four marks stand one gap apart, the sun's too.
 //
 // The harness is tests/compose-cdp-fixture.cts, which connects to a browser that is already running
 // and makes every tab in the background, silenced. Nothing here launches, activates or closes a
@@ -257,7 +260,7 @@ for (const surface of SURFACES) {
       const wanted = mean(heights);
       t.diagnostic(JSON.stringify({ say, digitH: round(digits!.bottom - digits!.top), markH: heights.map(round),
         digitMid: round(midY(digits!)), markMid: [marks.dock!, marks.moon!, marks.cross!].map(ink => round(midY(ink))),
-        gaps: [gap(clock!, marks.dock!), gap(marks.dock!, marks.moon!), gap(marks.moon!, marks.cross!)] }));
+        gaps: [gap(marks.cross!, marks.moon!), gap(marks.moon!, marks.dock!), gap(marks.dock!, clock!)] }));
       // as tall as the marks are drawn (their mean height; the cross is drawn shorter than the cloud)
       assert.ok(Math.abs((digits!.bottom - digits!.top) - wanted) <= 0.5,
         `${say}: the digits are ${round(digits!.bottom - digits!.top)} tall and the marks ${round(wanted)} on the mean`);
@@ -265,13 +268,49 @@ for (const surface of SURFACES) {
       const level = mean([marks.dock!, marks.moon!, marks.cross!].map(midY));
       assert.ok(Math.abs(midY(digits!) - level) <= 0.45, `${say}: the digits' middle stands ${round(midY(digits!) - level)} from the marks'`);
       // the marks keep the places they had: their own two gaps are one gap, within the pixel the page is drawn on
-      const between = [gap(marks.dock!, marks.moon!), gap(marks.moon!, marks.cross!)];
+      const between = [gap(marks.cross!, marks.moon!), gap(marks.moon!, marks.dock!)];
       assert.ok(Math.abs(between[0] - between[1]) <= 0.75, `${say}: the marks' own gaps are ${between}`);
       // and the clock's gap to the cloud is theirs, edge to edge
-      const clockGap = gap(clock!, marks.dock!);
+      const clockGap = gap(marks.dock!, clock!);
       assert.ok(Math.abs(clockGap - mean(between)) <= 0.6, `${say}: the clock is ${clockGap} from the cloud and the marks ${between} from each other`);
-      assert.ok(clock!.left > read.bar.left, `${say}: the clock runs out of the bar's left end`);
+      assert.ok(clock!.right < read.bar.right, `${say}: the clock runs out of the bar's right end`);
     }
+    } finally { await closeTab(page); }
+  });
+
+  test(`${surface.name}: with no clock the four marks stand one gap apart, the sun's too, cross first, and the arrows stand at the right, down then up`, async t => {
+    if (!ready) return t.skip("no browser on the debugging port");
+    await clearLane();
+    const made = await api("/create?project=facilitator", `Plain card on the ${surface.name}`);
+    const id: string = made.body.id;
+    for (let r = 1; r <= 2; r++) {
+      await api(`/send?box=${id}`, `Person message ${r}.`);
+      const claim = await (await fetch(fixture.origin() + "/wait?project=facilitator&timeout=5")).json();
+      await api(`/ack?project=facilitator&token=${encodeURIComponent(claim.ack)}`);
+      await api(`/reply?box=${id}`, `Reply ${r}.\n\n- one point\n- another point`);
+    }
+    const tab = await open(surface.route(id), surface.viewport, { quiet: true });
+    opened.add(tab.page);
+    const page = tab.page;
+    try {
+      await surface.pick(page, id);
+      await page.addStyleTag({ content: INK_SHEET + `body[data-inkmode] .topbar [aria-disabled="true"]{opacity:1 !important}` });
+      await page.evaluate(() => document.fonts.ready);
+      await settle(600);
+      const read = await readBar(page);
+      const names = (["cross", "moon", "dock", "sun"] as Mark[]);
+      for (const name of names) assert.ok(read.marks[name], `${surface.name}: the ${name} is drawn`);
+      const marks = names.map(name => read.marks[name]!);
+      const gaps = marks.slice(1).map((ink, i) => gap(marks[i], ink));
+      t.diagnostic(JSON.stringify({ surface: surface.name, gaps }));
+      for (const g of gaps) assert.ok(Math.abs(g - mean(gaps)) <= 0.9, `${surface.name}: a gap in the row is ${g} (${gaps})`);
+      // the arrows: the cross is the first thing in the bar, the up arrow the last, the down arrow between
+      const places = await page.evaluate(() => {
+        const box = document.querySelector("article.box.sel")!;
+        const left = (sel: string) => box.querySelector(sel)!.getBoundingClientRect().left;
+        return { cross: left(".xbtn"), sun: left(".sunbtn"), down: left(".histbtn.newer"), up: left(".histbtn.older") };
+      });
+      assert.ok(places.cross < places.sun && places.sun < places.down && places.down < places.up, `${surface.name}: the places left to right are ${JSON.stringify(places)}`);
     } finally { await closeTab(page); }
   });
 
@@ -284,10 +323,10 @@ for (const surface of SURFACES) {
         await showClock(page, "2:42");
         const doing = await readBar(page);
         assert.ok(doing.marks.dock && doing.marks.moon && doing.marks.cross, `${surface.name}: the marks are drawn in doing`);
-        const own = mean([gap(doing.marks.dock!, doing.marks.moon!), gap(doing.marks.moon!, doing.marks.cross!)]);
+        const own = mean([gap(doing.marks.cross!, doing.marks.moon!), gap(doing.marks.moon!, doing.marks.dock!)]);
         await inSection(page, section);
         const seat = { docked: "dock", deferred: "moon", done: "cross" }[section] as Mark;
-        const order: (Mark | "clock")[] = (["sun", "dock", "moon", "cross"] as Mark[]).map(name => name === seat ? "clock" : name);
+        const order: (Mark | "clock")[] = (["cross", "moon", "dock", "sun"] as Mark[]).map(name => name === seat ? "clock" : name);
         for (const text of ["0:47", "2:42", "12:30"]) {
           await showClock(page, text);
           const read = await readBar(page);

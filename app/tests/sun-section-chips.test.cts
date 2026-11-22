@@ -137,7 +137,7 @@ const EXPECTED_OFF: Record<string, Record<string, boolean>> = {
 // ---- the three surfaces, each built from its own page's lines ------------------------
 async function desktopLarge(): Promise<SunChipsSurface> {
   const html = await readFile(path.join(ROOT, "index.html"), "utf8");
-  const build = between(html, '    const x = h("button", "xbtn", "×");', "    topbar.insertBefore(dock, arc);");
+  const build = between(html, '    const x = h("button", "xbtn", "×");', "    topbar.appendChild(sun);");
   const paint = between(html, "    const cs = cardState(b);   // one state", "    paintSectionChips(el, b);");
   const env = await context();
   // the cross closes through the page's own close, cut out of the page with it
@@ -148,7 +148,6 @@ async function desktopLarge(): Promise<SunChipsSurface> {
     name: "desktop large card", html, env,
     mount(b) {
       const topbar = element("div");
-      topbar.appendChild(element("div"));   // the history control, first in the bar
       const chips = makeChips(b, topbar, element("div"), element("article"));
       const el = { box: element("article"), topbar, ...chips };
       env.ctx.els[b.id] = el;
@@ -185,7 +184,7 @@ async function phone(): Promise<SunChipsSurface> {
   const html = await readFile(path.join(ROOT, "m.html"), "utf8");
   const icon = between(html, "const MOON_ICON = ", "</svg>';");
   const close = between(html, "function closeCard(id){", "\n}");
-  const build = between(html, '  const arc = h("button", "arcbtn");', "  topbar.append(histctl, sun, dock, arc, x);");
+  const build = between(html, '  const arc = h("button", "arcbtn");', "  topbar.append(x, arc, dock, sun, cardSpin, histctl);");
   // the card's paint runs inside drawCard's timed try block, one level in
   const paint = between(html, '    const cs = cardState(b);\n    el.box.classList.toggle("done", cs === "done");',
     "    paintSectionChips(el, b);");
@@ -278,7 +277,7 @@ for (const [name, make] of [["desktop large card", desktopLarge], ["desktop smal
     assert.match(svg, /stroke-linecap="round"/, "the rays do not end round");
     assert.doesNotMatch(el.sun.innerHTML, /<(circle|path) [^>]*stroke/, "a part overrides the shared stroke");
     assert.equal((el.sun.innerHTML.match(/M/g) || []).length, 8, "the sun does not carry eight rays");
-    if (surface.order) assert.deepEqual(surface.order(el), [el.sun, el.dock, el.arc, el.x], "the chips are not sun, moon, cross");
+    if (surface.order) assert.deepEqual(surface.order(el), [el.x, el.arc, el.dock, el.sun], "the chips are not cross, moon, cloud, sun from the left");
   });
 
   test(`${name} fades the chip naming the card's own section`, async () => {
@@ -577,11 +576,11 @@ test("desktop small card: its section keys land exactly where its chips land, wh
 });
 
 // ---- where each surface draws its chips ---------------------------------------------------
-test("the desktop bar lays the chips out sun, moon, cross", async () => {
+test("the desktop bar lays the chips out cross, moon, cloud, sun from the left", async () => {
   const html = await readFile(path.join(ROOT, "index.html"), "utf8");
-  // each chip has its own column of the bar's grid, sun then moon then cross, and every
+  // each chip has its own column of the bar's grid, cross then moon then cloud then sun from the left edge, and every
   // square is the one named size
-  assert.match(html, /grid-template-areas:"hist sun dock moon cross"/);
+  assert.match(html, /grid-template-areas:"cross moon dock sun hist"/);
   assert.match(html, /body\.focus \.box\.sel \.sunbtn\{grid-area:sun\}/);
   assert.match(html, /body\.focus \.box\.sel \.arcbtn\{grid-area:moon\}/);
   assert.match(html, /body\.focus \.box\.sel \.xbtn\{\s*grid-area:cross; position:relative;/);
@@ -622,7 +621,7 @@ test("the phone bar and its entry carry the sun", async () => {
   const chipRule = between(html, "  .sunbtn, .dockbtn, .arcbtn, .xbtn{", "}");
   assert.match(chipRule, /width:var\(--bar-sq\); height:var\(--bar-sq\)/);
   assert.equal(html.match(/--bar-sq:/g)!.length, 1, "the top row's square is named in more than one place");
-  assert.match(html, /grid-template-areas:"hist sun dock moon cross"/);
+  assert.match(html, /grid-template-areas:"cross moon dock sun hist"/);
   assert.match(html, /\.sunbtn\{grid-area:sun\}\s*\.dockbtn\{grid-area:dock\}\s*\.arcbtn\{grid-area:moon\}\s*\.xbtn\{grid-area:cross\}/);
   assert.doesNotMatch(chipRule, /[\s;{]order:/);
   assert.match(html, /els\[b\.id\] = \{ box, body, reply, replyview, meta, ta, twin, send, tick, titleEl, sun, dock, arc, x,/);

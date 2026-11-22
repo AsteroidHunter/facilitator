@@ -160,12 +160,11 @@ function readBar() {
 function readPositions() {
   const box = document.querySelector("article.box.sel")!;
   const rect: (el: Element) => number[] = el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
-  const buttons = [...box.querySelectorAll(".histbtn")];
   return {
     topbar: rect(box.querySelector(".topbar")!),
     histctl: rect(box.querySelector(".histctl")!),
-    olderBtn: rect(buttons[0]),
-    newerBtn: rect(buttons[1]),
+    olderBtn: rect(box.querySelector(".histbtn.older")!),
+    newerBtn: rect(box.querySelector(".histbtn.newer")!),
     sun: rect(box.querySelector(".sunbtn")!),
     sunMark: rect(box.querySelector(".sunbtn svg")!),
     arc: rect(box.querySelector(".arcbtn")!),
@@ -355,7 +354,7 @@ for (const kind of ["desktop", "phone"]) {
     const measure: (what: string) => Promise<void> = async what => {
       const bar = await page.evaluate(readBar);
       assert.equal(bar.hasRun, false, `${what}: the spinner stands in a run after the arrows`);
-      assert.deepEqual(bar.order, ["histctl", "sunbtn", "dockbtn", "cardspin", "arcbtn", "xbtn"], `${what}: the bar's order`);
+      assert.deepEqual(bar.order, ["xbtn", "arcbtn", "dockbtn", "sunbtn", "cardspin", "histctl"], `${what}: the bar's order`);
       assert.equal(bar.squares.length, 6, `${what}: the top row has ${bar.squares.length} squares`);
       for (const [width, height] of bar.squares) {
         assert.ok(near(width, bar.named.square) && near(height, bar.named.square),

@@ -556,32 +556,29 @@ const rule = (selector: string) => {
   return found[0][1];
 };
 
-test("a timed spinner stands in the frame's cell, is placed in it by four rules of its own, and hides the chip's mark as the frame does", () => {
-  assert.equal(rule(".topbar > .cardspin"), "grid-area:sun; place-self:center");
-  assert.equal(rules.filter(([sel, body]) => /\.cardspin\.timed/.test(sel) && /grid-area|place-self|position/.test(body)).length, 0,
-    "no rule gives a timed spinner another cell, or seats it by position");
-  assert.equal(rules.filter(([sel]) => /:not\(\.timed\)/.test(sel)).length, 0, "no seat or fade rule leaves a time out");
-  // the clock is placed by its drawn edges: one rule in doing, and one for each of the three
-  // sections whose off chip it takes the seat of
-  const placing = rules.filter(([sel, body]) => /\.cardspin\.timed$/.test(sel) && /translate:/.test(body));
-  assert.deepEqual(placing.map(([sel]) => sel), [
-    ".topbar > .cardspin.timed",
-    '.topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin.timed',
-    '.topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin.timed',
-    '.topbar:has(> .xbtn[aria-disabled="true"]) > .cardspin.timed',
-  ]);
-  for (const [sel, body] of placing) {
-    assert.match(body, /justify-self:end/, `${sel} places it along the row`);
-    assert.match(body, /translate:(calc\([\s\S]*\)|0) var\(--clock-lift\)/, `${sel} lowers the digits to the middle of the marks`);
+test("a timed spinner stands in the frame's cell, takes its own section's seat, and is placed there by its drawn edges", () => {
+  assert.equal(rule(".topbar > .cardspin"), "grid-area:sun; align-self:center; justify-self:start; width:var(--bar-sq); margin:var(--m-sun)");
+  assert.equal(rules.filter(([sel, body]) => /\.cardspin\.timed/.test(sel) && /grid-area|place-self/.test(body)).length, 0,
+    "no rule gives a timed spinner another cell");
+  // the frame's centring is the one rule that leaves a clock out; the clock is not on a grid of its own
+  assert.deepEqual(rules.filter(([sel]) => /:not\(\.timed\)/.test(sel)).map(([sel]) => sel), [".topbar > .cardspin:not(.timed)"],
+    "no seat or fade rule leaves a time out");
+  // the clock is placed by its drawn edges, one rule for the sun's seat and the three others: it stands one
+  // gap from the mark on each side, the room its first and its last digit leave taken out of its margins
+  const placing = rules.filter(([sel]) => /^\.topbar > \.cardspin\.on\.timed, /.test(sel));
+  assert.equal(placing.length, 1, "the clock is placed by one rule");
+  const [, body] = placing[0];
+  assert.match(body, /justify-self:start/);
+  assert.match(body, /translate:0 var\(--clock-lift\)/, "the digits are lowered to the middle of the marks");
+  assert.match(body, /margin:0 calc\(var\(--gap-ink\) \/ 2 - var\(--clock-rsb\)\) 0 calc\(var\(--gap-ink\) \/ 2 - var\(--clock-lsb\)\)/, "the clock's two margins are half a gap each, less its digits' side room");
+  assert.match(placing[0][0], /\.dockbtn\[aria-disabled="true"\]\), :has\(> \.arcbtn\[aria-disabled="true"\]\), :has\(> \.xbtn\[aria-disabled="true"\]\)\) > \.cardspin\.on\.timed$/, "it holds in the three other sections too");
+  // the seat's column is as wide as the widest thing in it (auto), so the clock takes room from the history control
+  // and the marks beside it keep their one gap; there is no wider-column rule and no shifted sun any more
+  assert.equal(rules.filter(([sel, b]) => /\.cardspin\.on\.timed/.test(sel) && /grid-template-columns/.test(b)).length, 0);
+  assert.equal(rules.filter(([sel, b]) => /> \.sunbtn$/.test(sel) && /translate:/.test(b)).length, 0, "the sun is not moved by hand");
+  for (const [name, html] of Object.entries(HTML)) {
+    assert.match(html, /grid-template-columns:repeat\(4, auto\) minmax\(0, 1fr\);/, `${name}: the four seats take what they hold`);
   }
-  // in the three sections the clock's own column is as wide as the clock, so the marks to its left give way to it,
-  // and the clock's two margins are the gaps; the sun is brought to the same gap from the cloud
-  const columns = rules.filter(([sel, body]) => /^\.topbar:has\(> \.cardspin\.on\.timed\):has\(> \.\w+\[aria-disabled="true"\]\)$/.test(sel) && /grid-template-columns/.test(body));
-  assert.equal(columns.length, 3, "one wider column for each section the clock takes the seat in");
-  for (const [sel, body] of columns) assert.equal((body.match(/\bauto\b/g) || []).length, 1, `${sel} gives the clock's column its own width`);
-  for (const [sel, body] of placing.slice(1)) assert.match(body, /margin:/, `${sel} leaves the clock's gaps as its margins`);
-  assert.equal(placing[0][1].includes("margin"), false, "in doing the clock takes no room from the row");
-  assert.equal(rules.filter(([sel, body]) => /> \.sunbtn$/.test(sel) && /translate:/.test(body)).length, 1, "the sun gives way beside a cloud, in one rule");
   const hiding = rules.filter(([sel, body]) => /\.cardspin\.on/.test(sel) && /opacity:0/.test(body));
   assert.equal(hiding.length, 3, "the sun's mark, the dock's and the moon's, and the cross's two bars");
 });
