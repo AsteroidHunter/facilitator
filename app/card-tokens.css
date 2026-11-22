@@ -242,7 +242,8 @@
    own 24 unit box, measured by drawing it. a spinner that stands in a chip's seat
    takes the same margins.
    the history arrows stand at the right edge as the four marks stand at the left:
-   --cross-edge is how far the cross is drawn from the bar's left edge, and --hist-edge
+   --cross-edge is how far the cross is drawn from the bar's left edge, --edge-share of
+   the card's width (--bar-w, which each page gives as that width), and --hist-edge
    is the bar's right padding that puts the up arrow's drawn edge as far from the right
    edge, mirrored. the up arrow's square ends --bar-lead short of that padding (the
    desktop's, none on the phone), its chevron is --hist-glyph-w wide in the middle of
@@ -255,7 +256,7 @@
   --clock-sq2:calc((var(--bar-sq) + var(--chip-w)) / 2);
   --clock-k:calc(var(--mass-dock) - var(--mass-moon) + var(--ink-moon-l) - var(--ink-dock-r));
   --seat-pad:calc((var(--bar-sq) - var(--chip-w)) / 2); --half:calc(var(--gap-ink) / 2);
-  --cross-edge:calc(var(--bar-tail) + var(--bar-sq) / 2 - var(--bar-mark) * var(--cross-ink)); --hist-ink-r:.25px;
+  --edge-share:.035; --cross-edge:calc(var(--bar-w) * var(--edge-share)); --hist-ink-r:.25px;
   --hist-edge:calc(var(--cross-edge) - var(--bar-lead, 0px) - (var(--hist-cell) - var(--hist-glyph-w)) / 2 - var(--hist-ink-r));
   --m-sun:0 calc(var(--half) - var(--seat-pad) - (24 - var(--ink-sun-r)) * var(--mark-u)) 0 calc(var(--half) - var(--seat-pad) - var(--ink-sun-l) * var(--mark-u));
   --m-dock:0 calc(var(--half) - var(--seat-pad) - (24 - var(--ink-dock-r)) * var(--mark-u)) 0 calc(var(--half) - var(--seat-pad) - var(--ink-dock-l) * var(--mark-u));

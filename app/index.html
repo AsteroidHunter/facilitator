@@ -660,17 +660,17 @@
      times larger now, which took the air between them down by about 2px. 3px
      gave that back, and the 6px gives the marks more room than they had.
      --bar-lead is how far in the up arrow's square
-     ends short of the bar's right padding, and --bar-tail how far the cross's
-     square starts in from the bar's left edge; the padding is --hist-edge
+     ends short of the bar's right padding; the padding is --hist-edge
      (card-tokens.css), which stands the up arrow's drawn edge as far from the right
-     edge as the cross's drawn edge stands from the left, so the arrows hug the
-     right edge as the four marks hug the left.
+     edge as the cross's drawn edge stands from the left, and that is --edge-share
+     (3.5%) of the card's width, --bar-w below, so the arrows hug the right edge
+     as the four marks hug the left, a share of the card on any window.
      --histpos-room is what the "n of m" count keeps ahead of it beyond the
      arrows' gap, and --pathline-h the height of the path line the bar replaced,
      which the bar's bottom margin hands back */
   :root{
     --bar-sq:24px;
-    --bar-gap-hist:4px; --bar-gap-chips:6px; --bar-lead:2px; --bar-tail:5px;
+    --bar-gap-hist:4px; --bar-gap-chips:6px; --bar-lead:2px;
     --histpos-room:2px; --pathline-h:15px;
   }
   .topbar{display:none}
@@ -681,7 +681,7 @@
      wide as its seat and its margins, which hold every drawn gap in the row at --gap-ink
      (card-tokens.css), so --gap-ink is the one gap and the grid has none of its own */
   body.focus .box.sel .topbar{
-    --hist-cell:var(--bar-sq);
+    --hist-cell:var(--bar-sq); --bar-w:var(--frame-w);
     display:grid; align-items:center; flex:none; position:relative;
     grid-template-columns:repeat(4, auto) minmax(0, 1fr);
     grid-template-rows:minmax(0, 1fr);
