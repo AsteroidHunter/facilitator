@@ -189,7 +189,7 @@
 .topbar > .cardspin.timed{
   justify-self:end;
   translate:calc(var(--clock-rsb) - (var(--bar-sq) + var(--chip-w)) / 2
-    + (var(--ink-dock-l) + var(--ink-dock-r) - var(--ink-moon-l) - 2 * var(--mass-dock) + var(--mass-moon)) * var(--u)) var(--clock-lift);
+    + (var(--ink-dock-l) + var(--ink-dock-r) - var(--ink-moon-l) - 2 * var(--mass-dock) + var(--mass-moon)) * var(--mark-u)) var(--clock-lift);
 }
 .cardspin.swapping{opacity:0}
 /* the colon of a clock, on the card's top and on its ticket alike (card-logic.js
@@ -235,21 +235,21 @@
 }
 .topbar:has(> .dockbtn[aria-disabled="true"]) > .cardspin.timed{
   justify-self:end; left:0; translate:0 var(--clock-lift);
-  margin:0 calc(var(--clock-sq2) - (var(--ink-dock-r) - var(--mass-dock)) * var(--u) - var(--clock-rsb))
-           0 calc(var(--clock-sq2) + (var(--clock-k) - 24 + var(--ink-sun-r)) * var(--u) - var(--clock-lsb));
+  margin:0 calc(var(--clock-sq2) - (var(--ink-dock-r) - var(--mass-dock)) * var(--mark-u) - var(--clock-rsb))
+           0 calc(var(--clock-sq2) + (var(--clock-k) - 24 + var(--ink-sun-r)) * var(--mark-u) - var(--clock-lsb));
 }
 .topbar:has(> .arcbtn[aria-disabled="true"]) > .cardspin.timed{
   justify-self:end; left:0; translate:0 var(--clock-lift);
-  margin:0 calc(var(--bar-sq) / 2 + var(--bar-mark) * var(--cross-ink) + var(--clock-k) * var(--u) - var(--clock-rsb))
-           0 calc(var(--clock-sq2) + (var(--ink-moon-l) - var(--mass-moon) - 24) * var(--u) - var(--clock-lsb));
+  margin:0 calc(var(--bar-sq) / 2 + var(--bar-mark) * var(--cross-ink) + var(--clock-k) * var(--mark-u) - var(--clock-rsb))
+           0 calc(var(--clock-sq2) + (var(--ink-moon-l) - var(--mass-moon) - 24) * var(--mark-u) - var(--clock-lsb));
 }
 .topbar:has(> .xbtn[aria-disabled="true"]) > .cardspin.timed{
   justify-self:end; left:0; translate:0 var(--clock-lift);
   margin:0 calc(var(--bar-sq) / 2 - var(--bar-mark) * var(--cross-ink) - var(--clock-rsb))
-           0 calc(var(--clock-sq2) + (var(--clock-k) - var(--mass-moon) - 24 + var(--ink-moon-r)) * var(--u) - var(--clock-lsb));
+           0 calc(var(--clock-sq2) + (var(--clock-k) - var(--mass-moon) - 24 + var(--ink-moon-r)) * var(--mark-u) - var(--clock-lsb));
 }
 .topbar:has(> .cardspin.on.timed):is(:has(> .arcbtn[aria-disabled="true"]), :has(> .xbtn[aria-disabled="true"])) > .sunbtn{
-  translate:calc(-1 * (var(--clock-k) + var(--mass-dock) - var(--ink-dock-l) + var(--ink-sun-r)) * var(--u)) 0;
+  translate:calc(-1 * (var(--clock-k) + var(--mass-dock) - var(--ink-dock-l) + var(--ink-sun-r)) * var(--mark-u)) 0;
 }
 .topbar:has(> .cardspin.on) :is(.dockbtn, .arcbtn)[aria-disabled="true"] svg{opacity:0}
 .topbar:has(> .cardspin.on) .xbtn[aria-disabled="true"]::before,
@@ -273,7 +273,7 @@
    of the sun and the cross keep their places and the two between take the
    spaces. a spinner that stands in the cloud's or the moon's seat moves with it */
 .topbar{
-  --chip-w:calc(var(--bar-mark) * var(--chip-scale)); --u:calc(var(--chip-w) / 24);
+  --chip-w:calc(var(--bar-mark) * var(--chip-scale)); --mark-u:calc(var(--chip-w) / 24);
   --clock-digit-h:calc(var(--bar-mark) * .925); --clock-size:calc(var(--clock-digit-h) / .745);
   --clock-rsb:.08em; --clock-lsb:.06em; --clock-lift:.04em; --cross-ink:.384;
   --clock-sq2:calc((var(--bar-sq) + var(--chip-w)) / 2);

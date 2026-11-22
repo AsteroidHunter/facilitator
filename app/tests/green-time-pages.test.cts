@@ -593,6 +593,8 @@ test("the card's clock is the app's working green, in tabular digits as tall as 
   // the digits are the mean drawn height of the cloud, the moon and the cross, over the face's digit height
   const bar = /\.topbar\{\s*([^}]*)\}/.exec(SHEET.replace(/\/\*[\s\S]*?\*\//g, ""))![1];
   assert.match(bar, /--clock-digit-h:calc\(var\(--bar-mark\) \* \.925\); --clock-size:calc\(var\(--clock-digit-h\) \/ \.745\);/);
+  // the marks' own unit has a name of its own: --u is the page's pixel, which the phone's history count is sized in
+  assert.doesNotMatch(bar, /(^|[;\s])--u:/, "the bar takes the page's own pixel, --u, from everything it holds");
   // in Doing the off sun's seat, a white square at the off fade drawn after the spinner, would
   // veil the clock to a pale green, and only its middle where a longer clock reaches past it
   assert.match(rule(".cardspin.timed"), /z-index:1/, "the clock is not lifted over the off seat");
