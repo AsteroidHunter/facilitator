@@ -294,8 +294,9 @@ test("the page hands the box the workspace's own edges, the fit's clearance and 
   assert.match(html, /MB\.view = magicView\(MB\.el, \{ placed: \(\) => magicPlace\(\), openSite: magicOpenSite, sized: true,/);
   // an agent's page asks for the height it said, on the board that asks for it
   // and in the phone's drawer, which lays the page out that tall (tall), or a
-  // height already known for it at the box's width, and on the board is kept
-  // hidden a moment while it says it
+  // height already known for it at the box's width, and on the board stands
+  // shown while it says it, at the whole room's height or the height the card's
+  // last page had (magicPlace)
   // (a page with a design width is laid out at it, or the box's if wider, and drawn shrunk to the box, so the box takes its
   // height at that width as drawn: a page without one is as it was)
   assert.match(want, /if \(!\(hooks\.sized \|\| hooks\.tall\) \|\| !run\) return null;(?:\s*\/\/[^\n]*)*\s*const across = room\.width - edges, laid = run\.design \? MagicBox\.designLaid\(run\.design, across\) : across;\s*if \(!run\.height && hooks\.pageHeight\) run\.height = hooks\.pageHeight\(laid\) \|\| 0;\s*return run\.height \? \{ height: run\.height \* \(run\.design \? MagicBox\.designScale\(run\.design, across\) : 1\) \+ edges \+ head \} : null;/);
