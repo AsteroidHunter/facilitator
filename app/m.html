@@ -788,7 +788,10 @@
      squares, its own value and never worked out from the square: with the squares
      it makes one step from each seat to the next, and card-tokens.css turns that
      step into --gap-ink, the one gap between the drawn edges of neighbouring marks.
-     --bar-tail is how far the cross's square starts in from the bar's left edge */
+     --bar-tail is how far the cross's square starts in from the bar's left edge, and
+     the bar's right padding is --hist-edge (card-tokens.css), which stands the up
+     arrow's drawn edge as far from the right edge as the cross's drawn edge stands
+     from the left */
   :root, #page{--bar-sq:calc(28 * var(--u)); --bar-gap:calc(5.63 * var(--u)); --bar-tail:calc(6 * var(--u))}
   /* the bar is a grid of five columns, the four chips (cross, moon, cloud, sun) and
      then the history control, so the working spinner can stand in its own section's
@@ -803,7 +806,7 @@
     column-gap:0;
     --gap-ink:calc(var(--bar-sq) + var(--bar-gap) + var(--clock-k) * var(--mark-u));
     height:var(--cardbar-h);
-    padding:0 calc(var(--pad-x)*2/3) 0 calc(var(--bar-tail) + var(--bar-sq) / 2 - var(--bar-mark) * var(--cross-ink) - var(--half));
+    padding:0 var(--hist-edge) 0 calc(var(--cross-edge) - var(--half));
     background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line);
   }
   /* the history control keeps its own width on a card with nothing older, and

@@ -240,7 +240,14 @@
    bar's columns then take each seat's margin box, which puts every ink edge one
    gap from the next. --ink-* are where each mark's ink starts and ends in its
    own 24 unit box, measured by drawing it. a spinner that stands in a chip's seat
-   takes the same margins */
+   takes the same margins.
+   the history arrows stand at the right edge as the four marks stand at the left:
+   --cross-edge is how far the cross is drawn from the bar's left edge, and --hist-edge
+   is the bar's right padding that puts the up arrow's drawn edge as far from the right
+   edge, mirrored. the up arrow's square ends --bar-lead short of that padding (the
+   desktop's, none on the phone), its chevron is --hist-glyph-w wide in the middle of
+   --hist-cell, and the chevron's round end is drawn --hist-ink-r past its path's end,
+   in the glyph's own 11 units (stroke 1.5, the path ending 1 in from the side) */
 .topbar{
   --chip-w:calc(var(--bar-mark) * var(--chip-scale)); --mark-u:calc(var(--chip-w) / 24);
   --clock-digit-h:calc(var(--bar-mark) * .925); --clock-size:calc(var(--clock-digit-h) / .745);
@@ -248,6 +255,8 @@
   --clock-sq2:calc((var(--bar-sq) + var(--chip-w)) / 2);
   --clock-k:calc(var(--mass-dock) - var(--mass-moon) + var(--ink-moon-l) - var(--ink-dock-r));
   --seat-pad:calc((var(--bar-sq) - var(--chip-w)) / 2); --half:calc(var(--gap-ink) / 2);
+  --cross-edge:calc(var(--bar-tail) + var(--bar-sq) / 2 - var(--bar-mark) * var(--cross-ink)); --hist-ink-r:.25px;
+  --hist-edge:calc(var(--cross-edge) - var(--bar-lead, 0px) - (var(--hist-cell) - var(--hist-glyph-w)) / 2 - var(--hist-ink-r));
   --m-sun:0 calc(var(--half) - var(--seat-pad) - (24 - var(--ink-sun-r)) * var(--mark-u)) 0 calc(var(--half) - var(--seat-pad) - var(--ink-sun-l) * var(--mark-u));
   --m-dock:0 calc(var(--half) - var(--seat-pad) - (24 - var(--ink-dock-r)) * var(--mark-u)) 0 calc(var(--half) - var(--seat-pad) - var(--ink-dock-l) * var(--mark-u));
   --m-moon:0 calc(var(--half) - var(--seat-pad) - (24 - var(--ink-moon-r)) * var(--mark-u)) 0 calc(var(--half) - var(--seat-pad) - var(--ink-moon-l) * var(--mark-u));
