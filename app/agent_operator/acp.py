@@ -170,14 +170,19 @@ list the operator tells the board is made of), when the last session/update came
 and, for an agent whose background shells it is not told the end of, the
 processes below it (by parent process id, so a shell in a session of its own counts) that were not there when it was ready (mark_ready,
 new_processes) and are its work. A process is work when the one at the head
-of its branch started while one of the agent's commands ran: a tool call of
+of its branch is in a process group of its own, not the program's, and
+started while one of the agent's commands ran: a tool call of
 kind execute (the Claude agent's Bash) or of a tool in COMMAND_TOOLS, from
 when the call was first seen to its end, COMMAND_SLACK seconds either side.
 A process's head is found by going up from it while the parent is new and is
-not a direct child of the program. So a server Claude Code starts for the
-session after it was ready (an MCP server, which can come up seconds later),
-and everything that server starts at any time, is the agent's own and not
-work; a command left running in the background, and everything below it, is.
+not a direct child of the program. Claude Code starts the shell of each command
+in a session of its own, and starts what it runs for itself (an MCP server such
+as docent, a language server such as sourcekit-lsp) in the program's own
+group, whenever it likes, even seconds late, by chance inside a command's span.
+So a branch whose head stays in the program's group, and everything that
+helper starts at any time, is the agent's own and not work, whatever it is
+and whenever it started; a command left running in the background, and
+everything below it, is.
 The times of the newest COMMANDS_KEPT commands are kept. open_call_details and
 new_process_details say which calls and which processes those counts are made of
 (id, tool, title, when each started, which worker it belongs to, each process's
@@ -623,18 +628,27 @@ def _elapsed(text):
     return seconds + int(days or 0) * 86400
 
 
-def work_below(found, baseline, root, spans):
+def work_below(found, baseline, root, spans, groups=None):
     """How many processes work_pids finds."""
-    return len(work_pids(found, baseline, root, spans))
+    return len(work_pids(found, baseline, root, spans, groups))
 
 
-def work_pids(found, baseline, root, spans):
+def work_pids(found, baseline, root, spans, groups=None):
     """The pids, in order, of the processes in found (processes_below(root)) that are work: not in
     baseline (the pids below root when the agent was ready), not a zombie, and
     the head of their branch started within one of spans ((from, to) epoch
     seconds, slack included). A process's head is found by going up from it
     while the parent is not in baseline and is not a direct child of root (see
-    the top of this file). A start ps did not give counts as within."""
+    the top of this file). A start ps did not give counts as within. groups
+    ({pid: process group id}, as process_groups gives it) leaves out every
+    branch whose head is in root's own group: a helper Claude Code started for
+    itself, where a command's shell is in a group of its own; a head whose
+    group is not known counts."""
+    own = (groups or {}).get(root)
+
+    def helper(pid):
+        return own is not None and (groups or {}).get(pid) == own
+
     def head(pid):
         for _ in range(len(found)):
             parent = found[pid][0]
@@ -647,7 +661,24 @@ def work_pids(found, baseline, root, spans):
         return started is None or any(start <= started <= end for start, end in spans)
 
     return [pid for pid, (_, state, _) in sorted(found.items())
-            if pid not in baseline and not state.startswith("Z") and within(found[head(pid)][2])]
+            if pid not in baseline and not state.startswith("Z") and within(found[head(pid)][2])
+            and not helper(head(pid))]
+
+
+def process_groups():
+    """{pid: process group id} of every process, one read of ps; None when ps
+    could not be read."""
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "pid=,pgid="], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=10, universal_newlines=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    groups = {}
+    for line in (out.stdout or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            groups[int(parts[0])] = int(parts[1])
+    return groups
 
 
 def process_commands(pids):
@@ -1939,7 +1970,7 @@ class Client:
             commands = list(self._commands.items())
         spans = [(start - COMMAND_SLACK, (ends if end is None else end) + COMMAND_SLACK)
                  for ident, (start, end) in commands if workers or self._worker_of(ident) is None]
-        return work_below(now, self._baseline, self._proc.pid, spans)
+        return work_below(now, self._baseline, self._proc.pid, spans, process_groups())
 
     def new_process_details(self, workers=True):
         """What new_processes counts: one dict for each process that is the
@@ -1957,7 +1988,7 @@ class Client:
             commands = list(self._commands.items())
         spans = [(start - COMMAND_SLACK, (ends if end is None else end) + COMMAND_SLACK)
                  for ident, (start, end) in commands if workers or self._worker_of(ident) is None]
-        pids = work_pids(now, self._baseline, self._proc.pid, spans)
+        pids = work_pids(now, self._baseline, self._proc.pid, spans, process_groups())
         lines = process_commands(pids + [now[pid][0] for pid in pids])
         return [{"pid": pid, "parent": now[pid][0], "parent_command": lines.get(now[pid][0], ""),
                  "started": now[pid][2], "command": lines.get(pid, "")} for pid in pids]

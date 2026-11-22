@@ -291,6 +291,21 @@ class Quiet(unittest.TestCase):
         self.assertEqual(acp.work_below(found, {101: "S"}, 100, []), 1)        # 109 alone
         self.assertEqual(acp.work_below({}, {}, 100, spans), 0)
 
+    def test_a_late_helper_in_the_programs_group_is_not_work_even_inside_a_commands_span(self):
+        # 100 the program, in group 100; 101 Claude Code, there when it was ready; 102 a helper (an MCP
+        # server) that came up in the program's group at 21.0, inside a command's span, and 103 what
+        # it started; 104 a command's shell in a group of its own, 105 a process it left running
+        found = {101: (100, "S", 0.0), 102: (101, "S", 21.0), 103: (102, "S", 22.0),
+                 104: (101, "Ss", 20.5), 105: (104, "S", 21.5)}
+        groups = {100: 100, 101: 100, 102: 100, 103: 100, 104: 104, 105: 104}
+        spans = [(18.0, 24.0)]
+        self.assertEqual(acp.work_pids(found, {101: "S"}, 100, spans, groups), [104, 105])
+        self.assertEqual(acp.work_pids(found, {101: "S"}, 100, spans), [102, 103, 104, 105])
+        self.assertEqual(acp.work_pids(found, {101: "S"}, 100, spans, {}), [102, 103, 104, 105])
+        self.assertEqual(acp.work_pids(found, {101: "S"}, 100, [], groups), [])
+        mine = acp.process_groups()
+        self.assertEqual(mine[os.getpid()], os.getpgrp())
+
     def test_when_a_process_started_is_read_from_ps(self):
         self.assertEqual([acp._elapsed(t) for t in ("05:07", "01:02:03", "2-01:02:03", "1:2:3:4", "x", "a-01:02")],
                          [307, 3723, 2 * 86400 + 3723, None, None, None])
