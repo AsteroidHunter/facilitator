@@ -227,7 +227,7 @@ test("the view switch shows the chosen view, keeps the choice as the board's set
   assert.equal(FP.VIEW_KEY, "folderview");
 });
 
-test("the panel holds what mocks A and B hold, and the cross stands at the bar's right", async () => {
+test("the panel holds what mocks A and B hold, the cross is last in its bar's markup, and the noise is gone", async () => {
   const { p } = await picker();
   const html = p.drawPanel();
   const bar = html.slice(0, html.indexOf('<div class="fp-bd">'));
@@ -237,7 +237,14 @@ test("the panel holds what mocks A and B hold, and the cross stands at the bar's
   assert.match(strip(html), /Places robin Desktop Documents Downloads Machines This Mac Name/);
   assert.doesNotMatch(html, /kestrel|lab-box|vega|offline/, "no made-up servers");
   assert.match(html, /<label for="fp-goto">Go to<\/label><input id="fp-goto" class="fp-fld" data-f="path" value="~"/);
-  assert.match(html, /data-a="cancel">Cancel<\/button><button type="button" class="fp-btn fp-go" data-a="choose">Choose<\/button><\/div>$/);
+  // one button at the foot: Open, and the house at the home folder (no Cancel beside the cross, no Choose)
+  assert.match(html, /<button type="button" class="fp-btn fp-go" data-a="choose"><span>Open<\/span><svg class="fp-i fp-hm"[^>]*>.*?<\/svg><\/button><\/div>$/);
+  assert.doesNotMatch(html, /Cancel|Choose/);
+  // the plus stands alone in the bar: its words are only its label and its hover name
+  assert.match(bar, /<button type="button" class="fp-ib" data-a="new" aria-label="New folder" data-tip="New Folder">/);
+  assert.doesNotMatch(strip(bar), /New folder/);
+  // no green dot, no "offline" tag, no sign of whether a machine answers beside a name
+  assert.doesNotMatch(html, /fp-dot|fp-tag/);
   p.menu = "loc";
   await p.go(HOME + "/projects/website");
   p.menu = "loc";
@@ -284,24 +291,33 @@ test("the location pop-up and the path bar name home and the folders down to the
   await started;
 });
 
-test("the drop holds what mock C holds", async () => {
+test("the drop holds what the file picker mock holds, and nothing it left out", async () => {
   const { p } = await picker({ kind: "drop" });
   await p.go(HOME + "/projects");
   const html = p.drawDrop();
-  assert.match(html, /^<div class="fp-titlebar"><span class="fp-title">Open a new folder<\/span><button type="button" class="fp-x"/);
-  assert.match(html, /<div class="fp-mh"><button type="button" class="fp-mt fp-on" data-a="place" data-p="this" title="This Mac"><span>This Mac<\/span><\/button><\/div>/);
-  assert.match(strip(html), /~ \/ projects/);
+  // the bar: the cross, the machines as a switch, the plus; no title
+  assert.match(html, /^<div class="fp-top"><button type="button" class="fp-x" data-a="cancel" aria-label="Close the folder picker" data-tip="Close \(Escape\)">/);
+  assert.match(html, /<div class="fp-seg" role="group" aria-label="Machine" data-n="1" data-on="0"><span class="fp-thumb"><\/span><button type="button" class="fp-sg fp-on" data-a="place" data-p="this" aria-pressed="true"><span class="fp-ml">This Mac<\/span><\/button><\/div>/);
+  assert.match(html, /<div class="fp-tr"><button type="button" class="fp-ib" data-a="new" aria-label="New folder" data-tip="New Folder">/);
+  // the trail: Up, the house, the folders, the pencil
+  assert.match(html, /<div class="fp-pth"><button type="button" class="fp-ib" data-a="up" aria-label="Up one folder" data-tip="Parent Folder">/);
+  assert.match(strip(html.slice(html.indexOf("fp-crumbs"))), /^[^]*?\/ projects/);
   assert.match(html, /data-a="edit" aria-label="Type a path" data-tip="Type Path"/);
   // the picker's icons name themselves in the Mac pages' hover labels, never a browser tooltip
-  assert.match(html, /class="fp-x" data-a="cancel" aria-label="Close the folder picker" data-tip="Close \(Escape\)"/);
-  assert.match(html, /data-a="up" aria-label="Up one folder" data-tip="Parent Folder"/);
-  assert.doesNotMatch(html.replace(/ title="This Mac"/, ""), / title="/);
-  assert.match(strip(html.slice(html.indexOf("fp-sc"))), /^[^]*?Home Desktop Documents Downloads/);
-  assert.match(html, /class="fp-trow" data-a="goto" data-t="\d+">.*?<span class="fp-ttl">website<\/span><span class="fp-tmeta"><span class="fp-tage">2<\/span><span class="fp-teng">Today<\/span>/);
-  assert.match(html, /class="fp-plus" data-a="new"/);
-  assert.match(html, /<span>Opens<\/span><code>This Mac  ~\/projects<\/code>/);
+  assert.doesNotMatch(html, / title="/);
+  // the folders: a row each, with its name (cut in the middle by the page, whole in data-full), its date and a chevron; no count
+  assert.match(html, /<button type="button" class="fp-row" data-a="goto" data-t="\d+">.*?<span class="fp-nm" data-full="website">website<\/span><span class="fp-dt">Today<\/span><svg class="fp-i fp-cv"/);
+  // one button at the foot: Open and the folder on show
+  assert.match(html, /<div class="fp-ft"><button type="button" class="fp-go fp-open" data-a="choose"><span>Open<\/span><span class="fp-gn" data-full="projects">projects<\/span><\/button><\/div>$/);
+  // what the first drop had and this one does not: its title, the places row, the "Opens" line, Cancel, the plus's words, the counts
+  assert.doesNotMatch(html, /Open a new folder|fp-sc|fp-psug|Opens|Cancel|Choose|fp-trow|fp-tage|fp-tmeta|fp-dot|New folder<\/span>/);
+  assert.doesNotMatch(strip(html), /Home Desktop Documents Downloads/);
   p.edit = true;
   assert.match(p.drawDrop(), /<input class="fp-fld" data-f="path" value="~\/projects"/);
+  // the home folder: the house stands for it at the foot, and the trail is the house alone
+  await p.go(HOME);
+  assert.match(p.drawDrop(), /<span>Open<\/span><svg class="fp-i fp-hm"/);
+  assert.equal(p.crumbs().match(/<button/g)!.length, 1);
 });
 
 test("New folder: a named row first, made only after the server checks the name, Escape makes nothing", async () => {
@@ -379,7 +395,7 @@ test("both drawings stand before anything has answered, and say a slow listing i
     assert.doesNotThrow(draw, "drawn while the first listing is out");
     assert.equal(p.off, true);
     await new Promise(r => setTimeout(r, 200));
-    assert.match(draw(), /<div class="fp-ld"><span class="fp-spin">\|<\/span>Reading folders on This Mac<\/div>/);
+    assert.match(draw(), kind === "drop" ? /<div class="fp-ld"><span class="fp-spin">\|<\/span><\/div>/ : /<div class="fp-ld"><span class="fp-spin">\|<\/span>Reading folders on This Mac<\/div>/);
     answer({ ok: true, status: 200, json: { machine: "this", path: HOME, name: "robin", short: "~", top: HOME, parent: null,
       trail: [{ name: "robin", path: HOME }], dirs: [], more: 0, unreadable: false } });
     await started;
@@ -492,14 +508,14 @@ test("the question's frame fits its words: compact on the panel and the drop, th
   assert.match(on(".fp-a.fp-ask"), /max-width:min\(560px, calc\(100vw - 32px\)\)/);
   assert.match(on(".fp-a.fp-ask"), /height:fit-content;/);
   assert.match(on(".fp-a.fp-ask"), /max-height:calc\(100vh - 32px\)/);
-  // the drop: no height of its own, its top taken away by the script
-  assert.match(on(".fp-c.fp-ask"), /height:auto/);
-  assert.match(CODE, /top: asking \? "auto" : "max\(calc\(env\(safe-area-inset-top, 0px\) \+ 12px\), "/);
-  assert.match(CODE, /maxHeight: asking \? "calc\(" \+ \(top - DROP_AIR\) \+ "px - env\(safe-area-inset-top, 0px\) - 12px\)" : ""/);
-  // the class is the question's alone: set while it is shown and taken off when it goes, and the drop placed again
-  assert.match(CODE, /const asking = !!p\.trust, wasAsking = panel\.classList\.contains\("fp-ask"\);\n\s+panel\.classList\.toggle\("fp-ask", asking\);\n\s+if \(asking !== wasAsking && p\.kind === "drop"\) placeDrop\(L\);/);
+  // the drop: centred like the folders' frame, as tall as its words, never past the room the safe areas leave
+  assert.match(on(".fp-c.fp-ask"), /height:fit-content;/);
+  assert.match(on(".fp-c.fp-ask"), /max-height:calc\(100% - env\(safe-area-inset-top, 0px\) - env\(safe-area-inset-bottom, 0px\) - 24px\)/);
+  // the class is the question's alone: set while it is shown and taken off when it goes
+  assert.match(CODE, /panel\.classList\.toggle\("fp-ask", asking\);/);
+  assert.match(CODE, /panel\.classList\.toggle\("fp-ask", !!p\.trust\);/);
   // the picker's own sizes: nothing but the question's selectors touch them
-  assert.match(rules, /\.fp-a\{left:0; right:0; top:41px; bottom:0; margin:auto;\s+width:clamp\(600px, 55vw/);
+  assert.match(rules, /\.fp-a\{left:0; right:0; top:0; bottom:0; margin:auto;\s+width:clamp\(600px, 55vw/);
   assert.doesNotMatch(rules.replace(/[^{}]*\.fp-ask[^{}]*\{[^}]*\}/g, ""), /fit-content/, "a size that fits its content outside the question");
 });
 
@@ -541,7 +557,7 @@ test("a refused yes is said under the question, and a page's words after a yes o
   assert.equal(await p.acceptTrust(), null);
   assert.equal(p.trust, null);
   assert.equal(p.note, "That folder is already open as notes");
-  assert.match(p.drawDrop(), /<span class="fp-title">Open a new folder<\/span>/);
+  assert.match(p.drawDrop(), /^<div class="fp-top">/, "the folders' frame is back, with no title");
 });
 
 test("a board that does not answer the check says so, and a folder it refuses goes to the page's own step", async () => {
@@ -572,7 +588,7 @@ test("the sheet and the code keep the house rules: no purple, no accent, no dash
     .flatMap(m => m[1].split(/\s+/)).filter(Boolean));
   assert.ok(drawn.size > 40, "the scan found the drawing");
   for (const c of drawn) assert.ok(c === "fp" || c.startsWith("fp-") || c === "qn-glass", "drawn with a class not its own: " + c);
-  // the panel's size as a share of the 1440 by 900 board, centred under the bar
-  assert.match(SHEET, /\.fp-a\{left:0; right:0; top:41px; bottom:0; margin:auto;\n\s+width:clamp\(600px, 55vw, calc\(100vw - 32px\)\); height:clamp\(380px, 52vh, calc\(100vh - 65px\)\)\}/);
+  // the panel's size as a share of the 1440 by 900 board, centred in the window
+  assert.match(SHEET, /\.fp-a\{left:0; right:0; top:0; bottom:0; margin:auto;\n\s+width:clamp\(600px, 55vw, calc\(100vw - 32px\)\); height:clamp\(380px, 52vh, calc\(100vh - 82px\)\)\}/);
   assert.equal(Math.round(792 / 1440 * 100), 55); assert.equal(Math.round(468 / 900 * 100), 52);
 });

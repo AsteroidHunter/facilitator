@@ -2430,16 +2430,15 @@ projMenu.addEventListener<"click", Targeted<PointerEvent, MaybeElement>>("click"
 });
 
 // ---- "Open a new folder" ----------------------------------------------------------
-// the board's own folder picker (folder-picker.js), its drop (mock C): it rises
-// from the capsule as the list does, the width of the row between the card list
-// and the settings at most. Choose there makes the folder a project, or reopens
+// the board's own folder picker (folder-picker.js), its drop (the file picker mock,
+// approved): it grows in place in the middle of the page. Open there makes the folder a project, or reopens
 // the project a closed tab holds for it, and the phone lands on that project;
 // a refusal is said in the drop, which stays open for another folder. the
 // focus goes back to the capsule, as Escape on the list gives it. the Mac's
 // narrow phone view is this page, so it opens the same
 // what the line on a project whose folder the board cannot find asks of this page (showFolderTrouble,
 // card-logic.js): the last reading, a refusal said in the toast, the board read again, and the folder
-// picker's drop over the capsule
+// picker's drop
 // (a function, so a reading drawn before this line has run finds it)
 function folderHost(): FolderTroubleHost {
   return {
@@ -2457,9 +2456,7 @@ async function pickFolder(){
     // a live server from before the picker's routes answers 404: only a
     // restart adds them
     if (!await folderPickerBundle()){ toastNote("The folder picker needs the server restart."); return; }
-    await FolderPicker!.open({ kind: "drop", anchor: projBtn, back: projBtn,
-      span: [document.getElementById("tikbtn"), document.getElementById("setbtn")],
-      choose: addFolderProject });
+    await FolderPicker!.open({ kind: "drop", back: projBtn, choose: addFolderProject });
   } finally {
     folderPicking = false;
   }
@@ -4641,9 +4638,9 @@ function apply(state: PhoneBoard){
 function appNameFor(title: string){
   return title === "facilitator" ? "Facilitator" : title;
 }
-// where the trust question stands: the folder picker's drop over the capsule
+// where the trust question stands: the folder picker's drop, in the middle of the page
 function trustPlace(): FolderPickerOptions {
-  return { kind: "drop", anchor: projBtn, back: projBtn, span: [document.getElementById("tikbtn"), document.getElementById("setbtn")] };
+  return { kind: "drop", back: projBtn };
 }
 let trustOnLoad = true;
 function validateProjects(state: PhoneBoard){
