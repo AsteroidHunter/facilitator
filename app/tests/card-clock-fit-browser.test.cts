@@ -104,6 +104,7 @@ interface ClockRead {
   digits: ClockInk | null;
   clock: ClockInk | null;
   marks: Partial<Record<Mark, ClockInk>>;
+  up: ClockInk | null;
   bar: { left: number; right: number };
 }
 
@@ -128,11 +129,12 @@ async function readBar(page: ComposeCdpPage): Promise<ClockRead> {
     document.body.dataset.inkmode = "1";
     document.getAnimations().forEach(a => { a.pause(); a.currentTime = 0; });
   });
-  const read: ClockRead = { digits: await one(".cardspin", true), clock: await one(".cardspin", false), marks: {}, bar: { left: geo.x, right: geo.x + geo.w } };
+  const read: ClockRead = { digits: await one(".cardspin", true), clock: await one(".cardspin", false), marks: {}, up: null, bar: { left: geo.x, right: geo.x + geo.w } };
   for (const [name, selector] of Object.entries(MARKS) as [Mark, string][]) {
     const ink = await one(selector, false);
     if (ink && ink.right - ink.left < 40) read.marks[name] = ink;   // a mark faded out, or a seat only, is not a mark
   }
+  read.up = await one(".histbtn.older", false);
   await page.evaluate(() => {
     delete document.body.dataset.inkmode;
     document.querySelectorAll("[data-ink]").forEach(el => { el.removeAttribute("data-ink"); el.removeAttribute("data-nocolon"); });
@@ -174,7 +176,11 @@ async function greenCard(title: string) {
   return id;
 }
 
-// the page's clock is run ahead of the board's, so the card has been green for as long as is asked
+// the marks beside a clock slide to their places over this long, on the sheet's own curve, when it comes or gains a digit
+const slideMs = 440, gentle = "cubic-bezier(.42,.06,.38,1)";
+
+// the page's clock is run ahead of the board's, so the card has been green for as long as is asked. the marks beside it
+// have slid to their places by the time it returns, which is what is read
 async function showClock(page: ComposeCdpPage, text: string) {
   const [hours, minutes] = text.split(":").map(Number);
   await page.evaluate(total => {
@@ -187,7 +193,7 @@ async function showClock(page: ComposeCdpPage, text: string) {
     const spin = document.querySelector("article.box.sel .cardspin");
     return !!spin && spin.classList.contains("on") && spin.classList.contains("timed") && spin.textContent === want;
   }, { timeout: 15000 }, text);
-  await settle(300);
+  await settle(300 + slideMs);
 }
 
 // a green card in another section than doing: the board holds a section move until the card is
@@ -202,9 +208,47 @@ async function inSection(page: ComposeCdpPage, section: "docked" | "deferred" | 
     };
     set();
     setInterval(set, 50);
+    // the board paints the chips from the card's real section each time it draws the card, which is Doing here: the section
+    // set above is put back at once, before the rest of that draw reads the bar
+    const paint = (window as unknown as Record<string, unknown>).paintSectionChips as (...args: unknown[]) => unknown;
+    (window as unknown as Record<string, unknown>).paintSectionChips = function (this: unknown, ...args: unknown[]) {
+      const done = paint.apply(this, args);
+      set();
+      return done;
+    };
   }, section);
   await settle(400);
 }
+
+// every slide the page gives the bar's marks (an animation on a mark's own translate) is noted, with what it was given
+interface SlideNote { mark: string; from: string; to: string; duration: number; easing: string }
+async function hookSlides(page: ComposeCdpPage) {
+  await page.evaluate(() => {
+    const w = window as unknown as { __slides?: SlideNote[]; __animate?: typeof Element.prototype.animate };
+    w.__slides = [];
+    if (w.__animate) return;
+    w.__animate = Element.prototype.animate;
+    const original = w.__animate;
+    Element.prototype.animate = function (this: Element, frames: Keyframe[] | PropertyIndexedKeyframes | null, options?: number | KeyframeAnimationOptions) {
+      const list = Array.isArray(frames) ? frames : [];
+      const first = list[0] as Record<string, unknown> | undefined, last = list[list.length - 1] as Record<string, unknown> | undefined;
+      if (first && "translate" in first && this.matches(".xbtn, .arcbtn, .dockbtn, .sunbtn")) {
+        const opts = (options || {}) as KeyframeAnimationOptions;
+        w.__slides!.push({ mark: String(this.className).split(" ")[0], from: String(first.translate), to: String(last!.translate), duration: Number(opts.duration), easing: String(opts.easing) });
+      }
+      return original.call(this, frames, options);
+    } as typeof Element.prototype.animate;
+  });
+}
+async function slidesNoted(page: ComposeCdpPage): Promise<SlideNote[]> {
+  return page.evaluate(() => (window as unknown as { __slides: SlideNote[] }).__slides.slice());
+}
+// the marks of the bar, where each is laid out (no slide in them), from the bar's left edge
+const placesOf = (page: ComposeCdpPage) => page.evaluate(() => {
+  const bar = document.querySelector("article.box.sel .topbar")!, b = bar.getBoundingClientRect();
+  const at = (sel: string) => { const q = bar.querySelector(sel)!.getBoundingClientRect(); return { left: q.left - b.left, right: q.right - b.left }; };
+  return { cross: at(".xbtn"), moon: at(".arcbtn"), dock: at(".dockbtn"), sun: at(".sunbtn"), clock: at(".cardspin") };
+});
 
 const round = (n: number) => Math.round(n * 100) / 100;
 const gap = (a: ClockInk, b: ClockInk) => round(b.left - a.right);
@@ -311,6 +355,15 @@ for (const surface of SURFACES) {
         return { cross: left(".xbtn"), sun: left(".sunbtn"), down: left(".histbtn.newer"), up: left(".histbtn.older") };
       });
       assert.ok(places.cross < places.sun && places.sun < places.down && places.down < places.up, `${surface.name}: the places left to right are ${JSON.stringify(places)}`);
+      // the arrows hug the right edge as the four marks hug the left: the up arrow's drawn edge is as far from the bar's right edge
+      // as the cross's drawn edge is from its left edge, within the pixel the page is drawn on and the half a pixel the two shapes' edges differ by
+      assert.ok(read.up && marks[0], `${surface.name}: the up arrow is drawn`);
+      const fromLeft = round(marks[0].left - read.bar.left), fromRight = round(read.bar.right - read.up!.right);
+      t.diagnostic(JSON.stringify({ surface: surface.name, crossFromLeft: fromLeft, upFromRight: fromRight }));
+      assert.ok(Math.abs(fromLeft - fromRight) <= 0.9, `${surface.name}: the cross is drawn ${fromLeft} from the left edge and the up arrow ${fromRight} from the right edge`);
+      // and both stand 3.5% of the card's width in from their edges, a share and not a px value
+      const share = round((read.bar.right - read.bar.left) * 0.035);
+      assert.ok(Math.abs(fromLeft - share) <= 0.9 && Math.abs(fromRight - share) <= 0.9, `${surface.name}: 3.5% of the bar is ${share}, the cross is drawn ${fromLeft} from the left edge and the up arrow ${fromRight} from the right edge`);
     } finally { await closeTab(page); }
   });
 
@@ -349,4 +402,72 @@ for (const surface of SURFACES) {
       } finally { await closeTab(page); }
     });
   }
+
+  // a clock takes more room than the mark it stands in, so the marks on its right slide to their places, and do not jump, when
+  // the clock comes, goes or gains a digit (9:59 to 10:00); the marks on its left stay. the slide is the 440ms on the sheet's
+  // own curve the card top was approved with
+  const MOVERS = { docked: ["sunbtn"], deferred: ["dockbtn", "sunbtn"], done: ["arcbtn", "dockbtn", "sunbtn"] } as const;
+  for (const section of ["docked", "deferred", "done"] as const) {
+    test(`${surface.name}: in ${section} the marks on the clock's right slide when it comes, gains a digit and goes, and the marks on its left stay`, async t => {
+      if (!ready) return t.skip("no browser on the debugging port");
+      const page = await cardOpen(`Clock slide in ${section} on the ${surface.name}`);
+      try {
+        await inSection(page, section);
+        await hookSlides(page);
+        const before = await placesOf(page);
+        // the clock comes: the marks on its right slide to the room it takes
+        await showClock(page, "9:59");
+        let slides = await slidesNoted(page);
+        const say = `${surface.name} ${section}`;
+        assert.deepEqual(slides.map(s => s.mark).sort(), [...MOVERS[section]].sort(), `${say}: the marks that slide when the clock comes are ${JSON.stringify(slides)}`);
+        for (const slide of slides) {
+          assert.equal(slide.duration, slideMs, `${say}: the slide lasts ${slide.duration}`);
+          assert.equal(slide.easing, gentle, `${say}: the slide's curve is ${slide.easing}`);
+          assert.equal(slide.to, "0 0", `${say}: a slide ends in the mark's own place`);
+          assert.ok(parseFloat(slide.from) < -10, `${say}: a mark starts ${slide.from} from its place, which is where it stood before the clock came`);
+        }
+        await settle(slideMs + 200);
+        const nine = await placesOf(page);
+        assert.ok(nine.sun.left > before.sun.left + 10, `${say}: the clock made room: the sun stood at ${round(before.sun.left)} and now stands at ${round(nine.sun.left)}`);
+        assert.equal(await page.evaluate(() => [...document.querySelectorAll("article.box.sel .topbar > :is(.xbtn, .arcbtn, .dockbtn, .sunbtn)")].map(el => getComputedStyle(el).translate).join()), "none,none,none,none", `${say}: a slide leaves a mark displaced`);
+        // the clock gains a digit: the marks on its right slide by about one digit, forward
+        await hookSlides(page);
+        await showClock(page, "10:00");
+        slides = await slidesNoted(page);
+        assert.deepEqual(slides.map(s => s.mark).sort(), [...MOVERS[section]].sort(), `${say}: the marks that slide when the clock gains a digit are ${JSON.stringify(slides)}`);
+        for (const slide of slides) assert.ok(parseFloat(slide.from) < -5 && parseFloat(slide.from) > -10, `${say}: a mark slides ${slide.from} for one more digit`);
+        await settle(slideMs + 200);
+        const ten = await placesOf(page);
+        assert.ok(Math.abs(ten.sun.left - nine.sun.left - (ten.clock.right - nine.clock.right)) <= 0.05, `${say}: the sun's gap to the clock is the same at ten hours`);
+        // the clock goes (the card is answered): they slide back
+        await hookSlides(page);
+        const held = ((await (await fetch(fixture.origin() + "/state")).json()).busy || {}).facilitator;
+        assert.ok(held, `${say}: the agent holds the card`);
+        await api(`/reply?box=${held}`, "Done.");
+        await page.waitForFunction(() => !document.querySelector("article.box.sel .cardspin.on"), { timeout: 15000 });
+        await settle(150);
+        slides = await slidesNoted(page);
+        assert.deepEqual(slides.map(s => s.mark).sort(), [...MOVERS[section]].sort(), `${say}: the marks that slide when the clock goes are ${JSON.stringify(slides)}`);
+        for (const slide of slides) assert.ok(parseFloat(slide.from) > 10, `${say}: a mark slides back from ${slide.from}`);
+      } finally { await closeTab(page); }
+    });
+  }
+
+  test(`${surface.name}: in doing, where the clock stands in the sun's seat, no mark slides and the gap on its left stays as it gains a digit`, async t => {
+    if (!ready) return t.skip("no browser on the debugging port");
+    const page = await cardOpen(`Clock growing in doing on the ${surface.name}`);
+    try {
+      await hookSlides(page);
+      await showClock(page, "9:59");
+      const nine = await placesOf(page);
+      await showClock(page, "10:00");
+      await settle(slideMs + 200);
+      const ten = await placesOf(page);
+      const say = surface.name;
+      assert.deepEqual(await slidesNoted(page), [], `${say}: a mark slides in doing`);
+      assert.ok(ten.clock.right - ten.clock.left > nine.clock.right - nine.clock.left + 5, `${say}: the clock grew a digit`);
+      assert.ok(Math.abs((ten.clock.left - ten.dock.right) - (nine.clock.left - nine.dock.right)) <= 0.05, `${say}: the gap between the cloud and the clock changed`);
+      assert.ok(Math.abs(ten.clock.left - nine.clock.left) <= 0.05, `${say}: the clock's left edge moved`);
+    } finally { await closeTab(page); }
+  });
 }

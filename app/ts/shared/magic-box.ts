@@ -160,8 +160,14 @@
   // its words and pictures reach, with the body's own white under them, which
   // does not grow with the frame, so a box made shorter to fit it measures the
   // same again. Said as the word, a space and the height in the page's pixels,
-  // once it has loaded and again whenever it changes (a picture arriving)
-  const PAGE_HEIGHT = "const say = () => { const b = document.body; if (!b) return;" +
+  // once it has loaded and again whenever it changes (a picture arriving).
+  // Nothing is said while the page is not laid out, its root with no box: a
+  // frame out of sight (display:none), or one Chrome has not yet drawn since
+  // it was made or shown again, measures none of its words and pictures, only
+  // its body's padding (12 for a body padded 12), and the board took that as
+  // the page's height and drew the box as a thin bar until the page said its
+  // real one. The page is measured again as it is laid out (the observer)
+  const PAGE_HEIGHT = "const say = () => { const b = document.body; if (!b || !document.documentElement.getClientRects().length) return;" +
     "const r = document.createRange(); r.selectNodeContents(b);" +
     "const s = getComputedStyle(b), d = getComputedStyle(document.documentElement), n = v => parseFloat(v) || 0;" +
     "const h = Math.ceil(r.getBoundingClientRect().bottom + scrollY + n(s.paddingBottom) + n(s.borderBottomWidth) +" +

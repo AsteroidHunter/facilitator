@@ -240,7 +240,15 @@
    bar's columns then take each seat's margin box, which puts every ink edge one
    gap from the next. --ink-* are where each mark's ink starts and ends in its
    own 24 unit box, measured by drawing it. a spinner that stands in a chip's seat
-   takes the same margins */
+   takes the same margins.
+   the history arrows stand at the right edge as the four marks stand at the left:
+   --cross-edge is how far the cross is drawn from the bar's left edge, --edge-share of
+   the card's width (--bar-w, which each page gives as that width), and --hist-edge
+   is the bar's right padding that puts the up arrow's drawn edge as far from the right
+   edge, mirrored. the up arrow's square ends --bar-lead short of that padding (the
+   desktop's, none on the phone), its chevron is --hist-glyph-w wide in the middle of
+   --hist-cell, and the chevron's round end is drawn --hist-ink-r past its path's end,
+   in the glyph's own 11 units (stroke 1.5, the path ending 1 in from the side) */
 .topbar{
   --chip-w:calc(var(--bar-mark) * var(--chip-scale)); --mark-u:calc(var(--chip-w) / 24);
   --clock-digit-h:calc(var(--bar-mark) * .925); --clock-size:calc(var(--clock-digit-h) / .745);
@@ -248,6 +256,8 @@
   --clock-sq2:calc((var(--bar-sq) + var(--chip-w)) / 2);
   --clock-k:calc(var(--mass-dock) - var(--mass-moon) + var(--ink-moon-l) - var(--ink-dock-r));
   --seat-pad:calc((var(--bar-sq) - var(--chip-w)) / 2); --half:calc(var(--gap-ink) / 2);
+  --edge-share:.035; --cross-edge:calc(var(--bar-w) * var(--edge-share)); --hist-ink-r:.25px;
+  --hist-edge:calc(var(--cross-edge) - var(--bar-lead, 0px) - (var(--hist-cell) - var(--hist-glyph-w)) / 2 - var(--hist-ink-r));
   --m-sun:0 calc(var(--half) - var(--seat-pad) - (24 - var(--ink-sun-r)) * var(--mark-u)) 0 calc(var(--half) - var(--seat-pad) - var(--ink-sun-l) * var(--mark-u));
   --m-dock:0 calc(var(--half) - var(--seat-pad) - (24 - var(--ink-dock-r)) * var(--mark-u)) 0 calc(var(--half) - var(--seat-pad) - var(--ink-dock-l) * var(--mark-u));
   --m-moon:0 calc(var(--half) - var(--seat-pad) - (24 - var(--ink-moon-r)) * var(--mark-u)) 0 calc(var(--half) - var(--seat-pad) - var(--ink-moon-l) * var(--mark-u));
@@ -486,6 +496,14 @@
   height:calc(var(--tik-gap) + 50% + var(--q-line) / 2);
   border-bottom:var(--q-line) solid var(--q-ink); border-bottom-left-radius:var(--q-round)}
 .qkid:not(.qlast)::after{top:calc(50% + var(--q-line) / 2 - var(--q-round)); bottom:0}
+
+/* a question card its agent has settled (the person's answer is in and nothing is left for them to do,
+   .settled beside .queuedc, which the board and the phone both write): drawn white with the board's
+   grey edge, its title relaxed as a read card's is, and short like any question card the reader has answered
+   (.short, each page's own rule). the fill is on the row, inside the wrapper, and the joining line is
+   the wrapper's own drawing outside the row's box, so no fill ever lies over it */
+.trow.queuedc.settled{background:#FFFFFF; border-color:var(--line)}
+.trow.settled .ttl{color:#847A6B}
 
 /* ---- no scrollbars, only scrolling --------------------------------------- */
 /* Every scroller hides its bar and keeps its scroll: wheel, trackpad and touch
@@ -2085,6 +2103,38 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    came, and it comes off at once, before any click */
 .magicbox .mbcover{position:absolute; inset:0}
 .magicbox.over .mbcover{display:none}
+/* an agent's page on its way (magicSign, card-logic.js): the body wears the card's paper
+   over the page's frame, so the page is never seen half drawn, with a small ring in the
+   middle, the same on the board and on the phone, until the page has loaded. the ring is
+   a thin light track with a darker arc that grows clockwise from the top as the page's text
+   comes (--mb-load, 0 to 1, as much of it as is in); once it is in, the arc is whole and
+   its dark end turns round the ring (.turn), the way a ring that cannot say how far along
+   it is does. it is the size of a toolbar icon, 1.4 of the cross's seat (--mb-x), or less
+   in a box too small to carry that, in the board's ink and never in a colour. it comes only
+   after 150 ms (the delay of its fade), so a page that loads at once shows none. the turn
+   is a transform alone, which the phone draws off the page's thread, so it keeps going while
+   the page is read in; with reduced motion it goes slower, never still. the body stands
+   where the page's frame will, so nothing moves as the page comes */
+.magicbox.loading .mbbody[data-kind="html"]{margin:0}
+.magicbox.loading .mbbody::before{content:""; position:absolute; inset:0; z-index:1; pointer-events:none; background:var(--card)}
+.magicbox .mbring{display:none; position:absolute; z-index:2; left:50%; top:50%; width:min(calc(var(--mb-x) * 1.4), 30%);
+  aspect-ratio:1; transform:translate(-50%, -50%); pointer-events:none}
+.magicbox.loading .mbring{display:block; animation:mbringin .25s ease-out .15s both}
+.magicbox .mbring svg{position:absolute; inset:0; width:100%; height:100%; fill:none; stroke-width:2.2px; overflow:visible}
+.magicbox .mbtrack{stroke:color-mix(in srgb, var(--ink) 12%, var(--card))}
+.magicbox .mbarc{stroke:color-mix(in srgb, var(--ink) 70%, var(--card)); stroke-linecap:round; transform:rotate(-90deg);
+  transition:opacity .3s ease}
+.magicbox .mbarc circle{stroke-dasharray:100 100; stroke-dashoffset:calc(100 - var(--mb-load, 0) * 100)}
+.magicbox .mbring[data-fill="0"] .mbarc, .magicbox .mbring.turn .mbarc{opacity:0}
+.magicbox .mbspin{stroke:color-mix(in srgb, var(--ink) 70%, var(--card)); opacity:0; transition:opacity .3s ease;
+  will-change:transform; animation:mbturn 1.1s linear infinite paused;
+  -webkit-mask-image:conic-gradient(from 0deg, transparent, #000); mask-image:conic-gradient(from 0deg, transparent, #000)}
+.magicbox .mbring.turn .mbspin{opacity:1; animation-play-state:running}
+@keyframes mbringin{from{opacity:0} to{opacity:1}}
+@keyframes mbturn{from{transform:rotate(-90deg)} to{transform:rotate(270deg)}}
+@media (prefers-reduced-motion: reduce){
+  .magicbox .mbspin{animation-duration:3.2s !important}
+}
 /* a page wider than its box that is shown at its true size (MagicBox.DESIGN_FIT off, magicView's
    fitDesign) is scrolled sideways by the box; shown shrunk to fit, which it is by default, it has
    nothing to scroll */

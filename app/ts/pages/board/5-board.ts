@@ -4757,6 +4757,8 @@ if (MB.el){
     // pages kept once their cards are left, and made ahead for the project on
     // screen, the next as each one loads (magicPrepare)
     keep: MAGIC_KEEP, made: () => magicPrepare(),
+    // the page shown has loaded: the box stops showing it as on its way
+    loaded: () => magicLoading(),
     // the person is at the box, for a widget's message: the keys are in it (its
     // page's frame has the focus), or the pointer is over it (magicPointer)
     // and nothing else on the board has the keys, so keys typed on the card
@@ -4845,6 +4847,7 @@ function magicOff(keep?: boolean){
   if (!keep) magicMoveStop();
   magicLineStop();
   MB.line.classList.remove("on");
+  MB.keep = 0;
   if (MB.id === null) return;
   MB.id = null; MB.rev = 0; MB.asked++;
   if (MB.words) MB.words.disconnect();
@@ -4858,7 +4861,12 @@ function magicLoad(id: string, rev: number, fresh: boolean){
   // risen at once
   const held = id === MB.id && MB.el.classList.contains("held");
   const t = id === MB.id && MB.rise.raf ? MB.rise.t : fresh ? 0 : 1;
+  // the agent's next page stands at the height its last page had beside the
+  // card until it says its own (magicPlace). at the whole room's, a short
+  // page's box stood tall for the moment its page took, then shrank
+  const keep = id === MB.id && !MB.view!.big && MB.body!.dataset.kind === "html" && MB.el.classList.contains("on") ? parseFloat(MB.el.style.height) || 0 : 0;
   magicOff(id === MB.id);
+  MB.keep = keep;
   MB.el.classList.toggle("held", held);
   boxCome(MB, t);
   const asked = ++MB.asked;
@@ -4867,7 +4875,18 @@ function magicLoad(id: string, rev: number, fresh: boolean){
   // same frame as the card
   const have = MB.bodies.get(id);
   if (have && have.rev === rev && have.box){ magicDraw(have.box); return; }
-  magicFetch(id, rev).then(box => {
+  const fetching = magicFetch(id, rev);
+  // an agent's page is the one box drawn before its text is in: the card says its
+  // box holds one (magic.kind), so the box comes up at once, held, and shows the
+  // ring while the text comes (magicLoading), as the phone's does
+  const magic = lastState!.boxes.find(x => x.id === id)?.magic;
+  if (magic && magic.kind === "html"){
+    MB.view!.draw({ kind: "html", box: id, rev, widget: magic.widget }, null, true);
+    magicLoading();
+    MB.el.classList.add("on");
+    magicPlace();
+  }
+  fetching.then(box => {
     // the card on screen or its box changed while this was in the air
     if (asked !== MB.asked) return;
     // nothing came: the next reading of the board asks again
@@ -4881,18 +4900,34 @@ function magicLoad(id: string, rev: number, fresh: boolean){
 function magicFetch(id: string, rev: number){
   const have = MB.bodies.get(id);
   if (have && have.rev === rev) return have.wait!;
-  const ask: MacMagicFetch = { rev, box: null };
-  ask.wait = fetch("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store" })
-    .then(r => r.ok ? r.json() : null).catch<null>(() => null).then(box => {
-      if (MB.bodies.get(id) !== ask) return box;
-      if (!box){ MB.bodies.delete(id); return null; }
-      ask.rev = box.rev; ask.box = box;
-      if (box.kind === "image" && box.src) magicPicture(id + ":" + box.rev, box.src);
-      if (box.kind === "html") magicMeasure();
-      return box;
-    });
+  const ask: MacMagicFetch = { rev, box: null, share: null };
+  // the share of the text in so far is the loading ring's, while the box is this card's
+  const body = magicBodyRead("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store" }, share => {
+    ask.share = share;
+    if (MB.id === id && MB.bodies.get(id) === ask) magicLoading();
+  });
+  ask.wait = body.then(box => {
+    if (MB.bodies.get(id) !== ask) return box;
+    // nothing came: the ring stops at no share it reached and turns until the
+    // board is asked again
+    if (!box){ MB.bodies.delete(id); if (MB.id === id) magicLoading(); return null; }
+    ask.rev = box.rev; ask.box = box;
+    if (box.kind === "image" && box.src) magicPicture(id + ":" + box.rev, box.src);
+    if (box.kind === "html") magicMeasure();
+    return box;
+  });
   MB.bodies.set(id, ask);
+  if (MB.id === id) magicLoading();
   return ask.wait;
+}
+// the box showing its page is on its way: its body wears the card's paper with a
+// small ring in the middle (#magicbox.loading, magicSign) until the page has
+// loaded. the ring fills as the page's text comes from the board (its fetch's
+// share), then turns while the page starts. the phone's box shows the same
+function magicLoading(){
+  if (!MB.el) return;
+  const ask = MB.id === null ? null : MB.bodies.get(MB.id);
+  magicSign(MB.view!, true, ask && !ask.box ? ask.share : null);
 }
 // a box's picture loaded, decoded and its size read before it is shown, so the
 // box takes its shape at once (the view's seen). from its own address, which
@@ -5000,6 +5035,7 @@ function magicDraw(box: MagicBody){
   MB.view!.draw(box, box.kind === "image" ? MB.pictures.get(box.box + ":" + box.rev) : null);
   const words = MB.body!.querySelector(".mbtext");
   if (words && MB.words) MB.words.observe(words);
+  magicLoading();
   MB.el.classList.add("on");
   magicPlace();
 }
@@ -5123,7 +5159,10 @@ function magicPlace(){
   const { S, rect, fit, most } = room;
   if (!most.shown){ MB.el.style.visibility = "hidden"; return; }
   // what it shows asks for, in stage pixels: the view's want (card-logic.js)
-  const at = MagicBox.place(rect, fit, MB.view!.want(most, S));
+  // a page that has not said its height yet takes the whole room, unless it is
+  // the card's next page, which stands at the height the last one had (MB.keep)
+  const want = MB.view!.want(most, S) || (MB.keep && MB.body!.dataset.kind === "html" ? { height: MB.keep } : null);
+  const at = MagicBox.place(rect, fit, want);
   Object.assign(MB.el.style, { left: at.left + "px", top: at.top + "px", width: at.width + "px",
     height: at.height + "px", visibility: MB.view!.waiting() ? "hidden" : "" });
   if (MB.el.style.visibility === "hidden") return;
@@ -5150,8 +5189,10 @@ function magicPlaceBig(){
 // picture zooms out of its card and back into it (openCardPicture,
 // card-logic.js): its own left, top, width and height, in the stage's pixels,
 // eased from where it was drawn (from) to where it now stands, its edges on
-// the picture's path, and what it holds laid out again at every size on the
-// way, so the words stay sharp and a page lays itself out as it goes. the time
+// the picture's path, and words or a picture it holds laid out again at every
+// size on the way, so the words stay sharp. a page or a site, in its frame, is
+// laid out once, at the size it lands at, and held there on the way
+// (magicFrameHold). the time
 // and curve are the picture's (CARD_PICTURE_MS, CARD_PICTURE_EASE): quick to
 // set off and long to settle, with no overshoot, and the shade fades on them
 // too. turned round on its way, it goes back from where it has got to in the
@@ -5183,11 +5224,13 @@ function magicMove(from: ReturnType<typeof magicMoveStop>, lines: number){
   MB.el.classList.add("moving");
   const time = { duration: BIG_MS * from.part, easing: BIG_EASE };
   magicLineFade(lines, time);
+  magicFrameHold(true);
   // no strength in the last frame: the box's own (held or not, .big)
   const move = MB.move = MB.el.animate([from.at, { left: s.left, top: s.top, width: s.width, height: s.height }], time);
   move.onfinish = () => {
     if (MB.move !== move) return;
     MB.move = null;
+    magicFrameHold(false);
     MB.el.classList.remove("moving");
     if (!MB.view!.big) MB.view!.solo(null);
     magicPlace();
@@ -5205,8 +5248,30 @@ function magicMoveStop(){
     at = { at: { left: cs.left, top: cs.top, width: cs.width, height: cs.height, opacity: cs.opacity }, part: cardPictureTurn(MB.move) };
   }
   if (MB.move){ MB.move.cancel(); MB.move = null; }
+  magicFrameHold(false);
   MB.el.classList.remove("moving");
   return at;
+}
+// a page or a site in the box, in its frame, held at the size it lands at
+// while the box moves (on), or let go as it lands or stops (off): its body is
+// given that size, read as the box stands at its new place before the move
+// sets off, and the box cuts off whatever of it is past its edges on the
+// way. a frame sized again at every frame of the move had the page lay
+// itself out again each time, and Chrome waited for the page's own renderer
+// to draw it at each new size before it showed the board's frame, which with
+// a heavy page dropped half the frames of an expand or a close. held, the
+// page is laid out once as the move sets off, and the body is already its
+// landing size as it is let go, so nothing is laid out again then. a page
+// still on its way is not held: its ring stands in the middle of the body
+// (magicSign), which held would leave it off the middle of the box all the
+// way, as far as a quarter of the box's width
+function magicFrameHold(on: boolean){
+  const b = MB.body;
+  if (!b) return;
+  if (on && b.querySelector(":scope > .mbframe") && !MB.el.classList.contains("loading")){
+    const cs = getComputedStyle(b);
+    Object.assign(b.style, { flex: "none", width: cs.width, height: cs.height });
+  } else if (b.style.flex) Object.assign(b.style, { flex: "", width: "", height: "" });
 }
 // the line to the card on the box's way (magicMove), from strength from, on
 // its time: expanding, the line it had stays where it was drawn and fades
@@ -8594,6 +8659,8 @@ function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state:
                       // the marker rides the signature so a mark or a clear
                       // repaints the row
                       (testReady(b) ? "T" : "") +
+                      // a settled question card is drawn white; the mark alone changes with no state moving
+                      (b.settled && queueState(b) === "queued" ? "S" : "") +
                       // the age the row shows ("5m", "3h"), not the minute: with
                       // hundreds of rows some minute turns on nearly every poll,
                       // which rebuilt the whole section while nothing shown changed
@@ -8679,6 +8746,7 @@ function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = fal
               (s === "yours" && read >= (b.replies || 0) ? " seen" : "") +
               (isYours ? " yours" : "") +
               (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
+              (b.settled && s === "queued" ? " settled" : "") +
               (s === "done" && !busy ? " donec" : "") +
               (isMatch ? " match" : "") +
               (isTest ? " testc" : "") + (short ? " short" : "") + (pinned ? " pinned" : ""));
@@ -8787,7 +8855,7 @@ function paintPinStrip(state: BoardReading){
   const ids = pool.map(b => b.id).join(",");
   const sig = ids + "|" + pool.map(b => b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.pending || 0) + queueState(b) +
     ((seenReplies[b.id] || 0) >= (b.replies || 0) ? "r" : "") + (b.id === selectedId ? "!" : "") + (b.task || "") + b.title +
-    (testReady(b) ? "T" : "") + shortAge(ticketTs(b)) + (b.agent || "")).join(",") + "|" + selectedTask;
+    (testReady(b) ? "T" : "") + (b.settled && queueState(b) === "queued" ? "S" : "") + shortAge(ticketTs(b)) + (b.agent || "")).join(",") + "|" + selectedTask;
   if (strip.dataset.sig === sig) return null;
   const moved = strip.dataset.ids !== ids;
   const was = moved ? rowTops() : null;
