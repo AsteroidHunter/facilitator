@@ -441,8 +441,8 @@ test("a send pressed while a file uploads leaves the row at once, stands in the 
     await pause(200);
     // the words and the files have left the row, and the message stands in the card as sending
     const left = await page.evaluate(id => ({ text: els[id].ta.value, tray: els[id].trayItems.length,
-      squares: els[id].sentwrap.querySelectorAll(".answfiles .tsq").length,
-      rings: [...els[id].sentwrap.querySelectorAll(".answfiles .tsq")].filter(sq => getComputedStyle(sq.querySelector(".tsqring")!).opacity === "1").length,
+      squares: els[id].sentwrap.querySelectorAll(".answmsg .tsq").length,
+      rings: [...els[id].sentwrap.querySelectorAll(".answmsg .tsq")].filter(sq => getComputedStyle(sq.querySelector(".tsqring")!).opacity === "1").length,
       line: !!els[id].sentwrap.querySelector(".answup, .answupwords"),
       words: els[id].sentwrap.querySelector(".answmsg")?.textContent || "" }), id);
     assert.equal(left.text, "");

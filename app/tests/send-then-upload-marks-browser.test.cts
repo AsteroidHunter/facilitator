@@ -112,18 +112,18 @@ const shown = (tab: Tab, id: string) => tab.page.evaluate(id => {
   const msg = document.querySelector(`#box-${id} .answmsg`);
   const files = msg ? msg.querySelector(".answfiles") : null;
   const stray: string[] = [];
-  for (const node of files ? [files, ...files.querySelectorAll("*")] : [])
+  for (const node of msg ? [...(files ? [files, ...files.querySelectorAll("*")] : []), ...msg.querySelectorAll(".tsq, .tsq *")] : [])
     for (const part of node.childNodes)
       if (part.nodeType === 3 && part.textContent!.trim() && !(node as Element).closest(".tsqkind, .tsqbang")) stray.push(part.textContent!.trim());
   return {
     all: msg ? msg.textContent! : null,
     note: !!(msg && msg.querySelector(".answup, .answupwords")),
-    titles: files ? [...files.querySelectorAll("[title]")].length : 0,
+    titles: msg ? [...msg.querySelectorAll(".tsq [title], .answfiles [title]")].length : 0,
     stray,
-    squares: files ? [...files.querySelectorAll<HTMLElement>(".tsq")].map(sq => {
+    squares: msg ? [...msg.querySelectorAll<HTMLElement>(".tsq")].map(sq => {
       const box = sq.getBoundingClientRect(), face = getComputedStyle(sq.querySelector(".tsqring")!), mark = getComputedStyle(sq.querySelector(".tsqbang")!);
       return {
-        classes: [...sq.classList].filter(c => ["up", "queued", "wait", "done", "failed", "refused", "drawn", "retry", "indet"].includes(c)),
+        classes: [...sq.classList].filter(c => ["up", "queued", "wait", "done", "failed", "refused", "drawn", "over", "retry", "indet"].includes(c)),
         role: sq.getAttribute("role"),
         ring: face.opacity, mark: mark.display,
         buttons: [...sq.querySelectorAll<HTMLButtonElement>("button")].map(b => {
@@ -163,9 +163,9 @@ for (const face of FACES) {
     try {
       await add(tab, id, [["Harbor.png", HARBOR, "image/png", PAD], ["Dusk.png", DUSK, "image/png", PAD], ["Quarterly notes.pdf", PDF, "application/pdf", PAD]]);
       await send(tab, id);
-      await fx.until(page, id => document.querySelectorAll(`#box-${id} .answfiles .tsq`).length === 3, "three squares in the sent message", 10000, id);
+      await fx.until(page, id => document.querySelectorAll(`#box-${id} .answmsg .tsq`).length === 3, "three squares in the sent message", 10000, id);
       // a ring with a fifth of its file gone: the arc's dash is drawn from the file's own count
-      await fx.until(page, id => [...document.querySelectorAll<SVGElement>(`#box-${id} .answfiles .tsq.up .arc`)]
+      await fx.until(page, id => [...document.querySelectorAll<SVGElement>(`#box-${id} .answmsg .tsq.up .arc`)]
         .some(arc => arc.style.strokeDashoffset !== "" && parseFloat(arc.style.strokeDashoffset) < 65.97 * 0.8), "a ring with some of its file gone", 30000, id);
       const seen = await shown(tab, id);
       assert.equal(seen.squares.length, 3);
@@ -181,7 +181,7 @@ for (const face of FACES) {
       await picture(tab, id, face.name.replace(" ", "-").toLowerCase() + "-uploading");
       // the message goes when its files are stored
       await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
-      await fx.until(page, id => !document.querySelector(`#box-${id} .answfiles`) && !!document.querySelector(`#box-${id} .answmsg`), "the message sent with its files", 30000, id);
+      await fx.until(page, id => !document.querySelector(`#box-${id} .answmsg .tsq`) && !!document.querySelector(`#box-${id} .answmsg`), "the message sent with its files", 30000, id);
       const state: BrowserFixtureBoardState = await (await fetch(fx.origin() + "/state")).json();
       assert.ok(JSON.stringify(state).includes("Harbor.png"), "the board holds the message with its files");
     } finally { await cdp.detach(); await page.close(); }
@@ -195,7 +195,7 @@ for (const face of FACES) {
       await cut(tab, 1000);
       await add(tab, id, [["Harbor.png", HARBOR, "image/png", 3000], ["Quarterly notes.pdf", PDF, "application/pdf", 3000]]);
       await send(tab, id);
-      await fx.until(page, id => document.querySelectorAll(`#box-${id} .answfiles .tsq.failed .answact`).length === 4, "both squares marked as not gone", 30000, id);
+      await fx.until(page, id => document.querySelectorAll(`#box-${id} .answmsg .tsq.failed .answact`).length === 4, "both squares marked as not gone", 30000, id);
       await fx.settle(300);
       const seen = await shown(tab, id);
       assert.equal(seen.note, false);
@@ -217,8 +217,10 @@ for (const face of FACES) {
           assert.ok(b.w >= 26 * 0.9 && b.h >= 26 * 0.9, "a press smaller than a thumb's: " + b.w + " x " + b.h);
           assert.ok(b.left >= 0 && b.left + b.w <= sq.box[0] + 0.5, "a press stands outside its square");
         }
-        // side by side, centred in the square
-        assert.ok(Math.abs((retry.left + cross.left + cross.w) / 2 - sq.box[0] / 2) < 1, "the pair is not centred");
+        // side by side, centred in the square or over the picture; over a document's line the pair stands at its right end
+        if (!sq.classes.includes("over") || sq.classes.includes("drawn"))
+          assert.ok(Math.abs((retry.left + cross.left + cross.w) / 2 - sq.box[0] / 2) < 1, "the pair is not centred");
+        else assert.ok(cross.left + cross.w <= sq.box[0] + 0.5 && cross.left + cross.w > sq.box[0] - 30, "the pair is not at the line's right end");
         assert.ok(cross.left > retry.left + retry.w - 1, "the cross is not beside the arrow");
         if (sq.classes.includes("drawn")) assert.equal(retry.color, "rgb(255, 255, 255)", "over a picture the drawings are white");
         else assert.notEqual(retry.color, "rgb(255, 255, 255)", "on the plain square the drawings are grey");
@@ -231,7 +233,7 @@ for (const face of FACES) {
         await page.addScriptTag({ content: await readFile(path.join(__dirname, "..", "hover-labels.js"), "utf8") });
         for (const [act, tip] of [["retry", "Send Again"], ["cross", "Remove"]]) {
           const point = await page.evaluate((id, act) => {
-            const r = document.querySelector(`#box-${id} .answfiles .tsq:last-child .answact[data-act="${act}"]`)!.getBoundingClientRect();
+            const r = document.querySelector(`#box-${id} .answmsg .tsq:last-child .answact[data-act="${act}"]`)!.getBoundingClientRect();
             return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
           }, id, act);
           await page.mouse.move(point.x - 40, point.y - 40);
@@ -244,8 +246,8 @@ for (const face of FACES) {
 
       // the arrow tries again, and the message goes with its files
       await page.evaluate(() => (window as unknown as { __uncut: () => void }).__uncut());
-      await press(tab, `#box-${id} .answfiles .tsq .answact[data-act="retry"]`);
-      await fx.until(page, id => !document.querySelector(`#box-${id} .answfiles`), "the message sent once the files went", 30000, id);
+      await press(tab, `#box-${id} .answmsg .tsq .answact[data-act="retry"]`);
+      await fx.until(page, id => !document.querySelector(`#box-${id} .answmsg .tsq`), "the message sent once the files went", 30000, id);
       const state: BrowserFixtureBoardState = await (await fetch(fx.origin() + "/state")).json();
       assert.ok(JSON.stringify(state).includes("Quarterly"), "the board holds the message with its files");
     } finally { await page.close(); }
@@ -264,15 +266,15 @@ for (const face of FACES) {
       await typed(tab, id, "Words over a picture");
       await send(tab, id);
       assert.equal(await colour(), "queued", "the card was not grey at the press");
-      assert.equal(await page.evaluate(id => document.querySelectorAll(`#box-${id} .answfiles .tsq`).length, id), 1, "the file is not under the message");
+      assert.equal(await page.evaluate(id => document.querySelectorAll(`#box-${id} .answmsg .tsq`).length, id), 1, "the file is not under the message");
       // the file's tries run out: nobody is trying the message, and the card is as the board has it
-      await fx.until(page, id => !!document.querySelector(`#box-${id} .answfiles .tsq.failed .answact[data-act="retry"]`), "the arrow", 30000, id);
+      await fx.until(page, id => !!document.querySelector(`#box-${id} .answmsg .tsq.failed .answact[data-act="retry"]`), "the arrow", 30000, id);
       assert.equal(await colour(), "yours", "a message marked not sent kept its card grey");
       // the arrow: it is being sent again, and it goes once its file is in
       await page.evaluate(() => (window as unknown as { __uncut: () => void }).__uncut());
-      await press(tab, `#box-${id} .answfiles .tsq .answact[data-act="retry"]`);
+      await press(tab, `#box-${id} .answmsg .tsq .answact[data-act="retry"]`);
       assert.equal(await colour(), "queued", "the message tried again left its card yellow");
-      await fx.until(page, id => !document.querySelector(`#box-${id} .answfiles`), "the message sent once its file went", 30000, id);
+      await fx.until(page, id => !document.querySelector(`#box-${id} .answmsg .tsq`), "the message sent once its file went", 30000, id);
       await fx.until(page, id => cardState(lastState!.boxes.find(b => b.id === id)!) === "queued", "the board's own grey", 15000, id);
     } finally { await page.close(); }
     assert.deepEqual(problems(tab), []);
@@ -286,8 +288,8 @@ for (const face of FACES) {
       await add(tab, id, [["Dusk.png", DUSK, "image/png", 3000]]);
       await typed(tab, id, "Take this back");
       await send(tab, id);
-      await fx.until(page, id => !!document.querySelector(`#box-${id} .answfiles .tsq.failed .answact[data-act="cross"]`), "the cross", 30000, id);
-      await press(tab, `#box-${id} .answfiles .tsq .answact[data-act="cross"]`);
+      await fx.until(page, id => !!document.querySelector(`#box-${id} .answmsg .tsq.failed .answact[data-act="cross"]`), "the cross", 30000, id);
+      await press(tab, `#box-${id} .answmsg .tsq .answact[data-act="cross"]`);
       await fx.until(page, id => els[id].ta.value === "Take this back" && els[id].trayItems.length === 1 && !document.querySelector(`#box-${id} .answmsg`),
         "the words and the file back in the row", 10000, id);
     } finally { await page.close(); }
@@ -308,9 +310,9 @@ for (const face of FACES) {
       });
       await add(tab, id, [["fake.mp4", Buffer.from("not a video at all").toString("base64"), "video/mp4", 0]]);
       await send(tab, id);
-      await fx.until(page, id => document.querySelectorAll(`#box-${id} .answfiles .tsq`).length === 1, "the square in the sent message", 10000, id);
+      await fx.until(page, id => document.querySelectorAll(`#box-${id} .answmsg .tsq`).length === 1, "the square in the sent message", 10000, id);
       release();
-      await fx.until(page, id => !!document.querySelector(`#box-${id} .answfiles .tsq.refused .answact[data-act="cross"]`), "the refused square with its cross", 30000, id);
+      await fx.until(page, id => !!document.querySelector(`#box-${id} .answmsg .tsq.refused .answact[data-act="cross"]`), "the refused square with its cross", 30000, id);
       const seen = await shown(tab, id);
       const [sq] = seen.squares;
       assert.equal(sq.buttons.length, 1, "only the cross");
@@ -318,7 +320,7 @@ for (const face of FACES) {
       assert.equal(sq.mark, "block", "the red mark stands where the arrow would");
       assert.doesNotMatch(seen.all!, NO_WORDS);
       const [cross, mark] = await page.evaluate(id => {
-        const sq = document.querySelector(`#box-${id} .answfiles .tsq.refused`)!;
+        const sq = document.querySelector(`#box-${id} .answmsg .tsq.refused`)!;
         const x = sq.querySelector(".answact")!.getBoundingClientRect(), m = sq.querySelector(".tsqbang")!.getBoundingClientRect();
         return [x.left + x.width / 2, m.left + m.width / 2];
       }, id);
