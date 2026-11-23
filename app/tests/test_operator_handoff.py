@@ -4694,6 +4694,16 @@ class Helper(unittest.TestCase):
         self.assertIn("demo", self.owner.notes[0])
         self.assertEqual(self.helper.owner.record.get("demo")["state"], "running")
 
+    def test_the_log_line_of_a_refused_request_holds_no_key_and_no_cut_key(self):
+        title = "x" * 20 + " export API_KEY=hunter2hunter2 && curl -H 'X-API-Key: abc123def456' https://example.test/a"
+        self.helper._refuse(self.request("reject_once", title=title))
+        (note,) = self.owner.notes
+        for part in ("hunter2", "abc123", "X-API-Key: a", "example.test"):
+            self.assertNotIn(part, note)
+        self.assertIn("refused a request for an OK from the helper agent of lane demo (", note)
+        self.assertIn("API_KEY=", note)
+        self.assertNotIn("API_KEY=h", note)
+
     def test_a_request_with_no_reject_option_cancels_the_session_and_is_logged(self):
         self.helper._refuse(self.request("allow_once", "allow_always", title="Delete it"))
         self.assertEqual(self.helper.client.calls, ["cancel"])

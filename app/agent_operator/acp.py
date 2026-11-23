@@ -1024,7 +1024,7 @@ def waiting_reason(params):
 
 def review_parts(update, most=TITLE_SHOWN):
     """(the step, the reason) a Codex review's text names on its "Action:" and
-    "Rationale:" lines, each on one line and cut, or None for one it does not
+    "Rationale:" lines, each on one line, masked and then cut, or None for one it does not
     name. A command's step is the command, without the word Codex puts before
     it. The reason is the review's last line and may run on past it."""
     action = reason = None
@@ -1043,8 +1043,8 @@ def review_parts(update, most=TITLE_SHOWN):
                         break
             elif line.startswith(REVIEW_REASON) and reason is None:
                 reason = " ".join([line[len(REVIEW_REASON):]] + lines[n + 1:])
-    action = (one_line(action, most) if most else action.strip()) if action and action.strip() else None
-    reason = one_line(reason, REASON_SHOWN).rstrip(".") if reason and reason.strip() else None
+    action = (steps.line_of(action, most) if most else action.strip()) if action and action.strip() else None
+    reason = steps.line_of(reason, REASON_SHOWN).rstrip(".") if reason and reason.strip() else None
     return action, reason
 
 
@@ -1054,7 +1054,7 @@ def denied_reason(update):
         inner = item.get("content") if isinstance(item, dict) else None
         text = inner.get("text") if isinstance(inner, dict) else None
         if isinstance(text, str) and text.startswith(DENIED):
-            reason = one_line(text[len(DENIED):], REASON_SHOWN).rstrip(".")
+            reason = steps.line_of(text[len(DENIED):], REASON_SHOWN).rstrip(".")
             return reason or None
     return None
 
@@ -1281,7 +1281,7 @@ class Request:
         self.id = ident
         self.session_id = params.get("sessionId")
         call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
-        self.title = one_line(call.get("title"), TITLE_SHOWN)
+        self.title = steps.line_of(call.get("title"), TITLE_SHOWN)       # masked, then cut: the ask's words and the log
         # the whole step, as the board keeps one: from the call the client remembered under the request's
         # toolCallId, a field it lacks from the request's own toolCall (which for an AIR client carries no tool name)
         own, held = call_facts(call), remembered or {}
@@ -1616,7 +1616,7 @@ class Client:
         with self._lock:
             if update.get("sessionUpdate") in ("tool_call", "tool_call_update"):
                 if update.get("title"):
-                    self._titles[ident] = one_line(update["title"], TITLE_SHOWN)
+                    self._titles[ident] = steps.line_of(update["title"], TITLE_SHOWN)      # masked, then cut
                     _trim(self._titles)
                 if not ident.startswith(REVIEW):
                     _remember(self._calls, ident, call_facts(update))
@@ -2542,7 +2542,7 @@ class Client:
                 pass
 
     def title(self, ident):
-        """The title the agent last gave the tool call ident, on one line and cut, or ''."""
+        """The title the agent last gave the tool call ident, on one line, masked and cut, or ''."""
         with self._lock:
             return self._titles.get(ident, "")
 

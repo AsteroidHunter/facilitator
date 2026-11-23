@@ -1519,13 +1519,15 @@ class WholeStep(unittest.TestCase):
         self.assertEqual(request.step["name"], "Build")
 
     def test_a_requests_reason_comes_from_the_air_permission_description(self):
+        # the adapter (claude-agent-acp) puts the request's _meta on the request, beside toolCall, not inside it
         meta = {"jetbrains": {"air": {"permission": {"description": "Run a command. Reason: It writes outside the project."}}}}
-        request = self.request(4, {"toolCallId": "r1", "title": "touch /etc/x", "rawInput": {"command": "touch /etc/x"},
-                                   "_meta": meta})
+        request = self.request(4, {"toolCallId": "r1", "title": "touch /etc/x", "rawInput": {"command": "touch /etc/x"}},
+                               _meta=meta)
         self.assertEqual(request.step["reason"], "It writes outside the project.")
-        other = self.request(5, {"toolCallId": "r2", "title": "ls", "_meta": {"jetbrains": {"air": {
-            "permission": {"description": "No reason here"}}}}})
+        other = self.request(5, {"toolCallId": "r2", "title": "ls"}, _meta={"jetbrains": {"air": {
+            "permission": {"description": "No reason here"}}}})
         self.assertIsNone(other.step["reason"])
+        self.assertIsNone(self.request(8, {"toolCallId": "r3", "title": "ls"}).step["reason"])
 
     def test_a_command_of_9000_characters_is_kept_to_8000_and_marked(self):
         command = "echo " + "y" * 8995
@@ -1549,6 +1551,41 @@ class WholeStep(unittest.TestCase):
         self.assertIn("[hidden]", step["command"])
         request = self.request(7, {"toolCallId": "c1", "title": command})
         self.assertNotIn("hunter2", request.step["command"])
+
+    def test_a_cut_never_shows_part_of_a_key_in_a_title_a_reason_or_a_request(self):
+        key = "sk-ant-api03-abcdefghijklmnopqrstuvwx"
+        for lead in (260, 275, 281, 290):       # the 300-character cut falls inside the key, or just after its start
+            title = "x" * lead + " " + key + " and the rest of the line"
+            self.call("c%d" % lead, title=title, command="ls")
+            self.update(sessionUpdate="tool_call_update", toolCallId="c%d" % lead, title=title)
+            self.block("c%d" % lead, "r" * (lead - 100) + " " + key + " is shown")
+            step = self.steps[-1]
+            for text in (step["title"], step["reason"], self.client.title("c%d" % lead)):
+                self.assertNotIn("sk-ant", text)
+                self.assertNotIn("sk-a", text)
+                self.assertLessEqual(len(text), 300)
+            self.assertIn("[hidden]", step["title"])
+            request = self.request(20 + lead, {"toolCallId": "q%d" % lead, "title": title})
+            self.assertNotIn("sk-a", request.title)
+            self.assertIn("[hidden]", request.title)
+            self.assertLessEqual(len(request.title), acp.TITLE_SHOWN)
+        # a short title and a plain one are as they were
+        request = self.request(40, {"toolCallId": "q1", "title": "Run  ls\n-la"})
+        self.assertEqual(request.title, "Run ls -la")
+
+    def test_a_codex_reviews_step_and_reason_are_masked_before_they_are_cut(self):
+        key = "ghp_" + "abcdefghij" * 4
+        update = {"sessionUpdate": "tool_call_update", "toolCallId": "guardian_assessment:r2", "status": "failed",
+                  "content": [{"type": "content", "content": {"type": "text", "text":
+                               "Auto review denied\nAction: shell echo " + "x" * 285 + " " + key
+                               + " now\nRationale: " + "r" * 190 + " " + key + " goes out."}}]}
+        self.update(**update)
+        (step,) = self.steps
+        for text in (step["title"], step["reason"], step["command"]):
+            self.assertNotIn("ghp_", text)
+        self.assertIn("[hidden]", step["title"])
+        self.assertIn("[hidden]", step["command"])
+        self.assertLessEqual((len(step["title"]), len(step["reason"])), (acp.TITLE_SHOWN, 300))
 
     def test_a_step_seen_again_only_gains_its_reason(self):
         self.call("c1", command="ls")
