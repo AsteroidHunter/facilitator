@@ -1448,6 +1448,8 @@ class Operator(unittest.TestCase):
         card = self.answered(lane, "First")
         self.assertEqual((self.models_set(settings), self.model_seen("claude", card)), (["default"], "default"))
         self.assertEqual(self.count(said), 1)
+        # the log names the model the session runs on: the default row and the model it stands for
+        self.assertEqual(self.count(said + ', default "Default (recommended)" (Sonnet 5.5) (lane %s)' % lane), 1)
         with self.without_start_model():
             other = self.lane("start-no-opus-before")
             before = self.answered(other, "First")
@@ -1477,6 +1479,45 @@ class Operator(unittest.TestCase):
         self.assertEqual((self.entry(lane)["session"], self.entry(lane)["model"]), (session, "Opus 5.5"))
         self.assertEqual(set(self.models_set(settings)), {"opus"}, "another model was set")
 
+    def test_a_new_conversation_on_a_picked_model_the_account_lacks_never_runs_a_turn(self):
+        # the program is started on the picked model, which the agent takes at its start without a check, as Claude
+        # Code does; the set-up then sets it, which the agent checks and refuses: the start fails, the card is answered
+        # once with why, and no turn runs on a model whose every request would fail
+        settings, seen_env = self.root / "s6-settings.log", self.root / "s6-env.json"
+        self.use_env("claude", FAKE_ACP_MODELS="no-catalog", FAKE_ACP_SETTINGS=str(settings),
+                     FAKE_ACP_REFUSE_MODEL="claude-fable-5-2", FAKE_ACP_ENV_FILE=str(seen_env))
+        self.addCleanup(self.pick, None)
+        self.pick("claude-fable-5-2")
+        lane = self.lane("start-refused")
+        card = self.board.new_card(lane, "First")
+        self.board.say(card, "words of First")
+        reply = until(lambda: self.board.card(card).get("reply"), 40)
+        why = "the agent refused: Fable 5.2 isn't available for your account yet. Switch to a different model."
+        self.assertEqual(reply, cards.plain(cards.START_STOPPED % ("Claude Code", why)) + "\n\n" + cards.START_AGAIN)
+        self.assertFalse(self.board.card(card).get("agent"), "the reply was credited to an agent")
+        self.assertEqual(self.seen("claude", card), {}, "a turn ran")
+        self.assertEqual(json.loads(seen_env.read_text()).get("ANTHROPIC_MODEL"), "claude-fable-5-2")
+        self.assertEqual(self.models_set(settings), [], "a model was set")
+
+    def test_a_conversation_read_back_is_loaded_on_its_own_model_never_the_persons(self):
+        # the program that reads a conversation back loads it on the model recorded for it: the agent's re-assert on
+        # the load is that model, not the person's saved one (before, the load was switched to the person's)
+        opened, settings = self.root / "s7-opened.log", self.root / "s7-settings.log"
+        self.use_env("claude", FAKE_ACP_MODELS="catalog", FAKE_ACP_WAY="resume", FAKE_ACP_PERSON_MODEL="haiku",
+                     FAKE_ACP_OPENED_LOG=str(opened), FAKE_ACP_SETTINGS=str(settings))
+        self.pick(None)
+        lane = self.lane("start-read-back")
+        self.answered(lane, "First")
+        self.lanes.stop(lane)
+        entry = self.entry(lane)
+        self.assertEqual(entry["model_id"], "opus")
+        settings.unlink()
+        helper = lanes._Helper(self.lanes, lane, "claude", None, "", entry["folder"], lane)
+        _, _, why = helper.read_back(entry, str(self.root / "s7-read-back.txt"))
+        self.assertIsNone(why)
+        self.assertEqual(self.opened_log(opened)[-1], {"opened": "load", "model": "opus"})
+        self.assertEqual(self.models_set(settings), ["opus"])
+
     def test_the_model_a_program_is_started_on(self):
         owner, mine = SetUp.orchestrator(self, "claude", "", Client(CLAUDE_LIST, "default"))
         entry = agents.KNOWN["claude"]
@@ -1486,6 +1527,8 @@ class Operator(unittest.TestCase):
         self.assertEqual(mine._start_model(entry, None, "claude-fable-5-2"), "claude-fable-5-2")   # recorded
         self.assertEqual(mine._start_model(entry, haiku, "opus"), "claude-haiku-5-5")  # a pick above the record
         self.assertEqual(mine._start_model(entry, None, "default"), "opus")            # the default row is no model
+        self.assertEqual(mine._start_model(entry, None, "x" * 65), "opus")             # a bad record is not used
+        self.assertEqual(mine._start_model(entry, None, "opus\nX=1"), "opus")
         self.assertIsNone(mine._start_model(agents.KNOWN["codex"], agent_names.picked("gpt-6.1-sol")))
         self.assertIsNone(mine._start_model({"model": "Opus 5.5"}, None))
 

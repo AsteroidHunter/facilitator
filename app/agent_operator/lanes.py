@@ -99,12 +99,15 @@ Starting one:
 The program is started on the model the session is to be set up on (_launch,
 agents.py start_env: ANTHROPIC_MODEL for Claude Code): the model the agent model
 setting picks, else for a pick-up the one recorded, else the entry's alias for
-Default. Claude Code and its adapter read that variable before the model saved
+Default; a conversation read back (_Helper.read_back) is loaded on the one
+recorded. Claude Code and its adapter read that variable before the model saved
 in the person's own settings, which the agent shares, so a session is never
 begun on that model, switched through it, or put back on it by the adapter on
-a pick-up. A model the agent does not list (it makes up a row of its own for
-the variable's value) is refused as a missing pick is; for Default, the agent's
-own default row is set instead, with a line in the log.
+a pick-up or a load. A model the agent does not list (it makes up a row of its
+own for the variable's value) is refused as a missing pick is; for Default, the
+agent's own default row is set instead, with a line in the log naming the model
+that row runs. The variable reaches the commands the agent runs too, so a
+`claude` one starts without --model runs on it.
 
 Setting a session up, after session/new and after every resume or load, goes
 model, then mode, then effort: a model switch can change the mode the agent
@@ -120,7 +123,8 @@ has no row of its own for it. An agent that does not offer the picked model,
 or refuses it, refuses the set-up, with a line in the log naming the models it
 offers when it is not offered; no other model is ever set in its place. With
 no pick, an agent that offers no such default model
-stays on its own default, with a line in the log. The
+stays on its own default (set to its default row when it was started on the
+entry's alias, above), with a line in the log naming it. The
 mode is the entry's: auto for Claude, Auto review (agent) for Codex, set with
 session/set_mode, or with the session's mode option for an agent that answers
 session/set_mode with nothing (Codex), and read back. An agent that will not
@@ -1232,6 +1236,20 @@ def model_class(item):
     return plain[:CLASS_MAX] or "agent"
 
 
+def _model_words(config_options):
+    """The session's current model as a log line names it: its id, its name in
+    quotes and, when the agent gives one, its description in brackets, which for
+    Claude Code's default row is the model that row runs (default "Default
+    (recommended)" (Sonnet 5.5)); "none named" when the agent names none."""
+    item = acp.current_item(config_options, "model") or {}
+    value = item.get("value")
+    if not isinstance(value, str) or not value:
+        return "none named"
+    words = '%s "%s"' % (value, item.get("name") or value)
+    described = item.get("description")
+    return words + (" (%s)" % described if isinstance(described, str) and described.strip() else "")
+
+
 class Refusal(Exception):
     """The start is turned down; the message is the plain reason. kind is the
     step that refused it: agents.AgentUnavailable's kinds ("node", "install",
@@ -1988,7 +2006,9 @@ class Orchestrator:
     def _ask_model(self, entry, pick, started=None):
         """The session set to the picked model, found in the agent's live list
         (_find), or, with no pick, to the entry's default, else left on the
-        agent's own with a line in the log. Raises AcpError when the agent does
+        agent's own (its default row when the program was started on the
+        entry's alias, started) with a line in the log naming that model
+        (_model_words). Raises AcpError when the agent does
         not offer the picked model, with a line in the log naming the models it
         offers, and when the agent refuses it; no other model is set in its
         place. A session opened naming the model (_meta) lists it by its id."""
@@ -2012,8 +2032,8 @@ class Orchestrator:
                         self.client.set_model("default")
                     except acp.AcpError:
                         self.owner.note("the agent offers no default row to set (lane %s)" % self.lane)
-                self.owner.note("the agent offers no %s model, so it stays on its own default (lane %s)"
-                                % (entry["model"], self.lane))
+                self.owner.note("the agent offers no %s model, so it stays on its own default, %s (lane %s)"
+                                % (entry["model"], _model_words(self.client.config_options), self.lane))
             else:
                 self.client.set_model(found[1])
 
@@ -2120,13 +2140,14 @@ class Orchestrator:
     def _start_model(self, entry, pick, recorded=None):
         """The model the program is started on (the entry's start_env), or None:
         the one the agent model setting picks (pick, its id), else the one
-        recorded for a conversation picked up again (recorded, but for the
-        agent's own default row, which is no model to name), else the entry's
-        model_alias, which is Default."""
+        recorded for a conversation picked up again or read back (recorded, but
+        for the agent's own default row, which is no model to name, and a bad
+        record), else the entry's model_alias, which is Default."""
         if not entry.get("start_env"):
             return None
         wanted = pick[0] if pick is not None else None
-        if wanted is None and isinstance(recorded, str) and recorded != "default":
+        if (wanted is None and isinstance(recorded, str) and recorded != "default" and len(recorded) <= MODEL_MAX
+                and not _control(recorded)):
             wanted = recorded
         wanted = wanted or entry.get("model_alias")
         return wanted if isinstance(wanted, str) and wanted.strip() else None
@@ -5472,7 +5493,9 @@ class _Helper(Orchestrator):
         time (acp.PICK_UP_SECONDS) or the file could not be written. The program is always ended."""
         writer, why, table = None, None, self.owner.table
         try:
-            self._open(table)
+            # started on the conversation's own model, which the agent's program would otherwise switch to the
+            # person's saved one as it loads it (_launch)
+            self._open(table, self._start_model(table.get(self.agent) or {}, None, entry.get("model_id")))
             if self.client.capabilities.get("loadSession") is not True:
                 why = "its agent offers no session/load"
             else:
