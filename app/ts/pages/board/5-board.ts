@@ -8649,86 +8649,135 @@ function carouselRow(state: BoardReading){
 // the pane's child, with the card's data-id, so the glide below moves it whole
 function paintTicketPane(pane: TicketPane, pool: HostBox[], view: string, state: BoardReading, laneSig: string){
   const shape = view === "todo" ? questionRows(pool) : null;
-  const sig = view + "|" + laneSig + "|" +
-              pool.map(b => b.id + b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.done ? "d" : "") + b.pending +
-                      // the state the row's colour is drawn from: the board can
-                      // move it (a due card turning green, a note) with no flag
-                      // above changing
-                      queueState(b) +
-                      ((seenReplies[b.id] || 0) >= (b.replies || 0) ? "r" : "") +
-                      (b.id === selectedId ? "!" : "") + (b.task || "") + b.title +
-                      // the marker rides the signature so a mark or a clear
-                      // repaints the row
-                      (testReady(b) ? "T" : "") +
-                      // a settled question card is drawn white; the mark alone changes with no state moving
-                      (b.settled && queueState(b) === "queued" ? "S" : "") +
-                      // the age the row shows ("5m", "3h"), not the minute: with
-                      // hundreds of rows some minute turns on nearly every poll,
-                      // which rebuilt the whole section while nothing shown changed
-                      shortAge(ticketTs(b)) + (b.agent || "") +
-                      // a question card's step-in, and whether it is the last under its card
-                      (shape?.get(b.id) ? (shape.get(b.id)!.last ? "K" : "k") + (shape.get(b.id)!.short ? "s" : "") : "")).join(",") +
-              "|" + selectedTask;
-  if (pane.dataset.sig === sig) return;
-  pane.dataset.sig = sig;
-  // ordinary polls must not pull a manually scrolled section back to the top or
-  // to the selected row; only a selection new to this render is revealed
-  const selectedBefore = pane.querySelector(".trow.on")?.dataset.id;
-  const keepScroll = pane.scrollTop;
-  // the same tickets in the same order while rows are still gliding, which is
-  // how the board's reading of a move lands: a gliding row is kept and only its
-  // face is written anew. a row taken out and put back mid-glide starts over
-  // from where the page last drew it, which trails the screen by as long as the
-  // redraw has run, and the ticket dropped back down before it rose again
-  const kept = [...pane.children];
-  const inPlace = kept.some(r => r.style?.transition) && kept.length === pool.length &&
-                  pool.every((b, i) => kept[i].dataset?.id === b.id &&
-                    kept[i].classList.contains("qkid") === !!shape?.get(b.id) &&
-                    (!shape?.get(b.id) || kept[i].classList.contains("qlast") === shape.get(b.id)!.last));
-  const oldPos: Record<string, number> = {};
-  if (!inPlace){
-    for (const prev of kept) if (prev.dataset && prev.dataset.id) oldPos[prev.dataset.id] = prev.getBoundingClientRect().top;
-    pane.textContent = "";
+  paintRows(pane, pool, state, view, view + "|" + laneSig + "|" + selectedTask, shape, false, view === curView());
+}
+// the rows of a section or of the pinned strip, kept by card (as the phone's list keeps
+// its own, paintPhonePane): a reading touches the rows that differ and leaves the rest
+// where they stand, so a step through the list or an age turning over costs a row or two
+// and not the whole section. a row's face (rowFace) is what a rebuild is drawn from. the
+// open card's mark and each row's age are not in it: they are written in place, on every
+// reading, the age the way the clock writes it (drawClock). wide is what all the rows share
+// (the section, the lane's agent, the selected task): a change in it draws every row again.
+// a rise of the rows that moved is made here for a section (strip false); the strip's
+// is made by glideRows, over the sections too. reveal brings a newly selected row into view
+function paintRows(pane: TicketPane, pool: HostBox[], state: BoardReading, view: string, wide: string,
+                   shape: Map<string, { last: boolean, short: boolean }> | null, strip: boolean, reveal: boolean){
+  const rows = pane.rows || (pane.rows = new Map());
+  const faces = pool.map(b => rowFace(b, shape?.get(b.id)));
+  const sig = wide + "|" + faces.join(",");
+  // the selected card's row as it stood before this pass. select() marks it at the click
+  const wasOn = !!(selectedId && rows.get(selectedId)?.row.classList.contains("on"));
+  if (pane.dataset.sig !== sig){
+    pane.dataset.sig = sig;
+    const all = pane.wide !== wide;
+    pane.wide = wide;
+    // ordinary polls must not pull a manually scrolled section back to the top or
+    // to the selected row
+    const keepScroll = pane.scrollTop;
+    const order = pool.map(b => b.id).join(",");
+    // rows that are to rise or fall to a new place stand where they are drawn now, which
+    // a row still gliding is not at the place it is moving to
+    const oldPos: Record<string, number> = {};
+    const shifted = !strip && !!rows.size && pane.order !== order;
+    if (shifted) for (const prev of pane.children) if (prev.dataset && prev.dataset.id) oldPos[prev.dataset.id] = prev.getBoundingClientRect().top;
+    pane.order = order;
+    let moved = false;
+    const here = new Set(pool.map(b => b.id));
+    for (const [id, part] of rows){
+      if (here.has(id)) continue;
+      part.node.remove();
+      rows.delete(id);
+      moved = true;
+    }
+    if (pool.length && pane.none){ pane.none.remove(); pane.none = null; moved = true; }
+    for (const [i, b] of pool.entries()){
+      const part = rows.get(b.id);
+      if (part && !all && part.face === faces[i]) continue;
+      const kid = shape?.get(b.id) || null;
+      const ages: PaneAge[] = [];
+      const r = strip ? ticketRow(b, state, ages, true) : ticketRow(b, state, ages, !!kid?.short, false);
+      const old = part?.node;
+      // the same tickets in the same order while rows are still gliding, which is
+      // how the board's reading of a move lands: a gliding row is kept and only its
+      // face is written anew. a row taken out and put back mid-glide starts over
+      // from where the page last drew it, which trails the screen by as long as the
+      // redraw has run, and the ticket dropped back down before it rose again
+      if (old && old.style?.transition && old.classList.contains("qkid") === !!kid &&
+          (!kid || old.classList.contains("qlast") === kid.last)){
+        const face = kid ? old.firstElementChild as HTMLElement : old;
+        face.className = r.className;
+        face.textContent = "";
+        for (const piece of [...r.children]) face.appendChild(piece);
+        rows.set(b.id, { node: old, row: face, face: faces[i], age: ages[0] || null });
+        continue;
+      }
+      const node = questionNode(r, kid);
+      if (old){ pane.replaceChild(node, old); moved = true; }
+      rows.set(b.id, { node, row: r, face: faces[i], age: ages[0] || null });
+    }
+    if (shifted) for (const row of pane.children) if (row.style.transition && oldPos[row.dataset.id!] != null){ row.style.transition = ""; row.style.translate = ""; }
+    // the rows in the order of the list, moving only those out of line
+    let at = pane.firstElementChild as HTMLElement | null;
+    for (const b of pool){
+      const node = rows.get(b.id)!.node;
+      if (at && node === at) at = at.nextElementSibling as HTMLElement | null;
+      else if (at && node === at.nextElementSibling) at = node.nextElementSibling as HTMLElement | null;
+      else { pane.insertBefore(node, at); moved = true; }
+    }
+    if (!pool.length && !strip && !pane.none){
+      pane.none = h("div", "tempty", view === "done" ? "no done chats yet" : view === "docked" ? "no docked chats yet" : view === "deferred" ? "no deferred chats yet" : "no open chats here");
+      pane.appendChild(pane.none);
+      moved = true;
+    }
+    if (moved && pane.scrollTop !== keepScroll) pane.scrollTop = keepScroll;   // a rebuild must not throw away where the reader had scrolled
+    // surviving rows glide to their new spots, the 220ms rise of the sister
+    // board, instead of teleporting on every re-sort. the glide moves the row's
+    // translate and leaves its transform to the selected row's lift: moving the
+    // transform took the lift away and dropped the row a pixel as it set off
+    if (shifted) for (const row of pane.children){
+      const was = row.dataset && oldPos[row.dataset.id!];
+      if (was == null) continue;
+      const dy = was - row.getBoundingClientRect().top;
+      if (Math.abs(dy) < 2) continue;
+      row.style.transition = "none";
+      row.style.translate = "0 " + dy + "px";
+      void row.offsetHeight;
+      row.style.transition = "translate 220ms cubic-bezier(0.25, 1, 0.5, 1)";
+      row.style.translate = "";
+      row.addEventListener("transitionend", () => { row.style.transition = ""; }, { once: true });
+    }
   }
+  // the open card's mark moves from the row that wore it to its own
+  const target = selectedId ? rows.get(selectedId) : undefined;
+  if (pane.on && pane.on !== selectedId) rows.get(pane.on)?.row.classList.remove("on");
+  if (target && !target.row.classList.contains("on")) target.row.classList.add("on");
+  pane.on = target ? selectedId : null;
   // each row's age as drawn, which a reading that brings only the clock moves
-  // on in place (drawClock); a working row shows its spinner instead
+  // on in place too (drawClock); a working row shows its spinner instead
   const ages: PaneAge[] = [];
-  for (const [i, b] of pool.entries()){
-    const kid = shape?.get(b.id) || null;
-    const r = ticketRow(b, state, ages, !!kid?.short, false);
-    const node = questionNode(r, kid);
-    if (!inPlace){ pane.appendChild(node); continue; }
-    const old = kept[i];
-    if (!old.style.transition){ pane.replaceChild(node, old); continue; }
-    // a gliding row keeps its node and takes the new face in place: inside its wrapper, if it has one
-    const face = old.classList.contains("qkid") ? old.firstElementChild! : old;
-    face.className = r.className;
-    face.textContent = "";
-    for (const part of [...r.children]) face.appendChild(part);
+  for (const b of pool){
+    const age = rows.get(b.id)!.age;
+    if (!age) continue;
+    const text = shortAge(ticketTs(b));
+    if (age.text !== text){ age.text = text; age.span.textContent = text; }
+    ages.push(age);
   }
   pane.ages = ages;
-  if (!pool.length) pane.appendChild(h("div", "tempty", view === "done" ? "no done chats yet" : view === "docked" ? "no docked chats yet" : view === "deferred" ? "no deferred chats yet" : "no open chats here"));
-  pane.scrollTop = keepScroll;   // a rebuild must not throw away where the reader had scrolled
-  // surviving rows glide to their new spots, the 220ms rise of the sister
-  // board, instead of teleporting on every re-sort. the glide moves the row's
-  // translate and leaves its transform to the selected row's lift: moving the
-  // transform took the lift away and dropped the row a pixel as it set off
-  for (const row of pane.children){
-    const was = row.dataset && oldPos[row.dataset.id!];
-    if (was == null) continue;
-    const dy = was - row.getBoundingClientRect().top;
-    if (Math.abs(dy) < 2) continue;
-    row.style.transition = "none";
-    row.style.translate = "0 " + dy + "px";
-    void row.offsetHeight;
-    row.style.transition = "translate 220ms cubic-bezier(0.25, 1, 0.5, 1)";
-    row.style.translate = "";
-    row.addEventListener("transitionend", () => { row.style.transition = ""; }, { once: true });
-  }
   // reveal a newly selected row only in the section on show, never in an
   // offscreen one, so the well is never scrolled to a card nobody can see
-  if (selectedBefore !== selectedId && view === curView())
-    pane.querySelector(".trow.on")?.scrollIntoView({ block: "nearest" });
+  if (target && !wasOn && reveal) target.row.scrollIntoView({ block: "nearest" });
+}
+// what a row draws apart from the open card's mark and its age, which are written in
+// place (paintRows): the state its colour is drawn from, which the board can move (a due
+// card turning green, a note) with no flag above changing; the marker, so a mark or a clear
+// draws the row; a settled question card, drawn white; and a question card's step-in, and
+// whether it is the last under its card
+function rowFace(b: HostBox, kid?: { last: boolean, short?: boolean } | null){
+  const s = queueState(b);
+  return b.id + b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.done ? "d" : "") + b.pending + s +
+         ((seenReplies[b.id] || 0) >= (b.replies || 0) ? "r" : "") + (b.task || "") + b.title +
+         (testReady(b) ? "T" : "") + (b.settled && s === "queued" ? "S" : "") + (b.agent || "") + (b.agentShown || "") +
+         (kid ? (kid.last ? "K" : "k") + (kid.short ? "s" : "") : "");
 }
 // one ticket's row: its fill from the card's state, its title, its time (or the
 // spinner while the card works) and the agent that answered it, or, for the pinned
@@ -8854,20 +8903,10 @@ function paintPinStrip(state: BoardReading){
   if (!strip || !list) return null;
   const pool = pinnedPool(state);
   const ids = pool.map(b => b.id).join(",");
-  const sig = ids + "|" + pool.map(b => b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.pending || 0) + queueState(b) +
-    ((seenReplies[b.id] || 0) >= (b.replies || 0) ? "r" : "") + (b.id === selectedId ? "!" : "") + (b.task || "") + b.title +
-    (testReady(b) ? "T" : "") + (b.settled && queueState(b) === "queued" ? "S" : "") + shortAge(ticketTs(b)) + (b.agent || "")).join(",") + "|" + selectedTask;
-  if (strip.dataset.sig === sig) return null;
   const moved = strip.dataset.ids !== ids;
   const was = moved ? rowTops() : null;
-  strip.dataset.sig = sig;
   strip.dataset.ids = ids;
-  const keepScroll = strip.scrollTop;
-  strip.textContent = "";
-  const ages: PaneAge[] = [];
-  for (const b of pool) strip.appendChild(ticketRow(b, state, ages, true));
-  strip.ages = ages;
-  strip.scrollTop = keepScroll;
+  paintRows(strip, pool, state, "pins", "pins|" + selectedTask, null, true, false);
   strip.classList.toggle("on", pool.length > 0);
   list.classList.toggle("pins", pool.length > 0);
   return was;

@@ -198,8 +198,17 @@ interface HomeRows extends HTMLElement {
 // last set below its rows, and its rows themselves (paintTicketPane), each a div
 // a row's time as drawn, kept for the clock to move on (writeAge)
 interface PaneAge { id: string; span: HTMLElement; text: string }
+// a section's row as paintRows keeps it, by card: the node the list holds (the row, or its
+// .qkid), the row, what its face was drawn from and its age (none while it shows its spinner)
+interface TicketRowPart { node: HTMLElement; row: HTMLElement; face: string; age: PaneAge | null }
 interface TicketPane extends HTMLElement {
   ages?: PaneAge[];
+  rows?: Map<string, TicketRowPart>;   // card id -> its row
+  wide?: string;                       // what every row of it shares, as last drawn
+  order?: string;                      // the cards in it, in order, as last drawn
+  on?: string | null;                  // the card whose row paintRows last marked open
+  none?: HTMLElement | null;           // the line that says it holds no card
+
   _down?: number;
   readonly children: HTMLCollectionOf<HTMLElement>;
 }
