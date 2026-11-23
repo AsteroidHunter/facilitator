@@ -788,7 +788,10 @@ class Bin(Base):
         with S._lock:
             self.assertEqual(S._bin_expire(self.now_real()), ["m1"])
             S._save()
-        self.assertNotIn("Gone", S.STATE_PATH.read_text())
+        kept = json.loads(S.STATE_PATH.read_text())
+        # the save's own rows ride in its file (ROWS_DUE): the reminder's ended event, which its history keeps
+        self.assertEqual([r["event"] for r in kept.pop(S.ROWS_DUE)["history"]], ["ended"])
+        self.assertNotIn("Gone", json.dumps(kept))
         self.later(DAY)
         self.assertEqual(self.tick(), 0)
 

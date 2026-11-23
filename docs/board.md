@@ -154,3 +154,7 @@ You can ask an agent to give a reminder, or a repeat, one of the same three soun
 ## Changes as they happen
 
 The Mac board and the phone show each change as soon as the board saves it. When the connection drops, they check every 1.2 seconds until it's back.
+
+## If the board is stopped suddenly
+
+Each save keeps its own messages and reminder events in the board's state file as well as in the history. If the board is stopped hard in the middle of a save (a crash, a Force Quit or a power cut), the next start writes whichever were missing, once. Your message then still shows in the thread, the history arrows, search and reminder history.
