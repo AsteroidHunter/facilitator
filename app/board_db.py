@@ -13,7 +13,9 @@ step adds tables beside the ones here and never has to move them.
 server.py writes in the step that follows a save, once the new state file is
 installed (_commit_side_effects), on the thread that saved and under the
 board's lock, so the history never records an event the board then took
-back. A write is one short transaction: WAL, so a reader never holds it up,
+back. The save's file also carries those rows (rows_due), so a hard stop
+before they are written loses none: the next start inserts the missing ones
+(holds() says whether one is there). A write is one short transaction: WAL, so a reader never holds it up,
 and synchronous FULL, so a row that was written stays written, at the cost of
 one flush of the log file, far less than the state file's own save. A read
 opens a connection of its own that writes nothing, so a long read never holds
@@ -137,6 +139,15 @@ def record(db: sqlite3.Connection, events: list, meta: dict | None = None) -> No
     except BaseException:
         db.execute("ROLLBACK")
         raise
+
+
+def holds(db: sqlite3.Connection, event: dict) -> bool:
+    """Whether this very event, every column of it, is kept already. A save's
+    events go in as one transaction, so its first event says whether the rest
+    went in with it (server.py, _rows_recover)."""
+    where = " AND ".join(f"{c} = ?" for c in COLUMNS)
+    return db.execute(f"SELECT 1 FROM reminder_events WHERE {where} LIMIT 1",
+                      tuple(event[c] for c in COLUMNS)).fetchone() is not None
 
 
 def known(db: sqlite3.Connection, reminder: str, box: str) -> bool:
