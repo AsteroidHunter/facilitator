@@ -494,6 +494,24 @@ Endpoints:
                                The pages send v=0 when the reader unfolds the
                                ticket.
                                It adds no reply, consumes no claim and moves no card
+  POST /settle?box=ID&agent=NAME -> mark a question card settled: its lane's
+                               agent says the question is answered, wherever
+                               the person answered it, so the card no longer
+                               needs them. A settled card is at rest (grey,
+                               not yellow), counts in no count of cards waiting
+                               on the person and raises no group, and the
+                               pages draw it white and short. 409 unless the
+                               card is a question card (asks for::) that
+                               waits on the person with nothing of theirs
+                               unanswered; 403 for a page, a card of another
+                               project (project=LANE, when given, must be the
+                               card's) and a name other than the lane's agent.
+                               The person's next message, any reply on the card
+                               and Done end it; the agent settles again if it
+                               needs to. Asking for what already is changes
+                               nothing. Takes op= like the other agent writes
+  POST /unsettle?box=ID&agent=NAME -> take the mark off, the card waiting on the
+                               person again as it did before
   POST /pin?box=ID&v=1|0    -> pin a card to the top of its project's ticket list,
                                or unpin it (v=1 pins, v=0 unpins). A pin is the
                                reader's own mark, kept on the card by the board
@@ -762,7 +780,9 @@ Endpoints:
   GET  /magic/body?box=ID   -> what the box holds, for the page, as JSON (with
                                nosniff), never as a page: text, html, src for
                                a picture, or url, shown, reason and preview
-                               {title, description, site} for a website
+                               {title, description, site} for a website. The
+                               X-Magic-Size header names its size in bytes, for
+                               the box's loading ring to fill against
   GET  /magic/img?box=ID    -> the box's picture, with nosniff and a sandbox
                                policy, as a panel picture is served
   GET  /magic/widget?box=ID -> a widget's record, as JSON with nosniff: {box,
@@ -3913,7 +3933,7 @@ _lane_start = time.monotonic()
 LANE_ROUTES = {
     "/ack": "project", "/fresh": "project", "/unread": "project", "/create": "project",
     "/reply": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/ping": "box", "/title": "box",
-    "/testing": "box", "/park": "box", "/doing": "box", "/props": "box", "/tag": "box", "/untag": "box", "/tags": "project", "/tags/cards": "project",
+    "/testing": "box", "/settle": "box", "/unsettle": "box", "/park": "box", "/doing": "box", "/props": "box", "/tag": "box", "/untag": "box", "/tags": "project", "/tags/cards": "project",
     "/context": "box", "/link": "from",
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
     "/magic/answer": "box", "/magic/widget": "box", "/magic/check-page": "box",
@@ -5776,6 +5796,7 @@ def _mark_box_done(box: dict) -> str:
     box["docked"] = False
     box["parked"] = False
     box["testing"] = False   # a closed card is not awaiting a test
+    box.pop("settled", None)   # nor is it a settled question
     box.pop("pinned_ts", None)   # a card put away leaves the pinned strip for good
     _end_asks(box)   # a question card put away is no longer nested (see question cards)
     _stamp_rest(box, time.time())
@@ -5956,7 +5977,66 @@ def _section_name(card: dict) -> str:
 # asks: {to, ts} on the card that asks (_asks_reading), and the pages draw that
 # card stepped in under the card it asks about while both are in Doing. Nothing
 # else reads the time, and /links, /links/all and the graph are unchanged.
+#
+# settled question cards. A question card that stays yellow after the person has
+# answered it elsewhere (on the working card, say) lifts its group to the top of
+# Doing for nothing, since the board cannot see the answer. The lane's agent
+# says so (POST /settle): the card keeps box["settled"], {ts, agent, was}, the
+# time, the agent and where the card stood (was: yours or rest), and moves to rest
+# with the ball on the agent's side, so everything that reads the card's turn
+# (the colour, the order of Doing, the counts, the dot on a project, the phone's
+# push) reads it as not the person's turn, with nothing new to teach any of them.
+# The readings add settled: ts on the card, which the pages draw white and short
+# (the question card's own row, stepped in). The mark is the agent's to give and
+# the person's words, any reply and Done end it (_unsettle, and a pop where a send,
+# a reply or Done sets the state itself); POST /unsettle takes it back.
 LINK_KINDS = ("continues", "split", "merge")
+
+
+def _settled_mark(card: dict) -> dict | None:
+    """The mark a card carries from POST /settle, {ts, agent, was}, or None for a
+    card with none or one damaged on disk."""
+    mark = card.get("settled")
+    return mark if isinstance(mark, dict) and _a_time(mark.get("ts")) else None
+
+
+def _settled_now(card: dict) -> dict | None:
+    """The mark, while it counts: the card is at rest and no work holds it. The
+    pages read a settled card as one that waits on nobody (the machine's own
+    state, rest), so a card that has moved on, to a message waiting or work, shows
+    nothing even if a mark was left behind. Caller holds _lock."""
+    mark = _settled_mark(card)
+    if mark is None or card.get("done") or card.get("state") != "rest" or _green_now(card):
+        return None
+    return mark
+
+
+def _settled_reading(card: dict) -> dict:
+    """{settled: ts} for a settled question card, nothing for every other card, so
+    a card reads as it always did. Caller holds _lock."""
+    mark = _settled_now(card)
+    return {"settled": mark["ts"]} if mark else {}
+
+
+def _settled_row(card: dict) -> dict:
+    """The mark in /props and /links/all, as a copy: settled {ts, agent} or null.
+    Caller holds _lock."""
+    mark = _settled_now(card)
+    return {"settled": {"ts": mark["ts"], "agent": mark.get("agent", "")} if mark else None}
+
+
+def _unsettle(card: dict) -> bool:
+    """Take a card's mark off and give the card back to the person as it stood
+    before (a card that was waiting on them is yellow again), unless something
+    has moved it on since. True when a mark was there. Caller holds _lock and
+    saves."""
+    mark = card.pop("settled", None)
+    if not isinstance(mark, dict):
+        return mark is not None
+    if mark.get("was") == "yours" and card.get("state") == "rest" and card.get("ball") == "me":
+        card["ball"] = "you"
+        card["state"] = _rest(card)
+    return True
 
 
 def _link_kind(link: dict) -> str | None:
@@ -8083,7 +8163,10 @@ def _push_turn(bid: str) -> None:
     whose sign-in has ended."""
     with _lock:
         subs = list(_state.get("push_subs", []))
-        title = (_box(bid) or {}).get("title")
+        card = _box(bid) or {}
+        if card and _settled_now(card):
+            return   # settled before the phone was reached: the card waits on nobody
+        title = card.get("title")
     # the words the phone's worker fell back to; iOS now shows the message
     # itself, so the fallback is made here. The worker's trim() also dropped
     # U+FEFF, which str.strip keeps
@@ -8669,6 +8752,7 @@ def _phone_box(b: dict) -> dict:
         "notedTexts": _noted_texts(b),
         **_card_refs_reading(b),
         **_asks_reading(b),
+        **_settled_reading(b),
         **_reply_report_reading(b),
         "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "agentShown": _agent_shown(b.get("agent", "")),
         "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
@@ -9026,6 +9110,9 @@ def _ui_state() -> dict:
                 # the question the card asks about another card, {to, ts},
                 # only on a card that has one (_asks_reading)
                 **_asks_reading(b),
+                # settled: the time the lane's agent marked it, only on a question card
+                # that is settled (_settled_reading)
+                **_settled_reading(b),
                 **_reply_report_reading(b),
                 "ws": b.get("ws"), "task": b.get("task"),
                 # the card's own worktree, empty for a card that has never
@@ -11667,8 +11754,12 @@ def _get_magic_body(q: Query, _):
         store = _store_read(bid, record.get("widget") or STORE_PAGE)
         if store["local"] or store["fields"]:
             out["store"] = store
-    return Response(json.dumps(out).encode(), media_type="application/json",
-                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+    body = json.dumps(out).encode()
+    # X-Magic-Size is the text's own size, which a page that reads it as it comes
+    # counts against (the box's loading ring): a compressed answer's length is not
+    return Response(body, media_type="application/json",
+                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                             "X-Magic-Size": str(len(body))})
 
 
 def _get_magic_img(q: Query, _):
@@ -11868,6 +11959,7 @@ def _post_magic_send(q: Query, text: str):
             return 500, {"error": "the widget could not be written"}
         msg = {"wid": wid, "widget": name, "about": about, "text": words, "ts": ts, **({"op": op} if op else {})}
         box.setdefault("widget_pending", []).append(msg)
+        _unsettle(box)   # words typed in a widget are the person's words on the card too
         box["magic"]["wrev"] = int(box["magic"].get("wrev", 0)) + 1
         lane = box.get("project", "facilitator")
         if bid not in _state["inbox"] and _state["busy"].get(lane) != bid:
@@ -12628,6 +12720,7 @@ def _post_send(q: Query, text: str):
         # receipt above, so a deduplicated retry of an already-accepted send
         # returns without reaching here and cannot clear a later fresh marker.
         box["testing"] = False
+        box.pop("settled", None)   # a new message ends a question card's settled mark
         box["ball"] = "me"  # the message is sent: the ball is in the agent's court
         # the message queues the card; a live flag keeps its green,
         # and a deferred turn dies here, since the reader has read and
@@ -16455,6 +16548,7 @@ def _post_reply(q: Query, text: str):
         else:
             box.pop("reply_report", None)
         box["replies"] += 1
+        box.pop("settled", None)   # a reply ends a question card's settled mark: the agent settles it again if it needs to
         # and the count the history arrows walk, which the aggregate above
         # cannot be: it counts progress notes too. The card is showing this
         # reply now, so it is the page you are on rather than one behind you
@@ -17165,6 +17259,82 @@ def _post_testing(q: Query, text: str):
         return 200, {"ok": True, "testing": want}
 
 
+def _settle_card(q: Query):
+    """(card, agent name, refusal) for /settle and /unsettle: an agent's call
+    naming one card of its own lane. The refusal is the whole answer, or None.
+    Caller holds _lock."""
+    if not q.agent:
+        return None, "", (403, {"error": AGENT_ONLY})
+    bid = q.one("box")
+    if not bid:
+        return None, "", (400, {"error": "name the question card: box=ID"})
+    card = _box(bid)
+    if card is None:
+        return None, "", (400, {"error": f"no card {bid} on the board"})
+    lane = card.get("project", "facilitator")
+    given = q.one("project")
+    if given and given != lane:
+        return None, "", (403, {"error": f"card {bid} belongs to project {lane}, not {given}: an agent "
+                                         "settles only the question cards of its own project"})
+    name = _agent_cut(q.one("agent"))
+    known = _lane_agent(lane)
+    if known and name and known != name:
+        return None, "", (403, {"error": f"{name} is not this project's agent, which is {known}: name yourself "
+                                         "with the code name the operator gave you"})
+    return card, name, None
+
+
+def _post_settle(q: Query, text: str):
+    # A question card (asks for::) marked settled by its lane's agent once the
+    # person's answer is in, wherever they gave it (see settled question cards).
+    # The card moves to rest, so it is not the person's turn for any page or count,
+    # and keeps {ts, agent, was} so /unsettle can give it back. Refused unless
+    # the card is a question card that waits on the person (yellow, or already at
+    # rest) with nothing of theirs unanswered; one already settled is left as it
+    # stands, with its own time and agent. No reply is added and no claim taken.
+    with _lock:
+        card, name, refused = _settle_card(q)
+        if refused:
+            return refused
+        bid = card["id"]
+        if _settled_now(card):
+            return 200, {"ok": True, "settled": True, "id": bid, "unchanged": True}
+        if card.get("done"):
+            return 409, {"error": "the card is done: only a question card in Doing is settled", "settled": False}
+        if not _asks_reading(card):
+            return 409, {"error": "the card is not a question card: only a card that asks about another card "
+                                  "(asks for:: in its first reply) is settled", "settled": False}
+        if _green_now(card) or _waiting(card) or card.get("state") not in ("yours", "rest"):
+            return 409, {"error": "the card does not wait on the person: words of theirs, work or your own "
+                                  "reply is still to come on it", "settled": False}
+        now = time.time()
+        was = "yours" if card.get("state") == "yours" else "rest"
+        card["settled"] = {"ts": now, "agent": name, "was": was}
+        card["ball"] = "me"
+        card["state"] = "rest"
+        _log("settle", bid, "", log_fields={"was": was}, agent=name, was=was)
+        _op_here()
+        _save()
+        return 200, {"ok": True, "settled": True, "id": bid, "ts": now}
+
+
+def _post_unsettle(q: Query, text: str):
+    # The mark taken off: the card waits on the person again as it did when it
+    # was settled. A card with no mark is answered as already not settled.
+    with _lock:
+        card, name, refused = _settle_card(q)
+        if refused:
+            return refused
+        bid = card["id"]
+        if _settled_mark(card) is None and "settled" not in card:
+            return 200, {"ok": True, "settled": False, "id": bid, "unchanged": True}
+        _unsettle(card)   # a mark damaged on disk goes with the call
+        _log("unsettle", bid, "", agent=name)
+        _op_here()
+        _save()
+        return 200, {"ok": True, "settled": False, "id": bid}
+
+
 def _post_pin(q: Query, text: str):
     # The pinned strip: the reader pins a card to the top of its project's list
     # and unpins it again. The pin is one time on the card itself (pinned_ts), so
@@ -17488,7 +17658,7 @@ def _get_links_all(q: Query, _):
                           "project": card.get("project", "facilitator"), "section": _section_name(card),
                           "made": made, "changed": changed,
                           **{name: _card_prop(card, name) for name in CARD_PROPS}, "tags": _card_tags(card), "workDone": _work_done(card),
-                          **_sound_row(card)})
+                          **_sound_row(card), **_settled_row(card)})
         now = time.time()
     links.sort(key=lambda link: link["ts"])   # stable, so a tie keeps board order
     return 200, {"now": now, "cards": cards, "links": links}
@@ -17510,7 +17680,7 @@ def _get_props(q: Query, _):
                      "project": card.get("project", "facilitator"), "section": _section_name(card),
                      "made": made, "changed": changed,
                      **{name: _card_prop(card, name) for name in CARD_PROPS}, "tags": _card_tags(card), "workDone": _work_done(card),
-                     **_sound_row(card)}
+                     **_sound_row(card), **_settled_row(card)}
 
 
 def _post_props(q: Query, text: str):
@@ -22868,6 +23038,8 @@ ROUTES = [
     Route("/live-work", _state_endpoint(_with_op(_post_live_work, "live-work"), "text"), methods=["POST"]),
     Route("/ping", _state_endpoint(_with_op(_post_ping, "ping"), "text"), methods=["POST"]),
     Route("/testing", _state_endpoint(_with_op(_post_testing, "testing"), "text"), methods=["POST"]),
+    Route("/settle", _state_endpoint(_with_op(_post_settle, "settle"), "text"), methods=["POST"]),
+    Route("/unsettle", _state_endpoint(_with_op(_post_unsettle, "unsettle"), "text"), methods=["POST"]),
     Route("/pin", _state_endpoint(_post_pin, "text"), methods=["POST"]),
     Route("/park", _state_endpoint(_with_op(_post_park, "park"), "text"), methods=["POST"]),
     Route("/dock", _state_endpoint(_post_dock, "text"), methods=["POST"]),

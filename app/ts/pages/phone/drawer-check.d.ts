@@ -6,6 +6,8 @@
 declare const PB: PhoneMagicBox;
 type PhoneDrawerReal = {
   magicView: typeof magicView;
+  magicSign: typeof magicSign;
+  magicBodyRead: typeof magicBodyRead;
   cardPictureShown: typeof cardPictureShown;
   trailPhone: typeof trailPhone;
   activityTouch: typeof activityTouch;

@@ -268,7 +268,7 @@ test("the page hands the box the workspace's own edges, the fit's clearance and 
   // no room beside the card: hidden where it is, before anything is sized
   // or asked of what it shows, and nothing else is done with it
   assert.match(fn, /const room = magicRoom\(\);\n  if \(!room\)\{ MB\.el\.style\.visibility = "hidden"; return; \}\n  const \{ S, rect, fit, most \} = room;\n  if \(!most\.shown\)\{ MB\.el\.style\.visibility = "hidden"; return; \}\n/);
-  assert.match(fn, /MagicBox\.place\(rect, fit, MB\.view\.want\(most, S\)\)/);
+  assert.match(fn, /const want = MB\.view\.want\(most, S\) \|\| \(MB\.keep && MB\.body\.dataset\.kind === "html" \? \{ height: MB\.keep \} : null\);\n  const at = MagicBox\.place\(rect, fit, want\);/);
   // shown, it draws the line to the card from the card's and the box's own
   // rectangles, with no workspace edge to keep it under
   assert.match(fn, /magicLine\(rect, at\);\n  boxRise\(MB\);/);
@@ -294,8 +294,9 @@ test("the page hands the box the workspace's own edges, the fit's clearance and 
   assert.match(html, /MB\.view = magicView\(MB\.el, \{ placed: \(\) => magicPlace\(\), openSite: magicOpenSite, sized: true,/);
   // an agent's page asks for the height it said, on the board that asks for it
   // and in the phone's drawer, which lays the page out that tall (tall), or a
-  // height already known for it at the box's width, and on the board is kept
-  // hidden a moment while it says it
+  // height already known for it at the box's width, and on the board stands
+  // shown while it says it, at the whole room's height or the height the card's
+  // last page had (magicPlace)
   // (a page with a design width is laid out at it, or the box's if wider, and drawn shrunk to the box, so the box takes its
   // height at that width as drawn: a page without one is as it was)
   assert.match(want, /if \(!\(hooks\.sized \|\| hooks\.tall\) \|\| !run\) return null;(?:\s*\/\/[^\n]*)*\s*const across = room\.width - edges, laid = run\.design \? MagicBox\.designLaid\(run\.design, across\) : across;\s*if \(!run\.height && hooks\.pageHeight\) run\.height = hooks\.pageHeight\(laid\) \|\| 0;\s*return run\.height \? \{ height: run\.height \* \(run\.design \? MagicBox\.designScale\(run\.design, across\) : 1\) \+ edges \+ head \} : null;/);
@@ -991,7 +992,7 @@ test("whichever of the card and the box is held stands up and the other settles,
   // the agent's next revision keeps it held, and expanded
   assert.match(html, /function magicOff\(keep\)\{\s*if \(!MB\.el\) return;\s*if \(!keep\) magicSmall\(\);\s*MB\.el\.classList\.remove\("on", "held", "over", "rising"\);/);
   // and risen, unless it was still rising or sinking, or is new on the card
-  assert.match(html, /const held = id === MB\.id && MB\.el\.classList\.contains\("held"\);\s*const t = id === MB\.id && MB\.rise\.raf \? MB\.rise\.t : fresh \? 0 : 1;\s*magicOff\(id === MB\.id\);\s*MB\.el\.classList\.toggle\("held", held\);\s*boxCome\(MB, t\);/);
+  assert.match(html, /const held = id === MB\.id && MB\.el\.classList\.contains\("held"\);\s*const t = id === MB\.id && MB\.rise\.raf \? MB\.rise\.t : fresh \? 0 : 1;\s*(?:\s*\/\/[^\n]*)*\s*const keep = [^\n]*\s*magicOff\(id === MB\.id\);\s*MB\.keep = keep;\s*MB\.el\.classList\.toggle\("held", held\);\s*boxCome\(MB, t\);/);
   assert.match(html, /function boxCome\(box, t\)\{\s*magicRiseSet\(t, box\);\s*box\.el\.classList\.toggle\("rising", t < 1\);/);
 });
 
@@ -1509,8 +1510,10 @@ test("the Mac's box is as it was: a page drawn is made at once, and one still lo
   assert.equal(k.made.length, 1, "a page drawn waited to be made");
   k.view.draw({ box: "m2", rev: 1, kind: "text", text: "words" });
   assert.deepEqual(Array.from(k.view.kept(), r => [r.key, r.said]), [["m1:1", false]]);
-  // the Mac's own call, as index.html makes it, passes no hold
-  assert.doesNotMatch(read("index.html"), /\.view!?\.draw\([^)]*,\s*true\)/);
+  // the Mac's own call, as index.html makes it, passes no hold: but for the one box drawn before its text is
+  // in, which holds no page to make and shows the loading ring (magicLoad)
+  assert.deepEqual(read("index.html").match(/\.view!?\.draw\([^)]*,\s*true\)/g),
+    ['.view.draw({ kind: "html", box: id, rev, widget: magic.widget }, null, true)']);
   assert.doesNotMatch(read("index.html"), /keepLoaded/);
 });
 
@@ -1912,6 +1915,10 @@ function phoneBoxScript(page: string, { drawn = true } = {}) {
     listMoving: () => drawer.runs.length > 0, runMenu() {},
     fitList: now => { if (now){ ctx.listDrop = classes.has("boxface") ? 90 : 120; ctx.listLift = classes.has("boxface") ? 4 : 10; } }, poll() {},
     fetch: url => { calls.push(url); return new Promise(() => {}); },
+    // the page's reading of a box's text and its ring (card-logic.js's magicBodyRead and magicSign, tested in
+    // magic-box-ring.test.cts): here the text read whole from the stand-in fetch, and a ring that is the box's loading class
+    magicBodyRead: (url: string) => ctx.fetch(url).then((r: any) => r.ok ? r.json() : null).catch(() => null),
+    magicSign: (view: MagicBoxUnitPhoneView, on: boolean) => { if (on && view.loading()) boxClasses.add("loading"); else boxClasses.delete("loading"); },
     apply: () => calls.push("apply"), select: () => calls.push("select"), deselect: () => calls.push("deselect"),
     openDrawer: () => calls.push("list"), listSlack: () => ctx.spareRoom ?? 7, drawerPane: () => null,
     // the page's building of the cards near the one on show: here the card on
@@ -2910,8 +2917,8 @@ test("an agent's page the board sizes the box to keeps the height it said at the
   view.page.height = 300;   // what it says laid out at the expanded width
   view.expand(false);
   assert.equal(view.page.height, 640, "the box comes back at the height it had");
-  // and a page is never waited for while the box is expanded, whose size is not the page's
-  assert.match(read("card-logic.js"), /if \(hooks\.sized && !view\.big && run && view\.body\.dataset\.kind === "html" && !run\.height/);
+  // and a page is never waited for, expanded or not: until it says its height the box stands at its whole size
+  assert.match(read("card-logic.js"), /view\.waiting = \(\) => \{\s*const img = view\.body\.dataset\.kind === "image"/);
   // the phone's box takes the page's own height too, so it is kept there as well, and
   // the height the page is laid out at (--mb-page) comes back with it
   const { view: phone, body } = expandView({ tall: true });
@@ -2920,6 +2927,44 @@ test("an agent's page the board sizes the box to keeps the height it said at the
   phone.expand(true); phone.page.height = 300; body.style.setProperty("--mb-page", "300px"); phone.expand(false);
   assert.equal(phone.page.height, 640, "the phone's box comes back at the height it had");
   assert.equal(body.style.getPropertyValue("--mb-page"), "640px", "and the page is laid out that tall again");
+});
+
+test("on the Mac an agent's page that has not said its height is shown at once, the box at its whole size", () => {
+  // the box stood hidden for up to a second waiting for the height, which a page made ahead
+  // and shown again could not say from a box out of sight (Chrome lays out no frame there)
+  const { view, body } = expandView({ sized: true });
+  body.dataset.kind = "html";
+  view.page = { height: 0, since: Date.now() };
+  assert.equal(view.waiting(), false, "not waited for");
+  view.page.height = 640;
+  assert.equal(view.waiting(), false);
+  assert.ok(!/PAGE_WAIT|setTimeout\(placed/.test(read("card-logic.js")), "and nothing shows it later");
+});
+
+test("a page says no height while it is not laid out, and says its own as soon as it is", () => {
+  // the height script as the Mac's page has it (MagicBox.pageDoc, PAGE_HEIGHT), run on stand-ins:
+  // a frame out of sight, or one Chrome has not drawn yet since it was made or shown again, has a
+  // root with no box and measures none of the page, only the body's padding (12 here), which the
+  // board took as the page's height and drew the box as a thin bar
+  const doc = api().pageDoc("<p>x</p>", "w", true), from = doc.indexOf("const say = () => {"), last = "document.addEventListener('load', say, true);";
+  const src = "const W = 'w'; " + doc.slice(from, doc.indexOf(last, from) + last.length);
+  const posted: unknown[] = [], loads: (() => void)[] = [];
+  let laid = false;
+  const observed: { fn: (() => void) | null } = { fn: null };
+  class Observer { constructor(fn: () => void) { observed.fn = fn; } observe() {} }
+  const page = { body: {}, addEventListener() {}, documentElement: { getClientRects: () => laid ? [{}] : [] },
+    createRange: () => ({ selectNodeContents() {}, getBoundingClientRect: () => ({ bottom: laid ? 300 : 0 }) }) };
+  const ctx = vm.createContext({ addEventListener: (type: string, fn: () => void) => { if (type === "load") loads.push(fn); },
+    document: page, getComputedStyle: (el: unknown) => el === page.body ? { paddingBottom: "12px" } : {}, scrollY: 0,
+    parent: { postMessage: (m: unknown) => posted.push(m) },
+    window: { ResizeObserver: Observer }, ResizeObserver: Observer } satisfies MagicBoxUnitSandbox);
+  vm.runInContext(src, ctx);
+  loads.forEach(fn => fn());
+  assert.deepEqual(posted, [], "loaded out of sight: nothing said");
+  assert.ok(observed.fn, "and the page is watched for its size");
+  laid = true;
+  observed.fn();
+  assert.deepEqual(posted, ["w 312"], "laid out: its own height, its words and the body's padding under them");
 });
 
 test("Escape typed in an agent's page is said to the board, unless the page answered it itself", () => {
@@ -3486,7 +3531,7 @@ function boardBig() {
   const field: (name: string) => MagicBoxUnitBoardBigField = name => ({ name, isConnected: true, focus() { doc.activeElement = this; calls.push("focus " + name); } });
   const MB: MagicBoxUnitBoardBigMB = { el: { classList: set(boxClasses), style: {}, contains: x => inBox.has(x), animate() { calls.push("fade"); } },
     line: { classList: set(lines), animate: () => ({ cancel() {} }) },
-    body: { querySelector: () => null }, shade: { style: {} }, came: null,
+    body: { style: {}, querySelector: () => null }, shade: { style: {} }, came: null,
     view: { big: false, waiting: () => false, expand(on) { this.big = on; calls.push("expand " + on); }, solo() {} } };
   const ctx: MagicBoxUnitBoardBigContext = vm.createContext({ MB, document: doc, stageScale: 0.8, innerWidth: 1200, innerHeight: 800, MagicBox: api(), window: {},
     magicPlace: () => { calls.push("place"); if (MB.view.big) ctx.magicPlaceBig(); }, magicRiseStop() {}, magicRiseSet() {},
@@ -3745,6 +3790,93 @@ test("on the phone a page in the box being typed in counts as typing, as the pag
   assert.equal(vm.runInContext("editing()", ctx), false, "anything else is left to the page's own test");
   ctx.document.activeElement = null;
   assert.equal(vm.runInContext("editing()", ctx), false, "nothing focused");
+});
+
+test("on the Mac a page's frame is laid out once, at the size the box lands at, and held there while the box moves", () => {
+  const { ctx, MB } = boardBig();
+  const anims: MagicBoxUnitBoardBigAnim[] = [];
+  MB.el.animate = (keys, opts) => { const a: MagicBoxUnitBoardBigAnim = { keys, opts, playState: "running", currentTime: 0,
+    cancel() { a.cancelled = true; a.playState = "idle"; } }; anims.push(a); return a; };
+  // the box's body holds a page's frame, and its size is the one the box stands at now: the
+  // expanded box's or its own beside the card, the move not yet drawn
+  const body = MB.body, frame = {};
+  body.querySelector = sel => sel === ":scope > .mbframe" ? frame : null;
+  const small = { left: "700px", top: "120px", width: "400px", height: "600px" };
+  Object.assign(ctx, { cardPictureStill: () => false,
+    getComputedStyle: (el: unknown) => el === body ? (MB.view.big ? { width: "1076px", height: "680px" } : { width: "398px", height: "566px" }) : MB.el.style,
+    magicPlace: () => { if (MB.view.big) ctx.magicPlaceBig(); else Object.assign(MB.el.style, small); } });
+  Object.assign(MB.el.style, small);
+  const held = () => ({ flex: body.style.flex || "", width: body.style.width || "", height: body.style.height || "" });
+  ctx.magicBig(null);
+  assert.deepEqual(held(), { flex: "none", width: "1076px", height: "680px" }, "expanding, held at the expanded size from the first frame");
+  anims[0].onfinish!();
+  assert.deepEqual(held(), { flex: "", width: "", height: "" }, "let go as it lands, where it is that size already");
+  ctx.magicSmall();
+  assert.deepEqual(held(), { flex: "none", width: "398px", height: "566px" }, "going back, held at its size beside the card");
+  // turned round on its way: let go, and held again at where it now lands
+  ctx.magicBig(null);
+  assert.ok(anims[1].cancelled);
+  assert.deepEqual(held(), { flex: "none", width: "1076px", height: "680px" });
+  anims[2].onfinish!();
+  // words or a picture are laid out again at every size on the way, and never held
+  body.querySelector = () => null;
+  ctx.magicSmall();
+  assert.deepEqual(held(), { flex: "", width: "", height: "" });
+  // with reduced motion it does not travel, and nothing is held
+  anims[3].onfinish!();
+  body.querySelector = sel => sel === ":scope > .mbframe" ? frame : null;
+  ctx.cardPictureStill = () => true;
+  ctx.magicBig(null);
+  assert.deepEqual(held(), { flex: "", width: "", height: "" });
+  // a page still on its way is not held: its ring stands in the middle of the body, which
+  // held at the landing size would leave it off the middle of the box all the way
+  ctx.magicSmall();
+  ctx.cardPictureStill = () => false;
+  MB.el.classList.add("loading");
+  ctx.magicBig(null);
+  assert.ok(anims[4], "it travels");
+  assert.deepEqual(held(), { flex: "", width: "", height: "" }, "the ring's body is not held");
+});
+
+test("on the Mac the card's next page stands at the height its last page had until it says its own, and another card's at the whole room", () => {
+  // a page on its way has said no height, and at the whole room's height a short page's box
+  // stood tall for the moment its page took, then shrank to it
+  const html = read("index.html");
+  const fn = (name: string) => { const at = html.indexOf("function " + name + "("); return html.slice(at, html.indexOf("\n}\n", at) + 3); };
+  const classes = new Set(["on"]), style: Record<string, string> = { height: "191px" };
+  const fit = fitAt(1440), most = place(CARD, fit);
+  let want: { height: number } | null = null;
+  const MB = { id: "c" as string | null, rev: 1, asked: 0, keep: 0, move: null, rise: { raf: 0, t: 1 },
+    el: { style, classList: { add: (c: string) => { classes.add(c); }, remove: (...c: string[]) => c.forEach(x => classes.delete(x)), contains: (c: string) => classes.has(c), toggle() {} } },
+    line: { classList: { remove() {} } }, body: { dataset: { kind: "html" } },
+    bodies: new Map([["c", { rev: 2, box: { kind: "html" } }], ["d", { rev: 1, box: { kind: "html" } }], ["e", { rev: 1, box: { kind: "text" } }]]),
+    view: { big: false, want: () => want, waiting: () => false, clear() {} } };
+  const ctx = vm.createContext({ MB, MagicBox: api(), magicRoom: () => ({ S: 1, rect: CARD, fit, most }),
+    magicSmall() {}, magicRiseStop() {}, magicRiseSet() {}, magicMoveStop() {}, magicLineStop() {}, boxCome() {}, magicLine() {}, boxRise() {}, magicPlaceBig() {},
+    // drawn: what it holds is shown, and placed
+    magicDraw: (box: { kind: string }) => { MB.body.dataset.kind = box.kind; classes.add("on"); vm.runInContext("magicPlace()", ctx); } });
+  vm.runInContext(fn("magicOff") + fn("magicLoad") + fn("magicPlace"), ctx);
+  const whole = Math.round(most.height) + "px", tall = () => Math.round(parseFloat(style.height)) + "px";
+  vm.runInContext('magicLoad("c", 2, false)', ctx);
+  assert.equal(style.height, "191px", "the card's next page, before it says its height: the height the last one had");
+  want = { height: 300 };
+  vm.runInContext("magicPlace()", ctx);
+  assert.equal(style.height, "300px", "and its own once it says it");
+  // another card's page that has said none takes the whole room, as it did
+  want = null;
+  vm.runInContext('magicLoad("d", 1, false)', ctx);
+  assert.equal(tall(), whole);
+  // a card that showed words before its page: the words' height is no page's
+  vm.runInContext('magicLoad("e", 1, false)', ctx);
+  style.height = "84px";
+  MB.bodies.set("e", { rev: 2, box: { kind: "html" } });
+  vm.runInContext('magicLoad("e", 2, false)', ctx);
+  assert.equal(tall(), whole);
+  // and an expanded box's size is not the one beside the card
+  MB.view.big = true;
+  MB.bodies.set("e", { rev: 3, box: { kind: "html" } });
+  vm.runInContext('magicLoad("e", 3, false)', ctx);
+  assert.equal(vm.runInContext("MB.keep", ctx), 0);
 });
 
 test("on the Mac the box zooms out of its place beside the card and back into it as a picture does, its own rectangle eased in step with the shade", () => {

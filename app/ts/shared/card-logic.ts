@@ -3126,8 +3126,10 @@ function legacyDoingOrder(a: HostBox, b: HostBox, newest?: boolean){
 // the order the board's record gives, narrowed to the page's own scope (poolScope),
 // which leaves the order of the cards it keeps as it was: Doing runs new cards, then
 // each card with a question card waiting on the reader, its question cards under it, then the
-// waiting group and the rest as they stood, a card whose questions are all answered
-// standing among them with its question cards under it. held: the
+// waiting group and the rest as they stood, a card whose questions are all answered or
+// settled (its agent has marked them as needing nothing of the reader, so they read as at rest,
+// grey, and wait on nobody) standing among them with its question cards under it, and a
+// green one at the foot of Doing as any green card is. held: the
 // cards that sort in Doing as they stood when they were sent on, each by its
 // copy from that moment, while the rest sort as they are
 function sortedPool(state: HostState, held: Map<string, HostBox> | null = null){
@@ -3216,7 +3218,8 @@ function questionRows(pool: HostBox[]){
     const parent = kids.get(b.id);
     const next = pool[i + 1];
     // a question the reader has answered (grey, or green while the agent works on it) is a short row,
-    // as a pinned one; one still waiting on the reader stays a full ticket
+    // as a pinned one, and a settled one, which reads grey, is too; one still waiting on the reader
+    // stays a full ticket
     const state = queueState(b);
     if (parent !== undefined)
       rows.set(b.id, { last: !next || kids.get(next.id) !== parent, short: state === "queued" || state === "working" });
@@ -9871,14 +9874,15 @@ function holdSendsPass(state: HostState, asked: number){
     // of the same cards carries none, and a hold is never judged by a word its reading did not bring
     if (hold.boxRef !== b){
       if (!hold.out.size && asked >= hold.guard){ delete sendHolds[id]; continue; }   // the board's word, asked for after it had the message
-      hold.truth = { state: b.state, pending: b.pending, ball: b.ball, ts: b.ts };
+      hold.truth = { state: b.state, pending: b.pending, ball: b.ball, ts: b.ts, settled: b.settled };
       hold.seen = asked;
       const shown = cardState(b);
-      hold.grey = shown === "yours" || shown === "new";
+      hold.grey = shown === "yours" || shown === "new" || !!b.settled;
     }
     if (hold.grey){
       b.state = "queued";
       b.ball = "me";
+      delete b.settled;   // the reader's words end a question card's settled mark, as the board's send does
       if (!(b.pending! > 0)) b.pending = 1;   // the board counts the message it is holding for the agent
       b.ts = Math.max(b.ts || 0, hold.stamp);   // and stamps the card with the moment of the send
     }
@@ -9912,6 +9916,7 @@ function sendHoldDone(id: string | null, op: string | undefined, landed: boolean
   const b = hold.boxRef;
   if (b && hold.grey && hold.truth){
     b.state = hold.truth.state; b.pending = hold.truth.pending; b.ball = hold.truth.ball; b.ts = hold.truth.ts;
+    if (hold.truth.settled) b.settled = hold.truth.settled;
   }
   sendHoldRepaint();
 }
@@ -13087,6 +13092,64 @@ function magicSiteName(box: MagicShown){
   try { host = new URL(box.url || "").hostname; } catch (e) {}
   return (site && site !== host ? site : host.replace(/^www\./, "")) || site || box.url || "";
 }
+// the ring a box shows while its agent's page is on its way, drawn the same on
+// the board and on the phone (.mbring, card-tokens.css): a thin light track with a
+// darker arc growing clockwise from the top as the page's text comes from the
+// board, as much of it as is in against its whole size (magicBodyRead). once the
+// text is in, until the page says it has loaded, the arc is full and turns, as
+// the arc of a ring that cannot say how far along it is does: the ring is whole
+// and its dark end goes round it. it shows only if the page is not in within
+// about 150 ms (the sheet's delay), so a page that comes at once shows none.
+// on: the box has something to wait for. share: how much of the text is in, 0
+// to 1, or null when that is not known, which turns the ring all the while. the
+// ring stands in the body, which the view keeps it in as it empties the rest
+const MAGIC_RING = '<svg class="mbtrack" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/></svg>' +
+  '<svg class="mbarc" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" pathLength="100"/></svg>' +
+  '<svg class="mbspin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/></svg>';
+function magicSign(view: MagicViewMade, on: boolean, share: number | null){
+  const stage = on ? view.stage() : "";
+  view.el.classList.toggle("loading", stage !== "");
+  let ring = view.ring;
+  if (!ring){
+    if (!stage) return;
+    ring = view.ring = h("div", "mbring");
+    ring.setAttribute("aria-hidden", "true");
+    ring.innerHTML = MAGIC_RING;
+    view.body.appendChild(ring);
+  }
+  const turning = stage === "start" || stage === "text" && share === null;
+  ring.classList.toggle("turn", turning);
+  const fill = stage === "text" && share !== null ? Math.min(1, Math.max(0, share)) : stage ? 1 : 0;
+  if (ring.dataset.fill !== String(fill)){
+    ring.dataset.fill = String(fill);
+    ring.style.setProperty("--mb-load", String(fill));
+  }
+}
+// a box's text asked of the board (GET /magic/body) and read as it comes, so the
+// ring can show how much is in: onShare is told the share of the whole in (0 to 1)
+// as each piece arrives. the whole is the size the board names for it
+// (X-Magic-Size, which is the text's own: the length a compressed answer carries
+// is not). an answer that names none (a board not restarted since the ring came)
+// is read whole, and onShare is told null, so its ring turns until it is in
+// rather than standing empty. null when it did not come or was not the text
+async function magicBodyRead(url: string, init: RequestInit, onShare: (share: number | null) => void): Promise<MagicBody | null>{
+  try {
+    const r = await fetch(url, init);
+    if (!r.ok) return null;
+    const size = Number(r.headers.get("X-Magic-Size")) || 0;
+    if (!r.body || !(size > 0)){ onShare(null); return await r.json(); }
+    const reader = r.body.getReader(), utf8 = new TextDecoder();
+    let text = "", got = 0;
+    for (;;){
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += utf8.decode(value, { stream: true });
+      got += value.length;
+      onShare(Math.min(1, got / size));
+    }
+    return JSON.parse(text + utf8.decode());
+  } catch (e){ return null; }
+}
 function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   const view: MagicView = { el, body: el.querySelector(".mbbody")!, bar: el.querySelector(".mbbar")!, url: "", natural: null, page: null };
   // the page guard finds the view by its box, for a click on a picture in it (magicBoxPicture)
@@ -13460,8 +13523,9 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   }
   // the body emptied of everything but the kept pages
   const empty = () => {
-    if (!kept.size){ view.body.textContent = ""; return; }
+    if (!kept.size && !view.ring){ view.body.textContent = ""; return; }
     const stay = new Set();
+    if (view.ring) stay.add(view.ring);
     for (const run of kept.values()) stay.add(run.frame).add(run.cover);
     for (const node of [...view.body.childNodes]) if (!stay.has(node)) node.remove();
   };
@@ -13575,6 +13639,11 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   // an agent's page on its way: held, or made and not yet loaded (its word not
   // said since its holder last said it loaded)
   view.loading = () => view.body.dataset.kind === "html" && (!!held || !!view.page && !loaded(view.page));
+  // which part of that wait it is in: "text" while the page's text is still coming
+  // from the board (a box drawn held before its body is in), "start" once the text
+  // is in and the page is held, being made or has not said it loaded, and "" when
+  // the page is not on its way (magicSign shows it)
+  view.stage = () => !view.loading!() ? "" : view.page || typeof held?.html === "string" ? "start" : "text";
   // an agent's page in its sealed frame, inside the holder that keeps the
   // frame from being sent anywhere (MagicBox.holderDoc). each time the page
   // finishes loading it says so with a word only it and the board know
@@ -13616,18 +13685,20 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     empty();
     view.body.style.removeProperty("--mb-page");
     view.page = null;
-    if (tries > 3) return;
+    // a page taken down after its tries is no longer on its way: the board stops
+    // showing it as coming (hooks.loaded), so no ring turns on the empty box
+    if (tries > 3){ if (hooks.loaded) hooks.loaded(); return; }
     const run = view.page = build(html, tries, box);
-    // a board that sizes the box to the page waits a moment for its height
-    // (view.waiting), then shows it at whatever size it has
-    if (hooks.sized) setTimeout(placed, PAGE_WAIT + 50);
+    // a board that sizes the box to the page shows it at once, at its whole
+    // size until the page says its height (view.want, view.waiting)
     view.body.append(run.frame, run.cover);
     fitDesign();
   };
   // a kept page shown again, as the page in the box. the height it last said
   // at the box's width is the box's again (on the phone, laid out that tall),
   // and it says another if the width has changed meanwhile; a page made ahead
-  // has said none yet and is waited for as a new one is
+  // has said none yet and stands at the box's whole size until it does, as a
+  // new one does
   const show: (run: MagicPage) => void = run => {
     kept.delete(run.key);
     hide(run, false);
@@ -13635,7 +13706,6 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     view.body.style.removeProperty("--mb-page");
     if (hooks.tall && run.height) view.body.style.setProperty("--mb-page", run.height + "px");
     run.since = Date.now();
-    if (hooks.sized && !run.height) setTimeout(placed, PAGE_WAIT + 50);
     fitDesign();
   };
   // the page a message came from: the one shown, or a kept one
@@ -13650,7 +13720,6 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
   // hooks.heard(height, width) is told each height it says and the width it
   // was laid out at, and hooks.pageHeight(width) answers with a height already
   // known for the page at a width, which the box takes at once (view.want)
-  const PAGE_WAIT = 1000;
   // hooks.tall: the page says its height, the box takes it as it takes words'
   // (view.want) up to its own most, and the page is laid out that tall,
   // --mb-page on the body (the phone's sheet), so the box scrolls a taller one
@@ -14061,14 +14130,15 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
     el.style.width = room.width + "px";
     return { height: words.offsetHeight + edges + head };
   };
-  // a picture still on its way, or a page that has not yet said its height on
-  // a board that sizes the box to it: the box is kept hidden, so it never
-  // shows at the wrong size first. a picture whose size is already known
-  // (seen) is shown at once. expanded, the box's size is not the page's, so a
-  // page is never waited for
+  // a picture still on its way: the box is kept hidden, so it never shows at
+  // the wrong size first. a picture whose size is already known (seen) is
+  // shown at once. an agent's page is never waited for: until it says its
+  // height the box stands at its whole size, where a page on its way is seen
+  // to be coming (view.loading). the Mac's box once stood hidden for up to a
+  // second waiting for the height, but Chrome lays out no frame in a box out
+  // of sight, so a page made ahead and shown again could not say it, and the
+  // box only came once the second was up
   view.waiting = () => {
-    const run = view.page;
-    if (hooks.sized && !view.big && run && view.body.dataset.kind === "html" && !run.height && Date.now() - run.since! < PAGE_WAIT) return true;
     const img = view.body.dataset.kind === "image" && view.body.querySelector<HTMLImageElement>(".mbimg");
     return !!img && (!view.natural || !img.complete && !view.known);
   };

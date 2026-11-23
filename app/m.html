@@ -788,17 +788,17 @@
      squares, its own value and never worked out from the square: with the squares
      it makes one step from each seat to the next, and card-tokens.css turns that
      step into --gap-ink, the one gap between the drawn edges of neighbouring marks.
-     --bar-tail is how far the cross's square starts in from the bar's left edge, and
      the bar's right padding is --hist-edge (card-tokens.css), which stands the up
      arrow's drawn edge as far from the right edge as the cross's drawn edge stands
-     from the left */
-  :root, #page{--bar-sq:calc(28 * var(--u)); --bar-gap:calc(5.63 * var(--u)); --bar-tail:calc(6 * var(--u))}
+     from the left, and that is --edge-share (3.5%) of the card's width, --bar-w
+     below (the bar is the card's width, so a share of it) */
+  :root, #page{--bar-sq:calc(28 * var(--u)); --bar-gap:calc(5.63 * var(--u))}
   /* the bar is a grid of five columns, the four chips (cross, moon, cloud, sun) and
      then the history control, so the working spinner can stand in its own section's
      cell and share its centre by construction. the last column takes the room that is
      left, which is what holds the arrows against the right end */
   .topbar{
-    --hist-cell:var(--bar-sq);
+    --hist-cell:var(--bar-sq); --bar-w:100%;
     display:grid; align-items:center; flex:none; position:relative;
     grid-template-columns:repeat(4, auto) minmax(0, 1fr);
     grid-template-rows:minmax(0, 1fr);
@@ -1424,26 +1424,13 @@
   #mbface .mbframe, #mbface .mbcover{height:max(100%, var(--mb-page, 0px))}
   #mbface .mbcover{bottom:auto}
   #mbface .mbbody[data-kind="html"] > .mbcover{display:none}
-  /* an agent's page on its way (phoneMagicLoading): the box comes out at once,
-     and its body wears the card's paper over the page's frame with a soft light
-     running across it, as the setup bar's light runs along what it has filled
-     (.su-veil, card-tokens.css), until the page has loaded. the light is moved
-     by a transform alone, which the phone draws off the page's thread, so it
-     keeps moving while the page is read in. with reduced motion it runs
-     slower, never still, as the setup bar's does. the body stands where the
-     page's frame will, with no white over it, so nothing moves as the page
-     comes */
+  /* an agent's page on its way (phoneMagicLoading, magicSign): the box comes out at
+     once, and its body wears the card's paper over the page's frame with the loading
+     ring in the middle (.magicbox.loading, card-tokens.css, the board's own) until
+     the page has loaded. the body stands where the page's frame will, with no white
+     over it, so nothing moves as the page comes; expanded it clears the status bar */
   #mbface.loading .mbbody[data-kind="html"]{margin:0}
   #mbface.full.loading .mbbody[data-kind="html"]{margin-top:env(safe-area-inset-top, 0px)}
-  #mbface.loading .mbbody::before, #mbface.loading .mbbody::after{content:""; position:absolute; top:0; bottom:0; pointer-events:none}
-  #mbface.loading .mbbody::before{left:0; right:0; z-index:1; background:var(--card)}
-  #mbface.loading .mbbody::after{left:0; width:45%; z-index:2;
-    background:linear-gradient(90deg, transparent, color-mix(in srgb, var(--ink) 8%, transparent), transparent);
-    animation:mbwait 1.6s linear infinite}
-  @keyframes mbwait{from{transform:translateX(-100%)} to{transform:translateX(222%)}}
-  @media (prefers-reduced-motion: reduce){
-    #mbface.loading .mbbody::after{animation:mbwait 4s linear infinite !important}
-  }
   #tickets.boxface > #tikhead, #tickets.boxface > #tiklist{display:none}
   #tickets.boxface > #mbface{display:flex; flex:none; align-self:center}
   /* a page in the box stays laid out at the box's width, unseen and taking no
@@ -5474,8 +5461,9 @@ function paintPhonePane(pane, pool, view, state, touch){
   return spin;
 }
 const phonePanes = new WeakMap();   // section -> { rows: card id -> the row's parts, none: its empty note }
-const ROW_MARKS = ["working", "seen", "yours", "queuedc", "donec", "testc"];   // one bit each, in this order
+const ROW_MARKS = ["working", "seen", "yours", "queuedc", "donec", "testc", "settled"];   // one bit each, in this order
 const ROW_FOLDED = 1 << 5;
+const ROW_SETTLED = 1 << 6;
 function rowMarks(b, s, busy){
   const read = seenReplies[b.id] || 0;
   return (busy ? 1 : 0) |
@@ -5483,7 +5471,8 @@ function rowMarks(b, s, busy){
          (s === "yours" || (s === "new" && b.ball === "you") ? 4 : 0) |
          (s === "queued" || (s === "new" && b.ball !== "you") ? 8 : 0) |
          (s === "done" && !busy ? 16 : 0) |
-         (testReady(b) ? ROW_FOLDED : 0);
+         (testReady(b) ? ROW_FOLDED : 0) |
+         (b.settled && s === "queued" ? ROW_SETTLED : 0);   // a question card its agent has settled, drawn white
 }
 function setRowMarks(row, marks){
   for (let i = 0; i < ROW_MARKS.length; i++) row.classList.toggle(ROW_MARKS[i], (marks & (1 << i)) !== 0);
@@ -5554,7 +5543,13 @@ function renderTickets(state, action = "state", shown = ticketsShown()){
       if (strip.spin) spin = true;
       for (const name of TICKET_VIEWS){
         const pane = sheet.querySelector('.tikpane[data-view="' + name + '"]');
-        if (pane && paintPhonePane(pane, pool.filter(b => viewFilterFor(b, name) && !strip.held.has(b.id)), name, state, touch)) spin = true;
+        if (!pane) continue;
+        const here = pool.filter(b => viewFilterFor(b, name) && !strip.held.has(b.id));
+        // the list is out and still and its rows are about to stand in another order: where each stood
+        // is read first, for the glide after the pass. A pass that moves nothing reads no place
+        const was = name === curView() && tickets.classList.contains("drawer-settled") && paneMoves(pane, here) ? paneTops(pane) : null;
+        if (paintPhonePane(pane, here, name, state, touch)) spin = true;
+        if (was) paneGlide(pane, was);
       }
       // rows that came, went or moved are marked again; until the rows' size is known none is marked
       if (farStride) markAllFarRows(began);
@@ -5567,6 +5562,42 @@ function renderTickets(state, action = "state", shown = ticketsShown()){
     // a tab tap owns its own travel
     if (tikTravelIntent == null && tikShownView !== curView()) moveTicketSheet(curView(), false);
   } finally { if (timing) tracePhone("jobEnd", timing); }
+}
+// a section's rows glide to where a pass leaves them, the 220ms rise of the board's list (paintTicketPane),
+// which a card's group moving down or up the list asks for. the section's children are the rows and the
+// wrappers of its question cards (questionNode), so a question card's line goes with its row
+function paneMoves(pane, pool){
+  let at = 0, moves = false;
+  for (const node of pane.children){
+    const id = (node).dataset.id;
+    if (!id) continue;
+    if (pool[at]?.id !== id) moves = true;
+    at++;
+  }
+  return at > 0 && (moves || at !== pool.length);
+}
+function paneTops(pane){
+  const tops = {};
+  for (const node of pane.children){
+    const id = (node).dataset.id;
+    if (id) tops[id] = node.getBoundingClientRect().top;
+  }
+  return tops;
+}
+function paneGlide(pane, was){
+  if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const node of pane.children){
+    const row = node, from = row.dataset.id ? was[row.dataset.id] : undefined;
+    if (from == null || row.style.transition) continue;
+    const dy = from - row.getBoundingClientRect().top;
+    if (Math.abs(dy) < 2) continue;
+    row.style.transition = "none";
+    row.style.translate = "0 " + dy + "px";
+    void row.offsetHeight;
+    row.style.transition = "translate 220ms cubic-bezier(0.25, 1, 0.5, 1)";
+    row.style.translate = "";
+    row.addEventListener("transitionend", () => { row.style.transition = ""; }, { once: true });
+  }
 }
 // ---- the pinned strip -----------------------------------------------------------------
 // the cards the reader pinned (pinnedPool, card-logic.js), one short row each in the order they
@@ -10715,12 +10746,13 @@ for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"]) addEv
   if (phoneMagicSettle) phoneMagicSoon(type === "touchend" && phoneMagicOut());
 }, { capture: true, passive: true });
 // the box showing its page is on its way: its body wears the board's paper with
-// a soft light running across it (#mbface.loading, m.html) until the page has
+// a small ring in the middle (#mbface.loading, magicSign) until the page has
 // loaded, so a box brought out before its page is made, or while it loads, is
-// seen to be coming and never stands blank
+// seen to be coming and never stands blank. the ring fills as the page's text
+// comes from the board (its fetch's share), then turns while the page starts
 function phoneMagicLoading(){
-  if (PB.drawn && PB.view.loading()) PB.el.classList.add("loading");
-  else PB.el.classList.remove("loading");
+  const ask = PB.id === null ? null : PB.bodies.get(PB.id);
+  magicSign(PB.view, PB.drawn, ask && !ask.box ? ask.share : null);
 }
 // what a card's box holds, fetched once for each revision and kept, with its
 // picture fetched and decoded before the box counts as in. a newer revision
@@ -10730,17 +10762,27 @@ function phoneMagicFetch(id, rev){
   const have = PB.bodies.get(id);
   if (have && (have.asked === rev || have.rev === rev)) return have.wait;
   if (have) phoneMagicForget(have);
-  const ask = { asked: rev, rev, box: null, seen: null };
-  ask.wait = fetch("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store", credentials: "same-origin" })
-    .then(r => r.ok ? r.json() : null).catch(() => null).then(async box => {
-      if (PB.bodies.get(id) !== ask) return null;
-      if (!box){ PB.bodies.delete(id); return null; }
-      const seen = box.kind === "image" && box.src ? await phoneMagicPicture(box.src) : null;
-      if (PB.bodies.get(id) !== ask) return null;
-      Object.assign(ask, { rev: box.rev, box, seen });
-      return ask;
-    });
+  const ask = { asked: rev, rev, box: null, seen: null, share: null };
+  // the share of the text in so far is the loading ring's, while the box is this card's
+  const body = magicBodyRead("/magic/body?box=" + encodeURIComponent(id), { cache: "no-store", credentials: "same-origin" }, share => {
+    ask.share = share;
+    if (PB.id === id && PB.bodies.get(id) === ask) phoneMagicLoading();
+  });
+  ask.wait = body.then(async box => {
+    if (PB.bodies.get(id) !== ask) return null;
+    // nothing came: the ring stops at no share it reached and turns until the
+    // board is asked again
+    if (!box){ PB.bodies.delete(id); if (PB.id === id) phoneMagicLoading(); return null; }
+    const seen = box.kind === "image" && box.src ? await phoneMagicPicture(box.src) : null;
+    if (PB.bodies.get(id) !== ask) return null;
+    Object.assign(ask, { rev: box.rev, box, seen });
+    // the text is in: a box still held for it (one asked again after a download
+    // broke off) turns its ring until it is drawn, never standing full and still
+    if (PB.id === id) phoneMagicLoading();
+    return ask;
+  });
   PB.bodies.set(id, ask);
+  if (PB.id === id) phoneMagicLoading();
   return ask.wait;
 }
 // a box's picture loaded, decoded and its size read, so the box takes its shape
