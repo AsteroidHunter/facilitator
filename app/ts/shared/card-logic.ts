@@ -2044,20 +2044,47 @@ const DRAFT_STORE = "composedrafts";
 let draftMemory: Record<string, CardDraft> = {};   // the same map, for a browser that will not keep it
 // an absent entry is an empty store and not a reason to read the memory: the
 // Mac board and its phone view share the store, and either may have emptied it
+// the store is parsed again only when its stored text has changed, so a page that
+// asks for many cards' drafts in a row parses it once. the text, and not a flag, is
+// what is compared: the other document of the Mac board and its phone view may have
+// written it. what is read is shared and is never changed in place (draftPut and
+// draftKeep copy it)
+// a pass over many drafts (draftBatch) reads each store once and keeps its changes in memory,
+// writing a store once, when the pass ends, if it changed; a read of the stored text costs
+// by its size, and a pass reads it once for each card. nothing else runs during a pass
+let draftsParsed: DraftParsed<CardDraft> | null = null;
+let draftsHeld: Record<string, CardDraft> | null = null;
+let draftsDirty = false;
+let draftBatching = false;
+function draftStoreRead<T>(raw: string | null, parsed: DraftParsed<T> | null): DraftParsed<T>{
+  if (parsed && parsed.raw === raw) return parsed;
+  let kept: Record<string, T> = {};
+  try {
+    const got = JSON.parse(raw || "null");
+    if (got && typeof got === "object" && !Array.isArray(got)) kept = got;
+  } catch (e) {}
+  return { raw, kept };
+}
 function draftsRead(): Record<string, CardDraft>{
+  if (draftsHeld) return draftsHeld;
   let raw: string | null;
   try { raw = localStorage.getItem(DRAFT_STORE); } catch (e) { return draftMemory; }
-  try {
-    const kept = JSON.parse(raw || "null");
-    if (kept && typeof kept === "object" && !Array.isArray(kept)) return kept;
-  } catch (e) {}
-  return {};
+  draftsParsed = draftStoreRead(raw, draftsParsed);
+  if (draftBatching) draftsHeld = draftsParsed.kept;
+  return draftsParsed.kept;
 }
 function draftsWrite(all: Record<string, CardDraft>){
   draftMemory = all;
+  if (draftBatching){ draftsHeld = all; draftsDirty = true; return; }
+  draftsStore(all);
+}
+function draftsStore(all: Record<string, CardDraft>){
   try {
-    if (Object.keys(all).length) localStorage.setItem(DRAFT_STORE, JSON.stringify(all));
-    else localStorage.removeItem(DRAFT_STORE);
+    if (Object.keys(all).length){
+      const raw = JSON.stringify(all);
+      localStorage.setItem(DRAFT_STORE, raw);
+      draftsParsed = { raw, kept: all };
+    } else localStorage.removeItem(DRAFT_STORE);
   } catch (e) {}
 }
 // a kept file is only ever one of the board's own uploads
@@ -2185,23 +2212,46 @@ let draftLive: Set<string> | null = null;   // the cards on the board, as the pa
 let draftTimer: number | null = null;
 let draftArmed = false;
 let draftRunning = false;
-let draftAgain: boolean | null = null;   // a pass asked for while one ran: whether it pulls
+let draftAgain: { pull: boolean, only?: string } | null = null;   // a pass asked for while one ran: whether it pulls, and for which card alone
 const draftTyped = new Map<string, number>();   // card -> when this page last changed its draft
+let marksParsed: DraftParsed<DraftMark> | null = null;
+let marksHeld: Record<string, DraftMark> | null = null;
+let marksDirty = false;
 function draftMarksRead(): Record<string, DraftMark>{
+  if (marksHeld) return marksHeld;
   let raw: string | null;
   try { raw = localStorage.getItem(DRAFT_MARKS); } catch (e) { return draftMarkMemory; }
-  try {
-    const kept = JSON.parse(raw || "null");
-    if (kept && typeof kept === "object" && !Array.isArray(kept)) return kept;
-  } catch (e) {}
-  return {};
+  marksParsed = draftStoreRead(raw, marksParsed);
+  if (draftBatching) marksHeld = marksParsed.kept;
+  return marksParsed.kept;
 }
 function draftMarksWrite(all: Record<string, DraftMark>){
   draftMarkMemory = all;
+  if (draftBatching){ marksHeld = all; marksDirty = true; return; }
+  draftMarksStore(all);
+}
+function draftMarksStore(all: Record<string, DraftMark>){
   try {
-    if (Object.keys(all).length) localStorage.setItem(DRAFT_MARKS, JSON.stringify(all));
-    else localStorage.removeItem(DRAFT_MARKS);
+    if (Object.keys(all).length){
+      const raw = JSON.stringify(all);
+      localStorage.setItem(DRAFT_MARKS, raw);
+      marksParsed = { raw, kept: all };
+    } else localStorage.removeItem(DRAFT_MARKS);
   } catch (e) {}
+}
+// run a pass over many drafts, reading each store once and writing each that changed once, at the
+// end of it, however it ends
+function draftBatch<T>(run: () => T): T{
+  if (draftBatching) return run();
+  draftBatching = true;
+  try { return run(); } finally {
+    draftBatching = false;
+    const drafts = draftsDirty ? draftsHeld : null, marks = marksDirty ? marksHeld : null;
+    draftsHeld = marksHeld = null;
+    draftsDirty = marksDirty = false;
+    if (drafts) draftsStore(drafts);
+    if (marks) draftMarksStore(marks);
+  }
 }
 // a card's mark, or null when it has none or one that does not add up
 function draftMarkOf(id: string){
@@ -2237,11 +2287,13 @@ function draftAsk(ms: number){
 }
 // the cards whose draft the board has not been given the latest of
 function draftDirty(){
-  const keys = new Set([...Object.keys(draftsRead()), ...Object.keys(draftMarksRead())]);
-  return [...keys].filter(key => {
-    if (!draftLive?.has(key)) return false;
-    const mark = draftMark(key);
-    return !!mark && mark.at > mark.sent;
+  return draftBatch(() => {
+    const keys = new Set([...Object.keys(draftsRead()), ...Object.keys(draftMarksRead())]);
+    return [...keys].filter(key => {
+      if (!draftLive?.has(key)) return false;
+      const mark = draftMark(key);
+      return !!mark && mark.at > mark.sent;
+    });
   });
 }
 // the listeners that start the trips, once, at the first reading of the board
@@ -2264,21 +2316,28 @@ function draftFlush(){
 // one pass with the board: what this device changed goes up, and, when pull says so, the board's
 // drafts come down. a pass asked for during another follows it. the other view of the Mac
 // board is not on show, and says nothing
-async function draftSync(pull: boolean){
+// (only: the one card a pull asks the board for, the card a step has opened; none asks for every card)
+async function draftSync(pull: boolean, only?: string | null){
   if (!draftLive || typeof fetch !== "function" || globalThis.macPhoneInactive) return;
-  if (draftRunning){ draftAgain = !!(draftAgain || pull); return; }
+  const card = pull && only ? String(only) : undefined;
+  if (draftRunning){
+    const was = draftAgain;
+    // two passes that name different cards, or one that names none, become one pass for every card
+    draftAgain = { pull: !!(was?.pull || pull), only: !was?.pull ? card : !pull ? was.only : was.only === card ? card : undefined };
+    return;
+  }
   draftRunning = true;
   let reached = true;
   try {
     for (const id of draftDirty()) if (!await draftPush(id)) reached = false;
-    if (pull && reached) reached = await draftPull();
+    if (pull && reached) reached = await draftPull(card);
   } finally {
     draftRunning = false;
   }
   if (!reached) draftAsk(DRAFT_RETRY_MS);
   const again = draftAgain;
   draftAgain = null;
-  if (again !== null) draftSync(again);
+  if (again !== null) draftSync(again.pull, again.only);
 }
 // the card's draft, given to the board. false when the board could not be asked, which is asked again
 // later; a board that refuses it has said it does not want it, and that is the end of it
@@ -2301,19 +2360,24 @@ async function draftPush(id: string, keepalive?: boolean){
   } else draftTake(id, board);
   return true;
 }
-// every draft the board holds, offered to this device. false when the board could not be asked
-async function draftPull(){
+// every draft the board holds, or one card's when it is named, offered to this device. false when the
+// board could not be asked. a board that does not know the card alone answers every draft, which
+// is then taken all the same
+async function draftPull(only?: string){
   let held: Record<string, BoardDraft> | undefined;
   try {
-    const res = await fetch("/drafts");
+    const res = await fetch(only ? "/drafts?box=" + encodeURIComponent(only) : "/drafts");
     if (res.status >= 500) return false;
     held = res.ok ? (await res.json()).drafts : undefined;
   } catch (e) { return false; }
   if (!held || typeof held !== "object") return true;
-  for (const id of Object.keys(held)){
-    const board = held[id];
-    if (draftLive?.has(id) && board && typeof board.text === "string" && board.at > 0) draftTake(id, board);
-  }
+  const all = held;
+  draftBatch(() => {
+    for (const id of Object.keys(all)){
+      const board = all[id];
+      if (draftLive?.has(id) && board && typeof board.text === "string" && board.at > 0) draftTake(id, board);
+    }
+  });
   return true;
 }
 // why a card's row is not to be written over now: "typing" when this page changed it within the

@@ -39,6 +39,32 @@ class FakeElement {
     return child;
   }
 
+  get classList() {
+    const names = () => this.className.split(/\s+/).filter(Boolean);
+    return {
+      add: (...n: string[]) => { this.className = [...new Set([...names(), ...n])].join(" "); },
+      remove: (...n: string[]) => { this.className = names().filter(x => !n.includes(x)).join(" "); },
+      contains: (n: string) => names().includes(n),
+    };
+  }
+  get firstElementChild() { return this.children[0] || null; }
+  get nextElementSibling(): FakeElement | null { const kin = this.parentElement?.children; return kin ? kin[kin.indexOf(this) + 1] || null : null; }
+  remove() {
+    if (this.parentElement) this.parentElement.children.splice(this.parentElement.children.indexOf(this), 1);
+    this.parentElement = null;
+  }
+  insertBefore(child: FakeElement, ref: FakeElement | null) {
+    child.remove();
+    child.parentElement = this;
+    if (ref) this.children.splice(this.children.indexOf(ref), 0, child); else this.children.push(child);
+    return child;
+  }
+  replaceChild(next: FakeElement, prev: FakeElement) {
+    this.children[this.children.indexOf(prev)] = next;
+    next.parentElement = this; prev.parentElement = null;
+    return prev;
+  }
+
   prepend(child: FakeElement) {
     child.parentElement = this;
     this.children.unshift(child);
@@ -170,9 +196,18 @@ test("index.html keeps a section's scroll on a routine repaint and reveals only 
   pane.scrollCalls = 0;
   pane.scrollTop = 320;
   const firstSignature = pane.dataset.sig;
+  const rows = [...pane.children];
   clock.now += 61_000;
   paintTicketPane(pane, cards, "todo", state, "facilitator|true");
-  assert.notEqual(pane.dataset.sig, firstSignature, "the age boundary must force a repaint");
+  assert.equal(pane.dataset.sig, firstSignature, "an age turning over is not a change to the section's rows");
+  assert.ok(pane.children.every((row, i) => row === rows[i]), "the rows are the very same nodes");
+  assert.equal(pane.children[0].children[0].children.find(c => c.className === "tmeta")!.children[0].textContent, "1m", "the age is written in place");
+  assert.equal(pane.scrollCalls, 0, "a routine repaint must not reveal the selected row");
+  assert.equal(pane.scrollTop, 320, "the reader's scroll within the section is kept");
+  // a title changing is a change: the section is drawn again, the scroll still kept and still no reveal
+  cards[3].title = "Renamed";
+  paintTicketPane(pane, cards, "todo", state, "facilitator|true");
+  assert.notEqual(pane.dataset.sig, firstSignature, "a changed title draws its row again");
   assert.equal(pane.scrollCalls, 0, "a routine repaint must not reveal the selected row");
   assert.equal(pane.scrollTop, 320, "the reader's scroll within the section is kept");
 });

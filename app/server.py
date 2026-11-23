@@ -1042,7 +1042,9 @@ Endpoints:
                                with no text, so the empty reaches the other
                                device too. A page's alone: an agent's call is
                                refused (403), since these are words nobody has
-                               sent
+                               sent. With ?box=ID only that card's entry is
+                               answered (none when it has no draft or is not
+                               on the board); with no box, every one
   POST /draft?box=ID        -> body = {"text": ..., "at": ms}: this device's
                                draft for the card, stamped with the time of its
                                last change there. The newer stamp stands: an
@@ -9907,14 +9909,35 @@ def _get_history(q: Query, _):
         box = _box(hbid)
         if box is None:
             return 400, {"error": "bad box"}
-        # read under the lock, scan the file outside it: the transcript is the
+        # read under the lock, read the file outside it: the transcript is the
         # one thing here big enough that reading it must not hold the board
         live_is_reply = box.get("reply_kind") == "agent"
         history_lane = box.get("project", "facilitator")
+    # only this card's rows are read, from where the index says they stand
+    # (_HistoryIndex); a transcript the index cannot vouch for is scanned whole
+    rows = _history_index.rows_of(hbid)
+    if rows is None:
+        rows = _history_scan(hbid)
     replies: list = []
     # one entry per reply above, written in the same step so the two lists can
     # never fall out of step with each other
     meta: list = []
+    for e, legacy_reply_rows in rows:
+        replies.append(_row_reply_full(e, legacy_reply_rows))
+        meta.append(_row_reply_meta(e, history_lane))
+    if live_is_reply and replies:
+        replies.pop()   # the newest final reply is the page the card is on
+        meta.pop()      # and its entry goes with it, or the two would be a page apart
+    return 200, {"replies": replies[-HISTORY_MAX:] if replies else [],
+                 "replyMeta": meta[-HISTORY_MAX:] if meta else []}
+
+
+def _history_scan(hbid: str) -> list:
+    """The card's final reply rows read off the whole transcript, row by row:
+    [(row, whether it stands before the schema marker)], oldest first, a row
+    written twice under one operation id once, and no more than HISTORY_MAX + 1
+    of the newest."""
+    out: list = []
     legacy_reply_rows = True
     seen_ops: set = set()
     try:
@@ -9939,18 +9962,152 @@ def _get_history(q: Query, _):
                     if op in seen_ops:
                         continue
                     seen_ops.add(op)
-                replies.append(_row_reply_full(e, legacy_reply_rows))
-                meta.append(_row_reply_meta(e, history_lane))
-                if len(replies) > HISTORY_MAX + 1:
-                    del replies[0]
-                    del meta[0]
+                out.append((e, legacy_reply_rows))
+                if len(out) > HISTORY_MAX + 1:
+                    del out[0]
     except FileNotFoundError:
         pass
-    if live_is_reply and replies:
-        replies.pop()   # the newest final reply is the page the card is on
-        meta.pop()      # and its entry goes with it, or the two would be a page apart
-    return 200, {"replies": replies[-HISTORY_MAX:] if replies else [],
-                 "replyMeta": meta[-HISTORY_MAX:] if meta else []}
+    return out
+
+
+class _HistoryIndex:
+    """Where each card's final reply rows stand in the transcript, so a card's
+    history is read from those rows and not from all of them.
+
+    It is a map from a card's id to the byte position of each of its agent
+    rows (with the row's operation id), and the position of the schema marker,
+    the first row of the durable format: the rows before it are legacy rows.
+    It lives in memory only and is made from the transcript the way the search
+    index follows it (card_search.py): at each ask it reads what has been
+    appended since its last read, and starts over when the file is shorter,
+    is another file or no longer begins or ends where it did. So nothing has to
+    tell it of a row, and a row put in the file by anything else is found. A row
+    with no newline after it yet is read for the ask and taken in once its
+    newline is there. Positions are bytes.
+
+    rows_of answers None when the rows it finds are not the ones it noted (a
+    file changed in place); the caller then reads the whole transcript."""
+
+    BLOCK = 4 << 20   # bytes read at a time while it catches up
+    SPAN = 256        # bytes of the file's start and of the end of what was read, kept to tell a changed file
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._start(None)
+
+    def _start(self, path, file=None) -> None:
+        self._path = path
+        self._file = file            # (device, inode) of the file the positions are into
+        self._offset = 0             # bytes taken in: always the start of a row
+        self._head = b""
+        self._foot = b""
+        self._boundary = None        # where the first schema marker row starts
+        self._rows: dict = {}        # card id -> [(position, op or None)], in file order
+        self._tail = None            # a last row with no newline yet: ("marker" or "agent", position, card id, op)
+
+    def _same_file(self, f) -> bool:
+        if not self._offset:
+            return True
+        f.seek(0)
+        if f.read(len(self._head)) != self._head:
+            return False
+        f.seek(self._offset - len(self._foot))
+        return f.read(len(self._foot)) == self._foot
+
+    def _note(self, line: bytes, at: int):
+        """What one row is to the index: ("marker", at, None, None), ("agent", at, card, op) or None."""
+        try:
+            e = json.loads(line.decode("utf-8", "replace"))
+        except ValueError:
+            return None
+        if not isinstance(e, dict):
+            return None
+        if _is_reply_schema_boundary(e):
+            return ("marker", at, None, None)
+        box = e.get("box")
+        if isinstance(box, str) and e.get("kind") == "agent":
+            op = e.get("op")
+            return ("agent", at, box, op if isinstance(op, str) and op else None)
+        return None
+
+    def _follow(self, f) -> None:
+        end = os.fstat(f.fileno()).st_size
+        if end < self._offset or not self._same_file(f):
+            self._start(self._path, self._file)
+        position, rest = self._offset, b""
+        f.seek(position)
+        left = end - position
+        while left > 0:
+            block = f.read(min(self.BLOCK, left))
+            if not block:
+                break
+            left -= len(block)
+            lines = (rest + block).split(b"\n")
+            rest = lines.pop()   # after the last newline: not a whole row yet
+            for line in lines:
+                noted = self._note(line, position)
+                if noted and noted[0] == "marker":
+                    if self._boundary is None:
+                        self._boundary = noted[1]
+                elif noted:
+                    self._rows.setdefault(noted[2], []).append((noted[1], noted[3]))
+                position += len(line) + 1
+        self._offset = position
+        self._tail = self._note(rest, position) if rest.strip() else None
+        if position:
+            if not self._head:
+                f.seek(0)
+                self._head = f.read(min(self.SPAN, position))
+            f.seek(position - min(self.SPAN, position))
+            self._foot = f.read(min(self.SPAN, position))
+
+    def rows_of(self, bid: str):
+        """The card's final reply rows as _history_scan gives them, or None."""
+        with self._lock:
+            try:
+                path = TRANSCRIPT_PATH
+                if self._path != path:
+                    self._start(path)
+                with path.open("rb") as f:
+                    stat = os.fstat(f.fileno())
+                    if self._file != (stat.st_dev, stat.st_ino):
+                        self._start(path, (stat.st_dev, stat.st_ino))
+                    self._follow(f)
+                    entries = list(self._rows.get(bid, ()))
+                    boundary, tail = self._boundary, self._tail
+                    if tail and tail[0] == "marker" and boundary is None:
+                        boundary = tail[1]
+                    elif tail and tail[0] == "agent" and tail[2] == bid:
+                        entries.append((tail[1], tail[3]))
+                    seen: set = set()
+                    where: list = []
+                    for at, op in entries:
+                        if op:
+                            if op in seen:
+                                continue
+                            seen.add(op)
+                        where.append(at)
+                    out: list = []
+                    for at in where[-(HISTORY_MAX + 1):]:
+                        f.seek(at)
+                        try:
+                            e = json.loads(f.readline().decode("utf-8", "replace"))
+                        except ValueError:
+                            e = None
+                        if not isinstance(e, dict) or e.get("box") != bid or e.get("kind") != "agent":
+                            self._start(path)   # not the row that was noted: the file changed under the index
+                            return None
+                        out.append((e, boundary is None or at < boundary))
+                    return out
+            except FileNotFoundError:
+                self._start(TRANSCRIPT_PATH)
+                return []
+            except OSError:
+                self._start(None)
+                return None
+
+
+_history_index = _HistoryIndex()
 
 
 # ---- card search ------------------------------------------------------------------
@@ -19631,6 +19788,11 @@ def _get_drafts(q: Query, _):
     live = _live_box_ids()
     with _drafts_lock:
         held = _drafts_file()
+        only = q.one("box")
+        if only:
+            # a page stepping to a card asks for that card's draft alone
+            rec = held.get(only)
+            return 200, {"drafts": {only: dict(rec)} if rec and only in live else {}}
         kept = {bid: rec for bid, rec in held.items() if bid in live}
         if len(kept) != len(held):
             # a card that is gone takes its draft with it
