@@ -598,7 +598,7 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     const histPos = h("span", "histpos");
     histUp.disabled = histDown.disabled = true;
     histUp.tabIndex = histDown.tabIndex = -1;
-    histctl.append(histUp, histDown, histPos);
+    histctl.append(histPos, histDown, histUp);
     const sun = h("button", "sunbtn");
     sun.innerHTML = SUN_ICON;
     sun.setAttribute("aria-disabled", "true");   // the chip of the section the card stands in
@@ -610,7 +610,9 @@ for (const pane of document.querySelectorAll<TicketPane>(".tikpane")){
     const x = h("button", "xbtn", "×");
     x.setAttribute("aria-label", "done");
     for (const chip of [sun, dock, arc, x]){ chip.type = "button"; chip.tabIndex = -1; }
-    topbar.append(histctl, barHint, sun, dock, cardSpin, arc, x);
+    // the bar reads, from its left edge, the cross, the moon, the cloud and the sun, then the
+    // reply history at the right end (as makeBox builds it in index.html)
+    topbar.append(x, arc, dock, sun, cardSpin, barHint, histctl);
     box.appendChild(topbar);
 
     const head = h("div", "head");

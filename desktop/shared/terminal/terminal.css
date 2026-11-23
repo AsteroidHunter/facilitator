@@ -70,9 +70,10 @@ body{color:var(--ink); font:12px/1 var(--sans); -webkit-user-select:none; user-s
      height:var(--pill-h); padding:var(--pill-top) var(--side) 0}
 /* the magic box's two buttons: a 17px circle of soft green or soft red with the
    mark at its middle in the box's ink, the one press shade under a pointer and a
-   press, and a finger's reach past it. the green one at the top left expands the
+   press, and a finger's reach past it. the red one at the top left, where every
+   cross stands, hides the panel; the green one at the top right expands the
    panel and puts it back, its mark swapped as the box's is, and an engine that
-   cannot leaves it out (hidden); the red one at the top right hides the panel */
+   cannot leaves it out (hidden) */
 .light{position:relative; flex:none; display:grid; place-items:center; box-sizing:border-box;
   width:var(--mb-x); height:var(--mb-x); margin:0; padding:0; border:none; border-radius:50%;
   color:#1e1e1e; cursor:pointer}
@@ -80,9 +81,9 @@ body{color:var(--ink); font:12px/1 var(--sans); -webkit-user-select:none; user-s
 .light svg{width:var(--bar-mark); height:var(--bar-mark)}
 .light::after{content:""; position:absolute; inset:-8px}
 .light:focus-visible{outline:2px solid var(--line); outline-offset:1px}
-#grow{background:var(--mb-green)}
+#grow{margin-left:auto; background:var(--mb-green)}
 #grow:hover, #grow:active{background:color-mix(in srgb, #000 var(--press), var(--mb-green))}
-#hide{margin-left:auto; background:var(--mb-pink)}
+#hide{background:var(--mb-pink)}
 #hide:hover, #hide:active{background:color-mix(in srgb, #000 var(--press), var(--mb-pink))}
 /* the glass pieces wear the bar's stack: the rims and the outer shadow, with the
    top's white and dark pair left out so the ring is one line all round */

@@ -205,7 +205,7 @@ function newFolder(over: PhoneProjectPillNewFolderOptions = {}) {
 }
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
 
-test("the row shuts the list and opens the picker's drop from the capsule, between the row's two ends", async () => {
+test("the row shuts the list and opens the picker's drop, centred, with the focus going back to the capsule", async () => {
   const f = newFolder();
   f.tap();
   await settle();
@@ -213,9 +213,9 @@ test("the row shuts the list and opens the picker's drop from the capsule, betwe
   assert.equal(f.opened.length, 1);
   const o = f.opened[0];
   assert.equal(o.kind, "drop");
-  assert.equal(o.anchor, f.context.projBtn);
+  assert.equal(o.anchor, undefined, "the drop is centred, it is not tied to the capsule");
+  assert.equal(o.span, undefined);
   assert.equal(o.back, f.context.projBtn, "the focus goes back to the capsule");
-  assert.deepEqual([...o.span].map(x => x.id), ["tikbtn", "setbtn"]);
   assert.equal(typeof o.choose, "function");
 });
 

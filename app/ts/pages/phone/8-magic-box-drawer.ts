@@ -410,7 +410,7 @@ function phoneMagicTravel(){
   return { box: { left: -edge + "px", top: screen.top - edge + "px", width: innerWidth + 2 * edge + "px", height: screen.height + 2 * edge + "px",
       borderRadius: "0px", borderColor: "transparent",
       paddingTop: PB.view.body.matches('[data-kind="image"], .alone') ? "0px" : safe.top + "px", paddingBottom: big("b") + "px" },
-    grow: { left: big("l") + "px" }, close: { left: -big("r") + "px" } };
+    grow: { left: -big("r") + "px" }, close: { left: big("l") + "px" } };
 }
 // how the box is drawn now, wherever a move has got: its rectangle on the
 // screen, its corner, its edge line's colour and its padding, and where its

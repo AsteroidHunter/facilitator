@@ -2867,14 +2867,19 @@
      same pastel green the cards themselves use, so nothing new is introduced */
   #magic2 .mbox.mwait{background:var(--green-bg); border-color:var(--line)}
   /* the small card's title's size, as the rule below draws it, which the
-     headings in its words are sized off (card-tokens.css) */
+     headings in its words are sized off (card-tokens.css). it stands under the
+     chips' row at the card's top left (16px, 9px down) with as much air again
+     under that row, so it starts at the card's left edge with the words under it,
+     as the large card's title stands under its bar */
   #magic2{--title-size:15px}
   #magic2 .mtitle{font:625 15px/1.25 var(--inter); color:var(--ink);
-    margin-top:8px; padding-right:96px; flex:none; cursor:text}
+    margin-top:25px; flex:none; cursor:text}
   #magic2 .mtitle[contenteditable]{outline:none}
   #magic2 .mtitle[contenteditable]:empty::before{content:"Card Name"; color:var(--bubble-fill, #F3F3F3)}
-  /* the cross, copied off the card: round pink chip, two black bars */
-  #magic2 .mx{position:absolute; top:9px; right:9px; z-index:4;
+  /* the cross, copied off the card: round pink chip, two black bars, at the
+     card's top left as the large card's cross stands, the other chips after it
+     in the large card's order, and the title under them */
+  #magic2 .mx{position:absolute; top:9px; left:9px; z-index:4;
     width:16px; height:16px; border-radius:50%; background:#FF9F98;
     border:none; padding:0; font-size:0; cursor:pointer}
   #magic2 .mx::before, #magic2 .mx::after{content:""; position:absolute;
@@ -2883,19 +2888,19 @@
   #magic2 .mx::after{transform:translate(-50%,-50%) rotate(-45deg)}
   #magic2 .mx:hover{background:#F8837A}
   /* the defer chip, copied off the card: round orange chip, black moon */
-  #magic2 .marc{position:absolute; top:9px; right:34px; z-index:4;
+  #magic2 .marc{position:absolute; top:9px; left:34px; z-index:4;
     width:16px; height:16px; border-radius:50%; background:#F6C08A; color:#000;
     border:none; padding:0; cursor:pointer;
     display:inline-flex; align-items:center; justify-content:center}
   #magic2 .marc:hover{background:#F2B072}
-  /* the sun, the moon's twin one seat further left: round pastel yellow chip,
+  /* the sun, the moon's twin one seat further right: round pastel yellow chip,
      black sun. the yellow is the moon's pastel carried round to yellow at the
      same softness, and its hover deepens it the way the moon's does */
-  #magic2 .msun{position:absolute; top:9px; right:84px; z-index:4;
+  #magic2 .msun{position:absolute; top:9px; left:84px; z-index:4;
     width:16px; height:16px; border-radius:50%; background:#F7E187; color:#000;
     border:none; padding:0; cursor:pointer;
     display:inline-flex; align-items:center; justify-content:center}
-  #magic2 .mdock{position:absolute; top:9px; right:59px; z-index:4;
+  #magic2 .mdock{position:absolute; top:9px; left:59px; z-index:4;
     width:16px; height:16px; border-radius:50%; background:var(--card); color:#000;
     border:none; padding:0; cursor:pointer;
     display:inline-flex; align-items:center; justify-content:center}
@@ -4797,8 +4802,8 @@
 <div id="mbshade" aria-hidden="true"></div>
 <section id="magicbox" class="magicbox">
   <div class="mbbar">
-    <button type="button" class="mbgrow" aria-label="Expand the magic box" data-tip="Expand Box"></button>
     <button type="button" class="mbclose" aria-label="Close the magic box" data-tip="Close Box"></button>
+    <button type="button" class="mbgrow" aria-label="Expand the magic box" data-tip="Expand Box"></button>
   </div>
   <div class="mbbody"></div>
 </section>
@@ -4834,7 +4839,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.111</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.112</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -13582,7 +13587,7 @@ function renderMiniCards(state){
       // reading and typing here count for the card as they do on the large one
       readOnCompose(ta, b.id);
       watchTyping(ta, b.id);
-      box.append(sun, dock, arc, x, title, answwrap, reply, sentwrap, compose);
+      box.append(x, arc, dock, sun, title, answwrap, reply, sentwrap, compose);
       el = miniEls[b.id] = { box, title, reply, ta, sun, dock, arc, x, field,
                              answwrap, answ: null, answId: null,
                              sentwrap, sent: null, sentKey: "", sentItems: [],

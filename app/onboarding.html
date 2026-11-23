@@ -182,34 +182,37 @@
   }
   body.focus .box.sel{position:static; animation:none}
 
-  /* the card's own top bar */
+  /* the card's own top bar, as the board's reads it (index.html): the close cross, the
+     defer chip, the cloud and the sun from its left edge, the reply history at its right
+     end, and the one gap between the marks the board's own rules hold (--gap-ink) */
   :root{
     --bar-sq:24px;
-    --bar-gap-hist:4px; --bar-gap-chips:6px; --bar-lead:2px; --bar-tail:5px;
+    --bar-gap-hist:4px; --bar-gap-chips:6px; --bar-lead:2px;
     --histpos-room:2px; --pathline-h:15px;
   }
   .topbar{display:none}
   body.focus .box.sel .topbar{
-    --hist-cell:var(--bar-sq);
+    --hist-cell:var(--bar-sq); --bar-w:min(var(--frame-w), calc(100vw - 32px));
     display:grid; align-items:center; flex:none; position:relative;
-    grid-template-columns:minmax(0, 1fr) repeat(4, var(--bar-sq));
+    grid-template-columns:repeat(4, auto) minmax(0, 1fr);
     grid-template-rows:minmax(0, 1fr);
-    grid-template-areas:"hist sun dock moon cross";
-    column-gap:var(--bar-gap-chips);
+    grid-template-areas:"cross moon dock sun hist";
+    column-gap:0;
+    --gap-ink:calc(var(--bar-sq) + var(--bar-gap-chips) + var(--clock-k) * var(--mark-u));
     height:var(--cardbar-h);
     margin:calc(var(--ch)*-0.022) calc(var(--pad-x)*-1)
            calc(var(--ch)*0.022 + var(--pathline-h) - var(--cardbar-h));
-    padding:0 var(--bar-tail) 0 var(--pad-x);
+    padding:0 var(--hist-edge) 0 calc(var(--cross-edge) - var(--half));
     background:var(--card);
     box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line);
   }
 
   /* the reply history's two arrows and its count */
   body.focus .box.sel .histctl{
-    grid-area:hist; justify-self:start; min-width:0;
-    display:flex; align-items:center; gap:var(--bar-gap-hist); padding-left:var(--bar-lead);
+    grid-area:hist; justify-self:end; min-width:0;
+    display:flex; align-items:center; gap:var(--bar-gap-hist); padding-right:var(--bar-lead);
     font:11.5px var(--mono); color:var(--sub); white-space:nowrap;
-    visibility:hidden; opacity:0; transform:scale(.5); transform-origin:left center;
+    visibility:hidden; opacity:0; transform:scale(.5); transform-origin:right center;
     pointer-events:none;
     transition:opacity .26s var(--gentle), transform .26s var(--gentle),
                visibility 0s linear .26s;
@@ -228,7 +231,7 @@
   body.focus .box.sel .histbtn.older .histchev{transform:rotate(0deg)}
   body.focus .box.sel .histbtn.newer .histchev{transform:rotate(180deg)}
   body.focus .box.sel .histchev{display:block; flex:none; width:var(--hist-glyph-w); height:var(--hist-glyph-h)}
-  body.focus .box.sel .histpos{margin-left:var(--histpos-room)}
+  body.focus .box.sel .histpos{margin-right:var(--histpos-room)}
   body.focus .box.sel .histpos:empty{display:none}
 
   /* the four chips */
@@ -1435,7 +1438,7 @@ for (const pane of document.querySelectorAll(".tikpane")){
     const histPos = h("span", "histpos");
     histUp.disabled = histDown.disabled = true;
     histUp.tabIndex = histDown.tabIndex = -1;
-    histctl.append(histUp, histDown, histPos);
+    histctl.append(histPos, histDown, histUp);
     const sun = h("button", "sunbtn");
     sun.innerHTML = SUN_ICON;
     sun.setAttribute("aria-disabled", "true");   // the chip of the section the card stands in
@@ -1447,7 +1450,9 @@ for (const pane of document.querySelectorAll(".tikpane")){
     const x = h("button", "xbtn", "×");
     x.setAttribute("aria-label", "done");
     for (const chip of [sun, dock, arc, x]){ chip.type = "button"; chip.tabIndex = -1; }
-    topbar.append(histctl, barHint, sun, dock, cardSpin, arc, x);
+    // the bar reads, from its left edge, the cross, the moon, the cloud and the sun, then the
+    // reply history at the right end (as makeBox builds it in index.html)
+    topbar.append(x, arc, dock, sun, cardSpin, barHint, histctl);
     box.appendChild(topbar);
 
     const head = h("div", "head");

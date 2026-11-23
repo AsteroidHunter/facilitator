@@ -14149,8 +14149,9 @@ function magicView(el: MagicBoxElement, hooks: MagicHooks = {}): MagicViewMade{
       field.focus({ preventScroll: true }); field.select();
     });
     away.addEventListener("click", () => { if (copying === mine) copyDone(false); });
+    // the cross at the row's left end, where every cross stands, and Copy at its right
     const row = h("div", "mbcopyrow");
-    row.append(go, away);
+    row.append(away, go);
     sheet.append(field, hint, row);
     el.appendChild(sheet);
     // the text selected, so a long press or a copy key takes it; the field is read-only, so no keyboard opens

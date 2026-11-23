@@ -624,7 +624,7 @@
     drawTrust(){
       const t = this.trust, off = this.busy || t.sending;
       const note = this.note ? '<div class="' + (this.kind === "drop" ? "fp-err" : "fp-note fp-bad") + '" role="alert">' + esc(this.note) + "</div>" : "";
-      return '<div class="fp-titlebar"><span class="fp-title">' + esc(TRUST.title) + "</span>" + this.cross() + "</div>" +
+      return '<div class="fp-titlebar">' + this.cross() + '<span class="fp-title">' + esc(TRUST.title) + "</span></div>" +
         '<div class="fp-trust"><div class="fp-tw"><div class="fp-tpath">' + esc(t.path) + "</div>" +
         '<p class="fp-tp">' + esc(TRUST.able) + "</p></div>" +
         note + "</div>" +
@@ -659,7 +659,7 @@
             (m && t.path === m.home ? mark("home") : mark("folder", "fp-fi")) + '<span class="fp-nm">' + esc(t.name) + "</span></button>").join("") + "</div>";
       }
       const view = this.view;
-      let h = '<div class="fp-tb">' +
+      let h = '<div class="fp-tb">' + this.cross() +
         this.ib("up", "Back", "Back (Left)", "left", off || !L.parent) + this.ib("fwd", "Forward", "Forward", "right", off || !this.fwd.length) +
         '<div class="fp-view" role="group" aria-label="View" data-on="' + view + '"><span class="fp-thumb"></span>' +
           '<button type="button" class="fp-vs' + (view === "list" ? " fp-on" : "") + '" data-a="view" data-v="list" aria-label="as a list" data-tip="List View" aria-pressed="' + (view === "list") + '">' + mark("list") + "</button>" +
@@ -667,8 +667,7 @@
         '<div class="fp-locw"><button type="button" class="fp-loc qn-glass" data-a="menu" data-m="loc" aria-haspopup="true" aria-expanded="' + (!!menu) + '"' + (off ? " disabled" : "") + ">" +
           (!L || atTop ? mark("home") : mark("folder", "fp-fi")) + '<span class="fp-nm">' + esc(L ? L.name : home ? home.name : "") + "</span>" + mark("chev", "fp-cv") + "</button>" + menu + "</div>" +
         '<span class="fp-sp"></span>' +
-        this.ib("new", "New folder", "New Folder", "plusfolder", off || !!(L && L.unreadable) || !!this.naming) +
-        this.cross() + "</div>";
+        this.ib("new", "New folder", "New Folder", "plusfolder", off || !!(L && L.unreadable) || !!this.naming) + "</div>";
       h += '<div class="fp-bd"><div class="fp-sb"><div class="fp-sbh">Places</div>';
       for (const p of (m && m.places) || [])
         h += '<button type="button" class="fp-sbi' + (this.place === p.id ? " fp-on" : "") + '" data-a="place" data-p="' + esc(p.id) + '">' +

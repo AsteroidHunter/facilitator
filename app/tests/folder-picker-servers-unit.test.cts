@@ -17,6 +17,7 @@ const FP: FolderPickerTestApi = require(path.join(path.resolve(__dirname, ".."),
 const MAC = "/Users/robin", LAB = "/home/robin";
 const TREES: Record<string, Record<string, string[]>> = {
   this: { [MAC]: ["notes"], [MAC + "/notes"]: [] },
+  farm: { [LAB]: ["jobs"], [LAB + "/jobs"]: [] },
   lab: { [LAB]: ["jobs", "notes"], [LAB + "/jobs"]: ["nightly"], [LAB + "/jobs/nightly"]: [], [LAB + "/notes"]: [] },
 };
 const MACHINES = [
@@ -29,15 +30,16 @@ const MACHINES = [
 ];
 
 function server({ labDown = false, untrusted = [] as string[] } = {}){
+  const trees: typeof TREES = structuredClone(TREES);
   const asked: string[] = [], trusted: string[] = [];
   const listing = (machine: string, p: string) => {
-    const top = machine === "lab" ? LAB : MAC;
+    const top = machine === "this" ? MAC : LAB;
     const rel = p === top ? [] : p.slice(top.length + 1).split("/");
     const trail = [{ name: "robin", path: top }];
     rel.forEach((n, i) => trail.push({ name: n, path: top + "/" + rel.slice(0, i + 1).join("/") }));
     return { machine, path: p, name: p === top ? "robin" : rel.at(-1), short: p === top ? "~" : "~/" + rel.join("/"),
       top, parent: p === top ? null : p.slice(0, p.lastIndexOf("/")), trail, more: 0, unreadable: false,
-      dirs: TREES[machine][p].slice().sort().map(n => ({ name: n, path: p + "/" + n, modified: 0, items: TREES[machine][p + "/" + n].length })) };
+      dirs: trees[machine][p].slice().sort().map(n => ({ name: n, path: p + "/" + n, modified: 0, items: trees[machine][p + "/" + n].length })) };
   };
   async function ask(url: string, init?: RequestInit){
     asked.push((init && init.method === "POST" ? "POST " : "") + url);
@@ -46,13 +48,13 @@ function server({ labDown = false, untrusted = [] as string[] } = {}){
     if (u.pathname === "/machines") return { ok: true, status: 200, json: { machines: MACHINES } };
     if (u.pathname === "/dirs"){
       if (machine === "lab" && labDown) return { ok: false, status: 400, json: { error: "lab is not connected" } };
-      const p = u.searchParams.get("path") || (machine === "lab" ? LAB : MAC);
-      if (!(p in TREES[machine])) return { ok: false, status: 400, json: { error: "no folder there" } };
+      const p = u.searchParams.get("path") || (machine === "this" ? MAC : LAB);
+      if (!(p in trees[machine])) return { ok: false, status: 400, json: { error: "no folder there" } };
       return { ok: true, status: 200, json: listing(machine, p) };
     }
     if (u.pathname === "/mkdir"){
       const p = u.searchParams.get("path")!, n = u.searchParams.get("name")!;
-      TREES[machine][p].push(n); TREES[machine][p + "/" + n] = [];
+      trees[machine][p].push(n); trees[machine][p + "/" + n] = [];
       return { ok: true, status: 200, json: { ok: true, name: n, path: p + "/" + n } };
     }
     // trusted per machine: every folder but those the test names, until a yes is posted there
@@ -147,7 +149,7 @@ test("an offline server is not asked for folders: it takes the place of the old 
   const panel = new FP.Picker({}, { ask: s.ask, store: store(), now: () => 0 });
   await panel.start();
   await panel.choosePlace("farm");
-  assert.match(panel.drawPanel(), /fp-sbi fp-off" data-a="place" data-p="farm"/);
+  assert.match(panel.drawPanel(), /fp-sbi fp-on fp-off" data-a="place" data-p="farm"/);
   assert.match(panel.drawPanel().replace(/<[^>]+>/g, " "), /farm is offline/);
   assert.doesNotMatch(panel.drawPanel(), /fp-dot|fp-tag/);
 });
@@ -156,7 +158,7 @@ test("a machine that was offline when the picker opened is asked about again whe
   const s = server();
   let farmUp = false;
   const ask = async (url: string, init?: RequestInit): Promise<PickerAnswer> => {
-    const r = await s.ask(url, init);
+    const r = (await s.ask(url, init)) as PickerAnswer;
     if (url === "/machines" && farmUp) return { ...r, json: { machines: r.json!.machines!.map(m => m.id === "farm" ? { ...m, online: true } : m) } };
     return r;
   };

@@ -231,9 +231,11 @@ test("the panel holds what mocks A and B hold, the cross is last in its bar's ma
   const { p } = await picker();
   const html = p.drawPanel();
   const bar = html.slice(0, html.indexOf('<div class="fp-bd">'));
-  const order = ['data-a="up"', 'data-a="fwd"', 'class="fp-view"', 'data-a="menu"', 'data-a="new"', 'class="fp-x"'].map(s => bar.indexOf(s));
+  // the cross first in the markup, where the card's own cross stands, so the keyboard reaches it first too
+  assert.ok(bar.startsWith('<div class="fp-tb"><button type="button" class="fp-x"'), "the cross is not first on the bar");
+  const order = ['class="fp-x"', 'data-a="up"', 'data-a="fwd"', 'class="fp-view"', 'data-a="menu"', 'data-a="new"'].map(s => bar.indexOf(s));
   assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), "the bar's order: " + order);
-  assert.ok(bar.trimEnd().endsWith("</button></div>"), "nothing after the cross");
+  assert.ok(bar.trimEnd().endsWith("</svg></button></div>") && !/New folder<\/span>/.test(bar), "New folder is an icon, last, with no words");
   assert.match(strip(html), /Places robin Desktop Documents Downloads Machines This Mac Name/);
   assert.doesNotMatch(html, /kestrel|lab-box|vega|offline/, "no made-up servers");
   assert.match(html, /<label for="fp-goto">Go to<\/label><input id="fp-goto" class="fp-fld" data-f="path" value="~"/);
@@ -443,7 +445,7 @@ test("a folder the board does not trust is asked about first, in the Facilitator
       path: HOME + "/projects", sending: false, focused: false });
     const html = kind === "drop" ? p.drawDrop() : p.drawPanel();
     assert.equal(words(html), ["Accessing workspace:", HOME + "/projects", ABLE, "No, exit", "Yes, I trust this folder"].join(" "));
-    assert.match(html, /^<div class="fp-titlebar"><span class="fp-title">Accessing workspace:<\/span><button type="button" class="fp-x" data-a="cancel"/);
+    assert.match(html, /^<div class="fp-titlebar"><button type="button" class="fp-x" data-a="cancel"[^>]*>[\s\S]*?<\/button><span class="fp-title">Accessing workspace:<\/span><\/div>/);
     assert.match(html, /<div class="fp-tpath">\/Users\/robin\/projects<\/div>/);
     assert.match(html, /<div class="fp-tpath">[^<]*<\/div><p class="fp-tp">Facilitator will be able to read, edit and run files here\.<\/p><\/div>/, "the line is not after the folder's box, outside it");
     assert.doesNotMatch(html, /fp-tlink|<a |Quick safety check|Security guide/, "no safety paragraph and no guide link");
@@ -591,4 +593,22 @@ test("the sheet and the code keep the house rules: no purple, no accent, no dash
   // the panel's size as a share of the 1440 by 900 board, centred in the window
   assert.match(SHEET, /\.fp-a\{left:0; right:0; top:0; bottom:0; margin:auto;\n\s+width:clamp\(600px, 55vw, calc\(100vw - 32px\)\); height:clamp\(380px, 52vh, calc\(100vh - 82px\)\)\}/);
   assert.equal(Math.round(792 / 1440 * 100), 55); assert.equal(Math.round(468 / 900 * 100), 52);
+});
+
+test("the drop stands exactly centred: equal safe-area insets, auto margins, and no capsule placement left", () => {
+  const rule = (sel: string) => (SHEET.match(new RegExp("(?:^|\\n)" + sel.replace(/[.]/g, "\\.") + "\\{([^}]*)\\}")) || [, ""])[1];
+  const c = rule(".fp-c");
+  assert.match(c, /left:0; right:0; margin:auto; width:92%; max-width:504px/);
+  assert.match(c, /top:env\(safe-area-inset-top, 0px\); bottom:env\(safe-area-inset-bottom, 0px\)/, "the frame's top and bottom are the same distance in");
+  assert.match(c, /height:calc\(\(100% - env\(safe-area-inset-top, 0px\) - env\(safe-area-inset-bottom, 0px\)\) \* \.72\)/);
+  assert.doesNotMatch(c, /margin-top|translateY|top:\s*\d+(px|%)/, "nothing pushes it down");
+  assert.doesNotMatch(CODE, /placeDrop|DROP_[A-Z]|opts\.anchor|opts\.span/, "the capsule placement is gone");
+});
+
+test("the drop draws none of what the mock took out: no title, Cancel, Opens line, places row, dot or bare count", async () => {
+  const { p } = await picker({ kind: "drop" });
+  await p.go(HOME + "/projects");
+  const html = p.drawDrop();
+  assert.doesNotMatch(html, /Open a new folder|Cancel|Opens|fp-psug|fp-dot|fp-tag|fp-titlebar|>New folder</);
+  assert.doesNotMatch(strip(html), /\b\d+ folders?\b|\bitems?\b/i);
 });

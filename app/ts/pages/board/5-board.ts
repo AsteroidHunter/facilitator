@@ -8683,7 +8683,7 @@ function renderMiniCards(state: BoardReading){
       // reading and typing here count for the card as they do on the large one
       readOnCompose(ta, b.id);
       watchTyping(ta, b.id);
-      box.append(sun, dock, arc, x, title, answwrap, reply, sentwrap, compose);
+      box.append(x, arc, dock, sun, title, answwrap, reply, sentwrap, compose);
       el = miniEls[b.id] = { box, title, reply, ta, sun, dock, arc, x, field,
                              answwrap, answ: null, answId: null,
                              sentwrap, sent: null, sentKey: "", sentItems: [],
