@@ -1463,6 +1463,9 @@ function standLanded(stand: string, real: string){
     fetch("/title?box=" + encodeURIComponent(real), later.name ? { method: "POST", body: later.name } : { method: "POST" })
       .then(() => poll()).catch(() => {});
   }
+  // a card sent on before it was made keeps its place in the list (holdListOrder) under the board's id
+  const held = typeof heldOrder === "undefined" ? null : heldOrder?.cards.get(stand);
+  if (held){ heldOrder!.cards.delete(stand); heldOrder!.cards.set(real, { ...held, id: real }); }
   // the requests that waited for the card go now, in the order they were asked
   for (const wait of [...standWaits]) if (wait.stand === stand) wait.go(real);
   return later.later || [];

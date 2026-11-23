@@ -185,6 +185,13 @@ test("the words typed to a card not made yet move to the board's id when it is m
   assert.ok(p.did.includes("touch m50"));
 });
 
+test("a card sent on before the board made it keeps its place in the list under the board's id", () => {
+  const p = logicPage();
+  run(p.ctx, `var heldOrder = { project: "facilitator", newest: false, cards: new Map([["p~op11", { id: "p~op11", state: "new" }]]) }`);
+  run(p.ctx, `standLanded("p~op11", "m80")`);
+  assert.deepEqual(plain([...run<Map<string, { id: string }>>(p.ctx, "heldOrder.cards").entries()]), [["m80", { id: "m80", state: "new" }]]);
+});
+
 test("a card left empty is handed to the device to drop, and one with a name or words is not asked for at all", async () => {
   const p = logicPage();
   const els: Record<string, unknown> = {};
