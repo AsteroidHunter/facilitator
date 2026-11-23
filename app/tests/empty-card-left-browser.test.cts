@@ -333,7 +333,7 @@ test("the phone page: a request that did not get through and lands after the rea
   } finally { await page.setOfflineMode(false).catch(() => {}); await page.close(); }
 });
 
-test("the phone page: a request kept over a reload lands on the new page, stays while the reader is on it, and goes when the reader moves off it", async () => {
+test("the phone page: an empty card kept over a reload is dropped on the device, and the board discards it the moment it is made", async () => {
   const page = await browser.newPage();
   try {
     await page.setViewport(PHONE);
@@ -353,14 +353,14 @@ test("the phone page: a request kept over a reload lands on the new page, stays 
     await page.setRequestInterception(false);
     page.removeAllListeners("request");
     await page.evaluate(() => wakeOps());
-    await page.waitForFunction("ops.length === 0 && handMade.size === 1", { timeout: 15000 });   // handMade is a const of card-logic.js
+    // the page the reload left holds the card only as an operation: the reader left it empty (the page going away
+    // is a leave), so it is marked dropped, never drawn, and discarded as soon as the board has made it
+    assert.equal(await page.evaluate(() => ops.filter(o => o.kind === "create" && o.drop).length), 1, "the empty card was not dropped on the device");
+    await page.waitForFunction("ops.length === 0 && handMade.size === 0", { timeout: 15000 });   // handMade is a const of card-logic.js
     const late = (await madeAndDeleted()).made.find(id => !since.includes(id))!;
     assert.ok(late, "the kept request never landed");
     assert.match((await sourceOf(late))!, /^phone-plus,resent=reload,after=\d+s,pressed=facilitator,on=facilitator,moved=0$/);
-    await pause(900);
-    assert.ok(await stays(late), "the card was deleted while it was the one on screen");
-    await phone.other(page);
-    assert.ok(await gone(late), "the reader moved off it and it stayed");
+    assert.ok(await gone(late), "the card the reader left empty stayed on the board");
   } finally { await page.close(); }
 });
 

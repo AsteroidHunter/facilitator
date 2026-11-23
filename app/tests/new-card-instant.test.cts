@@ -387,7 +387,7 @@ function mac(stored: Record<string, string> = {}) {
     async fetch(url: string, init?: Sent["init"]) { sent.push({ url, init }); return answer(url); },
     createRefused: (said: unknown) => refused.push(said),
     poll() {}, deselect() {}, handMadeMoved() {}, handMadeTyped() {},
-    els: {}, selectedId: null, shownId: null, miniId: null,
+    els: {}, selectedId: null, shownId: null, miniId: null, activeProject: "facilitator", curWs: () => ({ id: "w1" }),
     lastState: { boxes: [{ id: "m1", bucket: "meta", project: "facilitator" }] } as { boxes: { id: string; bucket?: string; project?: string }[] },
     apply(state: { boxes: { id: string }[] }) { applied.push(state.boxes.map(b => b.id)); },
   };
@@ -413,6 +413,8 @@ test("the Mac opens the new card at once and asks the board under the card's one
   assert.equal(m.applied.length, 1, "the card did not open in the press");
   const [op] = m.ops();
   assert.deepEqual(m.applied[0], ["m1", "p~" + op.id]);
+  // the list is narrowed to the open workspace, so the stand-in stands in it
+  assert.equal(run(m.ctx, "macStands.get(macCreates[0].id).ws"), "w1");
   assert.equal(m.store.get("focusbox"), "p~" + op.id);
   assert.equal(JSON.parse(m.store.get("pendcreates")!)[0].id, op.id, "the card is not kept for a reload");
   await m.settle();

@@ -124,7 +124,7 @@ test("the ticket button cannot open a project's list on Home", () => {
 test("the plus is switched off on Home with the ticket and makes no card there", () => {
   const f = fixture();
   f.run(between("function createCard(e){", "// older replies:"));
-  Object.assign(f.context, { validProjects: new Set(["project"]), pendingCreate: () => null,
+  Object.assign(f.context, { validProjects: new Set(["project"]),
     mintOp: () => { f.calls.push("mint"); return { id: "op" }; }, catchTitle: () => f.calls.push("catch-title"),
     createDiagnostics: { clear() {}, set() {} }, drawCreatePending() {}, runOps() {} });
   f.home(); f.calls.length = 0;
