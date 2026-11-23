@@ -43,6 +43,14 @@ An entry says:
                Code's own is
                ANTHROPIC_CUSTOM_MODEL_OPTION, its custom model option, which
                adds the model to its list (code.claude.com/docs/en/model-config)
+  start_env    the variable the program is started with set to the model its session
+               is to be set up on (lanes.py, Orchestrator._launch): the picked model's
+               id, else the recorded model, else model_alias. The agent's program and
+               the agent it runs read it before any setting of the person's own, so
+               the session never begins on, or is switched through, the model saved
+               in the person's own settings (optional). Claude Code's own is
+               ANTHROPIC_MODEL, which comes above the model setting of every
+               settings file (code.claude.com/docs/en/model-config)
   effort       the effort it is set to (its thought_level option), when the
                model offers it; otherwise the model's own default (optional)
   limit_error  which agent's usage-limit error says its plan has run out, "claude"
@@ -213,6 +221,10 @@ KNOWN = {
         # settings turn its model catalog off (CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC), which can
         # leave out a model the account has, such as Fable 5.2: named here, it is listed too
         "pick_env": "ANTHROPIC_CUSTOM_MODEL_OPTION",
+        # the model every session starts on, so neither Claude Code nor the adapter takes the one the
+        # person saved in their own ~/.claude/settings.json (which the agent shares) and switches
+        # through it, nor re-asserts it on a pick-up (lanes.py, Orchestrator._launch)
+        "start_env": "ANTHROPIC_MODEL",
         "effort": "xhigh",
         "mode": "auto",
         "manual_mode": "default",
