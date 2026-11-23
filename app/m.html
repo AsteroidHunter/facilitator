@@ -1172,7 +1172,7 @@
   /* no caret while the row rises: iOS places it from a rect the page cannot refresh mid-transition */
   .bottombar.nocaret .compose textarea, .bottombar.nocaret .compose .cm-content{caret-color:transparent}
   .compose{flex:1 1 auto; min-width:0; display:flex; gap:var(--sp-x); align-items:flex-end}
-  /* the row's cap: the desktop's share of the height with the keyboard down,
+  /* the row's cap: 36 percent of the visible height with the keyboard down,
      and five whole lines while it is up, the count the row could hold above
      the keyboard. the box shrinks at the keyboard's edge, and the script
      brings the caret's line back inside it on that same frame */
@@ -1180,7 +1180,7 @@
     flex:1; min-width:0; resize:none; font:calc(17 * var(--u) * var(--ts))/1.5 var(--sans); color:var(--ink);
     background:transparent; border:none; outline:none;
     padding:var(--sp-s) calc(4 * var(--u)); margin:0 calc(-4 * var(--u));
-    min-height:var(--row-min); max-height:calc(28vh * var(--rest)); max-height:calc(var(--vvh, 100vh) * .28 * var(--rest)); overflow-y:auto;
+    min-height:var(--row-min); max-height:calc(36vh * var(--rest)); max-height:calc(var(--vvh, 100vh) * .36 * var(--rest)); overflow-y:auto;
   }
   body.kb textarea{max-height:calc(5 * 1.5em + 2 * var(--sp-s))}
   /* the same row with its typed formatting on. the editor is the vendored
@@ -1191,8 +1191,8 @@
   .cffield{flex:1; min-width:0; font:calc(17 * var(--u) * var(--ts))/1.5 var(--sans); color:var(--ink)}
   .compose .cffield .cm-scroller{
     background:transparent; border:none; padding:var(--sp-s) calc(4 * var(--u)); margin:0 calc(-4 * var(--u));
-    min-height:var(--row-min); max-height:calc(28vh * var(--rest));
-    max-height:calc(var(--vvh, 100vh) * .28 * var(--rest)); overflow-y:auto;
+    min-height:var(--row-min); max-height:calc(36vh * var(--rest));
+    max-height:calc(var(--vvh, 100vh) * .36 * var(--rest)); overflow-y:auto;
   }
   body.kb .compose .cffield .cm-scroller{max-height:calc(5 * 1.5em + 2 * var(--sp-s))}
   textarea::placeholder{color:#B4AA99}
