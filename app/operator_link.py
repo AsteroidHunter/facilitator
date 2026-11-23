@@ -302,12 +302,15 @@ def _bytes(value, none=False) -> bool:
 def setup_of(said) -> dict | None:
     """The copies this Mac's operator downloads ahead for its agents, as its
     poll says them (setup, agents.Downloads.report), in the shape the pages
-    read: {by, run, state, now, items: [{agent, state[, update]}], done, total}, by being
+    read: {by, run, state, now, items: [{agent, state}], done, total}, by being
     the operator's own mark, which a replaced operator's runs differ by, and for a run
-    that failed, failed and why. An item's update: true says its copy is an update
-    of one the agent has on disk (operator 56 on); an item with no such key, as
-    every item of an earlier operator's, is a first download. None for none, and
-    for anything not of that shape, which is never passed on in part."""
+    that failed, failed and why. A copy that is an update of one the agent has on disk
+    (its item says update: true, as operators 56 and 57 said it; this one never tells
+    one) covers nothing: it is left out, and a run of updates only is None, so an operator
+    that has not been replaced yet never has the pages cover the board for an update;
+    what is left of a run that held others stands as the first downloads alone stand
+    (running while one is still to come, else failed if one failed, else ready). None for
+    none, and for anything not of that shape, which is never passed on in part."""
     if not isinstance(said, dict):
         return None
     run, state, items, now = said.get("run"), said.get("state"), said.get("items"), said.get("now")
@@ -318,24 +321,37 @@ def setup_of(said) -> dict | None:
         return None
     if not isinstance(items, list) or not 1 <= len(items) <= len(SETUP_AGENTS):
         return None
-    kept = []
+    kept, named = [], []
     for item in items:
         if not isinstance(item, dict) or item.get("agent") not in SETUP_AGENTS \
-                or item.get("state") not in SETUP_ITEM_STATES or any(k["agent"] == item["agent"] for k in kept):
+                or item.get("state") not in SETUP_ITEM_STATES or item["agent"] in named:
             return None
         update = item.get("update", False)
         if not isinstance(update, bool):
             return None
-        kept.append({"agent": item["agent"], "state": item["state"], **({"update": True} if update else {})})
+        named.append(item["agent"])
+        if not update:
+            kept.append({"agent": item["agent"], "state": item["state"]})
     done, total = said.get("done"), said.get("total")
     if not _bytes(done) or not _bytes(total, none=True) or (total is not None and done > total):
         return None
-    if now is not None and now not in [k["agent"] for k in kept]:
+    if now is not None and now not in named:
         return None
+    if not kept:
+        return None
+    whole = len(kept) == len(items)
+    mine = [k["agent"] for k in kept]
+    if not whole:
+        bad = next((k for k in kept if k["state"] == "failed"), None)
+        state = "running" if state == "running" and any(k["state"] in ("waiting", "downloading") for k in kept) \
+            else "failed" if bad else "ready"
+        said = dict(said, failed=bad["agent"] if bad else None)
+    if now not in mine:
+        now = None
     out = {"by": by, "run": run, "state": state, "now": now, "items": kept, "done": done, "total": total}
     if state == "failed":
         failed, why = said.get("failed"), said.get("why")
-        if failed not in [k["agent"] for k in kept] or why not in SETUP_WHYS:
+        if failed not in mine or why not in SETUP_WHYS:
             return None
         out.update(failed=failed, why=why)
     return out

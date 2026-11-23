@@ -15494,10 +15494,9 @@ function loginRow(opts: LoginRowOptions): LoginRowApi{
 // middle one line naming the copy downloading now, which changes as the next one
 // starts, with one narrow box of squares under it, for all of them: the squares
 // fill one by one by the bytes brought of all there are to bring, and never move
-// back within a run. a copy of an agent that has an older copy on disk is an update
-// (its item says update), and a run of updates only says "Updating Facilitator"
-// where a first download names its copy; a run with both names its first download
-// (never the update) while one is still to come, and the update's words after.
+// back within a run. a copy of an agent that has an older copy on disk is an update,
+// which the board never tells these pages of (operator_link.setup_of), so no cover
+// goes up for one: it downloads with nothing on screen.
 // the bar is never still while the work goes on: while the share cannot be told (no
 // size yet, no byte yet), or is still below SETUP_LIGHT_FROM, a wave of light runs
 // along the squares, and once all the bytes are brought and the copy is not ready yet
@@ -15530,8 +15529,6 @@ const SETUP_READY_MS = 1200;     // the full bar and the ready line, shown befor
 const SETUP_AGAIN_MS = 30000;    // trying again with no new run heard: the board's word as it stands then
 const SETUP_LIGHT_FROM = 0.1;    // the share from which the fill shows, wide enough for its light to be seen moving
 const SETUP_SQUARES = 14;        // the squares of the bar's box, which fill one by one (CSS .su-bar)
-// the line of a run of updates only (an agent that had an older copy): a person never sees "Downloading" for an update
-const SETUP_UPDATING = "Updating Facilitator";
 const SETUP_TITLE = "The download failed";
 const SETUP_TRYING = "Trying again";
 // why a run failed, in the person's words, {copy} being the copy that failed
@@ -15557,23 +15554,15 @@ function setupLive(setup: SetupReading | null | undefined): setup is SetupReadin
 }
 
 // the one line over the bar: the copy downloading now (the first still to come
-// before one starts), or, once all are there, that they are ready. a run of updates
-// only (each item says update) has its own words; a run with a first download among
-// them keeps the first download's words, which name only a first download, the one
-// downloading now or else the first still to come, never an update, and once no first
-// download is left to come while an update still is, the update's words
+// before one starts), or, once all are there, that they are ready
 function setupLine(setup: SetupReading){
   if (setup.state === "ready"){
     const names = setup.items.map(i => SETUP_LABELS[i.agent] || i.agent);
     return names.length > 1 ? "Facilitator's copies of " + names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " are ready"
       : setupCopy(setup.items[0].agent) + " is ready";
   }
-  const coming = (i: SetupItem) => i.state === "waiting" || i.state === "downloading";
-  const firsts = setup.items.filter(i => i.update !== true);
-  const now = firsts.find(i => i.agent === setup.now) || firsts.find(coming);
-  if (now) return "Downloading " + setupCopy(now.agent);
-  if (!firsts.length || setup.items.some(coming)) return SETUP_UPDATING;
-  return "Downloading " + setupCopy(firsts[0].agent);
+  const now = setup.now || (setup.items.find(i => i.state === "waiting" || i.state === "downloading") || setup.items[0]).agent;
+  return "Downloading " + setupCopy(now);
 }
 
 // how far along the bar stands, 0 to 1: the bytes brought of all there are to

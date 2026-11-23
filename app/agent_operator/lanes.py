@@ -1086,6 +1086,8 @@ QUIET_EVERY = 60                # seconds between the checks
 TYPING_EVERY = 1.0              # seconds between the board's words that an agent is writing on a card, at most
 PAST_KEPT = 500                 # past conversation ids a record keeps
 AWAIT_COPIES_STEP = 0.5         # seconds between a waiting start's looks at the run of the downloads ahead
+UPDATE_RETRY_GAPS = (120, 300, 600, 900)    # seconds from an update copy's failed download to the next try, then to the one
+                                # after it: 2, 5 and 10 minutes, and then every 15 minutes (Lanes.retry_updates)
 # a conversation's own record fields, which a conversation started from a handoff keeps apart until it
 # answers (Orchestrator._keep_back, _answered), and which its mark holds a copy of (fresh's entry)
 OWN_FIELDS = ("name", "agent", "session", "program_folder", "started", "model", "model_id", "effort", "mode", "follows",
@@ -6155,6 +6157,11 @@ class Lanes:
         self.downloads = agents.Downloads()     # the copies finish_installs downloads ahead, as the board is told
         self._finishing = None          # finish_installs's thread, while one runs
         self._tried = set()             # (agent, pin) of each copy a run of finish_installs set out to download
+        self._update_retry = {}         # agent -> {pin, tries, at}: an update copy whose download failed, how many times,
+                                        # and when (self._clock) it is downloaded again (retry_updates)
+        self._clock = time.monotonic    # the seconds _update_retry counts by; a test turns it by hand
+        self._quietly = False           # the thread of _finishing is a retry of updates, which the board is not told of
+        self._queued = False            # a run asked for while a retry of updates ran: set out when it ends
         self.handoff_percent = None     # the auto-handoff threshold the board sent last, in percent, or None
                                         # (agent_names.HANDOFF_DEFAULT until one comes)
         self.handoff_skill = None       # the handoff skill's file, or None for HANDOFF_SKILL in the home folder
@@ -6300,19 +6307,24 @@ class Lanes:
         before the run is set out waits under the install lock, agents.install),
         and if this one failed, makes its own try; except for an agent that has
         an older working copy on disk, whose copy is quiet (_run_of): the board
-        is told of it as an update and not of its failure, no start waits for it, and
-        starts, new or brought back, run on the older copy while it downloads and after
-        it fails (agents.launch_from, older); the next operator start tries it again. The copies it downloads, the
+        is told nothing of it, neither while it downloads nor when it fails, no start waits
+        for it, and starts, new or brought back, run on the older copy while it downloads and
+        after it fails (agents.launch_from, older); a few minutes after a failure it is
+        downloaded again, and again, until it is there or the pin moves (retry_updates). The copies it downloads, the
         bytes each is to bring (asked first, agents.download_size) and has
         brought, and how the run ended are kept in downloads (agents.Downloads),
         which each of the operator's polls tells the board, whose pages cover
         the board while it runs (downloads_report); with the answers on record,
         the run is set out before this returns, so the operator's next poll
-        tells of it. One runs at a time: while one does, its thread is returned.
+        tells of it. One runs at a time: while one does, its thread is returned,
+        and when that one only downloads updates again (retry_updates), this run
+        is set out the moment it ends, so a Try again is never lost.
         Returns the thread, which a test can join."""
         with self._lock:
             running = self._finishing
             if running is not None:
+                if self._quietly:
+                    self._queued = True
                 return running
             said = agents.chosen(self.folder)
             missing = self._missing(said) if said is not None else None
@@ -6339,9 +6351,9 @@ class Lanes:
 
     def _run_of(self, missing):
         """A new run of these copies (downloads.start), each one's pin kept as tried. A copy of an
-        agent with an older working copy on disk is quiet: the board is told of it as an update and
-        not of its failure (agents.Downloads.report), no start waits for it, and starts run on the
-        older copy (_older_copy)."""
+        agent with an older working copy on disk is quiet: the board is told nothing of it
+        (agents.Downloads.report), no start waits for it, and starts run on the older copy
+        (_older_copy)."""
         self._tried.update((name, self._pin_of(name)) for name in missing)
         self.downloads.start(missing, [n for n in missing if self._older_copy(n) is not None])
 
@@ -6355,7 +6367,8 @@ class Lanes:
         pin no run has tried: a pull or an update moved the pin while this operator
         ran, which the operator's polls look for (an operator that starts after it
         looks at its start). A pin whose download failed is tried again only when
-        the person asks for it (Try again), never by this. Never on a paired
+        the person asks for it (Try again), never by this; a failed update's is
+        tried again by retry_updates. Never on a paired
         server, whose own downloads bring its copies (agent_operator.download).
         True when a run started."""
         if self.door is not None:
@@ -6370,10 +6383,71 @@ class Lanes:
         self.finish_installs()
         return True
 
+    def retry_updates(self):
+        """Download again an update copy (of an agent with an older working copy on disk) whose
+        download failed, once its wait is over, and the board hears nothing of it: the
+        older copy keeps running, and is replaced only by a copy that came whole (agents.install
+        stamps a folder only after the program is there and every tarball matched its checksum;
+        a download cut short is started again whole, and a folder with no stamp is never used).
+        The wait is UPDATE_RETRY_GAPS[0] seconds after the first failure, and each failure
+        since makes it the next, the last one over and over, so a Mac with no internet is asked
+        a few times an hour and never in a loop. Called with every poll. Nothing starts while a
+        run of finish_installs goes on (a first download, which is the person's to try again,
+        or another update's retry), so a copy is never downloaded twice at once, and none
+        for a pin that moved (a run of its own looks after it, look_for_missing) or a copy that is
+        there. Never on a paired server. True when a retry started."""
+        if self.door is not None or self._closing.is_set():
+            return False
+        with self._lock:
+            if not self._update_retry or self._finishing is not None:
+                return False
+            said = agents.chosen(self.folder)
+            if said is None:
+                return False
+            missing = self._missing(said)
+            now, due = self._clock(), []
+            for name, held in list(self._update_retry.items()):
+                if name not in missing or held["pin"] != self._pin_of(name) or self._older_copy(name) is None:
+                    del self._update_retry[name]
+                elif now >= held["at"]:
+                    due.append(name)
+            if not due:
+                return False
+            tries = max(self._update_retry[n]["tries"] for n in due) + 1
+            self._quietly = True
+            self.downloads.retry(due)
+            thread = threading.Thread(target=self._finish_installs, args=(said, due), daemon=True)
+            self._finishing = thread
+            thread.start()
+        self.note("the update of %s is downloaded again (try %d)" % (", ".join(due), tries))
+        return True
+
+    def _update_failed(self, name):
+        """The download of this copy failed: when it is a quiet one (an update), it is tried
+        again after the next of UPDATE_RETRY_GAPS (retry_updates). A first download is not."""
+        if name not in self.downloads.standing() or self._closing.is_set():
+            return
+        pin = self._pin_of(name)
+        with self._lock:
+            held = self._update_retry.get(name)
+            tries = held["tries"] + 1 if held is not None and held["pin"] == pin else 1
+            gap = UPDATE_RETRY_GAPS[min(tries, len(UPDATE_RETRY_GAPS)) - 1]
+            self._update_retry[name] = {"pin": pin, "tries": tries, "at": self._clock() + gap}
+        self.note("the older copy of %s keeps running; its update is downloaded again in %d minutes"
+                  % (name, round(gap / 60)))
+
     def finishing(self):
         """Whether finish_installs's thread runs now."""
         with self._lock:
             return self._finishing is not None
+
+    def covering(self):
+        """Whether the board's pages cover the board for the downloads now: a copy that
+        no start can do without is still to come (agents.Downloads.brings). A poll then
+        asks the board to hold it a second at most, so the board hears how far the
+        copies are every second; an update downloading, which is told to nobody, needs
+        no such polls."""
+        return self.downloads.brings()
 
     def _await_copies(self, agent=None):
         """A start, a pick-up or a bringing back of an agent whose copy the run of
@@ -6417,7 +6491,11 @@ class Lanes:
             with self._lock:
                 if self._finishing is threading.current_thread():
                     self._finishing = None
+                    self._quietly = False
                 self.downloads.end()
+                queued, self._queued = self._queued, False
+            if queued and not self._closing.is_set():
+                self.finish_installs()      # asked for while updates were downloaded again
 
     def _finish(self, said, missing):
         if said is None:
@@ -6456,13 +6534,17 @@ class Lanes:
                 agents.install(name, self.table[name], self.folder,
                                progress=lambda done, name=name: self.downloads.moved(name, done))
                 self.downloads.ready(name)
+                with self._lock:
+                    self._update_retry.pop(name, None)
                 self.note("downloaded the current copy of %s" % name)
             except agents.AgentUnavailable as refused:
                 self.downloads.failed(name, refused.why)
                 self.note("could not download the current copy of %s: %s" % (name, refused))
+                self._update_failed(name)
             except Exception as problem:
                 self.downloads.failed(name)
                 self.note("could not download the current copy of %s: %s" % (name, type(problem).__name__))
+                self._update_failed(name)
 
     def _reload_one(self, entry):
         """One agent the record says was running with a turn open or a request

@@ -98,12 +98,13 @@ moved the pin of while it ran, and downloads that ahead the same way
 (lanes.Lanes.look_for_missing). While they download, each poll asks the
 board to hold it SETUP_HOLD seconds at most, so the board hears how far they are
 every second; the board's pages cover the board until they are done. A copy of an
-agent that has an older working copy on disk (a new pin after an update) is told
-too, as an update (its item says update: true, so the pages say "Updating" and
-not "Downloading"), and the agents start and come back on the older copy
-meanwhile and after a failed download, which the board is not told of, so
-nothing covers the board, and which the next operator start tries again; no
-start waits for it. An answer
+agent that has an older working copy on disk (a new pin after an update) is not
+told to the board at all: nothing covers the board while it downloads or when it
+fails, no start waits for it, and the agents start and come back on the older
+copy meanwhile and after a failed download. After a failed one the operator
+downloads it again by itself (lanes.Lanes.retry_updates, called before each poll),
+2 minutes later, then 5, then 10, then every 15 minutes, until it is there or the
+pin moves; the older copy is replaced only by a copy that came whole. An answer
 saying setup "again", which the board sends once the person asks after a
 failure, starts the downloads again.
 
@@ -169,7 +170,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "57"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "58"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
                                 # the app puts in its folder; one before it kept them in the app's agent host
@@ -607,10 +608,11 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
             # the agents stand, which the board's pages cover the board for; while they download, polls are
             # short, so the board hears how far they are every second
             lanes.look_for_missing()
+            lanes.retry_updates()       # an update that failed is downloaded again once its wait is over
             told = lanes.downloads_report()
             if told is not None:
                 body["setup"] = told
-            if lanes.finishing():
+            if lanes.covering():
                 target += "?hold=%d" % SETUP_HOLD
         try:
             if mac:

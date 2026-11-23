@@ -21866,9 +21866,11 @@ def _post_update_app(q: Query, _):
 # new pin after an update, a board moved into the app, a download cut short), it
 # downloads it ahead (lanes.Lanes.finish_installs), and no agent of that kind starts
 # until it is there; except that a copy of an agent with an older working copy on disk (a
-# new pin after an update) is told as an update (its item says update: true, operator 56 on), which the
-# pages word "Updating", and no start waits for it: the agents start on the older copy meanwhile, and stay
-# on it if it fails, which the operator does not tell, so a failed update covers nothing (agents.Downloads.report).
+# new pin after an update) is not told at all, and no start waits for it: nothing covers the board
+# while it downloads or when it fails (agents.Downloads.report, and operator_link.setup_of for an
+# operator of 56 or 57, which told it), the agents start on the older copy meanwhile and stay on it
+# if it fails, and the operator downloads it again by itself after a few minutes, and again, until
+# it is there (lanes.Lanes.retry_updates).
 # Each of its polls says how that stands (operator_link.setup_of),
 # and every reading carries it as setup while the operator is connected: {by, the
 # operator's own mark, which a run of an operator that replaced it differs by, run, state:

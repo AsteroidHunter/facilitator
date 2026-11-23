@@ -242,7 +242,6 @@ interface UpdateReading {
 interface SetupItem {
   agent: string;
   state: "waiting" | "downloading" | "ready" | "failed";
-  update?: boolean;   // the copy is an update of one the agent has on disk (operator 56 on), not a first download
 }
 // the downloads the agents wait on, on every reading while this Mac's operator says
 // there are some (_setup_reading): the operator's own mark and the run, how it stands, the copy downloading now,
