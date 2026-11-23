@@ -5526,8 +5526,15 @@ function pendDraws(it){ return (it.kind !== "image" && it.kind !== "video") || !
 // message will be, and it is never asked of the board: a picture wears the file itself (the still
 // kept under this address), and a player is given no source
 let PEND_SEQ = 0;
+// the name the board keeps a file under after its number (_upload_name in server.py): letters, digits,
+// dot, dash, underscore and space, the last 100 of them. a document's name reads in the row as it will
+// once the board has the file, and the row is not drawn again when it has
+function pendName(name){
+  const kept = [...name].filter(c => /[\p{L}\p{N}._\- ]/u.test(c)).join("").trim();
+  return [...kept].slice(-100).join("") || "file";
+}
 function pendAddress(it){
-  if (!it.ghost) it.ghost = "/uploads/" + (1e12 + ++PEND_SEQ) + "-" + encodeURIComponent(it.name);
+  if (!it.ghost) it.ghost = "/uploads/" + (1e12 + ++PEND_SEQ) + "-" + encodeURIComponent(pendName(it.name));
   const key = CardMarkdown.safeImageTarget(it.ghost);
   if (it.still && key && !SENT_STILLS.has(key)) SENT_STILLS.set(key, it.still);
   return it.ghost;

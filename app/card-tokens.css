@@ -1035,11 +1035,22 @@
 .tsq.over:not(.drawn) :is(.tsqring, .tsqbang){left:auto; right:calc(14 * var(--u)); margin-left:0}
 .tsq.over:not(.drawn) .tsqpair{top:50%; justify-content:end}
 .tsq.over.drawn :is(.tsqring, .tsqbang, .tsqpair){top:min(50%, calc((var(--answ-stop, var(--answ-peek)) - 8 * var(--u)) / 2))}
+/* a bubble with a tray square in it is not cut (--answ-stop is none, card-logic.js: fitAnswered), so the
+   rule above has no length to work with: the ring stands in the middle of the picture, all of which shows */
+.answclip:has(.answmsg[data-pend] > .answfiles) .tsq.over.drawn :is(.tsqring, .tsqbang, .tsqpair){top:50%}
 .tsq.over.drawn .tsqveil{background:rgba(33,29,23,.5)}
+/* a document's name can run to the line's end, under the ring or the arrow and the cross: its end fades
+   into the bubble there, so they never stand on letters, and the name shows whole once the file is in */
+.attachment-document > .tsq.over{--over-clear:calc(44 * var(--u))}
+.attachment-document > .tsq.over:is(.failed,.refused){--over-clear:calc(64 * var(--u))}
+.attachment-document > .tsq.over .tsqface{background:linear-gradient(to right,
+  transparent calc(100% - var(--over-clear) - 20 * var(--u)), var(--answ-fill) calc(100% - var(--over-clear)))}
 /* the picture's download button waits for the file: the ring stands where it would, and there is nothing yet to save */
 .cardmd .shotwrap:has(> .tsq.over) .dlbtn{opacity:0; pointer-events:none}
 .tsq.over.retry .tsqbang{display:none}
 .tsq.over:is(.failed,.refused):not(.retry) .tsqbang{margin-left:calc(-26 * var(--u))}
+/* at a line's end the red mark stands in the arrow's place, beside the cross, not on it */
+.tsq.over:not(.drawn):is(.failed,.refused):not(.retry) .tsqbang{right:calc(34 * var(--u))}
 .answup{display:flex; align-items:center; margin:calc(2 * var(--u)) 0; white-space:normal}
 .answup .tsqbang{position:static; display:block; flex:none; margin:0 calc(4 * var(--u))}
 .answered[data-mark], .answered.kept{margin-bottom:var(--answ-tag)}
