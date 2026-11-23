@@ -424,6 +424,7 @@ function mac(stored: Record<string, string> = {}) {
   const sent: Sent[] = [], refused: unknown[] = [], applied: string[][] = [], deferred: (() => void)[] = [], sleeps: number[] = [];
   let answer: (url: string) => unknown = () => { throw new TypeError("Load failed"); };
   let wake: () => void = () => undefined;
+  const listBox = { dataset: { order: "" } };
   const sandbox: Record<string, unknown> = {
     Date: { now: () => now },
     localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v),
@@ -434,6 +435,8 @@ function mac(stored: Record<string, string> = {}) {
     async fetch(url: string, init?: Sent["init"]) { sent.push({ url, init }); return answer(url); },
     createRefused: (said: unknown) => refused.push(said),
     poll() {}, deselect() {}, draftOf: () => null,
+    projectReady: true, document: { querySelector: () => listBox }, miniEls: {} as Record<string, unknown>, miniEditPending: null as string | null,
+    miniGo(id: string | null) { sandbox["miniId"] = id; store.set("minibox.facilitator", id || ""); },
     els: {}, selectedId: null, shownId: null, miniId: null, activeProject: "facilitator", curWs: () => ({ id: "w1" }),
     lastState: { boxes: [{ id: "m1", bucket: "meta", project: "facilitator" }] } as { boxes: { id: string; bucket?: string; project?: string }[] },
     apply(state: { boxes: { id: string }[] }) { applied.push(state.boxes.map(b => b.id)); },
@@ -442,9 +445,10 @@ function mac(stored: Record<string, string> = {}) {
   const ctx = vm.createContext(sandbox);
   vm.runInContext(line(LOGIC, "const RETRY_MIN_MS") + block(LOGIC, "function backoffMs(") + line(LOGIC, "const OP_TRY_MS") +
     block(LOGIC, "function newOpId(") + block(LOGIC, "async function askReceipt(") + HAND_MADE + STAND, ctx);
-  vm.runInContext(between(MAC, "async function newCard(project, how){", "// a card the board turned down (an answer"), ctx);
+  vm.runInContext(between(MAC, "async function newCard(project, how, small = false){", "// a card the board turned down (an answer"), ctx);
+  vm.runInContext(block(MAC, "function miniCreate(){"), ctx);
   return {
-    ctx, sent, refused, applied, deferred, sleeps, store,
+    ctx, sent, refused, applied, deferred, sleeps, store, listBox,
     ops: () => run<MacOp[]>(ctx, "macCreates"),
     answerWith(fn: (url: string) => unknown) { answer = fn; },
     tick(ms: number) { now += ms; },
@@ -535,4 +539,31 @@ test("the Mac's card left empty is never asked for again: its receipt says wheth
   assert.equal(JSON.parse(m.store.get("pendcreates")!).length, 0);
   assert.deepEqual(m.sent.filter(s => s.url.startsWith("/create")), [], "a card left empty was asked for again");
   assert.deepEqual(m.sent.filter(s => s.url.startsWith("/discard")).map(s => s.url), ["/discard?box=m61"]);
+});
+
+test("the small card's key opens the card at once, under its own source, with its name ready, and the box it shows goes to the board's id when the card is made", async () => {
+  const m = mac();
+  m.answerWith(() => new Promise(() => undefined));   // the board is slow: no answer yet
+  run(m.ctx, `miniCreate()`);
+  assert.equal(m.applied.length, 1, "the small card's card did not open in the press");
+  const [op] = m.ops();
+  assert.equal(op.src, "mac-small-card-key");
+  assert.equal(op.project, "facilitator");
+  assert.deepEqual(m.applied[0], ["m1", "p~" + op.id]);
+  // the small card shows the stand-in with its name to be opened; the large card is not sent to it
+  assert.equal(run(m.ctx, "miniId"), "p~" + op.id);
+  assert.equal(run(m.ctx, "miniEditPending"), "p~" + op.id);
+  assert.equal(m.store.get("focusbox"), undefined);
+  await m.settle();
+  assert.equal(m.sent[0].url, `/create?project=facilitator&op=${encodeURIComponent(op.id)}&src=mac-small-card-key`);
+  // the board answers: the box and its place in the small card go to the board's id
+  const box = {};
+  m.listBox.dataset.order = "m1,p~" + op.id + ",m2";
+  run(m.ctx, `miniEls["p~" + macCreates[0].id] = ${JSON.stringify(box)}`);
+  run(m.ctx, `macMiniLanded("p~" + macCreates[0].id, "m70")`);
+  assert.equal(run(m.ctx, `Object.keys(miniEls).join()`), "m70");
+  assert.equal(run(m.ctx, "miniId"), "m70");
+  assert.equal(m.listBox.dataset.order, "m1,m70,m2", "the list's order did not follow, so the box holding the caret would be moved");
+  assert.equal(run(m.ctx, "miniEditPending"), "m70");
+  assert.equal(m.store.get("minibox.facilitator"), "m70");
 });

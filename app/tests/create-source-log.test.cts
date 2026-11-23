@@ -95,7 +95,7 @@ test("every request the pages make for a new card names its part of the board", 
     for (const line of asks) assert.match(line, /src=|createSource/, `${name} asks for a card and does not say what for: ${line.trim()}`);
   }
   const mac = await read("index.html");
-  for (const word of ['"mac-plus"', '"mac-key"', '"mac-section-plus"', '"mac-outline-plus"', "src=mac-small-card-key"])
+  for (const word of ['"mac-plus"', '"mac-key"', '"mac-section-plus"', '"mac-outline-plus"', '"mac-small-card-key"'])
     assert.ok(mac.includes(word), `the Mac board never says ${word}`);
   const phone = await read("m.html");
   for (const word of ['"phone-plus"', '"phone-key"', ",resent=", "pressed=", ",moved="])

@@ -4834,7 +4834,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.110</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.111</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -7978,14 +7978,18 @@ function landFocus(){
 // asks the board in the background under one operation id (so a try sent again never makes a second
 // card), and the board's own card takes the stand-in's place when it answers (macCreateLanded). Its
 // ticket wears the ring and is faint until then; on this machine that is a moment
-async function newCard(project, how){
+async function newCard(project, how, small = false){
   // how says what made the card, for the board's log (src, see CREATE_SRC in server.py)
   const op = { id: newOpId(), project, src: how, ts: Date.now(), tries: 0, state: "pending" };
   macCreates.push(op);
   macCreatesSave();
   const rec = macStandBox(op);
   handMadeNote(rec.id);   // left with nothing typed, it is dropped (handMadeLeave)
-  localStorage.setItem("focusbox", rec.id);
+  if (small){
+    // the small card shows it, with its name open, in place of the card it showed
+    miniGo(rec.id); miniEditPending = rec.id;
+    handMadeMoved();
+  } else localStorage.setItem("focusbox", rec.id);
   if (lastState){
     lastState.boxes = macWithStands(lastState.boxes);
     apply(lastState);   // the card is drawn and its name takes the caret in the press
@@ -8121,6 +8125,7 @@ function macDropCreate(stand){
   // not inside the pass that asked: the card leaves on the next turn
   setTimeout(() => {
     macStands.delete(op.id);
+    if (miniEditPending === stand) miniEditPending = null;
     if (localStorage.getItem("focusbox") === stand) localStorage.removeItem("focusbox");
     if (selectedId === stand) deselect();
     if (lastState){ lastState.boxes = lastState.boxes.filter(b => b.id !== stand); apply(lastState); }
@@ -8144,6 +8149,7 @@ function macCreateLanded(op, result){
   macCreatesSave();
   const stand = standId(op.id), rec = macStands.get(op.id), real = result.id;
   macStands.delete(op.id);
+  if (!op.drop) macMiniLanded(stand, real);
   // left empty before the board made it: discarded as every card left empty is (handMadeLeave), so a
   // discard that does not get through is asked again at the next move
   if (op.drop){
@@ -8194,6 +8200,16 @@ function macCreateLanded(op, result){
   // a Done, a pin or a flag pressed while the card was on its way is done to it now
   standReplay(real, later);
   poll();
+}
+// the small card showing the stand-in keeps its box and what is typed in it: the box takes the
+// board's id, and the card it shows, and its name being opened, follow
+function macMiniLanded(stand, real){
+  if (miniEls[stand] && !miniEls[real]){ miniEls[real] = miniEls[stand]; delete miniEls[stand]; }
+  // the list's order is kept under the new id, so a box that holds the caret is not moved
+  const list = document.querySelector("#magic2 .mlist");
+  if (list?.dataset.order) list.dataset.order = list.dataset.order.split(",").map(id => id === stand ? real : id).join(",");
+  if (miniId === stand) miniGo(real);
+  if (miniEditPending === stand) miniEditPending = real;
 }
 // a reload sends the cards still to be made again, once the first reading is drawn
 function macCreatesWake(){
@@ -13247,13 +13263,10 @@ function miniStep(dir, opts){
   if (miniId !== from) releaseHeldOrder();
 }
 let miniEditPending = null;   // name the card as soon as it has been drawn
-async function miniCreate(){
+function miniCreate(){
   if (!projectReady) return;
-  const r = await fetch("/create?project=facilitator&src=mac-small-card-key", { method: "POST" })
-    .then(x => x.json()).catch(() => null);
-  if (r?.id){ handMadeNote(r.id); miniGo(r.id); miniEditPending = r.id; handMadeMoved(); }
-  else createRefused(r);
-  poll();
+  // the card opens at once, as the large card's does (newCard)
+  newCard("facilitator", "mac-small-card-key", true);
 }
 // renaming in place, the same shape as the large card's: a click edits where you
 // click, arriving any other way selects the whole name, Enter drops into the
