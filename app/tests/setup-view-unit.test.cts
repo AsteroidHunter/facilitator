@@ -499,6 +499,8 @@ test("one opaque surface in both views, one bar width for the run, and nothing g
   assert.match(rule(".su-bar"), /width:min\(240px, 100%\); height:22px/);
   assert.match(rule(".su-bar"), /gap:3px/);
   assert.match(rule(".su-bar.busy i"), /animation:su-wave calc\(1\.6s \* var\(--t\)\)/, "no wave runs without a share");
+  assert.match(rule(".su-bar.busy i"), /animation-delay:calc\(\(var\(--n\) - 1 - var\(--i\)\)/, "the wave travels left to right, like the fill");
+  assert.match(rule(".su-bar.unpack i"), /animation-delay:calc\(\(var\(--n\) - 1 - var\(--i\)\)/, "the dip travels left to right too");
   assert.match(rule(".su-bar.unpack i"), /animation:su-dip/, "nothing moves while the copy unpacks");
   assert.match(rule(".su-veil.full .su-bar i"), /background:var\(--green\)/);
   assert.match(TOKENS, /\.su-bar\.busy i\{animation:su-wave calc\(1\.6s \* 2\.4\) ease-in-out infinite !important/, "the wave stops for reduced motion");
