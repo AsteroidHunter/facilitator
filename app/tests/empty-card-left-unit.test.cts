@@ -216,10 +216,11 @@ test("both pages leave at each move off a card and note each card they make by h
     assert.match(source, /handMadeView = \{\s*shown: /, `${name} says what is on screen`);
   }
   // a new card is noted at the press, under its stand-in's id, and again under the board's at landing
-  assert.match(body(board, "async function newCard(project, how){", "\n}\n"), /handMadeNote\(rec\.id\)/);
+  assert.match(body(board, "async function newCard(project, how, small = false){", "\n}\n"), /handMadeNote\(rec\.id\)/);
   assert.match(body(board, "function macCreateLanded(", "\n}\n"), /handMadeNote\(real\)/);
   assert.match(board, /standHooks\.drop = macDropCreate;/);
-  assert.match(body(board, "async function miniCreate(){", "\n}\n"), /handMadeNote\(r\.id\)/);
+  assert.match(body(board, "function miniCreate(){", "\n}\n"), /newCard\("facilitator", "mac-small-card-key", true\)/);
+  assert.match(body(board, "async function newCard(", "\n}\n"), /miniGo\(rec\.id\)[^]*handMadeMoved\(\)/);
   assert.match(body(board, "function miniStep(", "\nlet miniEditPending"), /handMadeMoved\(\)/);
   assert.match(body(phone, "function createCard(e){", "\n}\n"), /handMadeNote\(rec\.id\)/);
   assert.match(body(phone, "function landStand(op, rec, result){", "\n}\n"), /handMadeNote\(real\)/);
