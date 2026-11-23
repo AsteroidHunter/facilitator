@@ -1,8 +1,8 @@
 // Going home turns the Settings squid into the Settings gear, on the Mac and on the phone: the squid plays
 // its turn ("Catches the light", squid-spin.test.cts) and comes out of it as the gear the button had before
-// the squid replaced it, the swap made while the mark is side-on, and ten seconds later the gear fades back
-// into the squid by a crossfade in place. A second trip home (home, a project, home) while it is still the
-// gear starts the ten seconds over; once it is the squid again it flips into the gear again. Reduced motion
+// the squid replaced it, the swap made while the mark is side-on, and ten seconds after the reader LEAVES home the gear
+// fades back into the squid by a crossfade in place. No count runs while the reader is on home; coming back home within
+// the ten seconds cancels it, and the next leaving starts the full ten again; once it is the squid again it flips into the gear again. Reduced motion
 // has no turn: the two swap by the plain crossfade, with the same ten seconds. squidHome and the rest are
 // card-logic.js, run in a vm with a fake box, a fake gear drawing, a fake clock and a fake reduced-motion
 // setting; the drawn size and place of the gear against the squid, and its frames, were measured in a
@@ -80,7 +80,7 @@ function harness(opts: { reduced?: boolean; gear?: boolean } = {}) {
   vm.runInContext(LOGIC, context, { filename: "card-logic.js" });
   function get<T>(name: string): T { return vm.runInContext(name, context); }
   return {
-    squidSpin: get<() => void>("squidSpin"), squidHome: get<() => void>("squidHome"),
+    squidSpin: get<() => void>("squidSpin"), squidHome: get<() => void>("squidHome"), squidAway: get<() => void>("squidAway"),
     frames: get<(height: number) => { offset: number; transform: string }[]>("squidFrames"),
     swapMs: get<number>("SQUID_SWAP_MS"),
     played, ops, classes, mark, advance, clock, calm, drawn: () => drawn,
@@ -136,6 +136,7 @@ test("the gear is the squid's own box's: it is drawn once, in it, and turning ne
   h.squidHome();
   h.advance(400);
   h.played[1].finish();
+  h.squidAway();
   h.advance(TEN_SECONDS);
   assert.equal(h.isGear(), false);
   h.squidHome();
@@ -145,12 +146,25 @@ test("the gear is the squid's own box's: it is drawn once, in it, and turning ne
   assert.equal(h.played.length, 3, "each trip home while it is the squid plays one turn");
 });
 
-test("ten seconds after the turn the gear fades back into the squid by a crossfade, with no turn", () => {
+test("no countdown runs while the reader is on home: the gear stays a gear however long the reader stays", () => {
   const h = harness();
   opened(h);
   h.squidHome();
   h.advance(400);
   h.played[1].finish();
+  assert.equal(h.pending(), 0, "a timer runs on the home page");
+  h.advance(10 * TEN_SECONDS);
+  assert.equal(h.isGear(), true, "the gear went back to the squid while the reader was still on home");
+});
+
+test("ten seconds after the reader leaves home the gear fades back into the squid by a crossfade, with no turn", () => {
+  const h = harness();
+  opened(h);
+  h.squidHome();
+  h.advance(400);
+  h.played[1].finish();
+  h.advance(30000);   // a long stay on home
+  h.squidAway();
   const opsThen = h.ops.length;
   h.advance(TEN_SECONDS - 1);
   assert.equal(h.isGear(), true, "the gear went before its ten seconds were up");
@@ -162,20 +176,24 @@ test("ten seconds after the turn the gear fades back into the squid by a crossfa
   assert.equal(h.pending(), 0, "a timer was left running");
 });
 
-test("home, a project and home again while it is still the gear: it stays the gear and its ten seconds start over", () => {
+test("home, a project and home again inside the ten seconds: it stays the gear, and the next leaving starts the full ten", () => {
   const h = harness();
   opened(h);
   h.squidHome();
   h.advance(400);
   h.played[1].finish();
+  h.squidAway();   // to a project
   h.advance(6000);
-  h.squidHome();   // the second trip home, six seconds in
+  h.squidHome();   // back home six seconds in: the count is cancelled
   assert.equal(h.played.length, 2, "a mark that is still the gear was turned again");
-  assert.equal(h.isGear(), true);
+  assert.equal(h.pending(), 0, "the count was not cancelled by coming home");
+  h.advance(60000);
+  assert.equal(h.isGear(), true, "the gear went while the reader was home again");
+  h.squidAway();   // leaves again: the full ten seconds, not the four that were left
   h.advance(TEN_SECONDS - 1);
-  assert.equal(h.isGear(), true, "the first ten seconds were kept, not started over (the gear went at 16 seconds, not 10 after the second visit)");
+  assert.equal(h.isGear(), true, "the ten seconds were not started over from the full ten");
   h.advance(1);
-  assert.equal(h.isGear(), false, "the gear did not go ten seconds after the second visit");
+  assert.equal(h.isGear(), false, "the gear did not go ten seconds after the second leaving");
   assert.equal(h.pending(), 0);
   // once it is the squid again, the next trip home flips it into the gear again
   h.squidHome();
@@ -183,11 +201,12 @@ test("home, a project and home again while it is still the gear: it stays the ge
   h.advance(400);
   assert.equal(h.isGear(), true, "it did not flip into the gear again");
   h.played[2].finish();
+  h.squidAway();
   h.advance(TEN_SECONDS);
   assert.equal(h.isGear(), false);
 });
 
-test("going home again while the turn into the gear is still playing starts nothing over, and the ten seconds start when the turn ends", () => {
+test("going home again while the turn into the gear is still playing starts nothing over, and the ten seconds start only when the reader leaves", () => {
   const h = harness();
   opened(h);
   h.squidHome();
@@ -195,32 +214,50 @@ test("going home again while the turn into the gear is still playing starts noth
   h.squidHome();
   h.squidHome();
   assert.equal(h.played.length, 2, "a turn that was playing was started over");
-  assert.equal(h.pending(), 1, "only the swap should be waiting, no ten seconds yet");
+  assert.equal(h.pending(), 1, "only the swap should be waiting, no ten seconds");
   h.advance(300);
   assert.equal(h.isGear(), true);
   h.advance(5000);   // the turn is long over on a real page, but this one has not been told it finished
   assert.equal(h.isGear(), true, "the gear went before the turn was over");
   h.played[1].finish();
+  h.advance(5 * TEN_SECONDS);
+  assert.equal(h.isGear(), true, "a count ran while the reader was on home");
+  h.squidAway();
   h.advance(TEN_SECONDS - 1);
-  assert.equal(h.isGear(), true, "the ten seconds did not start when the turn ended");
+  assert.equal(h.isGear(), true, "the ten seconds did not start on leaving");
   h.advance(1);
   assert.equal(h.isGear(), false);
 });
 
-test("leaving home cuts nothing short: nothing in the page's code is told, and the ten seconds run on", () => {
-  // the pages call squidHome from the press that comes to home and from nothing else (squid-spin.test.cts);
-  // card-logic.js has no way to be told home was left
-  assert.doesNotMatch(LOGIC, /function squidLeave|function squidAway|squidLeave\(|squidAway\(/);
+test("leaving home while the turn into the gear still plays: the ten seconds start when the turn lands", () => {
   const h = harness();
   opened(h);
   h.squidHome();
+  h.advance(100);
+  h.squidAway();   // the reader leaves home before the turn is over
+  assert.equal(h.pending(), 1, "only the swap should be waiting");
   h.advance(400);
   h.played[1].finish();
-  // the person goes to a project (the pages do not call the logic) and reads for 9.9 seconds
-  h.advance(9900);
-  assert.equal(h.isGear(), true, "the gear went before its ten seconds were up");
-  h.advance(100);
+  assert.equal(h.isGear(), true);
+  h.advance(TEN_SECONDS - 1);
+  assert.equal(h.isGear(), true);
+  h.advance(1);
   assert.equal(h.isGear(), false);
+});
+
+test("leaving when the mark is the squid, or twice, changes nothing", () => {
+  const h = harness();
+  opened(h);
+  h.squidAway();
+  assert.equal(h.pending(), 0);
+  h.squidHome();
+  h.advance(400);
+  h.played[1].finish();
+  h.squidAway();
+  h.advance(4000);
+  h.squidAway();   // a second leave must not restart the ten seconds
+  h.advance(TEN_SECONDS - 4000);
+  assert.equal(h.isGear(), false, "a second leave restarted the count");
 });
 
 test("reduced motion: no turn, the squid and the gear swap by the plain crossfade, and the gear goes back after ten seconds", () => {
@@ -233,15 +270,22 @@ test("reduced motion: no turn, the squid and the gear swap by the plain crossfad
   assert.deepEqual(h.classOps(), ["+gear"], "the reduced-motion swap is not a plain crossfade (a class change the sheet fades): " + h.ops);
   // the gear was drawn and styled (at opacity 0) before the class came, or there is nothing for the fade to start from
   assert.deepEqual(h.ops, ["flush", "+gear"], "the gear's drawing was not styled before it was shown");
+  h.advance(5 * TEN_SECONDS);
+  assert.equal(h.isGear(), true, "reduced motion: a count ran on home");
+  h.squidAway();
   h.advance(TEN_SECONDS - 1);
   assert.equal(h.isGear(), true);
   h.advance(1);
   assert.equal(h.isGear(), false, "the gear did not fade back after ten seconds");
   assert.deepEqual(h.classOps(), ["+gear", "-gear"]);
-  // a trip home while it is the gear restarts the ten seconds under reduced motion too
+  // home, a project, home while it is the gear cancels the count under reduced motion too, and leaving starts the full ten
   h.squidHome();
+  h.squidAway();
   h.advance(7000);
   h.squidHome();
+  h.advance(TEN_SECONDS);
+  assert.equal(h.isGear(), true, "reduced motion: coming home did not cancel the count");
+  h.squidAway();
   h.advance(TEN_SECONDS - 1);
   assert.equal(h.isGear(), true, "the ten seconds were not started over");
   h.advance(1);
@@ -257,8 +301,9 @@ test("reduced motion asked for while the turn into the gear plays: the turn stop
   h.ask(true);
   assert.equal(h.played[1].cancelled, 1, "the turn went on");
   assert.equal(h.isGear(), true, "the gear did not come when the turn was stopped");
-  assert.equal(h.pending(), 1, "only the ten seconds should be waiting: the swap that was to be a cut is gone");
+  assert.equal(h.pending(), 0, "nothing should be waiting while the reader is on home: the swap that was to be a cut is gone");
   assert.ok(!h.ops.includes("+gearsnap"), "a cut was made for a turn that was stopped");
+  h.squidAway();
   h.advance(TEN_SECONDS - 1);
   assert.equal(h.isGear(), true);
   h.advance(1);
@@ -273,6 +318,7 @@ test("reduced motion asked for after the gear is up changes nothing on the way b
   h.played[1].finish();
   h.ask(true);
   assert.equal(h.isGear(), true);
+  h.squidAway();
   h.advance(TEN_SECONDS);
   assert.equal(h.isGear(), false);
 });
@@ -304,6 +350,8 @@ test("home pressed while the opening turn plays: the turn is not started over an
   h.played[0].finish();
   assert.equal(h.isGear(), true, "the gear did not come when the opening turn was over");
   assert.ok(!h.ops.includes("+gearsnap"));
+  assert.equal(h.pending(), 0, "a count runs on home");
+  h.squidAway();
   h.advance(TEN_SECONDS - 1);
   assert.equal(h.isGear(), true);
   h.advance(1);
@@ -341,12 +389,15 @@ test("each page holds its own old gear drawing in a template, outside the button
   }
   assert.match(BOARD, /viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"/);
   assert.match(PHONE, /viewBox="1.14 1.14 21.72 21.72" fill="none" stroke="currentColor" stroke-width="1.6"/);
-  // the sheet: the gear fills the squid's box and sits over the squid; .gear shows it and hides the squid
+  // the sheet: the gear is centred in the squid's box at the page's size and sits over the squid; .gear shows it and hides the squid
   assert.match(TOKENS, /#setbtn \.squidmark\{position:relative\}/);
-  assert.match(TOKENS, /#setbtn \.squidmark \.gearmark\{position:absolute; left:0; top:0; display:block; width:100%; height:100%;\n\s+opacity:0; transition:opacity \.6s var\(--gentle\)\}/);
+  assert.match(TOKENS, /#setbtn \.squidmark \.gearmark\{position:absolute; left:50%; top:50%; display:block; width:var\(--gear-ink\); height:var\(--gear-ink\);\n\s+margin:calc\(var\(--gear-ink\) \/ -2\) 0 0 calc\(var\(--gear-ink\) \/ -2\); opacity:0; transition:opacity \.6s var\(--gentle\)\}/);
   assert.match(TOKENS, /#setbtn \.squidmark\.gear img\{opacity:0\}\n#setbtn \.squidmark\.gear \.gearmark\{opacity:1\}/);
   assert.match(TOKENS, /#setbtn \.squidmark\.gearsnap img, #setbtn \.squidmark\.gearsnap \.gearmark\{transition:none\}/);
   assert.doesNotMatch(TOKENS, /squid-spin|rotateY/);
+  // the gear's drawn size is each page's own: the icons beside it (12.5 px on the Mac, 14.3 on the phone)
+  assert.match(BOARD, /#setbtn\{--gear-ink:12\.55px\}/);
+  assert.match(PHONE, /#dock #setbtn\{--gear-ink:calc\(14\.57 \* var\(--u\)\)\}/);
   // both pages stop every transition under reduced motion (`*{transition:none !important}`); the crossfade is let through
   assert.match(BOARD, /@media \(prefers-reduced-motion: reduce\)\{ \*\{animation:none !important; transition:none !important\} \}/);
   assert.match(PHONE, /\*, \*::before, \*::after\{animation:none !important; transition:none !important\}/);
@@ -362,4 +413,12 @@ test("the gear is the logic's alone to show: no page names the gear classes, and
   const section = LOGIC.slice(LOGIC.indexOf("// ---- the squid becoming the gear on going home"));
   assert.doesNotMatch(section, /addEventListener\("(click|pointerdown|pointerup)"/, "the squid's code added a press of its own");
   assert.equal([...section.matchAll(/\.animate\(/g)].length, 0, "the gear's code turns something of its own");
+});
+
+test("each page tells the logic home was left from setHome, on leaving only", () => {
+  for (const [name, page] of [["index.html", BOARD], ["m.html", PHONE]] as const) {
+    const fn = /function setHome\([^)]*\)\{[^]*?\n\}\n/.exec(page)![0];
+    assert.match(fn, /homeOpen = !!on;\n\s+if \(!homeOpen\) squidAway\(\);/, `${name}'s setHome does not tell the logic home was left`);
+    assert.equal([...page.matchAll(/\bsquidAway\(\)/g)].length, 1, `${name} calls squidAway from more places than setHome`);
+  }
 });

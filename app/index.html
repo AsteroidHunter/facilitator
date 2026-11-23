@@ -104,6 +104,7 @@
   .squidmark img{display:block; width:108.95%; max-width:none; height:auto; margin:-5.83% 0 0 -4.48%}
   /* the squid stands in a glass circle at the bar's right end (the bar's
      glass), mirroring the house at its left end */
+  #setbtn{--gear-ink:12.55px}   /* the gear's drawn width: the 12.5px the top right icons are drawn at */
   #setbtn, #feedbackbtn{display:flex; align-items:center; padding:2px; flex:none;
     color:var(--sub); cursor:pointer; transition:color .2s}
 
@@ -6471,6 +6472,7 @@ document.addEventListener("visibilitychange", homeWake);
 function setHome(on){
   boardFadeStop();   // home has its own fade, and a board crossing to another project gives way to it
   homeOpen = !!on;
+  if (!homeOpen) squidAway();   // the Settings gear's ten seconds start on leaving home (squidAway, card-logic.js)
   try {
     if (homeOpen) localStorage.setItem(HOME_KEY, "1");
     else localStorage.removeItem(HOME_KEY);

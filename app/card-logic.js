@@ -16458,11 +16458,11 @@ function squidSpin(){
 // the mark is side-on (SQUID_SWAP_MS, from squidAt, so it follows the motion), so it reads as the
 // squid flipping into the gear. The gear is drawn in the squid's own box, so it is the squid's
 // size, centred where the squid sits, in the same glass, and it turns with the squid. Ten seconds
-// after the turn it fades back into the squid by a crossfade in place, with no turn. Each page
+// after home is left it fades back into the squid by a crossfade in place, with no turn; no count runs while the reader is on home, and coming back home cancels it. Each page
 // holds its own drawing of the gear in a template (#gearmark), which is put in the squid's box
 // the first time it is wanted; a page with none keeps the squid, as it was. Reduced motion has no
 // turn: the squid and the gear swap by the same crossfade, and the ten seconds are the same.
-const SQUID_GEAR_MS = 10000;   // how long the gear stays, from the end of the turn, before it fades back
+const SQUID_GEAR_MS = 10000;   // how long the gear stays, from the moment home is left, before it fades back
 // the last moment the squid is side-on: its angle a quarter-turn short of where it ends (720)
 const SQUID_SWAP_MS = (() => {
   const side = squidAt(1).turn - 90;
@@ -16470,6 +16470,7 @@ const SQUID_SWAP_MS = (() => {
   for (let i = 0; i < 40; i++){ const mid = (lo + hi) / 2; if (squidAt(mid).turn < side) lo = mid; else hi = mid; }
   return Math.round(hi * SQUID_SPIN_MS);
 })();
+let squidOnHome = false;   // the person is on the home page, so no ten seconds run
 let squidGear = false;   // the Settings mark is the gear, or is turning into it
 let squidGearMark = null;   // the squid's box the gear was put in
 let squidSwapWhenSideOn = null;   // the swap that is waiting for the side-on moment
@@ -16494,12 +16495,22 @@ function squidShow(mark, gear, instant){
 }
 // the ten seconds, from now: a call again starts them over
 function squidHold(){
-  if (squidBack) clearTimeout(squidBack);
+  squidUnhold();
   squidBack = setTimeout(() => {
     squidBack = null;
     squidGear = false;
     if (squidGearMark) squidShow(squidGearMark, false, false);
   }, SQUID_GEAR_MS);
+}
+function squidUnhold(){
+  if (squidBack){ clearTimeout(squidBack); squidBack = null; }
+}
+// home was left (to a project): the ten seconds start, from the full ten, if the mark is the gear and
+// its turn is over; a turn still playing starts them when it lands (squidLand)
+function squidAway(){
+  if (!squidOnHome) return;
+  squidOnHome = false;
+  if (squidGear && !squidTurning()) squidHold();
 }
 // a turn is over (it ended, or reduced motion stopped it): a swap still waiting for the side-on
 // moment will not be made, and a mark that is meant to be the gear is made so by the crossfade
@@ -16508,19 +16519,20 @@ function squidLand(mark){
   if (squidSwapWhenSideOn){ clearTimeout(squidSwapWhenSideOn); squidSwapWhenSideOn = null; }
   if (!squidGear) return;
   squidShow(mark, true, false);
-  squidHold();
+  if (!squidOnHome) squidHold();
 }
 // the same turn, once, each time the person switches to the home page: the Mac's home button or its
 // key, and the phone's house row or its key (each page calls it from the press, after setHome, so a
 // page that opens on home, or is put back on it, is not a switch). before the board has been shown
 // (squidSpin not yet called) it does nothing, so a board that opens on home turns once, as the
 // opening turn; and a turn that is still playing is left to finish, never started over.
-// the squid comes out of the turn as the gear and stays it ten seconds. a mark that is still the gear
-// stays it (no turn) and its ten seconds start over; a turn that is playing (the opening one) ends
+// the squid comes out of the turn as the gear and stays it while the reader is home, and ten seconds after the reader
+// leaves (squidAway). a mark that is still the gear stays it (no turn) and a count that was running is cancelled; a turn that is playing (the opening one) ends
 // with the gear faded in
 function squidHome(){
   if (!squidSpun) return;
-  if (squidGear){ if (!squidTurning()) squidHold(); return; }
+  squidOnHome = true;
+  if (squidGear){ squidUnhold(); return; }
   const mark = squidMark();
   const gear = !!mark && squidGearDrawn(mark);
   if (squidTurning()){ if (gear) squidGear = true; return; }
@@ -16528,5 +16540,4 @@ function squidHome(){
   if (gear) squidGear = true;
   if (squidPlay(mark, squidCalm(), gear) || !gear) return;
   squidShow(mark, true, false);
-  squidHold();
 }
