@@ -64,7 +64,7 @@ function page(): PhoneBoxCloseReadingPage{
     window: {}, phoneDeveloperMode: false,
     tracePhone: () => ({}), endPhoneTrace(){}, noteDoing(){}, askIds: () => [], reconcileOps(){},
     validateProjects(){}, holdFlags: s => s, apply(){}, renderTickets(){}, syncSelectedHistory(){},
-    withStands: boxes => boxes,   // no new card waits for the board here (new-card-instant.test.cts)
+    withStands: (boxes: unknown[]) => boxes,   // no new card waits for the board here (new-card-instant.test.cts)
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, wakeOps(){},
     phoneMagicOff(){},
     // the cover over a board that is restarting or a page reloading onto new files (restartCover,

@@ -2916,7 +2916,10 @@ function rowMarks(b: HostBox, s: string, busy: boolean){
          (b.standIn === "pending" ? ROW_PEND : b.standIn === "failed" ? ROW_FAIL : 0);
 }
 function setRowMarks(row: Element, marks: number){
+  const stood = row.classList.contains("pendc") || row.classList.contains("failc");
   for (let i = 0; i < ROW_MARKS.length; i++) row.classList.toggle(ROW_MARKS[i], (marks & (1 << i)) !== 0);
+  // the ring or the red arrow of a card the board has not made, and gone once it is: only such a row is looked into
+  if (!stood && !(marks & (ROW_PEND | ROW_FAIL))) return;
   const meta = row.querySelector(".tmeta");
   if (meta) standMark(meta, marks & ROW_PEND ? "ring" : marks & ROW_FAIL ? "fail" : "");
 }
