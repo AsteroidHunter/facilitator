@@ -5447,7 +5447,7 @@ class _Helper(Orchestrator):
 
     def _refuse(self, request):
         """A request for the person's OK comes to a helper, which has no card and no one to ask: it is answered at
-        once with its reject_once option, or the session is cancelled when it has none. The log names the step;
+        once with its reject_once option, or the session is cancelled when it has none. The log names the step, masked;
         nothing is posted."""
         option = next((one for one in request.options if one.get("kind") == "reject_once"), None)
         try:
@@ -5458,7 +5458,7 @@ class _Helper(Orchestrator):
         except acp.AcpError:
             pass
         self.owner.note("refused a request for an OK from the helper agent of lane %s (%s): no one can answer it there"
-                        % (self.lane, request.title or "a step"))
+                        % (self.lane, acp.masked(request.title, BLOCK_SHOWN) or "a step"))
 
     def _open(self, table, start=None):
         """Start the program and initialize it, recording its program in the lane's pid fields. Raises Refusal when it

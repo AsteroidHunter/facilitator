@@ -245,6 +245,8 @@ import subprocess
 import threading
 import time
 
+import steps
+
 PROTOCOL = 1
 CLIENT_NAME = "facilitator-operator"
 CLIENT_VERSION = "0"
@@ -258,6 +260,7 @@ STDERR_KEPT = 4000      # characters of the program's standard error kept
 STDERR_SHOWN = 400      # and the most of them a message carries
 TITLE_SHOWN = 300       # characters of a step's title that are kept, the rest marked cut
 REASON_SHOWN = 200      # characters of the reason auto mode gave for blocking a step
+COMMAND_KEPT = 8000     # characters of a step's command that are kept whole (the record says when it went on)
 CALLS_KEPT = 500        # tool calls whose titles, and blocked steps whose ids, are remembered
 PICK_UP_SECONDS = 120   # how long session/resume or session/load may take
 NOT_FOUND = -32002      # ACP's Resource not found: the agent's answer for a session it does not know
@@ -973,9 +976,55 @@ def review_blocked(update):
             and isinstance(ident, str) and ident.startswith(REVIEW))
 
 
-def review_parts(update):
+def call_facts(update):
+    """What one tool call update tells of the call: {raw (the command in
+    rawInput.command), title (the call's title, as sent), name (the agent's
+    description, rawInput.description, else _meta.jetbrains.air.commandTitle),
+    tool (_meta.claudeCode.toolName, else the kind)}, each None when the update
+    has none."""
+    raw = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
+    meta = update.get("_meta") if isinstance(update.get("_meta"), dict) else {}
+    air = meta.get("jetbrains") if isinstance(meta.get("jetbrains"), dict) else {}
+    air = air.get("air") if isinstance(air.get("air"), dict) else {}
+
+    def text(value):
+        return value if isinstance(value, str) and value.strip() else None
+    return {"raw": text(raw.get("command")), "title": text(update.get("title")),
+            "name": text(raw.get("description")) or text(air.get("commandTitle")), "tool": call_tool(update) or None}
+
+
+def _remember(calls, ident, facts):
+    """Put what an update told of call ident into calls: a field the update
+    lacks keeps what an earlier update gave, so a later update with no command
+    never loses the first's."""
+    seen = calls.get(ident)
+    if seen is None:
+        seen = calls[ident] = {"raw": None, "title": None, "name": None, "tool": None}
+    for key, value in facts.items():
+        if value:
+            seen[key] = value
+    _trim(calls)
+    return seen
+
+
+def waiting_reason(params):
+    """The words after "Reason: " in a request's _meta.jetbrains.air.permission.description (on
+    the request or on its tool call), or None."""
+    call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+    for holder in (params, call):
+        meta = holder.get("_meta") if isinstance(holder.get("_meta"), dict) else {}
+        air = meta.get("jetbrains") if isinstance(meta.get("jetbrains"), dict) else {}
+        air = air.get("air") if isinstance(air.get("air"), dict) else {}
+        permission = air.get("permission") if isinstance(air.get("permission"), dict) else {}
+        said = permission.get("description")
+        if isinstance(said, str) and "Reason: " in said:
+            return said.split("Reason: ", 1)[1].strip() or None
+    return None
+
+
+def review_parts(update, most=TITLE_SHOWN):
     """(the step, the reason) a Codex review's text names on its "Action:" and
-    "Rationale:" lines, each on one line and cut, or None for one it does not
+    "Rationale:" lines, each on one line, masked and then cut, or None for one it does not
     name. A command's step is the command, without the word Codex puts before
     it. The reason is the review's last line and may run on past it."""
     action = reason = None
@@ -994,8 +1043,8 @@ def review_parts(update):
                         break
             elif line.startswith(REVIEW_REASON) and reason is None:
                 reason = " ".join([line[len(REVIEW_REASON):]] + lines[n + 1:])
-    action = one_line(action, TITLE_SHOWN) if action and action.strip() else None
-    reason = one_line(reason, REASON_SHOWN).rstrip(".") if reason and reason.strip() else None
+    action = (steps.line_of(action, most) if most else action.strip()) if action and action.strip() else None
+    reason = steps.line_of(reason, REASON_SHOWN).rstrip(".") if reason and reason.strip() else None
     return action, reason
 
 
@@ -1005,7 +1054,7 @@ def denied_reason(update):
         inner = item.get("content") if isinstance(item, dict) else None
         text = inner.get("text") if isinstance(inner, dict) else None
         if isinstance(text, str) and text.startswith(DENIED):
-            reason = one_line(text[len(DENIED):], REASON_SHOWN).rstrip(".")
+            reason = steps.line_of(text[len(DENIED):], REASON_SHOWN).rstrip(".")
             return reason or None
     return None
 
@@ -1220,18 +1269,27 @@ class Cycle(Turn):
 class Request:
     """A permission request the agent waits on (session/request_permission): its
     JSON-RPC id, the tool call it is about, that call's title on one line (cut
-    to TITLE_SHOWN), the options it offers in the agent's order (each with its
+    to TITLE_SHOWN), step (the whole step it asks for, a steps.record with
+    state "waiting"), the options it offers in the agent's order (each with its
     optionId, name and kind), turn, the oldest open turn when it came (None
     when none was), and worker, the worker whose step it is, when a worker
     asks (see the top of this file), else None. done is set once it is no
     longer open, and ended says how: "answered", "cancelled", "withdrawn" (by
     the agent) or "ended" (its program ended)."""
 
-    def __init__(self, ident, params, turn, worker=None):
+    def __init__(self, ident, params, turn, worker=None, remembered=None):
         self.id = ident
         self.session_id = params.get("sessionId")
         call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
-        self.title = one_line(call.get("title"), TITLE_SHOWN)
+        self.title = steps.line_of(call.get("title"), TITLE_SHOWN)       # masked, then cut: the ask's words and the log
+        # the whole step, as the board keeps one: from the call the client remembered under the request's
+        # toolCallId, a field it lacks from the request's own toolCall (which for an AIR client carries no tool name)
+        own, held = call_facts(call), remembered or {}
+        facts = {key: held.get(key) or own.get(key) for key in own}
+        command, cut = steps.command_of(facts["raw"] or facts["title"] or "", COMMAND_KEPT)
+        called = call.get("toolCallId")
+        self.step = steps.record(called if isinstance(called, str) and called else str(ident), command,
+                                 facts["name"], facts["tool"], waiting_reason(params), "waiting", cut)
         self.options = [o for o in params.get("options") or []
                         if isinstance(o, dict) and isinstance(o.get("optionId"), str) and o["optionId"]]
         self.turn = turn
@@ -1302,6 +1360,7 @@ class Client:
         self._untold = []                   # requests not handed to on_permission yet, oldest first
         self._telling = False
         self._titles = {}                   # tool call id -> its title, the newest CALLS_KEPT
+        self._calls = {}                    # tool call id -> what its updates told (call_facts), the newest CALLS_KEPT
         self._blocked = {}                  # tool call id -> its blocked step, the newest CALLS_KEPT
         self._tags = {}                     # tool call id, or "thread " and a subagent's thread id -> the tag of
                                             # the turn the call was started in, the newest CALLS_KEPT
@@ -1546,21 +1605,28 @@ class Client:
                     pass
 
     def _step(self, update):
-        """A new blocked step this update reports ({id, title, reason}), or None.
-        Every tool call's title is remembered on the way, and a step seen before
-        only gets the reason it lacked."""
+        """A new blocked step this update reports ({id, title, reason} and the
+        whole step, steps.record's name, command, tool and state "carried"), or
+        None. Every tool call's title, command, description and tool are
+        remembered on the way, and a step seen before only gets the reason it
+        lacked."""
         ident = update.get("toolCallId")
         if not isinstance(ident, str) or not ident:
             return None
         with self._lock:
-            if update.get("sessionUpdate") in ("tool_call", "tool_call_update") and update.get("title"):
-                self._titles[ident] = one_line(update["title"], TITLE_SHOWN)
-                _trim(self._titles)
+            if update.get("sessionUpdate") in ("tool_call", "tool_call_update"):
+                if update.get("title"):
+                    self._titles[ident] = steps.line_of(update["title"], TITLE_SHOWN)      # masked, then cut
+                    _trim(self._titles)
+                if not ident.startswith(REVIEW):
+                    _remember(self._calls, ident, call_facts(update))
             if review_blocked(update):
                 if ident in self._blocked:
                     return None
                 title, reason = review_parts(update)
-                step = self._blocked[ident] = {"id": ident, "title": title or "", "reason": reason}
+                full, _ = review_parts(update, None)
+                step = self._blocked[ident] = self._whole(
+                    ident, title or "", reason, {"raw": full, "title": None, "name": None, "tool": call_tool(update) or None})
                 _trim(self._blocked)
                 return step
             if not auto_blocked(update):
@@ -1569,11 +1635,19 @@ class Client:
             seen = self._blocked.get(ident)
             if seen is not None:
                 if reason and not seen["reason"]:
-                    seen["reason"] = reason
+                    seen["reason"] = steps.mask_secrets(reason)
                 return None
-            step = self._blocked[ident] = {"id": ident, "title": self._titles.get(ident, ""), "reason": reason}
+            step = self._blocked[ident] = self._whole(ident, self._titles.get(ident, ""), reason,
+                                                      self._calls.get(ident) or {})
             _trim(self._blocked)
             return step
+
+    @staticmethod
+    def _whole(ident, title, reason, facts):
+        """A blocked step: the line's {id, title, reason}, with the whole step beside them."""
+        command, cut = steps.command_of(facts.get("raw") or facts.get("title") or title, COMMAND_KEPT)
+        one = steps.record(ident, command, facts.get("name"), facts.get("tool"), reason, "carried", cut)
+        return dict(one, title=steps.mask_secrets(title))
 
     def _seen(self, update):
         """An update of the session: the quiet's clock starts again, a tool
@@ -2436,7 +2510,9 @@ class Client:
         # a client the agent tells the call's subagent in the request itself is told so; another holds it
         worker = self._worker_of(parent_stamp(call)) if parent_stamp(call) else self._worker_of(called)
         with self._lock:
-            request = Request(message["id"], params, self._taken_in(), worker)
+            # an id that is not text finds no remembered call (a list or an object cannot be looked up)
+            remembered = self._calls.get(called) if isinstance(called, str) and called else None
+            request = Request(message["id"], params, self._taken_in(), worker, remembered)
             # Claude Code said it waits for an OK since the last request closed: this is the one it waits on
             request.confirmed = self._state == REQUIRES_ACTION and self._state_at == self._answered
             if request.options:
@@ -2468,7 +2544,7 @@ class Client:
                 pass
 
     def title(self, ident):
-        """The title the agent last gave the tool call ident, on one line and cut, or ''."""
+        """The title the agent last gave the tool call ident, on one line, masked and cut, or ''."""
         with self._lock:
             return self._titles.get(ident, "")
 

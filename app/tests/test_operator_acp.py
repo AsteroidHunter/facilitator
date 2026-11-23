@@ -70,6 +70,12 @@ of the board on a free port in a /tmp folder, never 8877.
             landed in, so the operator tells the agent once when no line of
             the claim did, and a request for an OK always brings its card back
             to Doing
+  steps     a blocked step and a request keep the whole step (steps.record): the full
+            command (up to COMMAND_KEPT, then marked cut, secrets masked), the agent's
+            description from rawInput or the AIR command title, the tool, the reason; a
+            later update lacking a field never loses what an earlier one gave; a request
+            takes the remembered call's, else its own toolCall's, and its reason from
+            _meta.jetbrains.air.permission.description
   prompt    a reminder or follow-up that went off on the card is in the
             agent's prompt, marked as the board's, with its line, its words
             and its details, after the person's words when there are any;
@@ -1396,6 +1402,206 @@ FOLLOW_UP = {"from": "reminder", "id": "r9", "due": "2026-11-05T11:00:00-08:00",
              "ts": 1793127600.0}
 
 
+class WholeStep(unittest.TestCase):
+    """The step as data (steps.record), fed the messages the Claude and Codex agents send, with no program."""
+
+    def setUp(self):
+        self.steps, self.asked = [], []
+        self.client = acp.Client(["x"], "/", on_permission=self.asked.append, on_blocked=self.steps.append)
+        self.client.session_id = "s1"
+        self.client._send = lambda message: None
+
+    def update(self, **update):
+        self.client._dispatch({"jsonrpc": "2.0", "method": "session/update",
+                               "params": {"sessionId": "s1", "update": update}})
+
+    def call(self, ident, title="Bash", command=None, description=None, tool="Bash", air=None, **more):
+        raw = {}
+        if command is not None:
+            raw["command"] = command
+        if description is not None:
+            raw["description"] = description
+        meta = {"claudeCode": {"toolName": tool}}
+        if air:
+            meta["jetbrains"] = {"air": air}
+        self.update(sessionUpdate="tool_call", toolCallId=ident, title=title, status="pending", kind="execute",
+                    rawInput=raw, _meta=meta, **more)
+
+    def block(self, ident, reason="Risky"):
+        self.update(sessionUpdate="tool_call_update", toolCallId=ident, status="failed",
+                    content=[{"type": "content", "content": {"type": "text", "text": "Permission denied: " + reason}}],
+                    _meta={"claudeCode": {"toolResponse": {"decisionReasonType": "classifier"}}})
+
+    def request(self, ident, call, options=None, **params):
+        options = options or [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]
+        self.client._dispatch({"jsonrpc": "2.0", "id": ident, "method": "session/request_permission",
+                               "params": dict({"sessionId": "s1", "toolCall": call, "options": options}, **params)})
+        self.assertTrue(until(lambda: any(r.id == ident for r in self.asked), 5))
+        return [r for r in self.asked if r.id == ident][0]
+
+    def test_a_long_command_is_kept_whole_with_its_description_and_tool(self):
+        command = "for i in $(seq 1 100); do echo line-%d; done; " % 7 + "echo " + "x" * 1200
+        self.assertGreater(len(command), 1200)
+        self.call("c1", title=command, command=command, description="Echo some lines")
+        self.block("c1")
+        (step,) = self.steps
+        self.assertEqual((step["command"], step["name"], step["tool"], step["state"], step["reason"]),
+                         (command, "Echo some lines", "Bash", "carried", "Risky"))
+        self.assertNotIn("cut", step)
+        self.assertEqual(step["title"], " ".join(command.split())[:299] + "\u2026")     # the old line is as before
+
+    def test_the_description_comes_from_the_air_command_title_when_rawinput_has_none(self):
+        self.call("c1", command="ls", air={"commandTitle": "List the folder"})
+        self.block("c1")
+        self.assertEqual(self.steps[0]["name"], "List the folder")
+        self.call("c2", command="ls", description="From rawInput", air={"commandTitle": "From the title"})
+        self.block("c2")
+        self.assertEqual(self.steps[1]["name"], "From rawInput")
+
+    def test_the_first_of_two_updates_is_not_lost_when_the_second_lacks_a_field(self):
+        self.call("c1", title="Bash", command="rm -rf build", description="Clear the build")
+        self.update(sessionUpdate="tool_call_update", toolCallId="c1", status="in_progress", title="Terminal")
+        self.block("c1")
+        step = self.steps[0]
+        self.assertEqual((step["command"], step["name"], step["tool"]), ("rm -rf build", "Clear the build", "Bash"))
+        # a later update that does carry a field replaces the earlier one
+        self.call("c2", title="npm i", command=None)
+        self.update(sessionUpdate="tool_call_update", toolCallId="c2", rawInput={"command": "npm install"})
+        self.block("c2")
+        self.assertEqual(self.steps[1]["command"], "npm install")
+
+    def test_other_tools_use_the_call_title_as_the_command(self):
+        self.update(sessionUpdate="tool_call", toolCallId="w1", title="Fetch https://example.com/page", status="pending",
+                    kind="fetch", rawInput={"url": "https://example.com/page"}, _meta={"claudeCode": {"toolName": "WebFetch"}})
+        self.update(sessionUpdate="tool_call", toolCallId="a1", title="Research the parser", status="pending",
+                    kind="think", rawInput={"description": "Research the parser"}, _meta={"claudeCode": {"toolName": "Agent"}})
+        self.block("w1")
+        self.block("a1")
+        web, agent = self.steps
+        self.assertEqual((web["tool"], web["command"], web["name"]), ("WebFetch", "Fetch https://example.com/page", None))
+        self.assertEqual((agent["tool"], agent["command"], agent["name"]), ("Agent", "Research the parser", "Research the parser"))
+
+    def test_the_tool_is_the_kind_when_there_is_no_tool_name(self):
+        self.update(sessionUpdate="tool_call", toolCallId="k1", title="ls", status="pending", kind="execute")
+        self.block("k1")
+        self.assertEqual(self.steps[0]["tool"], "execute")
+
+    def test_a_codex_review_step_has_no_name_and_its_command_whole(self):
+        long = "python3 -c '" + "print(1);" * 120 + "'"
+        update = {"sessionUpdate": "tool_call_update", "toolCallId": "guardian_assessment:r1", "status": "failed",
+                  "content": [{"type": "content", "content": {"type": "text", "text":
+                               "Auto review denied\nAction: shell " + long + "\nRationale: It sends data out."}}]}
+        self.update(**update)
+        (step,) = self.steps
+        self.assertEqual((step["command"], step["name"], step["reason"], step["state"]),
+                         (long, None, "It sends data out", "carried"))
+        self.assertEqual(len(step["title"]), acp.TITLE_SHOWN)
+
+    def test_a_request_takes_its_step_from_the_remembered_call(self):
+        self.call("c1", title="ls", command="ls -la ~", description="List home", tool="Bash")
+        request = self.request(1, {"toolCallId": "c1", "title": "ls", "rawInput": {"command": "other"}})
+        self.assertEqual(request.step, {"id": "c1", "name": "List home", "command": "ls -la ~", "tool": "Bash",
+                                        "reason": None, "state": "waiting"})
+
+    def test_a_request_takes_its_step_from_its_own_tool_call_when_none_is_remembered(self):
+        request = self.request(2, {"toolCallId": "unseen", "title": "rm x", "rawInput": {"command": "rm -rf x",
+                                                                                     "description": "Remove x"},
+                                   "kind": "execute"})
+        self.assertEqual((request.step["id"], request.step["command"], request.step["name"], request.step["tool"]),
+                         ("unseen", "rm -rf x", "Remove x", "execute"))
+
+    def test_a_request_with_no_tool_name_takes_the_remembered_calls(self):
+        self.call("c1", command="make", tool="Monitor")
+        request = self.request(3, {"toolCallId": "c1", "title": "make", "rawInput": {"command": "make"},
+                                   "_meta": {"jetbrains": {"air": {"commandTitle": "Build"}}}})
+        self.assertEqual((request.step["tool"], request.step["command"]), ("Monitor", "make"))
+        # and the request's own call has the AIR title when the remembered call had none
+        self.assertEqual(request.step["name"], "Build")
+
+    def test_a_requests_reason_comes_from_the_air_permission_description(self):
+        # the adapter (claude-agent-acp) puts the request's _meta on the request, beside toolCall, not inside it
+        meta = {"jetbrains": {"air": {"permission": {"description": "Run a command. Reason: It writes outside the project."}}}}
+        request = self.request(4, {"toolCallId": "r1", "title": "touch /etc/x", "rawInput": {"command": "touch /etc/x"}},
+                               _meta=meta)
+        self.assertEqual(request.step["reason"], "It writes outside the project.")
+        other = self.request(5, {"toolCallId": "r2", "title": "ls"}, _meta={"jetbrains": {"air": {
+            "permission": {"description": "No reason here"}}}})
+        self.assertIsNone(other.step["reason"])
+        self.assertIsNone(self.request(8, {"toolCallId": "r3", "title": "ls"}).step["reason"])
+
+    def test_a_tool_call_id_that_is_not_text_is_still_asked(self):
+        for number, ident in enumerate((["c1"], {"a": 1}, 7, None, "", True), start=60):
+            request = self.request(number, {"toolCallId": ident, "title": "ls -la", "rawInput": {"command": "ls -la"}})
+            self.assertEqual((request.step["command"], request.step["state"]), ("ls -la", "waiting"))
+            self.assertIsInstance(request.step["id"], str)
+
+    def test_a_command_of_9000_characters_is_kept_to_8000_and_marked(self):
+        command = "echo " + "y" * 8995
+        self.assertEqual(len(command), 9000)
+        self.call("c1", command=command)
+        self.block("c1")
+        step = self.steps[0]
+        self.assertEqual((step["command"], step["cut"]), (command[:acp.COMMAND_KEPT], True))
+        self.assertEqual(acp.COMMAND_KEPT, 8000)
+        request = self.request(6, {"toolCallId": "c1", "title": "echo", "rawInput": {"command": command}})
+        self.assertEqual((len(request.step["command"]), request.step["cut"]), (8000, True))
+
+    def test_secrets_are_masked_in_the_command_and_the_title_of_a_step_and_a_request(self):
+        command = "curl -H 'Authorization: Bearer abcdef123456' https://x.test; export API_KEY=hunter2"
+        self.call("c1", title=command, command=command)
+        self.block("c1")
+        step = self.steps[0]
+        for text in (step["command"], step["title"]):
+            self.assertNotIn("abcdef123456", text)
+            self.assertNotIn("hunter2", text)
+        self.assertIn("[hidden]", step["command"])
+        request = self.request(7, {"toolCallId": "c1", "title": command})
+        self.assertNotIn("hunter2", request.step["command"])
+
+    def test_a_cut_never_shows_part_of_a_key_in_a_title_a_reason_or_a_request(self):
+        key = "sk-ant-api03-abcdefghijklmnopqrstuvwx"
+        for lead in (260, 275, 281, 290):       # the 300-character cut falls inside the key, or just after its start
+            title = "x" * lead + " " + key + " and the rest of the line"
+            self.call("c%d" % lead, title=title, command="ls")
+            self.update(sessionUpdate="tool_call_update", toolCallId="c%d" % lead, title=title)
+            self.block("c%d" % lead, "r" * (lead - 100) + " " + key + " is shown")
+            step = self.steps[-1]
+            for text in (step["title"], step["reason"], self.client.title("c%d" % lead)):
+                self.assertNotIn("sk-ant", text)
+                self.assertNotIn("sk-a", text)
+                self.assertLessEqual(len(text), 300)
+            self.assertIn("[hidden]", step["title"])
+            request = self.request(20 + lead, {"toolCallId": "q%d" % lead, "title": title})
+            self.assertNotIn("sk-a", request.title)
+            self.assertIn("[hidden]", request.title)
+            self.assertLessEqual(len(request.title), acp.TITLE_SHOWN)
+        # a short title and a plain one are as they were
+        request = self.request(40, {"toolCallId": "q1", "title": "Run  ls\n-la"})
+        self.assertEqual(request.title, "Run ls -la")
+
+    def test_a_codex_reviews_step_and_reason_are_masked_before_they_are_cut(self):
+        key = "ghp_" + "abcdefghij" * 4
+        update = {"sessionUpdate": "tool_call_update", "toolCallId": "guardian_assessment:r2", "status": "failed",
+                  "content": [{"type": "content", "content": {"type": "text", "text":
+                               "Auto review denied\nAction: shell echo " + "x" * 285 + " " + key
+                               + " now\nRationale: " + "r" * 190 + " " + key + " goes out."}}]}
+        self.update(**update)
+        (step,) = self.steps
+        for text in (step["title"], step["reason"], step["command"]):
+            self.assertNotIn("ghp_", text)
+        self.assertIn("[hidden]", step["title"])
+        self.assertIn("[hidden]", step["command"])
+        self.assertLessEqual((len(step["title"]), len(step["reason"])), (acp.TITLE_SHOWN, 300))
+
+    def test_a_step_seen_again_only_gains_its_reason(self):
+        self.call("c1", command="ls")
+        self.update(sessionUpdate="tool_call_update", toolCallId="c1", status="failed",
+                    _meta={"claudeCode": {"nonExecutionKind": "automode_denied"}})
+        self.block("c1", "Late reason")
+        self.assertEqual(len(self.steps), 1)
+        self.assertEqual(self.steps[0]["reason"], "Late reason")
+
+
 class Prompt(unittest.TestCase):
     def test_a_claim_holding_only_a_reminder_gives_its_line_words_and_details(self):
         claim = {"box": "m12", "title": "Phone logs", "messages": [], "message_via": [], "message_by": [],
@@ -1834,7 +2040,8 @@ class Workers(unittest.TestCase):
         self.update(client, sessionUpdate="tool_call_update", toolCallId="n1", status="failed",
                     content=[{"type": "content", "content": {"type": "text", "text": "Permission denied: Risky"}}],
                     _meta={"claudeCode": {"toolName": "Bash", "toolResponse": {"decisionReasonType": "classifier"}}})
-        self.assertEqual(self.steps, [{"id": "n1", "title": "rm -rf build", "reason": "Risky", "worker": "toolu_A"}])
+        self.assertEqual(self.steps, [{"id": "n1", "title": "rm -rf build", "reason": "Risky", "worker": "toolu_A",
+                                       "name": None, "command": "rm -rf build", "tool": "Bash", "state": "carried"}])
         # a worker's words are not the agent's
         turn = acp.Turn()
         self.assertFalse(turn.add({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x"},
