@@ -605,8 +605,8 @@ class Downloads:
     more than it said is to bring as much as it brought. A copy of an agent that
     has an older working copy on disk is quiet (start): it is downloaded like the
     rest, and a run's report tells it as an update (item update: true), so the
-    pages say "Updating" and not "Downloading", but no start waits for it
-    (brings): a start runs on the older copy (standing). Each run is told with by,
+    pages say "Updating" and not "Downloading", but not its failure, and no start
+    waits for it (brings): a start runs on the older copy (standing). Each run is told with by,
     this operator's own mark, new at each start, so a page can tell a run of an
     operator that replaced this one from a run of this one with the same number.
     Thread-safe."""
@@ -716,11 +716,14 @@ class Downloads:
         """The last run as a poll tells the board: {by, run, state, now, items:
         [{agent, state}], done, total} and, for a run that failed, failed and why; None
         before the first run. A quiet copy (an update) is an item too, with update: true
-        (a first download's has no such key, as an older operator's items have none).
-        done and total are bytes across all its copies, total None while any copy's
-        cannot be told."""
+        (a first download's has no such key, as an older operator's items have none),
+        until its download fails: a failed quiet copy is left out, so an update that
+        failed is never a failed run, and a run with nothing else is None, which
+        takes the pages' cover down with nothing over the board; the agents stay on
+        the older copy, and the next operator start tries it again. done and total are
+        bytes across the copies told, total None while any one's cannot be told."""
         with self._lock:
-            shown = list(self._items)
+            shown = [i for i in self._items if not (i["quiet"] and i["state"] == "failed")]
             if self._state is None or not shown:
                 return None
             totals = [i["total"] for i in shown]

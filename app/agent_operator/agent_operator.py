@@ -101,8 +101,9 @@ every second; the board's pages cover the board until they are done. A copy of a
 agent that has an older working copy on disk (a new pin after an update) is told
 too, as an update (its item says update: true, so the pages say "Updating" and
 not "Downloading"), and the agents start and come back on the older copy
-meanwhile and after a failed download, which the next operator start tries
-again; no start waits for it. An answer
+meanwhile and after a failed download, which the board is not told of, so
+nothing covers the board, and which the next operator start tries again; no
+start waits for it. An answer
 saying setup "again", which the board sends once the person asks after a
 failure, starts the downloads again.
 
