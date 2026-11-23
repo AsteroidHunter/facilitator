@@ -3038,19 +3038,7 @@ function paneTops(pane: Element){
   return tops;
 }
 function paneGlide(pane: Element, was: Record<string, number>){
-  if (window.matchMedia as typeof matchMedia | undefined && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  for (const node of pane.children){
-    const row = node as HTMLElement, from = row.dataset.id ? was[row.dataset.id] : undefined;
-    if (from == null || row.style.transition) continue;
-    const dy = from - row.getBoundingClientRect().top;
-    if (Math.abs(dy) < 2) continue;
-    row.style.transition = "none";
-    row.style.translate = "0 " + dy + "px";
-    void row.offsetHeight;
-    row.style.transition = "translate 220ms cubic-bezier(0.25, 1, 0.5, 1)";
-    row.style.translate = "";
-    row.addEventListener("transitionend", () => { row.style.transition = ""; }, { once: true });
-  }
+  glideFrom(pane.children as HTMLCollectionOf<HTMLElement>, was);   // card-logic.js: one layout for every row
 }
 // ---- the pinned strip -----------------------------------------------------------------
 // the cards the reader pinned (pinnedPool, card-logic.js), one short row each in the order they
@@ -3461,6 +3449,10 @@ addEventListener("orientationchange", () => fitList());
 const LIST_SPRING = 25 / (3 * 700), LIST_DAMPING = 1.02;   // per ms, and the damping ratio
 const LIST_CAP = 25;                                       // px/ms, the reference's top speed
 const LIST_LAND_PX = 1, LIST_LAND_SPEED = .05;            // px and px/ms: landed
+// the list's close after Enter picks a card lands in this long: the card's own swipe, .24s (#pane's
+// transition), on the same spring made stiffer; every other run keeps the reference's stiffness
+const LIST_QUICK_MS = 240;
+let listQuick = false;   // the close being asked for is an Enter's
 const LIST_EASE_PX = .25;                                  // px the curve may stray between its points
 const LIST_EASED = typeof CSS !== "undefined" && !!CSS.supports?.("transition-timing-function", "linear(0, 1)");
 const LIST_KEYED = LIST_EASED && typeof cardPane.animate === "function";
@@ -3473,12 +3465,13 @@ let listPlay: Animation[] = [];    // its keyframes, when it is played as keyfra
 const listLandings: (() => void)[] = [];   // called as keyframes land, which a transitionend says for a transition
 // a run of the fraction from `from` to `to`, leaving at `speed` (fraction per ms,
 // signed like the fraction), where a whole fraction is `px` of the furthest travel
-function listSpring(from: number, to: number, speed: number, px: number): PhoneListRun | null{
+function listSpring(from: number, to: number, speed: number, px: number, quick = false): PhoneListRun | null{
   const room = Math.abs(to - from), sign = Math.sign(to - from);
   if (!(room > 0)) return null;
   const spread = Math.sqrt(LIST_DAMPING * LIST_DAMPING - 1);
+  let gain = 1;   // the spring's stiffness over the reference's; a quick run raises it until it lands in time
   const spring: (toward: number) => ListSpringPath = toward => {
-    const w = Math.max(LIST_SPRING, toward / (room * (LIST_DAMPING + spread)));
+    const w = Math.max(LIST_SPRING * gain, toward / (room * (LIST_DAMPING + spread)));
     const fast = w * (LIST_DAMPING + spread), slow = w * (LIST_DAMPING - spread);
     const a = (toward - slow * room) / (fast - slow), b = (fast * room - toward) / (fast - slow);
     const left: (t: number) => number = t => a * Math.exp(-fast * t) + b * Math.exp(-slow * t);   // still to go
@@ -3487,6 +3480,11 @@ function listSpring(from: number, to: number, speed: number, px: number): PhoneL
     while (ms < 5000 && !(left(ms) * px <= LIST_LAND_PX && rate(ms) * px <= LIST_LAND_SPEED)) most = Math.max(most, left(++ms));
     return { ms, left, rate, most };
   };
+  if (quick) for (let i = 0; i < 8; i++){
+    const ms = spring(0).ms;
+    if (ms <= LIST_QUICK_MS) break;
+    gain *= ms / LIST_QUICK_MS;
+  }
   let run = spring(Math.min((speed || 0) * sign, LIST_CAP / px));
   if (run.most > (sign > 0 ? to : 1 - to)) run = spring(0);
   const { ms, left, rate } = run;
@@ -3562,7 +3560,7 @@ function planList(v: number, speed: number, released: boolean){
   }
   stopList();
   // the furthest any part goes: the card's drop, or the list across a screen it is never wider than
-  listRun = listSpring(from, v, speed, Math.max(listDrop || 0, innerWidth || 0));
+  listRun = listSpring(from, v, speed, Math.max(listDrop || 0, innerWidth || 0), listQuick);
   const keyed = !!listRun && rest && LIST_KEYED && !LIST_CALM?.matches;
   // a run played as keyframes also waits out its first frame (playList)
   const ms = listRun ? listRun.ms + (keyed ? LIST_SETUP_MS : 0) : 0;
@@ -6850,16 +6848,21 @@ const menuShortcutActions: ShortcutActions = {
     if (pick){
       e.preventDefault();
       select(pick.dataset.id!);
-      closeDrawer();
+      closeAfterEnter();
       syncDrawerPick();
       return;
     }
     if (e.target.closest?.("button, a, select, summary, [role], [tabindex]")) return;
     e.preventDefault();
     if (drawerRows().some(r => r.classList.contains("on"))) chooseShown();
-    closeDrawer();
+    closeAfterEnter();
   },
 };
+// Enter's close of the list runs on the quick spring (LIST_QUICK_MS), and only that close
+function closeAfterEnter(){
+  listQuick = true;
+  try { closeDrawer(); } finally { listQuick = false; }
+}
 // Tab walks the menu that is out and wraps inside it, so it never carries the caret to the card behind
 function keepTabInMenu(e: KeyboardEvent){
   const stops = [...menuOut()!.querySelectorAll<TabStop>("button, a[href], input, select, textarea, [tabindex]")]

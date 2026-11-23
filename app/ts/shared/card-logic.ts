@@ -10377,20 +10377,26 @@ function rowTops(){
 // section's own rows do when they are sorted again (paintTicketPane), the translate
 // moving and the transform left to the selected row's lift. a row already gliding is left
 function glideRows(was: Record<string, number>){
+  glideFrom(document.querySelectorAll<HTMLElement>('#tikpins > .trow, #tiksheet .tikpane[data-view="' + curView() + '"] .trow'), was);
+}
+// each row that stood at a place in `was` (by card) and stands elsewhere now slides from there, over
+// 220ms. every row's new place is read first, with nothing written between, so the page is laid out
+// once for the whole list and not once for each row that moves (a phone laid a list of 86 rows out
+// again for each of 61 to 78 rows, 0.6 to 0.85s with the page held still). the slide is an
+// animation of the translate, which the browser plays off the page's thread. a row already sliding
+// is left to finish
+const rowGlides = new WeakMap<Element, Animation>();
+function glideFrom(rows: Iterable<HTMLElement>, was: Record<string, number>){
   if (window.matchMedia as typeof matchMedia | undefined && matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const rows = document.querySelectorAll<HTMLElement>('#tikpins > .trow, #tiksheet .tikpane[data-view="' + curView() + '"] .trow');
+  const moves: [HTMLElement, number][] = [];
   for (const row of rows){
     const from = row.dataset.id ? was[row.dataset.id] : undefined;
-    if (from == null || row.style.transition) continue;
+    if (from == null || rowGlides.get(row)?.playState === "running") continue;
     const dy = from - row.getBoundingClientRect().top;
-    if (Math.abs(dy) < 2) continue;
-    row.style.transition = "none";
-    row.style.translate = "0 " + dy + "px";
-    void row.offsetHeight;
-    row.style.transition = "translate 220ms cubic-bezier(0.25, 1, 0.5, 1)";
-    row.style.translate = "";
-    row.addEventListener("transitionend", () => { row.style.transition = ""; }, { once: true });
+    if (Math.abs(dy) >= 2) moves.push([row, dy]);
   }
+  for (const [row, dy] of moves)
+    rowGlides.set(row, row.animate([{ translate: "0 " + dy + "px" }, { translate: "0 0" }], { duration: 220, easing: "cubic-bezier(0.25, 1, 0.5, 1)" }));
 }
 // the pin drawn in the paper left of a row is the ::before of the row's .pinmark
 // (card-tokens.css), which stands up to the ticket's edge so the pointer going to it stays on
