@@ -612,3 +612,24 @@ test("the drop draws none of what the mock took out: no title, Cancel, Opens lin
   assert.doesNotMatch(html, /Open a new folder|Cancel|Opens|fp-psug|fp-dot|fp-tag|fp-titlebar|>New folder</);
   assert.doesNotMatch(strip(html), /\b\d+ folders?\b|\bitems?\b/i);
 });
+
+test("a slow folder is named in the trail and on Open the moment it is tapped, and nothing changes when it lands", async () => {
+  let release!: () => void;
+  const held = new Promise<void>(r => { release = r; });
+  const s = server();
+  const ask = async (url: string, init?: RequestInit): Promise<PickerAnswer> => {
+    if (url.startsWith("/dirs") && url.includes("projects")) await held;
+    return s.ask(url, init);
+  };
+  const p = new FP.Picker({ kind: "drop" }, { ask, store: store(), now: () => NOW });
+  await p.start();
+  const going = p.go(HOME + "/projects");
+  const trailOf = () => strip(p.drawDrop().slice(p.drawDrop().indexOf("fp-crumbs"), p.drawDrop().indexOf("fp-well")));
+  assert.match(trailOf(), /\/ projects/, "the trail names the folder at the tap");
+  assert.match(p.drawDrop(), /<span class="fp-gn" data-full="projects">projects<\/span>/, "Open names it too");
+  assert.equal(await p.choose(), null, "Open does nothing while the folder is on its way");
+  const before = [trailOf(), p.drawDrop().slice(p.drawDrop().indexOf('<div class="fp-ft">'))];
+  release(); await going;
+  assert.equal(p.heading, null);
+  assert.deepEqual([trailOf(), p.drawDrop().slice(p.drawDrop().indexOf('<div class="fp-ft">'))], before, "the trail and Open do not move when the listing lands");
+});

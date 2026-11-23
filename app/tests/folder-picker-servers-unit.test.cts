@@ -293,3 +293,18 @@ test("a folder on a server the board does not trust is asked about, and the yes 
   assert.deepEqual(folder, { machine: "lab", path: LAB + "/jobs", name: "jobs", short: "~/jobs" });
   assert.deepEqual(given, folder);
 });
+
+test("an offline machine shows the place it was left at in its trail and on Open, which stays shut", async () => {
+  const s = server();
+  const mem = new Map<string, string>([["folderlast", JSON.stringify({ m: "farm", p: "/home/robin/jobs/nightly" })]]);
+  const p = new FP.Picker({ kind: "drop" }, { ask: s.ask, store: { getItem: k => mem.get(k) ?? null, setItem: (k, v) => void mem.set(k, String(v)) }, now: () => 0 });
+  await p.start();
+  await p.choosePlace("farm");
+  const html = p.drawDrop();
+  assert.match(html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "), /jobs \/ nightly/, "the trail names the place it was left at");
+  assert.match(html, /<span class="fp-gn" data-full="nightly">nightly<\/span>/);
+  assert.match(html, /class="fp-go fp-open" data-a="choose" disabled/);
+  assert.doesNotMatch(html, /class="fp-crumb"[^>]* data-a="goto"/, "no crumb leads anywhere");
+  assert.match(html, /farm is offline/);
+  assert.ok(!s.asked.some(u => u.startsWith("/dirs") && u.includes("machine=farm")), "farm was not asked for folders");
+});

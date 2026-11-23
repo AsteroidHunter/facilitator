@@ -161,6 +161,7 @@
     declare loading: boolean;
     declare pending: { key: string; dir: number } | null;
     declare move: number;
+    declare heading: { trail: { name: string; path: string }[]; name: string } | null;
     declare picked: { machine: string; path: string } | null;
     declare busy: boolean;
     declare failed: string;
@@ -198,6 +199,7 @@
       this.waiting = 0;         // listings out
       this.loading = false;     // a listing has been out long enough to say so
       this.pending = null;      // the drop's folder on its way, as a pane that waits for it: {key, dir}
+      this.heading = null;      // the folder just asked for, named in the trail and on Open while its listing is on its way
       this.move = 0;            // which way the last folder came in: 1 into one, -1 back out, 0 in place
       this.picked = null;       // the place a chosen folder leaves the picker at: the machine and the folder that holds it
       this.busy = false;        // a choice is being acted on
@@ -212,6 +214,28 @@
     // moves are refused while a choice is being acted on. a listing out is no reason: the last move asked for wins
     get off(){ return this.unready || this.busy; }
     changed(){ this.onchange(); }
+    // what the trail and the Open button name when it is not the folder on show: the folder just asked
+    // for (its listing is on its way), or, on a machine that is offline, the place it was left at
+    get ghost(): { trail: { name: string; path: string }[]; name: string; home: boolean } | null {
+      const m = this.M;
+      if (this.heading && this.at && !(m && m.online === false)) return { ...this.heading, home: this.heading.trail.length < 2 };
+      if (!m || m.online !== false || this.at) return null;
+      const place = this.remembered(m);
+      const home = [{ name: m.places && m.places[0] ? m.places[0].name : "", path: m.top }];
+      if (!place) return { trail: home, name: "", home: true };
+      const sep = m.sep || "/", rel = place.startsWith(m.top + sep) ? place.slice(m.top.length + sep.length).split(sep).filter(Boolean) : [];
+      const trail = home.concat(rel.map((n, i) => ({ name: n, path: m.top + sep + rel.slice(0, i + 1).join(sep) })));
+      return { trail, name: trail[trail.length - 1].name, home: trail.length < 2 };
+    }
+    // where an offline machine was left: the folder it stood at here, else where the picker last closed on it
+    remembered(x: PickerMachine): string {
+      const k = this.kept.get(x.id);
+      if (k && k.at) return k.at.path;
+      try {
+        const got = this.store && this.store.getItem(LAST_KEY), at = got ? JSON.parse(got) : null;
+        return at && at.m === x.id && typeof at.p === "string" ? at.p : "";
+      } catch (_) { return ""; }
+    }
 
     async start(){
       const r = await this.ask("/machines");
@@ -310,6 +334,12 @@
       if (this.menu){ this.menu = null; this.changed(); }
       this.waiting++;
       const here = this.at;
+      if (here && !how.listing && how.typed == null && !how.from){
+        const row = (here.dirs || []).find(d => d.path === path), up = (here.trail || []).findIndex(t => t.path === path);
+        const next = row ? { trail: (here.trail || []).concat([{ name: row.name || "", path }]), name: row.name || "" }
+          : up >= 0 ? { trail: here.trail.slice(0, up + 1), name: here.trail[up].name } : null;
+        if (next && path !== here.path){ this.heading = next; this.changed(); }
+      }
       const dir = how.dir !== undefined ? how.dir : here && (here.trail || []).some(t => t.path === path && t.path !== here.path) ? -1 : 1;
       // a listing that takes a while says so: the drop's folder slides in as an empty pane that waits for it
       const slow = setTimeout(() => {
@@ -323,6 +353,7 @@
       try { got = how.listing ? { listing: how.listing } : await this.listing(path, how.from); }
       finally { this.waiting--; clearTimeout(slow); }
       if (seq !== this.seq) return false;
+      this.heading = null;
       const waited = this.pending;
       this.loading = false; this.pending = null;
       if (this.busy){ if (waited) this.changed(); return false; }
@@ -407,7 +438,7 @@
       this.kept.delete(x.id);
       Object.assign(this, k || { at: null, place: x.id, fwd: [], base: x.top, cache: new Map() });
       this.seq++;   // a listing still on its way for the machine left is not this one's
-      Object.assign(this, { loading: false, pending: null, move: 0, menu: null, note: "", typed: null, edit: false, naming: null, hot: -1 });
+      Object.assign(this, { loading: false, pending: null, heading: null, move: 0, menu: null, note: "", typed: null, edit: false, naming: null, hot: -1 });
       this.changed();
       if (x.online === false){ this.recheck(x); return false; }
       if (this.at) return true;
@@ -511,7 +542,7 @@
     // picker kept open
     async choose(){
       const L = this.at;
-      if (this.off || (this.naming && this.naming.sending)) return null;
+      if (this.off || this.heading || (this.naming && this.naming.sending)) return null;
       const folder = { machine: this.machineId, path: L!.path, name: L!.name, short: L!.short };
       this.picked = { machine: this.machineId, path: L!.parent || L!.path };
       this.busy = true; this.note = "";
@@ -669,10 +700,10 @@
     // the button that chooses the folder on show: Open and the folder's name,
     // or the house at the home folder. the name is cut in the middle to fit
     openButton(cls: string){
-      const L = this.at, m = this.M;
-      const atTop = !!(L && m && L.path === m.top);
+      const L = this.at, m = this.M, g = this.ghost;
+      const atTop = g ? g.home : !!(L && m && L.path === m.top), name = g ? g.name : L ? L.name : "";
       return '<button type="button" class="' + cls + '" data-a="choose"' + (this.unready ? " disabled" : "") + "><span>Open</span>" +
-        (L ? atTop ? mark("home", "fp-hm") : '<span class="fp-gn" data-full="' + esc(L.name) + '">' + esc(L.name) + "</span>" : "") + "</button>";
+        (L || g ? atTop ? mark("home", "fp-hm") : '<span class="fp-gn" data-full="' + esc(name) + '">' + esc(name) + "</span>" : "") + "</button>";
     }
 
     // mocks A and B in one: the bar, places and machines down the left, the
@@ -699,7 +730,7 @@
           '<button type="button" class="fp-vs' + (view === "list" ? " fp-on" : "") + '" data-a="view" data-v="list" aria-label="as a list" data-tip="List View" aria-pressed="' + (view === "list") + '">' + mark("list") + "</button>" +
           '<button type="button" class="fp-vs' + (view === "columns" ? " fp-on" : "") + '" data-a="view" data-v="columns" aria-label="as columns" data-tip="Column View" aria-pressed="' + (view === "columns") + '">' + mark("columns") + "</button></div>" +
         '<div class="fp-locw"><button type="button" class="fp-loc qn-glass" data-a="menu" data-m="loc" aria-haspopup="true" aria-expanded="' + (!!menu) + '"' + (off ? " disabled" : "") + ">" +
-          (!L || atTop ? mark("home") : mark("folder", "fp-fi")) + '<span class="fp-nm">' + esc(L ? L.name : home ? home.name : "") + "</span>" + mark("chev", "fp-cv") + "</button>" + menu + "</div>" +
+          (!L || atTop ? mark("home") : mark("folder", "fp-fi")) + '<span class="fp-nm">' + esc(this.ghost ? this.ghost.name || (home ? home.name : "") : L ? L.name : home ? home.name : "") + "</span>" + mark("chev", "fp-cv") + "</button>" + menu + "</div>" +
         '<span class="fp-sp"></span>' +
         this.ib("new", "New folder", "New Folder", "plusfolder", off || !!(L && L.unreadable) || !!this.naming) + "</div>";
       h += '<div class="fp-bd"><div class="fp-sb"><div class="fp-sbh">Places</div>';
@@ -804,7 +835,7 @@
     // its row loses its first folders to "…" (cut of them), which stands for the last it hides
     crumbs(cut = 0){
       const m = this.M, sep = (m && m.sep) || "/";
-      const trail = this.at ? this.at.trail || [] : [];
+      const g = this.ghost, trail = g ? g.trail : this.at ? this.at.trail || [] : [];
       const all = trail.length ? trail : [{ name: "", path: "" }];
       let h = "";
       for (let i = 0; i < all.length; i++){
@@ -813,8 +844,8 @@
           continue;
         }
         if (i) h += '<span class="fp-csep">' + esc(sep) + "</span>";
-        const last = i === all.length - 1, go = !last && all[i].path ? ' data-a="goto"' + this.target(all[i].path) : "";
-        h += '<button type="button" class="fp-crumb' + (last ? " fp-last" : "") + (i ? "" : " fp-home") + '"' + go + (last && !all[i].path ? " disabled" : "") +
+        const last = i === all.length - 1, go = !last && all[i].path && !(g && !this.at) ? ' data-a="goto"' + this.target(all[i].path) : "";
+        h += '<button type="button" class="fp-crumb' + (last ? " fp-last" : "") + (i ? "" : " fp-home") + '"' + go + (last && !all[i].path || (g && !this.at) ? " disabled" : "") +
           (last && i ? ' data-full="' + esc(all[i].name) + '"' : "") + (i ? "" : ' aria-label="Home"') + ">" + (i ? esc(all[i].name) : mark("home", "fp-hm")) + "</button>";
       }
       return h;
@@ -1035,8 +1066,9 @@
   // the drop's trail, fitted: the first folders go to "…" until it fits, then the last is cut in the middle
   function fitCrumbs(L: FolderPickerLive<Picker>){
     const c = L.panel.querySelector<HTMLElement>(".fp-crumbs");
-    if (!c || !L.picker.at) return;
-    const n = (L.picker.at.trail || []).length;
+    const g = L.picker.ghost;
+    if (!c || !(L.picker.at || g)) return;
+    const n = g ? g.trail.length : (L.picker.at!.trail || []).length;
     c.classList.add("fp-m");
     c.innerHTML = L.picker.crumbs(0);
     for (let cut = 1; c.clientWidth && c.scrollWidth > c.clientWidth + 0.5 && cut < n - 1; cut++) c.innerHTML = L.picker.crumbs(cut);

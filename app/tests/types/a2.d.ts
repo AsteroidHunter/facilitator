@@ -272,6 +272,7 @@ interface FirstRunPage {
 interface FolderPickerTestPicker {
   view: string;
   machineId: string;
+  heading: { trail: { name: string; path: string }[]; name: string } | null;
   machines: PickerMachine[];
   readonly M: PickerMachine | null;
   place: string;
