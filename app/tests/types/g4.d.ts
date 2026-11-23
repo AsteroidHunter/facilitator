@@ -1071,10 +1071,10 @@ interface SentBubbleFixesSnapStyle {
   [property: string | symbol]: any;
 }
 // the stand-in card the desktop's snapCard is run on (the snap test's el): its box,
-// selected, with its head, the answer and its scroller, the bars under it, and the
-// title (sent-bubble-fixes.test.cts)
+// selected, the answer and its scroller, the bars under it, and the title
+// (sent-bubble-fixes.test.cts)
 interface SentBubbleFixesSnapCard {
-  box: { classList: { contains: (c: string) => boolean }; querySelector: () => { style: SentBubbleFixesSnapStyle } };
+  box: { classList: { contains: (c: string) => boolean } };
   reply: { style: SentBubbleFixesSnapStyle; children: { getBoundingClientRect: () => SentBubbleFixesClientRect }[] };
   replyview: { style: SentBubbleFixesSnapStyle; scrollTop: number; getBoundingClientRect: () => SentBubbleFixesClientRect };
   pendwrap: { getBoundingClientRect: () => SentBubbleFixesClientRect };
@@ -1091,7 +1091,6 @@ interface SentBubbleFixesSnapGlobals {
   els: { card: SentBubbleFixesSnapCard };
   selectedId: string;
   sentPanels: () => unknown[];
-  tiltTitleAir: () => void;
   getComputedStyle: (node: unknown) => Partial<CSSStyleDeclaration>;
 }
 // the clip a bubble opening is measured by in the fade test (clip): its height and
