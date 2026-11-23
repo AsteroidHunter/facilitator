@@ -873,8 +873,8 @@
      one thing that places the title, and no script writes it, so the title
      stands on the same line on every page of every card. the snap at the foot
      of this file spends its remainder in the lower gap alone, as a margin on
-     the answer's scroller, so the air under the title is this measure give or
-     take half a line of the answer */
+     the answer's scroller, so the air under the title is this measure, up to
+     half a line of the answer more or a quarter of a line less */
   body.focus .box.sel{--titleair:calc(var(--pad-x)*2/3)}
   body.focus .box.sel .head{
     padding:var(--titleair) 0 0; flex-wrap:wrap; row-gap:var(--sp-xs); flex:none;
@@ -7496,13 +7496,20 @@ function snapCard(){
   const room = rect.height - boxBand(view, el.pendwrap, seat) - answH - parseFloat(vcs.paddingTop || 0);
   const rem = room % line;
   // the remainder goes to the NEARER whole line, so the air under the title is
-  // the sheet's own give or take half a line, and it changes from page to page
-  // only with the height of the panel over the answer. it is never spent at the
-  // foot: a scroller lifted off the bar lifts the fade with it, and the answer
-  // then dissolves up to a line above the bar's line with empty white under it.
-  // the answered panel rides at the head of this same scroller, so it moves with
-  // the answer, and the white between the two is the same on every card
-  const s = rem > line / 2 ? rem - line : rem;
+  // the sheet's own, up to half a line more or a quarter of a line less, and it
+  // changes from page to page only with the height of the panel over the answer.
+  // it is never spent at the foot: a scroller lifted off the bar lifts the fade
+  // with it, and the answer then dissolves up to a line above the bar's line
+  // with empty white under it. the answered panel rides at the head of this
+  // same scroller, so it moves with the answer, and the white between the two
+  // is the same on every card.
+  // the pull up is held to a quarter of a line, the nearest the panel ever came
+  // to the title when the title slid to even out its two gaps: a full half line
+  // stood the panel's grey a few pixels under a title's descenders. a remainder
+  // past that quarter leaves the line grid by a quarter of a line at most, and
+  // the answer's last line runs that far under the cut, at the foot of the ramp
+  // where its ink has already faded to nothing
+  const s = Math.max(rem > line / 2 ? rem - line : rem, -line / 4);
   if (Math.abs(s) > 0.5) view.style.marginTop = s.toFixed(2) + "px";
 }
 

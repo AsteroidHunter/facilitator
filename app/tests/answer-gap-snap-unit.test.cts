@@ -11,9 +11,11 @@
 // head or the title, so the title stands on the same line on every page of a
 // card's history whatever panel stands under it. It used to be slid inside the
 // head to even out the air over and under it, which moved it by up to 10.5px
-// from one page to the next.
-// snapCard runs out of index.html over a small fake card whose answer lines are
-// rectangles at fixed places, so every number here is exact.
+// from one page to the next. The snap pulls the answer up by a quarter of a
+// line at most, so the panel never stands nearer the title than that sliding
+// ever put it.
+// snapCard runs out of index.html over a small fake card whose boxes stand at
+// fixed places, so every number here is exact.
 // No browser, layout engine, server or live board is involved.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { readFileSync }: typeof import("node:fs") = require("node:fs");
@@ -36,8 +38,6 @@ function fnSource(signature: string) {
 
 const LINE = 27.9;          // the answer's 18px type on a 1.55 line
 const LINE_LARGE = 33.48;   // the same at the Text size stop of 1.2
-const HALF_LEADING = 2.25;  // the text box sits this far inside its line box
-const ASCENT = 18, INK_ASCENT = 13.3, INK_DESCENT = 4;
 const VIEW = { top: 230, bottom: 860 };
 const BAR_TOP = 840;        // the bar's top edge, what the snap measures to
 const CLEAR = 3.5;          // the answer's own clear air over the bar
@@ -58,13 +58,8 @@ function card(lineCount: number, line = LINE, panelBottom: number | null = PANEL
   const style = (): Record<string, string> => ({});
   const rect: (r: { top: number; bottom: number }) => () => { top: number; bottom: number; height: number } = r => () => ({ ...r, height: r.bottom - r.top });
   const seatBottom = panelBottom == null ? VIEW.top : panelBottom + MARK_ROOM + SEAT_STEP;
-  const lines = Array.from({ length: lineCount }, (_, i) => {
-    const top = seatBottom + i * line + HALF_LEADING;
-    return { top, bottom: top + 23.4, height: 23.4 };
-  });
-  const text = { rects: lines };
-  const first = { getBoundingClientRect: () => ({ height: lineCount * line }), rects: lines };
-  const reply = { style: style(), children: [first], textContent: "Invented answer", text };
+  const first = { getBoundingClientRect: () => ({ height: lineCount * line }) };
+  const reply = { style: style(), children: [first] };
   const view = { style: style(), scrollTop: 0, getBoundingClientRect: rect(VIEW) };
   const answ = panelBottom == null ? null :
     { classList: { contains: () => false }, getBoundingClientRect: rect({ top: VIEW.top, bottom: panelBottom }) };
@@ -85,22 +80,17 @@ function card(lineCount: number, line = LINE, panelBottom: number | null = PANEL
     fitTitle() {},
     boxBand: () => Math.round(VIEW.bottom - BAR_TOP + CLEAR),
     getComputedStyle: node => computed.get(node),
-    NodeFilter: { SHOW_TEXT: 4 },
-    document: {
-      createElement: () => ({ getContext: () => ({ measureText: () => ({
-        fontBoundingBoxAscent: ASCENT, actualBoundingBoxAscent: INK_ASCENT, actualBoundingBoxDescent: INK_DESCENT }) }) }),
-      createRange: () => { let node: AnswerGapSnapRects; return { selectNodeContents(n) { node = n; }, getClientRects: () => node.rects }; },
-      createTreeWalker: root => { let done = false; return { nextNode: () => (done ? null : (done = true, root.text)) }; },
-    },
   };
   vm.createContext(context);
   vm.runInContext(fnSource("function snapCard(){"), context);
   context.snapCard();
   const room = (VIEW.bottom - VIEW.top) - context.boxBand() - (seatBottom - VIEW.top);
   const remainder = room % line;
-  // the nearer whole line, as the snap spends it
-  return { reply, view, head: head.written, title: title.written,
-           spent: remainder > line / 2 ? remainder - line : remainder };
+  // the nearer whole line, and the pull up held to a quarter of a line, as the
+  // snap spends it
+  const nearer = remainder > line / 2 ? remainder - line : remainder;
+  return { reply, view, head: head.written, title: title.written, room, nearer,
+           spent: Math.max(nearer, -line / 4) };
 }
 
 test("an answer that ends a line or two above the bar is not pushed down off the panel", () => {
@@ -129,18 +119,26 @@ test("the title stands where its head puts it on every page of a card's history,
   // six of their 20px lines tall, each with its 18px of air over and under the
   // words, at both text sizes. the snap writes the scroller's head margin and
   // nothing else: not the head's padding, not the title's margin, not the answer
+  let held = 0;
   for (const line of [LINE, LINE_LARGE]) {
     for (const panelBottom of [null, ...[1, 2, 3, 4, 5, 6].map(n => VIEW.top + 36 + n * 20)]) {
       const page = panelBottom == null ? "the page with no panel" : `the page with a panel ending at ${panelBottom}px`;
-      const { reply, view, head, title, spent } = card(12, line, panelBottom);
+      const { reply, view, head, title, room, nearer, spent } = card(12, line, panelBottom);
       assert.deepEqual(head, [], `${page} wrote on the title's head (${head.join(", ")}) on a ${line}px line`);
       assert.deepEqual(title, [], `${page} wrote on the title (${title.join(", ")}) on a ${line}px line`);
       assert.deepEqual(Object.keys(reply.style), [], `${page} wrote on the answer on a ${line}px line`);
       assert.deepEqual(Object.keys(view.style), ["marginTop"], `${page} wrote another measure on the scroller on a ${line}px line`);
       assert.equal(view.style.marginTop, Math.abs(spent) > 0.5 ? spent.toFixed(2) + "px" : "", `${page} spent its remainder elsewhere on a ${line}px line`);
-      assert.ok(Math.abs(spent) <= line / 2, `${page} moved the air under the title by ${spent}px, more than half a ${line}px line`);
+      assert.ok(spent <= line / 2, `${page} added ${spent}px of air under the title, more than half a ${line}px line`);
+      // the pull up is a quarter of a line at most, and only where it is held
+      // there does the answer leave its grid, by less than that quarter
+      assert.ok(spent >= -line / 4, `${page} took ${-spent}px of air from under the title, more than a quarter of a ${line}px line`);
+      const phase = ((room - spent) % line + line) % line, off = Math.min(phase, line - phase);
+      if (spent > nearer) held++;
+      assert.ok(off < (spent > nearer ? line / 4 : 1e-6), `${page} stands ${off}px off its line grid on a ${line}px line`);
     }
   }
+  assert.ok(held > 0, "no page reached the quarter line the pull up is held to");
 });
 
 test("a message waiting at the foot ends the fade as far above it as the white under the panel, and nothing waiting adds nothing", () => {

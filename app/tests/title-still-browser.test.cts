@@ -2,8 +2,9 @@
 // Mac and on the phone: stepping older and back to the live page, with and
 // without the panel of the messages a page answered, with that panel opened and
 // cut back, and on switching to a card whose title takes two lines or is cut.
-// On the Mac the answer under it still keeps its line grid against the bar, and
-// the white under the panel is the same on every page.
+// On the Mac the answer under it keeps its line grid against the bar, but for
+// the quarter of a line the snap holds its pull up to, and the white under the
+// panel is the same on every page.
 //
 // It launches no browser: it connects to the test Chrome already running with a
 // remote debugging port (CHROME_CDP_URL, http://127.0.0.1:9222 by default), opens
@@ -115,7 +116,7 @@ function readCard() {
     panel: panel ? (panel.classList.contains("open") ? "open" : "shut") : "none",
     top: title.top, underBar: title.top - bar.bottom,
     white: panel ? reply.top - panel.getBoundingClientRect().bottom : null,
-    grid: Math.min(phase, line - phase), scrolled: el.replyview.scrollTop,
+    line, grid: Math.min(phase, line - phase), scrolled: el.replyview.scrollTop,
   };
 }
 
@@ -259,11 +260,12 @@ for (const kind of ["mac", "phone"]) {
     }
     if (kind === "mac") {
       // the answer keeps its lines whole against the bar on every page at rest
-      // (the panel open moves it by the panel's growth alone), to the half pixel
-      // the band is rounded by and the half pixel the snap leaves unspent, and
-      // the white under the panel is one measure
+      // (the panel open moves it by the panel's growth alone), to the quarter of
+      // a line the snap holds its pull up to, the half pixel the band is rounded
+      // by and the half pixel the snap leaves unspent, and the white under the
+      // panel is one measure
       for (const row of rows.filter(r => r.panel !== "open" && !r.scrolled)) {
-        assert.ok(row.grid <= 1.01, `the answer stands ${row.grid}px off its line grid on ${row.card} ${row.page}`);
+        assert.ok(row.grid < row.line / 4 + 1.01, `the answer stands ${row.grid}px off its line grid on ${row.card} ${row.page}`);
       }
       const whites = rows.filter(r => r.white != null).map(r => r.white!);
       assert.ok(Math.max(...whites) - Math.min(...whites) <= 0.01, `the white under the panel is not one measure: ${whites.join(", ")}`);
