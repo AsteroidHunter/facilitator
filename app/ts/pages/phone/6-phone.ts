@@ -1261,6 +1261,9 @@ function runOps(lane: string){
         if (op.kind === "send" && (op.hold || op.waitFiles)) return;
         // a send for a card the board has not made waits for it: its box is the stand-in's until the answer
         if (op.kind === "send" && isStandIn(op.box) && createOf(op.box)) return;
+        // a card left empty before the board answered is never asked for again: the board's receipt says
+        // whether the request already out made it (reconcileOps), and a card it made is discarded then
+        if (op.kind === "create" && op.drop) return;
         if (Date.now() - (op.since || op.ts) > OP_GIVE_UP_MS){ markUnsure(op, "no answer from the board for 15 minutes"); continue; }
         if (await tryOp(op) === "retry"){
           op.waiting = true;
@@ -1278,6 +1281,7 @@ function runOps(lane: string){
 async function tryOp(op: PhoneOp){
   if (op.state !== "pending") return "done";
   op.tries++;
+  if (op.kind === "create") op.tried = Date.now();
   drawOpState(op);
   const url = op.kind === "send"
     ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" : "")
@@ -1327,12 +1331,20 @@ async function tryOp(op: PhoneOp){
 // the window where that proves it never landed; past that window it stays
 // unsure, since the board cannot tell a message that never came from one
 // whose receipt has aged out, and neither can the phone. a pending one the
-// board has no receipt of is left to its loop to send again
-function reconcileOps(answer: Record<string, OpStatus> | null){
+// board has no receipt of is left to its loop to send again. a new card left empty before the board
+// answered is never sent again: asked about by a reading that went out once its last try is surely
+// over (CREATE_SETTLED_MS), "unknown" proves the board never made it, and nothing is left of it
+const CREATE_SETTLED_MS = 30 * 1000;
+function reconcileOps(answer: Record<string, OpStatus> | null, asked = Date.now()){
   for (const [id, said] of Object.entries(answer || {})){
     const op = ops.find(o => o.id === id && (o.state === "pending" || o.state === "unsure"));
     if (!op || !said) continue;
     if (said.status === "applied"){ applyOp(op, { ...(said.result || {}), replayed: true }); continue; }
+    if (said.status === "unknown" && op.kind === "create" && op.drop && asked - (op.tried || op.ts) > CREATE_SETTLED_MS){
+      ops = ops.filter(o => o !== op);
+      saveOps();
+      continue;
+    }
     if (said.status === "unknown" && op.state === "unsure" && Date.now() - op.ts < OP_CERTAIN_MS){
       failOp(op, "the board has no record of it", "board");
     }
@@ -1402,8 +1414,6 @@ function markUnsure(op: PhoneOp, why: string){
   op.state = "unsure"; op.why = why; op.waiting = false;
   if (op.kind === "create"){
     letGoTitleCatch();
-    // a card left empty that never got through is simply gone
-    if (op.drop){ ops = ops.filter(o => o !== op); saveOps(); return; }
     drawCreatePending();
     standRedraw(op);
     drawerNote("Could not confirm the card was made; it will show here if it was");
@@ -1428,9 +1438,9 @@ function failOp(op: PhoneOp, why: string, by?: string){
   op.state = "failed"; op.why = why; op.by = by || "phone";
   if (op.kind === "create"){
     letGoTitleCatch();
-    // the card stays on screen with its ticket marked as not through (the red arrow asks again); one
-    // left empty that the board turned down is simply gone
-    if (op.drop) ops = ops.filter(o => o !== op);
+    // one left empty that the board turned down is simply gone: it is not drawn or spoken of again
+    if (op.drop){ ops = ops.filter(o => o !== op); saveOps(); return; }
+    // the card stays on screen with its ticket marked as not through (the red arrow asks again)
     drawCreatePending();
     standRedraw(op);
     // one the board turned down carries "Report to developer".
@@ -1509,15 +1519,17 @@ function standNamed(stand: string, name: string){
   if (lastState) renderTickets(lastState);
 }
 // the reader left the card with nothing in it before the board had made it (handMadeLeave asks the
-// board to discard, and the gate hands it here): it is dropped on this device. a request already
-// out may still reach the board, so the operation stays, marked, and is discarded the moment the
-// board has made it; the card is never shown again. one never sent, or no longer tried, is only removed
+// board to discard, and the gate hands it here): it is dropped on this device and never asked for
+// again. a request already out may still have reached the board, so the operation stays, marked,
+// and is settled by the board's receipt (reconcileOps): a card the board made is discarded then, and
+// one it never made is let go. the card is never shown again. one never sent, or turned down by the
+// board, is surely not on the board and is only removed
 function dropCreate(stand: string){
   const op = createOf(stand);
   if (!op) return;
   handMade.delete(stand);
   standForget(stand);
-  if (op.state === "pending" && op.tries > 0){ op.drop = true; }
+  if (op.tries > 0 && op.state !== "failed"){ op.drop = true; }
   else ops = ops.filter(o => o !== op);
   saveOps();
   letGoTitleCatch();
@@ -1543,9 +1555,12 @@ function landCreate(op: PhoneOp, result: OpResult){
   if (Number.isSafeInteger(result.rev)){
     createRevFloor = createRevFloor == null ? result.rev! : Math.max(createRevFloor, result.rev!);
   }
-  // the card was left empty before the board made it: it is discarded now and was never shown
+  // the card was left empty before the board made it: it is discarded now and was never shown. it is
+  // asked for as every card left empty is (handMadeLeave), so a discard that does not get through is
+  // asked again at the next move
   if (op.kind === "create" && op.drop){
-    fetch("/discard?box=" + encodeURIComponent(result.id), { method: "POST" }).then(() => poll()).catch(() => {});
+    handMadeNote(result.id);
+    handMadeMoved();
     return;
   }
   if (rec) landStand(op, rec, result);
@@ -5357,7 +5372,7 @@ async function readBoard(){
       try {
         if (data.ops){
           const reconcileTrace = tracePhone("begin", "phase", { action: "state", part: "reconcile" });
-          reconcileOps(data.ops);
+          reconcileOps(data.ops, asked);
           endPhoneTrace(reconcileTrace, { action: "state", part: "reconcile" });
         }
         // a reading answered is the end of the kept cards' turn: they were named to this one, or not

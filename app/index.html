@@ -8040,15 +8040,18 @@ function macWithStands(boxes){
 }
 function macCreateOf(stand){ return macCreates.find(o => standId(o.id) === stand); }
 // the board is asked until it answers, the way an unsent message is: the same id every time, a
-// longer wait between tries, and after fifteen minutes the ticket wears the red arrow
+// longer wait between tries, and after fifteen minutes the ticket wears the red arrow. a card left
+// empty is never asked for again: its receipt says whether the request already out made it
 async function macCreateRun(op){
   if (macCreating.has(op.id)) return;
   macCreating.add(op.id);
   try {
     for (;;){
       if (!macCreates.includes(op) || op.state !== "pending") return;
+      if (op.drop){ await macCreateSettle(op); return; }
       if (Date.now() - op.ts > MAC_CREATE_GIVE_UP_MS){ macCreateFailed(op, false, ""); return; }
       op.tries++;
+      op.tried = Date.now();
       let r = null;
       try {
         r = await fetch("/create?project=" + encodeURIComponent(op.project) + "&op=" + encodeURIComponent(op.id) + "&src=" + encodeURIComponent(op.src),
@@ -8064,9 +8067,28 @@ async function macCreateRun(op){
     }
   } finally { macCreating.delete(op.id); }
 }
+// a card left empty before the board answered (macDropCreate): the board's receipt (askReceipt, card-logic.js)
+// says whether the request already out made it. made, and it is discarded; not made, asked once its last try
+// is surely over (MAC_CREATE_SETTLED_MS), and nothing is left of it; no answer, and it is asked again
+const MAC_CREATE_SETTLED_MS = 30 * 1000;
+async function macCreateSettle(op){
+  for (let n = 1; macCreates.includes(op); n++){
+    const asked = Date.now();
+    const said = await askReceipt(op.id);
+    if (!macCreates.includes(op)) return;
+    if (said && said.status === "applied" && said.result && said.result.id){ macCreateLanded(op, said.result); return; }
+    if (said && said.status === "unknown" && asked - (op.tried || op.ts) > MAC_CREATE_SETTLED_MS){
+      macCreates = macCreates.filter(o => o !== op);
+      macCreatesSave();
+      return;
+    }
+    await new Promise(done => setTimeout(done, said ? Math.max(1000, (op.tried || op.ts) + MAC_CREATE_SETTLED_MS - Date.now() + 500) : backoffMs(n)));
+  }
+}
 function macCreateFailed(op, refused, said){
   op.state = "failed"; op.refused = refused;
-  if (op.drop) macCreates = macCreates.filter(o => o !== op);
+  // one left empty that did not get through is simply gone: it is not drawn or spoken of again
+  if (op.drop){ macCreates = macCreates.filter(o => o !== op); macCreatesSave(); return; }
   macCreatesSave();
   macStandBox(op);
   if (lastState) apply(lastState);
@@ -8083,17 +8105,19 @@ function macCreateAgain(stand){
   macCreateRun(op);
 }
 // the reader left the card with nothing in it before the board had made it (handMadeLeave asks
-// the board to discard, and the gate hands it here): it is dropped on this machine and never shown
-// again. a request already out may still reach the board, so the operation stays, marked, and the
-// card is discarded the moment the board has made it
+// the board to discard, and the gate hands it here): it is dropped on this machine, never shown
+// again and never asked for again. a request already out may still have reached the board, so the
+// operation stays, marked, and is settled by the board's receipt (macCreateSettle): a card the board
+// made is discarded then. one never sent, or turned down by the board, is surely not there and is removed
 function macDropCreate(stand){
   const op = macCreateOf(stand);
   if (!op) return;
   handMade.delete(stand);
   standForget(stand);
-  if (op.state === "pending" && op.tries > 0) op.drop = true;
+  if (op.tries > 0 && !op.refused){ op.drop = true; op.state = "pending"; }
   else macCreates = macCreates.filter(o => o !== op);
   macCreatesSave();
+  if (op.drop) macCreateRun(op);
   // not inside the pass that asked: the card leaves on the next turn
   setTimeout(() => {
     macStands.delete(op.id);
@@ -8103,6 +8127,8 @@ function macDropCreate(stand){
   }, 0);
 }
 standHooks.drop = macDropCreate;
+// messages typed to a card are still going up (a Done pressed early waits for them)
+standHooks.busy = real => (els[real]?.sendsOut || 0) > 0;
 // the name typed in a card the board has not made yet is on its ticket, as the board's own title will be
 standHooks.named = (stand, name) => {
   const op = macCreateOf(stand), rec = op && macStands.get(op.id);
@@ -8118,8 +8144,11 @@ function macCreateLanded(op, result){
   macCreatesSave();
   const stand = standId(op.id), rec = macStands.get(op.id), real = result.id;
   macStands.delete(op.id);
+  // left empty before the board made it: discarded as every card left empty is (handMadeLeave), so a
+  // discard that does not get through is asked again at the next move
   if (op.drop){
-    fetch("/discard?box=" + encodeURIComponent(real), { method: "POST" }).then(() => poll()).catch(() => {});
+    handMadeNote(real);
+    handMadeMoved();
     return;
   }
   if (!rec || !els[stand]){

@@ -1417,11 +1417,32 @@ function standGate(real: typeof fetch): typeof fetch{
       return Promise.resolve(standOk());
     }
     if (STAND_QUIET.has(route)) return Promise.resolve(standOk());
-    // anything else is a request the board cannot answer yet. it fails as a request does when the board
-    // cannot be reached, so whatever sent it keeps it and tries again, and never shows it as done
-    return Promise.reject(new TypeError("the board has not made this card yet"));
+    // anything else (a message sent on the Mac) waits for the card and goes under the board's id once
+    // it is made (standLanded). one that gives up first, at its own deadline or OP_TRY_MS for one with
+    // none, fails as a request does when the board cannot be reached, so whatever sent it keeps it and
+    // tries again, and never shows it as done
+    return new Promise<Response>((resolve, reject) => {
+      const signal = init && init.signal;
+      const give = () => {
+        standWaits.delete(wait); clearTimeout(timer);
+        reject(new TypeError("the board has not made this card yet"));
+      };
+      const wait = { stand, go: (made: string) => {
+        standWaits.delete(wait); clearTimeout(timer);
+        if (signal) signal.removeEventListener("abort", give);
+        resolve(real(url.replace(named[1], encodeURIComponent(made)), init));
+      } };
+      const timer = signal ? 0 : setTimeout(give, OP_TRY_MS);
+      standWaits.add(wait);
+      if (signal){
+        if (signal.aborted) give();
+        else signal.addEventListener("abort", give, { once: true });
+      }
+    });
   }) as typeof fetch;
 }
+// the requests waiting for their card to be made, in the order they were asked
+const standWaits = new Set<{ stand: string; go: (made: string) => void }>();
 if (typeof window !== "undefined" && typeof window.fetch === "function") window.fetch = standGate(window.fetch.bind(window));
 // the board made the card: the stand-in's id now means the board's, the typed words are kept under
 // it, and a name typed before the answer goes up now. what was pressed on it (a Done, a pin, a flag)
@@ -1441,6 +1462,8 @@ function standLanded(stand: string, real: string){
     fetch("/title?box=" + encodeURIComponent(real), later.name ? { method: "POST", body: later.name } : { method: "POST" })
       .then(() => poll()).catch(() => {});
   }
+  // the requests that waited for the card go now, in the order they were asked
+  for (const wait of [...standWaits]) if (wait.stand === stand) wait.go(real);
   return later.later || [];
 }
 function standReplay(real: string, later: StandLater[]){

@@ -2,12 +2,13 @@
 //
 // The page draws a stand-in for the card on the press, under an id of its own (p~ and the
 // operation's id), and the board's own card takes its place when it answers. Until then:
-//   - the board never sees the stand-in's id (standGate): a request that names it waits or is
-//     answered by the page, and one for the board fails as an unreachable board does, so it is
-//     kept and sent again and never shown as done;
+//   - the board never sees the stand-in's id (standGate): a request that names it is answered by
+//     the page or waits for the card and goes under the board's id once it is made; one that gives
+//     up first fails as an unreachable board does, so it is kept and sent again and never shown as done;
 //   - a name typed in it is kept with the page, survives a reload and goes up once the card is made;
 //   - a Done, a pin or a flag pressed on it is kept and done to the card once it is made;
-//   - a card left empty is dropped on the device and never lands on the board later (dropCreate);
+//   - a card left empty is dropped on the device and never asked for again; the board's receipt says
+//     whether the request already out made it, which is then discarded (dropCreate, macDropCreate);
 //   - the phone and the Mac both send the card under one operation id, so a try sent again from
 //     either never makes a second card.
 // card-logic.js's stand-in block, m.html's operations and the Mac page's pending cards run in a vm
@@ -35,7 +36,7 @@ const run = <T,>(ctx: import("node:vm").Context, code: string): T => vm.runInCon
 // what the page holds, as plain data of this realm, so it compares with what the test writes
 const plain = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
 
-interface Sent { url: string; init?: { method?: string; body?: string } }
+interface Sent { url: string; init?: { method?: string; body?: string; signal?: AbortSignal } }
 interface Kept { name?: string; later?: { kind: string; id: string; args: (string | boolean)[] }[] }
 interface Draft { text: string; files: unknown[] }
 
@@ -60,11 +61,11 @@ function logicPage(storage = new Map<string, string>()) {
     setPin: (id: string, want: boolean) => did.push("pin " + id + " " + want),
     poll: () => undefined,
     sentBadge: () => ({}), SENT_RETRY: "", h: () => ({}), Response,
-    setTimeout: (fn: () => void) => { later.push(fn); return 0; },
+    setTimeout: (fn: () => void) => { later.push(fn); return 0; }, clearTimeout: () => undefined,
   };
   sandbox["window"] = sandbox;   // the gate wraps window.fetch, which is fetch
   const ctx = vm.createContext(sandbox);
-  vm.runInContext(STAND, ctx);
+  vm.runInContext(line(LOGIC, "const OP_TRY_MS") + STAND, ctx);
   run<{ drop?: (stand: string) => unknown }>(ctx, "standHooks").drop = (stand: string) => dropped.push(stand);
   return { ctx, sent, did, dropped, drafts, storage, later,
     fetch: (url: string, init?: Sent["init"]) => run<(u: string, i?: Sent["init"]) => Promise<Response>>(ctx, "window.fetch")(url, init),
@@ -72,7 +73,7 @@ function logicPage(storage = new Map<string, string>()) {
   };
 }
 
-test("the board never sees a stand-in's id: the page answers what it can and the rest fails as an unreachable board does", async () => {
+test("the board never sees a stand-in's id: the page answers what it can, and the rest waits for the card and goes under the board's id once it is made", async () => {
   const p = logicPage();
   const stand = "p~op1";
   for (const route of ["/typing", "/seen", "/draft"]) {
@@ -81,20 +82,30 @@ test("the board never sees a stand-in's id: the page answers what it can and the
     assert.deepEqual(await r.json(), { ok: true }, route + " was answered by the board");
   }
   assert.deepEqual(p.sent, [], "a request for the stand-in reached the board");
-  for (const route of ["/send", "/done", "/pin", "/park", "/dock", "/close"]) {
-    await assert.rejects(p.fetch(route + "?box=" + stand + "&op=x", { method: "POST", body: "hello" }), { name: "TypeError" }, route);
-  }
+  // messages sent on the Mac before the card is made wait for it, in the order they were sent
+  const waiting = [p.fetch("/send?box=" + stand + "&op=a", { method: "POST", body: "first" }),
+    p.fetch("/send?box=" + stand + "&op=b", { method: "POST", body: "second" })];
+  // one that gives up first, at its own deadline or at OP_TRY_MS, fails as an unreachable board does, so
+  // whatever sent it keeps it and tries again, and never shows it as done
+  const gaveUp = new AbortController();
+  const late = p.fetch("/send?box=" + stand + "&op=c", { method: "POST", body: "late", signal: gaveUp.signal });
+  gaveUp.abort();
+  await assert.rejects(late, { name: "TypeError" });
+  const timed = p.fetch("/history?box=" + stand);
+  p.later.pop()!();   // its OP_TRY_MS
+  await assert.rejects(timed, { name: "TypeError" });
   assert.deepEqual(p.sent, [], "a request for the stand-in reached the board");
   // a card the board has is the board's to answer
   const own = await p.fetch("/send?box=m1&op=y", { method: "POST", body: "hi" });
   assert.equal((await own.json()).from, "the board");
   assert.equal(p.sent.length, 1);
-  // once the card is made the stand-in's id means the board's, in the url and nowhere else
+  // once the card is made the stand-in's id means the board's, in the url and nowhere else: what waited goes now
   run(p.ctx, `standLanded(${JSON.stringify(stand)}, "m42")`);
+  await Promise.all(waiting);
   await p.fetch("/send?box=" + encodeURIComponent(stand) + "&op=z", { method: "POST", body: "late words" });
   const calls: Sent[] = p.sent;   // what the board was asked, after the test's own deepEqual narrowed the list
-  assert.equal(calls[1].url, "/send?box=m42&op=z");
-  assert.equal(calls[1].init?.body, "late words");
+  assert.deepEqual(calls.slice(1).map(c => [c.url, c.init?.body]),
+    [["/send?box=m42&op=a", "first"], ["/send?box=m42&op=b", "second"], ["/send?box=m42&op=z", "late words"]]);
 });
 
 test("a name typed in a card the board has not made stays on the device, survives a reload, and goes up once the card is made", async () => {
@@ -225,11 +236,12 @@ function phone(kept: object[] = [], realLanding = false, storage?: Map<string, s
     els: {}, homeOpen: false, activeProject: "facilitator", macHost: false,
     lastState: { boxes: [{ id: "m1", bucket: "meta", project: "facilitator" }] } as { boxes: { id: string; bucket?: string; project?: string }[] },
     apply() {}, deselect() {}, selectedId: null, pendingFocus: null, createRevFloor: null, Response, addEventListener() {},
+    draftOf: () => null,
   };
   sandbox["window"] = sandbox;
   const ctx = vm.createContext(sandbox);
   vm.runInContext(line(LOGIC, "const RETRY_MIN_MS") + block(LOGIC, "function backoffMs(") + line(LOGIC, "const OP_CERTAIN_MS") +
-    line(LOGIC, "const OP_TRY_MS") + block(LOGIC, "function newOpId(") + line(LOGIC, "const handMade = ") + line(LOGIC, "function handMadeNote(") + STAND, ctx);
+    line(LOGIC, "const OP_TRY_MS") + block(LOGIC, "function newOpId(") + HAND_MADE + STAND, ctx);
   vm.runInContext(between(PHONE, 'const OPS_KEY = "pendops";', "// ---- sending and making") + block(PHONE, "function resendOp("), ctx);
   vm.runInContext(between(PHONE, "let opWoke = ", "// the Mac board puts the caret"), ctx);
   ctx["drawerNote"] = (text: string) => notes.push(text);   // what the reader is told
@@ -254,6 +266,9 @@ function phone(kept: object[] = [], realLanding = false, storage?: Map<string, s
   };
 }
 const opOf: (url: string) => string | null = url => new URLSearchParams(url.split("?")[1]).get("op");
+// the empty-card guard every page shares (handMadeLeave): a card left with nothing in it is asked to be discarded
+const HAND_MADE = line(LOGIC, "const handMade = ") + line(LOGIC, "function handMadeNote(") + line(LOGIC, "function handMadeTyped(") +
+  block(LOGIC, "function handMadeHolds(") + between(LOGIC, "function handMadeLeave(", "// ---- a card made before the board has it");
 
 test("every press makes its own card, each under its own operation id, and the stand-ins stand in the reading after their project's cards", async () => {
   const p = phone();
@@ -270,8 +285,9 @@ test("every press makes its own card, each under its own operation id, and the s
   assert.equal(run<{ id: string }[]>(p.ctx, `withStands([])`)[0], boxes[1]);
 });
 
-test("a card left empty is dropped on the device and never lands on the board later", async () => {
+test("a card left empty is dropped on the device, never asked for again, and discarded if the request already out made it", async () => {
   const p = phone([], true);
+  run(p.ctx, "handMadeView = { shown: () => [], more: () => false }");
   const op = await p.press();
   assert.equal(p.sent.length, 1);
   // the reader leaves it empty: the gate hands the discard to the page
@@ -280,14 +296,35 @@ test("a card left empty is dropped on the device and never lands on the board la
   assert.equal(run<{ id: string }[]>(p.ctx, "withStands([])").length, 0, "a dropped card is drawn again by the next reading");
   assert.equal(JSON.parse(p.stored.get("pendops")!)[0].drop, true, "the drop is not kept for a reload");
   assert.equal(p.deferred.length, 1, "the card leaves on the next turn, not inside the pass that asked");
-  // the request already out reaches the board after all: the card is made and discarded at once, never shown
+  // the board can be reached again: the card is not asked for again, and its receipt is
   p.answerWith(url => url.startsWith("/create")
     ? { ok: true, status: 200, json: async () => ({ ok: true, id: "m5", rev: 3, card: { id: "m5" } }) }
     : { ok: true, status: 200, json: async () => ({ ok: true }) });
   await p.wake();
+  assert.equal(p.sent.filter(s => s.url.startsWith("/create")).length, 1, "a card left empty was asked for again");
+  assert.deepEqual(plain(run<string[]>(p.ctx, "askIds()")), [op.id], "a reading does not ask the board about the card left empty");
+  // the reading's receipt says the request already out made it: the card is discarded at once, never shown
+  run(p.ctx, `reconcileOps({ ${JSON.stringify(op.id)}: { status: "applied", result: { ok: true, id: "m5" } } })`);
+  await p.settle();
   assert.ok(p.sent.some(s => s.url === "/discard?box=m5" && s.init?.method === "POST"), "the card the board made was not discarded");
   assert.equal(p.ops().length, 0);
   assert.equal(JSON.parse(p.stored.get("pendops")!).length, 0);
+});
+
+test("a card left empty that the board never made is let go once the board's word on it is sure, and nothing is discarded", async () => {
+  const p = phone();
+  const op = await p.press();   // its one request did not get through
+  run(p.ctx, `dropCreate(${JSON.stringify("p~" + op.id)})`);
+  assert.equal(p.ops().length, 1);
+  const unknown = `({ ${JSON.stringify(op.id)}: { status: "unknown" } })`;
+  // "unknown" from a reading asked while that request could still be on its way proves nothing
+  run(p.ctx, `reconcileOps(${unknown}, Date.now())`);
+  assert.equal(p.ops().length, 1, "a card left empty was let go while its request could still land");
+  p.tick(31 * 1000);
+  run(p.ctx, `reconcileOps(${unknown}, Date.now())`);
+  assert.equal(p.ops().length, 0);
+  assert.equal(JSON.parse(p.stored.get("pendops")!).length, 0);
+  assert.deepEqual(p.sent.map(s => s.url.split("?")[0]), ["/create"], "something more than the one request reached the board");
 });
 
 test("a card never got through and left empty is simply gone, and one kept across a reload is not shown after it was dropped", async () => {
@@ -297,15 +334,18 @@ test("a card never got through and left empty is simply gone, and one kept acros
   assert.equal(op.tries, 1);
   run(p.ctx, `dropCreate(${JSON.stringify("p~" + op.id)})`);
   assert.equal(p.ops().length, 1);
-  // after a reload the dropped card is not drawn, and is discarded as soon as the board makes it
+  // after a reload the dropped card is not drawn, and not asked for again
   const reloaded = phone([], false, p.stored);
   run(reloaded.ctx, "loadOps()");
   assert.equal(run<{ id: string }[]>(reloaded.ctx, "withStands([])").length, 0);
-  // one that was never sent (no try at all) is removed outright
+  await reloaded.wake();
+  assert.deepEqual(reloaded.sent, [], "a card left empty was asked for again after a reload");
+  // one that was never sent (no try at all), or that the board turned down, is removed outright
   const quiet = phone([{ id: "never-sent", kind: "create", project: "facilitator", src: "phone-key", ts: 1_800_000_000_000,
-    tries: 0, waiting: false, asked: 0, state: "pending" }]);
+    tries: 0, waiting: false, asked: 0, state: "pending" }, { id: "turned-down", kind: "create", project: "facilitator",
+    src: "phone-key", ts: 1_800_000_000_000, tries: 1, waiting: false, asked: 0, state: "failed", by: "board", refused: true }]);
   run(quiet.ctx, "loadOps()");
-  run(quiet.ctx, `dropCreate("p~never-sent")`);
+  run(quiet.ctx, `dropCreate("p~never-sent"); dropCreate("p~turned-down")`);
   assert.equal(quiet.ops().length, 0);
 });
 
@@ -370,7 +410,7 @@ test("the ticket wears the ring while the card is on its way, the red arrow when
 
 // ---- the Mac board: the same card, the same operation id --------------------------------
 
-interface MacOp { id: string; project: string; src: string; tries: number; state: string; drop?: boolean; refused?: boolean }
+interface MacOp { id: string; project: string; src: string; tries: number; state: string; drop?: boolean; refused?: boolean; tried?: number }
 function mac(stored: Record<string, string> = {}) {
   let now = 1_800_000_000_000;
   const store = new Map<string, string>(Object.entries(stored));
@@ -386,7 +426,7 @@ function mac(stored: Record<string, string> = {}) {
     crypto: { randomUUID: () => "mac-op-" + sent.length + "-" + Math.random().toString(36).slice(2, 6) },
     async fetch(url: string, init?: Sent["init"]) { sent.push({ url, init }); return answer(url); },
     createRefused: (said: unknown) => refused.push(said),
-    poll() {}, deselect() {}, handMadeMoved() {}, handMadeTyped() {},
+    poll() {}, deselect() {}, draftOf: () => null,
     els: {}, selectedId: null, shownId: null, miniId: null, activeProject: "facilitator", curWs: () => ({ id: "w1" }),
     lastState: { boxes: [{ id: "m1", bucket: "meta", project: "facilitator" }] } as { boxes: { id: string; bucket?: string; project?: string }[] },
     apply(state: { boxes: { id: string }[] }) { applied.push(state.boxes.map(b => b.id)); },
@@ -394,7 +434,7 @@ function mac(stored: Record<string, string> = {}) {
   sandbox["window"] = sandbox;
   const ctx = vm.createContext(sandbox);
   vm.runInContext(line(LOGIC, "const RETRY_MIN_MS") + block(LOGIC, "function backoffMs(") + line(LOGIC, "const OP_TRY_MS") +
-    block(LOGIC, "function newOpId(") + line(LOGIC, "const handMade = ") + line(LOGIC, "function handMadeNote(") + STAND, ctx);
+    block(LOGIC, "function newOpId(") + block(LOGIC, "async function askReceipt(") + HAND_MADE + STAND, ctx);
   vm.runInContext(between(MAC, "async function newCard(project, how){", "// a card the board turned down (an answer"), ctx);
   return {
     ctx, sent, refused, applied, deferred, sleeps, store,
@@ -446,19 +486,46 @@ test("the Mac's card refused by the board keeps its card, wears the failed mark,
   assert.equal(opOf(m.sent[1].url), op.id, "the arrow asked under another operation id");
 });
 
-test("the Mac keeps a card across a reload and asks for it again under its id; one left empty is discarded the moment the board makes it", async () => {
+test("the Mac keeps a card across a reload and asks for it again under its id", async () => {
   const kept = [{ id: "kept-mac", project: "facilitator", src: "mac-key", ts: 1_800_000_000_000 - MINUTE, tries: 1, state: "pending" }];
   const m = mac({ pendcreates: JSON.stringify(kept) });
   assert.deepEqual(plain(m.ops().map(o => o.id)), ["kept-mac"]);
   m.answerWith(() => ({ ok: true, status: 200, json: async () => ({ ok: true, id: "m61" }) }));
-  // the empty guard: left empty while the request is out, it is dropped and never shown again
-  run(m.ctx, `macDropCreate("p~kept-mac")`);
-  assert.equal(m.ops()[0].drop, true);
-  assert.equal(run<{ id: string }[]>(m.ctx, "macWithStands([])").length, 0);
   run(m.ctx, "macCreatesWake()");
   await m.settle();
-  assert.equal(opOf(m.sent[0].url), "kept-mac");
-  assert.ok(m.sent.some(s => s.url === "/discard?box=m61"), "the card the board made was not discarded");
+  assert.deepEqual(m.sent.map(s => opOf(s.url)), ["kept-mac"]);
   assert.equal(m.ops().length, 0);
   assert.equal(JSON.parse(m.store.get("pendcreates")!).length, 0);
+});
+
+test("the Mac's card left empty is never asked for again: its receipt says whether the board made it, which is then discarded", async () => {
+  const now = 1_800_000_000_000;
+  const kept = [
+    { id: "made-mac", project: "facilitator", src: "mac-key", ts: now - MINUTE, tries: 1, tried: now - 1000, state: "pending" },
+    { id: "lost-mac", project: "facilitator", src: "mac-key", ts: now - MINUTE, tries: 1, tried: now - 1000, state: "pending" }];
+  const m = mac({ pendcreates: JSON.stringify(kept) });
+  run(m.ctx, "handMadeView = { shown: () => [], more: () => false }");
+  m.answerWith(url => url === "/op?id=made-mac"
+    ? { ok: true, status: 200, json: async () => ({ status: "applied", kind: "create", result: { ok: true, id: "m61" } }) }
+    : url.startsWith("/op?") ? { ok: true, status: 200, json: async () => ({ status: "unknown" }) }
+    : { ok: true, status: 200, json: async () => ({ ok: true, action: "deleted" }) });
+  // the empty guard: left empty while the request is out, each is dropped and never shown again
+  run(m.ctx, `macDropCreate("p~made-mac"); macDropCreate("p~lost-mac")`);
+  assert.deepEqual(plain(m.ops().map(o => o.drop)), [true, true]);
+  assert.deepEqual(run<{ id: string }[]>(m.ctx, "macWithStands([])").length, 0, "a card left empty is drawn again");
+  run(m.ctx, "macCreatesWake()");   // a reload asks about them the same way
+  await m.settle();
+  // the board made one from the request already out: discarded at once
+  assert.ok(m.sent.some(s => s.url === "/discard?box=m61"), "the card the board made was not discarded");
+  assert.deepEqual(plain(m.ops().map(o => o.id)), ["lost-mac"]);
+  // the other never reached the board: "unknown" while its request could still land proves nothing
+  assert.ok(m.sent.some(s => s.url === "/op?id=lost-mac"));
+  assert.deepEqual(plain(m.ops().map(o => o.id)), ["lost-mac"], "a card left empty was let go while its request could still land");
+  m.tick(31 * 1000);
+  m.wakeSleep();
+  await m.settle();
+  assert.equal(m.ops().length, 0);
+  assert.equal(JSON.parse(m.store.get("pendcreates")!).length, 0);
+  assert.deepEqual(m.sent.filter(s => s.url.startsWith("/create")), [], "a card left empty was asked for again");
+  assert.deepEqual(m.sent.filter(s => s.url.startsWith("/discard")).map(s => s.url), ["/discard?box=m61"]);
 });
