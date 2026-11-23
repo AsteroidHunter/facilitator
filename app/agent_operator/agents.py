@@ -792,6 +792,17 @@ def claude_code(entry, folder):
     return None
 
 
+def signed_in_claude(entry, folder, environ=None, base=None):
+    """Facilitator's own pinned Claude Code and why it may not run, as (program, why): the
+    program is None when that copy is not installed (why says so), and why is None when it
+    is signed in with a Claude plan (read_sign_in). Used by the explanation of a blocked step."""
+    where = installed("claude", entry, environ=environ, base=base, folder=folder)
+    program = claude_code(entry, where) if where is not None else None
+    if program is None:
+        return None, "Facilitator's Claude Code is not installed."
+    return program, read_sign_in(program, environ)
+
+
 def _kept_yes(key):
     """Whether a yes was read from the program at key less than SIGN_IN_KEPT seconds ago."""
     with _signed_in_lock:
