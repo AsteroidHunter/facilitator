@@ -206,7 +206,7 @@ for (const kind of ["mac", "phone"]) {
     page.on("console", message => {
       if (message.type() === "error" && !/^Failed to load resource/.test(message.text())) problems.push(message.text());
     });
-    page.on("pageerror", error => problems.push("pageerror: " + error.message));
+    page.on("pageerror", error => problems.push("pageerror: " + String(error)));
     await page.setViewport(kind === "phone" ? PHONE : MAC);
     await page.evaluateOnNewDocument(() => { try { localStorage.clear(); } catch (err) {} });
     await page.goto(origin + (kind === "phone" ? `/m?box=${cards.one}` : "/"), { waitUntil: "domcontentloaded" });
