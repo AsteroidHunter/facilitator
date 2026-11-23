@@ -43,7 +43,7 @@ const LIFT = KEYBOARD + INSET - BAND;   // how far the keyboard lifts the card's
 const DOCK_FOOT = AT.dockFoot; // the row's foot off the screen's bottom edge
 const OPEN_LINES = 5;          // the row's cap under the keyboard, in lines
 const ROW_FLOOR = 44 * REST;   // an empty row's height
-const CLOSED_SHARE = 0.28;    // the row's cap with the keyboard down: this share of the viewport's height
+const CLOSED_SHARE = 0.36;    // the row's cap with the keyboard down: this share of the viewport's height
 const SEL = "article.box.sel textarea";
 
 let browser: import("puppeteer-core").Browser;
@@ -308,7 +308,7 @@ test("the row grows to its text exactly, one to twelve lines, the caret's line i
     assert.equal(focused.selectionEnd, 0);
     near(focused.box, ROW_FLOOR, "an empty row is not the row's floor");
 
-    const closedCap = CLOSED_SHARE * PHONE.height * REST;   // the cap as it was: 28vh, about nine lines, at the page's size
+    const closedCap = CLOSED_SHARE * PHONE.height * REST;   // the cap: 36vh, about eleven lines, at the page's size
     for (let n = 1; n <= 12; n++) {
       await typeLines(page, n, n);
       await settle(60);

@@ -2611,6 +2611,7 @@ function brandVersion(version: string){
 }
 function setHome(on: boolean){
   homeOpen = !!on;
+  if (!homeOpen) squidAway();   // the Settings gear's ten seconds start on leaving home (squidAway, card-logic.js)
   try {
     if (homeOpen) localStorage.setItem(HOME_KEY, "1");
     else localStorage.removeItem(HOME_KEY);
