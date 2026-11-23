@@ -2049,10 +2049,12 @@ let draftMemory = {};   // the same map, for a browser that will not keep it
 // what is compared: the other document of the Mac board and its phone view may have
 // written it. what is read is shared and is never changed in place (draftPut and
 // draftKeep copy it)
-// a pass that takes many drafts (draftBatch) keeps its changes in memory and writes each
-// store once, when it ends; reads in the meantime see them
+// a pass over many drafts (draftBatch) reads each store once and keeps its changes in memory,
+// writing a store once, when the pass ends, if it changed; a read of the stored text costs
+// by its size, and a pass reads it once for each card. nothing else runs during a pass
 let draftsParsed = null;
-let draftsPending = null;
+let draftsHeld = null;
+let draftsDirty = false;
 let draftBatching = false;
 function draftStoreRead(raw, parsed){
   if (parsed && parsed.raw === raw) return parsed;
@@ -2064,15 +2066,16 @@ function draftStoreRead(raw, parsed){
   return { raw, kept };
 }
 function draftsRead(){
-  if (draftsPending) return draftsPending;
+  if (draftsHeld) return draftsHeld;
   let raw;
   try { raw = localStorage.getItem(DRAFT_STORE); } catch (e) { return draftMemory; }
   draftsParsed = draftStoreRead(raw, draftsParsed);
+  if (draftBatching) draftsHeld = draftsParsed.kept;
   return draftsParsed.kept;
 }
 function draftsWrite(all){
   draftMemory = all;
-  if (draftBatching){ draftsPending = all; return; }
+  if (draftBatching){ draftsHeld = all; draftsDirty = true; return; }
   draftsStore(all);
 }
 function draftsStore(all){
@@ -2212,17 +2215,19 @@ let draftRunning = false;
 let draftAgain = null;   // a pass asked for while one ran: whether it pulls, and for which card alone
 const draftTyped = new Map();   // card -> when this page last changed its draft
 let marksParsed = null;
-let marksPending = null;
+let marksHeld = null;
+let marksDirty = false;
 function draftMarksRead(){
-  if (marksPending) return marksPending;
+  if (marksHeld) return marksHeld;
   let raw;
   try { raw = localStorage.getItem(DRAFT_MARKS); } catch (e) { return draftMarkMemory; }
   marksParsed = draftStoreRead(raw, marksParsed);
+  if (draftBatching) marksHeld = marksParsed.kept;
   return marksParsed.kept;
 }
 function draftMarksWrite(all){
   draftMarkMemory = all;
-  if (draftBatching){ marksPending = all; return; }
+  if (draftBatching){ marksHeld = all; marksDirty = true; return; }
   draftMarksStore(all);
 }
 function draftMarksStore(all){
@@ -2234,14 +2239,16 @@ function draftMarksStore(all){
     } else localStorage.removeItem(DRAFT_MARKS);
   } catch (e) {}
 }
-// run a pass over many drafts, writing each store once at its end, however it ends
+// run a pass over many drafts, reading each store once and writing each that changed once, at the
+// end of it, however it ends
 function draftBatch(run){
   if (draftBatching) return run();
   draftBatching = true;
-  try { run(); } finally {
+  try { return run(); } finally {
     draftBatching = false;
-    const drafts = draftsPending, marks = marksPending;
-    draftsPending = marksPending = null;
+    const drafts = draftsDirty ? draftsHeld : null, marks = marksDirty ? marksHeld : null;
+    draftsHeld = marksHeld = null;
+    draftsDirty = marksDirty = false;
     if (drafts) draftsStore(drafts);
     if (marks) draftMarksStore(marks);
   }
@@ -2280,11 +2287,13 @@ function draftAsk(ms){
 }
 // the cards whose draft the board has not been given the latest of
 function draftDirty(){
-  const keys = new Set([...Object.keys(draftsRead()), ...Object.keys(draftMarksRead())]);
-  return [...keys].filter(key => {
-    if (!draftLive?.has(key)) return false;
-    const mark = draftMark(key);
-    return !!mark && mark.at > mark.sent;
+  return draftBatch(() => {
+    const keys = new Set([...Object.keys(draftsRead()), ...Object.keys(draftMarksRead())]);
+    return [...keys].filter(key => {
+      if (!draftLive?.has(key)) return false;
+      const mark = draftMark(key);
+      return !!mark && mark.at > mark.sent;
+    });
   });
 }
 // the listeners that start the trips, once, at the first reading of the board

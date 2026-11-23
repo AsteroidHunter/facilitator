@@ -53,6 +53,7 @@ interface Face { ta: Row; ticks: number; tick(): void; trayItems: unknown[]; sen
 function device(board: Board, shared: { now: number }, skew = 0) {
   const store = new Map<string, string>();
   const writes: Record<string, number> = {};   // how many times each store was written
+  const reads: Record<string, number> = {};    // and read: a read of a big store costs by its size
   const timers: Timer[] = [];
   let next = 1;
   const listeners: Record<string, Array<() => void>> = {};
@@ -70,7 +71,7 @@ function device(board: Board, shared: { now: number }, skew = 0) {
     Date: class extends Date { static override now() { return clock(); } },
     setTimeout: (fn: () => void, ms: number) => { const timer = { at: clock() + ms, fn, id: next++ }; timers.push(timer); return timer.id; },
     clearTimeout: (id: number) => { const at = timers.findIndex(t => t.id === id); if (at >= 0) timers.splice(at, 1); },
-    localStorage: { getItem: (k: string) => store.has(k) ? store.get(k)! : null, setItem: (k: string, v: string) => { writes[k] = (writes[k] || 0) + 1; store.set(k, String(v)); },
+    localStorage: { getItem: (k: string) => { reads[k] = (reads[k] || 0) + 1; return store.has(k) ? store.get(k)! : null; }, setItem: (k: string, v: string) => { writes[k] = (writes[k] || 0) + 1; store.set(k, String(v)); },
       removeItem: (k: string) => store.delete(k) },
     fetch: async (url: string, init?: { method?: string; body?: string; keepalive?: boolean }) => {
       const answer = board.respond(init?.method || "GET", url, init?.body || "", !!init?.keepalive);
@@ -84,7 +85,7 @@ function device(board: Board, shared: { now: number }, skew = 0) {
   for (const name of ["trayLeave", "sentStillFor", "trayPump", "syncSent"]) S[name] = noop;
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(done => setImmediate(done)); };
   const self = {
-    S, store, listeners, board, writes,
+    S, store, listeners, board, writes, reads,
     // a built card whose row can be typed in
     card(id: string, value = ""): Face {
       const ta: Row = { value: "", sets: 0, selectionStart: 0, selectionEnd: 0,
@@ -528,4 +529,17 @@ test("a store another document of the same browser wrote is read again, and a st
   mac.store.set("composedrafts", JSON.stringify({ [CARD]: { text: "again", files: [] } }));
   assert.notEqual(mac.S.draftsRead(), read);
   assert.equal(mac.S.draftsRead(), mac.S.draftsRead(), "the same stored text is parsed once");
+});
+
+test("a step reads each store a few times and not once for each drafted card", async () => {
+  const { board, mac } = pair();
+  const ids: string[] = [];
+  for (let i = 0; i < 60; i++) { ids.push("c" + i); board.live.add("c" + i); board.drafts["c" + i] = { text: "words " + i, at: START + i + 1 }; }
+  for (const id of ids) mac.card(id);
+  await mac.open(ids);
+  for (const k of Object.keys(mac.reads)) mac.reads[k] = 0;
+  await mac.select("c7");
+  assert.ok(mac.reads["composedrafts"] <= 4, "the drafts store was read " + mac.reads["composedrafts"] + " times for sixty drafted cards");
+  assert.ok(mac.reads["composedraftsync"] <= 4, "the marks store was read " + mac.reads["composedraftsync"] + " times");
+  assert.deepEqual(mac.writes, { composedrafts: 1, composedraftsync: 1 }, "and nothing was written by a step that found nothing new");
 });
