@@ -1035,6 +1035,9 @@
 .tsq.over:not(.drawn) :is(.tsqring, .tsqbang){left:auto; right:calc(14 * var(--u)); margin-left:0}
 .tsq.over:not(.drawn) .tsqpair{top:50%; justify-content:end}
 .tsq.over.drawn :is(.tsqring, .tsqbang, .tsqpair){top:min(50%, calc((var(--answ-stop, var(--answ-peek)) - 8 * var(--u)) / 2))}
+.tsq.over.drawn .tsqveil{background:rgba(33,29,23,.5)}
+/* the picture's download button waits for the file: the ring stands where it would, and there is nothing yet to save */
+.cardmd .shotwrap:has(> .tsq.over) .dlbtn{opacity:0; pointer-events:none}
 .tsq.over.retry .tsqbang{display:none}
 .tsq.over:is(.failed,.refused):not(.retry) .tsqbang{margin-left:calc(-26 * var(--u))}
 .answup{display:flex; align-items:center; margin:calc(2 * var(--u)) 0; white-space:normal}
