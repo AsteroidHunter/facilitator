@@ -15241,7 +15241,8 @@ function loginRow(opts: LoginRowOptions): LoginRowApi{
 // fill one by one by the bytes brought of all there are to bring, and never move
 // back within a run. a copy of an agent that has an older copy on disk is an update
 // (its item says update), and a run of updates only says "Updating Facilitator \u2026"
-// where a first download names its copy; a run with both says the first's words.
+// where a first download names its copy; a run with both names its first download
+// (never the update) while one is still to come, and the update's words after.
 // the bar is never still while the work goes on: while the share cannot be told (no
 // size yet, no byte yet), or is still below SETUP_LIGHT_FROM, a wave of light runs
 // along the squares, and once all the bytes are brought and the copy is not ready yet
@@ -15303,16 +15304,21 @@ function setupLive(setup: SetupReading | null | undefined): setup is SetupReadin
 // the one line over the bar: the copy downloading now (the first still to come
 // before one starts), or, once all are there, that they are ready. a run of updates
 // only (each item says update) has its own words; a run with a first download among
-// them keeps the first download's words, which name the copy downloading now
+// them keeps the first download's words, which name only a first download, the one
+// downloading now or else the first still to come, never an update, and once no first
+// download is left to come while an update still is, the update's words
 function setupLine(setup: SetupReading){
   if (setup.state === "ready"){
     const names = setup.items.map(i => SETUP_LABELS[i.agent] || i.agent);
     return names.length > 1 ? "Facilitator's copies of " + names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " are ready"
       : setupCopy(setup.items[0].agent) + " is ready";
   }
-  if (setup.items.every(i => i.update === true)) return SETUP_UPDATING;
-  const now = setup.now || (setup.items.find(i => i.state === "waiting" || i.state === "downloading") || setup.items[0]).agent;
-  return "Downloading " + setupCopy(now);
+  const coming = (i: SetupItem) => i.state === "waiting" || i.state === "downloading";
+  const firsts = setup.items.filter(i => i.update !== true);
+  const now = firsts.find(i => i.agent === setup.now) || firsts.find(coming);
+  if (now) return "Downloading " + setupCopy(now.agent);
+  if (!firsts.length || setup.items.some(coming)) return SETUP_UPDATING;
+  return "Downloading " + setupCopy(firsts[0].agent);
 }
 
 // how far along the bar stands, 0 to 1: the bytes brought of all there are to
