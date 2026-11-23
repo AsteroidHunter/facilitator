@@ -48,7 +48,7 @@ interface PhoneDrawerHost {
   listDrop: number;
   menuTravel: (panel: HTMLElement) => number;
   menuSign: (panel: HTMLElement) => 1 | -1;
-  listSpring: (from: number, to: number, speed: number, px: number) => PhoneListRun | null;
+  listSpring: (from: number, to: number, speed: number, px: number, quick?: boolean) => PhoneListRun | null;
   listLift: number;
   LIST_FADE_TOP: 0.999;
   tikArrows: HTMLElement[];
