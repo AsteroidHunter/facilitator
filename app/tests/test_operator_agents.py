@@ -480,10 +480,10 @@ class Found(Scratch):
         entry = agents.KNOWN["claude"]
         self.assertNotIn("install", entry)
         lock = json.loads((agents.HERE / entry["package"] / "package-lock.json").read_text())
-        self.assertEqual(lock["packages"]["node_modules/@agentclientprotocol/claude-agent-acp"]["version"], "0.109.1")
+        self.assertEqual(lock["packages"]["node_modules/@agentclientprotocol/claude-agent-acp"]["version"], "0.110.0")
         self.assertEqual(lock["packages"]["node_modules/@anthropic-ai/claude-agent-sdk"]["version"], "0.3.330")
         pinned = json.loads((agents.HERE / entry["package"] / "package.json").read_text())
-        self.assertEqual(pinned["dependencies"], {"@agentclientprotocol/claude-agent-acp": "0.109.1"})
+        self.assertEqual(pinned["dependencies"], {"@agentclientprotocol/claude-agent-acp": "0.110.0"})
         for key, package in lock["packages"].items():
             if key:
                 self.assertTrue(package["resolved"].startswith("https://registry.npmjs.org/"), key)
