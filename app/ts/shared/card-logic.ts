@@ -1334,6 +1334,89 @@ function handMadeMoved(gone?: boolean){
   if (!handMade.size || !handMadeView) return;
   handMadeLeave(gone ? [] : handMadeView.shown(), handMadeView.more, gone);
 }
+// ---- a card made before the board has it -------------------------------------------
+// a new card opens on the press. the page draws it from a stand-in record under an id of its own
+// (p~ and the operation's id) and tells the board in the background; its ticket wears the ring and
+// is faint until the board answers, and the board's own id, title and place then take the stand-in's
+// over in the same card, with nothing in it lost. the board never sees a stand-in: a request that
+// names one waits until the card is made (standGate), and the id it names is then the board's
+const STAND_PREFIX = "p~";
+function standId(op: string){ return STAND_PREFIX + op; }
+function isStandIn(id: string | null | undefined){ return typeof id === "string" && id.startsWith(STAND_PREFIX); }
+const standMade = new Map<string, string>();               // stand-in id -> the board's id, once the board has made the card
+const standNames = new Map<string, string | null>();       // stand-in id -> the name typed before it was made (null: walked away from)
+// what the board answers for these while the card is not made is nothing worth waiting for: the
+// words in the box are kept on the page and go up with the card (draftPush), and nobody has read it
+const STAND_QUIET = new Set(["/draft", "/typing", "/seen", "/discard"]);
+function standGate(real: typeof fetch): typeof fetch{
+  return ((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : "";
+    const named = /[?&]box=(p(?:~|%7E)[^&]*)/i.exec(url);
+    if (!named) return real(input, init);
+    const stand = decodeURIComponent(named[1]);
+    const made = standMade.get(stand);
+    if (made) return real(url.replace(named[1], encodeURIComponent(made)), init);
+    const route = url.split("?")[0];
+    if (route === "/title"){
+      standNames.set(stand, init && typeof init.body === "string" && init.body ? init.body : null);
+      return Promise.resolve(new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } }));
+    }
+    if (STAND_QUIET.has(route))
+      return Promise.resolve(new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } }));
+    // anything else is a request the board cannot answer yet. it fails as a request does when the board
+    // cannot be reached, so whatever sent it keeps it and tries again, and never shows it as done
+    return Promise.reject(new TypeError("the board has not made this card yet"));
+  }) as typeof fetch;
+}
+if (typeof window !== "undefined" && typeof window.fetch === "function") window.fetch = standGate(window.fetch.bind(window));
+// the board made the card: the stand-in's id now means the board's, the typed words are kept under
+// it, and a name typed before the answer goes up now
+function standLanded(stand: string, real: string){
+  standMade.set(stand, real);
+  const kept = draftOf(stand);
+  if (kept){
+    draftPut(real, kept.text, kept.files);
+    draftPut(stand, "", []);
+    draftTouch(real);
+  }
+  if (standNames.has(stand)){
+    const name = standNames.get(stand);
+    standNames.delete(stand);
+    fetch("/title?box=" + encodeURIComponent(real), name ? { method: "POST", body: name } : { method: "POST" })
+      .then(() => poll()).catch(() => {});
+  }
+}
+// a card record for the stand-in, with the fields the board gives a card it has just made
+// (_create_box_record, _phone_box), so the card and its ticket are drawn as that one will be
+function standRecord(project: string, op: string, ts: number): PhoneBox{
+  return {
+    id: standId(op), bucket: "meta", title: "", replyFull: "", done: false, replies: 0, olderReplies: 0, ball: "me",
+    docked: false, dockedTs: 0, parked: false, ts, project, parkedTs: 0, doneTs: 0, pending: 0, pendingTexts: [],
+    pendingStamps: [], pendingOps: [], pendingBy: [], pendingVia: [], pendingStates: [], notedTexts: [], agentTs: 0,
+    agent: "", agentShown: "", seen: 0, turnTs: 0, replyKind: "", replyId: "", replyTs: 0, answered: null,
+    writing: false, bg: false, state: "new", greenTs: 0, testing: false, pinnedTs: 0, queuePos: 0,
+    standIn: "pending",
+  } as PhoneBox;
+}
+// the ring and the red mark a ticket wears in the corner where its age shows, the bubble's own
+// marks (sentBadge): the ring while the card is on its way, the red arrow once it did not get
+// through. an empty mark is none
+function standMark(age: Element, kind: string){
+  const have = age.querySelector<HTMLElement>(".answmark");
+  if (have && have.dataset.kind === kind) return;
+  if (have) have.remove();
+  if (kind === "ring"){ age.appendChild(sentBadge("ring")); return; }
+  if (kind !== "fail") return;
+  const badge = h("span", "answmark");
+  badge.dataset.kind = "fail";
+  const retry = h("button", "answretry");
+  retry.type = "button"; retry.dataset.act = "retry";
+  retry.setAttribute("aria-label", "make the card again");
+  retry.innerHTML = SENT_RETRY;
+  badge.appendChild(retry);
+  age.appendChild(badge);
+}
+
 // The card on screen stands raised, wearing its drop shadow, for as long as it
 // is open: on load, on a switch of project, card or page, and after the home
 // page, whether it is browsed or selected. Two quick presses on the empty page

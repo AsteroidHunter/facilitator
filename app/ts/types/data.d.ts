@@ -435,6 +435,9 @@ interface PhoneBox {
   // as on the board's card (POST /pin)
   pinnedTs?: number;
   queuePos: number;
+  // a card the page opened before the board has made it (standRecord, card-logic.js): on its way,
+  // or not got through
+  standIn?: "pending" | "failed";
 }
 
 // what the board answers an operation the phone sent (_post_send, _post_create), and
