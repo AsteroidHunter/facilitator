@@ -633,3 +633,30 @@ test("a slow folder is named in the trail and on Open the moment it is tapped, a
   assert.equal(p.heading, null);
   assert.deepEqual([trailOf(), p.drawDrop().slice(p.drawDrop().indexOf('<div class="fp-ft">'))], before, "the trail and Open do not move when the listing lands");
 });
+
+test("a folder not yet listed starts its slide at the tap on the drop, and the panel's old list gives way to the wait sign", async () => {
+  let release!: () => void;
+  const held = new Promise<void>(r => { release = r; });
+  const s = server();
+  const ask = async (url: string, init?: RequestInit): Promise<PickerAnswer> => {
+    if (url.startsWith("/dirs") && url.includes("projects")) await held;
+    return s.ask(url, init);
+  };
+  const drop = new FP.Picker({ kind: "drop" }, { ask, store: store(), now: () => NOW });
+  await drop.start();
+  const before = drop.paneKey();
+  const goingDrop = drop.go(HOME + "/projects");
+  assert.ok(drop.pending, "the empty pane is already on its way at the tap");
+  assert.notEqual(drop.paneKey(), before, "the pane is not the old one");
+  assert.equal(drop.pending!.dir, 1);
+  const panel = new FP.Picker({ kind: "panel" }, { ask, store: store(), now: () => NOW });
+  await panel.start();
+  const goingPanel = panel.go(HOME + "/projects");
+  assert.match(panel.drawPanel(), /class="fp-fr/, "the old list stands for the first moments");
+  await new Promise(r => setTimeout(r, 220));
+  assert.doesNotMatch(panel.drawPanel(), /class="fp-fr/, "then the old list is gone");
+  assert.match(panel.drawPanel(), /<div class="fp-ld"><span class="fp-spin">\|<\/span>Reading folders on This Mac<\/div>/);
+  release(); await Promise.all([goingDrop, goingPanel]);
+  assert.equal(drop.pending, null); assert.equal(panel.pending, null);
+  assert.match(panel.drawPanel(), /garden-planner/);
+});

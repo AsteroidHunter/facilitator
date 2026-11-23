@@ -334,19 +334,24 @@
       if (this.menu){ this.menu = null; this.changed(); }
       this.waiting++;
       const here = this.at;
+      const dir = how.dir !== undefined ? how.dir : here && (here.trail || []).some(t => t.path === path && t.path !== here.path) ? -1 : 1;
+      let tapped = false;
       if (here && !how.listing && how.typed == null && !how.from){
         const row = (here.dirs || []).find(d => d.path === path), up = (here.trail || []).findIndex(t => t.path === path);
         const next = row ? { trail: (here.trail || []).concat([{ name: row.name || "", path }]), name: row.name || "" }
           : up >= 0 ? { trail: here.trail.slice(0, up + 1), name: here.trail[up].name } : null;
-        if (next && path !== here.path){ this.heading = next; this.changed(); }
+        if (next && path !== here.path){
+          this.heading = next; tapped = true;
+          // the drop's folder starts to slide at the tap, as an empty pane the listing fills in; the sign that it waits comes after SLOW_MS
+          if (this.kind === "drop" && !this.cache.has(path)) this.pending = { key: "w" + seq, dir };
+          this.changed();
+        }
       }
-      const dir = how.dir !== undefined ? how.dir : here && (here.trail || []).some(t => t.path === path && t.path !== here.path) ? -1 : 1;
-      // a listing that takes a while says so: the drop's folder slides in as an empty pane that waits for it
+      // a listing that takes a while says so: the folder's pane (the panel's list too) shows the wait
       const slow = setTimeout(() => {
         if (seq !== this.seq || !this.waiting) return;
-        if (this.kind === "panel" && this.at) return;   // the panel's list stays as it is until the folder comes
         this.loading = true;
-        if (this.kind === "drop") this.pending = { key: "w" + seq, dir };
+        if (!this.pending && (this.kind === "drop" || tapped || this.at)) this.pending = { key: "w" + seq, dir };
         this.changed();
       }, SLOW_MS);
       let got: { listing?: PickerListing; error?: string };
@@ -730,7 +735,7 @@
           '<button type="button" class="fp-vs' + (view === "list" ? " fp-on" : "") + '" data-a="view" data-v="list" aria-label="as a list" data-tip="List View" aria-pressed="' + (view === "list") + '">' + mark("list") + "</button>" +
           '<button type="button" class="fp-vs' + (view === "columns" ? " fp-on" : "") + '" data-a="view" data-v="columns" aria-label="as columns" data-tip="Column View" aria-pressed="' + (view === "columns") + '">' + mark("columns") + "</button></div>" +
         '<div class="fp-locw"><button type="button" class="fp-loc qn-glass" data-a="menu" data-m="loc" aria-haspopup="true" aria-expanded="' + (!!menu) + '"' + (off ? " disabled" : "") + ">" +
-          (!L || atTop ? mark("home") : mark("folder", "fp-fi")) + '<span class="fp-nm">' + esc(this.ghost ? this.ghost.name || (home ? home.name : "") : L ? L.name : home ? home.name : "") + "</span>" + mark("chev", "fp-cv") + "</button>" + menu + "</div>" +
+          ((this.ghost ? this.ghost.home : !L || atTop) ? mark("home") : mark("folder", "fp-fi")) + '<span class="fp-nm">' + esc(this.ghost ? this.ghost.name || (home ? home.name : "") : L ? L.name : home ? home.name : "") + "</span>" + mark("chev", "fp-cv") + "</button>" + menu + "</div>" +
         '<span class="fp-sp"></span>' +
         this.ib("new", "New folder", "New Folder", "plusfolder", off || !!(L && L.unreadable) || !!this.naming) + "</div>";
       h += '<div class="fp-bd"><div class="fp-sb"><div class="fp-sbh">Places</div>';
