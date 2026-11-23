@@ -273,7 +273,10 @@ test("the terminal's look is the board's: its glass, the card's corner, the magi
     assert.ok(page.includes(d), "the terminal's mark " + d);
   }
   assert.ok(html.includes("M1.8 1.8H6L1.8 6ZM8.2 8.2H4L8.2 4Z") && html.includes("M1.936 1.936L8.064 8.064M8.064 1.936L1.936 8.064"));
-  assert.ok(/id="grow"[^>]*>[\s\S]*id="tabs"[\s\S]*id="add"[\s\S]*id="hide"/.test(html), "green, pills, plus, red");
+  // the red cross at the top left, where every cross stands, and the green button at the right end
+  assert.ok(/id="hide"[^>]*>[\s\S]*id="tabs"[\s\S]*id="add"[\s\S]*id="grow"/.test(html), "red, pills, plus, green");
+  has(css, "#grow{margin-left:auto; background:var(--mb-green)}", "the green one at the right end");
+  has(css, "#hide{background:var(--mb-pink)}", "the red one first");
   has(logic, 'const CARD_PICTURE_MS = 300;', "the picture's time");
   has(logic, 'const CARD_PICTURE_EASE = "cubic-bezier(0.25, 1, 0.5, 1)";', "the picture's curve");
   has(box, "const BIG = { mac: 0.9, phone: 0.95 };", "the box's expanded share");
@@ -391,6 +394,8 @@ test("no terminal file opens a port, serves a page or names a route; the board's
   // daily usage counts' module (usage_counts.py), which counts and posts no terminal route;
   // and the magic box's own sheet (card-tokens.css) and the agent door's list of the magic
   // routes an agent may call (operator_link.py), which change with the box and carry no terminal route;
+  // and the folder picker's, the links sheet's and the home page's widgets' sheets (folder-picker.css,
+  // graph.css, home-widgets.css), plain styles that serve nothing;
   // and the optional in-process search's package list (requirements-search-transformers.txt),
   // versions and fingerprints for a hand-run install, which serves nothing
   const server = fs.readFileSync(path.join(WORKTREE, "app", "server.py"), "utf8");
@@ -402,7 +407,7 @@ test("no terminal file opens a port, serves a page or names a route; the board's
     assert.equal(changed.status, 0);
     const manifest: { outputs: { output: string }[]; pages: { page: string }[] } = JSON.parse(fs.readFileSync(path.join(WORKTREE, "tools", "typescript", "manifest.json"), "utf8"));
     const built = new Set([...manifest.outputs.map(o => o.output), ...manifest.pages.map(p => p.page)]);
-    const allowed: (name: string) => boolean = name => name === "app/facilitator" || name === "app/server.py" || name === "app/RUNBOOK.md" || name === "app/assets/README.md" || name === "app/installer-lib.sh" || name === "app/shell_integration.py" || name === "app/release-feed.json" || name === "app/bridge_gate.py" || name === "app/agent_operator/agent_operator.py" || name === "app/agent_operator/lanes.py" || name === "app/usage_counts.py" || name === "app/card-tokens.css" || name === "app/operator_link.py" || name.startsWith("app/tests/") || name === "app/requirements-search-transformers.txt" ||
+    const allowed: (name: string) => boolean = name => name === "app/facilitator" || name === "app/server.py" || name === "app/RUNBOOK.md" || name === "app/assets/README.md" || name === "app/installer-lib.sh" || name === "app/shell_integration.py" || name === "app/release-feed.json" || name === "app/bridge_gate.py" || name === "app/agent_operator/agent_operator.py" || name === "app/agent_operator/lanes.py" || name === "app/usage_counts.py" || name === "app/card-tokens.css" || name === "app/folder-picker.css" || name === "app/graph.css" || name === "app/home-widgets.css" || name === "app/operator_link.py" || name.startsWith("app/tests/") || name === "app/requirements-search-transformers.txt" ||
       name.startsWith("app/ts/") || name.startsWith("app/fonts/") || built.has(name);
     const others = changed.stdout.split("\n").filter(Boolean).filter(name => !allowed(name));
     assert.deepEqual(others, [], "the board's server or pages changed on this branch");

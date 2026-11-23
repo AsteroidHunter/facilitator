@@ -59,15 +59,18 @@
     box-shadow:0 2px 18px rgba(60,45,20,.18), 0 1px 3px rgba(60,45,20,.10);
     text-align:left; overflow:hidden;
   }
-  /* the top bar: the reply history arrows on the left, the defer moon and the
-     close cross on the right, over the hairline the app's bar wears. visual
-     only here, so it takes no taps */
+  /* the top bar: the close cross and the defer moon on the left, the reply
+     history arrows on the right, over the hairline the app's bar wears, as
+     the card's own bar reads. visual only here, so it takes no taps */
   .topbar{
-    display:flex; align-items:center; gap:9px; height:34px; padding:0 8px 0 14px;
+    display:flex; align-items:center; gap:9px; height:34px; padding:0 14px 0 8px;
     background:var(--card); box-shadow:inset 0 calc(-1 * var(--edge-drawn)) 0 var(--line);
     pointer-events:none;
   }
-  .histctl{flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:0; color:var(--sub)}
+  .histctl{flex:1 1 auto; min-width:0; display:flex; align-items:center; justify-content:flex-end; gap:0; color:var(--sub); order:0}
+  .histbtn.newer{order:-1}
+  .xbtn{order:-2}
+  .arcbtn{order:-1}
   .histbtn{
     flex:none; width:28px; height:28px; display:grid; place-items:center;
     color:var(--ink);

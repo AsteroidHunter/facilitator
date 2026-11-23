@@ -11,7 +11,7 @@
   }
   form {
     box-sizing: border-box; height: 100%; display: flex; align-items: center; gap: 6px;
-    padding: 0 8px 0 10px; background: #F5F4F1; border: 1px solid #cbc7bf; border-radius: 10px;
+    padding: 0 8px; background: #F5F4F1; border: 1px solid #cbc7bf; border-radius: 10px;
   }
   input {
     flex: 1; min-width: 0; font: inherit; padding: 4px 7px; border-radius: 6px;
@@ -28,11 +28,11 @@
 </head>
 <body>
 <form id="bar" autocomplete="off">
+  <button id="close" type="button" title="Close (Escape)" aria-label="Close">&#x2715;</button>
   <input id="text" type="search" spellcheck="false" aria-label="Find on the board" placeholder="Find">
   <span id="count" aria-live="polite"></span>
   <button id="previous" type="button" title="Previous match (Shift+Return)" aria-label="Previous match">&#x2191;</button>
   <button id="next" type="button" title="Next match (Return)" aria-label="Next match">&#x2193;</button>
-  <button id="close" type="button" title="Close (Escape)" aria-label="Close">&#x2715;</button>
 </form>
 <script src="find.js"></script>
 </body>

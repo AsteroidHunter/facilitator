@@ -1055,7 +1055,7 @@ test("every composer is wired to the read rule after its formatter, on every sur
   // each card's composer is attached with its options, the placeholder among them
   const desktopBox = between(HTML.desktop, "    const field = ComposeFormat.attach(ta, { held: true, newline: e => e.shiftKey,", "    ta.addEventListener(\"keydown\", e => composerEnter(e, b.id));");
   assert.match(desktopBox, /\n    readOnCompose\(ta, b\.id, useCard\);\n/, "the large card's composer");
-  const mini = between(HTML.desktop, "      const field = ComposeFormat.attach(ta, { held: true, newline: e => e.shiftKey,", "      box.append(sun, dock, arc, x, title, answwrap, reply, sentwrap, compose);");
+  const mini = between(HTML.desktop, "      const field = ComposeFormat.attach(ta, { held: true, newline: e => e.shiftKey,", "      box.append(x, arc, dock, sun, title, answwrap, reply, sentwrap, compose);");
   assert.match(mini, /\n      readOnCompose\(ta, b\.id\);\n/, "the small card's composer");
   const phone = between(HTML.phone, "  const field = ComposeFormat.attach(ta, {", "  ta.addEventListener(\"keydown\", e => {");
   assert.match(phone, /\n  readOnCompose\(ta, b\.id, useCard\);\n/, "the phone's composer");

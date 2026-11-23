@@ -1874,17 +1874,18 @@ test("the overlay is the board's glass over the settings page's veil: Chart down
   assert.equal(box.tabIndex, -1, "a press on bare glass keeps the focus in the box");
   assert.deepEqual(box.children.map(n => n.className), ["tk-shot-head", "tk-shot-frame", "tk-shot-foot"]);
   const [head, frame, foot] = box.children;
-  // the top left says so, with no check and no file name; the pill stands left of the cross
-  assert.deepEqual(head.children.map(n => n.className), ["tk-shot-title", "tk-pill tk-shot-kinds", "tk-shot-x"]);
-  assert.equal(head.children[0].textContent, "Chart downloaded!");
-  assert.equal(head.children[0].children.length, 0, "no check mark");
+  // the cross first, at the top left where the card's own cross stands, then the words, with no
+  // check and no file name, and the pill at the right
+  assert.deepEqual(head.children.map(n => n.className), ["tk-shot-x", "tk-shot-title", "tk-pill tk-shot-kinds"]);
+  assert.equal(head.children[1].textContent, "Chart downloaded!");
+  assert.equal(head.children[1].children.length, 0, "no check mark");
   assert.doesNotMatch(head.textContent, /facilitator_/);
-  const pill = head.children[1];
+  const pill = head.children[2];
   assert.deepEqual(pill.children.map(n => [n.className, n.textContent, n.dataset.view]),
     [["tk-thumb", "", undefined], ["tk-opt", "Heatmap", "heatmap"], ["tk-opt on", "Line", "line"]]);
   assert.equal(pill.dataset.on, "line");
   assert.deepEqual([shot.kinds.heatmap.getAttribute("aria-pressed"), shot.kinds.line.getAttribute("aria-pressed")], ["false", "true"]);
-  const cross = head.children[2];
+  const cross = head.children[0];
   assert.equal(cross.tagName, "BUTTON");
   assert.equal(cross.getAttribute("aria-label"), "Close");
   assert.match(cross.innerHTML, /M1\.936 1\.936L8\.064 8\.064M8\.064 1\.936L1\.936 8\.064/, "the card bar's cross");
@@ -1919,13 +1920,13 @@ test("the overlay is the board's glass over the settings page's veil: Chart down
   assert.equal(phone.box.dataset.look, "editorial");
   assert.equal(phone.shot.title.textContent, "Chart ready!");
   assert.equal(phone.box.children[1].children[0].alt, "Token consumption per day, heatmap, Editorial");
-  assert.equal(phone.box.children[0].children[1].dataset.on, "heatmap");
+  assert.equal(phone.box.children[0].children[2].dataset.on, "heatmap");
   assert.equal(W.SHOT_TITLES.saved, "Chart downloaded!");
 });
 
 test("the cross, Escape and a press that starts and ends outside the box close the overlay, and it leaves the page", () => {
   const byCross = openShot();
-  byCross.box.children[0].children[2].click();
+  byCross.box.children[0].children[0].click();
   assert.equal(byCross.shot.isOpen(), false);
   assert.equal(byCross.veil.className, "qn-veil sp-veil tk-shot-veil", "the veil fades out");
   assert.equal(byCross.veil.getAttribute("aria-hidden"), "true");
@@ -1994,7 +1995,7 @@ test("the dice tumbles and swaps in each of the chart's other looks in turn, and
   await settle();
   assert.deepEqual({ ...shot.at() },{ kind: "heatmap", pick: 0 });
   assert.equal(box.dataset.kind, "heatmap");
-  assert.equal(box.children[0].children[1].dataset.on, "heatmap");
+  assert.equal(box.children[0].children[2].dataset.on, "heatmap");
   assert.equal(shot.kinds.heatmap.getAttribute("aria-pressed"), "true");
   const heats = [0];
   for (let i = 0; i < 2; i++) heats.push((await roll()).pick);

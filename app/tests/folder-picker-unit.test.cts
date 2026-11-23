@@ -227,13 +227,15 @@ test("the view switch shows the chosen view, keeps the choice as the board's set
   assert.equal(FP.VIEW_KEY, "folderview");
 });
 
-test("the panel holds what mocks A and B hold, and the cross stands at the bar's right", async () => {
+test("the panel holds what mocks A and B hold, and the cross stands at the bar's left", async () => {
   const { p } = await picker();
   const html = p.drawPanel();
   const bar = html.slice(0, html.indexOf('<div class="fp-bd">'));
-  const order = ['data-a="up"', 'data-a="fwd"', 'class="fp-view"', 'data-a="menu"', 'data-a="new"', 'class="fp-x"'].map(s => bar.indexOf(s));
+  // the cross first in the markup, where the card's own cross stands, so the keyboard reaches it first too
+  assert.ok(bar.startsWith('<div class="fp-tb"><button type="button" class="fp-x"'), "the cross is not first on the bar");
+  const order = ['class="fp-x"', 'data-a="up"', 'data-a="fwd"', 'class="fp-view"', 'data-a="menu"', 'data-a="new"'].map(s => bar.indexOf(s));
   assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), "the bar's order: " + order);
-  assert.ok(bar.trimEnd().endsWith("</button></div>"), "nothing after the cross");
+  assert.ok(bar.trimEnd().endsWith("<span>New folder</span></button></div>"), "nothing after New folder");
   assert.match(strip(html), /Places robin Desktop Documents Downloads Machines This Mac Name/);
   assert.doesNotMatch(html, /kestrel|lab-box|vega|offline/, "no made-up servers");
   assert.match(html, /<label for="fp-goto">Go to<\/label><input id="fp-goto" class="fp-fld" data-f="path" value="~"/);
@@ -288,7 +290,7 @@ test("the drop holds what mock C holds", async () => {
   const { p } = await picker({ kind: "drop" });
   await p.go(HOME + "/projects");
   const html = p.drawDrop();
-  assert.match(html, /^<div class="fp-titlebar"><span class="fp-title">Open a new folder<\/span><button type="button" class="fp-x"/);
+  assert.match(html, /^<div class="fp-titlebar"><button type="button" class="fp-x"[^>]*>[\s\S]*?<\/button><span class="fp-title">Open a new folder<\/span><\/div>/);
   assert.match(html, /<div class="fp-mh"><button type="button" class="fp-mt fp-on" data-a="place" data-p="this" title="This Mac"><span>This Mac<\/span><\/button><\/div>/);
   assert.match(strip(html), /~ \/ projects/);
   assert.match(html, /data-a="edit" aria-label="Type a path" data-tip="Type Path"/);
@@ -427,7 +429,7 @@ test("a folder the board does not trust is asked about first, in the Facilitator
       path: HOME + "/projects", sending: false, focused: false });
     const html = kind === "drop" ? p.drawDrop() : p.drawPanel();
     assert.equal(words(html), ["Accessing workspace:", HOME + "/projects", ABLE, "No, exit", "Yes, I trust this folder"].join(" "));
-    assert.match(html, /^<div class="fp-titlebar"><span class="fp-title">Accessing workspace:<\/span><button type="button" class="fp-x" data-a="cancel"/);
+    assert.match(html, /^<div class="fp-titlebar"><button type="button" class="fp-x" data-a="cancel"[^>]*>[\s\S]*?<\/button><span class="fp-title">Accessing workspace:<\/span><\/div>/);
     assert.match(html, /<div class="fp-tpath">\/Users\/robin\/projects<\/div>/);
     assert.match(html, /<div class="fp-tpath">[^<]*<\/div><p class="fp-tp">Facilitator will be able to read, edit and run files here\.<\/p><\/div>/, "the line is not after the folder's box, outside it");
     assert.doesNotMatch(html, /fp-tlink|<a |Quick safety check|Security guide/, "no safety paragraph and no guide link");

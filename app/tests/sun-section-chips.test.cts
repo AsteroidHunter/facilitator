@@ -597,11 +597,14 @@ test("the desktop bar lays the chips out cross, moon, cloud, sun from the left",
   assert.match(logic, /commit\(\); el\.ta\.focus\(\); \}/);
 });
 
-test("the small card seats the round yellow sun one seat left of the moon", async () => {
+test("the small card seats its chips at its top left in the large card's order, the round yellow sun past the moon", async () => {
   const html = await readFile(path.join(ROOT, "index.html"), "utf8");
-  const right: (cls: string) => number = cls => Number(new RegExp(`#magic2 \\.${cls}\\{position:absolute; top:9px; right:(\\d+)px`).exec(html)?.[1]);
-  assert.ok(right("msun") > right("marc") && right("marc") > right("mx"), "the small card's chips are not sun, moon, cross");
-  assert.equal(right("msun") - right("mdock"), right("marc") - right("mx"), "the sun is not one seat along");
+  const left: (cls: string) => number = cls => Number(new RegExp(`#magic2 \\.${cls}\\{position:absolute; top:9px; left:(\\d+)px`).exec(html)?.[1]);
+  assert.ok(left("mx") < left("marc") && left("marc") < left("mdock") && left("mdock") < left("msun"), "the small card's chips are not cross, moon, cloud, sun from its left");
+  assert.equal(left("msun") - left("mdock"), left("marc") - left("mx"), "the sun is not one seat along");
+  // the title stands under them, and the markup is in the eye's order
+  assert.match(between(html, "  #magic2 .mtitle{", "}"), /margin-top:25px/);
+  assert.match(html, /      box\.append\(x, arc, dock, sun, title, /);
   const sun = between(html, "  #magic2 .msun{", "}");
   const moon = between(html, "  #magic2 .marc{", "}");
   for (const part of ["width:16px; height:16px; border-radius:50%", "color:#000", "display:inline-flex"]) {
