@@ -97,7 +97,9 @@ gives in the program's table entry:
                            ("Default (recommended)", described as Opus 5.5), haiku ("Haiku 5.5"),
                            opus ("Opus 5.5") and claude-opus-5-5[1m] ("Opus 5.5 (1M context)"),
                            and the session starts on default; "no-opus": haiku and sonnet only
-                           ("Haiku 5.5", "Sonnet 5.5"), starting on sonnet; "codex": Codex's
+                           ("Haiku 5.5", "Sonnet 5.5"), starting on sonnet; "no-opus-default": the
+                           adapter's default row, sonnet and haiku, starting on default (an account with no
+                           Opus 5.5, listed as the adapter lists it); "codex": Codex's
                            gpt-6-astra and gpt-6.1-sol, named as its adapter names them ("6 Astra",
                            "6.1 Sol"), starting on gpt-6.1-sol, each with xhigh and max too;
                            "catalog" and "no-catalog": the lists the pinned Claude agent
@@ -113,6 +115,19 @@ gives in the program's table entry:
                            (claude-fable-5-2 as "Fable 5.2", described "Custom model
                            (claude-fable-5-2)"), unless a row has that id already, as Claude
                            Code lists its custom model option
+  ANTHROPIC_MODEL          (the variable of Claude Code, which the operator sets from the entry's start_env) the
+                           model a session starts on, as the Claude agent starts it: a listed row of that
+                           value, or of the row whose id the value's id holds (claude-opus-5-5 is opus), else a
+                           row it makes up, named by the value and described "Custom model", listed last, as
+                           Claude Code lists a model it does not know
+  FAKE_ACP_PERSON_MODEL    the model the person's own settings name (their settings file's model): used when
+                           ANTHROPIC_MODEL is not set, in the same way
+  FAKE_ACP_RESUMED_MODEL   the model a conversation picked up again was saved on (opus by default). A pick-up
+                           then re-asserts the model ANTHROPIC_MODEL, else FAKE_ACP_PERSON_MODEL, names, as the
+                           adapter does (a model switch, which FAKE_ACP_SETTINGS records)
+  FAKE_ACP_OPENED_LOG      append {"opened": "new", "resume" or "load", "model": the model the session reports} to
+                           this file for each session/new, session/resume and session/load, after the pick-up's
+                           re-assert (so the log shows the model the session began on)
   FAKE_ACP_REFUSE_MODEL    a model id it refuses to switch to though it lists it, as Claude Code
                            refuses a model the account does not have
   FAKE_ACP_STOP            a prompt that holds the words "stop early" ends its turn with this stop
@@ -437,6 +452,9 @@ NAMED = [{"value": "default", "name": "Default (recommended)", "description": "O
          {"value": "opus", "name": "Opus 5.5", "description": "Most capable"},
          {"value": "claude-opus-5-5[1m]", "name": "Opus 5.5 (1M context)", "description": "Long sessions"}]
 NO_OPUS = [{"value": "haiku", "name": "Haiku 5.5"}, {"value": "sonnet", "name": "Sonnet 5.5"}]
+NO_OPUS_DEFAULT = [{"value": "default", "name": "Default (recommended)", "description": "Sonnet 5.5"},
+                   {"value": "sonnet", "name": "Sonnet 5.5", "description": "Efficient"},
+                   {"value": "haiku", "name": "Haiku 5.5", "description": "Fastest"}]
 CODEX = [{"value": "gpt-6-astra", "name": "6 Astra"}, {"value": "gpt-6.1-sol", "name": "6.1 Sol"}]
 CATALOG = [{"value": "default", "name": "Default (recommended)", "description": "Opus 5.5"},
            {"value": "opus", "name": "Opus 5.5", "description": "For complex work and everyday tasks"},
@@ -467,13 +485,33 @@ AUTO_UNAVAILABLE = ("\n\n> **Auto mode unavailable:** the selected model does no
                     "using Accept edits instead.\n\n")
 
 
+STAND_IN = [None]       # the model ANTHROPIC_MODEL or the person's settings name that no row is of: listed as a made-up row
+
+
+def wanted_model():
+    """The model ANTHROPIC_MODEL names, else the one the person's settings name (FAKE_ACP_PERSON_MODEL), as a
+    row's value, or None when neither is set. One no row matches is listed last as a row the agent makes up."""
+    value = os.environ.get("ANTHROPIC_MODEL") or os.environ.get("FAKE_ACP_PERSON_MODEL")
+    if not value:
+        return None
+    rows = models()
+    found = next((m["value"] for m in rows if m["value"] == value), None) or next(
+        (m["value"] for m in rows if m["value"] != "default" and m["value"].lower() in value.lower()), None)
+    if found is None:
+        STAND_IN[0] = value
+        return value
+    return found
+
+
 def models():
-    listed = {"named": NAMED, "no-opus": NO_OPUS, "codex": CODEX, **ADAPTER_LISTS}.get(
-        os.environ.get("FAKE_ACP_MODELS"), MODELS)
+    listed = {"named": NAMED, "no-opus": NO_OPUS, "no-opus-default": NO_OPUS_DEFAULT, "codex": CODEX,
+              **ADAPTER_LISTS}.get(os.environ.get("FAKE_ACP_MODELS"), MODELS)
     custom = CUSTOM[0]
     if custom and os.environ.get("FAKE_ACP_MODELS") in ADAPTER_LISTS and custom not in [m["value"] for m in listed]:
         listed = listed + [{"value": custom, "name": CUSTOM_NAMES.get(custom, custom),
                             "description": "Custom model (%s)" % custom}]
+    if STAND_IN[0] and STAND_IN[0] not in [m["value"] for m in listed]:
+        listed = listed + [{"value": STAND_IN[0], "name": STAND_IN[0], "description": "Custom model"}]
     return listed
 
 
@@ -492,8 +530,8 @@ def opened(params, how):
 
 
 def first_model():
-    return {"named": "default", "no-opus": "sonnet", "codex": "gpt-6.1-sol"}.get(os.environ.get("FAKE_ACP_MODELS"),
-                                                                              "opus")
+    return {"named": "default", "no-opus": "sonnet", "no-opus-default": "default", "codex": "gpt-6.1-sol"}.get(
+        os.environ.get("FAKE_ACP_MODELS"), "opus")
 
 
 def efforts(model):
@@ -1419,6 +1457,14 @@ def main():
             log({"picked_up": {"how": method.split("/")[1], "sessionId": params.get("sessionId"),
                                "cwd": params.get("cwd"), "meta": params.get("_meta")}})
             opened(params, method.split("/")[1])
+            # the conversation resumes on the model it was saved on, then the agent re-asserts the model the
+            # environment or the person's settings name, as the adapter does, with a model switch
+            session["model"] = os.environ.get("FAKE_ACP_RESUMED_MODEL") or first_model()
+            again = wanted_model()
+            if again is not None and again != os.environ.get("FAKE_ACP_REFUSE_MODEL"):     # a refused re-assert is dropped
+                settled("model", again)
+                session["model"] = again
+            log({"opened": method.split("/")[1], "model": session["model"]}, "FAKE_ACP_OPENED_LOG")
             if method == "session/load":
                 update({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "HISTORY user words"}})
                 update({"sessionUpdate": "agent_message_chunk", "messageId": "old1",
@@ -1435,6 +1481,8 @@ def main():
                 send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32603, "message": "Internal error"}})
                 continue
             opened(params, "new")
+            session["model"] = wanted_model() or first_model()      # no switch: the session starts on it
+            log({"opened": "new", "model": session["model"]}, "FAKE_ACP_OPENED_LOG")
             log({"cwd": params.get("cwd")}, "FAKE_ACP_CWD_LOG")
             if os.environ.get("FAKE_ACP_WORKERS"):
                 log({"session_meta": params.get("_meta")})

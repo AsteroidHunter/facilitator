@@ -1,10 +1,11 @@
-// When the desktop board's ticket list (index.html, paintTicketPane) rebuilds a
-// section, checked without a browser. A section is rebuilt only when its
-// signature changes, and the signature carries the age each row shows ("now",
-// "5m", "3h", "2d"), not the minute: the same rows with only time passing give
-// the same signature until some row's shown age changes. A row under an hour
-// old still changes each minute, as its shown age does then. The real
-// paintTicketPane runs over a fake section with card-logic.js's own shortAge,
+// What the desktop board's ticket list (index.html, paintTicketPane) does to a
+// section when the board is read again, checked without a browser. The rows are
+// kept by card, as the phone's list keeps its own: a reading draws again only the
+// rows whose face changed (its colour, title, agent, marks) and leaves every other
+// row's node where it stands. The open card's mark and each row's age are not part
+// of the signature: they are written in place, on every reading, so a step through
+// the list and an age turning over ("now", "5m", "3h", "2d") draw nothing again. The
+// real paintTicketPane runs over a fake section with card-logic.js's own shortAge,
 // ticketTs, queueState and testReady on a clock the test turns. Nothing here
 // renders a pixel.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
@@ -17,6 +18,8 @@ const ROOT = path.resolve(__dirname, "..");
 const read: (name: string) => string = name => fs.readFileSync(path.join(ROOT, name), "utf8");
 const HTML = read("index.html");
 
+// how many times a node's text was written, for the age written in place
+let textWrites = 0;
 // ---- a small document -------------------------------------------------------------
 class FakeElement {
   declare tagName: string;
@@ -41,6 +44,7 @@ class FakeElement {
     const names = () => this.className.split(/\s+/).filter(Boolean);
     this.classList = {
       add: (...n) => { this.className = [...new Set([...names(), ...n])].join(" "); },
+      remove: (...n: string[]) => { this.className = names().filter(x => !n.includes(x)).join(" "); },
       contains: n => names().includes(n),
       toggle: (n, force) => {
         const want = force === undefined ? !names().includes(n) : !!force;
@@ -50,8 +54,20 @@ class FakeElement {
     };
   }
   get textContent() { return this._text; }
-  set textContent(v: unknown) { this._text = String(v ?? ""); this.children = []; }
-  appendChild(child: FakeElement) { child.parentElement = this; this.children.push(child); return child; }
+  set textContent(v: unknown) { this._text = String(v ?? ""); this.children = []; textWrites++; }
+  get firstElementChild() { return this.children[0] || null; }
+  get nextElementSibling(): FakeElement | null { const kin = this.parentElement?.children; return kin ? kin[kin.indexOf(this) + 1] || null : null; }
+  remove() {
+    if (this.parentElement) this.parentElement.children.splice(this.parentElement.children.indexOf(this), 1);
+    this.parentElement = null;
+  }
+  insertBefore(child: FakeElement, ref: FakeElement | null) {
+    child.remove();
+    child.parentElement = this;
+    if (ref) this.children.splice(this.children.indexOf(ref), 0, child); else this.children.push(child);
+    return child;
+  }
+  appendChild(child: FakeElement) { child.remove(); child.parentElement = this; this.children.push(child); return child; }
   replaceChild(next: FakeElement, prev: FakeElement) {
     this.children[this.children.indexOf(prev)] = next;
     next.parentElement = this; prev.parentElement = null;
@@ -120,8 +136,8 @@ function section() {
   let sig = pane.dataset.sig, rebuilds = 0;
   return {
     pane,
-    paint(paint: (pane: FakeElement, pool: Partial<BoardBox>[], view: string, state: { agents: Record<string, LaneAgent> }, laneSig: string) => void, pool: Partial<BoardBox>[], view = "done") {
-      paint(pane, pool, view, { agents: { lane: { name: "claude", alive: true } } }, "claudetrue");
+    paint(paint: (pane: FakeElement, pool: Partial<BoardBox>[], view: string, state: { agents: Record<string, LaneAgent> }, laneSig: string) => void, pool: Partial<BoardBox>[], view = "done", laneSig = "claudetrue") {
+      paint(pane, pool, view, { agents: { lane: { name: "claude", alive: true } } }, laneSig);
       if (pane.dataset.sig !== sig) { rebuilds++; sig = pane.dataset.sig; return true; }
       return false;
     },
@@ -135,121 +151,153 @@ const done = (n: number, ageSec: number): Partial<BoardBox> => ({ id: "m" + n, t
   task: "", pending: 0, pendingStamps: [], replies: 1, agent: "claude", done: true, state: "done", agentTs: NOW() - ageSec });
 const ages = (pane: FakeElement) => pane.children.map(r => r.children[0].children.find(c => c.className === "tmeta")!.children[0].textContent);
 
-test("the same rows with only minutes passing keep their signature while no shown age changes", () => {
+test("the same rows with only minutes passing keep their signature and their nodes while no shown age changes", () => {
   // ages chosen so no row crosses an hour or a day in the next five minutes
   const pool = [done(1, 3 * HOUR + 20 * MIN), done(2, 5 * DAY + 2 * HOUR), done(3, 7 * HOUR + 1 * MIN), done(4, 2 * DAY + 10 * HOUR)];
   const s = section(), paint = painter();
   assert.equal(s.paint(paint, pool), true, "the first paint draws the section");
   const first = s.pane.dataset.sig, rows = [...s.pane.children];
   assert.deepEqual(ages(s.pane), ["3h", "5d", "7h", "2d"]);
+  textWrites = 0;
   for (let step = 0; step < 250; step++) {   // 250 polls at 1.2 s: five minutes
     clock.now += 1200;
     assert.equal(s.paint(paint, pool), false, `no rebuild at ${step * 1.2} s`);
   }
   assert.equal(s.pane.dataset.sig, first);
+  assert.equal(textWrites, 0, "nothing was written");
   assert.ok(s.pane.children.every((r, i) => r === rows[i]), "the rows on screen are the very same nodes");
 });
 
-test("a row's shown age turning over rebuilds the section, and only then", () => {
+test("a row's shown age turning over is written in place, and draws nothing again", () => {
   // the third row is 3h59m30s old: it reads 4h thirty seconds from now
   const pool = [done(1, 2 * DAY), done(2, 6 * HOUR + 10 * MIN), done(3, 4 * HOUR - 30)];
   const s = section(), paint = painter();
   s.paint(paint, pool);
+  const rows = [...s.pane.children];
   assert.deepEqual(ages(s.pane), ["2d", "6h", "3h"]);
   clock.now += 25 * 1000;
   assert.equal(s.paint(paint, pool), false);
+  assert.deepEqual(ages(s.pane), ["2d", "6h", "3h"]);
   clock.now += 10 * 1000;
-  assert.equal(s.paint(paint, pool), true, "3h to 4h is a change the reader sees");
-  assert.deepEqual(ages(s.pane), ["2d", "6h", "4h"]);
+  textWrites = 0;
+  assert.equal(s.paint(paint, pool), false, "3h to 4h is no change to the rows");
+  assert.deepEqual(ages(s.pane), ["2d", "6h", "4h"], "and the reader sees it");
+  assert.equal(textWrites, 1, "one age written");
+  assert.ok(s.pane.children.every((r, i) => r === rows[i]));
+  // the clock's own pass (drawClock) finds the same ages in the section's list
+  const entries = (s.pane as unknown as { ages: { id: string; text: string }[] }).ages;
+  assert.deepEqual(entries.map(e => e.id + e.text), ["m12d", "m26h", "m34h"]);
 });
 
-test("a row under an hour old still updates each minute", () => {
+test("a row under an hour old still reads each minute", () => {
   const pool = [done(1, 30), done(2, 5 * DAY)];
   const s = section(), paint = painter();
   s.paint(paint, pool);
+  const rows = [...s.pane.children];
   assert.deepEqual(ages(s.pane), ["now", "5d"]);
   clock.now += 31 * 1000;
-  assert.equal(s.paint(paint, pool), true, "now to 1m");
+  s.paint(paint, pool);
   assert.deepEqual(ages(s.pane), ["1m", "5d"]);
   for (let m = 2; m <= 59; m++) {
     clock.now += 30 * 1000;
-    assert.equal(s.paint(paint, pool), false, `no rebuild inside minute ${m - 1}`);
+    s.paint(paint, pool);
+    assert.equal(ages(s.pane)[0], (m - 1) + "m", `still inside minute ${m - 1}`);
     clock.now += 30 * 1000;
-    assert.equal(s.paint(paint, pool), true, `${m - 1}m to ${m}m`);
+    s.paint(paint, pool);
     assert.equal(ages(s.pane)[0], m + "m");
   }
   clock.now += 60 * 1000;
-  assert.equal(s.paint(paint, pool), true, "59m to 1h");
-  assert.equal(ages(s.pane)[0], "1h");
+  s.paint(paint, pool);
+  assert.equal(ages(s.pane)[0], "1h", "59m to 1h");
   clock.now += 30 * MIN * 1000;
-  assert.equal(s.paint(paint, pool), false, "an hour-old row keeps 1h for the rest of the hour");
+  textWrites = 0;
+  s.paint(paint, pool);
+  assert.equal(textWrites, 0, "an hour-old row keeps 1h for the rest of the hour");
+  assert.ok(s.pane.children.every((r, i) => r === rows[i]), "no row was drawn again");
 });
 
-test("a section the size of the person's Done rebuilds only as often as a shown age changes", () => {
+test("a section the size of the person's Done is never drawn again by time passing, and writes only the ages that changed", () => {
   // 411 done rows aged a few hours to two months, spread by the second
   const pool = Array.from({ length: 411 }, (_, i) => done(i + 1, 2 * HOUR + (i * 15013) % (60 * DAY)));
   const s = section(), paint = painter();
   s.paint(paint, pool);
-  // the minute count the signature carried before
-  const minutes = () => pool.map(b => Math.floor((NOW() - ticketTs(b)) / 60)).join(",");
-  let shown = ages(s.pane).join(","), mins = minutes(), changes = 0, minuteChanges = 0, polls = 0;
+  const rows = [...s.pane.children];
+  let changes = 0, polls = 0, shown = pool.map(b => shortAge(ticketTs(b)));
+  textWrites = 0;
   for (let t = 0; t < 10 * MIN; t += 1.2) {   // ten minutes of 1.2 s polls
     clock.now += 1200; polls++;
-    const rebuilt = s.paint(paint, pool);
-    const now = pool.map(b => shortAge(ticketTs(b))).join(",");
-    assert.equal(rebuilt, now !== shown, "a rebuild exactly when a shown age changed");
-    if (now !== shown) { changes++; shown = now; }
-    if (minutes() !== mins) { minuteChanges++; mins = minutes(); }
+    assert.equal(s.paint(paint, pool), false, "the section is not drawn again");
+    const now = pool.map(b => shortAge(ticketTs(b)));
+    changes += now.filter((a, i) => a !== shown[i]).length;
+    shown = now;
+    assert.deepEqual(ages(s.pane), now, "every age reads what shortAge says now");
   }
-  assert.equal(s.rebuilds - 1, changes);
-  assert.ok(changes < polls / 20, `${changes} rebuilds in ${polls} polls`);
-  // the minute count turned over on almost every one of these polls
-  assert.ok(minuteChanges > polls * 0.9, `the minute changed on ${minuteChanges} of ${polls} polls`);
+  assert.equal(textWrites, changes, "one write for each age that turned over, and none else");
+  assert.ok(changes < polls / 5, `${changes} writes in ${polls} polls`);
+  assert.ok(s.pane.children.every((r, i) => r === rows[i]), "the rows on screen are the very same nodes");
 });
 
-test("everything else a row shows still rebuilds it", () => {
-  const base: () => Partial<BoardBox>[] = () => [done(1, 3 * HOUR), { ...done(2, 3 * HOUR), done: false, state: "yours" }];
+test("everything else a row shows still draws it again, and only that row", () => {
+  const base: () => Partial<BoardBox>[] = () => [done(1, 3 * HOUR), { ...done(2, 3 * HOUR), done: false, state: "yours" }, done(3, 9 * HOUR)];
   const s = section(), paint = painter();
   s.paint(paint, base(), "todo");
   const cases: Record<string, (p: Partial<BoardBox>[]) => void> = {
-    "a title": p => { p[0].title = "Renamed"; },
-    "the agent's tag": p => { p[0].agent = "codex"; },
+    "a title": p => { p[1].title = "Renamed"; },
+    "the agent's tag": p => { p[1].agent = "codex"; },
     "the ball": p => { p[1].ball = "me"; },
     "a job working": p => { p[1].bg = true; },
     "a claim": p => { p[1].writing = true; },
     "a queued message": p => { p[1].pending = 1; },
     "the testing marker": p => { p[1].testing = true; },
-    "the order": p => { p.reverse(); },
-    "a row gone": p => { p.pop(); },
     // the board can turn a row green with none of the flags above moving: a
     // due card (deferred wears working's green) or a progress note
     "the board's state alone": p => { p[1].state = "working"; },
   };
   let before = s.pane.dataset.sig;
   for (const [what, change] of Object.entries(cases)) {
+    const rows = [...s.pane.children];
     const pool = base(); change(pool);
     assert.equal(s.paint(paint, pool, "todo"), true, what);
+    assert.ok(s.pane.children[1] !== rows[1] && s.pane.children[0] === rows[0] && s.pane.children[2] === rows[2], what + ": only its row is drawn again");
     assert.equal(s.paint(paint, base(), "todo"), true, what + " undone");
     assert.equal(s.pane.dataset.sig, before);
   }
+  // the order and a row gone move rows and draw none again
+  const rows = [...s.pane.children];
+  const swapped = base().reverse();
+  assert.equal(s.paint(paint, swapped, "todo"), true, "the order");
+  assert.deepEqual(s.pane.children.map(r => r.dataset.id), ["m3", "m2", "m1"]);
+  assert.ok(s.pane.children.every(r => rows.includes(r)), "the same nodes, moved");
+  assert.equal(s.paint(paint, swapped.slice(1), "todo"), true, "a row gone");
+  assert.deepEqual(s.pane.children.map(r => r.dataset.id), ["m2", "m1"]);
   // and the state alone recolours the row, as the minute used to within a minute
   const green = base(); green[1].state = "working";
   s.paint(paint, green, "todo");
   assert.ok(s.pane.children[1].classList.contains("working"));
   assert.equal(ages(s.pane)[1], SPIN[0], "a working row shows the spinner, which turns on its own timer");
   clock.now += 2 * HOUR * 1000;
-  assert.equal(s.paint(paint, green, "todo"), true, "the done row went 3h to 5h");
+  s.paint(paint, green, "todo");
+  assert.equal(ages(s.pane)[0], "5h", "the done row went 3h to 5h, written in place");
 });
 
-test("selection, the selected task and the lane still rebuild", () => {
+test("the open card's mark moves between rows with no signature change, and the selected task and the lane still draw the section", () => {
   const pool = [done(1, 3 * HOUR), done(2, 4 * HOUR)];
   const s = section();
   s.paint(painter(), pool);
-  assert.equal(s.paint(painter({ selected: "m2" }), pool), true, "a selection");
-  assert.ok(s.pane.children[1].classList.contains("on"));
+  const rows = [...s.pane.children], sig = s.pane.dataset.sig;
+  assert.equal(s.paint(painter({ selected: "m2" }), pool), false, "a selection leaves the signature alone");
+  assert.ok(s.pane.children[1].classList.contains("on") && !s.pane.children[0].classList.contains("on"));
+  assert.ok(s.pane.children.every((r, i) => r === rows[i]), "no row is drawn again");
+  assert.equal(s.paint(painter({ selected: "m1" }), pool), false);
+  assert.ok(s.pane.children[0].classList.contains("on") && !s.pane.children[1].classList.contains("on"), "the mark left the other row");
+  assert.equal(s.pane.dataset.sig, sig);
+  assert.equal(s.paint(painter({ selected: "none" }), pool), false);
+  assert.ok(s.pane.children.every(r => !r.classList.contains("on")), "no card open, no row marked");
   assert.equal(s.paint(painter({ selected: "m2", task: "t1" }), pool), true, "a selected task");
   assert.equal(s.paint(painter({ selected: "m2", task: "t1", seen: { m1: 1 } }), pool), true, "a read mark");
   assert.equal(s.paint(painter({ selected: "m2", task: "t1", seen: { m1: 1 } }), pool), false, "nothing new");
+  // the lane's agent
+  assert.equal(s.paint(painter({ selected: "m2", task: "t1", seen: { m1: 1 } }), pool, "done", "codextrue"), true, "the lane's agent");
 });
 
 test("a rebuild keeps the section's scroll and glides the rows that moved", () => {
@@ -261,13 +309,33 @@ test("a rebuild keeps the section's scroll and glides the rows that moved", () =
   clock.now += 1200;
   assert.equal(s.paint(paint, pool), false);
   assert.equal(s.pane.scrollTop, 300);
+  const rows = [...s.pane.children];
   const moved = [pool[5], ...pool.slice(0, 5), ...pool.slice(6)];   // the sixth card rises to the top
   assert.equal(s.paint(paint, moved), true);
   assert.equal(s.pane.scrollTop, 300, "the reader's place in the section is kept");
   assert.equal(s.pane.reveals, 0, "an ordinary rebuild reveals nothing");
+  assert.ok(s.pane.children.every(r => rows.includes(r)), "the rows are the same nodes, moved");
   const glides = s.pane.children.filter(r => /^translate 220ms/.test(r.style.transition || "")).map(r => r.dataset.id);
   assert.deepEqual(glides, ["m6", "m1", "m2", "m3", "m4", "m5"], "the rows that changed place glide; the rest stay put");
   assert.ok(s.pane.children.every(r => !r.style.transform), "the glide leaves the transform to the selected row's lift");
+});
+
+test("a newly selected row is revealed in the section on show, once, and the mark set at the click does not reveal it again", () => {
+  const pool = Array.from({ length: 12 }, (_, i) => done(i + 1, (i + 2) * DAY));
+  const s = section();
+  s.paint(painter(), pool);
+  s.pane.reveals = 0;
+  s.paint(painter({ selected: "m9" }), pool);
+  assert.equal(s.pane.children[8].classList.contains("on"), true);
+  assert.equal(s.pane.reveals, 1, "a selection new to this render is revealed");
+  s.paint(painter({ selected: "m9" }), pool);
+  assert.equal(s.pane.reveals, 1, "and not again");
+  // select() flips the row's class at the click and reveals it itself
+  s.pane.children[3].classList.add("on");
+  s.pane.children[8].classList.remove!("on");
+  s.paint(painter({ selected: "m4" }), pool);
+  assert.equal(s.pane.reveals, 1, "a row already marked is not revealed by the reading");
+  assert.equal(s.pane.children.filter(r => r.classList.contains("on")).length, 1);
 });
 
 // a card leaves the list and the rows under it glide up; the board's reading of
@@ -284,17 +352,20 @@ test("a reading that lands mid-glide keeps the gliding rows and their glide", ()
   assert.deepEqual(gliding.map(r => r.dataset.id), ["m3", "m4", "m5", "m6"]);
   assert.ok(gliding.every(r => /^translate 220ms/.test(r.style.transition)), "the rows under it glide up");
   assert.equal(still.style.transition, undefined, "the row above it stays put");
-  // the reading: the next card is open now and one title has changed
+  // the reading: the next card is open now and two titles have changed, one in a gliding row
   const reading = todo().filter(b => b.id !== "m2");
   reading[2].title = "Renamed while gliding";
+  reading[0].title = "Renamed at rest";
   assert.equal(s.paint(painter({ selected: "m3" }), reading, "todo"), true, "the reading is drawn");
   assert.ok(s.pane.children.slice(1).every((r, i) => r === gliding[i]), "the gliding rows are the very same nodes");
   assert.ok(gliding.every(r => /^translate 220ms/.test(r.style.transition)), "their glide is left running");
   assert.ok(gliding[0].classList.contains("on"), "the open card's row is marked");
   assert.equal(gliding[1].children[0].children.find(c => c.className === "ttl")!.textContent, "Renamed while gliding");
-  assert.notEqual(s.pane.children[0], still, "a row at rest is drawn anew, as before");
-  // once the glide has landed, a reading rebuilds the rows as it always has
+  assert.notEqual(s.pane.children[0], still, "a row at rest that changed is drawn anew, as before");
+  // once the glide has landed, a reading draws again only the rows that changed
   for (const r of s.pane.children) r.style.transition = "";
+  const after = [...s.pane.children];
+  reading[3].title = "Renamed after the glide";
   assert.equal(s.paint(painter({ selected: "m4" }), reading, "todo"), true);
-  assert.ok(s.pane.children.slice(1).every((r, i) => r !== gliding[i]), "rows at rest are rebuilt");
+  assert.ok(s.pane.children.every((r, i) => (r === after[i]) === (i !== 3)), "only the changed row at rest is drawn anew");
 });

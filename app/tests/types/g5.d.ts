@@ -23,7 +23,7 @@ interface SentStandInStyle {
 // a stand-in node's classList, over its set of classes
 interface SentStandInClassList {
   add(...names: string[]): void;
-  remove(...names: string[]): void;
+  remove?(...names: string[]): void;   // only the fakes a selection moves through hold it
   contains(name: string): boolean;
   toggle(name: string, on?: boolean): boolean;
 }
@@ -214,6 +214,7 @@ interface SentRewordEdges {
 // row's className
 interface TicketRowClassList {
   add(...names: string[]): void;
+  remove?(...names: string[]): void;   // only the fakes a selection moves through hold it
   contains(name: string): boolean;
   toggle(name: string, force?: boolean): boolean;
 }

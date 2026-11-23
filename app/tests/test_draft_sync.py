@@ -16,6 +16,8 @@ pages' own side of it is draft-sync-unit.test.cts.
             write, is refused too
   kept      the drafts are in data/drafts.json, for this account alone, and
             survive a restart; a card that is gone takes its draft with it
+  one card  GET /drafts?box=ID answers that card's entry alone, nothing when it
+            has none or is gone; with no box every draft is answered as before
   apart     a draft does not move the board's revision, is in no reading of the
             board an agent gets, and is in no log line
 
@@ -78,6 +80,19 @@ class Drafts(unittest.TestCase):
         self.assertEqual((status, said), (200, {"ok": True, "draft": {"text": "half a thought", "at": 1000}}))
         self.assertEqual(self.held()[self.card], {"text": "half a thought", "at": 1000})
         self.assertNotIn(other, self.held())
+
+    def test_a_page_stepping_to_a_card_asks_for_that_cards_draft_alone(self):
+        other = self.board.new_card(self.lane, "Another")
+        bare = self.board.new_card(self.lane, "Bare")
+        self.put(self.card, "the one asked for", 1000)
+        self.put(other, "the one not asked for", 1000)
+        status, said = self.board.call("GET", "/drafts?box=" + self.card, page=True)
+        self.assertEqual((status, said), (200, {"drafts": {self.card: {"text": "the one asked for", "at": 1000}}}))
+        self.assertEqual(self.board.call("GET", "/drafts?box=" + bare, page=True), (200, {"drafts": {}}))
+        self.assertEqual(self.board.call("GET", "/drafts?box=nosuchcard", page=True), (200, {"drafts": {}}))
+        # with no box, as an older page asks, every draft answers
+        self.assertEqual({self.card, other} - set(self.held()), set())
+        self.assertEqual(self.board.call("GET", "/drafts?box=" + self.card, page=False)[0], 403)
 
     def test_the_newer_stamp_stands_and_an_older_one_is_answered_with_it(self):
         self.put(self.card, "first", 1000)

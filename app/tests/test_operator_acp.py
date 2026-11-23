@@ -321,7 +321,8 @@ class Client(FakeAgent):
         self.assertEqual(mine._set_up(CLAUDE_LIKE, "", "xhigh", None), ("Sonnet 5.5", None, "auto"))
         self.assertEqual(self.settings(), [("mode", "auto")])
         self.assertEqual(mine.word, "sonnet")
-        self.assertEqual(owner.notes, ["the agent offers no Opus 5.5 model, so it stays on its own default (lane demo-lane)",
+        self.assertEqual(owner.notes, ['the agent offers no Opus 5.5 model, so it stays on its own default, '
+                                       'sonnet "Sonnet 5.5" (lane demo-lane)',
                                        "the model offers no xhigh effort, so its own default stays (lane demo-lane)"])
 
     def test_a_session_not_put_in_auto_is_put_in_manual_and_the_first_reply_says_so(self):

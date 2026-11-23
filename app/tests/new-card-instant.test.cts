@@ -76,7 +76,7 @@ function logicPage(storage = new Map<string, string>()) {
 test("the board never sees a stand-in's id: the page answers what it can, and the rest waits for the card and goes under the board's id once it is made", async () => {
   const p = logicPage();
   const stand = "p~op1";
-  for (const route of ["/typing", "/seen", "/draft"]) {
+  for (const route of ["/typing", "/seen", "/draft", "/drafts"]) {
     const r = await p.fetch(route + "?box=" + stand, { method: "POST", body: "x" });
     assert.equal(r.status, 200, route);
     assert.deepEqual(await r.json(), { ok: true }, route + " was answered by the board");
@@ -402,7 +402,7 @@ test("the ticket wears the ring while the card is on its way, the red arrow when
   // the Mac board's ticket row and its list's signature
   assert.match(MAC, /b\.standIn === "pending" \? " pendc" : b\.standIn === "failed" \? " failc" : ""/);
   assert.match(MAC, /standMark\(meta, b\.standIn === "pending" \? "ring" : "fail"\)/);
-  assert.match(MAC, /\(b\.agent \|\| ""\) \+ \(b\.standIn \|\| ""\)/);
+  assert.match(between(MAC, "function rowFace(", "\n}\n"), /\(b\.standIn \|\| ""\)/);   // the row is drawn again when its mark changes
   const css = read("card-tokens.css");
   assert.match(css, /\.trow\.pendc, \.trow\.failc, \.trow\.queuedc\.pendc, \.trow\.queuedc\.failc\{/);
   assert.match(css, /\.tmeta > \.answmark\[data-kind=ring\] \.tsqring\{/);

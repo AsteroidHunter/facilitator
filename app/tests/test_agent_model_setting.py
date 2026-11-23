@@ -1013,6 +1013,7 @@ class Operator(unittest.TestCase):
             cls.table = {
                 "claude": {"label": "Claude Code", "program": sys.executable, "args": [FAKE], "model": "Opus 5.5",
                            "model_alias": "opus", "effort": "xhigh", "pick_env": agents.KNOWN["claude"]["pick_env"],
+                           "start_env": agents.KNOWN["claude"]["start_env"],
                            "env": {"FAKE_ACP_MODELS": "named", "FAKE_ACP_PROMPTS": str(cls.prompts["claude"])}},
                 "codex": {"label": "Codex", "program": sys.executable, "args": [FAKE], "model": "gpt-6-astra",
                           "effort": "xhigh",
@@ -1366,6 +1367,171 @@ class Operator(unittest.TestCase):
             lane = self.lane("not-offered")
             card = self.answered(lane, "First")
         self.assertEqual((self.entry(lane)["follows"], self.model_seen("claude", card)), ("", "opus"))
+    # -- the program starts on the model the session is to be set up on (start_env)
+    def opened_log(self, path):
+        """What the scripted agent reported at each session it opened (FAKE_ACP_OPENED_LOG)."""
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def without_start_model(self):
+        """The agent's table with no start_env, which is how the operator started it before."""
+        return mock.patch.dict(self.table["claude"], {"start_env": None})
+
+    def test_a_new_conversation_starts_on_the_default_model_and_is_not_switched_through_the_persons(self):
+        # the person's own Claude Code settings name haiku: the program is told the model it is set up on
+        opened, settings, seen_env = self.root / "s1-opened.log", self.root / "s1-settings.log", self.root / "s1-env.json"
+        self.use_env("claude", FAKE_ACP_MODELS="catalog", FAKE_ACP_PERSON_MODEL="haiku",
+                     FAKE_ACP_OPENED_LOG=str(opened), FAKE_ACP_SETTINGS=str(settings), FAKE_ACP_ENV_FILE=str(seen_env))
+        self.pick(None)
+        lane = self.lane("start-default")
+        card = self.answered(lane, "First")
+        self.assertEqual(self.opened_log(opened), [{"opened": "new", "model": "opus"}])
+        self.assertEqual(json.loads(seen_env.read_text()).get("ANTHROPIC_MODEL"), "opus")
+        self.assertEqual((self.models_set(settings), self.model_seen("claude", card)), (["opus"], "opus"))
+        # before: no variable, so the session began on the person's model and was switched off it
+        with self.without_start_model():
+            other = self.lane("start-default-before")
+            before = self.answered(other, "First")
+        self.assertEqual(self.opened_log(opened)[-1], {"opened": "new", "model": "haiku"})
+        self.assertNotIn("ANTHROPIC_MODEL", json.loads(seen_env.read_text()))
+        self.assertEqual(self.model_seen("claude", before), "opus")
+
+    def test_a_pick_up_is_not_switched_through_the_persons_model_either(self):
+        opened, settings = self.root / "s2-opened.log", self.root / "s2-settings.log"
+        self.use_env("claude", FAKE_ACP_MODELS="catalog", FAKE_ACP_WAY="resume", FAKE_ACP_PERSON_MODEL="haiku",
+                     FAKE_ACP_OPENED_LOG=str(opened), FAKE_ACP_SETTINGS=str(settings))
+        self.pick(None)
+        lane = self.lane("start-pick-up")
+        self.answered(lane, "First")
+        session = self.entry(lane)["session"]
+        self.lanes.stop(lane)
+        second = self.answered(lane, "Second")
+        self.assertEqual((self.entry(lane)["session"], self.model_seen("claude", second)), (session, "opus"))
+        self.assertEqual(self.opened_log(opened), [{"opened": "new", "model": "opus"},
+                                                   {"opened": "resume", "model": "opus"}])
+        self.assertEqual(set(self.models_set(settings)), {"opus"}, "the person's model was set")
+        # before: the program re-asserted the person's model on the pick-up, and the operator set it back
+        settings.unlink()
+        with self.without_start_model():
+            other = self.lane("start-pick-up-before")
+            self.answered(other, "First")
+            self.lanes.stop(other)
+            self.answered(other, "Second")
+        self.assertIn("haiku", self.models_set(settings))
+
+    def test_a_pick_starts_the_program_on_the_picked_model_and_a_pick_up_on_the_recorded_one(self):
+        opened, settings, seen_env = self.root / "s3-opened.log", self.root / "s3-settings.log", self.root / "s3-env.json"
+        self.use_env("claude", FAKE_ACP_MODELS="catalog", FAKE_ACP_WAY="resume", FAKE_ACP_PERSON_MODEL="opus",
+                     FAKE_ACP_OPENED_LOG=str(opened), FAKE_ACP_SETTINGS=str(settings), FAKE_ACP_ENV_FILE=str(seen_env))
+        self.addCleanup(self.pick, None)
+        self.pick("claude-haiku-5-5")
+        lane = self.lane("start-pick")
+        self.answered(lane, "First")
+        self.assertEqual(json.loads(seen_env.read_text()).get("ANTHROPIC_MODEL"), "claude-haiku-5-5")
+        self.lanes.stop(lane)
+        second = self.answered(lane, "Second")
+        self.assertEqual(self.model_seen("claude", second), "haiku")
+        self.assertEqual(json.loads(seen_env.read_text()).get("ANTHROPIC_MODEL"), "claude-haiku-5-5")
+        # the session lists the model it was opened naming by its id, and starts on that row
+        self.assertEqual(self.opened_log(opened), [{"opened": "new", "model": "claude-haiku-5-5"},
+                                                   {"opened": "resume", "model": "claude-haiku-5-5"}])
+        self.assertEqual(set(self.models_set(settings)), {"haiku", "claude-haiku-5-5"}, "the person's model was set")
+
+    def test_with_no_opus_5_5_the_agent_stays_on_its_own_default_row_never_the_persons_model(self):
+        # an account whose list has no Opus 5.5: the program is started on opus all the same, the agent makes up a row
+        # for it, and it is set to the agent's own default row (before, it stayed on the person's model)
+        opened, settings = self.root / "s4-opened.log", self.root / "s4-settings.log"
+        self.use_env("claude", FAKE_ACP_MODELS="no-opus-default", FAKE_ACP_PERSON_MODEL="haiku",
+                     FAKE_ACP_OPENED_LOG=str(opened), FAKE_ACP_SETTINGS=str(settings))
+        self.pick(None)
+        said = "the agent offers no Opus 5.5 model, so it stays on its own default"
+        lane = self.lane("start-no-opus")
+        card = self.answered(lane, "First")
+        self.assertEqual((self.models_set(settings), self.model_seen("claude", card)), (["default"], "default"))
+        self.assertEqual(self.count(said), 1)
+        # the log names the model the session runs on: the default row and the model it stands for
+        self.assertEqual(self.count(said + ', default "Default (recommended)" (Sonnet 5.5) (lane %s)' % lane), 1)
+        with self.without_start_model():
+            other = self.lane("start-no-opus-before")
+            before = self.answered(other, "First")
+        self.assertEqual((self.opened_log(opened)[-1], self.model_seen("claude", before)),
+                         ({"opened": "new", "model": "haiku"}, "haiku"))
+        self.assertEqual(self.count(said), 2)
+
+    def test_a_pick_up_whose_model_the_agent_no_longer_lists_is_refused_as_before(self):
+        # the conversation was set up on opus; the agent now lists no opus, so the program's made-up row for it is
+        # refused, as an unlisted model was: the card is answered once with why, and nothing runs on another model
+        settings = self.root / "s5-settings.log"
+        self.use_env("claude", FAKE_ACP_MODELS="catalog", FAKE_ACP_WAY="resume", FAKE_ACP_PERSON_MODEL="haiku",
+                     FAKE_ACP_SETTINGS=str(settings))
+        self.pick(None)
+        lane = self.lane("start-gone")
+        self.answered(lane, "First")
+        session = self.entry(lane)["session"]
+        self.lanes.stop(lane)
+        self.use_env("claude", FAKE_ACP_MODELS="no-opus-default")
+        card = self.board.new_card(lane, "Second")
+        self.board.say(card, "words of Second")
+        reply = until(lambda: self.board.card(card).get("reply"), 40)
+        why = "the agent offers no opus model"
+        self.assertEqual(reply, cards.plain(cards.START_STOPPED % ("Claude Code", why)) + "\n\n" + cards.START_AGAIN)
+        self.assertFalse(self.board.card(card).get("agent"), "the reply was credited to an agent")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        self.assertEqual((self.entry(lane)["session"], self.entry(lane)["model"]), (session, "Opus 5.5"))
+        self.assertEqual(set(self.models_set(settings)), {"opus"}, "another model was set")
+
+    def test_a_new_conversation_on_a_picked_model_the_account_lacks_never_runs_a_turn(self):
+        # the program is started on the picked model, which the agent takes at its start without a check, as Claude
+        # Code does; the set-up then sets it, which the agent checks and refuses: the start fails, the card is answered
+        # once with why, and no turn runs on a model whose every request would fail
+        settings, seen_env = self.root / "s6-settings.log", self.root / "s6-env.json"
+        self.use_env("claude", FAKE_ACP_MODELS="no-catalog", FAKE_ACP_SETTINGS=str(settings),
+                     FAKE_ACP_REFUSE_MODEL="claude-fable-5-2", FAKE_ACP_ENV_FILE=str(seen_env))
+        self.addCleanup(self.pick, None)
+        self.pick("claude-fable-5-2")
+        lane = self.lane("start-refused")
+        card = self.board.new_card(lane, "First")
+        self.board.say(card, "words of First")
+        reply = until(lambda: self.board.card(card).get("reply"), 40)
+        why = "the agent refused: Fable 5.2 isn't available for your account yet. Switch to a different model."
+        self.assertEqual(reply, cards.plain(cards.START_STOPPED % ("Claude Code", why)) + "\n\n" + cards.START_AGAIN)
+        self.assertFalse(self.board.card(card).get("agent"), "the reply was credited to an agent")
+        self.assertEqual(self.seen("claude", card), {}, "a turn ran")
+        self.assertEqual(json.loads(seen_env.read_text()).get("ANTHROPIC_MODEL"), "claude-fable-5-2")
+        self.assertEqual(self.models_set(settings), [], "a model was set")
+
+    def test_a_conversation_read_back_is_loaded_on_its_own_model_never_the_persons(self):
+        # the program that reads a conversation back loads it on the model recorded for it: the agent's re-assert on
+        # the load is that model, not the person's saved one (before, the load was switched to the person's)
+        opened, settings = self.root / "s7-opened.log", self.root / "s7-settings.log"
+        self.use_env("claude", FAKE_ACP_MODELS="catalog", FAKE_ACP_WAY="resume", FAKE_ACP_PERSON_MODEL="haiku",
+                     FAKE_ACP_OPENED_LOG=str(opened), FAKE_ACP_SETTINGS=str(settings))
+        self.pick(None)
+        lane = self.lane("start-read-back")
+        self.answered(lane, "First")
+        self.lanes.stop(lane)
+        entry = self.entry(lane)
+        self.assertEqual(entry["model_id"], "opus")
+        settings.unlink()
+        helper = lanes._Helper(self.lanes, lane, "claude", None, "", entry["folder"], lane)
+        _, _, why = helper.read_back(entry, str(self.root / "s7-read-back.txt"))
+        self.assertIsNone(why)
+        self.assertEqual(self.opened_log(opened)[-1], {"opened": "load", "model": "opus"})
+        self.assertEqual(self.models_set(settings), ["opus"])
+
+    def test_the_model_a_program_is_started_on(self):
+        owner, mine = SetUp.orchestrator(self, "claude", "", Client(CLAUDE_LIST, "default"))
+        entry = agents.KNOWN["claude"]
+        haiku = agent_names.picked("claude-haiku-5-5")
+        self.assertEqual(mine._start_model(entry, None), "opus")                       # Default: the entry's alias
+        self.assertEqual(mine._start_model(entry, haiku), "claude-haiku-5-5")          # a pick: its id
+        self.assertEqual(mine._start_model(entry, None, "claude-fable-5-2"), "claude-fable-5-2")   # recorded
+        self.assertEqual(mine._start_model(entry, haiku, "opus"), "claude-haiku-5-5")  # a pick above the record
+        self.assertEqual(mine._start_model(entry, None, "default"), "opus")            # the default row is no model
+        self.assertEqual(mine._start_model(entry, None, "x" * 65), "opus")             # a bad record is not used
+        self.assertEqual(mine._start_model(entry, None, "opus\nX=1"), "opus")
+        self.assertIsNone(mine._start_model(agents.KNOWN["codex"], agent_names.picked("gpt-6.1-sol")))
+        self.assertIsNone(mine._start_model({"model": "Opus 5.5"}, None))
+
 
 if __name__ == "__main__":
     unittest.main()
