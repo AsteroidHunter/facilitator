@@ -4148,6 +4148,7 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
     },
     hist: null, histExit() {}, note: (line: string) => log.push(line),
     laneOf: (op: any) => "send:" + op.box,
+    isStandIn: () => false, createOf: () => undefined, standId: (op: string) => "p~" + op, standForget() {},   // no card here waits for the board to make it (new-card-instant.test.cts)
     ops: [], opWorkers: {}, OPS_KEY: "pendops", OPS_MAX: over.full ? 0 : 50,
     OP_STATES: new Set(["pending", "unsure", "failed"]), OP_GIVE_UP_MS: 15 * 60 * 1000,
     newOpId: () => "op" + ++made, drawOpState() {}, clearTimeout() {},

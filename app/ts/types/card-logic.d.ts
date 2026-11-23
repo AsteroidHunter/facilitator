@@ -1776,3 +1776,11 @@ interface AlertTune {
   volume: number;
   step: number;
 }
+
+// what was done to a card the board has not made yet, kept with the page until it is (standHold,
+// card-logic.js): a Done, a pin or a flag, and the name typed ("" when the naming was walked away from)
+type StandLater = { kind: "close" | "flag" | "pin"; id: string; args: (string | boolean)[] };
+type StandKept = { name?: string; later?: StandLater[] };
+// what the page that draws the stand-ins hands card-logic.js (standHooks): drop a stand-in left empty, draw the
+// name typed in one on its ticket, and say whether messages typed to a card are still going up
+type StandHooks = { drop?: (stand: string) => void; named?: (stand: string, name: string) => void; busy?: (real: string) => boolean };

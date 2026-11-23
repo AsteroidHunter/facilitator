@@ -711,3 +711,9 @@ interface PageNote {
 interface Storage {
   readonly onChange?: undefined;
 }
+
+// a new card the board has not made yet (newCard, 5-board.ts): kept in localStorage under MAC_CREATES_KEY and asked for under its one
+// id until the board answers; drop: the reader left it empty, so it is never asked for again and its receipt
+// says whether it was made, which is then discarded; tried: when its last try went out
+type MacCreate = { id: string; project: string; src: string; ts: number; tries: number; state: "pending" | "failed";
+  refused?: boolean; drop?: boolean; tried?: number };

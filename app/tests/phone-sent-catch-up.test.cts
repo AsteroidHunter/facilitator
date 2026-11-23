@@ -135,6 +135,7 @@ function page(): PhoneSentCatchUpPage{
     `function ensureCard(id){ return els[id] || null; }\n` +
     line(logic, "const RETRY_MIN_MS") + line(logic, "function backoffMs(") + line(logic, "const OP_CERTAIN_MS") +
     line(logic, "const OP_TRY_MS") + block(logic, "function newOpId(") + line(logic, "function replyFull(") +
+    between(logic, "// ---- a card made before the board has it", "// The card on screen stands raised") +
     block(logic, "function sentFrom(") + line(logic, "const SENT_TAGS") + "globalThis.SENT_TAGS = SENT_TAGS;\n" +
     block(html, "function sentOf(") + block(html, "function opBadge(") + "globalThis.sentOf = sentOf;\n" +
     block(html, "function drawCard(") + between(html, "function syncSentPhone(", "// ---- reading the board") +

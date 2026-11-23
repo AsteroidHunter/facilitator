@@ -1,11 +1,12 @@
 // The three ways a card was made that nobody meant, each stopped where it starts.
 //
 // 1. The phone saved a new card's request that failed to get through and sent it
-//    again later, on the project it was pressed on, after the reader had reloaded
-//    the page or moved to another project. Now it is sent again only while it is
-//    the press that made it (this page, this project, under 15 seconds old);
-//    otherwise it is kept as unsure, nothing more is sent for it, and the board's
-//    receipt settles it. A message keeps its retries exactly as before.
+//    again later, after the reader had reloaded the page or moved to another
+//    project, so a card could land that nobody was looking at. Since the instant new card, it
+//    is on screen from the press, so its request is kept and sent again like a
+//    message (fifteen minutes, then unsure with an arrow), whatever project is open
+//    and across a reload, and the card the reader left empty is dropped on the
+//    device (new-card-instant.test.cts). A message keeps its retries exactly as before.
 // 2. The plus on the phone's bottom row took a tap while the row was still coming
 //    back after the keyboard went down. Now it takes none until the row has been
 //    in one place for DOCK_STILL_MS.
@@ -50,7 +51,8 @@ interface PhoneCtx {
   wakeOps(): void;
   loadOps(): void;
   reconcileOps(answer: Record<string, { status: string; result?: object }>): void;
-  pendingCreate(): PhoneOps | undefined;
+  resendOp(op: PhoneOps): void;
+  standBox(op: PhoneOps): { standIn?: string };
   drawerNote: (text: string) => unknown;
   landCreate: (op: { id: string }) => unknown;
   landSend: (op: { id: string }) => unknown;
@@ -78,7 +80,7 @@ function phone(kept: KeptOp[] = []) {
     window: { addEventListener() {} },
     tracePhone() { return null; }, endPhoneTrace() {}, phoneTraceState: () => ({}),
     phoneEnterAgain: null, clearPhoneEnterAgain() {}, letGoTitleCatch() {},
-    lastRev: null, poll() {},
+    lastRev: null, poll() {}, lastState: null, renderTickets() {},
     sendHoldPress() {}, sendHoldDone() {},   // the card's grey while a send is out (send-grey-hold.test.cts)
     els: { 1: { sentItems: [] } },
     homeOpen: false, activeProject: "facilitator",
@@ -86,8 +88,10 @@ function phone(kept: KeptOp[] = []) {
   };
   const ctx = vm.createContext(sandbox) as PhoneCtx & import("node:vm").Context;
   vm.runInContext(line(LOGIC, "const RETRY_MIN_MS") + block(LOGIC, "function backoffMs(") +
-    line(LOGIC, "const OP_CERTAIN_MS") + line(LOGIC, "const OP_TRY_MS") + block(LOGIC, "function newOpId("), ctx);
-  vm.runInContext(between(PHONE, 'const OPS_KEY = "pendops";', "// ---- sending and making"), ctx);
+    line(LOGIC, "const OP_CERTAIN_MS") + line(LOGIC, "const OP_TRY_MS") + block(LOGIC, "function newOpId(") +
+    // a new card is drawn from a stand-in the page makes at the press
+    between(LOGIC, "// ---- a card made before the board has it", "// The card on screen stands raised"), ctx);
+  vm.runInContext(between(PHONE, 'const OPS_KEY = "pendops";', "// ---- sending and making") + block(PHONE, "function resendOp("), ctx);
   vm.runInContext(between(PHONE, "let opWoke = ", "// the Mac board puts the caret"), ctx);
   // what the page shows: the notes it says, the cards it lands
   ctx.drawerNote = text => notes.push(text);
@@ -119,96 +123,123 @@ async function pressed() {
   const p = phone();
   const op = p.ctx.mintOp("create", { project: "facilitator", src: "phone-plus" });
   op.fresh = true;
-  p.ctx.runOps("create");
+  p.ctx.runOps("create:" + op.id);
   await p.settle();
   assert.equal(p.sent.length, 1, "the press did not go out at once");
   assert.match(p.sent[0], /^\/create\?project=facilitator&op=/);
   return { p, op };
 }
 
-test("a new card's request is sent again while it is still the press: this page, this project, a few seconds old", async () => {
+test("a new card's request is sent again on its own under its one id, however long the press is past", async () => {
   const { p, op } = await pressed();
   p.tick(5 * SECOND);
   await p.wake();
   assert.equal(p.sent.length, 2, "the request was not sent again");
   assert.equal(opOf(p.sent[1]), op.id, "the second request is under another operation id");
   assert.match(p.sent[1], /src=phone-plus%2Cresent%3D/, "the board's log is not told it is a request sent again");
+  // there is no 15 second rule any more: the card is on screen from the press, so it is asked for like a message
+  p.tick(2 * MINUTE);
+  await p.wake();
+  assert.equal(p.sent.length, 3, "the request stopped being sent after the first seconds");
+  assert.equal(opOf(p.sent[2]), op.id);
   assert.equal(op.state, "pending");
   assert.deepEqual(p.notes, []);
 });
 
-test("a new card's request is not sent again once the press is over 15 seconds old, and the reader is told once", async () => {
+test("a new card's request is given up on after fifteen minutes: unsure, said once, kept, and the arrow asks again", async () => {
   const { p, op } = await pressed();
-  p.tick(16 * SECOND);
+  p.tick(16 * MINUTE);
   await p.wake();
-  assert.equal(p.sent.length, 1, "the request went out again after 15 seconds");
+  assert.equal(p.sent.length, 1, "the request went out again after 15 minutes");
   assert.equal(op.state, "unsure");
   assert.deepEqual(p.notes, [unsureNote]);
-  assert.equal(p.ctx.pendingCreate(), undefined, "the plus is still busy");
+  assert.equal(p.ops().length, 1, "the card is not kept for the arrow");
+  // the card stays on screen with its ticket marked as not through
+  assert.equal(p.ctx.standBox(op).standIn, "failed");
   // however long the phone stays open, nothing more goes out
   p.tick(30 * MINUTE);
   await p.wake();
   assert.equal(p.sent.length, 1);
-  // the board has no record of it: the card was never made, which the reader hears once
-  p.ctx.reconcileOps({ [op.id]: { status: "unknown" } });
-  assert.equal(p.ops().length, 0);
-  assert.deepEqual(p.notes, [unsureNote, noRecordNote]);
-  // and the next press makes a card as it always did
-  const next = p.ctx.mintOp("create", { project: "facilitator", src: "phone-plus" });
-  next.fresh = true;
-  p.ctx.runOps("create");
+  // the arrow sends it again under the same id
+  p.ctx.resendOp(op);
   await p.settle();
   assert.equal(p.sent.length, 2);
-  assert.equal(opOf(p.sent[1]), next.id);
+  assert.equal(opOf(p.sent[1]), op.id);
+  assert.equal(op.state, "pending");
+  assert.equal(p.ctx.standBox(op).standIn, "pending");
+  // the board has no record of it, inside the window where that proves it never came: the card stays,
+  // marked as not through, and the reader hears it once
+  p.tick(16 * MINUTE);
+  await p.wake();
+  p.ctx.reconcileOps({ [op.id]: { status: "unknown" } });
+  assert.equal(op.state, "failed");
+  assert.equal(p.ops().length, 1);
+  assert.equal(p.ctx.standBox(op).standIn, "failed");
+  assert.deepEqual(p.notes, [unsureNote, unsureNote, noRecordNote]);
+});
+
+test("a new card the board refuses stays on the device marked as not through, and the arrow asks again", async () => {
+  const { p, op } = await pressed();
+  p.answerWith(() => ({ ok: false, status: 409, json: async () => ({ error: "no room" }) }));
+  await p.wake();
+  assert.equal(op.state, "failed");
+  assert.equal(p.ops().length, 1, "a refused card is not kept for the arrow");
+  assert.equal(p.ctx.standBox(op).standIn, "failed");
+  assert.deepEqual(p.notes, ["The card could not be made: no room"]);
+  assert.equal(p.stored().length, 1);
+  p.answerWith(() => ({ ok: true, status: 200, json: async () => ({ ok: true, id: "m4" }) }));
+  p.ctx.resendOp(op);
+  await p.settle();
+  assert.deepEqual(p.landed, [op.id], "the arrow's second request did not make the card");
+  assert.equal(p.ops().length, 0);
 });
 
 for (const [name, leave] of [
   ["the reader moves to another project", (p: ReturnType<typeof phone>) => { p.ctx.activeProject = "other"; }],
   ["the home page opens", (p: ReturnType<typeof phone>) => { p.ctx.homeOpen = true; }],
 ] as const) {
-  test(`a new card's request is not sent again after ${name}, and nothing is said about it`, async () => {
+  test(`a new card's request is still sent again after ${name}, and the card is made all the same`, async () => {
     const { p, op } = await pressed();
     p.tick(3 * SECOND);
     leave(p);
     p.tick(SECOND);
     await p.wake();   // the network is back
-    assert.equal(p.sent.length, 1, "the request went out again after the reader moved on");
-    assert.equal(op.state, "unsure");
-    assert.deepEqual(p.notes, [], "the reader moved on and was told about a card");
-    p.ctx.reconcileOps({ [op.id]: { status: "unknown" } });
-    assert.equal(p.ops().length, 0, "the request is still kept after the board said it never came");
-    assert.deepEqual(p.notes, [], "the reader moved on and was told the card could not be made");
+    assert.equal(p.sent.length, 2, "the request was not sent again after the reader moved on");
+    assert.equal(op.state, "pending");
+    assert.deepEqual(p.notes, []);
+    p.answerWith(() => ({ ok: true, status: 200, json: async () => ({ ok: true, id: "m5" }) }));
+    await p.wake();
+    assert.deepEqual(p.landed, [op.id]);
+    assert.equal(p.ops().length, 0);
   });
 }
 
-test("a new card's request kept across a reload is not sent again", async () => {
+test("a new card's request kept across a reload is sent again under its own id, and the card is kept", async () => {
   const p = phone([{ id: "kept-create", kind: "create", project: "facilitator", src: "phone-plus",
     ts: 1_800_000_000_000 - 3 * SECOND, tries: 2, waiting: true, asked: 0, state: "pending" }]);
   p.ctx.loadOps();
   p.ctx.wakeOps();
   await p.settle();
-  assert.equal(p.sent.length, 0, "the page sent the card's request after a reload");
+  assert.equal(p.sent.length, 1, "the page did not send the card's request after a reload");
+  assert.equal(opOf(p.sent[0]), "kept-create");
   const [op] = p.ops();
-  assert.equal(op.state, "unsure");
+  assert.equal(op.state, "pending");
   assert.deepEqual(p.notes, []);
-  assert.deepEqual(p.stored().map(o => [o.id, o.state]), [["kept-create", "unsure"]], "the request is not kept for the next reload");
-  // the board is asked about it with the next reading, and says it never came
-  p.ctx.reconcileOps({ "kept-create": { status: "unknown" } });
-  assert.equal(p.ops().length, 0);
-  assert.deepEqual(p.stored(), []);
-  assert.deepEqual(p.notes, []);
+  assert.deepEqual(p.stored().map(o => [o.id, o.state]), [["kept-create", "pending"]], "the request is kept for the next reload");
+  // the card is drawn again from the operation: a stand-in, not selected by a reload
+  assert.equal(p.ctx.standBox(op).standIn, "pending");
 });
 
 test("a card that did land after all is shown from the board's receipt, not made twice", async () => {
   const p = phone([{ id: "kept-landed-create", kind: "create", project: "facilitator", src: "phone-plus",
     ts: 1_800_000_000_000 - 3 * SECOND, tries: 1, waiting: false, asked: 0, state: "pending" }]);
   p.ctx.loadOps();
-  p.ctx.wakeOps();
-  await p.settle();
-  assert.equal(p.sent.length, 0);
+  // the receipt comes with the first reading, before the lanes are worked
   p.ctx.reconcileOps({ "kept-landed-create": { status: "applied", result: { id: "m7", rev: 9 } } });
   assert.deepEqual(p.landed, ["kept-landed-create"]);
   assert.equal(p.ops().length, 0);
+  p.ctx.wakeOps();
+  await p.settle();
   assert.equal(p.sent.length, 0);
 });
 

@@ -969,7 +969,8 @@ function opBadge(op: PhoneOp){
 // so a message the board already has is answered from its receipt and never
 // lands twice. one the board refused is not sent again, and says nothing
 function resendOp(op: PhoneOp){
-  if (op.refused || (op.state !== "unsure" && op.state !== "failed")) return;
+  if ((op.refused && op.kind !== "create") || (op.state !== "unsure" && op.state !== "failed")) return;
+  if (op.kind === "create"){ op.refused = false; delete op.by; }   // a refused card may be asked for again
   op.state = "pending"; op.waiting = true; op.tries = 0; op.since = Date.now();
   saveOps();
   drawOpState(op);
@@ -1155,19 +1156,9 @@ const OPS_MAX = 50;
 // shared with the desktop in card-logic.js
 const OP_GIVE_UP_MS = 15 * 60 * 1000;
 const OP_ASK_MAX = 32;                       // receipts one reading may ask after, the board's own cap
-// a new card's request that did not get through is sent again only while it is still the press
-// that made it: this page has not been reloaded since, the project it was pressed on is the one
-// on screen, and the press is under CREATE_RESEND_MS old. past any of those the reader has moved
-// on, and a card landing then would be an empty one in a project they are no longer in. nothing
-// more is sent for it: it is kept as unsure, and every reading asks the board for its receipt, so
-// a card that did land after all is shown as any other late one is. a send is not held to this:
-// its words are the reader's own, and they are sent however long the retries take (OP_GIVE_UP_MS)
-const CREATE_RESEND_MS = 15 * 1000;
-const CREATE_MOVED_ON = "the reader moved on before the card was made";
-function createPressOver(op: PhoneOpOf<"create">){
-  if (op.fresh === false || homeOpen || activeProject !== op.project) return CREATE_MOVED_ON;
-  return Date.now() - op.ts > CREATE_RESEND_MS ? "no answer from the board for a few seconds" : "";
-}
+// a new card is kept and sent again the way a message is (OP_GIVE_UP_MS): the card is on screen from
+// the press, so the reader never has to be asked to wait or moved on from. one the reader left empty
+// before the board answered is dropped on the device (dropCreate) and never kept
 // pending: being sent and resent. unsure: no more sends, the outcome unknown,
 // kept and asked about. failed: the board refused it or has no receipt inside
 // the window where that proves it never landed
@@ -1204,6 +1195,8 @@ function loadOps(){
     if (op.state === "failed" && op.by !== "board"){ op.state = "unsure"; op.why = "not confirmed by the board"; }
   }
   if (renamed) saveOps();
+  // what was typed on a card not made yet is kept only for the cards still to be made
+  standForget("*", new Set(ops.filter(o => o.kind === "create").map(o => standId(o.id))));
 }
 function saveOps(){
   try { localStorage.setItem(OPS_KEY, JSON.stringify(ops.map(({ fresh, advance, ...op }) => op))); } catch (e) {}
@@ -1219,9 +1212,11 @@ function mintOp<K extends PhoneOp["kind"]>(kind: K, fields: PhoneOpFields<K>){
   saveOps();
   return op;
 }
-function laneOf(op: PhoneOp){ return op.kind === "create" ? "create" : "send:" + op.box; }
+// each new card has a lane of its own: one that is slow to be made never holds another back
+function laneOf(op: PhoneOp){ return op.kind === "create" ? "create:" + op.id : "send:" + op.box; }
+// the new card a stand-in id stands for, while the board has not made it
+function createOf(stand: string){ return ops.find(o => o.kind === "create" && standId(o.id) === stand) as PhoneOpOf<"create"> | undefined; }
 function localSends(box: string){ return ops.filter(o => o.kind === "send" && o.box === box) as PhoneSendOp[]; }
-function pendingCreate(){ return ops.find(o => o.kind === "create" && o.state === "pending"); }
 // what a reading asks the board about: the pending and unsure operations least
 // recently asked, within the board's cap for one reading. the store can hold
 // more than one reading may ask after, so the turn goes round: whatever was
@@ -1264,11 +1259,12 @@ function runOps(lane: string){
         // a send drawn at the press and still waiting for its last words stops the lane: the sends
         // behind it wait for it, in the order they were pressed, and the words coming calls runOps
         if (op.kind === "send" && (op.hold || op.waitFiles)) return;
+        // a send for a card the board has not made waits for it: its box is the stand-in's until the answer
+        if (op.kind === "send" && isStandIn(op.box) && createOf(op.box)) return;
+        // a card left empty before the board answered is never asked for again: the board's receipt says
+        // whether the request already out made it (reconcileOps), and a card it made is discarded then
+        if (op.kind === "create" && op.drop) return;
         if (Date.now() - (op.since || op.ts) > OP_GIVE_UP_MS){ markUnsure(op, "no answer from the board for 15 minutes"); continue; }
-        if (op.kind === "create"){
-          const over = createPressOver(op);
-          if (over){ markUnsure(op, over); continue; }
-        }
         if (await tryOp(op) === "retry"){
           op.waiting = true;
           drawOpState(op);
@@ -1285,6 +1281,7 @@ function runOps(lane: string){
 async function tryOp(op: PhoneOp){
   if (op.state !== "pending") return "done";
   op.tries++;
+  if (op.kind === "create") op.tried = Date.now();
   drawOpState(op);
   const url = op.kind === "send"
     ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" : "")
@@ -1334,12 +1331,20 @@ async function tryOp(op: PhoneOp){
 // the window where that proves it never landed; past that window it stays
 // unsure, since the board cannot tell a message that never came from one
 // whose receipt has aged out, and neither can the phone. a pending one the
-// board has no receipt of is left to its loop to send again
-function reconcileOps(answer: Record<string, OpStatus> | null){
+// board has no receipt of is left to its loop to send again. a new card left empty before the board
+// answered is never sent again: asked about by a reading that went out once its last try is surely
+// over (CREATE_SETTLED_MS), "unknown" proves the board never made it, and nothing is left of it
+const CREATE_SETTLED_MS = 30 * 1000;
+function reconcileOps(answer: Record<string, OpStatus> | null, asked = Date.now()){
   for (const [id, said] of Object.entries(answer || {})){
     const op = ops.find(o => o.id === id && (o.state === "pending" || o.state === "unsure"));
     if (!op || !said) continue;
     if (said.status === "applied"){ applyOp(op, { ...(said.result || {}), replayed: true }); continue; }
+    if (said.status === "unknown" && op.kind === "create" && op.drop && asked - (op.tried || op.ts) > CREATE_SETTLED_MS){
+      ops = ops.filter(o => o !== op);
+      saveOps();
+      continue;
+    }
     if (said.status === "unknown" && op.state === "unsure" && Date.now() - op.ts < OP_CERTAIN_MS){
       failOp(op, "the board has no record of it", "board");
     }
@@ -1410,7 +1415,8 @@ function markUnsure(op: PhoneOp, why: string){
   if (op.kind === "create"){
     letGoTitleCatch();
     drawCreatePending();
-    if (why !== CREATE_MOVED_ON) drawerNote("Could not confirm the card was made; it will show here if it was");
+    standRedraw(op);
+    drawerNote("Could not confirm the card was made; it will show here if it was");
   } else {
     sendHoldDone(op.box, op.id, false);   // no longer tried: the card is back as the board has it
     const el = els[op.box];
@@ -1429,14 +1435,16 @@ function failOp(op: PhoneOp, why: string, by?: string){
   tracePhone("note", "operation", { op: op.id, box: op.box, outcome: "failed" });
   if (phoneEnterAgain && phoneEnterAgain.op === op) clearPhoneEnterAgain(phoneEnterAgain);
   op.advance = false;
-  const was = op.why;
   op.state = "failed"; op.why = why; op.by = by || "phone";
   if (op.kind === "create"){
-    ops = ops.filter(o => o !== op);
     letGoTitleCatch();
+    // one left empty that the board turned down is simply gone: it is not drawn or spoken of again
+    if (op.drop){ ops = ops.filter(o => o !== op); saveOps(); return; }
+    // the card stays on screen with its ticket marked as not through (the red arrow asks again)
     drawCreatePending();
+    standRedraw(op);
     // one the board turned down carries "Report to developer".
-    if (was !== CREATE_MOVED_ON) drawerNote("The card could not be made: " + why,
+    drawerNote("The card could not be made: " + why,
       op.refused ? { step: "card: the board turned it down", reason: "The card could not be made: " + why, error: why } : null);
   } else {
     sendHoldDone(op.box, op.id, false);   // refused: the card is yellow again at once
@@ -1473,24 +1481,151 @@ function landSend(op: PhoneSendOp, result: OpResult){
     schedulePhoneAdvance(op, enterIntent);
   }
 }
-// a confirmed new card: drawn from the answer, which carries the card, rather
-// than from a reading a tick later. a card this page asked for is named now;
-// one asked for before a reload or a sleep is shown and left named as it is
+// the card a new card's operation stands for on screen, from the press until the board has made it: a
+// record of the page's own under the stand-in's id (standRecord, card-logic.js), the same object
+// every reading, so the card and its ticket never change hands under the reader
+const standBoxes = new Map<string, PhoneBox>();
+function standBox(op: PhoneOpOf<"create">){
+  let rec = standBoxes.get(op.id);
+  if (!rec){ rec = standRecord(op.project, op.id, op.ts); standBoxes.set(op.id, rec); }
+  rec.standIn = op.state === "pending" ? "pending" : "failed";
+  return rec;
+}
+// the cards the board is making, in the reading's list after the last card of their project's
+// open section, as the board will place a new card: a new array, so the readings held are not changed
+function withStands(boxes: PhoneBox[]){
+  const waiting = ops.filter(o => o.kind === "create" && !o.drop) as PhoneOpOf<"create">[];
+  if (!waiting.length) return boxes;
+  const out = boxes.slice(), have = new Set(boxes.map(b => b.id));
+  for (const op of waiting){
+    const rec = standBox(op);
+    if (have.has(rec.id)) continue;
+    let at = -1;
+    out.forEach((b, i) => { if (b.bucket === "meta" && b.project === op.project) at = i; });
+    out.splice(at + 1, 0, rec);
+  }
+  return out;
+}
+// a stand-in's mark is drawn again: its ticket, and the list's rows
+function standRedraw(op: PhoneOpOf<"create">){
+  standBox(op);
+  if (lastState) renderTickets(lastState);
+}
+// the name typed in a card the board has not made yet is on its ticket, as the board's own title will be
+function standNamed(stand: string, name: string){
+  const op = createOf(stand), rec = op && standBoxes.get(op.id);
+  if (!rec || rec.title === name) return;
+  rec.title = name;
+  if (lastState) renderTickets(lastState);
+}
+// the reader left the card with nothing in it before the board had made it (handMadeLeave asks the
+// board to discard, and the gate hands it here): it is dropped on this device and never asked for
+// again. a request already out may still have reached the board, so the operation stays, marked,
+// and is settled by the board's receipt (reconcileOps): a card the board made is discarded then, and
+// one it never made is let go. the card is never shown again. one never sent, or turned down by the
+// board, is surely not on the board and is only removed
+function dropCreate(stand: string){
+  const op = createOf(stand);
+  if (!op) return;
+  handMade.delete(stand);
+  standForget(stand);
+  if (op.tries > 0 && op.state !== "failed"){ op.drop = true; }
+  else ops = ops.filter(o => o !== op);
+  saveOps();
+  letGoTitleCatch();
+  drawCreatePending();
+  // not inside the pass that asked: the card leaves on the next turn
+  setTimeout(() => {
+    standBoxes.delete(op.id);
+    if (selectedId === stand) deselect();
+    if (pendingFocus === stand) pendingFocus = null;
+    if (lastState){ lastState.boxes = lastState.boxes.filter(b => b.id !== stand); apply(lastState); }
+  }, 0);
+}
+// a confirmed new card: the stand-in the page drew at the press is made the board's in the same card
+// and the same ticket, with nothing in it lost (landStand), or, for a card the page does not hold
+// (asked for before a reload, or no reading yet), drawn from the answer, which carries the card,
+// rather than from a reading a tick later. one this page asked for is named now; one asked for before
+// a reload or a sleep is shown and left named as it is
 function landCreate(op: PhoneOp, result: OpResult){
   drawCreatePending();
-  if (!result.id){ letGoTitleCatch(); return; }
-  handMadeNote(result.id);   // left with nothing typed, it is removed (handMadeLeave)
+  const stand = standId(op.id), rec = standBoxes.get(op.id);
+  standBoxes.delete(op.id);
+  if (!result.id){ letGoTitleCatch(); if (rec) landStandGone(stand); return; }
   if (Number.isSafeInteger(result.rev)){
     createRevFloor = createRevFloor == null ? result.rev! : Math.max(createRevFloor, result.rev!);
   }
+  // the card was left empty before the board made it: it is discarded now and was never shown. it is
+  // asked for as every card left empty is (handMadeLeave), so a discard that does not get through is
+  // asked again at the next move
+  if (op.kind === "create" && op.drop){
+    handMadeNote(result.id);
+    handMadeMoved();
+    return;
+  }
+  if (rec) landStand(op, rec, result);
+  else landFresh(op, result);
+  if (lastState && lastState.boxes.some(b => b.id === result.id)) apply(lastState);
+  handMadeMoved();
+}
+function landStandGone(stand: string){
+  standForget(stand);
+  handMade.delete(stand);
+  if (lastState){ lastState.boxes = lastState.boxes.filter(b => b.id !== stand); apply(lastState); }
+}
+function landFresh(op: PhoneOp, result: OpResult){
+  handMadeNote(result.id!);   // left with nothing typed, it is removed (handMadeLeave)
   if (result.card && lastState && !lastState.boxes.some(b => b.id === result.card!.id)){
     let at = -1;
     lastState.boxes.forEach((b, i) => { if (b.bucket === "meta" && b.project === result.card!.project) at = i; });
     lastState.boxes.splice(at + 1, 0, result.card);
   }
-  if (op.fresh){ pendingFocus = result.id; closeDrawer(); }
-  else if (!globalThis.macPhoneInactive) { selectedId = result.id; localStorage.setItem("selbox", result.id); }
-  if (lastState && lastState.boxes.some(b => b.id === result.id)) apply(lastState);
+  if (op.fresh){ pendingFocus = result.id!; closeDrawer(); }
+  else if (!globalThis.macPhoneInactive) { selectedId = result.id!; localStorage.setItem("selbox", result.id!); }
+}
+// the stand-in becomes the board's card where it stands: the record takes what the board made (its
+// id, its place, whatever it set), the card and its ticket are renamed, the words typed, the name
+// typed and the messages waiting for it go with it
+function landStand(op: PhoneOp, rec: PhoneBox, result: OpResult){
+  const stand = rec.id, real = result.id!;
+  const name = standKept(stand).name;
+  const typed = handMade.get(stand);
+  handMade.delete(stand);
+  handMadeNote(real);
+  if (typed) handMadeTyped(real);
+  const later = standLanded(stand, real);
+  // a reading that came before the answer already brought the board's own copy: the stand-in is the card
+  if (els[real] && els[real] !== els[stand]) dropCard(real, true);
+  if (lastState) lastState.boxes = lastState.boxes.filter(b => b === rec || b.id !== real);
+  Object.assign(rec, result.card || {}, { id: real });
+  delete rec.standIn;
+  if (name) rec.title = name;
+  const el = els[stand];
+  if (el){
+    els[real] = el; delete els[stand];
+    el.box.id = "box-" + real;
+    if (editorsWorn.delete(stand)) editorsWorn.add(real);
+  }
+  for (const pane of document.querySelectorAll(".tikpane")){
+    const kept = phonePanes.get(pane), part = kept?.rows.get(stand);
+    if (kept && part){ kept.rows.delete(stand); kept.rows.set(real, part); part.row.dataset.id = real; }
+  }
+  if (selectedId === stand){ selectedId = real; localStorage.setItem("selbox", real); }
+  if (shownId === stand) shownId = real;
+  if (pendingFocus === stand) pendingFocus = real;
+  for (const k of Object.keys(lastSel)) if (lastSel[k] === stand) lastSel[k] = real;
+  if (selectedId === real) keepLastCard(rec.project, real);
+  // what was typed to a card not made yet goes up now, in the order it was typed
+  const lanes = new Set<string>();
+  for (const o of ops) if (o.kind === "send" && o.box === stand){
+    o.box = real;
+    lanes.add(laneOf(o));
+    sendHoldPress(real, o.id);
+  }
+  saveOps();
+  for (const lane of lanes) runOps(lane);
+  // a Done, a pin or a flag pressed while the card was on its way is done to it now
+  standReplay(real, later);
 }
 // the words of a message the board refused, or could not be reached for, go
 // back in the typing row; after what is already there, never over it
@@ -1559,13 +1694,13 @@ function letFilesGo(rec: OutboxSend, text: string){
 // an operation's state changed: the line under its message says so. the panel
 // keeps the message's block and changes only its dress and its line
 function drawOpState(op: PhoneOp){
-  if (op.kind === "create"){ drawCreatePending(); return; }
+  if (op.kind === "create"){ drawCreatePending(); standRedraw(op); return; }
   const el = els[op.box];
   if (el) drawSent(el, op.box);
 }
 function drawCreatePending(){
   const plus = document.getElementById("tikadd")!;
-  const making = !!pendingCreate();
+  const making = ops.some(o => o.kind === "create" && o.state === "pending" && !o.drop);
   plus.classList.toggle("pending", making);
   plus.setAttribute("aria-busy", making ? "true" : "false");
   plus.title = making ? "making the card" : "new card";
@@ -1816,28 +1951,33 @@ function handOffTitleCatch(el: CardParts | null){
   if (early && el && document.activeElement === el.titleEl && el.titleEl.isContentEditable) document.execCommand("insertText", false, early);
 }
 
-// one press, one card. a press while the card is still being made is the same
-// press: it wakes the try rather than minting another card, and the plus
-// breathes until the board answers. once the card is there the next press is
-// a deliberate second card. home has no project to make it in, so there the
-// press, the key and any click on the switched off plus make nothing
+// a new card opens on the press, ready to type in, before the board has made it: the page draws it
+// from a stand-in record (standBox) and tells the board in the background (the operation, sent
+// and sent again under its one id until the board has answered), and its ticket wears the ring and
+// is faint until then. every press makes its own card, and a key held down makes one. home has no
+// project to make it in, so there the press, the key and any click on the switched off plus make nothing
 function createCard(e?: Event){
   const trace = tracePhone("begin", "create");
-  if (homeOpen || !validProjects.has(activeProject)){ endPhoneTrace(trace); return; }
-  if (pendingCreate()){ catchTitle(); wakeOps(); endPhoneTrace(trace); return; }
+  if (homeOpen || !validProjects.has(activeProject) || (e && (e as KeyboardEvent).repeat)){ endPhoneTrace(trace); return; }
   const op = mintOp("create", { project: activeProject, src: e && e.type === "click" ? "phone-plus" : "phone-key" });
   if (!op){ drawerNote("No card can be made while fifty messages are still unconfirmed on this phone"); endPhoneTrace(trace, { outcome: "failed" }); return; }
-  catchTitle();   // still inside the tap: the card's name does not exist until the board answers
+  catchTitle();   // still inside the tap: the keyboard comes up on a field that is already here
   tracePhone("note", "operation", { op: op.id, outcome: "minted" });
-  // pendingCreate above proves only one create can be live. Clear any record
-  // left by an already-dead exceptional path before installing that one.
   createDiagnostics.clear();
   if (phoneDeveloperMode) createDiagnostics.set(op.id, {
     response: tracePhone("begin", "stage", { stage: "create-response", op: op.id })
   });
   op.fresh = true;
+  const rec = standBox(op);
+  handMadeNote(rec.id);   // left with nothing typed, it is dropped (handMadeLeave)
+  pendingFocus = rec.id;
+  closeDrawer();
   drawCreatePending();
-  runOps("create");
+  if (lastState){
+    lastState.boxes = withStands(lastState.boxes);
+    apply(lastState);   // the card opens and its name takes the caret inside the press
+  }
+  runOps(laneOf(op));
   endPhoneTrace(trace, { op: op.id });
 }
 
@@ -2697,7 +2837,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
     const s = queueState(b);
     const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
     const marks = rowMarks(b, s, busy);
-    const age = busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b));
+    const age = b.standIn ? "" : busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b));
     const ag = state.agents?.[b.project];
     const eng = agentShown(b.agentShown, b.agent) || (ag ? (ag.alive ? agentShown(ag.nameShown, ag.name) : "offline") : "");
     const kid = shape?.get(b.id) || null;
@@ -2759,9 +2899,11 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
   return spin;
 }
 const phonePanes = new WeakMap<Element, PhonePane>();   // section -> { rows: card id -> the row's parts, none: its empty note }
-const ROW_MARKS = ["working", "seen", "yours", "queuedc", "donec", "testc", "settled"];   // one bit each, in this order
+const ROW_MARKS = ["working", "seen", "yours", "queuedc", "donec", "testc", "settled", "pendc", "failc"];   // one bit each, in this order
 const ROW_FOLDED = 1 << 5;
 const ROW_SETTLED = 1 << 6;
+const ROW_PEND = 1 << 7;   // a card the board has not made yet (standIn): its ticket wears the ring and is faint
+const ROW_FAIL = 1 << 8;   // one that did not get through: the red arrow asks again
 function rowMarks(b: HostBox, s: string, busy: boolean){
   const read = seenReplies[b.id] || 0;
   return (busy ? 1 : 0) |
@@ -2770,10 +2912,16 @@ function rowMarks(b: HostBox, s: string, busy: boolean){
          (s === "queued" || (s === "new" && b.ball !== "you") ? 8 : 0) |
          (s === "done" && !busy ? 16 : 0) |
          (testReady(b) ? ROW_FOLDED : 0) |
-         (b.settled && s === "queued" ? ROW_SETTLED : 0);   // a question card its agent has settled, drawn white
+         (b.settled && s === "queued" ? ROW_SETTLED : 0) |   // a question card its agent has settled, drawn white
+         (b.standIn === "pending" ? ROW_PEND : b.standIn === "failed" ? ROW_FAIL : 0);
 }
 function setRowMarks(row: Element, marks: number){
+  const stood = row.classList.contains("pendc") || row.classList.contains("failc");
   for (let i = 0; i < ROW_MARKS.length; i++) row.classList.toggle(ROW_MARKS[i], (marks & (1 << i)) !== 0);
+  // the ring or the red arrow of a card the board has not made, and gone once it is: only such a row is looked into
+  if (!stood && !(marks & (ROW_PEND | ROW_FAIL))) return;
+  const meta = row.querySelector(".tmeta");
+  if (meta) standMark(meta, marks & ROW_PEND ? "ring" : marks & ROW_FAIL ? "fail" : "");
 }
 const TICKET_TAP_MS = 300;
 let lastTicketTap: { id: string; project: string; view: string; at: number } | null = null;
@@ -2797,6 +2945,7 @@ function phoneRow(b: HostBox, marks: number, age: string, eng: string, short = f
   const meta = h("div", "tmeta");
   const ageEl = h("span", "tage"), engEl = h("span", "teng", eng);
   clockText(ageEl, age);
+  if (marks & (ROW_PEND | ROW_FAIL)) standMark(meta, marks & ROW_PEND ? "ring" : "fail");
   engEl.title = eng;   // the whole name on hover: the label cuts a long one short
   meta.appendChild(ageEl);
   if (!short) meta.appendChild(engEl);   // a short row (pinned, or a question the reader answered) names no agent
@@ -2810,6 +2959,12 @@ function phoneRow(b: HostBox, marks: number, age: string, eng: string, short = f
   // shuts the list, including touch clicks that never produce a dblclick
   r.addEventListener("click", e => {
     if ((part.marks & ROW_FOLDED) && onFold(r, e)){ lastTicketTap = null; unfoldTicket(b.id); return; }
+    // the red arrow on a card that did not get through asks the board again
+    if ((e.target as Element | null)?.closest?.(".answretry")){
+      const again = createOf(b.id);
+      if (again) resendOp(again);
+      return;
+    }
     pickTicket(b.id);
   });
   return part;
@@ -2901,7 +3056,7 @@ function paintPhoneStrip(state: PhoneBoard, pool: HostBox[], touch: () => void){
   const shown = pinned.map(b => {
     const s = queueState(b);
     const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
-    return { b, busy, marks: rowMarks(b, s, busy), age: busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)) };
+    return { b, busy, marks: rowMarks(b, s, busy), age: b.standIn ? "" : busy ? spinGlyph(b.id, b) : shortAge(ticketTs(b)) };
   });
   const ids = pinned.map(b => b.id).join(",");
   const sig = shown.map(r => r.b.id + "." + r.marks + "." + (r.busy ? "~" : r.age) + "." + r.b.title + (r.b.id === selectedId ? "!" : "")).join("|");
@@ -5218,7 +5373,7 @@ async function readBoard(){
       try {
         if (data.ops){
           const reconcileTrace = tracePhone("begin", "phase", { action: "state", part: "reconcile" });
-          reconcileOps(data.ops);
+          reconcileOps(data.ops, asked);
           endPhoneTrace(reconcileTrace, { action: "state", part: "reconcile" });
         }
         // a reading answered is the end of the kept cards' turn: they were named to this one, or not
@@ -5264,6 +5419,7 @@ async function readBoard(){
           // a card this page is holding a tap for is shown the way it was left,
           // and this reading's own word for it is kept aside to go back to
           holdFlags(state);
+          state.boxes = withStands(state.boxes);   // the cards the board is still making stay on screen
           const heldState = lastState;
           lastState = state;
           lastRev = data.rev;
@@ -5359,6 +5515,9 @@ outboxLoad().then(() => {
   for (const op of ops)
     if (op.kind === "send" && op.waitFiles && !outboxOf(op.id)) outboxLost(op.id, op.box, op.text);
 });
+standHooks.drop = dropCreate;   // a card left empty before the board made it is dropped here
+standHooks.named = standNamed;   // and the name typed in one is on its ticket
+standHooks.busy = real => ops.some(o => o.kind === "send" && o.box === real && o.state === "pending");   // messages typed to it are still going up
 drawCreatePending();
 poll();
 // the board is asked for first; the phone's launch image is painted for the NEXT

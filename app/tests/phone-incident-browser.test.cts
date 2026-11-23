@@ -558,7 +558,7 @@ test("the shortcut preserves draft and focus; broken instrumentation cannot stop
   });
   await page.waitForFunction(() => ops.length === 0, { polling: 25 });
   await page.evaluate(() => { clearTimeout(autoNext); createCard(); });
-  await page.waitForFunction(() => !pendingCreate(), { polling: 25 });
+  await page.waitForFunction(() => !ops.some(op => op.kind === "create" && op.state === "pending"), { polling: 25 });
   const state: BrowserFixtureBoardState = await (await fetch(f.origin + "/state", { headers: f.keyed() })).json();
   assert.ok(state.boxes.find(b => b.id === "m3")!.pendingTexts!.includes("Invented send despite diagnostics"));
   assert.ok(state.boxes.length > 21);
@@ -578,7 +578,7 @@ test("new-card diagnostics separate insertion from selection readiness", async t
     return { count:document.querySelectorAll("article.box").length, selected:selectedId };
   });
   await page.evaluate(() => createCard());
-  await wait(() => page.evaluate(() => !pendingCreate()), 10000);
+  await wait(() => page.evaluate(() => !ops.some(op => op.kind === "create" && op.state === "pending")), 10000);
   const created = await page.evaluate(() => ({ count:document.querySelectorAll("article.box").length,
     editing:!!document.querySelector<HTMLElement>("article.box.sel .title")?.isContentEditable }));
   assert.equal(created.editing, true);
@@ -605,7 +605,7 @@ test("a thrown create landing releases its bounded diagnostic record", async t =
     window.landCreate = () => { throw new Error("invented landing failure"); };
     createCard();
   });
-  await page.waitForFunction(() => !ops.some(op => op.kind === "create") && !opWorkers.create, { polling: 25 });
-  assert.deepEqual(await page.evaluate(() => ({ traces:__fixtureCreateDiagnosticCount(), pending:!!pendingCreate(), worker:!!opWorkers.create })),
+  await page.waitForFunction(() => !ops.some(op => op.kind === "create") && !Object.keys(opWorkers).some(lane => lane.startsWith("create")), { polling: 25 });
+  assert.deepEqual(await page.evaluate(() => ({ traces:__fixtureCreateDiagnosticCount(), pending:!!ops.some(op => op.kind === "create" && op.state === "pending"), worker:!!Object.keys(opWorkers).some(lane => lane.startsWith("create")) })),
     { traces:0, pending:false, worker:false });
 });
