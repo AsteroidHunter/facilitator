@@ -5,11 +5,13 @@
 // before: a ready run takes the cover down on any page, a page that never saw that
 // run start included, and a Try again the board answers 409 has the page read the
 // board again and follow it. One line names the copy downloading now and changes as
-// the next one starts, a product's name never split, no line ending in a full stop;
-// one bar fills by the bytes of all of them and never moves back, and is never still:
-// a light runs along what is filled, and a stripe runs along the whole bar while no
-// share can be told or the share is below a tenth, too thin a fill for its light to
-// show (CSS: .busy), slower, never stopped, for reduced motion. While
+// the next one starts, a product's name never split, no line ending in a full stop,
+// and a run of updates only says "Updating Facilitator" (an update that failed
+// is not told, so the cover goes); one box of squares fills one by one by the bytes of
+// all of them and never moves back, and is never still: a wave runs along the squares
+// while no share can be told or the share is below a tenth (CSS: .busy), and the
+// filled squares dip and rise while the copy unpacks (.unpack), slower, never stopped,
+// for reduced motion. While
 // the copies download it has no close: Escape does nothing, no key reaches the board under it, a press keeps the focus
 // on the cover, and a Command key keeps its default for the app. A failed run says
 // why in plain words, with Close beside Try again: Close and Escape put that run
@@ -75,6 +77,16 @@ function fakeDocument() {
   return doc;
 }
 
+// the bar's fill as the older bar's transform said it: the share, which is the squares' opacities added and
+// divided by their number (the fill of one square is its own part of the share)
+function shareOf(bar: SetupViewFakeElement): SetupViewFakeElement {
+  const share = () => {
+    const sum = bar.kids.reduce((all, sq) => all + Number(sq.style.opacity ?? 0), 0);
+    return "scaleX(" + Number((sum / bar.kids.length).toFixed(4)) + ")";
+  };
+  return { style: { get transform() { return share(); } } } as unknown as SetupViewFakeElement;
+}
+
 // card-logic.js with that document and a clock turned by hand; source, when given,
 // in place of the file's own (the switch turned), and globals beside them (a
 // browser's localStorage, shared by the pages of one board)
@@ -105,7 +117,7 @@ function harness(source = LOGIC, globals: Record<string, unknown> = {}): SetupVi
   const [words, bar] = work.kids;
   const settle = () => new Promise<void>(done => setImmediate(done));
   return {
-    context, document, host, windowListeners, view, veil, box, work, words, bar, fill: bar.kids[0], title, why,
+    context, document, host, windowListeners, view, veil, box, work, words, bar, fill: shareOf(bar), title, why,
     close, again, asked: () => asked, refreshed: () => refreshed, spinners: () => spinners, settle,
     answerAgain: async status => { answer!(status); await settle(); },
     async pass(ms) {
@@ -233,7 +245,7 @@ test("the cover goes up over the board with no spinner, its line changing as the
   assert.ok(h.veil.classList.contains("open") && h.veil.classList.contains("su-veil") && h.veil.classList.contains("up-veil"));
   assert.equal(h.veil.id, "setupcover");
   assert.equal(h.veil.attrs["aria-hidden"], "false");
-  assert.deepEqual(h.work.kids.map(k => k.className), ["up-head su-words", "up-bar"], "something stands beside the line");
+  assert.deepEqual(h.work.kids.map(k => k.className), ["up-head su-words", "su-bar"], "something stands beside the line");
   assert.equal(h.spinners(), 0, "a spinner turns beside the line");
   assert.equal(plain(h.words.textContent), "Downloading Facilitator's copy of Claude Code");
   assert.equal(h.words.attrs.role, "status");
@@ -482,6 +494,15 @@ test("one opaque surface in both views, one bar width for the run, and nothing g
   assert.match(surface, /background-color:var\(--paper\); backdrop-filter:none/, "the board shows through the cover");
   assert.match(rule(".su-veil .su-work"), /width:min\(480px, calc\(100vw - 120px\)\)/, "the bar's width follows the line");
   assert.match(rule(".su-veil .su-work .up-bar"), /width:100%/);
+  // the bar of the downloads is the box of squares: 240px by 22px, 3px apart, a wave with no share, a dip when all
+  // is brought, green and still at ready, 2.4 times slower for reduced motion
+  assert.match(rule(".su-bar"), /width:min\(240px, 100%\); height:22px/);
+  assert.match(rule(".su-bar"), /gap:3px/);
+  assert.match(rule(".su-bar.busy i"), /animation:su-wave calc\(1\.6s \* var\(--t\)\)/, "no wave runs without a share");
+  assert.match(rule(".su-bar.unpack i"), /animation:su-dip/, "nothing moves while the copy unpacks");
+  assert.match(rule(".su-veil.full .su-bar i"), /background:var\(--green\)/);
+  assert.match(TOKENS, /\.su-bar\.busy i\{animation:su-wave calc\(1\.6s \* 2\.4\) ease-in-out infinite !important/, "the wave stops for reduced motion");
+  assert.match(TOKENS, /\.su-bar\.unpack i\{animation:su-dip calc\(1\.6s \* 2\.4\) ease-in-out infinite !important/);
   assert.match(rule(".su-veil.full .up-fill"), /transition:none/);
   // the bar moves: a light along the fill, a stripe along the whole bar with no share, never still
   assert.match(rule(".su-veil .up-fill::after"), /animation:su-light 1\.8s linear infinite/, "nothing runs along the fill");
@@ -609,4 +630,53 @@ test("an agent's crash notice waits for the cover, and the board restarting stan
   const layer = (page: string, id: string) => Number(new RegExp("#" + id + "\\{z-index:(\\d+)\\}").exec(page)![1]);
   assert.ok(layer(BOARD, "setupcover") < layer(BOARD, "restarting"), "the cover stands over the board restarting on the Mac");
   assert.ok(layer(PHONE, "setupcover") < layer(PHONE, "restarting"), "the cover stands over the board restarting on the phone");
+});
+
+test("a run of updates says Updating Facilitator, a first download keeps its words, and a mixed run says the first's", () => {
+  const h = harness();
+  const line = vm.runInContext("setupLine", h.context);
+  const UPD = { agent: "claude", state: "downloading", update: true }, UPD2 = { agent: "codex", state: "waiting", update: true };
+  assert.equal(line(running({ items: [UPD, UPD2] })), "Updating Facilitator", "no space, no ellipsis, no full stop");
+  assert.equal(line(running({ items: [UPD] , now: "claude" })), "Updating Facilitator");
+  assert.equal(plain(line(running({ now: "codex", items: [{ ...CLAUDE, state: "ready", update: true }, { agent: "codex", state: "downloading" }] }))),
+    "Downloading Facilitator's copy of Codex", "a first download among them keeps the first download's words");
+  // the update downloading first in a mixed run is never named as a download: the line names the first download
+  // still to come, and once no first download is left to come, the update's words
+  assert.equal(plain(line(running({ now: "claude", items: [UPD, { agent: "codex", state: "waiting" }] }))),
+    "Downloading Facilitator's copy of Codex", "an update was named as a download");
+  assert.equal(line(running({ now: "codex", items: [{ agent: "claude", state: "ready" }, { agent: "codex", state: "downloading", update: true }] })),
+    "Updating Facilitator", "a first download that is there was named once only the update was left");
+  assert.equal(plain(line(running())), "Downloading Facilitator's copy of Claude Code", "an item with no update key is a first download");
+  assert.equal(plain(line({ ...ready(5), items: [{ agent: "claude", state: "ready", update: true }] })), "Facilitator's copy of Claude Code is ready",
+    "an update's ready line is today's");
+  h.view.see(running({ items: [UPD, UPD2] }), false);
+  assert.equal(h.words.textContent, "Updating Facilitator");
+  assert.equal(h.words.textContent.endsWith("."), false);
+  // an update that failed is not told (agents.Downloads.report): the phone's readings name no run, the Mac's say
+  // null, and the cover goes with no failure box over the board
+  h.view.see(undefined, false);
+  assert.equal(h.view.mode(), "shut", "a failed update left the board covered on the phone");
+  assert.ok(!h.veil.classList.contains("open"));
+  h.view.see(running({ items: [UPD] }), false);
+  assert.equal(h.view.mode(), "work");
+  h.view.see(null, false);
+  assert.equal(h.view.mode(), "shut", "a failed update left the board covered on the Mac");
+});
+
+test("the bar is a box of fourteen squares that fill one by one, wave while no share is told, and dip while unpacking", () => {
+  const h = harness();
+  assert.equal(h.bar.kids.length, 14);
+  h.view.see(running({ total: null, done: 0 }), false);
+  assert.ok(h.bar.classList.contains("busy") && !h.bar.classList.contains("unpack"));
+  h.view.see(running({ done: 500 }), false);
+  assert.deepEqual(h.bar.kids.map(k => k.style.opacity), [...Array(7).fill("1"), ...Array(7).fill("0")], "half the squares are filled");
+  h.view.see(running({ done: 536 }), false);
+  assert.equal(h.bar.kids[7].style.opacity, "0.504", "a square fills part by part");
+  assert.ok(!h.bar.classList.contains("busy") && !h.bar.classList.contains("unpack"));
+  h.view.see(running({ done: 1000 }), false);
+  assert.ok(h.bar.classList.contains("unpack"), "all the bytes are brought and nothing moved");
+  assert.ok(h.bar.kids.every(k => k.style.opacity === "1"));
+  h.view.see(ready(4), false);
+  assert.ok(!h.bar.classList.contains("unpack") && !h.bar.classList.contains("busy"));
+  assert.ok(h.veil.classList.contains("full"));
 });

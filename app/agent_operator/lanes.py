@@ -6214,9 +6214,9 @@ class Lanes:
         before the run is set out waits under the install lock, agents.install),
         and if this one failed, makes its own try; except for an agent that has
         an older working copy on disk, whose copy is quiet (_run_of): the board
-        is not told of it, no start waits for it, and starts, new or brought back,
-        run on the older copy while it downloads and after it fails (agents.launch_from,
-        older); the next operator start tries it again. The copies it downloads, the
+        is told of it as an update and not of its failure, no start waits for it, and
+        starts, new or brought back, run on the older copy while it downloads and after
+        it fails (agents.launch_from, older); the next operator start tries it again. The copies it downloads, the
         bytes each is to bring (asked first, agents.download_size) and has
         brought, and how the run ended are kept in downloads (agents.Downloads),
         which each of the operator's polls tells the board, whose pages cover
@@ -6253,8 +6253,9 @@ class Lanes:
 
     def _run_of(self, missing):
         """A new run of these copies (downloads.start), each one's pin kept as tried. A copy of an
-        agent with an older working copy on disk is quiet: the board is not told of it, no start
-        waits for it, and starts run on the older copy (_older_copy)."""
+        agent with an older working copy on disk is quiet: the board is told of it as an update and
+        not of its failure (agents.Downloads.report), no start waits for it, and starts run on the
+        older copy (_older_copy)."""
         self._tried.update((name, self._pin_of(name)) for name in missing)
         self.downloads.start(missing, [n for n in missing if self._older_copy(n) is not None])
 
