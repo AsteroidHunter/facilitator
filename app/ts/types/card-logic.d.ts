@@ -1771,3 +1771,8 @@ interface AlertTune {
   volume: number;
   step: number;
 }
+
+// what was done to a card the board has not made yet, kept with the page until it is (standHold,
+// card-logic.js): a Done, a pin or a flag, and the name typed ("" when the naming was walked away from)
+type StandLater = { kind: "close" | "flag" | "pin"; id: string; args: (string | boolean)[] };
+type StandKept = { name?: string; later?: StandLater[] };

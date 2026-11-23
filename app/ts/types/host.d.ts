@@ -219,7 +219,7 @@ type CardEls = Record<string, CardParts>;
 // a card as card-logic.js reads it off the page's reading: the board's (BoardBox) and the
 // phone's (PhoneBox) carry these fields, the onboarding's own cards only some of them, and
 // no reply id (null) until their first answer lands (onboarding.html's cards, land)
-type HostBox = Partial<Omit<BoardBox, "replyId">> & { id: string; replyId?: string | null };
+type HostBox = Partial<Omit<BoardBox, "replyId">> & { id: string; replyId?: string | null; standIn?: "pending" | "failed" };
 // the page's last reading of the board (lastState): the cards, the board's clock when
 // it was read, and when the page asked for it
 interface HostState {

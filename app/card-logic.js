@@ -1334,6 +1334,146 @@ function handMadeMoved(gone){
   if (!handMade.size || !handMadeView) return;
   handMadeLeave(gone ? [] : handMadeView.shown(), handMadeView.more, gone);
 }
+// ---- a card made before the board has it -------------------------------------------
+// a new card opens on the press. the page draws it from a stand-in record under an id of its own
+// (p~ and the operation's id) and tells the board in the background; its ticket wears the ring and
+// is faint until the board answers, and the board's own id, title and place then take the stand-in's
+// over in the same card, with nothing in it lost. the board never sees a stand-in: a request that
+// names one waits until the card is made (standGate), and the id it names is then the board's.
+// what the reader does to a card that is not made yet is kept with the page (STAND_KEY), so a
+// reload keeps it: the name typed (a name goes up once the card is made), and a Done, a pin or
+// another flag pressed on it, which is done to the card once the board has it
+const STAND_PREFIX = "p~";
+const STAND_KEY = "standkept";
+function standId(op){ return STAND_PREFIX + op; }
+function isStandIn(id){ return typeof id === "string" && id.startsWith(STAND_PREFIX); }
+const standMade = new Map();               // stand-in id -> the board's id, once the board has made the card
+// the page that draws the stand-ins says what dropping one means (it leaves the lane of retries)
+const standHooks = {};
+function standKeptAll(){
+  try {
+    const all = JSON.parse(localStorage.getItem(STAND_KEY) || "{}");
+    return all && typeof all === "object" && !Array.isArray(all) ? all : {};
+  } catch (e) { return {}; }
+}
+function standKept(stand){ return standKeptAll()[stand] || {}; }
+function standKeep(stand, change){
+  const all = standKeptAll();
+  const kept = all[stand] || (all[stand] = {});
+  change(kept);
+  try { localStorage.setItem(STAND_KEY, JSON.stringify(all)); } catch (e) {}
+}
+// a stand-in's kept words are let go once the card is made or dropped; the stand-ins named stay
+function standForget(stand, keep){
+  const all = standKeptAll();
+  let changed = false;
+  for (const key of Object.keys(all)){
+    if ((stand === "*" ? !(keep && keep.has(key)) : key === stand)){ delete all[key]; changed = true; }
+  }
+  if (!changed) return;
+  try {
+    if (Object.keys(all).length) localStorage.setItem(STAND_KEY, JSON.stringify(all));
+    else localStorage.removeItem(STAND_KEY);
+  } catch (e) {}
+}
+// the board's id for a card named by id; a stand-in made by now is the board's card
+function standReal(id){ return (isStandIn(id) && standMade.get(id)) || id; }
+// a Done, a pin or a flag pressed on a card the board has not made yet is kept and done to the
+// card once it is made. true: taken, nothing more is done now
+function standHold(id, kind, args){
+  if (!isStandIn(id) || standMade.has(id)) return false;
+  standKeep(id, kept => {
+    const later = (kept.later || []).filter(l => !(l.kind === kind && l.args[0] === args[0]));   // the last press of a kind is what stands
+    later.push({ kind, id, args });
+    kept.later = later;
+  });
+  return true;
+}
+// what these words of a stand-in's route do while the card is not made: nothing the board
+// could answer, and nothing lost: the words in the box are kept on the page and go up with
+// the card (draftPush), and nobody has read the card
+const STAND_QUIET = new Set(["/typing", "/seen", "/draft"]);
+const standOk = () => new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } });
+function standGate(real){
+  return ((input, init) => {
+    const url = typeof input === "string" ? input : "";
+    const named = /[?&]box=(p(?:~|%7E)[^&]*)/i.exec(url);
+    if (!named) return real(input, init);
+    const stand = decodeURIComponent(named[1]);
+    const made = standMade.get(stand);
+    if (made) return real(url.replace(named[1], encodeURIComponent(made)), init);
+    const route = url.split("?")[0];
+    if (route === "/title"){
+      const name = init && typeof init.body === "string" ? init.body : "";
+      standKeep(stand, kept => { kept.name = name; });
+      return Promise.resolve(standOk());
+    }
+    // a card left empty is dropped on the device: it never reaches the board
+    if (route === "/discard"){
+      if (standHooks.drop) standHooks.drop(stand);
+      return Promise.resolve(standOk());
+    }
+    if (STAND_QUIET.has(route)) return Promise.resolve(standOk());
+    // anything else is a request the board cannot answer yet. it fails as a request does when the board
+    // cannot be reached, so whatever sent it keeps it and tries again, and never shows it as done
+    return Promise.reject(new TypeError("the board has not made this card yet"));
+  });
+}
+if (typeof window !== "undefined" && typeof window.fetch === "function") window.fetch = standGate(window.fetch.bind(window));
+// the board made the card: the stand-in's id now means the board's, the typed words are kept under
+// it, a name typed before the answer goes up now, and what was pressed on it is done to it
+function standLanded(stand, real){
+  standMade.set(stand, real);
+  const kept = draftOf(stand);
+  if (kept){
+    draftPut(real, kept.text, kept.files);
+    draftPut(stand, "", []);
+    draftTouch(real);
+  }
+  const later = standKept(stand);
+  standForget(stand);
+  if (typeof later.name === "string"){
+    fetch("/title?box=" + encodeURIComponent(real), later.name ? { method: "POST", body: later.name } : { method: "POST" })
+      .then(() => poll()).catch(() => {});
+  }
+  for (const l of later.later || []){
+    if (l.kind === "close") closeCardNow(real, card => fetch(closeCardUrl(card), { method: "POST" }));
+    else if (l.kind === "flag") setFlag(real, String(l.args[0]), !!l.args[1]);
+    else setPin(real, !!l.args[1]);
+  }
+}
+// a card record for the stand-in, with the fields the board gives a card it has just made
+// (_create_box_record, _phone_box), so the card and its ticket are drawn as that one will be.
+// a name typed before a reload is on it
+function standRecord(project, op, ts){
+  const name = standKept(standId(op)).name;
+  return {
+    id: standId(op), bucket: "meta", title: name || "", replyFull: "", done: false, replies: 0, olderReplies: 0, ball: "me",
+    docked: false, dockedTs: 0, parked: false, ts, project, parkedTs: 0, doneTs: 0, pending: 0, pendingTexts: [],
+    pendingStamps: [], pendingOps: [], pendingBy: [], pendingVia: [], pendingStates: [], notedTexts: [], agentTs: 0,
+    agent: "", agentShown: "", seen: 0, turnTs: 0, replyKind: "", replyId: "", replyTs: 0, answered: null,
+    writing: false, bg: false, state: "new", greenTs: 0, testing: false, pinnedTs: 0, queuePos: 0,
+    standIn: "pending",
+  };
+}
+// the ring and the red mark a ticket wears in the corner where its age shows, the bubble's own
+// marks (sentBadge): the ring while the card is on its way, the red arrow once it did not get
+// through. an empty mark is none
+function standMark(age, kind){
+  const have = age.querySelector(".answmark");
+  if (have && have.dataset.kind === kind) return;
+  if (have) have.remove();
+  if (kind === "ring"){ age.appendChild(sentBadge("ring")); return; }
+  if (kind !== "fail") return;
+  const badge = h("span", "answmark");
+  badge.dataset.kind = "fail";
+  const retry = h("button", "answretry");
+  retry.type = "button"; retry.dataset.act = "retry";
+  retry.setAttribute("aria-label", "make the card again");
+  retry.innerHTML = SENT_RETRY;
+  badge.appendChild(retry);
+  age.appendChild(badge);
+}
 // The card on screen stands raised, wearing its drop shadow, for as long as it
 // is open: on load, on a switch of project, card or page, and after the home
 // page, whether it is browsed or selected. Two quick presses on the empty page
@@ -2283,6 +2423,7 @@ async function draftSync(pull){
 // the card's draft, given to the board. false when the board could not be asked, which is asked again
 // later; a board that refuses it has said it does not want it, and that is the end of it
 async function draftPush(id, keepalive){
+  if (isStandIn(id) && !standMade.has(id)) return true;   // the card is not made yet: its words wait on the page (standLanded)
   const sent = draftMark(id);
   if (!sent || sent.at <= sent.sent) return true;
   const body = JSON.stringify({ text: sent.text, at: sent.at });
@@ -9572,6 +9713,8 @@ function sectionKeyMove(id, section, el, close){
 // to that pass, exactly when it matters most, since the older command it is
 // there to overtake may still be on its way to the board.
 function setFlag(id, kind, want){
+  id = standReal(id);
+  if (standHold(id, "flag", [kind, want])) return Promise.resolve();   // the card is not made yet: done to it once it is
   const current = typeof lastState === "undefined" ? null : lastState?.boxes.find(b => b.id === id);
   const section = current && cardSection(current);
   const advance = (kind === "park" || kind === "dock") && want &&
@@ -9899,7 +10042,7 @@ function holdSendsPass(state, asked){
 // the send is pressed: the card goes grey on screen now. The card keeps its place in the list
 // (holdListOrder) from a copy taken before this, so it is called after it
 function sendHoldPress(id, op){
-  if (!id || !op) return;
+  if (!id || !op || isStandIn(id)) return;   // a card the board has not made turns grey when it has (landCreate)
   const hold = sendHolds[id] || (sendHolds[id] = { id, out: new Set(), guard: 0, seen: 0, grey: false, stamp: 0, truth: null, boxRef: null });
   const fresh = !hold.out.size && !hold.guard && !hold.boxRef;
   hold.out.add(op);
@@ -9962,6 +10105,8 @@ function closeCardUrl(id){
 // section is most of a draw on a board used a while, and drawing it in the
 // press held the card and its ticket on screen while it ran
 async function closeCardNow(id, send){
+  id = standReal(id);
+  if (standHold(id, "close", [])) return;   // the card is not made yet: closed once it is
   const { order, section } = cardDeparture(lastState, id);   // the list as it stands, before the close
   const going = send(id);
   const tap = flagTaps, key = flagKey(id, "done"), spec = flagSpec("done");
@@ -10056,6 +10201,8 @@ function togglePin(id){ return setPin(id, !pinShown(id)); }
 // one card pinned or unpinned: true on screen at once and asked of the board after. The
 // hold is written before the page is drawn again, so the strip follows it in the same draw
 function setPin(id, want){
+  id = standReal(id);
+  if (standHold(id, "pin", ["pin", want])) return;   // the card is not made yet: pinned once it is
   const b = typeof lastState === "undefined" ? null : lastState?.boxes.find(x => x.id === id);
   if (!b || (want && !pinnable(b))) return;
   if (!pinHolds[id] && pinShown(id) === want) return;

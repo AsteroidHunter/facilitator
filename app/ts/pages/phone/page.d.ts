@@ -173,6 +173,9 @@ interface PhoneCreateOp extends PhoneOpBase {
   project: string;
   // what made it, for the board's log: the plus or the key (createCard)
   src?: string;
+  // the reader left the card empty before the board made it: nothing is shown, and the board is told to
+  // discard the card the moment it has made it (dropCreate)
+  drop?: boolean;
   box?: undefined;
   text?: undefined;
 }
