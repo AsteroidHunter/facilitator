@@ -2,9 +2,12 @@
 value in a blocked step's command is replaced by [hidden] before the step is
 stored or sent. Each pattern, with made-up keys only (headers in any letter case,
 name: value and name = value lines, aws configure set, escaped JSON, an address
-with no user name, curl -u with the value glued on); and paths, plain web
-addresses, agent.curl, the word "token" in prose and variable references are
-left alone. Mask first, then cut.
+with no user name, curl -u with the value glued on, headers with no space after
+the colon, Python dicts with single quotes); a secret's name in every quoting and
+joining, in which only the value goes; and paths, plain web addresses, agent.curl,
+the word "token" in prose, variable references, flags that follow a secret's name
+(--skip-auth --dry-run) and words that only hold a secret word (author, tokenize,
+keyboard) are left alone. Mask first, then cut.
 
     python3 -B -m unittest tests/test_block_steps_mask.py -v
 """
@@ -119,6 +122,97 @@ class Mask(unittest.TestCase):
                      "curl -fsSL -H 'Accept: x' --url https://a.test/u"):
             self.check(text, text)
 
+    def test_a_header_with_no_space_after_the_colon_or_a_one_word_name(self):
+        self.check("curl -H 'X-Api-Key:abc123' x", "curl -H 'X-Api-Key:%s' x" % H)
+        self.check('curl -H "x-api-key:abc123" x', 'curl -H "x-api-key:%s" x' % H)
+        self.check("API_KEY:abc123", "API_KEY:%s" % H)
+        self.check("curl -H 'apikey: abc123' x", "curl -H 'apikey: %s' x" % H)
+        self.check("curl -H 'Token: abc123' x", "curl -H 'Token: %s' x" % H)
+        self.check("curl -H 'token: abc123' x", "curl -H 'token: %s' x" % H)
+        self.check("curl -H 'Authorization:abc123' x", "curl -H 'Authorization:%s' x" % H)
+        self.check("curl --header 'X-Secret-Key : abc 123' x", "curl --header 'X-Secret-Key : %s' x" % H)
+        self.check("curl --header=X-Auth-Token:abc123 x", "curl --header=X-Auth-Token:%s x" % H)
+        self.check("curl -sH 'Private-Token:abc123' -H 'Accept: json' x", "curl -sH 'Private-Token:%s' -H 'Accept: json' x" % H)
+
+    def test_a_python_dict_with_single_quotes(self):
+        self.check("python3 -c \"d = {'api_key': 'abc123'}\"", "python3 -c \"d = {'api_key': '%s'}\"" % H)
+        self.check("headers={'X-API-Key': 'abc123'}", "headers={'X-API-Key': '%s'}" % H)
+        self.check("{'token': 'abc123'}", "{'token': '%s'}" % H)
+        self.check("{'user': 'bob', 'password': 'two words', 'n': 1}", "{'user': 'bob', 'password': '%s', 'n': 1}" % H)
+        self.check("{'secret': 'it\\'s', 'n': 1}", "{'secret': '%s', 'n': 1}" % H)
+        self.check("{'Authorization': 'Bearer abc'}", "{'Authorization': '%s'}" % H)
+        self.check("{'key' => 'abc123'}", "{'key' => '%s'}" % H)
+
+    def test_only_the_value_goes_never_a_flag_or_word_after_it(self):
+        self.check("tool --skip-auth --dry-run deploy", "tool --skip-auth --dry-run deploy")
+        self.check("tool --token --dry-run deploy", "tool --token --dry-run deploy")
+        self.check("tool --token abc123 --dry-run deploy", "tool --token %s --dry-run deploy" % H)
+        self.check("tool --password=abc123 --dry-run deploy", "tool --password=%s --dry-run deploy" % H)
+        self.check("tool --auth-token 'a b' -v deploy", "tool --auth-token %s -v deploy" % H)
+        self.check("tool --no-auth deploy --key=abc1 now", "tool --no-auth deploy --key=%s now" % H)
+        self.check("TOKEN= npm test", "TOKEN= npm test")
+        self.check("TOKEN=abc npm test", "TOKEN=%s npm test" % H)
+        self.check("tool --api-key abc123; echo done", "tool --api-key %s; echo done" % H)
+        self.check("docker login -u bob --password-stdin < pw.txt", "docker login -u bob --password-stdin < pw.txt")
+        self.check("git commit -m 'check token: handling' --no-verify", "git commit -m 'check token: handling' --no-verify")
+
+    def test_a_value_that_is_only_yes_no_true_false_on_off_none_or_null_stays(self):
+        for word in ("yes", "no", "true", "false", "on", "off", "none", "null", "NO", "True", "'no'", '"false"'):
+            for text in ("ssh -o PasswordAuthentication=%s host" % word, "tool --auth %s x" % word,
+                         "tool --token=%s x" % word, "API_KEY=%s x" % word, '{"token": %s}' % word.strip("'\""),
+                         "{'password': %s}" % word, "-H 'X-Auth: %s'" % word):
+                self.check(text, text)
+        self.check("ssh -o StrictHostKeyChecking=accept-new -o HostKeyAlgorithms=ssh-ed25519 host",
+                   "ssh -o StrictHostKeyChecking=accept-new -o HostKeyAlgorithms=ssh-ed25519 host")
+
+    def test_every_secret_name_in_every_quoting_hides_only_its_value(self):
+        value = "fakeV4lue9"
+        names = ("api_key", "API_KEY", "X-Api-Key", "x-auth-token", "token", "Token", "TOKEN", "secret", "password",
+                 "GITHUB_TOKEN", "auth", "myAuthToken", "client-secret", "DB_PASS", "apikey", "private.key",
+                 "aws_secret_access_key", "SECRET_KEY_BASE", "refresh_token", "oauth")
+        forms = ("{n}={v}", "{n} = {v}", "{n}='{v}'", '{n}="{v}"', "{n} = '{v}'", "--{n} {v}", "--{n}={v}",
+                 "--{n} '{v}'", "{n}:{v}", "-H '{n}: {v}'", '-H "{n}:{v}"', "-H {n}:{v}", "--header '{n} : {v}'",
+                 '{{"{n}": "{v}"}}', "{{'{n}': '{v}'}}", '{{"{n}":"{v}"}}', '{{"{n}": {v}}}', '{{\\"{n}\\": \\"{v}\\"}}',
+                 '{{\\\\"{n}\\\\": \\\\"{v}\\\\"}}', "{n}={v}&other=1", "?a=1&{n}={v}", "{n}: '{v}'")
+        for name in names:
+            for form in forms:
+                text = "before " + form.format(n=name, v=value) + " after"
+                masked = steps.mask_secrets(text)
+                self.assertNotIn(value, masked, text)
+                self.assertTrue(masked.startswith("before ") and masked.endswith(" after"), (text, masked))
+                self.assertIn(H, masked, text)
+                self.assertEqual(steps.mask_secrets(masked), masked, text)
+        # a name that is not clearly a name stays a word in a sentence, unless it has a quote, a header or a line to itself
+        for name in ("token", "key", "Auth"):
+            text = "echo the %s: rotate it" % name
+            self.check(text, text)
+        self.check("token: abc123\nname: bob", "token: %s\nname: bob" % H)
+        self.check("  - key: abc123", "  - key: %s" % H)
+        self.check("Password: hunter2 and more", "Password: %s and more" % H)
+        self.check("the Secret: hunter2 is", "the Secret: %s is" % H)
+
+    def test_a_name_with_a_secret_word_inside_another_word_is_left_alone(self):
+        for text in ("author=bob", "--author=bob run", "git log --author bob", "author: bob", "tokenize=true x",
+                     "tokenizer = AutoTokenizer.from_pretrained(m)", "keyboard=us", "--keyboard-layout us", "keyboard: us",
+                     "monkey=banana", "turkey: dinner", "hockey = 1", "authority=local", "authenticate=later x",
+                     "AuthorizedKeysFile=none y", "keychain=login", "--use-keychain host", "--sort-keys data.json",
+                     "gpg --list-keys me", "authors: a, b", "secretary: sam", "passage = 3", "compass: north",
+                     "--token-file ./t.txt", "--password-file=./p.txt", "KEY_FILE=./k.pem", "--key-type ed25519",
+                     "TOKEN_URL=https://a.test/t", "auth_method=password", "--secret-name my-secret x",
+                     "ssh -o PasswordAuthentication=no host", "ssh -o PubkeyAuthentication=yes host", "PWD=/home/a",
+                     "git config credential.helper store", "git config user.name 'A B'", "--no-password x", "--skip-auth y",
+                     "--disable-auth now", "tool --list-secrets x", "{'author': 'bob'}", '{"tokenize": "x"}'):
+            self.check(text, text)
+
+    def test_config_set_by_aws_git_and_npm(self):
+        self.check("git config --global user.token abc123 && git config user.name x",
+                   "git config --global user.token %s && git config user.name x" % H)
+        self.check("aws configure set aws_secret_access_key abc && aws configure set aws_session_token def",
+                   "aws configure set aws_secret_access_key %s && aws configure set aws_session_token %s" % (H, H))
+        self.check("npm config set //registry.test/:_authToken=abc123", "npm config set //registry.test/:_authToken=%s" % H)
+        self.check("git config --get user.token", "git config --get user.token")
+        self.check("aws configure set --profile dev region us-east-1", "aws configure set --profile dev region us-east-1")
+
     def test_the_shapes_of_known_keys(self):
         for key in ("sk-ant-api03-abcdefghijklmnop", "sk-" + "a1B2" * 8, "ghp_" + "a" * 36, "github_pat_" + "A1" * 20,
                     "xoxb-1234-abcdefgh", "AKIA" + "ABCDEFGHIJKLMNOP", "AIza" + "x" * 35,
@@ -138,7 +232,10 @@ class Mask(unittest.TestCase):
                      "curl -H 'Authorization: Bearer $TOKEN' x", "tool --keep-going now", "ssh://git@host.test/r.git",
                      "echo password and secret in a sentence", "if password == other: x = 5", "total = 3 and key = $KEY",
                      "token = $T", "Note: the key matters", "region = us-east-1", "aws configure set region us-east-1",
-                     "curl -H 'Accept: application/json' -H 'X-Request-Id: 12' x", "Content-Type: text/plain"):
+                     "curl -H 'Accept: application/json' -H 'X-Request-Id: 12' x", "Content-Type: text/plain",
+                     "tool --skip-auth --dry-run deploy", "ssh -o PasswordAuthentication=no host",
+                     'grep "api_key=" notes.txt', "echo $TOKEN | docker login -u bob --password-stdin",
+                     "curl -H \"X-Api-Key: $KEY\" -H 'token: $T' x", "export TOKEN=\"$(cat f)\" SECRET=$X"):
             self.check(text, text)
 
     def test_it_is_idempotent_and_takes_odd_input(self):
@@ -146,7 +243,8 @@ class Mask(unittest.TestCase):
         self.assertEqual(steps.mask_secrets(once), once)
         for text in ('curl -H "X-API-Key: abc123def" x', "API_KEY: abc", 'api_key = "abc 123"', "aws_secret_access_key = abc",
                      "aws configure set aws_secret_access_key abc", r'echo "{\"api_key\":\"abc\"}"',
-                     "redis://:pass@h:6379", "curl -uuser:pass x", "curl -sSu user:pass x"):
+                     "redis://:pass@h:6379", "curl -uuser:pass x", "curl -sSu user:pass x", "curl -H 'X-Api-Key:abc' x",
+                     "{'api_key': 'abc'}", "git config user.token abc", "tool --token abc deploy", "token: abc\nx"):
             once = steps.mask_secrets(text)
             self.assertNotEqual(once, text)
             self.assertEqual(steps.mask_secrets(once), once)
@@ -165,6 +263,15 @@ class Mask(unittest.TestCase):
         steps.mask_secrets("\\" * 100000 + '"')
         steps.mask_secrets("curl " + "-" + "a" * 200000)
         steps.mask_secrets("http://" + ":" * 100000)
+        steps.mask_secrets("git config token " * 3000)
+        steps.mask_secrets("aws configure set a " * 2600)
+        steps.mask_secrets("-H 'a: " * 7000)
+        steps.mask_secrets("token: " * 7000)
+        steps.mask_secrets('"a": ' * 10000)
+        steps.mask_secrets("api_key='a' " * 4000)
+        steps.mask_secrets("token=\\\"" * 6000)
+        steps.mask_secrets("--token " * 6000)
+        steps.mask_secrets("token" + " " * 50000 + "=")
         self.assertLess(time.time() - started, 5)
 
 

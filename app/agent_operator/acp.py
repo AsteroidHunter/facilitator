@@ -2510,7 +2510,9 @@ class Client:
         # a client the agent tells the call's subagent in the request itself is told so; another holds it
         worker = self._worker_of(parent_stamp(call)) if parent_stamp(call) else self._worker_of(called)
         with self._lock:
-            request = Request(message["id"], params, self._taken_in(), worker, self._calls.get(called))
+            # an id that is not text finds no remembered call (a list or an object cannot be looked up)
+            remembered = self._calls.get(called) if isinstance(called, str) and called else None
+            request = Request(message["id"], params, self._taken_in(), worker, remembered)
             # Claude Code said it waits for an OK since the last request closed: this is the one it waits on
             request.confirmed = self._state == REQUIRES_ACTION and self._state_at == self._answered
             if request.options:

@@ -1529,6 +1529,12 @@ class WholeStep(unittest.TestCase):
         self.assertIsNone(other.step["reason"])
         self.assertIsNone(self.request(8, {"toolCallId": "r3", "title": "ls"}).step["reason"])
 
+    def test_a_tool_call_id_that_is_not_text_is_still_asked(self):
+        for number, ident in enumerate((["c1"], {"a": 1}, 7, None, "", True), start=60):
+            request = self.request(number, {"toolCallId": ident, "title": "ls -la", "rawInput": {"command": "ls -la"}})
+            self.assertEqual((request.step["command"], request.step["state"]), ("ls -la", "waiting"))
+            self.assertIsInstance(request.step["id"], str)
+
     def test_a_command_of_9000_characters_is_kept_to_8000_and_marked(self):
         command = "echo " + "y" * 8995
         self.assertEqual(len(command), 9000)
