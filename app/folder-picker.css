@@ -67,13 +67,16 @@
 
 /* ---- the pieces both drawings share ------------------------------------------- */
 /* the bar with a title (the drop's): the magic box's, --fp-bar tall, a line
-   along its foot, and at its right the one cross in its soft red seat */
-.fp-titlebar{flex:none; display:flex; align-items:center; gap:8px; height:var(--fp-bar); padding:0 var(--fp-gap) 0 14px}
+   along its foot, and at its left, where the card bar's cross stands, the one
+   cross in its soft red seat, as far in from the side as from the top */
+.fp-titlebar{flex:none; display:flex; align-items:center; gap:8px; height:var(--fp-bar); padding:0 14px 0 var(--fp-gap)}
 .fp-titlebar::after{content:""; position:absolute; left:0; right:0; bottom:0; height:0; border-top:var(--edge) solid var(--line); pointer-events:none}
 .fp-title{flex:1; min-width:0; font:625 13px/1 var(--inter); color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 /* the cross: MAGIC_CROSS (card-logic.js) at the card bar's mark size in the
-   box's round seat, shaded with the one press shade, its tap reaching past it */
-.fp-x{position:relative; flex:none; display:grid; place-items:center;
+   box's round seat, shaded with the one press shade, its tap reaching past it.
+   it comes first on the bar to the eye (order) and stays where it was in the
+   markup, so the keyboard reaches the bar's buttons in the order it always did */
+.fp-x{position:relative; flex:none; display:grid; place-items:center; order:-1;
   width:var(--fp-x); height:var(--fp-x); padding:0; border:none; border-radius:50%;
   background:var(--fp-pink); color:#1e1e1e; cursor:pointer}
 .fp-x:hover, .fp-x:active{background:color-mix(in srgb, #000 var(--press), var(--fp-pink))}
@@ -206,7 +209,7 @@
 .fp-ft .fp-sp{flex:1}
 /* on the panel the title bar stands as tall as the panel's own bar, so the
    frame does not move when the question comes */
-.fp-a .fp-titlebar{height:44px; padding:0 13.5px 0 16px}
+.fp-a .fp-titlebar{height:44px; padding:0 16px 0 13.5px}
 .fp-a .fp-trust{margin:10px 12px 0}
 .fp-a .fp-tpath{padding:22px 24px; background:#FFFFFF; border-radius:4px;
   box-shadow:inset 0 1px 6px rgba(60,45,20,.14), inset 0 0 0 1px rgba(60,45,20,.08)}
@@ -232,7 +235,7 @@
    list need and never past the window */
 .fp-a{left:0; right:0; top:41px; bottom:0; margin:auto;
   width:clamp(600px, 55vw, calc(100vw - 32px)); height:clamp(380px, 52vh, calc(100vh - 65px))}
-.fp-a .fp-tb{flex:none; height:44px; display:flex; align-items:center; gap:2px; padding:0 13.5px 0 8px}
+.fp-a .fp-tb{flex:none; height:44px; display:flex; align-items:center; gap:2px; padding:0 8px 0 13.5px}
 .fp-a .fp-tb::after{content:""; position:absolute; left:0; right:0; bottom:0; border-top:var(--edge) solid var(--line)}
 /* the view switch, as the Mac's own view buttons stand after back and
    forward: the home chart's pill (home-widgets.css, .tk-pill), two marks of
@@ -274,7 +277,7 @@
 .fp-a .fp-loc svg.fp-cv{width:12px; height:12px; color:var(--sub)}
 .fp-a .fp-locw .fp-menu{left:0; top:calc(100% + 6px)}
 .fp-a .fp-tb .fp-sp{flex:1}
-.fp-a .fp-tb .fp-x{margin-left:8px}
+.fp-a .fp-tb .fp-x{margin-right:8px}
 .fp-a .fp-bd{flex:1; min-height:0; display:flex; padding:0 12px 0 0}
 .fp-a .fp-sb{flex:none; width:184px; overflow-y:auto; padding:2px 8px 8px}
 /* the folders stand in the new tab's white sunken well (index.html, #nppanel) */

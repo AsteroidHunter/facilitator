@@ -9,9 +9,9 @@
 
 .lg-veil .lg-page.sp-mac{inset:40px 48px; display:flex; flex-direction:column}
 
-/* the bar: the title, a count of what is drawn, the choices, and at the right
-   end the cross that puts the sheet away */
-.lg-head{gap:14px; padding:12px 16px 11px 20px}
+/* the bar: at the left end, where the card bar's cross stands, the cross that
+   puts the sheet away, then the title, a count of what is drawn and the choices */
+.lg-head{gap:14px; padding:12px 20px 11px 16px}
 .lg-title{flex:none}
 .lg-count{flex:1; min-width:0; font:400 11.5px/1 var(--mono); color:var(--sub); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .lg-tools{flex:0 1 auto; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px 10px}
@@ -22,8 +22,9 @@
 .lg-label{font:500 12px/16px var(--sans); color:var(--sub)}
 /* the cross: the magic box's (card-tokens.css, .mbclose; MAGIC_CROSS in
    card-logic.js) at the card bar's mark size in its round seat of soft red,
-   shaded with the one press shade, its tap reaching past it */
-.lg-close{--lg-x:17px; --lg-pink:#FF7A72; position:relative; flex:none; display:grid; place-items:center;
+   shaded with the one press shade, its tap reaching past it. first on the bar
+   to the eye (order), where it was in the markup, so the keyboard keeps its order */
+.lg-close{--lg-x:17px; --lg-pink:#FF7A72; position:relative; flex:none; display:grid; place-items:center; order:-1;
   width:var(--lg-x); height:var(--lg-x); padding:0; border:none; border-radius:50%;
   background:var(--lg-pink); color:#1e1e1e; cursor:pointer}
 .lg-close:hover, .lg-close:active{background:color-mix(in srgb, #000 var(--press), var(--lg-pink))}

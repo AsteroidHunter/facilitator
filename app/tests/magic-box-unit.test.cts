@@ -384,7 +384,7 @@ test("the shared sheet's box has no frame, face or shadow: a short bar parted fr
   // far from the box's side as from its edge and from the line
   const bar = sheet.match(/\.magicbox \.mbbar\{([^}]*)\}/)![1];
   assert.match(bar, /position:relative/);
-  assert.match(bar, /justify-content:flex-end/);
+  assert.match(bar, /justify-content:flex-start/);
   assert.match(bar, /align-items:center/);
   assert.match(bar, /height:var\(--mb-bar\)/);
   assert.match(bar, /padding:0 calc\(var\(--mb-gap\) - var\(--edge-drawn\) \/ 2\) var\(--edge-drawn\);/);
@@ -442,8 +442,9 @@ test("the shared sheet's box has no frame, face or shadow: a short bar parted fr
   assert.ok(phoneBody > 0 && phoneBody < phoneBar, "the phone's bar is not at its box's foot");
   // words run out to the box's sides, the line's ends, with no frame to keep off
   assert.match(sheet, /\.magicbox \.mbtext\{padding:var\(--mb-lead\) 0 var\(--mb-inset, 16px\);/);
-  // one cross, a button that closes the box, at the bar's right, and at its left
-  // the green button that expands it, on the board and on the phone alike
+  // one cross, a button that closes the box, at the bar's left (where the card bar's cross
+  // stands; the markup keeps it after the green button, and the sheet seats it first), and at
+  // the bar's right the green button that expands it, on the board and on the phone alike
   for (const [page, open] of [[html, '<section id="magicbox" class="magicbox">'], [phone, '<section id="mbface" class="magicbox"']]) {
     const section = page.slice(page.indexOf(open), page.indexOf("</section>", page.indexOf(open)));
     assert.ok(section.length > 0, open);
@@ -2754,8 +2755,8 @@ test("on the phone a page taller than the box is laid out at its own height, tak
 });
 
 // ---- the box expanded ---------------------------------------------------------
-// a green button at the other end of the box's bar from the cross, the top left
-// on the board and the bottom left on the phone, expands the box over the
+// a green button at the other end of the box's bar from the cross, the top right
+// on the board and the bottom right on the phone, expands the box over the
 // dimmed board: nine tenths of the Mac's window, in the middle, and the
 // phone's whole screen, its buttons where they stand at 95% of it, with what
 // it holds laid out again at that size. the same button, Escape or a click on
@@ -2834,7 +2835,7 @@ test("expanded on the phone, the box is the whole screen: square corners, no edg
   assert.match(travel, /top: screen\.top - edge \+ "px", width: innerWidth \+ 2 \* edge \+ "px", height: screen\.height \+ 2 \* edge \+ "px"/);
   assert.match(travel, /borderRadius: "0px", borderColor: "transparent"/);
   assert.match(travel, /paddingTop: PB\.view\.body\.matches\('\[data-kind="image"\], \.alone'\) \? "0px" : safe\.top \+ "px", paddingBottom: big\("b"\) \+ "px"/);
-  assert.match(travel, /grow: \{ left: big\("l"\) \+ "px" \}, close: \{ left: -big\("r"\) \+ "px" \}/);
+  assert.match(travel, /grow: \{ left: -big\("r"\) \+ "px" \}, close: \{ left: big\("l"\) \+ "px" \}/);
   // the Mac's box is left as it was
   assert.ok(!/--mb-full|--mb-big-/.test(read("index.html") + read("card-tokens.css") + read("magic-box.js")));
 });
@@ -2847,20 +2848,21 @@ test("the green button mirrors the cross at the bar's other end: its seat, ink, 
     "height:var(--mb-x)", "padding:0", "border:none", "border-radius:50%", "color:#1e1e1e", "cursor:pointer"])
     assert.ok(cross.includes(part) && grow.includes(part), part);
   assert.match(grow, /background:var\(--mb-green\)/);
-  assert.match(grow, /margin-right:auto/, "it stands at the bar's left, and the cross stays at its right");
+  assert.match(grow, /margin-left:auto/, "it stands at the bar's right, and the cross stays at its left");
+  assert.match(cross, /order:-1/, "the cross is first on the bar to the eye, and stays where it was in the markup");
   assert.match(sheet, /\.magicbox \.mbgrow:hover, \.magicbox \.mbgrow:active\{background:color-mix\(in srgb, #000 var\(--press\), var\(--mb-green\)\)\}/);
   assert.match(sheet, /\.magicbox \.mbgrow:focus-visible\{outline:2px solid var\(--line\); outline-offset:1px\}/);
   assert.match(sheet, /\.magicbox :is\(\.mbclose, \.mbgrow\) svg\{/, "its mark is not drawn as the cross's is");
   assert.match(sheet, /\.magicbox \.mbgrow::after\{content:""; position:absolute; inset:-8px\}/);
-  // the bar itself is as it was: the cross at its right
-  assert.match(sheet.match(/\.magicbox \.mbbar\{([^}]*)\}/)![1], /justify-content:flex-end/);
+  // the bar's buttons start at its left, where the cross stands
+  assert.match(sheet.match(/\.magicbox \.mbbar\{([^}]*)\}/)![1], /justify-content:flex-start/);
   // a soft green: light, more green than red or blue, and never the accent purple
   const green = sheet.match(/--mb-green:#([0-9A-F]{6});/i)![1];
   const [r, g, b] = [0, 2, 4].map(i => parseInt(green.slice(i, i + 2), 16));
   assert.ok(g > r + 40 && g > b + 30, "green");
   assert.ok((Math.max(r, g, b) + Math.min(r, g, b)) / 2 / 255 > 0.6, "pastel, as light as the cross's soft red");
   assert.ok(!/432BFF/i.test(sheet), "never the accent purple");
-  // on the phone it is the cross's mirror at the bottom left corner, the
+  // on the phone it is the cross's mirror at the bottom right corner, the
   // bar's sides padded alike and nothing moving either seat on its own
   const phone = read("m.html");
   assert.match(phone, /#mbface \.mbbar\{padding:var\(--edge-drawn\) calc\(var\(--mb-gap\) - var\(--edge-drawn\) \/ 2\) 0\}/);
@@ -4094,9 +4096,10 @@ test("on the phone the box zooms out of its place in the drawer and back into it
     paddingTop: "0px", paddingBottom: box.style["--mb-big-b"] };
   assert.deepEqual(keys(0), [{ ...inDrawer, ...drawn }, last], "out of its place in the drawer to the whole screen, its corner, edge line and padding with it");
   assert.deepEqual(opts(0), { duration: 300, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "forwards" });
-  // its two buttons go from the bar's ends to where they stand, on their own left only
+  // its two buttons go from the bar's ends to where they stand, on their own left only: the expand
+  // button (first) at the right end, the cross (second) at the left
   const buttons = () => anims.filter(a => a.part === "button");
-  assert.deepEqual(buttons().map(a => flat(a.keys)), [[{ left: "0px" }, { left: box.style["--mb-big-l"] }], [{ left: "0px" }, { left: "-" + box.style["--mb-big-r"] }]]);
+  assert.deepEqual(buttons().map(a => flat(a.keys)), [[{ left: "0px" }, { left: "-" + box.style["--mb-big-r"] }], [{ left: "0px" }, { left: box.style["--mb-big-l"] }]]);
   assert.ok(box.up && PB.move === moves()[0] && !boxClasses.has("full"));
   moves()[0].onfinish!();
   assert.ok(!PB.move);
@@ -4108,7 +4111,7 @@ test("on the phone the box zooms out of its place in the drawer and back into it
   assert.ok(!boxClasses.has("full"));
   assert.deepEqual(keys(1), [last, { ...inDrawer, ...drawn }], "from the expanded place back into its own in the drawer");
   assert.deepEqual(opts(1), { duration: 300, easing: "cubic-bezier(0.25, 1, 0.5, 1)", fill: "forwards" });
-  assert.deepEqual(buttons().slice(2, 4).map(a => flat(a.keys)), [[{ left: box.style["--mb-big-l"] }, { left: "0px" }], [{ left: "-" + box.style["--mb-big-r"] }, { left: "0px" }]]);
+  assert.deepEqual(buttons().slice(2, 4).map(a => flat(a.keys)), [[{ left: "-" + box.style["--mb-big-r"] }, { left: "0px" }], [{ left: box.style["--mb-big-l"] }, { left: "0px" }]]);
   assert.ok(box.up && box.attrs!.popover === "manual" && boxClasses.has("moving"), "up over the shade on its way");
   // the drawer keeps the foot the box lands with, whatever the moving box measures
   box.offsetHeight = 400;

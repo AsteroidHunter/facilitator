@@ -1341,7 +1341,7 @@
      box does (below).
      its lengths are the page's own, scaled as the card's are. its bar stands
      at its foot, not its top as on the board: it comes after what the box
-     holds (the markup below), so the cross is at the box's bottom right
+     holds (the markup below), so the cross is at the box's bottom left
      corner, as far in from the side as from the bottom edge and the line, as
      the board's is from the side, the top and the line, and what the box
      shows starts at its top. the box is turned over and its words are not:
@@ -1376,7 +1376,7 @@
      place of the sheet's at its foot, so the cross is centred in the white
      under the line and stands as far from it as from the box's foot and side
      (the sheet's side padding). the green button that expands the box is its
-     mirror at the bottom left corner */
+     mirror at the bottom right corner */
   #mbface .mbbar{padding:var(--edge-drawn) calc(var(--mb-gap) - var(--edge-drawn) / 2) 0}
   /* expanded (phoneMagicBig), the box stands in the browser's top layer, over
      everything on the page whatever moves or clips the drawer it lives in,
@@ -2482,7 +2482,8 @@ for (const type of ["gesturestart", "gesturechange"])
     <div id="tiklist"><div id="tikpins" aria-label="Pinned cards"></div><div id="tiksheet"><div class="tikpane" data-view="todo"></div><div class="tikpane" data-view="docked"></div><div class="tikpane" data-view="deferred"></div><div class="tikpane" data-view="done"></div></div></div>
     <!-- the card's magic box, which this same drawer brings down in place of the
          list when it is pulled out for the box. its bar comes after what it
-         holds, at its foot, with the button that expands it at its left -->
+         holds, at its foot, with the cross at its left and the button that
+         expands it at its right -->
     <section id="mbface" class="magicbox" aria-label="magic box">
       <div class="mbbody"></div>
       <div class="mbbar">
@@ -11134,7 +11135,7 @@ function phoneMagicTravel(){
   return { box: { left: -edge + "px", top: screen.top - edge + "px", width: innerWidth + 2 * edge + "px", height: screen.height + 2 * edge + "px",
       borderRadius: "0px", borderColor: "transparent",
       paddingTop: PB.view.body.matches('[data-kind="image"], .alone') ? "0px" : safe.top + "px", paddingBottom: big("b") + "px" },
-    grow: { left: big("l") + "px" }, close: { left: -big("r") + "px" } };
+    grow: { left: -big("r") + "px" }, close: { left: big("l") + "px" } };
 }
 // how the box is drawn now, wherever a move has got: its rectangle on the
 // screen, its corner, its edge line's colour and its padding, and where its

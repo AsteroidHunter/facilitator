@@ -2057,22 +2057,24 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    in each page): the card's hairline, --edge of --line, drawn as a top edge
    of no height so it takes nothing from the bar, across the whole width of
    what the box holds, as that one runs across the tickets' own sides. at
-   the bar's right, one cross puts the box away: the card bar's own kind of
-   mark (MAGIC_CROSS, card-logic.js) at the card bar's mark size, in a
-   round seat. the bar pads out the line's own width on the line's side, so
-   the seat is centred in the white the line leaves, and pads its sides by
-   the white over and under the seat, so the seat stands as far in from the
-   box's side as from the box's edge and from the line. the seat is a small
-   circle of soft red with the mark at its middle, the ink it always had; the
-   pointer over it, and a press, shade it with the one press shade. a
-   finger's tap reaches past it */
-.magicbox .mbbar{flex:none; position:relative; display:flex; align-items:center; justify-content:flex-end;
+   the bar's left, where the card bar's cross stands, one cross puts the box
+   away: the card bar's own kind of mark (MAGIC_CROSS, card-logic.js) at the
+   card bar's mark size, in a round seat. it is the first thing on the bar
+   to the eye (order) and stays where it was in the markup, so the keyboard
+   reaches the buttons in the order it always did. the bar pads out the
+   line's own width on the line's side, so the seat is centred in the white
+   the line leaves, and pads its sides by the white over and under the seat,
+   so the seat stands as far in from the box's side as from the box's edge
+   and from the line. the seat is a small circle of soft red with the mark
+   at its middle, the ink it always had; the pointer over it, and a press,
+   shade it with the one press shade. a finger's tap reaches past it */
+.magicbox .mbbar{flex:none; position:relative; display:flex; align-items:center; justify-content:flex-start;
   height:var(--mb-bar); padding:0 calc(var(--mb-gap) - var(--edge-drawn) / 2) var(--edge-drawn);
   border-radius:calc(var(--mb-round) - var(--edge)) calc(var(--mb-round) - var(--edge)) 0 0}
 .magicbox .mbbar::after{content:""; position:absolute; pointer-events:none;
   left:0; right:0; bottom:0; height:0;
   border-top:var(--edge) solid var(--line)}
-.magicbox .mbclose{position:relative; flex:none; display:grid; place-items:center;
+.magicbox .mbclose{position:relative; flex:none; display:grid; place-items:center; order:-1;
   width:var(--mb-x); height:var(--mb-x); padding:0; border:none; border-radius:50%;
   background:var(--mb-pink); color:#1e1e1e; cursor:pointer}
 .magicbox .mbclose:hover, .magicbox .mbclose:active{background:color-mix(in srgb, #000 var(--press), var(--mb-pink))}
@@ -2081,11 +2083,11 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 /* at the bar's other end, the cross turned over: one green button that
    expands the box over the dimmed board and puts it back (view.expand,
    card-logic.js), with the cross's seat, gap, ink, shade and reach, standing
-   as far in from the box's left side as the cross does from its right. its
+   as far in from the box's right side as the cross does from its left. its
    mark is the expand mark while the box is at its size and the reduce mark
    while it is expanded. a page that cannot lift the box over everything
    leaves it out (hidden) */
-.magicbox .mbgrow{position:relative; flex:none; display:grid; place-items:center; margin-right:auto;
+.magicbox .mbgrow{position:relative; flex:none; display:grid; place-items:center; margin-left:auto;
   width:var(--mb-x); height:var(--mb-x); padding:0; border:none; border-radius:50%;
   background:var(--mb-green); color:#1e1e1e; cursor:pointer}
 .magicbox .mbgrow[hidden]{display:none}
