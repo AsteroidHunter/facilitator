@@ -1789,9 +1789,9 @@
     cross.setAttribute("aria-label", "Close");
     cross.setAttribute("data-tip", "Close (Escape)");
     cross.innerHTML = SHOT_CROSS;
+    head.appendChild(cross);
     head.appendChild(title);
     head.appendChild(pill);
-    head.appendChild(cross);
     const frame = el("div", "tk-shot-frame");
     let pic: ShotPicture = el("img", "tk-shot-pic");
     frame.appendChild(pic);

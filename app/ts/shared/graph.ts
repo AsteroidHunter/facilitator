@@ -349,7 +349,7 @@ function build(){
   const count = el("span", "lg-count");
   const tools = el("div", "lg-tools");
   tools.append(view.box, scope.box, depthWrap, colour.box, find);
-  head.append(title, count, tools, cross(close));
+  head.append(cross(close), title, count, tools);
 
   const body = el("div", "lg-body");
   const canvas = el("canvas", "lg-canvas");

@@ -2059,9 +2059,8 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    what the box holds, as that one runs across the tickets' own sides. at
    the bar's left, where the card bar's cross stands, one cross puts the box
    away: the card bar's own kind of mark (MAGIC_CROSS, card-logic.js) at the
-   card bar's mark size, in a round seat. it is the first thing on the bar
-   to the eye (order) and stays where it was in the markup, so the keyboard
-   reaches the buttons in the order it always did. the bar pads out the
+   card bar's mark size, in a round seat. it comes first in the markup too,
+   so the keyboard reaches it first, as the eye does. the bar pads out the
    line's own width on the line's side, so the seat is centred in the white
    the line leaves, and pads its sides by the white over and under the seat,
    so the seat stands as far in from the box's side as from the box's edge
@@ -2074,7 +2073,7 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .magicbox .mbbar::after{content:""; position:absolute; pointer-events:none;
   left:0; right:0; bottom:0; height:0;
   border-top:var(--edge) solid var(--line)}
-.magicbox .mbclose{position:relative; flex:none; display:grid; place-items:center; order:-1;
+.magicbox .mbclose{position:relative; flex:none; display:grid; place-items:center;
   width:var(--mb-x); height:var(--mb-x); padding:0; border:none; border-radius:50%;
   background:var(--mb-pink); color:#1e1e1e; cursor:pointer}
 .magicbox .mbclose:hover, .magicbox .mbclose:active{background:color-mix(in srgb, #000 var(--press), var(--mb-pink))}
@@ -2216,8 +2215,8 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    nothing to scroll */
 .magicbox .mbbody.wide{overflow-x:auto}
 /* where a page's copy cannot be made by the board itself (magicView's copySheet), the text comes up
-   over the middle of the box, selected, with a Copy button that is the board's own tap, and a cross
-   that puts it away. a sheet of the card's own white, edge and corner, never taller than the box,
+   over the middle of the box, selected, with a Copy button that is the board's own tap at its foot's
+   right, and at its foot's left, where every cross stands, a cross that puts it away. a sheet of the card's own white, edge and corner, never taller than the box,
    which is as short as 100 px of page and its bar: the text gives way there, and the hint keeps no
    room until it is said */
 .magicbox .mbcopy{position:absolute; z-index:5; left:10px; right:10px; top:50%; transform:translateY(-50%);
@@ -2228,7 +2227,7 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
   color:var(--ink); font:13px/1.4 ui-monospace, Menlo, monospace; -webkit-user-select:text; user-select:text}
 .magicbox .mbcopyhint{min-height:1.3em; color:var(--sub); font:13px/1.3 var(--inter)}
 .magicbox .mbcopyhint:empty{display:none}
-.magicbox .mbcopyrow{display:flex; gap:8px; justify-content:flex-end}
+.magicbox .mbcopyrow{display:flex; gap:8px; justify-content:space-between}
 .magicbox :is(.mbcopygo, .mbcopyaway){min-width:44px; min-height:36px; padding:0 14px; cursor:pointer;
   border:var(--edge) solid var(--line); border-radius:7px; color:var(--ink); font:625 15px/1 var(--inter);
   background:color-mix(in srgb, var(--ink) 4%, var(--card))}

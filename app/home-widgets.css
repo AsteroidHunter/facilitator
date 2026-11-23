@@ -251,14 +251,14 @@
 .tk-shot-veil.open .tk-shot{opacity:1; transform:none}
 /* the head row: at the left, where the card bar's cross stands, the magic box's
    cross: a round seat of soft red with the card bar's mark, shaded with the
-   one press shade, its tap reaching past it (first to the eye by order, and
-   where it was in the markup, so the keyboard keeps its order); then
+   one press shade, its tap reaching past it (first in the markup too, so the
+   keyboard reaches it first, as the eye does); then
    "Chart downloaded!", set like the panel's heading, and at the right the
    panel's own heatmap or line pill */
 .tk-shot-head{flex:none; display:flex; align-items:center; gap:10px; min-height:26px}
 .tk-shot-title{flex:1; min-width:0; font:600 14px/18px var(--sans); color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .tk-shot-kinds{flex:none}
-.tk-shot-x{--shot-pink:#FF7A72; position:relative; flex:none; display:grid; place-items:center; order:-1;
+.tk-shot-x{--shot-pink:#FF7A72; position:relative; flex:none; display:grid; place-items:center;
   width:17px; height:17px; padding:0; border:none; border-radius:50%;
   background:var(--shot-pink); color:#1e1e1e; cursor:pointer}
 .tk-shot-x:hover, .tk-shot-x:active{background:color-mix(in srgb, #000 var(--press), var(--shot-pink))}

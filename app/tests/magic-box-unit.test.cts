@@ -443,17 +443,17 @@ test("the shared sheet's box has no frame, face or shadow: a short bar parted fr
   // words run out to the box's sides, the line's ends, with no frame to keep off
   assert.match(sheet, /\.magicbox \.mbtext\{padding:var\(--mb-lead\) 0 var\(--mb-inset, 16px\);/);
   // one cross, a button that closes the box, at the bar's left (where the card bar's cross
-  // stands; the markup keeps it after the green button, and the sheet seats it first), and at
+  // stands, and first in the markup, so the keyboard reaches it first as the eye does), and at
   // the bar's right the green button that expands it, on the board and on the phone alike
   for (const [page, open] of [[html, '<section id="magicbox" class="magicbox">'], [phone, '<section id="mbface" class="magicbox"']]) {
     const section = page.slice(page.indexOf(open), page.indexOf("</section>", page.indexOf(open)));
     assert.ok(section.length > 0, open);
     const bar = section.slice(section.indexOf('<div class="mbbar">'), section.indexOf("</div>", section.indexOf('<div class="mbbar">')));
     // the board's two name themselves in its hover labels too; the phone has no pointer to rest
-    const tips = page === html ? [' data-tip="Expand Box"', ' data-tip="Close Box"'] : ["", ""];
+    const tips = page === html ? [' data-tip="Close Box"', ' data-tip="Expand Box"'] : ["", ""];
     assert.equal(bar.trim().split("\n").slice(1).map(l => l.trim()).join(""),
-      '<button type="button" class="mbgrow" aria-label="Expand the magic box"' + tips[0] + '></button>' +
-      '<button type="button" class="mbclose" aria-label="Close the magic box"' + tips[1] + '></button>');
+      '<button type="button" class="mbclose" aria-label="Close the magic box"' + tips[0] + '></button>' +
+      '<button type="button" class="mbgrow" aria-label="Expand the magic box"' + tips[1] + '></button>');
     assert.ok(!/mblight/.test(page), "a light is left on the page");
   }
   // its mark is drawn once, by the view both pages share, and it is the card
@@ -2849,7 +2849,7 @@ test("the green button mirrors the cross at the bar's other end: its seat, ink, 
     assert.ok(cross.includes(part) && grow.includes(part), part);
   assert.match(grow, /background:var\(--mb-green\)/);
   assert.match(grow, /margin-left:auto/, "it stands at the bar's right, and the cross stays at its left");
-  assert.match(cross, /order:-1/, "the cross is first on the bar to the eye, and stays where it was in the markup");
+  assert.doesNotMatch(cross + grow, /[; ]order:/, "the markup's order is the eye's, with nothing reseating either");
   assert.match(sheet, /\.magicbox \.mbgrow:hover, \.magicbox \.mbgrow:active\{background:color-mix\(in srgb, #000 var\(--press\), var\(--mb-green\)\)\}/);
   assert.match(sheet, /\.magicbox \.mbgrow:focus-visible\{outline:2px solid var\(--line\); outline-offset:1px\}/);
   assert.match(sheet, /\.magicbox :is\(\.mbclose, \.mbgrow\) svg\{/, "its mark is not drawn as the cross's is");
@@ -4659,7 +4659,8 @@ test("a page's copy is made by the board; where it cannot be, a sheet shows the 
   const [field, hint, row] = sheet.children;
   assert.equal(field.value, "by hand");
   assert.equal(field.readOnly, true, "no keyboard on the phone");
-  const [go, away] = row.children;
+  // the cross at the row's left end, where every cross stands, and Copy at its right
+  const [away, go] = row.children;
   assert.equal(go.textContent, "Copy");
   assert.equal(away.attrs["aria-label"], "Close");
   go.on.click[0]();
@@ -4678,7 +4679,7 @@ test("a page's copy is made by the board; where it cannot be, a sheet shows the 
   p.note({ id: copyId(3), method: "page/copy", params: { text: "never" } });
   await p.tick();
   const second = p.el.children.filter(c => c.cls === "mbcopy").at(-1)!;
-  second.children[2].children[1].on.click[0]();
+  second.children[2].children[0].on.click[0]();   // the cross, first in its row
   assert.deepEqual(answers().map(a => [a.id, a.error && a.error.code]), [[copyId(3), -32005]]);
   assert.equal(second.removed, true);
   // a second sheet replaces the first, which is refused; what is no text, too long, or too often is refused at once
