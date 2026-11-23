@@ -161,7 +161,7 @@
     declare loading: boolean;
     declare pending: { key: string; dir: number } | null;
     declare move: number;
-    declare heading: { trail: { name: string; path: string }[]; name: string } | null;
+    declare heading: { trail: { name: string; path: string }[]; name: string; short: string } | null;
     declare picked: { machine: string; path: string } | null;
     declare busy: boolean;
     declare failed: string;
@@ -334,12 +334,16 @@
       if (this.menu){ this.menu = null; this.changed(); }
       this.waiting++;
       const here = this.at;
+      // a folder listed before is on show at the tap, and asked for again behind it
+      const cached = !how.listing && how.typed == null && !how.from && here && path !== here.path ? this.cache.get(path) : undefined;
+      if (cached) how = { ...how, listing: cached };
       const dir = how.dir !== undefined ? how.dir : here && (here.trail || []).some(t => t.path === path && t.path !== here.path) ? -1 : 1;
       let tapped = false;
       if (here && !how.listing && how.typed == null && !how.from){
         const row = (here.dirs || []).find(d => d.path === path), up = (here.trail || []).findIndex(t => t.path === path);
-        const next = row ? { trail: (here.trail || []).concat([{ name: row.name || "", path }]), name: row.name || "" }
-          : up >= 0 ? { trail: here.trail.slice(0, up + 1), name: here.trail[up].name } : null;
+        const sep = (this.M && this.M.sep) || "/", names = (t: { name: string }[]) => t.slice(1).map(x => x.name).join(sep);
+        const next = row ? { trail: (here.trail || []).concat([{ name: row.name || "", path }]), name: row.name || "", short: (here.short === "~" ? "~" + sep : here.short + sep) + (row.name || "") }
+          : up >= 0 ? { trail: here.trail.slice(0, up + 1), name: here.trail[up].name, short: up ? "~" + sep + names(here.trail.slice(0, up + 1)) : "~" } : null;
         if (next && path !== here.path){
           this.heading = next; tapped = true;
           // the drop's folder starts to slide at the tap, as an empty pane the listing fills in; the sign that it waits comes after SLOW_MS
@@ -384,7 +388,15 @@
       if (this.kind === "panel" && this.view === "columns") await this.fill();
       if (seq !== this.seq) return false;
       this.changed();
+      if (cached) this.refresh(path, seq);
       return true;
+    }
+    // the answer to a listing shown from what was kept: it takes the place of it where it stands, if it differs
+    async refresh(path: string, seq: number){
+      const got = await this.listing(path);
+      if (!got.listing || seq !== this.seq || this.busy || !this.at || this.at.path !== path) return;
+      if (JSON.stringify(got.listing) === JSON.stringify(this.at)) return;
+      this.at = got.listing; this.move = 0; this.changed();
     }
     // the sidebar row that stays on: a machine's stays wherever it leads, and a
     // place's while the folder is inside it; outside it the machine's is on
@@ -745,7 +757,7 @@
       h += '<div class="fp-sbh">Machines</div>' + this.machines.map(x => this.machineRow(x, "fp-sbi")).join("") + "</div>";
       h += '<div class="fp-well">' + (view === "columns" ? this.drawColumns() : this.drawList()) + "</div></div>";
       h += '<div class="fp-ft"><label for="fp-goto">Go to</label><input id="fp-goto" class="fp-fld' + (this.typed != null && this.note ? " fp-bad" : "") +
-        '" data-f="path" value="' + esc(this.typed != null ? this.typed : L ? L.short : "") + '" placeholder="Type or paste a path" spellcheck="false" autocomplete="off" autocapitalize="off"' +
+        '" data-f="path" value="' + esc(this.typed != null ? this.typed : this.heading ? this.heading.short : L ? L.short : "") + '" placeholder="Type or paste a path" spellcheck="false" autocomplete="off" autocapitalize="off"' +
         (this.failed ? " disabled" : "") + ">" + this.openButton("fp-btn fp-go") + "</div>";
       return h;
     }

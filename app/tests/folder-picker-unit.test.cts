@@ -653,10 +653,48 @@ test("a folder not yet listed starts its slide at the tap on the drop, and the p
   await panel.start();
   const goingPanel = panel.go(HOME + "/projects");
   assert.match(panel.drawPanel(), /class="fp-fr/, "the old list stands for the first moments");
+  assert.match(panel.drawPanel(), /id="fp-goto" class="fp-fld" data-f="path" value="~\/projects"/, "the Go to field names the new path at the tap");
   await new Promise(r => setTimeout(r, 220));
   assert.doesNotMatch(panel.drawPanel(), /class="fp-fr/, "then the old list is gone");
   assert.match(panel.drawPanel(), /<div class="fp-ld"><span class="fp-spin">\|<\/span>Reading folders on This Mac<\/div>/);
   release(); await Promise.all([goingDrop, goingPanel]);
   assert.equal(drop.pending, null); assert.equal(panel.pending, null);
   assert.match(panel.drawPanel(), /garden-planner/);
+});
+
+test("a folder listed before, a crumb and Back are on show at the tap, and asked again behind it without anything moving", async () => {
+  let slow = false, release!: () => void, held = Promise.resolve();
+  const s = server();
+  const ask = async (url: string, init?: RequestInit): Promise<PickerAnswer> => {
+    if (slow && url.startsWith("/dirs")) await held;
+    return s.ask(url, init);
+  };
+  for (const kind of ["drop", "panel"] satisfies FolderPickerOptions["kind"][]){
+    slow = false;
+    const p = new FP.Picker({ kind }, { ask, store: store(), now: () => NOW });
+    await p.start();
+    await p.go(HOME + "/projects"); await p.go(HOME + "/projects/website");
+    slow = true; held = new Promise<void>(r => { release = r; });
+    // a crumb, listed on the way down: on show at once, with its own folders
+    const asked = s.asked.length;
+    const crumb = p.go(HOME + "/projects");
+    assert.equal(p.at!.path, HOME + "/projects", kind + ": the crumb's folder is on show at the tap");
+    assert.deepEqual(names(p), ["garden-planner", "website"]);
+    assert.equal(p.pending, null, "no waiting pane for a folder in hand");
+    assert.equal(await crumb, true);
+    // Back, and a folder opened again
+    assert.equal(await p.up(), true);
+    assert.equal(p.at!.path, HOME);
+    const again = p.go(HOME + "/projects/website");
+    assert.equal(p.at!.path, HOME + "/projects/website", kind + ": a folder opened before is on show at the tap");
+    assert.equal(p.heading, null);
+    await again;
+    // a changed answer takes the place of the kept one where it stands
+    if (!s.tree[HOME + "/projects/website"].includes("extra")) s.tree[HOME + "/projects/website"].push("extra"); s.tree[HOME + "/projects/website/extra"] = [];
+    release();
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(names(p), ["assets", "extra", "pages"]);
+    assert.ok(s.asked.slice(asked).some(u => u.includes("projects%2Fwebsite")), "it was asked again behind the tap");
+    slow = false;
+  }
 });
