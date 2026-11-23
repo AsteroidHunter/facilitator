@@ -114,7 +114,7 @@ Endpoints:
                                could still be sending means it never landed; a
                                much later query cannot tell a never-landed id
                                from one whose receipt has since aged out
-  POST /send?box=ID[&via=mini|voice|dictation|mini-dictation][&by=agent][&agent=NAME][&op=OP][&device=mac-narrow][&stay=1] -> body = the message text (plain text).
+  POST /send?box=ID[&via=mini|voice|dictation|mini-dictation|allow|another][&step=ID][&by=agent][&agent=NAME][&op=OP][&device=mac-narrow][&stay=1] -> body = the message text (plain text).
                                via states where it was typed: mini is the small
                                card in the corner, voice is words spoken through
                                the voice layer (app/voice), whose reply is read
@@ -431,6 +431,29 @@ Endpoints:
                                key. Counts as the lane in touch, and is sealed
                                for this Mac's operator
                                (operator_link.SEALED_ROUTES)
+  POST /steps?box=ID&stage=NAME | &attach=1 -> the lane's operator hands the board
+                               the steps auto mode blocked, as data: body = JSON
+                               {"steps": [{id, name, command, tool, reason,
+                               state: "carried" | "waiting", cut?, explain?}]},
+                               at most 100 steps (name 300, command 8,000,
+                               reason 300, explain 2,000 characters, explain
+                               on a waiting step only). stage=NAME keeps them
+                               for the reply that says steps=NAME to take (the
+                               newest 4 stages of a card); attach=1 owes them to
+                               the card instead, which the next reply of any
+                               kind takes, and the readings show under the
+                               current reply meanwhile (replySteps: {head, alone,
+                               steps}). Nothing moves on the card. /reply takes
+                               steps=NAME (an unknown name: 409 {"steps": false},
+                               nothing stored) and alone=1 (the reply is the
+                               steps: its text is the header, "N steps blocked,
+                               work carried on" or "... work stopped" when one
+                               waits). The person answers a waiting step with
+                               /send via=allow|another&step=ID (409 unless the
+                               current reply holds it waiting and unanswered);
+                               any other message of theirs marks it answered
+                               by words. Agents only; sealed for this Mac's
+                               operator (operator_link.SEALED_ROUTES)
   POST /live-work?project=LANE -> the lane's operator tells the board, whole,
                                which cards of the lane have work running (a
                                subagent tied to the card, a finished
@@ -3934,7 +3957,7 @@ _lane_start = time.monotonic()
 # it is. /wait is the listener's own count, kept in _wait_enter and _wait_leave
 LANE_ROUTES = {
     "/ack": "project", "/fresh": "project", "/unread": "project", "/create": "project",
-    "/reply": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/ping": "box", "/title": "box",
+    "/reply": "box", "/steps": "box", "/release": "box", "/agent-typing": "box", "/working": "box", "/ping": "box", "/title": "box",
     "/testing": "box", "/settle": "box", "/unsettle": "box", "/park": "box", "/doing": "box", "/props": "box", "/tag": "box", "/untag": "box", "/tags": "project", "/tags/cards": "project",
     "/context": "box", "/link": "from",
     "/magic": "box", "/magic/close": "box", "/magic/reopen": "box",
@@ -4994,6 +5017,9 @@ def _row_reply_meta(event: dict, project: str | None = None) -> dict:
         # the cards the reply names by [[title]], as they were found when it was
         # written; absent for a page that named none
         **({"refs": refs} if refs else {}),
+        # the steps auto mode blocked under the reply, with the board's header
+        # words, only on a page that took some
+        **_row_steps_out(event),
     }
 
 
@@ -6451,6 +6477,215 @@ def _reply_report_reading(b: dict) -> dict:
     card reads as it always did."""
     report = b.get("reply_report")
     return {"replyReport": dict(report)} if isinstance(report, dict) else {}
+
+
+# ---- the steps auto mode blocked, kept whole on the board ---------------
+# The lane's operator hands the board each blocked step as data, not as text lines:
+# {id, name, command, tool, reason, state, cut?, explain?, answer?}. state is
+# "carried" (auto mode refused it and the work went on) or "waiting" (the agent
+# waits for the person's OK); explain is the short explanation of a waiting step
+# (null when there is none); answer is set by the board alone, when the person
+# answers a waiting step ("allow" or "another" from the two buttons, "words"
+# for anything else typed on the card). The pages draw them; the words of the
+# header are the board's, here.
+#
+# POST /steps?box=&stage=NAME keeps a list on the card under a stage name (the
+# newest STEPS_STAGES_KEPT stages), to be taken by the reply that names it
+# (/reply steps=NAME); POST /steps?box=&attach=1 puts them in the card's owed
+# steps instead, which the next reply of any kind takes (the newest STEPS_OWED_KEPT
+# are kept), and which the readings show under the current reply meanwhile.
+# A reply that took steps keeps them in box["reply_steps"] and on its transcript
+# row, which /history and /thread read.
+STEPS_BODY_MAX = 2 * 1024 * 1024
+STEPS_MOST = 100             # steps in one call
+STEP_ID_MAX = 200
+STEP_NAME_MAX = 300
+STEP_COMMAND_MAX = 8000
+STEP_REASON_MAX = 300
+STEP_EXPLAIN_MAX = 2000
+STEP_TOOL_MAX = 60
+STEPS_STAGES_KEPT = 4        # stages kept on a card, the newest
+STEPS_OWED_KEPT = 100        # owed steps kept on a card, the newest
+STEP_STAGE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+STEP_STATES = ("carried", "waiting")
+STEP_PICKS = ("allow", "another")    # the via of a message that answers a waiting step with a button
+
+
+def _steps_text(value, most: int, name: str, required: bool = False) -> tuple:
+    """(the text, "") for a field that is text of at most `most` characters, or
+    null when not required; (None, the refusal) for anything else."""
+    if value is None and not required:
+        return None, ""
+    if not isinstance(value, str):
+        return None, f"{name} is text" + ("" if required else " or null")
+    if len(value) > most:
+        return None, f"{name} is at most {most} characters"
+    return value, ""
+
+
+def _steps_checked(body) -> tuple:
+    """(the steps as the board keeps them, "") for a body {"steps": [...]} that is
+    well formed and within the bounds, else (None, why). Only the known fields are
+    kept, and `answer` is never taken from a caller."""
+    if not isinstance(body, dict) or not isinstance(body.get("steps"), list):
+        return None, 'the body is JSON: {"steps": [...]}'
+    if len(body["steps"]) > STEPS_MOST:
+        return None, f"at most {STEPS_MOST} steps in one call"
+    out, seen = [], set()
+    for n, raw in enumerate(body["steps"]):
+        if not isinstance(raw, dict):
+            return None, f"step {n} is not an object"
+        one: dict = {}
+        for key, most, required in (("id", STEP_ID_MAX, True), ("name", STEP_NAME_MAX, False),
+                                    ("command", STEP_COMMAND_MAX, True), ("tool", STEP_TOOL_MAX, False),
+                                    ("reason", STEP_REASON_MAX, False)):
+            value, why = _steps_text(raw.get(key), most, f"step {n} {key}", required)
+            if why:
+                return None, why
+            one[key] = value
+        if not one["id"]:
+            return None, f"step {n} has no id"
+        if one["id"] in seen:
+            return None, f"step id {one['id']} is twice in one call"
+        seen.add(one["id"])
+        if raw.get("state") not in STEP_STATES:
+            return None, f"step {n} state is carried or waiting"
+        one["state"] = raw["state"]
+        if raw.get("cut") is True:
+            one["cut"] = True
+        elif "cut" in raw and raw["cut"] not in (False, None):
+            return None, f"step {n} cut is true or left out"
+        if one["state"] == "waiting":
+            value, why = _steps_text(raw.get("explain"), STEP_EXPLAIN_MAX, f"step {n} explain")
+            if why:
+                return None, why
+            one["explain"] = value
+        elif raw.get("explain") is not None:
+            return None, f"step {n} explain is for a waiting step"
+        out.append(one)
+    return out, ""
+
+
+def _steps_merge(old: list, new: list) -> list:
+    """old with new put in: a step of the same id is replaced where it stands
+    (keeping the person's answer to it), any other is added at the end."""
+    out = [dict(s) for s in old]
+    place = {s["id"]: i for i, s in enumerate(out)}
+    for step in new:
+        step = dict(step)
+        if step["id"] in place:
+            kept = out[place[step["id"]]].get("answer")
+            if kept and step.get("state") == "waiting":
+                step["answer"] = kept
+            out[place[step["id"]]] = step
+        else:
+            place[step["id"]] = len(out)
+            out.append(step)
+    return out
+
+
+def _steps_head(steps: list) -> str:
+    """The words above a card's steps, the board's: how many were blocked and
+    whether the work carried on or stopped (a waiting step stops it)."""
+    n = len(steps)
+    stopped = any(s.get("state") == "waiting" for s in steps)
+    return f"{n} step{'' if n == 1 else 's'} blocked, work {'stopped' if stopped else 'carried on'}"
+
+
+def _steps_shown(b: dict) -> list:
+    """The steps a card shows: its current reply's, then the owed ones."""
+    reply = b.get("reply_steps")
+    kept = reply.get("steps") if isinstance(reply, dict) else None
+    return _steps_merge(kept if isinstance(kept, list) else [], b.get("steps_owed") or [])
+
+
+def _reply_steps_reading(b: dict) -> dict:
+    """{replySteps: {head, alone, steps}} for a card that has steps to show, only
+    then, so every other card reads exactly as it did. alone says the card's reply
+    is the steps and nothing else (a card with no reply yet counts, the line
+    standing where the reply goes)."""
+    shown = _steps_shown(b)
+    if not shown:
+        return {}
+    reply = b.get("reply_steps")
+    alone = bool(reply.get("alone")) if isinstance(reply, dict) else not (b.get("reply_full") or b.get("reply"))
+    return {"replySteps": {"head": _steps_head(shown), "alone": alone, "steps": shown}}
+
+
+def _row_steps_out(event: dict) -> dict:
+    """{steps, head, alone} of a transcript reply row that took steps, for a
+    history page; nothing for any other row."""
+    reply = event.get("reply_steps")
+    steps = reply.get("steps") if isinstance(reply, dict) else None
+    if not isinstance(steps, list) or not steps:
+        return {}
+    return {"steps": steps, "head": _steps_head(steps), "alone": bool(reply.get("alone"))}
+
+
+def _step_waiting(box: dict, step_id: str) -> dict | None:
+    """The step of the card's current reply with this id that waits for an answer
+    and has none, else None."""
+    reply = box.get("reply_steps")
+    for s in (reply.get("steps") if isinstance(reply, dict) else None) or ():
+        if s.get("id") == step_id and s.get("state") == "waiting" and not s.get("answer"):
+            return s
+    return None
+
+
+def _steps_words(box: dict) -> None:
+    """Words of the person's own on the card answer every waiting step still
+    unanswered as words (anything but a button counts as No). Callers hold _lock."""
+    reply = box.get("reply_steps")
+    for s in (reply.get("steps") if isinstance(reply, dict) else None) or ():
+        if s.get("state") == "waiting" and not s.get("answer"):
+            s["answer"] = "words"
+
+
+def _pending_via(m: dict) -> str | None:
+    """What a queued message says of how it was sent, as the operator and the
+    pages read it: "dictation" for dictated words (_dictated), "allow" or
+    "another" for the button that answered a waiting step, else None."""
+    d = _dictated(m).get("via")
+    if d:
+        return d
+    return m["via"] if m.get("via") in STEP_PICKS and not _sender(m) else None
+
+
+def _post_steps(q: Query, text: str):
+    """The lane's operator hands the board blocked steps for a card: under a stage
+    name (stage=NAME), for the reply that names it to take, or owed to the card
+    (attach=1), which the next reply takes and the readings show meanwhile.
+    Nothing moves on the card: no time, place, colour, reply or notification."""
+    if not q.agent:
+        return 403, {"error": AGENT_ONLY}
+    stage, attach = q.one("stage"), q.one("attach")
+    if "attach" in q and attach != "1":
+        return 400, {"error": "attach is 1, or left out"}
+    if bool(stage) == (attach == "1"):
+        return 400, {"error": "give stage=NAME, or attach=1"}
+    if stage and not STEP_STAGE.fullmatch(stage):
+        return 400, {"error": "bad stage name"}
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return 400, {"error": 'the body is JSON: {"steps": [...]}'}
+    steps, why = _steps_checked(body)
+    if why:
+        return 400, {"error": why}
+    with _lock:
+        box = _box(q.one("box"))
+        if box is None:
+            return 400, {"error": "bad box"}
+        if stage:
+            staged = box.setdefault("steps_staged", {})
+            staged.pop(stage, None)
+            staged[stage] = steps
+            while len(staged) > STEPS_STAGES_KEPT:
+                del staged[next(iter(staged))]
+        else:
+            box["steps_owed"] = _steps_merge(box.get("steps_owed") or [], steps)[-STEPS_OWED_KEPT:]
+        _save()
+        return 200, {"ok": True, "steps": len(steps)}
 
 
 def _card_refs_reading(b: dict) -> dict:
@@ -8747,7 +8982,7 @@ def _phone_box(b: dict) -> dict:
         "pendingBy": [_sender(m).get("by") for m in b["pending"]],
         # "dictation" for each one sent with dictated words in it, null for
         # any other: its row carries the microphone (_dictated)
-        "pendingVia": [_dictated(m).get("via") for m in b["pending"]],
+        "pendingVia": [_pending_via(m) for m in b["pending"]],
         # where each queued message stands with the agent, and what a saved
         # note has already taken toward the answer still to come (_pending_states)
         "pendingStates": _pending_states(b),
@@ -8756,6 +8991,7 @@ def _phone_box(b: dict) -> dict:
         **_asks_reading(b),
         **_settled_reading(b),
         **_reply_report_reading(b),
+        **_reply_steps_reading(b),
         "agentTs": b.get("agent_ts", 0), "agent": b.get("agent", ""), "agentShown": _agent_shown(b.get("agent", "")),
         "seen": b.get("seen", 0), "turnTs": b.get("turn_ts", 0),
         **_sound_reading(b),
@@ -9098,7 +9334,7 @@ def _ui_state() -> dict:
                 "pendingBy": [_sender(m).get("by") for m in b["pending"]],
                 # "dictation" for each sent with dictated words in it, null for
                 # any other, one to one: its row carries the microphone
-                "pendingVia": [_dictated(m).get("via") for m in b["pending"]],
+                "pendingVia": [_pending_via(m) for m in b["pending"]],
                 # where each queued message stands with the agent, one entry per
                 # pendingTexts entry: sent or delivered, and the messages a
                 # saved note has already taken toward the answer still to come,
@@ -9116,6 +9352,7 @@ def _ui_state() -> dict:
                 # that is settled (_settled_reading)
                 **_settled_reading(b),
                 **_reply_report_reading(b),
+                **_reply_steps_reading(b),
                 "ws": b.get("ws"), "task": b.get("task"),
                 # the card's own worktree, empty for a card that has never
                 # been moved; the bar reads the lane's standing branch then
@@ -9873,6 +10110,9 @@ def _get_thread(q: Query, _):
                         else:
                             short = full
                         item.update({"text": full, "replyFull": full, "replyShort": short})
+                        steps = _row_steps_out(e).get("steps")
+                        if steps:
+                            item["steps"] = steps
                     out.append(item)
     except FileNotFoundError:
         pass
@@ -12697,7 +12937,7 @@ def _get_expletives(q: Query, _):
 # message sent with words speech to text put in the reply box still in it:
 # dictation from the big card or the phone, mini-dictation from the small card,
 # which keeps the small card's own rules as well
-SEND_VIAS = ("mini", "voice", "dictation", "mini-dictation")
+SEND_VIAS = ("mini", "voice", "dictation", "mini-dictation", "allow", "another")
 # the vias of a message from the small card, whose answer is held to its room
 MINI_VIAS = ("mini", "mini-dictation")
 # the vias of a message sent with dictated words in it, which the pages mark
@@ -12802,7 +13042,9 @@ def _post_send(q: Query, text: str):
         # own sends keep the fingerprint their receipts were committed under.
         # it is taken over the words as sent, so a retry matches its first
         # try whatever the switch says now
-        fp = _fingerprint("send", bid, via, text, *((by, agent) if by else ())) if op else ""
+        pick = via in STEP_PICKS
+        fp = _fingerprint("send", bid, via, text, *((by, agent) if by else ()),
+                          *(("step", q.one("step")) if pick else ())) if op else ""
         if op:
             # the receipt is read before the box is even looked at: a message
             # that landed on a card since closed still landed
@@ -12814,6 +13056,19 @@ def _post_send(q: Query, text: str):
         box = _box(bid)
         if box is None or not text:
             return 400, {"error": "bad box or empty text"}
+        # via=allow or via=another is one of the two buttons of a step waiting for the
+        # person's OK, named by step=ID, from the board's own pages and the phone
+        # only. Refused (nothing stored) unless the card's current reply holds that
+        # step waiting with no answer, which this send then marks
+        waiting = None
+        if pick:
+            if q.agent or by:
+                return 403, {"error": "only the person answers a step"}
+            if not q.one("step"):
+                return 400, {"error": "a button's answer names its step"}
+            waiting = _step_waiting(box, q.one("step"))
+            if waiting is None:
+                return 409, {"error": "no step waiting for an answer has that id", "pick": False}
         # an agent's [[title]] that names no card but is close to one is
         # refused before anything is kept (see checked titles)
         unsure = _unsure_titles(q, _card_refs(box, text), text) if q.agent else ""
@@ -12861,6 +13116,12 @@ def _post_send(q: Query, text: str):
         if stay:
             msg["stay"] = True
         box["pending"].append(msg)
+        # the person's words answer a step waiting for their OK: the button they
+        # tapped, or words (which count as No) for any other message of theirs
+        if waiting is not None:
+            waiting["answer"] = via
+        elif not by:
+            _steps_words(box)
         # a message takes the card back to Doing from Docked and Deferred, unless
         # the page says the reader put it there after pressing send (stay)
         if not stay:
@@ -12903,7 +13164,7 @@ def _post_send(q: Query, text: str):
         # no row for a message the board never durably had
         _log("user", bid, text, log_fields={"op": op} if INCIDENT_OP.fullmatch(op) else None,
              **({"op": op} if op else {}), **({"refs": refs} if refs else {}), **_sender(msg),
-             **({"via": via} if _dictated(msg) else {}),
+             **({"via": via} if _dictated(msg) or pick else {}),
              **({**sent_from, "words": _word_count(text)} if sent_from else {}))
         _link_refs(box, refs, agent, msg["ts"], _card_ref_kinds(text))
         _save()
@@ -16604,6 +16865,18 @@ def _post_reply(q: Query, text: str):
             if q.one("doing") != "1":
                 return 400, {"error": "doing is 1, to bring the card back to Doing, or left out"}
             keep = bool(q.agent)
+        # steps=STAGE takes the blocked steps staged under that name (POST /steps),
+        # alone=1 says the reply is those steps and no words: its text is the
+        # header, the board's. Only the lane's agent says either
+        stage = q.one("steps")
+        if "steps" in q or "alone" in q:
+            if not q.agent:
+                return 403, {"error": AGENT_ONLY}
+            if "steps" in q and not STEP_STAGE.fullmatch(stage):
+                return 400, {"error": "bad stage name"}
+            if "alone" in q and q.one("alone") != "1":
+                return 400, {"error": "alone is 1, or left out"}
+        alone = q.one("alone") == "1"
         # the summary strip is optional as of 20260821: the person had
         # the summary box taken off the card, so nothing displays it and
         # the agent no longer writes one. a ctx that is passed is still
@@ -16637,7 +16910,7 @@ def _post_reply(q: Query, text: str):
         op = q.one("op")
         if op and not _op_id_ok(op):
             return 400, {"error": "bad operation id"}
-        fp = _fingerprint("reply", bid, text) if op else ""
+        fp = _fingerprint("reply", bid, text, *(("steps", stage, "alone" if alone else "") if stage or alone else ())) if op else ""
         if op:
             found, _rec = _op_lookup(op, fp)
             if found == "mismatch":
@@ -16649,6 +16922,20 @@ def _post_reply(q: Query, text: str):
             return 409, {"error": "the card has had another reply since", "answered": True}
         if q.one("idle") == "1" and (_waiting(box) or _state["busy"].get(lane) == bid):
             return 409, {"error": "words wait on the card for its agent", "waiting": True}
+        # the steps this reply takes: the card's owed ones, then the staged ones. A
+        # stage the board does not hold refuses the reply, nothing stored
+        staged_steps = None
+        if "steps" in q:
+            staged_steps = (box.get("steps_staged") or {}).get(stage)
+            if staged_steps is None:
+                return 409, {"error": "no steps are staged under that name", "steps": False}
+        taken_steps = _steps_merge(box.get("steps_owed") or [], staged_steps or [])
+        if alone:
+            if not taken_steps:
+                return 400, {"error": "alone=1 needs steps for the reply to be"}
+            if text:
+                return 400, {"error": "a reply of steps alone has no words"}
+            text = _steps_head(taken_steps)
         # The compact version is data, not punctuation inside the full
         # prose. keep_blank_values distinguishes an intentionally empty
         # small card from an omitted version, which mirrors the full one.
@@ -16691,6 +16978,17 @@ def _post_reply(q: Query, text: str):
             return hold
         _last_wait[lane] = time.time()  # a reply proves that agent is alive too
         _set_reply_variants(box, text, short)
+        # the steps the reply took replace the last reply's; the staged name is used up
+        # and the owed steps with it. A reply that takes none leaves none on the card
+        if taken_steps:
+            box["reply_steps"] = {"alone": alone, "steps": taken_steps}
+        else:
+            box.pop("reply_steps", None)
+        box.pop("steps_owed", None)
+        if staged_steps is not None:
+            del box["steps_staged"][stage]
+            if not box["steps_staged"]:
+                del box["steps_staged"]
         if refs:
             box["reply_refs"] = refs
         else:
@@ -16790,7 +17088,8 @@ def _post_reply(q: Query, text: str):
              reply_id=box["reply_id"], reply_ts=now,
              answered=box["answered"], agent_kind=_agent_kind(answerer),
              **({"agent": answerer} if answerer else {}),
-             **({"reply_refs": refs} if refs else {}))
+             **({"reply_refs": refs} if refs else {}),
+             **({"reply_steps": {"alone": alone, "steps": [dict(s) for s in taken_steps]}} if taken_steps else {}))
         # the reply ended the claim: a move the agent held on the card is made
         # now, when no working flag keeps the card green, unless the agent
         # brought the card back to Doing. The section the card stands in is read
@@ -18940,8 +19239,8 @@ def _remote_box_lane(bid: str) -> str | None:
 
 # what a server's operator reads of each of its lane's cards (GET /remote/cards), as
 # lanes.py and cards.py read them off /state on this Mac, and nothing more
-LANE_CARD_FIELDS = ("id", "project", "title", "pendingTexts", "pendingBy", "pendingStates", "queuePos",
-                    "done", "docked", "parked", "replyId")
+LANE_CARD_FIELDS = ("id", "project", "title", "pendingTexts", "pendingBy", "pendingVia", "pendingStates",
+                    "queuePos", "done", "docked", "parked", "replyId")
 
 
 def _remote_lane_cards(lane: str) -> dict:
@@ -23190,6 +23489,7 @@ ROUTES = [
     Route("/typing", _state_endpoint(_post_typing), methods=["POST"]),
     Route("/ack", _state_endpoint(_post_ack, "text"), methods=["POST"]),
     Route("/reply", _state_endpoint(_post_reply, "text"), methods=["POST"]),
+    Route("/steps", _state_endpoint(_post_steps, "text", STEPS_BODY_MAX, "at most 100 steps of at most 8,000 characters"), methods=["POST"]),
     Route("/release", _state_endpoint(_with_op(_post_release, "release"), "text"), methods=["POST"]),
     Route("/agent-typing", _state_endpoint(_with_op(_post_agent_typing, "agent-typing"), "text"), methods=["POST"]),
     # a refusal and nothing else, so a plain endpoint: it never takes the lock

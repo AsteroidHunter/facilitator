@@ -183,7 +183,7 @@ PAIR_TARGET = "/remote/pair"
 # an agent makes is. Its list of the lane's cards with work running (/live-work) is
 # sealed too: an answer it could not check as the board's is one it sends again
 SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST", "/ack"),
-                           ("GET", "/fresh"), ("POST", "/reply"), ("POST", "/release"),
+                           ("GET", "/fresh"), ("POST", "/reply"), ("POST", "/steps"), ("POST", "/release"),
                            ("POST", "/agent-typing"), ("GET", "/state"), ("GET", "/unread"), ("POST", "/crash"),
                            ("POST", "/worker-card/take"), ("POST", "/live-work")})
 
@@ -233,7 +233,7 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 AGENT_ROUTES = {
     ("GET", "/wait"): "project", ("POST", "/ack"): "project", ("GET", "/fresh"): "project",
     ("GET", "/unread"): "project", ("POST", "/create"): "project",
-    ("POST", "/reply"): "box", ("POST", "/note"): "box", ("POST", "/working"): "box",
+    ("POST", "/reply"): "box", ("POST", "/steps"): "box", ("POST", "/note"): "box", ("POST", "/working"): "box",
     ("POST", "/ping"): "box", ("POST", "/title"): "box", ("POST", "/testing"): "box",
     ("POST", "/park"): "box", ("POST", "/doing"): "box", ("POST", "/progress"): "box", ("POST", "/context"): "box",
     ("POST", "/magic"): "box", ("POST", "/magic/close"): "box", ("POST", "/magic/reopen"): "box",
