@@ -96,6 +96,16 @@ Starting one:
     folder, the board's own rule), which the board stores for the lane and on the
     cards the agent answers, and shows shortened (opus-19-1).
 
+The program is started on the model the session is to be set up on (_launch,
+agents.py start_env: ANTHROPIC_MODEL for Claude Code): the model the agent model
+setting picks, else for a pick-up the one recorded, else the entry's alias for
+Default. Claude Code and its adapter read that variable before the model saved
+in the person's own settings, which the agent shares, so a session is never
+begun on that model, switched through it, or put back on it by the adapter on
+a pick-up. A model the agent does not list (it makes up a row of its own for
+the variable's value) is refused as a missing pick is; for Default, the agent's
+own default row is set instead, with a line in the log.
+
 Setting a session up, after session/new and after every resume or load, goes
 model, then mode, then effort: a model switch can change the mode the agent
 allows, and the efforts it offers are the model's. The model is the one asked
@@ -1475,6 +1485,8 @@ class Orchestrator:
         self.effort_set = None          # the effort the session was set to, or None while the model's own stays (_set_up)
         self._follows = None            # the agent model setting the session was set up by ("" for Default)
         self._named = None              # the id of the model the session was opened naming (_meta), or None
+        self._started_on = None         # the model the program was started on (_launch, start_env) until the first set-up
+                                        # after that start has looked at it (_set_up), or None
         self.notice = cards.Notice()    # a line the next reply posted carries
         self.client = None
         self.node_folder = None         # the Node folder its program runs on (the one node_from names), or None
@@ -1575,14 +1587,14 @@ class Orchestrator:
         the agent is, and the record stays on the previous conversation until a
         turn of this one ends well (_keep_back, _answered). Raises Refusal, with
         the program ended, when it did not get as far as listening."""
-        argv, env = self._launch(table)
+        entry = table.get(self.agent) or {}
+        self._follows = self.owner.setting or ""
+        pick = self.owner.pick_for(self.agent, self._follows)
+        argv, env = self._launch(table, self._start_model(entry, pick))
         self.table = table
         self.client = self._client(argv, env)
         reason = None
         try:
-            entry = table.get(self.agent) or {}
-            self._follows = self.owner.setting or ""
-            pick = self.owner.pick_for(self.agent, self._follows)
             self.client.start()
             self._record_program()
             self.client.initialize()
@@ -1839,15 +1851,21 @@ class Orchestrator:
         if real is None:
             return Refusal("project folder unavailable: %s" % why, "folder")
         self.folder = real
-        try:
-            argv, env = self._launch(table)
-        except Refusal as refused:
-            return Refusal(_short(refused), refused.kind)
-        self._record_own(program_folder=self.program_folder)
         known = table.get(self.agent) or {}
         # the setting the session is set up by: a changed one now (due), else the one it was set up by
         due = self._setting_due()
-        meta = self._meta(known, due[1] if due is not None else self.owner.pick_for(self.agent, self._follows))
+        pick = due[1] if due is not None else self.owner.pick_for(self.agent, self._follows)
+        recorded = entry.get("model_id")
+        if not (isinstance(recorded, str) and recorded and len(recorded) <= MODEL_MAX and not _control(recorded)):
+            recorded = None     # a record from before the id, or a bad one: found by its name alone
+        try:
+            # the program starts on the model the conversation is set up on: the setting's pick when one is due, else
+            # the recorded model, which the agent's program would otherwise re-assert the person's own for
+            argv, env = self._launch(table, self._start_model(known, pick, None if due is not None else recorded))
+        except Refusal as refused:
+            return Refusal(_short(refused), refused.kind)
+        self._record_own(program_folder=self.program_folder)
+        meta = self._meta(known, pick)
         tries = 0
         while True:
             tries += 1
@@ -1876,10 +1894,6 @@ class Orchestrator:
                     continue
                 if due is None:
                     effort = entry["effort"] if "effort" in entry else known.get("effort")
-                    recorded = entry.get("model_id")
-                    if not (isinstance(recorded, str) and recorded and len(recorded) <= MODEL_MAX
-                            and not _control(recorded)):
-                        recorded = None     # a record from before the id, or a bad one: found by its name alone
                     model, effort, mode = self._set_up(known, self.model, effort, entry.get("mode"),
                                                        model_id=recorded)
                     self._record_own(model=model, model_id=self.model_id, effort=effort, mode=mode)
@@ -1914,11 +1928,19 @@ class Orchestrator:
         kept in self.model_id. Returns the model's name, the effort set (None
         when the model's own stays) and the mode. Raises AcpError when the
         model asked for, or the one picked, is not offered or the agent takes
-        neither mode."""
+        neither mode. The first set-up after the program was started on a model
+        (_launch) also checks that the agent listed that model: one it had to
+        make up a row for is refused, but for the agent's default (no model
+        asked for, no pick), which is then set to the agent's own default row,
+        with a line in the log, so a session never runs on a model that fails
+        its first request."""
+        started, self._started_on = self._started_on, None
         if model:
             self.client.set_model(model, model_id)
         else:
-            self._ask_model(entry, pick)
+            self._ask_model(entry, pick, started)
+        if started is not None and (model or pick is not None):
+            self._check_started(started)
         item = acp.current_item(self.client.config_options, "model") or {}
         self.word = model_class(item)
         listed = item.get("value")
@@ -1950,7 +1972,20 @@ class Orchestrator:
                 return each
         return listed[0] if listed else self.word or "agent"
 
-    def _ask_model(self, entry, pick):
+    def _check_started(self, started):
+        """Raises AcpError when the model the program was started on (started)
+        is not one the agent lists: Claude Code adds a row of its own, named by
+        the value it was given, for such a model, which the account may not
+        have, so a session on it could fail every request. The model of the
+        session's own opening (_named) is listed on purpose and is let be."""
+        item = acp.current_item(self.client.config_options, "model") or {}
+        value = item.get("value")
+        if (isinstance(value, str) and value != self._named and item.get("name") == value
+                and "custom model" in str(item.get("description") or "").lower()):
+            self.owner.note("the agent offers no %s model (lane %s): it made up a row for it" % (value, self.lane))
+            raise acp.AcpError("the agent offers no %s model" % value)
+
+    def _ask_model(self, entry, pick, started=None):
         """The session set to the picked model, found in the agent's live list
         (_find), or, with no pick, to the entry's default, else left on the
         agent's own with a line in the log. Raises AcpError when the agent does
@@ -1970,6 +2005,13 @@ class Orchestrator:
         elif entry.get("model"):
             found = acp.model_named(options, entry["model"], entry.get("model_alias"))
             if found is None:
+                if started is not None:
+                    # the program was started on the entry's alias, which the agent did not list under
+                    # this model: the agent's own default row is set, never the made-up one
+                    try:
+                        self.client.set_model("default")
+                    except acp.AcpError:
+                        self.owner.note("the agent offers no default row to set (lane %s)" % self.lane)
                 self.owner.note("the agent offers no %s model, so it stays on its own default (lane %s)"
                                 % (entry["model"], self.lane))
             else:
@@ -2075,11 +2117,29 @@ class Orchestrator:
         entry = table.get(self.agent)
         return (entry or {}).get("label") or self.agent
 
-    def _launch(self, table):
+    def _start_model(self, entry, pick, recorded=None):
+        """The model the program is started on (the entry's start_env), or None:
+        the one the agent model setting picks (pick, its id), else the one
+        recorded for a conversation picked up again (recorded, but for the
+        agent's own default row, which is no model to name), else the entry's
+        model_alias, which is Default."""
+        if not entry.get("start_env"):
+            return None
+        wanted = pick[0] if pick is not None else None
+        if wanted is None and isinstance(recorded, str) and recorded != "default":
+            wanted = recorded
+        wanted = wanted or entry.get("model_alias")
+        return wanted if isinstance(wanted, str) and wanted.strip() else None
+
+    def _launch(self, table, start=None):
         """(argv, extra environment), with program_folder set to the folder the
         program is started from; Refusal with the reason when it cannot start.
         The environment carries MARK_ENV, by which the skill's inspect knows the
-        agent as one the operator started (see the top of this file)."""
+        agent as one the operator started (see the top of this file), and,
+        when start names the model the session is to be set up on, the entry's
+        start_env set to it, which the agent's program reads before any setting
+        of the person's own (agents.py). The variable reaches the commands the
+        agent runs too, as MARK_ENV does."""
         node_from = getattr(self.owner, "node_from", None)
         downloads = getattr(self.owner, "downloads", None)     # the older copy stands in for one being downloaded
         try:
@@ -2094,7 +2154,10 @@ class Orchestrator:
         # the program is the Node, then the adapter's entry: the Node's folder is <folder>/bin/node's
         self.node_folder = str(Path(argv[0]).parent.parent) if node_from is not None and argv else None
         self.launched = True
-        return argv, {**env, MARK_ENV: "1", **lane_env(self.owner, self.lane)}
+        name = (table.get(self.agent) or {}).get("start_env")
+        started = {name: start} if name and start else {}
+        self._started_on = start if started else None
+        return argv, {**env, **started, MARK_ENV: "1", **lane_env(self.owner, self.lane)}
 
     # -- the lane
     def _take_up_again(self):
@@ -5376,13 +5439,13 @@ class _Helper(Orchestrator):
         self.owner.note("refused a request for an OK from the helper agent of lane %s (%s): no one can answer it there"
                         % (self.lane, request.title or "a step"))
 
-    def _open(self, table):
+    def _open(self, table, start=None):
         """Start the program and initialize it, recording its program in the lane's pid fields. Raises Refusal when it
         cannot start (its words) or the operator ended this helper first, acp.AcpError when it will not initialize;
         the caller ends it (_done). Lanes.close_all can end a helper before its client is made or while it starts,
         when end() has no program to reach: the program is then never started, or ended at once."""
         self.owner._await_copies(self.agent)
-        argv, env = self._launch(table)
+        argv, env = self._launch(table, start)
         self.table = table
         if self.stopping.is_set():
             raise Refusal(HELPER_ENDED, "stopped")
@@ -5478,10 +5541,10 @@ class _Helper(Orchestrator):
 
     def _write_doc(self, old, transcript, size, lines, words, partial):
         table = self.owner.table
-        self._open(table)
         entry = table[self.agent]
         self._follows = self.owner.setting or ""
         pick = self.owner.pick_for(self.agent, self._follows)
+        self._open(table, self._start_model(entry, pick))
         self.client.new_session(self.folder, meta=self._meta(entry, pick), directories=self._directories())
         self._count_session()
         self._set_up(entry, "", self._effort(entry, self._follows, pick), None, pick)
