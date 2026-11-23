@@ -3,11 +3,13 @@ value in a blocked step's command is replaced by [hidden] before the step is
 stored or sent. Each pattern, with made-up keys only (headers in any letter case,
 name: value and name = value lines, aws configure set, escaped JSON, an address
 with no user name, curl -u with the value glued on, headers with no space after
-the colon, Python dicts with single quotes); a secret's name in every quoting and
+the colon, Python dicts with single quotes, d['NAME'] = value, ${NAME:-default},
+commands that go on over lines ended by a backslash); a secret's name in every quoting and
 joining, in which only the value goes; and paths, plain web addresses, agent.curl,
 the word "token" in prose, variable references, flags that follow a secret's name
-(--skip-auth --dry-run) and words that only hold a secret word (author, tokenize,
-keyboard) are left alone. Mask first, then cut.
+(--skip-auth --dry-run), counts of tokens (max_tokens), the { that opens an object
+and words that only hold a secret word (author, tokenize, keyboard) are left alone.
+Mask each line, then join; mask first, then cut.
 
     python3 -B -m unittest tests/test_block_steps_mask.py -v
 """
@@ -213,6 +215,46 @@ class Mask(unittest.TestCase):
         self.check("git config --get user.token", "git config --get user.token")
         self.check("aws configure set --profile dev region us-east-1", "aws configure set --profile dev region us-east-1")
 
+    def test_a_command_that_goes_on_over_lines_ended_by_a_backslash(self):
+        self.check("curl -X POST https://a.test \\\n  -u bob:hunter2", "curl -X POST https://a.test \\\n  -u %s" % H)
+        self.check("curl -s \\\n  --user bob:hunter2 x", "curl -s \\\n  --user %s x" % H)
+        self.check("curl -s -u \\\n  bob:hunter2 x", "curl -s -u \\\n  %s x" % H)
+        self.check("aws configure set \\\n  aws_secret_access_key fakefake", "aws configure set \\\n  aws_secret_access_key %s" % H)
+        self.check("aws configure set aws_session_token \\\n  fakefake", "aws configure set aws_session_token \\\n  %s" % H)
+        self.check("git config --global \\\n  user.token abc123", "git config --global \\\n  user.token %s" % H)
+        self.check("tool --token \\\n  abc123 \\\n  --dry-run", "tool --token \\\n  %s \\\n  --dry-run" % H)
+        self.check("curl -H \\\n  'token: abc123' x", "curl -H \\\n  'token: %s' x" % H)
+        for text in ("tool --skip-auth \\\n  --dry-run deploy", "tool --token \\\n  --dry-run deploy",
+                     "curl -s \\\n  -o out.txt https://a.test", "aws configure set \\\n  region us-east-1"):
+            self.check(text, text)
+
+    def test_a_default_in_braces_hides_only_the_default_and_keeps_the_braces(self):
+        for text in ("echo ${API_KEY:-}", 'TOKEN="${GITHUB_TOKEN:-}" x', "${API_KEY:?missing} x", "${TOKEN:+set} x",
+                     "${API_KEY:-$OTHER}", "${HOME:-/tmp} x"):
+            self.check(text, text)
+        self.check("x ${API_KEY:-abc123} y", "x ${API_KEY:-%s} y" % H)
+        self.check("TOKEN=${GITHUB_TOKEN=abc123} y", "TOKEN=${GITHUB_TOKEN=%s} y" % H)
+
+    def test_a_count_of_tokens_is_no_secret(self):
+        for text in ("max_tokens=200", "model.generate(max_new_tokens=200)", "claude -p --max-tokens 100",
+                     '{"max_tokens": 100, "input_tokens": 5}', "num_tokens = 5", "MAX_TOKENS: 4096",
+                     '{"tokens": ["a", "b"]}'):
+            self.check(text, text)
+        self.check('{"max_tokens": 100, "api_key": "abc123"}', '{"max_tokens": 100, "api_key": "%s"}' % H)
+
+    def test_a_value_set_by_its_name_in_brackets(self):
+        self.check("os.environ['API_KEY'] = 'abc123'", "os.environ['API_KEY'] = '%s'" % H)
+        self.check('cfg["token"]="abc123"', 'cfg["token"]="%s"' % H)
+        self.check("headers['X-Api-Key'] = abc123", "headers['X-Api-Key'] = %s" % H)
+        for text in ("if d['token'] == 'abc': x", "d['token'] = None", "print(d['name'])"):
+            self.check(text, text)
+
+    def test_a_value_that_opens_an_object_or_a_list_leaves_the_names_inside_to_judge(self):
+        self.check('{"auth": {"token": "abc123", "user": "bob"}}', '{"auth": {"token": "%s", "user": "bob"}}' % H)
+        self.check("auth = {'password': 'abc123'}", "auth = {'password': '%s'}" % H)
+        self.check('{"credentials": [{"key": "abc123"}]}', '{"credentials": [{"key": "%s"}]}' % H)
+        self.check("TOKEN='{\"a\": 1}'", "TOKEN=%s" % H)
+
     def test_the_shapes_of_known_keys(self):
         for key in ("sk-ant-api03-abcdefghijklmnop", "sk-" + "a1B2" * 8, "ghp_" + "a" * 36, "github_pat_" + "A1" * 20,
                     "xoxb-1234-abcdefgh", "AKIA" + "ABCDEFGHIJKLMNOP", "AIza" + "x" * 35,
@@ -306,6 +348,12 @@ class Record(unittest.TestCase):
         self.assertEqual(steps.line_of("a  b\n c", 300), "a b c")
         self.assertEqual(steps.line_of("abcdef", 4), "abc\u2026")
         self.assertEqual((steps.line_of(None, 5), steps.line_of("", 5)), ("", ""))
+
+    def test_line_of_masks_each_line_before_it_joins_them(self):
+        self.assertEqual(steps.line_of("cat > c.yml <<EOF\ntoken: abc123\nEOF", 300), "cat > c.yml <<EOF token: %s EOF" % H)
+        self.assertEqual(steps.line_of("Write it\n  - key: abc123", 300), "Write it - key: %s" % H)
+        self.assertEqual(steps.line_of("curl -s \\\n  -u bob:hunter2 x", 300), "curl -s \\ -u %s x" % H)
+        self.assertEqual(steps.line_of("x -H 'Authorization: Bearer\n abcdefgh1234'", 300), "x -H 'Authorization: Bearer %s'" % H)
 
     def test_command_of_cuts_after_masking_and_says_so(self):
         self.assertEqual(steps.command_of("a" * 10, 8000), ("a" * 10, False))

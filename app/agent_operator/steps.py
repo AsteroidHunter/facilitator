@@ -12,14 +12,17 @@ other way goes through. It recognises
   - a NAME that is clearly a secret's, whatever its letter case or prefix (API_KEY,
     X-Api-Key, apiKey, GITHUB_TOKEN, client.secret, --password, aws_secret_access_key,
     DB_PASS; a part of it is key, token, secret, password, passwd, passphrase,
-    credential, auth or the like, so author, tokenize and keyboard are not), followed by
-    = or : (with or without spaces, also => and :=) or, after --name, by a space, in
-    any quoting: none, single, double or escaped (JSON inside a string); only its VALUE
-    is hidden, never a flag or a word after it (after --name and a space, never a
-    value that starts with a dash), and never a $VAR or $(command), or a value that is
-    only yes, no, true, false, on, off, none or null
+    credential, auth or the like, so author, tokenize and keyboard are not, nor tokens,
+    a count as in max_tokens), followed by = or : (with or without spaces, also => and
+    :=) or, after --name, by a space, in any quoting: none, single, double or escaped
+    (JSON inside a string), also as d['NAME'] = value and as the default of
+    ${NAME:-value}; only its VALUE is hidden, never a flag or a word after it (after
+    --name and a space, never a value that starts with a dash), and never a $VAR or
+    $(command), a value that is only yes, no, true, false, on, off, none or null, or
+    the { or [ that opens an object or a list (the names inside are judged)
   - a header after -H or --header, with or without the space after its colon
   - aws configure set, git config and npm config set NAME VALUE
+  - all of these also across a line ended by a backslash (the command goes on)
   - authorization headers, curl -u, a password in a web address, and the shapes of
     known keys (sk-ant-, ghp_, AKIA, a JWT, a private key block)
 Whatever is cut to a length is masked first, so a cut never leaves the start of a
@@ -34,7 +37,8 @@ RAW_LOOKED_AT = 50000       # characters of a command the mask reads; the rest i
 NAME_SHOWN = 300            # characters of a step's name and of its reason that are kept
 
 _VALUE = r"""(?:"[^"\n]*"|'[^'\n]*'|[^\s"'`;&|)]+)"""
-_NOT_REFERENCE = r"(?![$]|\[hidden\])"      # $VAR and $(cat file) name a secret, they are not one
+_NOT_REFERENCE = r"(?![$]|\[hidden\]|\\\n)"      # $VAR and $(cat file) name a secret, they are not one; nor is a
+                                                # \ that ends a line
 
 # what a value can look like: a string in escaped quotes (JSON inside a string), in double or single quotes (a
 # string cut short runs to the end of its line), or a bare word
@@ -46,7 +50,8 @@ _BARE = r"[^\s\"'`;&|)]+"
 _BARE_IN_CODE = r"(?:\[hidden\]|[^\s,}\])\"'`;&|])+"      # a bare word in JSON or a dict; [hidden] stays one word
 _ANY_VALUE = "(?:" + _ESCAPED + "|" + _DOUBLE + "|" + _SINGLE + "|" + _BARE + ")"
 _OP = r"(?:=>|:=|\?=|\+=|=(?!=))"          # =, and the like; never == (a comparison)
-_HEADER_FLAG = r"(?<![\w-])(?:-[A-Za-z]*H|--header)(?:[ \t]+|=)"
+_GAP = r"(?:[ \t]|\\\n)+"                  # spaces, and a line ended by \ (the command goes on on the next line)
+_HEADER_FLAG = r"(?<![\w-])(?:-[A-Za-z]*H|--header)(?:" + _GAP + "|=)"
 
 # rules that replace a pattern whole
 _PLAIN = (
@@ -68,39 +73,45 @@ _PLAIN = (
      r"\1" + HIDDEN),
     (re.compile(r"(?i)(\bbearer\s+)" + _NOT_REFERENCE + r"[A-Za-z0-9._~+/=-]{8,}"), r"\1" + HIDDEN),
     # curl -u user:pass, also -uuser:pass, -sSu user:pass and --user=user:pass
-    (re.compile(r"(\bcurl\b[^\n|;&]{0,1000}?\s(?:-[A-Za-z]*?u\s*|--user(?:\s+|=)))" + _NOT_REFERENCE + _VALUE), r"\1" + HIDDEN),
+    (re.compile(r"(\bcurl\b(?:\\\n|[^\n|;&]){0,1000}?\s(?:-[A-Za-z]*?u(?:\\\n|\s)*|--user(?:(?:\\\n|\s)+|=)))"
+                + _NOT_REFERENCE + _VALUE),
+     r"\1" + HIDDEN),
 )
 
 # rules found by a pattern with a "lead" group (what stays: the name and what joins it to its value) and a "value"
 # group, then decided by a function: it gives what replaces the whole match, or None to leave it. A match that is
 # left is searched on from the end of its lead, so a value never hides a name inside it.
 _NAME = r"(?P<name>[\w.-]{1,120})"
-_QUOTED_NAME = re.compile(      # "api_key": "x", 'api_key': 'x', \"api_key\": \"x\" (also = and =>)
-    r"(?P<lead>(?P<nq>\\{1,4}[\"']|[\"'])(?P<name>[\w.-]{1,120})(?P=nq)[ \t]*(?:=>|:|=(?!=))[ \t]*)"
+_QUOTED_NAME = re.compile(      # "api_key": "x", 'api_key': 'x', \"api_key\": \"x\", os.environ['API_KEY'] = 'x' (also =>)
+    r"(?P<lead>(?P<nq>\\{1,4}[\"']|[\"'])(?P<name>[\w.-]{1,120})(?P=nq)\]?[ \t]*(?:=>|:|=(?!=))[ \t]*)"
     r"(?P<value>" + _ESCAPED + "|" + _DOUBLE + "|" + _SINGLE_ESCAPING + "|" + _BARE_IN_CODE + ")")
 _HEADER_QUOTED = re.compile(    # -H 'X-Api-Key: x', -H "token:x"
     r"(?P<lead>" + _HEADER_FLAG + r"(?P<q>[\"'])(?P<name>[A-Za-z0-9][\w.-]{0,100})[ \t]*:[ \t]*)"
     r"(?P<value>(?:(?!(?P=q))[^\n])*)")
 _HEADER_BARE = re.compile(      # -H X-Api-Key:x
     r"(?P<lead>" + _HEADER_FLAG + r"(?P<name>[A-Za-z0-9][\w.-]{0,100})[ \t]*:[ \t]*)(?P<value>" + _BARE + ")")
+_DEFAULT = re.compile(          # ${API_KEY:-x}, ${TOKEN=x}: only the default is a value, and the braces stay
+    r"(?P<lead>\$\{(?P<name>\w{1,120}):?[-=])(?P<value>[^}\s\"'`$]+)(?=\})")
 _ASSIGNED = re.compile(         # NAME=value, NAME = value, --name=value
-    r"(?P<lead>(?<![\w.-])" + _NAME + r"(?:" + _OP + r"|[ \t]+" + _OP + r"[ \t]*))(?P<value>" + _ANY_VALUE + ")")
+    r"(?P<lead>(?<![\w.-])(?<!\$\{)" + _NAME + r"(?:" + _OP + r"|[ \t]+" + _OP + r"[ \t]*))(?P<value>" + _ANY_VALUE + ")")
 _FLAG_VALUE = re.compile(       # --name value
-    r"(?P<lead>(?<![\w.-])(?P<name>--[A-Za-z][\w.-]{0,120})[ \t]+)(?P<value>(?![-<>|&;])" + _ANY_VALUE + ")")
+    r"(?P<lead>(?<![\w.-])(?P<name>--[A-Za-z][\w.-]{0,120})" + _GAP + r")(?P<value>(?![-<>|&;]|\\\n)" + _ANY_VALUE + ")")
 _COLON = re.compile(            # name: value, name:value
-    r"(?P<lead>(?<![\w.$/\\:-])" + _NAME + r"[ \t]*:(?:(?P<sp>[ \t]+)|(?![ \t/\\:])))(?P<value>" + _ANY_VALUE + ")")
+    r"(?P<lead>(?<![\w.$/\\:-])(?<!\$\{)" + _NAME + r"[ \t]*:(?:(?P<sp>[ \t]+)|(?![ \t/\\:])))(?P<value>" + _ANY_VALUE
+    + ")")
 _CONFIG_SET = re.compile(       # aws configure set NAME value, git config NAME value, npm config set NAME value
     r"(?P<lead>\b(?:aws\s+configure\s+set|(?:git|npm|yarn|pnpm)\s+config(?:\s+set)?|config(?:ure)?\s+set)\b)"
-    r"(?P<rest>[^\n;&|]{0,1000})")
-_WORD = re.compile(r"\"(?:[^\"\\]|\\.)*\"?|'[^']*'?|[^\s\"']+")
+    r"(?P<rest>(?:\\\n|[^\n;&|]){0,1000})")
+_WORD = re.compile(r"\"(?:[^\"\\]|\\.)*\"?|'[^']*'?|(?:(?!\\\n)[^\s\"'])+")      # a \ that ends a line is no word
+_GAP_ONLY = re.compile(_GAP)
 
 _PARTS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")      # key, Key, KEY of API_KEY, apiKey, X-Api-Key
 _OPENING = re.compile(r"\\{1,4}[\"']|[\"']|")
 _REFERENCE = re.compile(r"(?:[A-Za-z]+[ \t]+)?\$")               # $VAR, $(cat f), Bearer $TOKEN
 _PLAIN_WORDS = {"yes", "no", "true", "false", "on", "off", "none", "null", "nil"}
-_SECRET_WORDS = {"key", "secret", "secrets", "token", "tokens", "password", "passwords", "passwd", "passphrase",
-                 "credential", "credentials", "auth", "oauth", "bearer", "jwt"}
-_SECRET_ENDINGS = ("token", "tokens", "secret", "secrets", "password", "passwords", "passwd", "passphrase",
+_SECRET_WORDS = {"key", "secret", "secrets", "token", "password", "passwords", "passwd", "passphrase",
+                 "credential", "credentials", "auth", "oauth", "bearer", "jwt"}       # "tokens" counts (max_tokens)
+_SECRET_ENDINGS = ("token", "secret", "secrets", "password", "passwords", "passwd", "passphrase",
                    "credential", "credentials")                 # accesstoken, clientsecret, dbpassword
 _KEY_FRONTS = ("api", "access", "private", "secret", "auth", "license", "ssh", "signing", "encryption", "master",
                "session", "client", "app", "aws", "gpg", "pgp", "service", "account", "deploy", "bearer", "admin",
@@ -178,6 +189,8 @@ def _hide(value, keep_quotes):
     inner = body.strip()
     if not inner or _REFERENCE.match(inner) or inner.lower() in _PLAIN_WORDS:
         return None
+    if not opening and inner[:1] in "{[":
+        return None                     # it opens an object or a list ({"auth": {"token": x}}): the names inside judge
     return opening + HIDDEN + closing if keep_quotes else HIDDEN
 
 
@@ -220,7 +233,7 @@ def _after_config_set(match):
         if number + 1 == len(words) or words[number + 1].group().startswith("-"):
             return None
         value = words[number + 1]
-        if not rest[word.end():value.start()].strip(" \t") == "" or word.end() == value.start():
+        if not _GAP_ONLY.fullmatch(rest[word.end():value.start()]):
             return None
         hidden = _hide(value.group(), False)
         if hidden is None:
@@ -231,7 +244,7 @@ def _after_config_set(match):
 
 
 _FOUND = ((_QUOTED_NAME, _in_quotes), (_HEADER_QUOTED, _in_header), (_HEADER_BARE, _in_header),
-          (_ASSIGNED, _after_name), (_FLAG_VALUE, _after_name), (_COLON, _after_colon),
+          (_DEFAULT, _after_name), (_ASSIGNED, _after_name), (_FLAG_VALUE, _after_name), (_COLON, _after_colon),
           (_CONFIG_SET, _after_config_set))
 
 
@@ -281,8 +294,10 @@ def command_of(text, most):
 def line_of(text, most):
     """text on one line, masked first and only then cut to most characters with
     the cut marked by an ellipsis, so a cut never shows the start of a key; ''
-    for none. It reads the first RAW_LOOKED_AT characters of the one line."""
-    plain = mask_secrets(" ".join(str(text or "").split())[:RAW_LOOKED_AT])
+    for none. It reads the first RAW_LOOKED_AT characters. The lines are masked
+    before they are joined (a "token: x" line), and the joined line once more (a
+    header split over two lines)."""
+    plain = mask_secrets(" ".join(mask_secrets(str(text or "")[:RAW_LOOKED_AT]).split()))
     return plain if len(plain) <= most else plain[:most - 1].rstrip() + "\u2026"
 
 
