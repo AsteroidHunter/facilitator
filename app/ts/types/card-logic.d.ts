@@ -758,6 +758,11 @@ interface DraftMark {
   at: number;
   sent: number;
 }
+// a draft store as last parsed (draftStoreRead): the stored text it was made from and what it held
+interface DraftParsed<T> {
+  raw: string | null;
+  kept: Record<string, T>;
+}
 // a card's draft as the board keeps it (GET /drafts, POST /draft): the words and the stamp
 interface BoardDraft {
   text: string;

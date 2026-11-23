@@ -4723,7 +4723,7 @@ function select(id, opts){
   if (!shown){ endPhoneTrace(trace, { box: id }); return; }
   const chosen = !opts?.browse && !opts?.hop;
   const left = id !== shownId;   // the card on screen changes
-  if (left) draftSync(true);   // the card left is given to the board, the card opened takes its draft (card-logic.js)
+  if (left) draftSync(true, id);   // the card left is given to the board, the card opened takes its draft, asked for alone (card-logic.js)
   cancelAutoNext();
   cardTabAfresh(shown);
   if (hist && hist.id !== id) histExit(hist.id);

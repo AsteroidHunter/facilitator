@@ -24,13 +24,15 @@ class Board {
   drafts: Record<string, Stamped> = {};
   live = new Set<string>([CARD, "13", "14"]);
   down = false;
+  oldBoard = false;   // a board from before GET /drafts?box=ID, which answers every draft whatever it is asked
   calls: BoardCall[] = [];
   respond(method: string, url: string, body: string, keepalive: boolean) {
     this.calls.push({ method, url, keepalive });
     if (this.down) throw new TypeError("network down");
-    if (method === "GET" && url === "/drafts") {
+    if (method === "GET" && (url === "/drafts" || url.startsWith("/drafts?box="))) {
+      const only = this.oldBoard ? "" : decodeURIComponent(url.split("box=")[1] || "");
       const drafts: Record<string, Stamped> = {};
-      for (const id of Object.keys(this.drafts)) if (this.live.has(id)) drafts[id] = { ...this.drafts[id] };
+      for (const id of Object.keys(this.drafts)) if (this.live.has(id) && (!only || id === only)) drafts[id] = { ...this.drafts[id] };
       return { status: 200, body: { drafts } };
     }
     const id = decodeURIComponent(url.split("box=")[1] || "");
@@ -50,6 +52,7 @@ interface Face { ta: Row; ticks: number; tick(): void; trayItems: unknown[]; sen
 // one device: its own sandbox, store, clock (the shared time plus its skew) and timers
 function device(board: Board, shared: { now: number }, skew = 0) {
   const store = new Map<string, string>();
+  const writes: Record<string, number> = {};   // how many times each store was written
   const timers: Timer[] = [];
   let next = 1;
   const listeners: Record<string, Array<() => void>> = {};
@@ -67,7 +70,7 @@ function device(board: Board, shared: { now: number }, skew = 0) {
     Date: class extends Date { static override now() { return clock(); } },
     setTimeout: (fn: () => void, ms: number) => { const timer = { at: clock() + ms, fn, id: next++ }; timers.push(timer); return timer.id; },
     clearTimeout: (id: number) => { const at = timers.findIndex(t => t.id === id); if (at >= 0) timers.splice(at, 1); },
-    localStorage: { getItem: (k: string) => store.has(k) ? store.get(k)! : null, setItem: (k: string, v: string) => store.set(k, String(v)),
+    localStorage: { getItem: (k: string) => store.has(k) ? store.get(k)! : null, setItem: (k: string, v: string) => { writes[k] = (writes[k] || 0) + 1; store.set(k, String(v)); },
       removeItem: (k: string) => store.delete(k) },
     fetch: async (url: string, init?: { method?: string; body?: string; keepalive?: boolean }) => {
       const answer = board.respond(init?.method || "GET", url, init?.body || "", !!init?.keepalive);
@@ -81,7 +84,7 @@ function device(board: Board, shared: { now: number }, skew = 0) {
   for (const name of ["trayLeave", "sentStillFor", "trayPump", "syncSent"]) S[name] = noop;
   const settle = async () => { for (let i = 0; i < 6; i++) await new Promise(done => setImmediate(done)); };
   const self = {
-    S, store, listeners, board,
+    S, store, listeners, board, writes,
     // a built card whose row can be typed in
     card(id: string, value = ""): Face {
       const ta: Row = { value: "", sets: 0, selectionStart: 0, selectionEnd: 0,
@@ -99,8 +102,8 @@ function device(board: Board, shared: { now: number }, skew = 0) {
     send(id: string) { S.els[id].ta.value = ""; S.draftClear(id); },
     // the page says which cards are on the board (and so arms the trips), then settles
     async open(ids: string[] = [CARD, "13", "14"]) { S.draftKeep(ids); await settle(); },
-    // the card opened, as select() does it
-    async select() { S.draftSync(true); await settle(); },
+    // the card opened, as select() does it: a card's id asks for that card's draft alone
+    async select(id?: string) { S.draftSync(true, id); await settle(); },
     // time passes, and the timers that come due run in order
     async advance(ms: number) {
       const end = shared.now + ms;
@@ -437,11 +440,92 @@ test("a draft written by a page of an older version in the same browser is given
 
 test("both pages tell the board where a card is opened, and the script is the built one", () => {
   const source = fs.readFileSync(path.join(APP, "card-logic.js"), "utf8");
-  assert.match(source, /async function draftSync\(pull\)/);
+  assert.match(source, /async function draftSync\(pull, only\)/);
   for (const page of ["index.html", "m.html"]) {
     const html = fs.readFileSync(path.join(APP, page), "utf8");
     const select = html.slice(html.indexOf("function select(id, opts){"));
-    assert.match(select.slice(0, select.indexOf("\n}\n")), /if \(left\) draftSync\(true\);/, page + " asks the board when the card on screen changes");
+    assert.match(select.slice(0, select.indexOf("\n}\n")), /if \(left\) draftSync\(true, id\);/, page + " asks the board when the card on screen changes");
     assert.match(html, /draftKeep\(onBoard\);/, page + " says which cards are on the board");
   }
+});
+
+test("a step asks the board for the card opened alone, and takes that card's draft", async () => {
+  const { board, phone, mac } = pair();
+  phone.card(CARD); phone.card("13");
+  const row = mac.card("13");
+  await phone.open(); await mac.open();
+  phone.type(CARD, "words for the first card");
+  phone.type("13", "words for the second card");
+  await phone.advance(10_000);
+  board.calls.length = 0;
+  await mac.select("13");
+  assert.deepEqual(board.calls.map(c => c.url), ["/drafts?box=13"], "one ask, for the card opened");
+  assert.equal(row.ta.value, "words for the second card");
+  assert.equal(mac.drafts()[CARD], undefined, "the other card's draft was not asked for");
+  board.calls.length = 0;
+  await mac.select();
+  assert.deepEqual(board.calls.map(c => c.url), ["/drafts"], "a page loading or coming back still asks for everything");
+  assert.equal(mac.drafts()[CARD].text, "words for the first card");
+});
+
+test("a board that answers every draft to a one card ask is still taken from, all of them", async () => {
+  const { board, phone, mac } = pair();
+  phone.card(CARD); phone.card("13");
+  mac.card(CARD); mac.card("13");
+  await phone.open(); await mac.open();
+  phone.type(CARD, "first"); phone.type("13", "second");
+  await phone.advance(10_000);
+  board.oldBoard = true;
+  await mac.select("13");
+  assert.equal(mac.drafts()[CARD].text, "first");
+  assert.equal(mac.drafts()["13"].text, "second");
+});
+
+test("passes asked for while one runs follow it as one pass for the card they name, or for every card", async () => {
+  const { board, phone, mac } = pair();
+  phone.card(CARD); phone.card("13");
+  mac.card(CARD); mac.card("13");
+  await phone.open(); await mac.open();
+  board.calls.length = 0;
+  mac.S.draftSync(true, CARD);
+  mac.S.draftSync(true, CARD);
+  mac.S.draftSync(true, "13");
+  await mac.select("14").then(() => mac.advance(0));
+  const asks = board.calls.map(c => c.url);
+  assert.equal(asks[0], "/drafts?box=12", "the first asks for its card");
+  assert.ok(asks.includes("/drafts"), "two cards named while one ran are one pass for every card: " + asks.join(" "));
+});
+
+test("a pass that takes many drafts writes each store once, and a pass with nothing new writes none", async () => {
+  const { board, phone, mac } = pair();
+  const ids: string[] = [];
+  for (let i = 0; i < 20; i++) { ids.push("c" + i); board.live.add("c" + i); board.drafts["c" + i] = { text: "words " + i, at: START + i + 1 }; }
+  for (const id of ids) mac.card(id);
+  await mac.open(ids);
+  assert.equal(mac.writes["composedrafts"], 1, "twenty drafts taken, the drafts written once");
+  assert.equal(mac.writes["composedraftsync"], 1, "and the marks written once");
+  assert.equal(Object.keys(mac.drafts()).length, 20);
+  assert.equal(mac.marks()["c19"].text, "words 19");
+  const before = { ...mac.writes };
+  await mac.select("c3");
+  await mac.select();
+  assert.deepEqual(mac.writes, before, "a pass that finds nothing new writes nothing");
+  void phone;
+});
+
+test("a store another document of the same browser wrote is read again, and a store read twice is parsed once", async () => {
+  const { mac } = pair();
+  mac.card(CARD);
+  await mac.open();
+  mac.type(CARD, "typed here");
+  assert.equal(mac.S.draftOf(CARD).text, "typed here");
+  // the Mac board's phone view shares the store and writes it
+  mac.store.set("composedrafts", JSON.stringify({ [CARD]: { text: "typed in the other document", files: [] } }));
+  assert.equal(mac.S.draftOf(CARD).text, "typed in the other document");
+  mac.store.delete("composedrafts");
+  assert.equal(mac.S.draftOf(CARD), null, "an emptied store is an empty store");
+  const read = mac.S.draftsRead();
+  mac.store.set("composedrafts", JSON.stringify({ [CARD]: { text: "again", files: [] } }));
+  assert.notEqual(mac.S.draftsRead(), read);
+  assert.equal(mac.S.draftsRead(), mac.S.draftsRead(), "the same stored text is parsed once");
 });

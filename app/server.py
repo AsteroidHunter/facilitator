@@ -1042,7 +1042,9 @@ Endpoints:
                                with no text, so the empty reaches the other
                                device too. A page's alone: an agent's call is
                                refused (403), since these are words nobody has
-                               sent
+                               sent. With ?box=ID only that card's entry is
+                               answered (none when it has no draft or is not
+                               on the board); with no box, every one
   POST /draft?box=ID        -> body = {"text": ..., "at": ms}: this device's
                                draft for the card, stamped with the time of its
                                last change there. The newer stamp stands: an
@@ -19631,6 +19633,11 @@ def _get_drafts(q: Query, _):
     live = _live_box_ids()
     with _drafts_lock:
         held = _drafts_file()
+        only = q.one("box")
+        if only:
+            # a page stepping to a card asks for that card's draft alone
+            rec = held.get(only)
+            return 200, {"drafts": {only: dict(rec)} if rec and only in live else {}}
         kept = {bid: rec for bid, rec in held.items() if bid in live}
         if len(kept) != len(held):
             # a card that is gone takes its draft with it

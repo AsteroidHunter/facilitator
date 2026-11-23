@@ -2105,7 +2105,7 @@ function select(id: string, opts?: { browse?: boolean; hop?: boolean; focus?: bo
   if (!els[id]) return;
   const chosen = !opts?.browse && !opts?.hop;
   const left = id !== shownId;   // the card on screen changes
-  if (left) draftSync(true);   // the card left is given to the board, the card opened takes its draft (card-logic.js)
+  if (left) draftSync(true, id);   // the card left is given to the board, the card opened takes its draft, asked for alone (card-logic.js)
   cancelAutoNext();
   cardTabAfresh(els[id]);
   if (hist && hist.id !== id) histExit(hist.id);   // every card opens on its live reply
