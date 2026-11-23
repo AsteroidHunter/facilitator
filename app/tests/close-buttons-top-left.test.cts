@@ -46,12 +46,13 @@ test("the magic box's cross is first on its bar, on the board and the phone, and
 test("the folder picker's cross is first on each of its bars", () => {
   const picker = read("folder-picker.css");
   assert.doesNotMatch(rule(picker, ".fp-x"), /[; ]order:/);
-  assert.match(rule(picker, ".fp-titlebar"), /padding:0 14px 0 var\(--fp-gap\)/, "the drop's bar keeps the cross's inset on its left");
+  assert.match(rule(picker, ".fp-titlebar"), /padding:0 14px 0 var\(--fp-gap\)/, "the question's bar keeps the cross's inset on its left");
+  assert.match(rule(picker, ".fp-c .fp-top > .fp-x"), /grid-column:1; justify-self:start/, "the drop's cross is at the left end of its bar");
   assert.match(rule(picker, ".fp-a .fp-titlebar"), /padding:0 16px 0 13\.5px/);
   assert.match(rule(picker, ".fp-a .fp-tb"), /padding:0 8px 0 13\.5px/, "the panel's bar keeps the cross 13.5px in from the left");
   assert.match(rule(picker, ".fp-a .fp-tb .fp-x"), /margin-right:8px/);
   const drawn = read("ts/shared/folder-picker.ts");
-  assert.match(drawn, /'<div class="fp-titlebar">' \+ this\.cross\(\) \+ '<span class="fp-title">Open a new folder<\/span><\/div>'/, "the drop");
+  assert.match(drawn, /'<div class="fp-top">' \+ this\.cross\(\) \+ this\.seg\(\)/, "the drop");
   assert.match(drawn, /'<div class="fp-titlebar">' \+ this\.cross\(\) \+ '<span class="fp-title">' \+ esc\(TRUST\.title\)/, "the question about a folder");
   assert.match(drawn, /'<div class="fp-tb">' \+ this\.cross\(\) \+\s*this\.ib\("up"/, "the panel's tool bar");
   assert.equal((drawn.match(/this\.cross\(\)/g) || []).length, 3, "a cross left somewhere else");

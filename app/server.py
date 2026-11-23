@@ -2187,7 +2187,11 @@ board also notes when each lane's agent last asked it anything, which is what
 keeps that lane's working cards green.
 
 State persists to state.json next to this file; every send/reply also appends
-to transcript.jsonl so the discussion survives anything. search-index.sqlite
+to transcript.jsonl so the discussion survives anything. Each save's state.json
+also carries that save's own transcript and reminder history rows, so a hard
+stop between installing the file and writing the rows loses none: the next
+start writes whichever are missing, once, before anything else is appended.
+search-index.sqlite
 beside them is built from those two by a thread of its own (card_search.py)
 and may be deleted at any time: the board builds it again. board.sqlite beside
 them is the board's own database (board_db.py), which keeps the reminder
@@ -4890,6 +4894,9 @@ def _load_state() -> None:
     _title_rows = None
     if STATE_PATH.exists():
         _state = json.loads(STATE_PATH.read_text())
+        if isinstance(_state, dict):
+            # the rows of the last save, written now if a stop came before they were
+            _rows_recover(_state.pop(ROWS_DUE, None), _state.get("rev"))
         if isinstance(_state, dict) and "rev" not in _state:
             _backup_state()
     else:
@@ -5509,6 +5516,102 @@ _RULE_WAKE = threading.Event()   # set to make the schedules' thread look now (_
 # page's request, an agent's name for an agent's, "operator" for the operator's,
 # and the board itself for what no request made (a clock, a load)
 _acting = contextvars.ContextVar("acting", default="board")
+# ---- the rows a save carries ---------------------------------------------------------
+# The transcript rows and reminder history rows of a save are written once its
+# state file is installed (above). A board stopped hard between the two (a
+# crash, a Force Quit, a power cut) kept the change and lost its rows: a message
+# on the card that its history, search and an agent's /thread never had. So each
+# save's file carries its own rows under ROWS_DUE, in the same write that
+# installs the change, and the next start writes whichever of them the
+# transcript and board.sqlite do not hold yet (_rows_recover), before anything
+# else is appended, so they land where they would have. The field lives in the
+# file alone: it is taken off as the file is read and is never part of _state.
+# The next save's file carries only its own rows, which is safe because these
+# were handed to the drive first (the append's fsync, board.sqlite's own) and
+# that save's full flush ahead of its rename makes them lasting.
+ROWS_DUE = "rows_due"
+ROWS_TAIL = 1 << 16   # bytes before a save's rows that a start reads to find them
+
+
+def _transcript_complete(text: str) -> int:
+    """Append to the transcript whichever of these lines it does not end with
+    already, and finish a line that a stop cut short: the lines of the last
+    save, which a start looks for before anything else is appended, so they
+    are among the last lines if they were written at all. Each line carries
+    its own time to the microsecond, so one found is that very row. Answers
+    how many rows were written."""
+    want = [line.encode() for line in text.splitlines(keepends=True) if line.endswith("\n")]
+    if not want:
+        return 0
+    start, tail = 0, b""
+    try:
+        with TRANSCRIPT_PATH.open("rb") as transcript:
+            transcript.seek(0, os.SEEK_END)
+            start = max(0, transcript.tell() - sum(map(len, want)) - ROWS_TAIL)
+            transcript.seek(start)
+            tail = transcript.read()
+    except FileNotFoundError:
+        pass
+    whole, ended, cut = tail.rpartition(b"\n")
+    lines = whole.split(b"\n") if ended else []
+    if start:
+        lines = lines[1:]   # the window's first line may begin before it
+    held = {line + b"\n" for line in lines}
+    missing = [line for line in want if line not in held]
+    if not missing:
+        return 0
+    out = b""
+    if cut:
+        if missing[0].startswith(cut):
+            out = missing[0][len(cut):]   # the row a stop cut short, finished
+            out += b"".join(missing[1:])
+        else:
+            out = b"\n" + b"".join(missing)   # something else cut short: the rows start on a line of their own
+    else:
+        out = b"".join(missing)
+    with open(TRANSCRIPT_PATH, "ab", opener=_private_opener) as transcript:
+        transcript.write(out)
+        transcript.flush()
+        os.fsync(transcript.fileno())
+    return len(missing)
+
+
+def _rows_recover(due, rev=None) -> None:
+    """The rows the last save's file carries (ROWS_DUE), written where they are
+    missing: as the board starts, before its first save, so a board stopped
+    between installing a change and writing its rows has them after all, once.
+    A start that finds them all written changes nothing. rev is the file's
+    own. The reminder history rows are left to the history's one-time fill
+    (_history_backfill) when it has not filled the file yet, or filled it
+    from this very file: it makes them from the cards, which hold the change."""
+    if not isinstance(due, dict):
+        return
+    text = due.get("transcript")
+    if isinstance(text, str) and text:
+        try:
+            added = _transcript_complete(text)
+        except OSError as e:
+            _error("transcriptfail", step="recover", reason=e.strerror or type(e).__name__)
+        else:
+            if added:
+                _warning("rowsrecovered", file="transcript", rows=added)
+    rows = due.get("history")
+    if board_db is not None and isinstance(rows, list) and rows and all(isinstance(r, dict) for r in rows):
+        try:
+            db = _history_db()
+            mark = board_db.get_meta(db, "backfill")
+            try:
+                filled = json.loads(mark).get("rev") if mark is not None else None
+            except (ValueError, AttributeError):
+                filled = None
+            if mark is None or (isinstance(filled, int) and isinstance(rev, int) and filled >= rev):
+                pass   # the fill makes them, or made them, from the cards
+            # one transaction wrote them all or none, so the first says which
+            elif not board_db.holds(db, rows[0]):
+                _history_write(rows)
+                _warning("rowsrecovered", file="history", rows=len(rows))
+        except Exception as e:
+            _error("historyfail", step="recover", reason=getattr(e, "strerror", None) or type(e).__name__)
 
 
 def _side_effect_failure(kind: str, box: str = "", **fields) -> None:
@@ -5521,12 +5624,13 @@ def _side_effect_failure(kind: str, box: str = "", **fields) -> None:
         pass
 
 
-def _commit_side_effects() -> None:
+def _commit_side_effects(encoded: str | None = None) -> None:
     """After a successful rename: append the queued transcript rows in one
     open, write their log lines, and start the pushes. The state is already
     installed, so a transcript that cannot be appended is written down as its
     own failure and never fails the save; the state stays the source of truth
-    and the transcript is the record that follows it."""
+    and the transcript is the record that follows it. encoded is the rows as
+    _save encoded them for its file (ROWS_DUE); None encodes them here."""
     global _transcript_due, _push_due, _magic_sweep_due, _history_due, _rule_woke
     due, _transcript_due = _transcript_due, []
     pushes, _push_due = _push_due, []
@@ -5536,10 +5640,16 @@ def _commit_side_effects() -> None:
         try:
             # Encode the batch before opening the file. A malformed internal
             # event then appends none of the batch instead of a prefix of it.
-            encoded = "".join(json.dumps(event) + "\n"
-                              for event, _kind, _box, _chars, _fields in due)
+            if encoded is None:
+                encoded = "".join(json.dumps(event) + "\n"
+                                  for event, _kind, _box, _chars, _fields in due)
             with open(TRANSCRIPT_PATH, "a", opener=_private_opener) as f:
                 f.write(encoded)
+                # handed to the drive before the next save, whose full flush
+                # ahead of its rename makes these rows lasting before its file
+                # stops carrying them (ROWS_DUE)
+                f.flush()
+                os.fsync(f.fileno())
         except Exception as e:
             _side_effect_failure("transcriptfail", rows=len(due),
                                  reason=getattr(e, "strerror", None) or type(e).__name__)
@@ -5607,6 +5717,7 @@ def _restore_last_durable() -> None:
     _discard_side_effects()
     if _last_durable is not None:
         restored = json.loads(_last_durable)
+        restored.pop(ROWS_DUE, None)   # the file's own, never memory's
         _state.clear()
         _state.update(restored)
         _sync_lane_registries()
@@ -5665,7 +5776,18 @@ def _save() -> None:
     _rules_match()   # the events this stretch made ready the rules that wait on them, in this same write
     _state["rev"] = int(_state.get("rev", 0)) + 1
     _green_track()   # a card that turned green or stopped with this change is dated in the same save
-    payload = json.dumps(_state, indent=1)
+    # this save's rows ride in its own file, so a stop after the rename and
+    # before they are written leaves them for the next start (ROWS_DUE)
+    try:
+        encoded = "".join(json.dumps(event) + "\n" for event, _kind, _box, _chars, _fields in _transcript_due)
+    except Exception:
+        encoded = None   # written down as a transcript failure once the save lands, as before
+    carried = {}
+    if encoded:
+        carried["transcript"] = encoded
+    if _history_due:
+        carried["history"] = list(_history_due)
+    payload = json.dumps({**_state, ROWS_DUE: carried} if carried else _state, indent=1)
     tmp = STATE_PATH.with_suffix(".tmp")
     try:
         with open(tmp, "w", opener=_private_opener) as f:
@@ -5699,7 +5821,7 @@ def _save() -> None:
     except OSError as e:
         _side_effect_failure("syncfail", step="folder",
                              reason=e.strerror or type(e).__name__)
-    _commit_side_effects()
+    _commit_side_effects(encoded)
 
 
 def _log(kind: str, box: str, text: str, log_fields: dict | None = None,
@@ -16484,7 +16606,9 @@ def _history_backfill(db) -> int | None:
                              "actor": actor if isinstance(actor, str) and actor else "agent", "text": s["text"],
                              "record": json.dumps(record), "details": json.dumps(said), "source": "backfill"})
     rows.sort(key=lambda row: row["ts"])
-    board_db.record(db, rows, meta={"backfill": json.dumps({"at": time.time(), "events": len(rows)})})
+    # the state it was filled from: the rows a start recovers that came before it are among these (_rows_recover)
+    board_db.record(db, rows, meta={"backfill": json.dumps({"at": time.time(), "events": len(rows),
+                                                            "rev": int(_state.get("rev", 0) or 0)})})
     return len(rows)
 
 

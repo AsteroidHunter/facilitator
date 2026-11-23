@@ -227,7 +227,7 @@ test("the view switch shows the chosen view, keeps the choice as the board's set
   assert.equal(FP.VIEW_KEY, "folderview");
 });
 
-test("the panel holds what mocks A and B hold, and the cross stands at the bar's left", async () => {
+test("the panel holds what mocks A and B hold, the cross is last in its bar's markup, and the noise is gone", async () => {
   const { p } = await picker();
   const html = p.drawPanel();
   const bar = html.slice(0, html.indexOf('<div class="fp-bd">'));
@@ -235,11 +235,18 @@ test("the panel holds what mocks A and B hold, and the cross stands at the bar's
   assert.ok(bar.startsWith('<div class="fp-tb"><button type="button" class="fp-x"'), "the cross is not first on the bar");
   const order = ['class="fp-x"', 'data-a="up"', 'data-a="fwd"', 'class="fp-view"', 'data-a="menu"', 'data-a="new"'].map(s => bar.indexOf(s));
   assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), "the bar's order: " + order);
-  assert.ok(bar.trimEnd().endsWith("<span>New folder</span></button></div>"), "nothing after New folder");
+  assert.ok(bar.trimEnd().endsWith("</svg></button></div>") && !/New folder<\/span>/.test(bar), "New folder is an icon, last, with no words");
   assert.match(strip(html), /Places robin Desktop Documents Downloads Machines This Mac Name/);
   assert.doesNotMatch(html, /kestrel|lab-box|vega|offline/, "no made-up servers");
   assert.match(html, /<label for="fp-goto">Go to<\/label><input id="fp-goto" class="fp-fld" data-f="path" value="~"/);
-  assert.match(html, /data-a="cancel">Cancel<\/button><button type="button" class="fp-btn fp-go" data-a="choose">Choose<\/button><\/div>$/);
+  // one button at the foot: Open, and the house at the home folder (no Cancel beside the cross, no Choose)
+  assert.match(html, /<button type="button" class="fp-btn fp-go" data-a="choose"><span>Open<\/span><svg class="fp-i fp-hm"[^>]*>.*?<\/svg><\/button><\/div>$/);
+  assert.doesNotMatch(html, /Cancel|Choose/);
+  // the plus stands alone in the bar: its words are only its label and its hover name
+  assert.match(bar, /<button type="button" class="fp-ib" data-a="new" aria-label="New folder" data-tip="New Folder">/);
+  assert.doesNotMatch(strip(bar), /New folder/);
+  // no green dot, no "offline" tag, no sign of whether a machine answers beside a name
+  assert.doesNotMatch(html, /fp-dot|fp-tag/);
   p.menu = "loc";
   await p.go(HOME + "/projects/website");
   p.menu = "loc";
@@ -286,24 +293,33 @@ test("the location pop-up and the path bar name home and the folders down to the
   await started;
 });
 
-test("the drop holds what mock C holds", async () => {
+test("the drop holds what the file picker mock holds, and nothing it left out", async () => {
   const { p } = await picker({ kind: "drop" });
   await p.go(HOME + "/projects");
   const html = p.drawDrop();
-  assert.match(html, /^<div class="fp-titlebar"><button type="button" class="fp-x"[^>]*>[\s\S]*?<\/button><span class="fp-title">Open a new folder<\/span><\/div>/);
-  assert.match(html, /<div class="fp-mh"><button type="button" class="fp-mt fp-on" data-a="place" data-p="this" title="This Mac"><span>This Mac<\/span><\/button><\/div>/);
-  assert.match(strip(html), /~ \/ projects/);
+  // the bar: the cross, the machines as a switch, the plus; no title
+  assert.match(html, /^<div class="fp-top"><button type="button" class="fp-x" data-a="cancel" aria-label="Close the folder picker" data-tip="Close \(Escape\)">/);
+  assert.match(html, /<div class="fp-seg" role="group" aria-label="Machine" data-n="1" data-on="0"><span class="fp-thumb"><\/span><button type="button" class="fp-sg fp-on" data-a="place" data-p="this" aria-pressed="true"><span class="fp-ml">This Mac<\/span><\/button><\/div>/);
+  assert.match(html, /<div class="fp-tr"><button type="button" class="fp-ib" data-a="new" aria-label="New folder" data-tip="New Folder">/);
+  // the trail: Up, the house, the folders, the pencil
+  assert.match(html, /<div class="fp-pth"><button type="button" class="fp-ib" data-a="up" aria-label="Up one folder" data-tip="Parent Folder">/);
+  assert.match(strip(html.slice(html.indexOf("fp-crumbs"))), /^[^]*?\/ projects/);
   assert.match(html, /data-a="edit" aria-label="Type a path" data-tip="Type Path"/);
   // the picker's icons name themselves in the Mac pages' hover labels, never a browser tooltip
-  assert.match(html, /class="fp-x" data-a="cancel" aria-label="Close the folder picker" data-tip="Close \(Escape\)"/);
-  assert.match(html, /data-a="up" aria-label="Up one folder" data-tip="Parent Folder"/);
-  assert.doesNotMatch(html.replace(/ title="This Mac"/, ""), / title="/);
-  assert.match(strip(html.slice(html.indexOf("fp-sc"))), /^[^]*?Home Desktop Documents Downloads/);
-  assert.match(html, /class="fp-trow" data-a="goto" data-t="\d+">.*?<span class="fp-ttl">website<\/span><span class="fp-tmeta"><span class="fp-tage">2<\/span><span class="fp-teng">Today<\/span>/);
-  assert.match(html, /class="fp-plus" data-a="new"/);
-  assert.match(html, /<span>Opens<\/span><code>This Mac  ~\/projects<\/code>/);
+  assert.doesNotMatch(html, / title="/);
+  // the folders: a row each, with its name (cut in the middle by the page, whole in data-full), its date and a chevron; no count
+  assert.match(html, /<button type="button" class="fp-row" data-a="goto" data-t="\d+">.*?<span class="fp-nm" data-full="website">website<\/span><span class="fp-dt">Today<\/span><svg class="fp-i fp-cv"/);
+  // one button at the foot: Open and the folder on show
+  assert.match(html, /<div class="fp-ft"><button type="button" class="fp-go fp-open" data-a="choose"><span>Open<\/span><span class="fp-gn" data-full="projects">projects<\/span><\/button><\/div>$/);
+  // what the first drop had and this one does not: its title, the places row, the "Opens" line, Cancel, the plus's words, the counts
+  assert.doesNotMatch(html, /Open a new folder|fp-sc|fp-psug|Opens|Cancel|Choose|fp-trow|fp-tage|fp-tmeta|fp-dot|New folder<\/span>/);
+  assert.doesNotMatch(strip(html), /Home Desktop Documents Downloads/);
   p.edit = true;
   assert.match(p.drawDrop(), /<input class="fp-fld" data-f="path" value="~\/projects"/);
+  // the home folder: the house stands for it at the foot, and the trail is the house alone
+  await p.go(HOME);
+  assert.match(p.drawDrop(), /<span>Open<\/span><svg class="fp-i fp-hm"/);
+  assert.equal(p.crumbs().match(/<button/g)!.length, 1);
 });
 
 test("New folder: a named row first, made only after the server checks the name, Escape makes nothing", async () => {
@@ -381,7 +397,7 @@ test("both drawings stand before anything has answered, and say a slow listing i
     assert.doesNotThrow(draw, "drawn while the first listing is out");
     assert.equal(p.off, true);
     await new Promise(r => setTimeout(r, 200));
-    assert.match(draw(), /<div class="fp-ld"><span class="fp-spin">\|<\/span>Reading folders on This Mac<\/div>/);
+    assert.match(draw(), kind === "drop" ? /<div class="fp-ld"><span class="fp-spin">\|<\/span><\/div>/ : /<div class="fp-ld"><span class="fp-spin">\|<\/span>Reading folders on This Mac<\/div>/);
     answer({ ok: true, status: 200, json: { machine: "this", path: HOME, name: "robin", short: "~", top: HOME, parent: null,
       trail: [{ name: "robin", path: HOME }], dirs: [], more: 0, unreadable: false } });
     await started;
@@ -494,14 +510,14 @@ test("the question's frame fits its words: compact on the panel and the drop, th
   assert.match(on(".fp-a.fp-ask"), /max-width:min\(560px, calc\(100vw - 32px\)\)/);
   assert.match(on(".fp-a.fp-ask"), /height:fit-content;/);
   assert.match(on(".fp-a.fp-ask"), /max-height:calc\(100vh - 32px\)/);
-  // the drop: no height of its own, its top taken away by the script
-  assert.match(on(".fp-c.fp-ask"), /height:auto/);
-  assert.match(CODE, /top: asking \? "auto" : "max\(calc\(env\(safe-area-inset-top, 0px\) \+ 12px\), "/);
-  assert.match(CODE, /maxHeight: asking \? "calc\(" \+ \(top - DROP_AIR\) \+ "px - env\(safe-area-inset-top, 0px\) - 12px\)" : ""/);
-  // the class is the question's alone: set while it is shown and taken off when it goes, and the drop placed again
-  assert.match(CODE, /const asking = !!p\.trust, wasAsking = panel\.classList\.contains\("fp-ask"\);\n\s+panel\.classList\.toggle\("fp-ask", asking\);\n\s+if \(asking !== wasAsking && p\.kind === "drop"\) placeDrop\(L\);/);
+  // the drop: centred like the folders' frame, as tall as its words, never past the room the safe areas leave
+  assert.match(on(".fp-c.fp-ask"), /height:fit-content;/);
+  assert.match(on(".fp-c.fp-ask"), /max-height:calc\(100% - env\(safe-area-inset-top, 0px\) - env\(safe-area-inset-bottom, 0px\) - 24px\)/);
+  // the class is the question's alone: set while it is shown and taken off when it goes
+  assert.match(CODE, /panel\.classList\.toggle\("fp-ask", asking\);/);
+  assert.match(CODE, /panel\.classList\.toggle\("fp-ask", !!p\.trust\);/);
   // the picker's own sizes: nothing but the question's selectors touch them
-  assert.match(rules, /\.fp-a\{left:0; right:0; top:41px; bottom:0; margin:auto;\s+width:clamp\(600px, 55vw/);
+  assert.match(rules, /\.fp-a\{left:0; right:0; top:0; bottom:0; margin:auto;\s+width:clamp\(600px, 55vw/);
   assert.doesNotMatch(rules.replace(/[^{}]*\.fp-ask[^{}]*\{[^}]*\}/g, ""), /fit-content/, "a size that fits its content outside the question");
 });
 
@@ -543,7 +559,7 @@ test("a refused yes is said under the question, and a page's words after a yes o
   assert.equal(await p.acceptTrust(), null);
   assert.equal(p.trust, null);
   assert.equal(p.note, "That folder is already open as notes");
-  assert.match(p.drawDrop(), /<span class="fp-title">Open a new folder<\/span>/);
+  assert.match(p.drawDrop(), /^<div class="fp-top">/, "the folders' frame is back, with no title");
 });
 
 test("a board that does not answer the check says so, and a folder it refuses goes to the page's own step", async () => {
@@ -574,7 +590,127 @@ test("the sheet and the code keep the house rules: no purple, no accent, no dash
     .flatMap(m => m[1].split(/\s+/)).filter(Boolean));
   assert.ok(drawn.size > 40, "the scan found the drawing");
   for (const c of drawn) assert.ok(c === "fp" || c.startsWith("fp-") || c === "qn-glass", "drawn with a class not its own: " + c);
-  // the panel's size as a share of the 1440 by 900 board, centred under the bar
-  assert.match(SHEET, /\.fp-a\{left:0; right:0; top:41px; bottom:0; margin:auto;\n\s+width:clamp\(600px, 55vw, calc\(100vw - 32px\)\); height:clamp\(380px, 52vh, calc\(100vh - 65px\)\)\}/);
+  // the panel's size as a share of the 1440 by 900 board, centred in the window
+  assert.match(SHEET, /\.fp-a\{left:0; right:0; top:0; bottom:0; margin:auto;\n\s+width:clamp\(600px, 55vw, calc\(100vw - 32px\)\); height:clamp\(380px, 52vh, calc\(100vh - 82px\)\)\}/);
   assert.equal(Math.round(792 / 1440 * 100), 55); assert.equal(Math.round(468 / 900 * 100), 52);
+});
+
+test("the drop stands exactly centred: equal safe-area insets, auto margins, and no capsule placement left", () => {
+  const rule = (sel: string) => (SHEET.match(new RegExp("(?:^|\\n)" + sel.replace(/[.]/g, "\\.") + "\\{([^}]*)\\}")) || [, ""])[1];
+  const c = rule(".fp-c");
+  assert.match(c, /left:0; right:0; margin:auto; width:92%; max-width:504px/);
+  assert.match(c, /top:env\(safe-area-inset-top, 0px\); bottom:env\(safe-area-inset-bottom, 0px\)/, "the frame's top and bottom are the same distance in");
+  assert.match(c, /height:calc\(\(100% - env\(safe-area-inset-top, 0px\) - env\(safe-area-inset-bottom, 0px\)\) \* \.72\)/);
+  assert.doesNotMatch(c, /margin-top|translateY|top:\s*\d+(px|%)/, "nothing pushes it down");
+  assert.doesNotMatch(CODE, /placeDrop|DROP_[A-Z]|opts\.anchor|opts\.span/, "the capsule placement is gone");
+});
+
+test("the drop draws none of what the mock took out: no title, Cancel, Opens line, places row, dot or bare count", async () => {
+  const { p } = await picker({ kind: "drop" });
+  await p.go(HOME + "/projects");
+  const html = p.drawDrop();
+  assert.doesNotMatch(html, /Open a new folder|Cancel|Opens|fp-psug|fp-dot|fp-tag|fp-titlebar|>New folder</);
+  assert.doesNotMatch(strip(html), /\b\d+ folders?\b|\bitems?\b/i);
+});
+
+test("a slow folder is named in the trail and on Open the moment it is tapped, and nothing changes when it lands", async () => {
+  let release!: () => void;
+  const held = new Promise<void>(r => { release = r; });
+  const s = server();
+  const ask = async (url: string, init?: RequestInit): Promise<PickerAnswer> => {
+    if (url.startsWith("/dirs") && url.includes("projects")) await held;
+    return s.ask(url, init);
+  };
+  const p = new FP.Picker({ kind: "drop" }, { ask, store: store(), now: () => NOW });
+  await p.start();
+  const going = p.go(HOME + "/projects");
+  const trailOf = () => strip(p.drawDrop().slice(p.drawDrop().indexOf("fp-crumbs"), p.drawDrop().indexOf("fp-well")));
+  assert.match(trailOf(), /\/ projects/, "the trail names the folder at the tap");
+  assert.match(p.drawDrop(), /<span class="fp-gn" data-full="projects">projects<\/span>/, "Open names it too");
+  assert.equal(await p.choose(), null, "Open does nothing while the folder is on its way");
+  const before = [trailOf(), p.drawDrop().slice(p.drawDrop().indexOf('<div class="fp-ft">'))];
+  release(); await going;
+  assert.equal(p.heading, null);
+  assert.deepEqual([trailOf(), p.drawDrop().slice(p.drawDrop().indexOf('<div class="fp-ft">'))], before, "the trail and Open do not move when the listing lands");
+});
+
+test("a folder not yet listed starts its slide at the tap on the drop, and the panel's old list gives way to the wait sign", async () => {
+  let release!: () => void;
+  const held = new Promise<void>(r => { release = r; });
+  const s = server();
+  const ask = async (url: string, init?: RequestInit): Promise<PickerAnswer> => {
+    if (url.startsWith("/dirs") && url.includes("projects")) await held;
+    return s.ask(url, init);
+  };
+  const drop = new FP.Picker({ kind: "drop" }, { ask, store: store(), now: () => NOW });
+  await drop.start();
+  const before = drop.paneKey();
+  const goingDrop = drop.go(HOME + "/projects");
+  assert.ok(drop.pending, "the empty pane is already on its way at the tap");
+  assert.notEqual(drop.paneKey(), before, "the pane is not the old one");
+  assert.equal(drop.pending!.dir, 1);
+  const panel = new FP.Picker({ kind: "panel" }, { ask, store: store(), now: () => NOW });
+  await panel.start();
+  const goingPanel = panel.go(HOME + "/projects");
+  assert.match(panel.drawPanel(), /class="fp-fr/, "the old list stands for the first moments");
+  assert.match(panel.drawPanel(), /id="fp-goto" class="fp-fld" data-f="path" value="~\/projects"/, "the Go to field names the new path at the tap");
+  await new Promise(r => setTimeout(r, 220));
+  assert.doesNotMatch(panel.drawPanel(), /class="fp-fr/, "then the old list is gone");
+  assert.match(panel.drawPanel(), /<div class="fp-ld"><span class="fp-spin">\|<\/span>Reading folders on This Mac<\/div>/);
+  release(); await Promise.all([goingDrop, goingPanel]);
+  assert.equal(drop.pending, null); assert.equal(panel.pending, null);
+  assert.match(panel.drawPanel(), /garden-planner/);
+});
+
+test("a folder listed before, a crumb and Back are on show at the tap, and asked again behind it without anything moving", async () => {
+  let slow = false, release!: () => void, held = Promise.resolve();
+  const s = server();
+  const ask = async (url: string, init?: RequestInit): Promise<PickerAnswer> => {
+    if (slow && url.startsWith("/dirs")) await held;
+    return s.ask(url, init);
+  };
+  for (const kind of ["drop", "panel"] satisfies FolderPickerOptions["kind"][]){
+    slow = false;
+    const p = new FP.Picker({ kind }, { ask, store: store(), now: () => NOW });
+    await p.start();
+    await p.go(HOME + "/projects"); await p.go(HOME + "/projects/website");
+    slow = true; held = new Promise<void>(r => { release = r; });
+    // a crumb, listed on the way down: on show at once, with its own folders
+    const asked = s.asked.length;
+    const crumb = p.go(HOME + "/projects");
+    assert.equal(p.at!.path, HOME + "/projects", kind + ": the crumb's folder is on show at the tap");
+    assert.deepEqual(names(p), ["garden-planner", "website"]);
+    assert.equal(p.pending, null, "no waiting pane for a folder in hand");
+    assert.equal(await crumb, true);
+    // Back, and a folder opened again
+    assert.equal(await p.up(), true);
+    assert.equal(p.at!.path, HOME);
+    const again = p.go(HOME + "/projects/website");
+    assert.equal(p.at!.path, HOME + "/projects/website", kind + ": a folder opened before is on show at the tap");
+    assert.equal(p.heading, null);
+    await again;
+    // a changed answer takes the place of the kept one where it stands
+    if (!s.tree[HOME + "/projects/website"].includes("extra")) s.tree[HOME + "/projects/website"].push("extra"); s.tree[HOME + "/projects/website/extra"] = [];
+    release();
+    await new Promise(r => setTimeout(r, 20));
+    assert.deepEqual(names(p), ["assets", "extra", "pages"]);
+    assert.ok(s.asked.slice(asked).some(u => u.includes("projects%2Fwebsite")), "it was asked again behind the tap");
+    slow = false;
+  }
+});
+
+test("a fresh answer for the folder on show is a new listing object for the same folder, and the panel keeps its scroll for it", async () => {
+  const s = server();
+  const { p } = await picker({ kind: "panel" });
+  await p.go(HOME + "/projects"); await p.go(HOME + "/projects/website"); await p.go(HOME + "/projects");
+  const kept = p.at!;
+  await p.go(HOME + "/projects/website");
+  s.tree[HOME + "/projects"].push("extra"); s.tree[HOME + "/projects/extra"] = [];
+  // the same folder: another object, the same machine and path
+  const again = JSON.parse(JSON.stringify(kept)) as PickerListing;
+  assert.notEqual(again, kept);
+  assert.equal(again.path, kept.path); assert.equal(again.machine, kept.machine);
+  // the page keeps the list's scroll whenever the folder is the same one, whatever object holds it
+  assert.match(CODE, /sameFolder\(L\.shownAt, p\.at\) && L\.shownView === p\.view \? list\.scrollTop : 0/);
+  assert.match(CODE, /a\.path === b\.path && a\.machine === b\.machine/);
 });

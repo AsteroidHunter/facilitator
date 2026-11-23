@@ -122,8 +122,8 @@ test("no control on the Mac pages keeps a browser tooltip, and each keeps its ar
   }
   for (const file of ["card-logic.js", "card-markdown.js", "home-widgets.js"])
     assert.doesNotMatch(read(file), /\.title = "|\stitle="/, `${file} still sets a tooltip`);
-  // the folder picker's only titles are the machines' names, which carry text the picker cuts short
-  assert.deepEqual(read("folder-picker.js").match(/\stitle="/g)!.length, 2);
+  // the folder picker's only title is the Mac panel's machine rows' name, which carries text the picker cuts short
+  assert.deepEqual(read("folder-picker.js").match(/\stitle="/g)!.length, 1);
   // the phone has no pointer to rest and never loads them
   assert.ok(!read("m.html").includes("hover-labels.js"));
 });

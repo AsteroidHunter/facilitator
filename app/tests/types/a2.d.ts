@@ -272,9 +272,16 @@ interface FirstRunPage {
 interface FolderPickerTestPicker {
   view: string;
   machineId: string;
+  heading: { trail: { name: string; path: string }[]; name: string; short: string } | null;
+  machines: PickerMachine[];
+  readonly M: PickerMachine | null;
   place: string;
   at: PickerListing | null;
   fwd: string[];
+  kept: Map<string, PickerKept>;
+  pending: { key: string; dir: number } | null;
+  move: number;
+  readonly unready: boolean;
   hot: number;
   menu: string | null;
   typed: string | null;
@@ -301,6 +308,12 @@ interface FolderPickerTestPicker {
   acceptTrust(): Promise<ChosenFolder | null>;
   setView(view: string | undefined): Promise<void>;
   columns(): { path: string; name: string; pick: string | null; listing: PickerListing | null }[];
+  remember(chosen: boolean): void;
+  seg(): string;
+  crumbs(cut?: number): string;
+  pathRow(cut?: number): string;
+  paneKey(): string;
+  dropPane(): string;
   drawPanel(): string;
   drawDrop(): string;
 }
