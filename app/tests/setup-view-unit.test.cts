@@ -6,7 +6,7 @@
 // run start included, and a Try again the board answers 409 has the page read the
 // board again and follow it. One line names the copy downloading now and changes as
 // the next one starts, a product's name never split, no line ending in a full stop,
-// and a run of updates only says "Updating Facilitator \u2026" (an update that failed
+// and a run of updates only says "Updating Facilitator" (an update that failed
 // is not told, so the cover goes); one box of squares fills one by one by the bytes of
 // all of them and never moves back, and is never still: a wave runs along the squares
 // while no share can be told or the share is below a tenth (CSS: .busy), and the
@@ -632,12 +632,12 @@ test("an agent's crash notice waits for the cover, and the board restarting stan
   assert.ok(layer(PHONE, "setupcover") < layer(PHONE, "restarting"), "the cover stands over the board restarting on the phone");
 });
 
-test("a run of updates says Updating Facilitator \u2026, a first download keeps its words, and a mixed run says the first's", () => {
+test("a run of updates says Updating Facilitator, a first download keeps its words, and a mixed run says the first's", () => {
   const h = harness();
   const line = vm.runInContext("setupLine", h.context);
   const UPD = { agent: "claude", state: "downloading", update: true }, UPD2 = { agent: "codex", state: "waiting", update: true };
-  assert.equal(line(running({ items: [UPD, UPD2] })), "Updating Facilitator \u2026", "the chosen characters, a space before the ellipsis, no full stop");
-  assert.equal(line(running({ items: [UPD] , now: "claude" })), "Updating Facilitator \u2026");
+  assert.equal(line(running({ items: [UPD, UPD2] })), "Updating Facilitator", "no space, no ellipsis, no full stop");
+  assert.equal(line(running({ items: [UPD] , now: "claude" })), "Updating Facilitator");
   assert.equal(plain(line(running({ now: "codex", items: [{ ...CLAUDE, state: "ready", update: true }, { agent: "codex", state: "downloading" }] }))),
     "Downloading Facilitator's copy of Codex", "a first download among them keeps the first download's words");
   // the update downloading first in a mixed run is never named as a download: the line names the first download
@@ -645,12 +645,12 @@ test("a run of updates says Updating Facilitator \u2026, a first download keeps 
   assert.equal(plain(line(running({ now: "claude", items: [UPD, { agent: "codex", state: "waiting" }] }))),
     "Downloading Facilitator's copy of Codex", "an update was named as a download");
   assert.equal(line(running({ now: "codex", items: [{ agent: "claude", state: "ready" }, { agent: "codex", state: "downloading", update: true }] })),
-    "Updating Facilitator \u2026", "a first download that is there was named once only the update was left");
+    "Updating Facilitator", "a first download that is there was named once only the update was left");
   assert.equal(plain(line(running())), "Downloading Facilitator's copy of Claude Code", "an item with no update key is a first download");
   assert.equal(plain(line({ ...ready(5), items: [{ agent: "claude", state: "ready", update: true }] })), "Facilitator's copy of Claude Code is ready",
     "an update's ready line is today's");
   h.view.see(running({ items: [UPD, UPD2] }), false);
-  assert.equal(h.words.textContent, "Updating Facilitator \u2026");
+  assert.equal(h.words.textContent, "Updating Facilitator");
   assert.equal(h.words.textContent.endsWith("."), false);
   // an update that failed is not told (agents.Downloads.report): the phone's readings name no run, the Mac's say
   // null, and the cover goes with no failure box over the board
