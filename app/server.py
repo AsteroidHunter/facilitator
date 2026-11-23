@@ -6503,7 +6503,7 @@ STEP_NAME_MAX = 300
 STEP_COMMAND_MAX = 8000
 STEP_REASON_MAX = 300
 STEP_EXPLAIN_MAX = 2000
-STEP_TOOL_MAX = 60
+STEP_TOOL_MAX = 200          # a longer tool name (an MCP tool's) is cut here and the step marked cut, never refused
 STEPS_STAGES_KEPT = 4        # stages kept on a card, the newest
 STEPS_OWED_KEPT = 100        # owed steps kept on a card, the newest
 STEP_STAGE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
@@ -6536,6 +6536,9 @@ def _steps_checked(body) -> tuple:
         if not isinstance(raw, dict):
             return None, f"step {n} is not an object"
         one: dict = {}
+        tool_cut = isinstance(raw.get("tool"), str) and len(raw["tool"]) > STEP_TOOL_MAX
+        if tool_cut:
+            raw = {**raw, "tool": raw["tool"][:STEP_TOOL_MAX]}
         for key, most, required in (("id", STEP_ID_MAX, True), ("name", STEP_NAME_MAX, False),
                                     ("command", STEP_COMMAND_MAX, True), ("tool", STEP_TOOL_MAX, False),
                                     ("reason", STEP_REASON_MAX, False)):
@@ -6551,7 +6554,7 @@ def _steps_checked(body) -> tuple:
         if raw.get("state") not in STEP_STATES:
             return None, f"step {n} state is carried or waiting"
         one["state"] = raw["state"]
-        if raw.get("cut") is True:
+        if raw.get("cut") is True or tool_cut:
             one["cut"] = True
         elif "cut" in raw and raw["cut"] not in (False, None):
             return None, f"step {n} cut is true or left out"

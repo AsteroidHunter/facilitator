@@ -273,6 +273,21 @@ class Refused(Board):
         self.run_(go())
 
 
+class LongTool(Board):
+    def test_a_long_tool_name_never_refuses_the_call(self):
+        async def go():
+            name61 = "mcp__" + "a" * 56
+            name250 = "mcp__" + "b" * 245
+            status, _ = await self.stage("a", step("t1", tool=name61), step("t2", tool=name250), step("t3"))
+            self.assertEqual(status, 200)
+            await self.reply(b"x", "&steps=a")
+            one, two, three = (await self.card())["replySteps"]["steps"]
+            self.assertEqual((one["tool"], one.get("cut")), (name61, None))
+            self.assertEqual((two["tool"], two["cut"]), (name250[:200], True))
+            self.assertNotIn("cut", three)
+        self.run_(go())
+
+
 class Reads(Board):
     def test_history_and_thread_carry_the_steps(self):
         async def go():
