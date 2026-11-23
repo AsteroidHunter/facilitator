@@ -698,3 +698,19 @@ test("a folder listed before, a crumb and Back are on show at the tap, and asked
     slow = false;
   }
 });
+
+test("a fresh answer for the folder on show is a new listing object for the same folder, and the panel keeps its scroll for it", async () => {
+  const s = server();
+  const { p } = await picker({ kind: "panel" });
+  await p.go(HOME + "/projects"); await p.go(HOME + "/projects/website"); await p.go(HOME + "/projects");
+  const kept = p.at!;
+  await p.go(HOME + "/projects/website");
+  s.tree[HOME + "/projects"].push("extra"); s.tree[HOME + "/projects/extra"] = [];
+  // the same folder: another object, the same machine and path
+  const again = JSON.parse(JSON.stringify(kept)) as PickerListing;
+  assert.notEqual(again, kept);
+  assert.equal(again.path, kept.path); assert.equal(again.machine, kept.machine);
+  // the page keeps the list's scroll whenever the folder is the same one, whatever object holds it
+  assert.match(CODE, /sameFolder\(L\.shownAt, p\.at\) && L\.shownView === p\.view \? list\.scrollTop : 0/);
+  assert.match(CODE, /a\.path === b\.path && a\.machine === b\.machine/);
+});

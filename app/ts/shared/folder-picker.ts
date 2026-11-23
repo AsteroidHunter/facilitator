@@ -1057,6 +1057,10 @@
   // differ only at their ends stay apart. the widths are measured on a canvas in the face the name
   // is set in, so a list of thousands costs no layout for each name
   let ruler: CanvasRenderingContext2D | null = null;
+  // the same folder on the same machine, whichever listing object holds it: a fresh answer for it keeps the scroll
+  function sameFolder(a: PickerListing | null, b: PickerListing | null){
+    return a === b || (!!a && !!b && a.path === b.path && a.machine === b.machine);
+  }
   function cutNames(top: ParentNode){
     const els = [...top.querySelectorAll<HTMLElement>("[data-full]")];
     if (!els.length) return;
@@ -1138,7 +1142,7 @@
     const keepButton = inside && !keepField && active.dataset && /^(up|fwd|view|new|edit|menu|go|trust|untrust)$/.test(active.dataset.a || "")
       ? '[data-a="' + active.dataset.a + '"]' + (active.dataset.v ? '[data-v="' + active.dataset.v + '"]' : "") : null;
     // a folder just come in starts at its top; the same one drawn again stays where it was scrolled
-    const list = panel.querySelector(".fp-ls"), top = list && L.shownAt === p.at && L.shownView === p.view ? list.scrollTop : 0;
+    const list = panel.querySelector(".fp-ls"), top = list && sameFolder(L.shownAt, p.at) && L.shownView === p.view ? list.scrollTop : 0;
     // the question on a folder has a frame that fits its words (.fp-ask)
     panel.classList.toggle("fp-ask", !!p.trust);
     L.drawing = true;
