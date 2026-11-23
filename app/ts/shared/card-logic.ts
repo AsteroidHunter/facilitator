@@ -15237,13 +15237,15 @@ function loginRow(opts: LoginRowOptions): LoginRowApi{
 // and the Mac board and the phone cover the board with this, over everything the
 // board draws: one calm surface of the board's paper over a deep blur, and in its
 // middle one line naming the copy downloading now, which changes as the next one
-// starts, with one bar under it as wide as the line, for all of them, filled by the
-// bytes brought of all there are to bring, and never moving back within a run. the
-// bar is never still while the work goes on: a share that can be told fills it with
-// a light running along what is filled, even while no bytes come (the unpacking, a
-// slow stretch of the network), and while it cannot be told (no size yet, no byte
-// yet), or is still below SETUP_LIGHT_FROM, too thin a fill to carry a light that
-// shows, a stripe runs steadily along the whole bar; with reduced motion both run
+// starts, with one narrow box of squares under it, for all of them: the squares
+// fill one by one by the bytes brought of all there are to bring, and never move
+// back within a run. a copy of an agent that has an older copy on disk is an update
+// (its item says update), and a run of updates only says "Updating Facilitator \u2026"
+// where a first download names its copy; a run with both says the first's words.
+// the bar is never still while the work goes on: while the share cannot be told (no
+// size yet, no byte yet), or is still below SETUP_LIGHT_FROM, a wave of light runs
+// along the squares, and once all the bytes are brought and the copy is not ready yet
+// (the unpacking) the filled squares dip and rise; with reduced motion both run
 // slower, never stop. the lines are one-off words, and end with no full stop.
 // while the copies download it has no close: Escape does nothing, and no press,
 // touch or key reaches the board under it, while the app's own Command keys (quit,
@@ -15271,6 +15273,9 @@ const SETUP_LABELS: Record<string, string> = { claude: "Claude\u00a0Code", codex
 const SETUP_READY_MS = 1200;     // the full bar and the ready line, shown before the cover goes
 const SETUP_AGAIN_MS = 30000;    // trying again with no new run heard: the board's word as it stands then
 const SETUP_LIGHT_FROM = 0.1;    // the share from which the fill shows, wide enough for its light to be seen moving
+const SETUP_SQUARES = 14;        // the squares of the bar's box, which fill one by one (CSS .su-bar)
+// the line of a run of updates only (an agent that had an older copy): a person never sees "Downloading" for an update
+const SETUP_UPDATING = "Updating Facilitator \u2026";
 const SETUP_TITLE = "The download failed";
 const SETUP_TRYING = "Trying again";
 // why a run failed, in the person's words, {copy} being the copy that failed
@@ -15296,13 +15301,16 @@ function setupLive(setup: SetupReading | null | undefined): setup is SetupReadin
 }
 
 // the one line over the bar: the copy downloading now (the first still to come
-// before one starts), or, once all are there, that they are ready
+// before one starts), or, once all are there, that they are ready. a run of updates
+// only (each item says update) has its own words; a run with a first download among
+// them keeps the first download's words, which name the copy downloading now
 function setupLine(setup: SetupReading){
   if (setup.state === "ready"){
     const names = setup.items.map(i => SETUP_LABELS[i.agent] || i.agent);
     return names.length > 1 ? "Facilitator's copies of " + names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " are ready"
       : setupCopy(setup.items[0].agent) + " is ready";
   }
+  if (setup.items.every(i => i.update === true)) return SETUP_UPDATING;
   const now = setup.now || (setup.items.find(i => i.state === "waiting" || i.state === "downloading") || setup.items[0]).agent;
   return "Downloading " + setupCopy(now);
 }
@@ -15341,13 +15349,20 @@ function setupView(host: HTMLElement, opts: SetupViewOptions): SetupViewApi{
   words.id = "suline";
   words.setAttribute("role", "status");
   words.setAttribute("aria-live", "polite");
-  const bar = h("div", "up-bar");
+  // the bar is a narrow box of squares that fill one by one (CSS .su-bar)
+  const bar = h("div", "su-bar");
   bar.setAttribute("role", "progressbar");
   bar.setAttribute("aria-labelledby", "suline");
   bar.setAttribute("aria-valuemin", "0");
   bar.setAttribute("aria-valuemax", "100");
-  const fill = h("div", "up-fill");
-  bar.appendChild(fill);
+  bar.setAttribute("style", "--n:" + SETUP_SQUARES);
+  const squares: HTMLElement[] = [];
+  for (let k = 0; k < SETUP_SQUARES; k++){
+    const sq = h("i", "");
+    sq.setAttribute("style", "--i:" + k);
+    squares.push(sq);
+    bar.appendChild(sq);
+  }
   work.append(words, bar);
   const box = h("div", "qn-glass up-box su-box");
   box.setAttribute("role", "alertdialog");
@@ -15435,16 +15450,21 @@ function setupView(host: HTMLElement, opts: SetupViewOptions): SetupViewApi{
     back = null;
     if (to && to.isConnected && typeof (to as HTMLElement).focus === "function") (to as HTMLElement).focus({ preventScroll: true });
   }
-  // the bar at this share, or, for null (a share that cannot be told), a stripe running
-  // along it with no value, as a progress bar of no known value is read (CSS .busy)
-  function fillTo(part: number | null){
+  // the bar at this share: the squares fill one by one, a square part by part. for null
+  // (a share that cannot be told) a wave runs along the squares with no value, as a
+  // progress bar of no known value is read (CSS .busy); at the whole share, while the
+  // run is not ready, the squares dip and rise (the unpacking, CSS .unpack), so the
+  // bar is never still while the work goes on
+  function fillTo(part: number | null, unpacking = false){
+    bar.classList.remove("busy", "unpack");
     if (part === null){
       bar.classList.add("busy");
       bar.removeAttribute("aria-valuenow");
+      squares.forEach(sq => { sq.style.opacity = "0"; });
       return;
     }
-    bar.classList.remove("busy");
-    fill.style.transform = "scaleX(" + part + ")";
+    if (unpacking) bar.classList.add("unpack");
+    squares.forEach((sq, k) => { sq.style.opacity = String(Math.round(Math.max(0, Math.min(1, part * SETUP_SQUARES - k)) * 1000) / 1000); });
     bar.setAttribute("aria-valuenow", String(Math.round(part * 100)));
   }
   function say(line: string){
@@ -15461,7 +15481,7 @@ function setupView(host: HTMLElement, opts: SetupViewOptions): SetupViewApi{
     say(line);
     const share = setup ? setupFill(setup) : null;
     if (share !== null) best = Math.max(best, share);
-    fillTo(share === null || best < SETUP_LIGHT_FROM ? null : best);
+    fillTo(share === null || best < SETUP_LIGHT_FROM ? null : best, best >= 1 && !!setup && setup.state !== "ready");
     if (was !== "work" || !veil.contains(document.activeElement)) hold(work);
   }
   function tell(setup: SetupReading){

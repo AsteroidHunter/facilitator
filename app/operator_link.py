@@ -302,10 +302,12 @@ def _bytes(value, none=False) -> bool:
 def setup_of(said) -> dict | None:
     """The copies this Mac's operator downloads ahead for its agents, as its
     poll says them (setup, agents.Downloads.report), in the shape the pages
-    read: {by, run, state, now, items: [{agent, state}], done, total}, by being
+    read: {by, run, state, now, items: [{agent, state[, update]}], done, total}, by being
     the operator's own mark, which a replaced operator's runs differ by, and for a run
-    that failed, failed and why. None for none, and for anything not of that
-    shape, which is never passed on in part."""
+    that failed, failed and why. An item's update: true says its copy is an update
+    of one the agent has on disk (operator 56 on); an item with no such key, as
+    every item of an earlier operator's, is a first download. None for none, and
+    for anything not of that shape, which is never passed on in part."""
     if not isinstance(said, dict):
         return None
     run, state, items, now = said.get("run"), said.get("state"), said.get("items"), said.get("now")
@@ -321,7 +323,10 @@ def setup_of(said) -> dict | None:
         if not isinstance(item, dict) or item.get("agent") not in SETUP_AGENTS \
                 or item.get("state") not in SETUP_ITEM_STATES or any(k["agent"] == item["agent"] for k in kept):
             return None
-        kept.append({"agent": item["agent"], "state": item["state"]})
+        update = item.get("update", False)
+        if not isinstance(update, bool):
+            return None
+        kept.append({"agent": item["agent"], "state": item["state"], **({"update": True} if update else {})})
     done, total = said.get("done"), said.get("total")
     if not _bytes(done) or not _bytes(total, none=True) or (total is not None and done > total):
         return None

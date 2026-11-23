@@ -1887,7 +1887,7 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .sp-veil.up-veil.su-veil.open, .sp-veil.up-veil.su-veil.open.frost{
   background-color:var(--paper); backdrop-filter:none; -webkit-backdrop-filter:none;
   transition:background-color .26s ease, visibility 0s}
-.su-veil .su-work{align-items:center; width:min(480px, calc(100vw - 120px))}
+.su-veil .su-work{align-items:center; gap:18px; width:min(480px, calc(100vw - 120px))}
 .su-veil .su-work .up-bar{width:100%}
 .su-words{display:block; max-width:100%; text-align:center; text-wrap:balance; overflow-wrap:break-word}
 .su-veil.full .up-fill{transition:none}
@@ -1914,6 +1914,32 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
   .sp-veil.up-veil.su-veil.open, .sp-veil.up-veil.su-veil.open.frost{transition-duration:0s}
   .su-veil .up-fill::after{animation:su-light 4.5s linear infinite !important}
   .su-veil .up-bar.busy .up-fill{animation:su-stripe 3.6s linear infinite !important}
+}
+
+/* the downloads' bar: a narrow box of squares that fill one by one (setupView), 240px
+   wide, 22px high, 14 squares 3px apart, a 2px corner, 18px under the line, and never
+   wider than the line's room (a phone). while no share can be told (.busy) a wave runs
+   along the squares, and once all the bytes are brought and the copy is not ready
+   (.unpack) the filled squares dip and rise; at ready (.full) the box and its squares
+   are green and still. with reduced motion both run 2.4 times slower, never stop
+   (animations are switched off by both pages, so that case says !important) */
+.su-bar{--t:1; display:flex; align-items:stretch; gap:3px; box-sizing:border-box; width:min(240px, 100%); height:22px;
+  padding:3px; border:1.5px solid var(--ink); border-radius:2px; isolation:isolate}
+.su-bar i{flex:1 1 0; min-width:0; position:relative; background:var(--ink); border-radius:0; opacity:0; transition:opacity .3s ease}
+.su-bar i::before{content:""; position:absolute; inset:0; border-radius:inherit; background:color-mix(in srgb, var(--ink) 10%, transparent); z-index:-1}
+.su-bar.busy i{animation:su-wave calc(1.6s * var(--t)) ease-in-out infinite;
+  animation-delay:calc(var(--i) * 1.6s * var(--t) / var(--n) * -1)}
+.su-bar.unpack i{animation:su-dip calc(1.6s * var(--t)) ease-in-out infinite;
+  animation-delay:calc(var(--i) * 1.6s * var(--t) / var(--n) * -1)}
+.su-veil.full .su-bar{border-color:var(--green)}
+.su-veil.full .su-bar i{background:var(--green); opacity:1; animation:none !important; transition:none}
+@keyframes su-wave{0%, 100%{opacity:0} 30%{opacity:1} 60%{opacity:0}}
+@keyframes su-dip{0%, 100%{opacity:1} 35%{opacity:.3}}
+@media (prefers-reduced-motion: reduce){
+  .su-bar.busy i{animation:su-wave calc(1.6s * 2.4) ease-in-out infinite !important;
+    animation-delay:calc(var(--i) * 1.6s * 2.4 / var(--n) * -1) !important}
+  .su-bar.unpack i{animation:su-dip calc(1.6s * 2.4) ease-in-out infinite !important;
+    animation-delay:calc(var(--i) * 1.6s * 2.4 / var(--n) * -1) !important}
 }
 
 /* ---- the move into the Mac app (appMoveView in card-logic.js) ---------------------

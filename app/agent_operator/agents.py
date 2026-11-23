@@ -604,9 +604,9 @@ class Downloads:
     "other"). A copy's bytes never go past what it is to bring: one that brings
     more than it said is to bring as much as it brought. A copy of an agent that
     has an older working copy on disk is quiet (start): it is downloaded like the
-    rest, but a run's report leaves it out, so the pages never cover the board for
-    an update, and no start waits for it (brings): a start runs on the older copy
-    (standing). Each run is told with by,
+    rest, and a run's report tells it as an update (item update: true), so the
+    pages say "Updating" and not "Downloading", but no start waits for it
+    (brings): a start runs on the older copy (standing). Each run is told with by,
     this operator's own mark, new at each start, so a page can tell a run of an
     operator that replaced this one from a run of this one with the same number.
     Thread-safe."""
@@ -715,11 +715,12 @@ class Downloads:
     def report(self):
         """The last run as a poll tells the board: {by, run, state, now, items:
         [{agent, state}], done, total} and, for a run that failed, failed and why; None
-        before the first run, and for a run of quiet copies only. done and total are
-        bytes across all its copies but the quiet ones, total None while any copy's
+        before the first run. A quiet copy (an update) is an item too, with update: true
+        (a first download's has no such key, as an older operator's items have none).
+        done and total are bytes across all its copies, total None while any copy's
         cannot be told."""
         with self._lock:
-            shown = [i for i in self._items if not i["quiet"]]
+            shown = list(self._items)
             if self._state is None or not shown:
                 return None
             totals = [i["total"] for i in shown]
@@ -728,7 +729,8 @@ class Downloads:
                 i["state"] in ("waiting", "downloading") for i in shown) else "failed" if first else "ready"
             out = {"by": self._by, "run": self._runs, "state": state,
                    "now": next((i["agent"] for i in shown if i["state"] == "downloading"), None),
-                   "items": [{"agent": i["agent"], "state": i["state"]} for i in shown],
+                   "items": [{"agent": i["agent"], "state": i["state"], **({"update": True} if i["quiet"] else {})}
+                             for i in shown],
                    "done": sum(i["done"] for i in shown),
                    "total": None if any(t is None for t in totals) else sum(totals)}
             if state == "failed":
