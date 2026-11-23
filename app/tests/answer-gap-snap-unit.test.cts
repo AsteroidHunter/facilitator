@@ -7,8 +7,15 @@
 // line above the bar's line, over an empty band. An answer that ends a line or
 // two above the bar used to be pushed down off the panel by up to a line, which
 // made that card's gap visibly taller than every other card's.
-// snapCard runs out of index.html over a small fake card whose answer lines are
-// rectangles at fixed places, so every number here is exact.
+// The title is placed by the card's head alone: the snap writes nothing on the
+// head or the title, so the title stands on the same line on every page of a
+// card's history whatever panel stands under it. It used to be slid inside the
+// head to even out the air over and under it, which moved it by up to 10.5px
+// from one page to the next. The snap pulls the answer up by a quarter of a
+// line at most, so the panel never stands nearer the title than that sliding
+// ever put it.
+// snapCard runs out of index.html over a small fake card whose boxes stand at
+// fixed places, so every number here is exact.
 // No browser, layout engine, server or live board is involved.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const { readFileSync }: typeof import("node:fs") = require("node:fs");
@@ -31,64 +38,67 @@ function fnSource(signature: string) {
 
 const LINE = 27.9;          // the answer's 18px type on a 1.55 line
 const LINE_LARGE = 33.48;   // the same at the Text size stop of 1.2
-const HALF_LEADING = 2.25;  // the text box sits this far inside its line box
-const ASCENT = 18, INK_ASCENT = 13.3, INK_DESCENT = 4;
 const VIEW = { top: 230, bottom: 860 };
 const BAR_TOP = 840;        // the bar's top edge, what the snap measures to
 const CLEAR = 3.5;          // the answer's own clear air over the bar
 const PANEL_BOTTOM = 344, MARK_ROOM = 17, SEAT_STEP = 8.55;
-const SEAT_BOTTOM = PANEL_BOTTOM + MARK_ROOM + SEAT_STEP;
 
-function card(lineCount: number, line = LINE) {
+// a style that keeps every property written on it, and the names written
+function recording() {
+  const written: string[] = [];
+  const style = new Proxy<Record<string, string>>({}, {
+    set: (t, k, v) => { written.push(String(k)); t[String(k)] = String(v); return true; },
+  });
+  return { style, written };
+}
+
+// the card on one page of its history: panelBottom is where the answered panel's
+// grey ends, or null for a page with no panel over its answer
+function card(lineCount: number, line = LINE, panelBottom: number | null = PANEL_BOTTOM) {
   const style = (): Record<string, string> => ({});
   const rect: (r: { top: number; bottom: number }) => () => { top: number; bottom: number; height: number } = r => () => ({ ...r, height: r.bottom - r.top });
-  const lines = Array.from({ length: lineCount }, (_, i) => {
-    const top = SEAT_BOTTOM + i * line + HALF_LEADING;
-    return { top, bottom: top + 23.4, height: 23.4 };
-  });
-  const text = { rects: lines };
-  const first = { getBoundingClientRect: () => ({ height: lineCount * line }), rects: lines };
-  const reply = { style: style(), children: [first], textContent: "Invented answer", text };
+  const seatBottom = panelBottom == null ? VIEW.top : panelBottom + MARK_ROOM + SEAT_STEP;
+  const first = { getBoundingClientRect: () => ({ height: lineCount * line }) };
+  const reply = { style: style(), children: [first] };
   const view = { style: style(), scrollTop: 0, getBoundingClientRect: rect(VIEW) };
-  const answ = { classList: { contains: () => false }, getBoundingClientRect: rect({ top: 230, bottom: PANEL_BOTTOM }) };
-  const answwrap = { getBoundingClientRect: rect({ top: 230, bottom: SEAT_BOTTOM }) };
+  const answ = panelBottom == null ? null :
+    { classList: { contains: () => false }, getBoundingClientRect: rect({ top: VIEW.top, bottom: panelBottom }) };
+  const answwrap = { getBoundingClientRect: rect({ top: VIEW.top, bottom: seatBottom }) };
   const pendwrap = { getBoundingClientRect: rect({ top: BAR_TOP, bottom: VIEW.bottom }) };
-  const head = { style: style() };
-  const box: { classList: { contains: (c: string) => boolean }; querySelector: () => typeof head } = { classList: { contains: c => c === "sel" }, querySelector: () => head };
-  const el = { box, reply, replyview: view, answ, answwrap, pendwrap, sentwrap: null, titleEl: { style: style() } };
+  // the head the title stands in and the title itself, each keeping a record of
+  // whatever is written on its style
+  const head = recording(), title = recording();
+  const box = { classList: { contains: (c: string) => c === "sel" }, querySelector: () => head };
+  const el = { box, reply, replyview: view, answ, answwrap, pendwrap, sentwrap: null, titleEl: title };
   const computed = new Map<object, Record<string, string>>([
     [reply, { lineHeight: line + "px", font: "18px sans-serif" }],
     [view, { marginBottom: CLEAR + "px", paddingTop: "0px" }],
-    [answ, { marginBottom: MARK_ROOM + "px" }],
   ]);
+  if (answ) computed.set(answ, { marginBottom: MARK_ROOM + "px" });
   const context: AnswerGapSnapSandbox = {
     FOCUS: true, selectedId: "c1", els: { c1: el },
-    fitTitle() {}, tiltTitleAir() {},
+    fitTitle() {},
     boxBand: () => Math.round(VIEW.bottom - BAR_TOP + CLEAR),
     getComputedStyle: node => computed.get(node),
-    NodeFilter: { SHOW_TEXT: 4 },
-    document: {
-      createElement: () => ({ getContext: () => ({ measureText: () => ({
-        fontBoundingBoxAscent: ASCENT, actualBoundingBoxAscent: INK_ASCENT, actualBoundingBoxDescent: INK_DESCENT }) }) }),
-      createRange: () => { let node: AnswerGapSnapRects; return { selectNodeContents(n) { node = n; }, getClientRects: () => node.rects }; },
-      createTreeWalker: root => { let done = false; return { nextNode: () => (done ? null : (done = true, root.text)) }; },
-    },
   };
   vm.createContext(context);
   vm.runInContext(fnSource("function snapCard(){"), context);
   context.snapCard();
-  const room = (VIEW.bottom - VIEW.top) - context.boxBand() - (SEAT_BOTTOM - 230);
+  const room = (VIEW.bottom - VIEW.top) - context.boxBand() - (seatBottom - VIEW.top);
   const remainder = room % line;
-  // the nearer whole line, as the snap spends it
-  return { reply, view, spent: remainder > line / 2 ? remainder - line : remainder };
+  // the nearer whole line, and the pull up held to a quarter of a line, as the
+  // snap spends it
+  const nearer = remainder > line / 2 ? remainder - line : remainder;
+  return { reply, view, head: head.written, title: title.written, room, nearer,
+           spent: Math.max(nearer, -line / 4) };
 }
 
 test("an answer that ends a line or two above the bar is not pushed down off the panel", () => {
   // fifteen lines: the last one's ink ends 55.6px over the bar, under two lines,
   // where an older two-line rule still counted the white as a boundary to even out
   const { reply, view, spent } = card(15);
-  assert.equal(reply.style.marginTop, "", "the answer was pushed down off the panel");
-  assert.equal(view.style.marginBottom, "", "the answer's scroller was lifted off the bar");
+  assert.ok(!reply.style.marginTop, "the answer was pushed down off the panel");
+  assert.ok(!view.style.marginBottom, "the answer's scroller was lifted off the bar");
   assert.equal(view.style.marginTop, spent.toFixed(2) + "px", "the remainder is not spent at the head of the scroller");
 });
 
@@ -98,10 +108,37 @@ test("an answer that runs on past the bar keeps its fade on the bar's line at ev
   // raised the fade off the bar's line by as much as it took
   for (const line of [LINE, LINE_LARGE]) {
     const { reply, view, spent } = card(25, line);
-    assert.equal(reply.style.marginTop, "", `the answer was pushed down off the panel on a ${line}px line`);
-    assert.equal(view.style.marginBottom, "", `the answer's scroller was lifted off the bar on a ${line}px line`);
+    assert.ok(!reply.style.marginTop, `the answer was pushed down off the panel on a ${line}px line`);
+    assert.ok(!view.style.marginBottom, `the answer's scroller was lifted off the bar on a ${line}px line`);
     assert.equal(view.style.marginTop, spent.toFixed(2) + "px", `the remainder is not spent at the head of the scroller on a ${line}px line`);
   }
+});
+
+test("the title stands where its head puts it on every page of a card's history, and the air under it moves by half a line at most", () => {
+  // the pages of one card: one with no panel over its answer, and panels one to
+  // six of their 20px lines tall, each with its 18px of air over and under the
+  // words, at both text sizes. the snap writes the scroller's head margin and
+  // nothing else: not the head's padding, not the title's margin, not the answer
+  let held = 0;
+  for (const line of [LINE, LINE_LARGE]) {
+    for (const panelBottom of [null, ...[1, 2, 3, 4, 5, 6].map(n => VIEW.top + 36 + n * 20)]) {
+      const page = panelBottom == null ? "the page with no panel" : `the page with a panel ending at ${panelBottom}px`;
+      const { reply, view, head, title, room, nearer, spent } = card(12, line, panelBottom);
+      assert.deepEqual(head, [], `${page} wrote on the title's head (${head.join(", ")}) on a ${line}px line`);
+      assert.deepEqual(title, [], `${page} wrote on the title (${title.join(", ")}) on a ${line}px line`);
+      assert.deepEqual(Object.keys(reply.style), [], `${page} wrote on the answer on a ${line}px line`);
+      assert.deepEqual(Object.keys(view.style), ["marginTop"], `${page} wrote another measure on the scroller on a ${line}px line`);
+      assert.equal(view.style.marginTop, Math.abs(spent) > 0.5 ? spent.toFixed(2) + "px" : "", `${page} spent its remainder elsewhere on a ${line}px line`);
+      assert.ok(spent <= line / 2, `${page} added ${spent}px of air under the title, more than half a ${line}px line`);
+      // the pull up is a quarter of a line at most, and only where it is held
+      // there does the answer leave its grid, by less than that quarter
+      assert.ok(spent >= -line / 4, `${page} took ${-spent}px of air from under the title, more than a quarter of a ${line}px line`);
+      const phase = ((room - spent) % line + line) % line, off = Math.min(phase, line - phase);
+      if (spent > nearer) held++;
+      assert.ok(off < (spent > nearer ? line / 4 : 1e-6), `${page} stands ${off}px off its line grid on a ${line}px line`);
+    }
+  }
+  assert.ok(held > 0, "no page reached the quarter line the pull up is held to");
 });
 
 test("a message waiting at the foot ends the fade as far above it as the white under the panel, and nothing waiting adds nothing", () => {

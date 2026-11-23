@@ -430,12 +430,11 @@ test("the Mac board's snap fits the answer the same whatever stands in the bubbl
     const view = { style: style(), scrollTop: 0, getBoundingClientRect: rect({ top: 100, height: 500 }) };
     const pendwrap = { getBoundingClientRect: rect({ top: 560 - seat, height: 40 + seat }) };
     const sentwrap = { getBoundingClientRect: rect({ top: 560 - seat, height: seat }) };
-    const head = { style: style() };
-    const el: SentBubbleFixesSnapCard = { box: { classList: { contains: c => c === "sel" }, querySelector: () => head },
+    const el: SentBubbleFixesSnapCard = { box: { classList: { contains: c => c === "sel" } },
       reply, replyview: view, pendwrap, sentwrap, answ: null, answwrap: null, titleEl: { style: style() } };
     const context = vm.createContext({
       FOCUS: true, els: { card: el }, selectedId: "card",
-      sentPanels: () => [], tiltTitleAir: () => {},
+      sentPanels: () => [],
       getComputedStyle: node => ({ lineHeight: "28px", marginBottom: node === view ? "3.5px" : "0px", paddingTop: "0px", font: "18px x" }),
     } satisfies SentBubbleFixesSnapGlobals);
     // the title is fitted to its lines first, by card-logic.js's own fitTitle,

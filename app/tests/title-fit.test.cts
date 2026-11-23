@@ -935,11 +935,9 @@ test("both pages fit the title where its words or its card change, and the RUNBO
   assert.match(mac, /el\.titleEl\.textContent = shown; fitTitle\(el\.titleEl\);/);
   assert.match(mac, /quietStops\(els\[b\.id\]\);\n\s*watchTitle\(els\[b\.id\]\);/);
   assert.match(between(mac, "function pasteIntoTitle(e){", "\n}\n"), /titleRoomAt\(e\.currentTarget, line\)/);
-  // the cut title's air is measured over the words left showing, wherever the
-  // rename has scrolled them
-  const air = between(mac, "function tiltTitleAir(el, first){", "\n}\n");
-  assert.match(air, /title\.style\.maxHeight/);
-  assert.match(air, /q\.bottom > cut\.top && q\.top < cut\.bottom/);
+  // a fitted or cut title stays where its head puts it: nothing slides it in its
+  // head to even out the air round it (answer-gap-snap-unit.test.cts)
+  assert.equal(mac.indexOf("tiltTitleAir"), -1, "the title is slid inside its head again");
   // the phone: a reading that renames it, the card as it shows, the web faces
   assert.match(phone, /el\.titleEl\.textContent = omniCardTitle\(b\.title\);\n\s*fitTitle\(el\.titleEl\);/);
   assert.match(phone, /watchTitle\(card\);\n\s*webFacesLanded\(\)\.then\(\(\) => fitTitle\(titleEl\)\);/);

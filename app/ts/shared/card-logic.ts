@@ -15397,7 +15397,7 @@ function loginRow(opts: LoginRowOptions): LoginRowApi{
 // starts, with one narrow box of squares under it, for all of them: the squares
 // fill one by one by the bytes brought of all there are to bring, and never move
 // back within a run. a copy of an agent that has an older copy on disk is an update
-// (its item says update), and a run of updates only says "Updating Facilitator \u2026"
+// (its item says update), and a run of updates only says "Updating Facilitator"
 // where a first download names its copy; a run with both names its first download
 // (never the update) while one is still to come, and the update's words after.
 // the bar is never still while the work goes on: while the share cannot be told (no
@@ -15433,7 +15433,7 @@ const SETUP_AGAIN_MS = 30000;    // trying again with no new run heard: the boar
 const SETUP_LIGHT_FROM = 0.1;    // the share from which the fill shows, wide enough for its light to be seen moving
 const SETUP_SQUARES = 14;        // the squares of the bar's box, which fill one by one (CSS .su-bar)
 // the line of a run of updates only (an agent that had an older copy): a person never sees "Downloading" for an update
-const SETUP_UPDATING = "Updating Facilitator \u2026";
+const SETUP_UPDATING = "Updating Facilitator";
 const SETUP_TITLE = "The download failed";
 const SETUP_TRYING = "Trying again";
 // why a run failed, in the person's words, {copy} being the copy that failed

@@ -22,22 +22,11 @@ interface BinRestoreIconElement {
   addEventListener(t: string, f: () => unknown): void;
 }
 
-// one line or the whole text of the fake card's answer, as the rectangles a range
-// gives for it (answer-gap-snap-unit.test.cts)
-interface AnswerGapSnapRects {
-  rects: { top: number; bottom: number; height: number }[];
-}
-
-// the window snapCard runs in: the page's globals it reads, and the computed styles,
-// canvas, range and tree walker it asks for (answer-gap-snap-unit.test.cts)
+// the window snapCard runs in: the page's globals it reads, and the computed styles
+// it asks for (answer-gap-snap-unit.test.cts)
 interface AnswerGapSnapSandbox {
   [name: string]: any;
   getComputedStyle: (node: object) => Record<string, string> | undefined;
-  document: {
-    createElement: () => { getContext: () => { measureText: () => Partial<TextMetrics> } };
-    createRange: () => { selectNodeContents(n: AnswerGapSnapRects): void; getClientRects: () => AnswerGapSnapRects["rects"] };
-    createTreeWalker: (root: { text: AnswerGapSnapRects }) => { nextNode: () => AnswerGapSnapRects | null };
-  };
 }
 
 // the Mac board or the phone page as hotkey-pages.cts builds it in a VM, with its real

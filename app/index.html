@@ -869,9 +869,12 @@
   /* the title's own air: one measure over it and the same measure
      under it, neither of them a lot. the measure is the title's own side inset,
      so the title stands off the bar over it and off the answer under it by
-     exactly what it stands off the card's edge by. the snap at the foot of this
-     file spends its remainder in the lower of the two gaps, and tiltTitleAir
-     slides the title inside an unchanged head to put the pair back level */
+     exactly what it stands off the card's edge by. the head's padding is the
+     one thing that places the title, and no script writes it, so the title
+     stands on the same line on every page of every card. the snap at the foot
+     of this file spends its remainder in the lower gap alone, as a margin on
+     the answer's scroller, so the air under the title is this measure, up to
+     half a line of the answer more or a quarter of a line less */
   body.focus .box.sel{--titleair:calc(var(--pad-x)*2/3)}
   body.focus .box.sel .head{
     padding:var(--titleair) 0 0; flex-wrap:wrap; row-gap:var(--sp-xs); flex:none;
@@ -4831,7 +4834,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.104</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADWUlEQVR42u3dMXLCMBCGUZ+IE+cQuR2lQ0WdMUba/fcVX5tY0r4Z4oA5zp/HIU3NJggACQAJAAkACQAJAAkACQAJAAkATei8GACKGeYRCAyI4QdAAAAgAAAQAAAIAAAEAAAy0ADI0AMgAAAQAAAIAAAEAAACAAAB0BmBAQMAAAEAgAw3AAIAAAEAgAAAQAAAIAAAEAAACAAAZNABEAAACID2CAwnAAAIAAAEAAACAAABEP/FGAAAAAEAAABgOAEAQAAAIAMOgAAAQAAAIAAAEAAACAAABAAAAgAAARCDwPAadgAEwJS3PwMAAAAAAAAAAAAAAAAAAAgAAAQAAN8/dAAAKDVvAAAAAAAAAAAAAHXOCwBDDgAAAAAAAAAAAAAAAAAAAAAAd/8n8LUFV6owoAuuGwAAagJYdN0AAAAAAAAkA0j+G6wcgHJIAIi+wQAAAAAAAAAAAAAAwN5PhJUGcD5/33UD8OF1VwUQ95FIAL4M4D/XDgAAUQBuuG4AAAAAAAAAAAAAAADofPvLH8HrAETcDgfgvtuJ026DApAGwD/CAAAAAAAmAfCRSAAAAAAAAAAAAAAAAAAAAAA8q0cjngEFgAAAQAAAIAAAEAAACAAABAAAAgAAAQCBxgKY+NWoBjLnLAAAAICdAE4AAAAAAAAAMOhwAAAAAAAAAAAAAAAAAAAAAGD4IdgyewZFo2EDIAAA+GgT736psfPaALCJAABgEwEAwCYCAIBbjQBE36IFAAAAAAAAAAAAAGAcgB1rXP3znBMAADgnAAAAYMtzgdI3NQHAMXH4VwFILwXAyGwCAABo6cuC1b/TOQIwGgAEAAAgAAAQAAAIAAAEAAACAAAAPLSq4aDZn2AA3rdujwBwuPYIAIdrjwBwuPYIAIdrjwBwuPaoOgBPIQOg1T47GAAAcDAAAOBgAADAwQAAQIWD6XDnKeHuWdc7fAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAw/LlAEx7x4XlCACx945h1AgCAdQIAgHUC4PW/tQKQOxTWDoAhsHYADIG1A2AIrB0AQ2DtABgCawfAEFg7AIbA2gEwBNYOgCGwdgAMgbUDEDII1g6ABIAEgASABIAEgASABIAEgASA1KY/DmL89z3hrD8AAAAASUVORK5CYII=" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.106</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -7215,11 +7218,14 @@ function boxHasSelection(el){
   return false;
 }
 
-// ---- the fade, the snap and the title's air --------------------------------
-// three passes that hold one number between them, and they are the fragile part
+// ---- the fade and the snap ---------------------------------------------------
+// two passes that hold one number between them, and they are the fragile part
 // of the card. the mock ran them over three fixed panes with one fixed answer
 // and no box until a send; here the answer, the card's furniture and the message
 // count all vary, and every difference below is written down where it is made.
+// the title is no part of either. it stands where the head's own padding puts
+// it, and nothing here writes on the head or the title, so it stands on the
+// same line on every page of every card whatever comes under it.
 
 // the strip of the answer that stands below its room, measured off the wrapper
 // and written in whole pixels. it is the one thing both passes below need, so it
@@ -7421,15 +7427,15 @@ if (window.ResizeObserver && document.getElementById("tickets")) new ResizeObser
 // first line down to the 3.5px of clear air above the box's top edge, and that
 // 3.5 is the answer's own margin-bottom read off the sheet rather than typed in
 // here, so the two feet are one measure by construction.
-// the remainder is spent as a margin at the top of the answer, and as the NEARER
-// whole line rather than always the next one down, so the move is at most half a
-// line and the air under the title is disturbed as little as the parity allows.
-// the answer's own foot is no help: the cut is the box's top edge less the clear
-// air, the box is pinned to the card's floor, and the answer scrolls from its own
-// first line, so a margin at the foot moves neither of those.
+// the remainder is spent as a margin at the head of the answer's scroller, the
+// one measure this writes. it stands under the head, so it changes the air
+// under the title and never the title's own place, which is the head's padding
+// alone. the answer's own foot is no help: the cut is the box's top edge less
+// the clear air, the box is pinned to the card's floor, and the answer scrolls
+// from its own first line, so a margin at the foot moves neither of those.
 //
-// three differences from the mock, and all three are the real board being
-// variable where the sheet was fixed.
+// two differences from the mock, and both are the real board being variable
+// where the sheet was fixed.
 // the mock walks every .reply on its page. here that is 259 answers, all but one
 // of them inside a card that is display:none, whose every rect reads zero. so
 // this walks the one card on screen, which is also the only one whose numbers
@@ -7471,24 +7477,17 @@ function snapCard(){
   if (el.replyview && el.replyview.scrollTop > 1) return;
   const r = el.reply;            // the answer prose, a block inside the scroller
   const view = el.replyview;     // the scroller that owns the scroll and the fades
-  const head = el.box.querySelector(".head");
-  // the title's slide is undone before a single measurement is taken, so every
-  // run reads the sheet's own head and not the head the last run left
-  head.style.paddingTop = "";
-  el.titleEl.style.marginBottom = "";
-  r.style.marginTop = "";
-  r.style.marginBottom = "";
+  // the last run's margin is taken off before a single measurement is taken, so
+  // every run reads the sheet's own column and not the one the last run left
   view.style.marginTop = "";
-  view.style.marginBottom = "";
   const cs = getComputedStyle(r);
   const vcs = getComputedStyle(view);
   const line = parseFloat(cs.lineHeight);
   const rect = view.getBoundingClientRect();
   if (!line || !rect.height) return;     // a card that is not laid out yet
-  // an answer with no ink has no line grid to snap to, and pushing an empty box
-  // down by a fraction of a line would only move the title for nothing
-  const first = [...r.children].find(n => n.getBoundingClientRect().height > 2);
-  if (!first) return;
+  // an answer with no ink has no line grid to snap to, so it stands where the
+  // sheet puts it
+  if (![...r.children].some(n => n.getBoundingClientRect().height > 2)) return;
   // the room is the answer's first line down to the cut. the panel above the answer
   // rides inside this same scroller, so the height it holds is room the prose
   // does not have; the run-out at the foot is the scroll's own and no part
@@ -7496,98 +7495,22 @@ function snapCard(){
   const answH = (answ && el.answwrap) ? el.answwrap.getBoundingClientRect().height : 0;
   const room = rect.height - boxBand(view, el.pendwrap, seat) - answH - parseFloat(vcs.paddingTop || 0);
   const rem = room % line;
-  // the remainder is spent as air at the head of the scroller, and it goes to
-  // the NEARER whole line, so the air under the title is disturbed by at most
-  // half a line either way. it is never spent at the foot: a scroller lifted off
-  // the bar lifts the fade with it, and the answer then dissolves up to a line
-  // above the bar's line with empty white under it. the answered panel rides at
-  // the head of this same scroller, so it moves with the answer, and the white
-  // between the two is the same on every card
-  const s = rem > line / 2 ? rem - line : rem;
+  // the remainder goes to the NEARER whole line, so the air under the title is
+  // the sheet's own, up to half a line more or a quarter of a line less, and it
+  // changes from page to page only with the height of the panel over the answer.
+  // it is never spent at the foot: a scroller lifted off the bar lifts the fade
+  // with it, and the answer then dissolves up to a line above the bar's line
+  // with empty white under it. the answered panel rides at the head of this
+  // same scroller, so it moves with the answer, and the white between the two
+  // is the same on every card.
+  // the pull up is held to a quarter of a line, the nearest the panel ever came
+  // to the title when the title slid to even out its two gaps: a full half line
+  // stood the panel's grey a few pixels under a title's descenders. a remainder
+  // past that quarter leaves the line grid by a quarter of a line at most, and
+  // the answer's last line runs that far under the cut, at the foot of the ramp
+  // where its ink has already faded to nothing
+  const s = Math.max(rem > line / 2 ? rem - line : rem, -line / 4);
   if (Math.abs(s) > 0.5) view.style.marginTop = s.toFixed(2) + "px";
-  // the answer has moved, so the title's two gaps are no longer a pair. this
-  // runs from inside the snap and not beside it, so the two can never be a
-  // frame apart
-  tiltTitleAir(el, first);
-}
-
-// the card gives the title one measure of air over it and the same measure under
-// it, and the snap above has just spent its remainder in the lower of the two.
-// this puts the pair back level by sliding the title itself, and nothing else.
-// the slide is taken entirely inside the head: half comes off the head's own
-// padding and the same half goes onto the title's bottom margin, so the head's
-// height is the number it always was. that matters more than it looks: the head
-// is the one thing standing over the answer in the column, so a head that does
-// not change height is an answer that does not move, an unchanged room for the
-// snap to measure, an unchanged remainder, and a fade that cannot be touched by
-// anything written here. it also means this can never argue with itself, since
-// nothing it writes can change what it read.
-// the gaps are read off the type's own boxes and not off the elements'. a Range
-// over the words hands back the line's content box, which is where the letters
-// live; the element box is not. the two ways of measuring disagree by about
-// three and a half pixels and only one of them is white the reader can see.
-// the mock always finds a <p> under the answer. here fmt writes lists, quotes
-// and fenced blocks too, so the first line of ink is taken off whatever the
-// first laid-out child turns out to be
-function tiltTitleAir(el, first){
-  const head = el.box.querySelector(".head"), title = el.titleEl,
-        bar = el.topbar, reply = el.reply;
-  if (!head || !title || !bar || !first) return;
-  // the card's own padding, which is what stands here: the pass this is called
-  // from wound the last slide back before it measured anything
-  const hp = parseFloat(getComputedStyle(head).paddingTop);
-  const rg = document.createRange();
-  rg.selectNodeContents(title);
-  let t = rg.getBoundingClientRect();
-  if (!t.height) return;
-  // a title cut at the foot of its second line (fitTitle, card-logic.js) is
-  // measured over the words left showing, not the hidden ones under it or, while
-  // it is renamed and scrolled to the caret, over it
-  if (title.style.maxHeight){
-    const cut = title.getBoundingClientRect();
-    const shown = [...rg.getClientRects()].filter(q => q.height > 0 && q.bottom > cut.top && q.top < cut.bottom);
-    if (shown.length) t = { top: Math.max(cut.top, Math.min(...shown.map(q => q.top))),
-                            bottom: Math.min(cut.bottom, Math.max(...shown.map(q => q.bottom))) };
-  }
-  const over = t.top - bar.getBoundingClientRect().bottom;
-  // what stands under the title. on a card carrying the answered panel over its
-  // answer it is that panel, and a panel is not type: its own top edge is where
-  // the white under the title ends, so the edge is what the gap is measured to.
-  // measuring past it to the answer's first line would count the whole panel as
-  // air under the title and slide the title down by half of it.
-  // with no panel it is the answer's own first line, measured off the type's box
-  // and not the element's exactly as it always was, and its scrollTop is added
-  // back because the rect says where that line is now while what this needs is
-  // where it is with the answer at its own top, which is the state every moment
-  // below is read in
-  // the panel and the first line both ride in the scroller, so the scroll is
-  // added back to read where each stands with the answer at its own top, which is
-  // the state every measure here is taken in
-  let under;
-  if (el.answ && el.answwrap){
-    under = el.answwrap.getBoundingClientRect().top + el.replyview.scrollTop - t.bottom;
-  } else {
-    rg.selectNodeContents(first);
-    const lines = rg.getClientRects();
-    let a = null;
-    for (let i = 0; i < lines.length && !a; i++) if (lines[i].height > 2) a = lines[i];
-    if (!a) return;
-    under = a.top + el.replyview.scrollTop - t.bottom;
-  }
-  const tilt = (under - over) / 2;
-  if (!isFinite(tilt) || Math.abs(tilt) < 0.02) return;
-  // both halves are written on the sixty fourth of a pixel the engine lays out
-  // on, and that is not tidiness either. chrome cuts every length down to that
-  // grid rather than rounding it, so two numbers asked for off the grid come
-  // back a unit short of the one they were cut from, and a head one unit shorter
-  // is an answer one unit higher, which is a whole line re-drawn a device pixel
-  // off. asked for on the grid, the padding and the margin add back to exactly
-  // the sixty fourths the padding alone stood on
-  const GRID = 64;
-  const whole = Math.floor(hp * GRID);
-  const pad = Math.floor((hp + tilt) * GRID);
-  head.style.paddingTop = (pad / GRID) + "px";
-  title.style.marginBottom = ((whole - pad) / GRID) + "px";
 }
 
 // fmt and replyFull are shared with the phone page in card-logic.js; the short
