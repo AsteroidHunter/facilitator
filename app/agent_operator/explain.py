@@ -12,7 +12,10 @@ Nothing shortens the answer; `result` from the JSON is used whole.
 
 At most MAX_RUNNING calls run at once, a call is killed by its own pid after CALL_SECONDS,
 and the same step asked again (or while its call is still running) costs no second call.
-A failure's log line names what went wrong, never the command."""
+The system prompt goes to each call as its own argument (--system-prompt), so calls running
+at once share no file. An answer counts only when Claude Haiku 5.5 wrote it (the answer's
+modelUsage): a plan or organization that does not offer Haiku may get another model, and
+that is no text, as a failure is. A failure's log line names what went wrong, never the command."""
 
 import collections
 import hashlib
@@ -46,9 +49,10 @@ def prompt_text(board, path=PROMPT_FILE):
 
 
 def message(step, folder, home):
-    """The one message the call gets: the step's tool, masked command, note and reason, then
-    the project and home folders."""
-    lines = ["Tool: %s" % (step.get("tool") or "Bash"), "Command:", str(step.get("command") or "")]
+    """The one message the call gets: the step's tool (left out when it is not known),
+    masked command, note and reason, then the project and home folders."""
+    lines = ["Tool: %s" % step["tool"]] if step.get("tool") else []
+    lines += ["Command:", str(step.get("command") or "")]
     if step.get("cut"):
         lines.append(CUT_LINE)
     if step.get("name"):
@@ -60,14 +64,28 @@ def message(step, folder, home):
 
 
 def answer_of(out):
-    """The text of Claude Code's JSON answer, or None: an error, unreadable output or an empty text."""
+    """Claude Code's JSON answer as (text, models). text is None for an error, unreadable
+    output or an empty text. models are the models that wrote output for it, from the
+    answer's modelUsage (names in the order given; one with no readable count counts as a
+    writer), empty when the answer has none."""
     try:
         said = json.loads(out.decode("utf-8", "replace") if isinstance(out, bytes) else out)
     except ValueError:
-        return None
-    if not isinstance(said, dict) or said.get("is_error") or not isinstance(said.get("result"), str):
-        return None
-    return said["result"].strip() or None
+        return None, []
+    if not isinstance(said, dict):
+        return None, []
+    used = said.get("modelUsage")
+    models = [str(name) for name, count in used.items()
+              if not (isinstance(count, dict) and count.get("outputTokens") == 0)] if isinstance(used, dict) else []
+    if said.get("is_error") or not isinstance(said.get("result"), str):
+        return None, models
+    return said["result"].strip() or None, models
+
+
+def from_haiku(models):
+    """Whether the answer was written by Claude Haiku 5.5 alone."""
+    return bool(models) and all(name == MODEL or name.startswith(MODEL + "[") or name.startswith(MODEL + "-")
+                                for name in models)
 
 
 class Job:
@@ -173,10 +191,8 @@ class Explainer:
             return None
         empty = self.folder / "empty"
         empty.mkdir(parents=True, exist_ok=True)
-        prompt = self.folder / ("prompt-%s.txt" % self.prompt_hash())
-        prompt.write_text(prompt_text(self.board, self.prompt), encoding="utf-8")
         try:
-            proc = subprocess.Popen([self.program, *FLAGS, "--system-prompt-file", str(prompt)],
+            proc = subprocess.Popen([self.program, *FLAGS, "--system-prompt", prompt_text(self.board, self.prompt)],
                                     env=acp.clean_environment(None, self._environ), cwd=str(empty),
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                     start_new_session=True)
@@ -189,9 +205,14 @@ class Explainer:
             self._kill(proc)
             self.note("explanation failed: no answer within %d seconds" % self.seconds)
             return None
-        text = answer_of(out)
+        text, models = answer_of(out)
         if text is None:
             self.note("explanation failed: no usable answer (exit %s)" % proc.returncode)
+            return None
+        if not from_haiku(models):
+            self.note("explanation dropped: the answer came from %s, not %s" % (
+                ", ".join(name[:60] for name in models[:3]) or "an unnamed model", MODEL))
+            return None
         return text
 
     def _kill(self, proc):
