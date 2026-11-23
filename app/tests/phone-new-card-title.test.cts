@@ -35,7 +35,7 @@ function catcher() {
   };
   const context: { document: PhoneNewCardTitleCatcherDocument; api?: PhoneNewCardTitleCatcherApi } = { document };
   vm.runInNewContext(
-    between("const titleCatch =", "// one press, one card") +
+    between("const titleCatch =", "// a new card opens on the press") +
     "\nthis.api = { catchTitle, letGoTitleCatch, handOffTitleCatch };", context);
   return { ...context.api!, input, document, body, calls };
 }
@@ -89,13 +89,15 @@ test("the plus's own tap does the focus, with nothing deferred", () => {
     assert.equal(body.includes(later), false, `createCard defers with ${later}`);
   }
   // the card is minted first, so a refused card does not raise a keyboard, then
-  // the focus, then the request goes out
+  // the focus, then the card opens, then the request goes out
   const focusAt = body.lastIndexOf("catchTitle();");
   assert.ok(body.indexOf('mintOp("create"') < focusAt);
-  assert.ok(focusAt < body.indexOf('runOps("create")'));
-  // a second press while the card is on its way takes the keyboard up again too
-  const pending = body.slice(body.indexOf("if (pendingCreate())"), body.indexOf('const op = mintOp("create"'));
-  assert.match(pending, /catchTitle\(\)/);
+  assert.ok(focusAt < body.indexOf("apply(lastState)"));
+  assert.ok(body.indexOf("apply(lastState)") < body.indexOf("runOps(laneOf(op))"));
+  // every press makes its own card: a second press while the first is on its way takes the keyboard up again
+  // for its own card, and only a key held down makes no second one
+  assert.doesNotMatch(body, /pendingCreate/);
+  assert.match(body, /\.repeat/);
   // it is the click of the plus, the tap itself, which makes the card once the row is still
   // (dockStill, the plus takes no tap while the row is coming back)
   assert.match(PHONE, /getElementById\("tikadd"\)\.addEventListener\("click", e => \{ if \(dockStill\(\)\) createCard\(e\); \}\)/);
@@ -107,7 +109,7 @@ test("the focus moves to the name once the card is drawn, and is let go on every
   assert.match(fail.slice(fail.indexOf('op.kind === "create"')), /letGoTitleCatch\(\)/);
   const unsure = between("function markUnsure(", "\n}\n");
   assert.match(unsure.slice(unsure.indexOf('op.kind === "create"')), /letGoTitleCatch\(\)/);
-  assert.match(between("function landCreate(", "\n}\n"), /if \(!result\.id\)\{ letGoTitleCatch\(\); return; \}/);
+  assert.match(between("function landCreate(", "\n}\n"), /if \(!result\.id\)\{ letGoTitleCatch\(\);/);
 });
 
 test("the catcher is a real, painted, untouchable text field", () => {

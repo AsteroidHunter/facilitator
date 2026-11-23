@@ -4230,7 +4230,6 @@ function dropCreate(stand){
     if (lastState){ lastState.boxes = lastState.boxes.filter(b => b.id !== stand); apply(lastState); }
   }, 0);
 }
-standHooks.drop = dropCreate;
 // a confirmed new card: the stand-in the page drew at the press is made the board's in the same card
 // and the same ticket, with nothing in it lost (landStand), or, for a card the page does not hold
 // (asked for before a reload, or no reading yet), drawn from the answer, which carries the card,
@@ -8198,6 +8197,7 @@ outboxLoad().then(() => {
   for (const op of ops)
     if (op.kind === "send" && op.waitFiles && !outboxOf(op.id)) outboxLost(op.id, op.box, op.text);
 });
+standHooks.drop = dropCreate;   // a card left empty before the board made it is dropped here
 drawCreatePending();
 poll();
 // the board is asked for first; the phone's launch image is painted for the NEXT

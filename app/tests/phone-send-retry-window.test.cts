@@ -43,13 +43,15 @@ function phone(kept: PhoneSendRetryKeptOp[] = [], macHost = false) {
     // a send waiting on its files has its own record (card-logic.js: outboxOf, outboxAct); none here
     outboxOf: () => null, outboxAct: () => false, outboxDone() {}, sentCurseFree: () => null, sentRefsFor: () => null,
     phoneEnterAgain: null, clearPhoneEnterAgain() {}, letGoTitleCatch() {}, drawerNote() {},
-    lastRev: null, poll() {},
+    lastRev: null, poll() {}, lastState: null, renderTickets() {},
     sendHoldPress() {}, sendHoldDone() {},   // the card's grey while a send is out, which send-grey-hold.test.cts runs
     macHost,   // false on the phone itself; true in the Mac's narrow window, whose sends say so (&device=mac-narrow)
     els: { 1: { sentItems: [] } },
   } satisfies PhoneSendRetrySandbox) as PhoneSendRetryContext;
   vm.runInContext(line(LOGIC, "const RETRY_MIN_MS") + block(LOGIC, "function backoffMs(") +
-    line(LOGIC, "const OP_CERTAIN_MS") + line(LOGIC, "const OP_TRY_MS") + block(LOGIC, "function newOpId("), ctx);
+    line(LOGIC, "const OP_CERTAIN_MS") + line(LOGIC, "const OP_TRY_MS") + block(LOGIC, "function newOpId(") +
+    // a new card is drawn from a stand-in the page makes at the press
+    between(LOGIC, "// ---- a card made before the board has it", "// The card on screen stands raised"), ctx);
   vm.runInContext(block(PHONE, "function sentOf(") + block(PHONE, "function opBadge(") +
     between(PHONE, "function resendOp(", "// a new answer that waited"), ctx);
   vm.runInContext(between(PHONE, 'const OPS_KEY = "pendops";', "// ---- sending and making"), ctx);
@@ -264,26 +266,27 @@ test("a create kept under owner by an earlier page loads as project and is kept 
   assert.deepEqual(p.stored(), saved);
 });
 
-test("after a reload stops a new card's old request, the next press on the plus makes a card", async () => {
+test("after a reload a new card's old request is sent again under its own id, and the next press makes another card", async () => {
   const p = phone([{ id: "kept-create", kind: "create", project: "facilitator", src: "phone-plus", box: "",
     text: "", ts: 1_800_000_000_000 - 2 * MINUTE, tries: 1, waiting: true, asked: 0, state: "pending" }]);
   Object.assign(p.ctx, { homeOpen: false, activeProject: "facilitator", createSource: () => "phone-plus" });
   const made: string[] = [];
   p.ctx.landCreate = (op: { id: string }) => made.push(op.id);
+  p.answerWith(() => ({ ok: true, status: 200, json: async () => ({ ok: true, id: "m9" }) }));
   p.ctx.loadOps();
   p.ctx.wakeOps();
   await p.settle();
-  assert.equal(p.ops()[0].state, "unsure");
-  assert.equal(p.sent.length, 0);
-  p.answerWith(() => ({ ok: true, status: 200, json: async () => ({ ok: true, id: "m9" }) }));
+  assert.equal(p.sent.length, 1, "the kept card's request was not sent again after the reload");
+  assert.equal(opOf(p.sent[0].url), "kept-create");
+  assert.deepEqual(made, ["kept-create"]);
   const press = p.ctx.mintOp("create", { project: "facilitator", src: "phone-plus" });
   press.fresh = true;
-  p.ctx.runOps("create");
+  p.ctx.runOps("create:" + press.id);
   await p.settle();
-  assert.equal(p.sent.length, 1, "the press made no request");
-  assert.match(p.sent[0].url, /^\/create\?/);
-  assert.equal(opOf(p.sent[0].url), press.id);
-  assert.deepEqual(made, [press.id]);
+  assert.equal(p.sent.length, 2, "the press made no request");
+  assert.match(p.sent[1].url, /^\/create\?/);
+  assert.equal(opOf(p.sent[1].url), press.id);
+  assert.deepEqual(made, ["kept-create", press.id]);
 });
 
 // ---- a send waiting on its files (card-logic.js: outboxStart; m.html: letFilesGo) ----------

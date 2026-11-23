@@ -215,10 +215,16 @@ test("both pages leave at each move off a card and note each card they make by h
     assert.match(source, /addEventListener\("pagehide", e => \{ if \(!e\.persisted\) handMadeMoved\(true\); \}\)/, `${name} pagehide`);
     assert.match(source, /handMadeView = \{\s*shown: /, `${name} says what is on screen`);
   }
-  assert.match(body(board, "async function newCard(project, how){", "\n}\n"), /handMadeNote\(r\.id\)/);
+  // a new card is noted at the press, under its stand-in's id, and again under the board's at landing
+  assert.match(body(board, "async function newCard(project, how){", "\n}\n"), /handMadeNote\(rec\.id\)/);
+  assert.match(body(board, "function macCreateLanded(", "\n}\n"), /handMadeNote\(real\)/);
+  assert.match(board, /standHooks\.drop = macDropCreate;/);
   assert.match(body(board, "async function miniCreate(){", "\n}\n"), /handMadeNote\(r\.id\)/);
   assert.match(body(board, "function miniStep(", "\nlet miniEditPending"), /handMadeMoved\(\)/);
-  assert.match(body(phone, "function landCreate(op, result){", "\n}\n"), /handMadeNote\(result\.id\)/);
+  assert.match(body(phone, "function createCard(e){", "\n}\n"), /handMadeNote\(rec\.id\)/);
+  assert.match(body(phone, "function landStand(op, rec, result){", "\n}\n"), /handMadeNote\(real\)/);
+  assert.match(body(phone, "function landFresh(op, result){", "\n}\n"), /handMadeNote\(result\.id\)/);
+  assert.match(phone, /standHooks\.drop = dropCreate;/);
   // the phone put in the background is not a leave: nothing on either page listens for it
   for (const source of [board, phone]) assert.doesNotMatch(source, /handMadeMoved\("hidden"\)|visibilitychange[^\n]*handMadeMoved/);
   // a name being typed is reported as typing in the box is, so another device's page sees it
