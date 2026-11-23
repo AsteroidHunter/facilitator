@@ -42,7 +42,7 @@ interface Draft { text: string; files: unknown[] }
 // card-logic.js's stand-in block with the page's own names as doubles. storage is the browser's, which
 // a reload keeps; a new page on the same storage is a reload
 function logicPage(storage = new Map<string, string>()) {
-  const sent: Sent[] = [], did: string[] = [], dropped: string[] = [];
+  const sent: Sent[] = [], did: string[] = [], dropped: string[] = [], later: (() => void)[] = [];
   const drafts = new Map<string, Draft>();
   const sandbox: Record<string, unknown> = {
     localStorage: { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => storage.set(k, v),
@@ -60,12 +60,13 @@ function logicPage(storage = new Map<string, string>()) {
     setPin: (id: string, want: boolean) => did.push("pin " + id + " " + want),
     poll: () => undefined,
     sentBadge: () => ({}), SENT_RETRY: "", h: () => ({}), Response,
+    setTimeout: (fn: () => void) => { later.push(fn); return 0; },
   };
   sandbox["window"] = sandbox;   // the gate wraps window.fetch, which is fetch
   const ctx = vm.createContext(sandbox);
   vm.runInContext(STAND, ctx);
   run<{ drop?: (stand: string) => unknown }>(ctx, "standHooks").drop = (stand: string) => dropped.push(stand);
-  return { ctx, sent, did, dropped, drafts, storage,
+  return { ctx, sent, did, dropped, drafts, storage, later,
     fetch: (url: string, init?: Sent["init"]) => run<(u: string, i?: Sent["init"]) => Promise<Response>>(ctx, "window.fetch")(url, init),
     kept: (stand: string) => plain(run<Kept>(ctx, `standKept(${JSON.stringify(stand)})`)),
   };
@@ -135,13 +136,26 @@ test("a Done, a pin and a flag pressed on a card the board has not made are kept
   // a reload keeps what was pressed
   const again = logicPage(p.storage);
   assert.equal(again.kept("p~op4").later?.length, 3);
-  run(again.ctx, `standLanded(${stand}, "m42")`);
+  run(again.ctx, `standReplay("m42", standLanded(${stand}, "m42"))`);
   assert.deepEqual(again.did.sort(), ["close m42", "flag m42 park false", "pin m42 true"]);
   assert.deepEqual(again.kept("p~op4"), {}, "what was pressed is kept after it was done");
   // once made, the stand-in's id is the board's and nothing is held any more
   assert.equal(run(again.ctx, `standHold(${stand}, "close", [])`), false);
   assert.equal(run(again.ctx, `standReal(${stand})`), "m42");
   assert.equal(run(again.ctx, `standReal("m9")`), "m9");
+});
+
+test("a Done pressed early waits for the messages typed to the card, then closes the card the board made", () => {
+  const p = logicPage();
+  let going = true;
+  run<{ busy?: (real: string) => boolean }>(p.ctx, "standHooks").busy = () => going;
+  run(p.ctx, `standHold("p~op9", "close", [])`);
+  run(p.ctx, `standReplay("m70", standLanded("p~op9", "m70"))`);
+  assert.deepEqual(p.did, [], "the card was closed while its messages were still going up");
+  assert.equal(p.later.length, 1, "nothing waits to try again");
+  going = false;
+  p.later.shift()?.();
+  assert.deepEqual(p.did, ["close m70"]);
 });
 
 test("Done, pin and flags enter through the stand-in's holds, so none of them can fail on the way", () => {

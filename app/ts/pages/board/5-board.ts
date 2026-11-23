@@ -3199,6 +3199,9 @@ function macStandBox(op: MacCreate){
   let rec = macStands.get(op.id);
   if (!rec){ rec = standRecord(op.project, op.id, op.ts) as unknown as BoardBox; macStands.set(op.id, rec); }
   (rec as HostBox).standIn = op.state === "pending" ? "pending" : "failed";
+  // the list is narrowed to the open workspace (poolScope): the card stands in the one that is open
+  const open = lastState && op.project === activeProject ? curWs(lastState) : null;
+  if (open && rec.ws === undefined) rec.ws = open.id;
   return rec;
 }
 // the cards the board is making, after the last card of their project's open section, as the board
@@ -3281,6 +3284,13 @@ function macDropCreate(stand: string){
   }, 0);
 }
 standHooks.drop = macDropCreate;
+// the name typed in a card the board has not made yet is on its ticket, as the board's own title will be
+standHooks.named = (stand, name) => {
+  const op = macCreateOf(stand), rec = op && macStands.get(op.id);
+  if (!rec || rec.title === name) return;
+  rec.title = name;
+  if (lastState) renderCarousel(lastState);
+};
 // the board made the card: the stand-in is the board's card where it stands. the record takes what the
 // board made (its id, its place), the card and its outline entry are renamed, and what was typed, the
 // name typed and the messages waiting for it go with it
@@ -3306,7 +3316,7 @@ function macCreateLanded(op: MacCreate, result: OpResult){
   handMade.delete(stand);
   handMadeNote(real);
   if (typed) handMadeTyped(real);
-  standLanded(stand, real);
+  const later = standLanded(stand, real);
   // a reading that came before the answer already brought the board's own copy: the stand-in is the card
   const twin = els[real];
   if (twin && twin !== els[stand]){
@@ -3333,6 +3343,8 @@ function macCreateLanded(op: MacCreate, result: OpResult){
   // what was typed to a card not made yet goes up now (the gate sends the stand-in's id on as the board's)
   if (lastState) apply(lastState);
   handMadeMoved();
+  // a Done, a pin or a flag pressed while the card was on its way is done to it now
+  standReplay(real, later);
   poll();
 }
 // a reload sends the cards still to be made again, once the first reading is drawn

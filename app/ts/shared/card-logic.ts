@@ -1348,8 +1348,10 @@ const STAND_KEY = "standkept";
 function standId(op: string){ return STAND_PREFIX + op; }
 function isStandIn(id: string | null | undefined){ return typeof id === "string" && id.startsWith(STAND_PREFIX); }
 const standMade = new Map<string, string>();               // stand-in id -> the board's id, once the board has made the card
-// the page that draws the stand-ins says what dropping one means (it leaves the lane of retries)
-const standHooks: { drop?: (stand: string) => void } = {};
+// the page that draws the stand-ins says what dropping one means (it leaves the lane of retries), and
+// draws the name typed in one on its ticket, and says whether messages typed to the card are still going
+// up (a Done pressed early waits for them: the board takes a close of a card with no message as a card never used)
+const standHooks: StandHooks = {};
 function standKeptAll(): Record<string, StandKept>{
   try {
     const all: unknown = JSON.parse(localStorage.getItem(STAND_KEY) || "{}");
@@ -1406,6 +1408,7 @@ function standGate(real: typeof fetch): typeof fetch{
     if (route === "/title"){
       const name = init && typeof init.body === "string" ? init.body : "";
       standKeep(stand, kept => { kept.name = name; });
+      if (name && standHooks.named) standHooks.named(stand, name);   // its ticket shows the name at once
       return Promise.resolve(standOk());
     }
     // a card left empty is dropped on the device: it never reaches the board
@@ -1421,7 +1424,9 @@ function standGate(real: typeof fetch): typeof fetch{
 }
 if (typeof window !== "undefined" && typeof window.fetch === "function") window.fetch = standGate(window.fetch.bind(window));
 // the board made the card: the stand-in's id now means the board's, the typed words are kept under
-// it, a name typed before the answer goes up now, and what was pressed on it is done to it
+// it, and a name typed before the answer goes up now. what was pressed on it (a Done, a pin, a flag)
+// is handed back for the page to do once the card's record and rows carry the board's id
+// (standReplay): the presses go through the page's own functions, which read the card from its record
 function standLanded(stand: string, real: string){
   standMade.set(stand, real);
   const kept = draftOf(stand);
@@ -1436,7 +1441,12 @@ function standLanded(stand: string, real: string){
     fetch("/title?box=" + encodeURIComponent(real), later.name ? { method: "POST", body: later.name } : { method: "POST" })
       .then(() => poll()).catch(() => {});
   }
-  for (const l of later.later || []){
+  return later.later || [];
+}
+function standReplay(real: string, later: StandLater[]){
+  // messages typed to the card before it was made go up first, so a Done finds the card as it was left
+  if (later.length && standHooks.busy && standHooks.busy(real)){ setTimeout(() => standReplay(real, later), 300); return; }
+  for (const l of later){
     if (l.kind === "close") closeCardNow(real, card => fetch(closeCardUrl(card), { method: "POST" }));
     else if (l.kind === "flag") setFlag(real, String(l.args[0]), !!l.args[1]);
     else setPin(real, !!l.args[1]);

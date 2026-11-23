@@ -1501,6 +1501,13 @@ function standRedraw(op: PhoneOpOf<"create">){
   standBox(op);
   if (lastState) renderTickets(lastState);
 }
+// the name typed in a card the board has not made yet is on its ticket, as the board's own title will be
+function standNamed(stand: string, name: string){
+  const op = createOf(stand), rec = op && standBoxes.get(op.id);
+  if (!rec || rec.title === name) return;
+  rec.title = name;
+  if (lastState) renderTickets(lastState);
+}
 // the reader left the card with nothing in it before the board had made it (handMadeLeave asks the
 // board to discard, and the gate hands it here): it is dropped on this device. a request already
 // out may still reach the board, so the operation stays, marked, and is discarded the moment the
@@ -1571,7 +1578,7 @@ function landStand(op: PhoneOp, rec: PhoneBox, result: OpResult){
   handMade.delete(stand);
   handMadeNote(real);
   if (typed) handMadeTyped(real);
-  standLanded(stand, real);
+  const later = standLanded(stand, real);
   // a reading that came before the answer already brought the board's own copy: the stand-in is the card
   if (els[real] && els[real] !== els[stand]) dropCard(real, true);
   if (lastState) lastState.boxes = lastState.boxes.filter(b => b === rec || b.id !== real);
@@ -1602,6 +1609,8 @@ function landStand(op: PhoneOp, rec: PhoneBox, result: OpResult){
   }
   saveOps();
   for (const lane of lanes) runOps(lane);
+  // a Done, a pin or a flag pressed while the card was on its way is done to it now
+  standReplay(real, later);
 }
 // the words of a message the board refused, or could not be reached for, go
 // back in the typing row; after what is already there, never over it
@@ -5491,6 +5500,8 @@ outboxLoad().then(() => {
     if (op.kind === "send" && op.waitFiles && !outboxOf(op.id)) outboxLost(op.id, op.box, op.text);
 });
 standHooks.drop = dropCreate;   // a card left empty before the board made it is dropped here
+standHooks.named = standNamed;   // and the name typed in one is on its ticket
+standHooks.busy = real => ops.some(o => o.kind === "send" && o.box === real && o.state === "pending");   // messages typed to it are still going up
 drawCreatePending();
 poll();
 // the board is asked for first; the phone's launch image is painted for the NEXT

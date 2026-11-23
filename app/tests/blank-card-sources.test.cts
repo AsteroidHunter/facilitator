@@ -1,11 +1,12 @@
 // The three ways a card was made that nobody meant, each stopped where it starts.
 //
 // 1. The phone saved a new card's request that failed to get through and sent it
-//    again later, on the project it was pressed on, after the reader had reloaded
-//    the page or moved to another project. Now it is sent again only while it is
-//    the press that made it (this page, this project, under 15 seconds old);
-//    otherwise it is kept as unsure, nothing more is sent for it, and the board's
-//    receipt settles it. A message keeps its retries exactly as before.
+//    again later, after the reader had reloaded the page or moved to another
+//    project, so a card could land that nobody was looking at. Since the instant new card, it
+//    is on screen from the press, so its request is kept and sent again like a
+//    message (fifteen minutes, then unsure with an arrow), whatever project is open
+//    and across a reload, and the card the reader left empty is dropped on the
+//    device (new-card-instant.test.cts). A message keeps its retries exactly as before.
 // 2. The plus on the phone's bottom row took a tap while the row was still coming
 //    back after the keyboard went down. Now it takes none until the row has been
 //    in one place for DOCK_STILL_MS.
