@@ -177,7 +177,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "61"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "62"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on, and asks it to move a
                                 # worker from operator_link.WORKER_MOVE_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
@@ -884,7 +884,13 @@ def start(rec, quiet=False):
     replaced, so the board's restart, which starts the operator, brings in this
     one: at once when none of its agents is in the middle of a turn, and
     otherwise left running, with a process of its own (succeed) waiting to
-    replace it once none is, since replacing it ends its agents' turns."""
+    replace it once none is, since replacing it ends its agents' turns. A replacement
+    already waiting is ended first, so the one started now has the code on disk, not
+    the code the waiting one loaded when an earlier restart started it."""
+    waiting = holder(rec, "successor")
+    if rec.get("mac") and waiting and waiting > 0:
+        note(rec, "ending a waiting replacement (pid %d) so a fresh one starts on the current code" % waiting)
+        end(rec, waiting, "successor")
     pid = holder(rec)
     if pid and pid > 0 and rec.get("mac") and outdated(rec, pid):
         busy = [] if before_own_node(rec, pid) else at_work(rec, pid)

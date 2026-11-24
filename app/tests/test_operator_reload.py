@@ -1014,6 +1014,22 @@ except KeyboardInterrupt:
 """
 
 
+# a replacement (succeed) that loaded code of an old version, as one started by an earlier restart did
+LAUNCH_WAITING = """
+import signal, sys
+from pathlib import Path
+sys.path.insert(0, %(agent)r)
+import agent_operator
+agent_operator.FOLDER = Path(%(folder)r)
+agent_operator.VERSION = %(version)r
+signal.signal(signal.SIGTERM, agent_operator.terminated)
+try:
+    agent_operator.succeed(agent_operator.record())
+except KeyboardInterrupt:
+    pass
+"""
+
+
 # an operator one version after the build under test: it is outdated, and it ran its own agents, so it is
 # replaced only once none of them is at work. An operator before FIRST_OWN_NODE kept its agents in the
 # app's host and is replaced at once
@@ -1095,10 +1111,12 @@ class Version(unittest.TestCase):
         time.sleep(agent_operator.SUCCEED_POLL * 2 + 1)
         self.assertEqual(agent_operator.holder(self.rec), old)            # still the old one, mid-turn
         self.assertTrue(agent_operator.outdated(self.rec, old))
-        # a second start does not set up a second wait
+        # a second start ends the waiting replacement and sets up a fresh one in its place
         waiting = agent_operator.holder(self.rec, "successor")
         self.quietly(agent_operator.start, self.rec, quiet=True)
-        self.assertEqual(agent_operator.holder(self.rec, "successor"), waiting)
+        self.assertTrue(until(lambda: _gone(waiting), 10), "the waiting replacement was kept")
+        self.assertTrue(until(lambda: agent_operator.holder(self.rec, "successor") not in (None, waiting), 10),
+                        "no fresh replacement waits")
         # the agent's turn ends
         self.record_with([])
         self.assertTrue(until(lambda: agent_operator.holder(self.rec) not in (None, old) and
@@ -1112,6 +1130,28 @@ class Version(unittest.TestCase):
         log = (self.folder / "operator.log").read_text()
         self.assertIn("deferring replacement of outdated operator (pid %d): 1 agent(s) at work" % old, log)
         self.assertIn("replacing outdated operator (pid %d): none of its agents is at work" % old, log)
+
+    def test_a_restart_ends_a_waiting_replacement_of_old_code_and_the_operator_that_takes_over_is_current(self):
+        import subprocess
+        old = self.old_operator(version=str(int(agent_operator.VERSION) - 1))
+        self.record_with(["m1"])
+        script = LAUNCH_WAITING % {"agent": str(HERE.parent / "agent_operator"), "folder": str(self.folder),
+                                   "version": "1"}
+        proc = subprocess.Popen([sys.executable, "-B", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.procs.append(proc)
+        self.assertTrue(until(lambda: agent_operator.holder(self.rec, "successor"), 20), "no replacement waits")
+        stale = agent_operator.holder(self.rec, "successor")
+        self.quietly(agent_operator.start, self.rec, quiet=True)
+        self.assertTrue(until(lambda: _gone(stale), 10), "the waiting replacement of old code was kept")
+        self.assertTrue(until(lambda: agent_operator.holder(self.rec, "successor") not in (None, stale), 10),
+                        "no fresh replacement waits")
+        self.assertEqual(agent_operator.holder(self.rec), old)
+        self.record_with([])
+        self.assertTrue(until(lambda: agent_operator.holder(self.rec) not in (None, old) and
+                              agent_operator.read_state(self.rec).get("version") == agent_operator.VERSION, 40),
+                        "the operator that took over is not of the current version")
+        self.assertTrue(until(lambda: _gone(old), 10))
+        self.assertIn("ending a waiting replacement (pid %d)" % stale, (self.folder / "operator.log").read_text())
 
     def test_it_waits_while_an_agent_writes_its_handoff_note_and_replaces_it_after(self):
         old = self.old_operator()
