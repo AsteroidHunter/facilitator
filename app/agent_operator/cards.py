@@ -92,13 +92,19 @@ A request the agent makes for the person's OK is asked on a card as a reply
 numbered in the order it sent them, and a closing line. The person answers on
 that card: one message of theirs that is a listed number picks that option
 (picked), and anything else counts as No (lanes.py does both). Each step auto
-mode blocked adds one line after the reply that is posted (blocked_lines): the
-first BLOCKED_SHOWN of them, then one line counting the rest. A turn whose card
-gets no post from it (handed over again, or answered by the agent itself)
-leaves its lines in the result's unposted, for the operator to post on their
-own or with the card's next reply. A turn that wrote no message posts its lines
-alone, since they are all it gave; a reply the board kept refusing takes its
-lines with it, and nothing is posted. A Notice given to finish_card adds its
+mode blocked go to the board whole (POST /steps, stage_steps): the board keeps
+them under a stage name, and the reply that is posted names it (steps=), so the
+card shows them under the reply and the board words their header. A turn whose
+card gets no post from it (handed over again, or answered by the agent itself)
+leaves its steps in the result's unposted, for the operator to hand the board
+as steps the card's current reply shows (attach_steps) or to keep for the
+card's next reply. A turn that wrote no message posts its steps alone
+(alone=1), since they are all it gave; a reply the board kept refusing takes
+its steps with it, and nothing is posted; a reply the board refused with its
+steps is posted without them, and they are left in unposted. A board that
+does not know /steps (an older one) gets today's lines instead
+(blocked_lines): one after the reply for each step, the first BLOCKED_SHOWN of
+them, then one line counting the rest. A Notice given to finish_card adds its
 line after the reply too, once: the line saying the agent runs in Manual mode,
 since auto mode is not available to it.
 
@@ -170,6 +176,7 @@ import http.client
 import json
 import os
 import re
+import secrets
 import socket
 import threading
 import time
@@ -206,7 +213,9 @@ SENT_WORDS = "sent %s"
 # a reminder's fields that are not among its details: the mark, its words and its
 # line, which have places of their own, and when it went off, which due and late say
 REMINDER_SHOWN = ("from", "text", "line", "ts")
-BLOCKED_SHOWN = 5       # blocked steps one post names a line each; the rest are counted in one line
+BLOCKED_SHOWN = 5       # blocked steps one post names a line each; the rest are counted in one line (an older board)
+STEPS_ROUTE = "/steps"  # the board's route for blocked steps kept as data (stage_steps, attach_steps)
+STEPS_MOST = 100        # steps one call to STEPS_ROUTE takes; the newest are sent
 STEP_SHORT = 60         # characters of a step's title in the shorter request, for a board that turned the first down
 # what the agent is told with a message when the person put the card away after writing to it
 # (filed, in the claim and in what comes after it), and in a message of its own when its reply or
@@ -1098,12 +1107,95 @@ def steps_of(turns):
     return [step for turn in turns for step in getattr(turn, "blocked", None) or []]
 
 
+def _text_or_none(value):
+    return value if isinstance(value, str) else None
+
+
+def step_records(steps):
+    """The blocked steps as the board's /steps takes them: only the fields it
+    knows (id, name, command, tool, reason, state, and cut when the command went
+    on), none of the operator's own (title, worker, cycle). A step with no
+    command gives its title in its place, and one with no id a number's. A step
+    of an id seen already replaces it where it stands, as the board does, and
+    only the newest STEPS_MOST are kept, so the board never turns a call down
+    for how many it holds."""
+    kept = {}
+    for n, step in enumerate(steps or ()):
+        step = step if isinstance(step, dict) else {}
+        ident = step.get("id") if isinstance(step.get("id"), str) and step.get("id") else "step-%d" % n
+        command = step.get("command")
+        if not isinstance(command, str):
+            command = _text_or_none(step.get("title")) or ""
+        one = {"id": ident, "name": _text_or_none(step.get("name")), "command": command,
+               "tool": _text_or_none(step.get("tool")), "reason": _text_or_none(step.get("reason")),
+               "state": step.get("state") if step.get("state") in ("carried", "waiting") else "carried"}
+        if step.get("cut") is True:
+            one["cut"] = True
+        kept[ident] = one
+    return list(kept.values())[-STEPS_MOST:]
+
+
+def _put_steps(board, query, steps):
+    """POST /steps with the steps: True when the board took them, False when it
+    does not take them: a board that does not know the route (an unsealed 404 from
+    an older board, the 403 of a server's door that does not let it through,
+    sealed or not, as for take_worker_card) or one that turned the body down
+    (a 400, which a step it could not read would be: the block is then
+    posted as a line, never lost). Raises BoardError when the board cannot be
+    reached, or answers anything else."""
+    body = json.dumps({"steps": step_records(steps)}).encode("utf-8")
+    try:
+        status, said = board.call("POST", STEPS_ROUTE, query, body=body)
+    except Unsealed as unsealed:
+        if unsealed.status in (404, 403):
+            return False
+        raise
+    if status in (404, 403, 400):
+        return False
+    if status != 200 or not _ok(said):
+        raise BoardError("the board answered %s to the steps auto mode blocked" % status)
+    return True
+
+
+def stage_steps(board, card, steps, stage=None):
+    """Hand the board blocked steps for the reply that names the stage (steps=
+    on /reply): the stage, a name made here unless one is given (steps staged
+    again under a name replace the earlier), or None when the board does not
+    take them (_put_steps), and the steps go as lines then (blocked_lines).
+    Staging is not bound to a claim, and nothing on the card moves. Raises
+    BoardError."""
+    stage = stage or secrets.token_hex(8)
+    return stage if _put_steps(board, {"box": card, "stage": stage}, steps) else None
+
+
+def attach_steps(board, card, steps):
+    """Hand the board blocked steps that came after the card's reply (POST /steps
+    with attach=1): it shows them under the card's current reply at once and
+    gives them to its next reply, and moves nothing, colours nothing and
+    notifies nobody. True when it took them, False when it does not
+    (_put_steps), and the steps go as a reply of lines then (post_lines).
+    Raises BoardError."""
+    return _put_steps(board, {"box": card, "attach": "1"}, steps)
+
+
+def _carried(board, card, found, stage=None):
+    """(the stage the steps were staged under, the lines to put after the words)
+    for the blocked steps found: the stage and no lines when the board took
+    them, no stage and their lines (blocked_lines) when it does not, and (None,
+    "") for no steps. Raises BoardError."""
+    if not found:
+        return None, ""
+    named = stage_steps(board, card, found, stage)
+    return named, "" if named else blocked_lines(found)
+
+
 def post_lines(board, lane, card, text, op=None):
     """Post text on the card on its own, when the lane holds no claim on it (a
-    post would let a claim go, and answer words it never saw). The board's
-    answer when posted, False when the lane holds the card. Under the
-    operation id op, when given, the answer names the reply made and the one
-    it followed. Raises Refused and BoardError."""
+    post would let a claim go, and answer words it never saw). The lines of
+    blocked steps go this way only for a board that does not take steps
+    (attach_steps). The board's answer when posted, False when the lane holds
+    the card. Under the operation id op, when given, the answer names the
+    reply made and the one it followed. Raises Refused and BoardError."""
     if holding(board, lane) == card:
         return False
     return _line(board, card, text, op)
@@ -1398,7 +1490,7 @@ def holding(board, lane):
     return held if isinstance(held, str) else None
 
 
-def let_go(board, lane, card, text, claim=None, report=None, doing=False):
+def let_go(board, lane, card, text, claim=None, report=None, doing=False, steps=None, alone=False):
     """Post text on the card when the lane still holds it, which lets the claim
     go. claim, when given, is the claim's receipt (ack): the post then names it,
     and the board takes it only while the lane holds the card under that same
@@ -1409,6 +1501,9 @@ def let_go(board, lane, card, text, claim=None, report=None, doing=False):
     the reply. doing, for the operator's own word that the agent failed, which
     needs the person wherever the card stands, brings a card they put in Done,
     Docked or Deferred back to Doing with the post (doing=1), as post_ask does.
+    steps, when given, is the stage of blocked steps (stage_steps) the reply
+    takes (steps=), alone that it is those steps and no words (text is then
+    ""); a board that no longer holds the stage turns the post down (Refused).
     The board's answer when it was posted (a dict, so true, which
     names the section the post landed in, filed, when there is one),
     False when the lane holds no claim on the card, or not that one (it was
@@ -1417,13 +1512,30 @@ def let_go(board, lane, card, text, claim=None, report=None, doing=False):
     if not claim:
         if holding(board, lane) != card:
             return False
-        status, posted = _post(board, card, text, report=report, doing=doing)
+        status, posted = _post(board, card, text, report=report, doing=doing, steps=steps, alone=alone)
     else:
-        status, posted = _post(board, card, text, claim, report, doing=doing)
+        status, posted = _post(board, card, text, claim, report, doing=doing, steps=steps, alone=alone)
         if status == 409 and isinstance(posted, dict) and posted.get("held") is False:
             return False
     _refused_unless_ok(status, posted)
     return posted
+
+
+def let_go_answer(board, lane, card, attempt, steps, stage, claim=None, doing=False):
+    """let_go for one of the posts of a turn's answer made outside finish_card
+    (lanes.py, _answer_texts): attempt is (the words, whether the turn's blocked
+    steps go with it, whether they are all it is). The steps are staged under
+    the name stage (the same name each try, so a try again never leaves
+    another stage behind) and the reply takes them; a board that does not take
+    steps (stage_steps) is given their lines after the words in place, or alone
+    for a reply that is the steps and nothing else. As let_go otherwise,
+    claim and doing included; Refused too when the board no longer holds
+    the stage."""
+    words, with_steps, alone = attempt
+    named, lines = _carried(board, card, steps, stage) if with_steps else (None, "")
+    if lines:
+        words = words + "\n\n" + lines if words else lines
+    return let_go(board, lane, card, words, claim, doing=doing, steps=named, alone=alone and bool(named))
 
 
 def release(board, card, claim=None):
@@ -1562,8 +1674,8 @@ def send_live_work(board, lane, run, seq, ids, timeout=LIVE_TIMEOUT, turns=None,
     return said, True
 
 
-def _line(board, card, text, op=None, doing=False):
-    status, posted = _post(board, card, text, op=op, doing=doing)
+def _line(board, card, text, op=None, doing=False, steps=None, alone=False):
+    status, posted = _post(board, card, text, op=op, doing=doing, steps=steps, alone=alone)
     _refused_unless_ok(status, posted)
     return posted
 
@@ -1582,13 +1694,16 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
     newest hand-over of its card; one that is not posts nothing. `notice`, when
     given, is a Notice whose line the reply posted carries. `owed`, when given,
     is a function returning the blocked steps earlier turns left for this card,
-    called once, when the post is made. `released`, when given, says whether the
+    called once, when the post is made: they are staged with the turns' own
+    (stage_steps) for the reply to take. `released`, when given, says whether the
     operator itself let the card's claim go (it asked the person for an OK on
     the card, and no answer took the claim's place): a card the lane no longer
     holds then was not answered by the agent, and the reply is posted on it all
     the same. A dict: card, title, turns (every turn
     asked), reply (the text posted: what the agent wrote, cut short or not, with
-    the lines after it, or the lines for its blocked steps alone, or None),
+    the Notice's line after it, and an older board's lines for its blocked steps;
+    "" for a reply of its blocked steps alone, which the board words itself; or
+    None),
     released (nothing was posted and the lane's claim on the card was let go),
     why, a plain sentence, when the agent's whole reply was not posted, again
     (the card was handed over again), and unposted, the blocked steps no post
@@ -1643,19 +1758,22 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
             unheld = released is not None and released()
             reply, found = turn.last_message(), steps()
             told = notice.line() if notice is not None and reply.strip() else ""
-            lines = "\n\n".join(part for part in (told, blocked_lines(found)) if part)
+            stage, old = _carried(board, card, found)       # the steps staged, or an older board's lines
+            lines = "\n\n".join(part for part in (told, old) if part)
+            # what is tried, in order: (the words, the stage its reply takes, whether the steps are all it is)
             if reply.strip():
-                texts = [reply + "\n\n" + lines, reply] if lines else [reply]
+                attempts = [(reply + "\n\n" + lines if lines else reply, stage, False)] if lines or stage else []
+                attempts.append((reply, None, False))
             else:
-                texts = [lines] if lines else []        # the blocked steps are all the turn gave
+                attempts = [("", stage, True)] if stage else [(old, None, False)] if old else []     # the steps are all it gave
 
-            def put(words):
+            def put(words, staged, alone):
                 if unheld:
-                    return _line(board, card, words)
-                return let_go(board, lane, card, words)
-            for text in texts:
+                    return _line(board, card, words, steps=staged, alone=alone)
+                return let_go(board, lane, card, words, steps=staged, alone=alone)
+            for text, staged, alone in attempts:
                 try:
-                    posted = put(text)
+                    posted = put(text, staged, alone)
                 except Refused:
                     continue
                 if not posted:
@@ -1663,7 +1781,7 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
                     return done
                 done["reply"] = text
                 landed(posted)
-                if text == reply and lines:
+                if staged is None and text == reply and (lines or stage):
                     done["unposted"] = found        # the reply went alone: the steps are still to be posted
                 elif told:
                     notice.posted(told)
@@ -1701,18 +1819,24 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
             reply = turn.last_message()
             if not reply.strip():
                 done["why"] = "the agent wrote no message to post"
-                lines = blocked_lines(steps())
-                if not lines:
+                found = steps()
+                if not found:
                     return let_claim_go()
-                _line(board, card, lines)       # the blocked steps are all the turn gave
-                done["reply"] = lines
+                stage, old = _carried(board, card, found)
+                if stage:
+                    _line(board, card, "", steps=stage, alone=True)     # the blocked steps are all the turn gave
+                    done["reply"] = ""
+                else:
+                    _line(board, card, old)
+                    done["reply"] = old
                 return done
             told = notice.line() if notice is not None else ""
             found = steps()
-            lines = "\n\n".join(part for part in (told, blocked_lines(found)) if part)
-            status, posted = _post(board, card, reply + ("\n\n" + lines if lines else ""))
-            if (status != 200 or not _ok(posted)) and lines:
-                status, posted = _post(board, card, reply)      # the lines were not worth losing the answer for
+            stage, old = _carried(board, card, found)
+            lines = "\n\n".join(part for part in (told, old) if part)
+            status, posted = _post(board, card, reply + ("\n\n" + lines if lines else ""), steps=stage)
+            if (status != 200 or not _ok(posted)) and (lines or stage):
+                status, posted = _post(board, card, reply)      # the steps were not worth losing the answer for
                 lines = told = ""
                 done["unposted"] = found
             if status == 200 and _ok(posted):
@@ -1734,12 +1858,16 @@ def finish_card(board, lane, claim, first, ask, newest=None, notice=None, owed=N
 REPORT_ERROR_MOST = 1500  # characters of a failure's raw error a reply's report carries
 
 
-def _post(board, card, reply, claim=None, report=None, op=None, doing=False):
+def _post(board, card, reply, claim=None, report=None, op=None, doing=False, steps=None, alone=False):
     query = {"box": card, "claim": claim} if claim else {"box": card}
     if op is not None:
         query["op"] = op
     if doing:
         query["doing"] = "1"
+    if steps:
+        query["steps"] = steps      # the stage of blocked steps the reply takes (stage_steps)
+        if alone:
+            query["alone"] = "1"    # the reply is those steps and no words
     if report is not None:
         query["report"], query["error"] = str(report[0]), _cut(report[1], REPORT_ERROR_MOST)
     return board.call("POST", "/reply", query, body=reply.encode("utf-8"))

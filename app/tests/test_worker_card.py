@@ -606,6 +606,12 @@ class Operator(unittest.TestCase):
         self.assertEqual(status, 200, thread)
         return [m["text"] for m in thread["messages"] if m["kind"] == "agent"]
 
+    def shown(self, card):
+        """The steps the board shows under the card's current reply: (head, alone, [(command, reason, state)]), or None."""
+        found = self.board.card(card).get("replySteps")
+        return None if found is None else (found["head"], found["alone"], [
+            (s["command"], s["reason"], s["state"]) for s in found["steps"]])
+
     def rows_are(self, card, rows, seconds=30):
         self.assertTrue(until(lambda: self.rows(card) == rows, seconds), self.rows(card))
 
@@ -714,12 +720,12 @@ class Operator(unittest.TestCase):
         other = self.answered(lane, "Other")
         turn = self.worker_for(lane, "beta", other)
         self.end("beta", blocked="rm -rf build", text="Beta's result.")
-        line = "Auto mode blocked a step: rm -rf build"
-        self.assertTrue(until(lambda: len(self.rows(other)) == 3, 30), self.rows(other))
-        rows = self.rows(other)
-        self.assertEqual(rows[0], "ECHO: a plain question")
-        self.assertEqual(len([r for r in rows if r.startswith(line)]), 1, rows)
-        self.assertIn("Beta's result.", rows)
+        # the step goes under the card's current reply, whichever of the result and the step came first: no reply of
+        # its own, so no new colour and no notification
+        self.assertTrue(until(lambda: self.shown(other) is not None, 30), self.rows(other))
+        self.rows_are(other, ["ECHO: a plain question", "Beta's result."])
+        head, alone, steps = self.shown(other)
+        self.assertEqual((head, alone, [s[0] for s in steps]), ("1 step blocked, work carried on", False, ["rm -rf build"]))
         self.assertEqual(self.rows(turn), ["ECHO: please start a background worker called beta for card " + other])
 
     def test_a_named_workers_request_is_asked_on_its_card(self):
