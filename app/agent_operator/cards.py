@@ -1511,6 +1511,26 @@ def both_plans_out(old_plan, new_plan, new_label):
     return BOTH_PLANS_OUT % (old_plan, new_plan, new_label)
 
 
+# the first message of a conversation the operator started right after a handoff, with no card attached
+# (lanes.py, Lanes._wake): it names each note a stopped worker left, when there are any
+WOKEN = ("This message is from Facilitator's operator, not from a card. This conversation started right after the "
+         "previous conversation's handoff, so that work stopped for the handoff carries on now and does not wait for "
+         "the next card. Nothing you write in this turn is posted on any card, and asking the person is for a card.")
+WOKEN_NOTES = ("\n\nWorkers the previous conversation stopped for the handoff left these notes:\n%s\n\n"
+               "For each one whose card is still open, call /worker-card for that card first, then start a fresh worker "
+               "from the note, as the handoff doc says. Where a note and the card or the board differ, the card and "
+               "the board are right. Leave alone a worker whose card is done or whose work the person stopped.")
+
+
+def woken_text(notes=()):
+    """The message, with no card attached, that a conversation started right
+    after a handoff is first handed (WOKEN): it says so, and lists each note a
+    worker stopped for the handoff left, as (name, card, path), with what to do
+    for each (WOKEN_NOTES). It is only made when there are notes."""
+    return WOKEN + WOKEN_NOTES % "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place)
+                                          for name, card, place in notes)
+
+
 def _notes_text(notes):
     """What the message adds when workers stopped for the handoff left notes (HANDOFF_NOTES)."""
     return HANDOFF_NOTES % "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place)
