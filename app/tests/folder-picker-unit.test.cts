@@ -537,7 +537,7 @@ test("the folder alone stands in the bordered box, and the line stands under it 
   for (const sel of [".fp-tw", ".fp-a .fp-tw", ".fp-c .fp-tw", ".fp-a.fp-ask .fp-tw", ".fp-c.fp-ask .fp-tw", ".fp-tp", ".fp-a .fp-tp", ".fp-c .fp-tp"])
     assert.doesNotMatch(on(sel), boxed, sel + " is boxed, with the line inside");
   // the line keeps its own body type
-  assert.match(on(".fp-tp"), /font:14px\/1\.5 var\(--sans\)/);
+  assert.match(on(".fp-tp"), /font:calc\(14px \* var\(--ts, 1\)\)\/1\.5 var\(--sans\)/);
   assert.doesNotMatch(on(".fp-tp"), /mono/);
 });
 
@@ -598,11 +598,112 @@ test("the sheet and the code keep the house rules: no purple, no accent, no dash
 test("the drop stands exactly centred: equal safe-area insets, auto margins, and no capsule placement left", () => {
   const rule = (sel: string) => (SHEET.match(new RegExp("(?:^|\\n)" + sel.replace(/[.]/g, "\\.") + "\\{([^}]*)\\}")) || [, ""])[1];
   const c = rule(".fp-c");
-  assert.match(c, /left:0; right:0; margin:auto; width:92%; max-width:504px/);
+  assert.match(c, /left:0; right:0; margin:auto; width:86%; max-width:504px/);
   assert.match(c, /top:env\(safe-area-inset-top, 0px\); bottom:env\(safe-area-inset-bottom, 0px\)/, "the frame's top and bottom are the same distance in");
-  assert.match(c, /height:calc\(\(100% - env\(safe-area-inset-top, 0px\) - env\(safe-area-inset-bottom, 0px\)\) \* \.72\)/);
+  assert.match(c, /height:calc\(\(100% - env\(safe-area-inset-top, 0px\) - env\(safe-area-inset-bottom, 0px\)\) \* \.75\)/);
   assert.doesNotMatch(c, /margin-top|translateY|top:\s*\d+(px|%)/, "nothing pushes it down");
   assert.doesNotMatch(CODE, /placeDrop|DROP_[A-Z]|opts\.anchor|opts\.span/, "the capsule placement is gone");
+});
+
+// the picker size mock's settings, as the person exported them: place mid, w 86, h 75, dy 0. the room is the viewport
+// less the safe areas, and the frame stands in it by two insets and auto margins, so it is the same distance from the
+// notch as from the home bar
+test("the drop is 86 percent of the width and 75 percent of the room's height, in the middle of the room", () => {
+  const rule = (sel: string) => (SHEET.match(new RegExp("(?:^|\\n)" + sel.replace(/[.]/g, "\\.") + "\\{([^}]*)\\}")) || [, ""])[1];
+  const c = rule(".fp-c");
+  const share = Number(/\bwidth:([\d.]+)%/.exec(c)![1]), tall = Number(/\* \.(\d+)\);/.exec(c)![1]);
+  assert.equal(share, 86);
+  assert.equal(tall, 75);
+  // a 390 by 844 phone with a 47px notch and a 34px home bar: the frame's width, its height and the free room above and below
+  const W = 390, notch = 47, bar = 34, room = 844 - notch - bar, cap = Number(/max-width:(\d+)px/.exec(c)![1]);
+  assert.equal(Math.round(Math.min(W * share / 100, cap)), 335);
+  assert.equal(Math.round(room * tall / 100), 572);
+  assert.match(c, /top:env\(safe-area-inset-top, 0px\); bottom:env\(safe-area-inset-bottom, 0px\)/, "the same distance in at top and bottom");
+  assert.match(c, /left:0; right:0; margin:auto;/, "centred by its insets and auto margins, whatever the page's height");
+  assert.doesNotMatch(c, /margin-top|translateY/, "nothing moves it up or down");
+});
+
+// at the largest Text size the drop's two options for a chosen folder are wider than its 86 percent frame on a 390 wide
+// phone: the foot lets the second go under the first, both to the right, as the picker size mock's foot does, and keeps
+// the foot's own height while they fit, so the default size draws it as before
+test("the drop's question foot puts its options on two lines when they no longer fit, at the foot's height when they do", () => {
+  const rule = (sel: string) => (SHEET.match(new RegExp("(?:^|\\n)" + sel.replace(/[.]/g, "\\.") + "\\{([^}]*)\\}")) || [, ""])[1];
+  const ft = rule(".fp-c.fp-ask .fp-ft");
+  assert.match(ft, /flex-wrap:wrap; justify-content:flex-end; height:auto; min-height:var\(--fp-footh\); padding:8px 12px/);
+  // at the foot's 69px the options, 34.5 tall, stand where they stood with no padding: (69 - 16 - 34.5) / 2 + 8 = (69 - 34.5) / 2
+  assert.equal((69 - 16 - 34.5) / 2 + 8, (69 - 34.5) / 2);
+  assert.match(rule(".fp-c .fp-ft"), /height:var\(--fp-footh\); display:flex; align-items:center; gap:8px; padding:0 12px/, "the folders' foot is as it was");
+});
+
+// today's words, as the sheet had them before the picker followed the Text size: the rule, the size of its words, their
+// line height (a ratio or pixels) and the date and count columns' widths
+const WORDS_TODAY: [string, string, string][] = [
+  [".fp", "14px", "1.4"], [".fp-title", "13px", "1"], [".fp-ib", "13px", "15px"], [".fp-btn", "14px", "1.2"],
+  [".fp-fld", "12.5px", "1.35"], [".fp-fr", "14px", "17px"], [".fp-fr .fp-dt", "12.5px", ""], [".fp-fr .fp-dt", "width", "118px"],
+  [".fp-fr .fp-ct", "12.5px", ""], [".fp-fr .fp-ct", "width", "64px"], [".fp-sbh", "11px", ""], [".fp-sbi, .fp-mr", "14px", "17px"],
+  [".fp-cardt", "13px", ""], [".fp-cardw", "12px", "1.5"], [".fp-ld", "11.5px", ""], [".fp-spin", "11px", "11px"],
+  [".fp-empty", "12.5px", ""], [".fp-msg", "14.5px", "1.45"], [".fp-note", "10.5px", "1.35"], [".fp-tpath", "12.5px", "1.45"],
+  [".fp-tp", "14px", "1.5"], [".fp-a .fp-loc", "14px", "17px"], [".fp-a .fp-lh", "12px", ""],
+  [".fp-a .fp-lh .fp-c-d", "width", "118px"], [".fp-a .fp-lh .fp-c-c", "width", "64px"], [".fp-a .fp-pathbar", "11.5px", ""],
+  [".fp-a .fp-ft label", "12px", ""], [".fp-c .fp-sg", "14.5px", "1"], [".fp-c .fp-crumbs", "15px", "1"],
+  [".fp-c .fp-pth .fp-fld", "16px", "1"], [".fp-c .fp-row .fp-nm", "16px", "1.3"], [".fp-c .fp-row .fp-dt", "13px", "1"],
+  [".fp-c .fp-rn", "16px", "1"], [".fp-c .fp-spin", "15px", "1"], [".fp-c .fp-err", "13px", "1.35"], [".fp-c .fp-open", "16px", "1"],
+];
+// the sheet's words as the browser would work them out with the Text size at ts: --ts is the number on the root, 1 when
+// the page has none. the wait sign's glyph is the one size the Text size does not move
+function sheetWords(ts: number){
+  const rules = SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
+  const round = (n: number) => Math.round(n * 1000) / 1000;
+  const named = /\.fp-c\{[^}]*--fp-fs:([^;]+);/.exec(rules)![1];
+  const len = (v: string): string => {
+    if (v === "var(--fp-fs)") return len(named);
+    const t = /^calc\(([\d.]+)px \* var\(--ts, 1\)\)$/.exec(v);
+    if (t) return round(Number(t[1]) * ts) + "px";
+    assert.match(v, /^[\d.]+(px)?$/, "a length the test cannot work out: " + v);
+    return v;
+  };
+  const words: [string, string, string][] = [];
+  for (const m of rules.matchAll(/([^{}]+)\{([^}]*)\}/g)){
+    const sel = m[1].trim().replace(/\s+/g, " ");
+    for (const f of m[2].matchAll(/(?:^|[;{\s])font:\s*([^;]+)/g)){
+      if (f[1].trim() === "inherit") continue;
+      const r = /^(?:\d{3}\s+)?(calc\([^)]*\)\)?|[\d.]+px|var\(--fp-fs\))(?:\/(calc\([^)]*\)\)?|[\d.]+px|[\d.]+))?\s+var\(--(?:sans|inter|mono)\)$/.exec(f[1].trim());
+      assert.ok(r, sel + ": a font the test cannot read: " + f[1]);
+      words.push([sel, len(r[1]), r[2] ? len(r[2]) : ""]);
+    }
+    if (/\.fp-(dt|ct|c-d|c-c)$/.test(sel)){
+      const w = /(?:^|[;{\s])width:(calc\([^)]*\)\)?|\d+px)/.exec(m[2]);
+      if (w) words.push([sel, "width", len(w[1])]);
+    }
+  }
+  return words;
+}
+
+// the board's Text size (Settings, Appearance) is --ts on the root, 0.85 to 1.3 and 1 by default. every size of the
+// picker's words is its pixels times it: at 1 the picker is as it was, and at a larger size every word, its line and the
+// columns that hold dates and counts grow by that much and nothing else does
+test("the picker's words follow the Text size: today's at the default, and in step with it at the smallest and the largest", () => {
+  const same = sheetWords(1);
+  assert.deepEqual(same, WORDS_TODAY, "at the default Text size nothing is different from what the picker had");
+  for (const ts of [0.85, 0.9, 0.95, 1.1, 1.2, 1.3]){
+    const got = sheetWords(ts);
+    const want = WORDS_TODAY.map(([sel, size, line]): [string, string, string] => {
+      const grow = (v: string) => /px$/.test(v) ? Math.round(parseFloat(v) * ts * 1000) / 1000 + "px" : v;
+      if (/spin$/.test(sel)) return [sel, size, line];       // the wait sign's glyph is a mark, no words
+      return [sel, grow(size), grow(line)];
+    });
+    assert.deepEqual(got, want, "at " + ts + " every size of words is today's times " + ts);
+  }
+  // nothing but words and the columns that hold them reads --ts: no height, padding, icon or bar
+  const rules = SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
+  const readers = [...rules.matchAll(/(?:^|[;{\s])([a-z-]+):\s*[^;}]*var\(--ts, 1\)/g)].map(m => m[1]);
+  assert.equal(readers.length, 34, "the scan found every place the sheet reads the Text size");
+  for (const prop of readers) assert.ok(["font", "width", "--fp-fs"].includes(prop), "a Text size read by " + prop);
+  for (const m of rules.matchAll(/(?:^|[;{\s])width:([^;}]*var\(--ts, 1\)[^;}]*)/g))
+    assert.match(m[1], /^calc\((118|64)px \* var\(--ts, 1\)\)$/, "a width that follows the Text size is a date or count column");
+  // the script sets no size of words of its own, and a cut name is measured in the size it is drawn in
+  assert.doesNotMatch(CODE, /style\.fontSize|style\.font\b|setProperty\("font/);
+  assert.match(CODE, /s\.fontSize/);
 });
 
 test("the drop draws none of what the mock took out: no title, Cancel, Opens line, places row, dot or bare count", async () => {
