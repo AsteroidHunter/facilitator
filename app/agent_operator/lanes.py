@@ -1577,7 +1577,7 @@ class Orchestrator:
         self.reloaded_by = None         # "resume" or "load" once this agent was brought back
         self._intro = None              # (the previous conversation's handoff text or None, its code name or None)
                                         # while the agent is to be told what it is, on the first card it is handed
-        self._wake = None               # a conversation started right after a handoff: the notes (name, card, path) of
+        self._woken = None               # a conversation started right after a handoff: the notes (name, card, path) of
                                         # the workers stopped for it, to be told in a message with no card (_wake_up)
         self._cut_off = []              # cards whose turns a restart cut off, to hand over again
         self._cause = None              # what stopped the agent before this start (cards.cause_words); None: a quit
@@ -1716,7 +1716,7 @@ class Orchestrator:
         # what the agent is goes with its first card, made then (_hand_over); the record stays on the
         # previous conversation, whose name the first message says it continues, until this one answers
         self._intro = (previous, before.get("name") if previous is not None else None)
-        self._wake = wake
+        self._woken = wake
         self._go()
 
     def _keep_back(self, before, entry):
@@ -2347,13 +2347,13 @@ class Orchestrator:
 
     def _wake_up(self):
         """The first message of a conversation the operator started right after
-        a handoff (Lanes._wake), with no card attached (cards.woken_text): it
+        a handoff (Lanes._wake_lane), with no card attached (cards.woken_text): it
         says so and lists the notes the workers stopped for the handoff left,
         so they carry on now. It goes on top of what the agent is and the
         handoff doc, as a first card's message would. Nothing of its turn is
         posted: no card holds it, and the agent calls /worker-card for each
         card before it starts a worker."""
-        left, self._wake = self._wake, None
+        left, self._woken = self._woken, None
         text = cards.woken_text(left)
         intro = self._intro
         lead, told_names = self._lead(intro) if intro else (None, None)
@@ -2487,7 +2487,7 @@ class Orchestrator:
         call naming the receipt of the claim whose turn is open, so the board
         keeps it (see the top of this file)."""
         fails = 0
-        if self._wake is not None:
+        if self._woken is not None:
             self._wake_up()     # before any card, on this thread, so a card that comes meanwhile waits for it
         if self._cut_off or self._cut_off_workers:
             self._take_up_again()

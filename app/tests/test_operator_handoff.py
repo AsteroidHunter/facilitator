@@ -1732,6 +1732,110 @@ class Handoff(unittest.TestCase):
         self.assertIsNone(self.entry(lane)["handoff"])
         self.assertEqual(len(self.handoff_prompts()), 1)
 
+    # -- the wake: the new conversation starts at once, with no card, when workers left notes
+    def keep_doc(self, mine, lane, handoffs, notes=True, held=False):
+        """The conversation's doc is kept (written), with a note of a stopped worker when notes is true: its next
+        safe moment ends it for the doc. The note's card, path."""
+        handoffs.mkdir(parents=True, exist_ok=True)
+        doc = self.doc_of(handoffs, lane)
+        doc.write_text(DOC)
+        doc.chmod(0o600)
+        card = self.say(lane, "Worker's card", "words of the worker's card")
+        self.assertEqual(self.reply_of(card), "ECHO: words of the worker's card")
+        note = handoffs / "worker-20261106-demo-1.md"
+        note.write_text("A worker's note: the icon is half done.\n")
+        note.chmod(0o600)
+        marks = {"stage": "written", "since": LATER, "doc": str(doc), "tries": 1}
+        if notes:
+            marks["notes"] = [{"key": "worker-1", "card": card, "name": "worker-demo-1", "path": str(note)}]
+        self.entry(lane)
+        if held:
+            mine._held_off[lane] = LATER
+        mine.record.update(lane, handoff=marks)
+        return card, note
+
+    def ended(self, mine, lane):
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            self.assertTrue(until(lambda: self.stage(lane) in ("fresh due", None) or mine.running() == [], 20),
+                            (self.entry(lane), mine.notes))
+
+    def test_a_kept_doc_with_notes_starts_the_new_conversation_at_once_with_no_card(self):
+        mine, lane, folder, handoffs = self.writes("wake")
+        card, note = self.keep_doc(mine, lane, handoffs)
+        posts = self.posts()
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: self.logged("new_session") == ["fake-session-1", "fake-session-2"], 30),
+                        mine.notes)
+        self.assertTrue(until(lambda: any("not from a card" in p for p in self.prompts_sent()), 20), mine.notes)
+        first = next(p for p in self.prompts_sent() if "not from a card" in p)
+        self.assertIn(str(note), first)
+        self.assertIn("worker-demo-1", first)
+        self.assertIn("/worker-card", first)
+        self.assertIn(DOC.strip().split("\n")[-1], first)       # on top of the handoff doc
+        self.assertNotIn("\nCard ", first)
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 20), mine.notes)
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [] and not self.board.holds_claim(lane), 20))
+        self.assertEqual(self.posts(), posts)       # nothing of the wake turn is posted on any card
+        self.assertEqual(mine.running(), [lane])
+        # a card after it is answered by the same conversation
+        later = self.say(lane, "After", "words after the wake")
+        self.assertEqual(self.reply_of(later), "ECHO: words after the wake")
+        self.assertEqual(self.logged("new_session"), ["fake-session-1", "fake-session-2"])
+        self.assertEqual(self.posts(), {**posts, later: 1})
+
+    def test_a_card_that_comes_while_the_woken_conversation_starts_goes_to_that_one_conversation(self):
+        mine, lane, folder, handoffs = self.writes("wake-race")
+        card, note = self.keep_doc(mine, lane, handoffs)
+        during = self.say(lane, "During", "words during the wake")
+        self.ended(mine, lane)
+        self.assertEqual(self.reply_of(during, 60), "ECHO: words during the wake")
+        self.assertEqual(self.logged("new_session"), ["fake-session-1", "fake-session-2"])
+        self.assertEqual(mine.running(), [lane])
+        self.assertEqual(self.posts()[during], 1)
+
+    def test_a_kept_doc_with_no_notes_starts_nothing_until_the_next_card(self):
+        mine, lane, folder, handoffs = self.writes("wake-none")
+        self.keep_doc(mine, lane, handoffs, notes=False)
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: mine.running() == [], 10), mine.notes)
+        time.sleep(2)
+        self.assertEqual(mine.running(), [])
+        self.assertEqual(self.logged("new_session"), ["fake-session-1"])
+        self.assertEqual(self.entry(lane)["state"], "off")
+        self.assertEqual(mine._wake_notes, {})
+
+    def test_a_lane_held_off_after_a_failed_start_is_not_woken(self):
+        mine, lane, folder, handoffs = self.writes("wake-held")
+        self.keep_doc(mine, lane, handoffs, held=True)
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: mine.running() == [], 10), mine.notes)
+        time.sleep(2)
+        self.assertEqual(mine.running(), [])
+        self.assertEqual(self.logged("new_session"), ["fake-session-1"])
+        self.assertEqual(len(mine._wake_notes.get(lane, [])), 1)        # kept for the lane's next start
+
+    def test_a_codex_lane_is_woken_too(self):
+        self.goes_ahead()
+        self.use(1000)
+        lane, folder = self.lane("wake-codex")
+        mine = self.duo_lanes()
+        mine.follow(self.ASKS["claude"])
+        with mock.patch.object(lanes, "now", lambda: FIXED):
+            mine.start(lane, "codex", "", "", str(folder), "wake-codex")
+        first = self.say(lane, "First", "words of the first card")
+        self.assertEqual(self.reply_of(first), "ECHO: words of the first card")
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 10))
+        handoffs = self.handoffs_of(lane)
+        card, note = self.keep_doc(mine, lane, handoffs)
+        posts = self.posts()
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: self.entry(lane)["session"] not in ("fake-codex-1", None)
+                              and mine.running() == [lane], 40), (self.entry(lane), mine.notes))
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [] and not self.board.holds_claim(lane), 20))
+        self.assertEqual(self.posts(), posts)
+        self.assertTrue(any("started the conversation of lane %s right after its handoff" % lane in n
+                            for n in mine.notes), mine.notes)
+
     @staticmethod
     def gone(pgid):
         try:
