@@ -2,8 +2,11 @@
    board, the typed page and the phone page, in place of the system's folder
    window. The approved mocks are its spec: the panel is mocks A and B in one,
    with a list (Name, Modified, Items) or columns in its well and a switch
-   between them, and the drop is mock C, which the phone page opens from its
-   project capsule. folder-picker.css is its sheet.
+   between them, and the drop is the phone's picker from the file picker mock
+   (approved): centred over the page, a bar with the cross, the machines as
+   a switch and the plus for a new folder, the trail with its pencil, the
+   folders of one machine in panes that slide, and one button at the foot that
+   says Open and the folder on show. folder-picker.css is its sheet.
 
    It reads the board's folder routes (server.py): /machines for the machines
    and their places, /dirs for one folder, /mkdir to make one, and /trust,
@@ -36,10 +39,11 @@
   "use strict";
 
   const VIEW_KEY = "folderview";   // the panel's view, a board setting (board-settings.js)
+  const LAST_KEY = "folderlast";   // where the picker was left: {m: the machine, p: the folder}, kept by the window
   const SLOW_MS = 150;             // a listing out longer than this says it is on its way
   const SPIN_MS = 110;             // the working spinner's step, the card's own
   const SPIN = "|/-\\";
-  const DROP_W = 504, DROP_H = 630, DROP_AIR = 10;   // mock C's size, and the phone list's gap over the capsule
+  const PUSH_MS = 280, EASE = "cubic-bezier(.22,.8,.26,1)";   // a folder's pane sliding in over the one above it, as the mock moves it
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   // the question about a folder the board does not trust yet: its title, then
   // the folder, the one line saying what the Facilitator will be able to do
@@ -75,8 +79,6 @@
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + MARKS[k] + "</svg>";
   const CROSS = '<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3333" stroke-linecap="round" ' +
     'aria-hidden="true"><path d="M1.936 1.936L8.064 8.064M8.064 1.936L1.936 8.064"></path></svg>';
-  const PLUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" ' +
-    'aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>';
   const PLACE_MARK: Record<string, string> = { home: "home", desktop: "desktop", documents: "documents", downloads: "downloads" };
   const esc: (s: unknown) => string = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" } as Record<string, string>)[c]);
   const capital: (s: string | null | undefined) => string = s => { s = String(s || ""); return s ? s[0].toUpperCase() + s.slice(1) : s; };
@@ -146,6 +148,8 @@
     declare cache: Map<string, PickerListing>;
     declare fwd: string[];
     declare base: string | null;
+    declare kept: Map<string, PickerKept>;
+    declare warming: Map<string, Promise<void>>;
     declare hot: number;
     declare menu: string | null;
     declare typed: string | null;
@@ -155,9 +159,12 @@
     declare trust: PickerTrust | null;
     declare waiting: number;
     declare loading: boolean;
+    declare pending: { key: string; dir: number } | null;
+    declare move: number;
+    declare heading: { trail: { name: string; path: string }[]; name: string; short: string } | null;
+    declare picked: { machine: string; path: string } | null;
     declare busy: boolean;
     declare failed: string;
-    declare fresh: boolean;
     declare targets: string[];
     declare seq: number;
     declare onchange: () => void;
@@ -167,7 +174,7 @@
     constructor(opts: FolderPickerOptions = {}, deps: PickerDeps = {}){
       this.kind = opts.kind === "drop" ? "drop" : "panel";
       this.chooseFn = typeof opts.choose === "function" ? opts.choose : null;
-      this.startAt = typeof opts.start === "string" ? opts.start : "";   // the folder it opens on, when it is not home
+      this.startAt = typeof opts.start === "string" ? opts.start : "";   // the folder it opens on, when it is not where it was left
       this.skipTrust = opts.skipTrust === true;     // a chosen folder is not asked about, as for a project's folder found again
       this.ask = deps.ask || askBoard;
       this.store = "store" in deps ? deps.store : storeOf();
@@ -176,10 +183,12 @@
       this.machines = [];
       this.machineId = "this";
       this.place = "home";      // the sidebar's row that is on: a place's id or a machine's
-      this.at = null;           // the listing on show, as /dirs answered it
-      this.cache = new Map();   // listings by path, for the columns behind the last one
+      this.at = null;           // the listing on show, as /dirs answered it; none while a machine has none yet
+      this.cache = new Map();   // listings by path, for the columns behind the last one and for the way back up
       this.fwd = [];            // the folders Forward goes back down to
       this.base = null;         // the column view's first column
+      this.kept = new Map();    // each machine left behind: where it stood (at, place, fwd, base, cache), until it is gone back to
+      this.warming = new Map(); // the machines whose home folder is being listed in the background, by id
       this.hot = -1;            // the folder the arrow keys have reached
       this.menu = null;         // the open pop-up
       this.typed = null;        // the path field's words while they differ from the folder
@@ -189,16 +198,44 @@
       this.trust = null;        // a chosen folder the trust question is asked about: {folder, path, sending, focused}
       this.waiting = 0;         // listings out
       this.loading = false;     // a listing has been out long enough to say so
+      this.pending = null;      // the drop's folder on its way, as a pane that waits for it: {key, dir}
+      this.heading = null;      // the folder just asked for, named in the trail and on Open while its listing is on its way
+      this.move = 0;            // which way the last folder came in: 1 into one, -1 back out, 0 in place
+      this.picked = null;       // the place a chosen folder leaves the picker at: the machine and the folder that holds it
       this.busy = false;        // a choice is being acted on
       this.failed = "";         // the machines could not be read: nothing else works
-      this.fresh = false;       // the list was just replaced, and fades in
-      this.targets = [];        // the paths the last drawing's rows and crumbs lead to
+      this.targets = [];        // the paths the drawings' rows and crumbs lead to
       this.seq = 0;
       this.onchange = () => {};
     }
     get M(){ return this.machines.find(m => m.id === this.machineId) || null; }
-    get off(){ return !this.at || this.waiting > 0 || this.busy || !!this.failed; }
+    // nothing can be done with the folder on show: none is on show, or the machines could not be read
+    get unready(){ return !this.at || !!this.failed || (this.M !== null && this.M.online === false); }
+    // moves are refused while a choice is being acted on. a listing out is no reason: the last move asked for wins
+    get off(){ return this.unready || this.busy; }
     changed(){ this.onchange(); }
+    // what the trail and the Open button name when it is not the folder on show: the folder just asked
+    // for (its listing is on its way), or, on a machine that is offline, the place it was left at
+    get ghost(): { trail: { name: string; path: string }[]; name: string; home: boolean } | null {
+      const m = this.M;
+      if (this.heading && this.at && !(m && m.online === false)) return { ...this.heading, home: this.heading.trail.length < 2 };
+      if (!m || m.online !== false || this.at) return null;
+      const place = this.remembered(m);
+      const home = [{ name: m.places && m.places[0] ? m.places[0].name : "", path: m.top }];
+      if (!place) return { trail: home, name: "", home: true };
+      const sep = m.sep || "/", rel = place.startsWith(m.top + sep) ? place.slice(m.top.length + sep.length).split(sep).filter(Boolean) : [];
+      const trail = home.concat(rel.map((n, i) => ({ name: n, path: m.top + sep + rel.slice(0, i + 1).join(sep) })));
+      return { trail, name: trail[trail.length - 1].name, home: trail.length < 2 };
+    }
+    // where an offline machine was left: the folder it stood at here, else where the picker last closed on it
+    remembered(x: PickerMachine): string {
+      const k = this.kept.get(x.id);
+      if (k && k.at) return k.at.path;
+      try {
+        const got = this.store && this.store.getItem(LAST_KEY), at = got ? JSON.parse(got) : null;
+        return at && at.m === x.id && typeof at.p === "string" ? at.p : "";
+      } catch (_) { return ""; }
+    }
 
     async start(){
       const r = await this.ask("/machines");
@@ -212,18 +249,73 @@
       this.machines = list;
       this.machineId = list[0].id;
       this.place = "home";
-      // the folder asked for first, and the home folder when that cannot be listed
-      if (this.startAt && await this.go(this.startAt, { place: "home", base: list[0].top })) return true;
-      return this.go(list[0].home, { place: "home", base: list[0].top });
+      const first = list[0];
+      // the folder asked for first; else where the picker was left, on its machine; and the home
+      // folder when neither can be listed
+      if (this.startAt && await this.go(this.startAt, { place: "home", base: first.top, dir: 0 })){ this.afterStart(); return true; }
+      const last = this.startAt ? null : this.lastPlace(list);
+      if (last){
+        const x = list.find(m => m.id === last.m)!;
+        this.machineId = x.id;
+        this.place = x.id === first.id ? "home" : x.id;
+        if (await this.go(last.p, { base: x.top, dir: 0 })){ this.afterStart(); return true; }
+        this.machineId = first.id;
+        this.place = "home";
+        this.cache = new Map();
+      }
+      const ok = await this.go(first.home, { place: "home", base: first.top, dir: 0 });
+      if (ok) this.afterStart();
+      return ok;
+    }
+    // where the picker was left (the window's own record), when that machine is on the list and answering
+    lastPlace(list: PickerMachine[]): { m: string; p: string } | null {
+      try {
+        const got = this.store && this.store.getItem(LAST_KEY);
+        const at = got ? JSON.parse(got) : null;
+        if (!at || typeof at.m !== "string" || typeof at.p !== "string" || !at.p) return null;
+        const x = list.find(m => m.id === at.m);
+        return x && x.online !== false ? { m: at.m, p: at.p } : null;
+      } catch (_) { return null; }
+    }
+    // the place the picker closes at, for the next time: the folder that holds the one chosen, or the one on show
+    remember(chosen: boolean){
+      const at = chosen && this.picked ? { m: this.picked.machine, p: this.picked.path } : this.at ? { m: this.machineId, p: this.at.path } : null;
+      if (!at) return;
+      try { if (this.store) this.store.setItem(LAST_KEY, JSON.stringify(at)); } catch (_) {}
+    }
+    // the other machines' home folders are asked for in the background, so a switch to one finds its folders ready
+    afterStart(){
+      for (const x of this.machines)
+        if (x.id !== this.machineId && x.online !== false && !this.kept.has(x.id)) this.warm(x);
+    }
+    warm(x: PickerMachine){
+      const cache = new Map<string, PickerListing>();
+      const out = this.listing(x.home, null, x.id, cache).then(got => {
+        this.warming.delete(x.id);
+        if (this.machineId !== x.id){
+          if (got.listing && !this.kept.has(x.id)) this.kept.set(x.id, { at: got.listing, place: x.id, fwd: [], base: x.top, cache });
+          return;
+        }
+        // switched to before it answered, and nothing else has asked: it is the answer
+        if (this.at || this.waiting) return;
+        this.loading = false;
+        if (got.listing){
+          Object.assign(this, { at: got.listing, place: x.id, fwd: [], base: x.top, cache });
+          this.move = 0; this.note = "";
+        } else this.note = capital(got.error);
+        this.changed();
+      });
+      this.warming.set(x.id, out);
+      return out;
     }
 
-    async listing(path: string, from?: string | null): Promise<{ listing?: PickerListing; error?: string }>{
+    async listing(path: string, from?: string | null, machine: string = this.machineId, cache: Map<string, PickerListing> = this.cache): Promise<{ listing?: PickerListing; error?: string }>{
       const q = new URLSearchParams({ path: path || "" });
       if (from) q.set("from", from);
-      if (this.machineId !== "this") q.set("machine", this.machineId);
+      if (machine !== "this") q.set("machine", machine);
       const r = await this.ask("/dirs?" + q);
       if (r.ok && r.json && typeof r.json.path === "string" && Array.isArray(r.json.dirs)){
-        this.cache.set(r.json.path, r.json as PickerListing);
+        cache.set(r.json.path, r.json as PickerListing);
         return { listing: r.json as PickerListing };
       }
       return { error: (r.json && r.json.error) || (r.status ? "the board refused that folder" : "the board did not answer") };
@@ -232,30 +324,62 @@
     // the folder at path, opened. how: keepFwd (back and forward keep the
     // forward list), typed (the words a typed path came from), from (what a
     // relative path is taken from), place, base (the first column) or up (the
-    // first column this many folders above), hotPath (the row to reach)
+    // first column this many folders above), hotPath (the row to reach), dir
+    // (which way it comes in: 1 into a folder, -1 back out, 0 in place; the
+    // trails say when it is not given) and listing (one already in hand, for a
+    // way back up that needs no asking)
     async go(path: string, how: PickerGo = {}){
       if (this.busy) return false;   // a choice is being acted on: the folder stays
       const seq = ++this.seq;
-      this.menu = null;
+      if (this.menu){ this.menu = null; this.changed(); }
       this.waiting++;
-      const slow = setTimeout(() => { if (seq === this.seq && this.waiting){ this.loading = true; this.changed(); } }, SLOW_MS);
-      this.changed();
-      let got;
-      try { got = await this.listing(path, how.from); }
+      const here = this.at;
+      // a folder listed before is on show at the tap, and asked for again behind it
+      const cached = !how.listing && how.typed == null && !how.from && here && path !== here.path ? this.cache.get(path) : undefined;
+      if (cached) how = { ...how, listing: cached };
+      const dir = how.dir !== undefined ? how.dir : here && (here.trail || []).some(t => t.path === path && t.path !== here.path) ? -1 : 1;
+      let tapped = false;
+      if (here && !how.listing && how.typed == null && !how.from){
+        const row = (here.dirs || []).find(d => d.path === path), up = (here.trail || []).findIndex(t => t.path === path);
+        const sep = (this.M && this.M.sep) || "/", names = (t: { name: string }[]) => t.slice(1).map(x => x.name).join(sep);
+        const next = row ? { trail: (here.trail || []).concat([{ name: row.name || "", path }]), name: row.name || "", short: (here.short === "~" ? "~" + sep : here.short + sep) + (row.name || "") }
+          : up >= 0 ? { trail: here.trail.slice(0, up + 1), name: here.trail[up].name, short: up ? "~" + sep + names(here.trail.slice(0, up + 1)) : "~" } : null;
+        if (next && path !== here.path){
+          this.heading = next; tapped = true;
+          // the drop's folder starts to slide at the tap, as an empty pane the listing fills in; the sign that it waits comes after SLOW_MS
+          if (this.kind === "drop" && !this.cache.has(path)) this.pending = { key: "w" + seq, dir };
+          this.changed();
+        }
+      }
+      // a listing that takes a while says so: the folder's pane (the panel's list too) shows the wait
+      const slow = setTimeout(() => {
+        if (seq !== this.seq || !this.waiting) return;
+        this.loading = true;
+        if (!this.pending && (this.kind === "drop" || tapped || this.at)) this.pending = { key: "w" + seq, dir };
+        this.changed();
+      }, SLOW_MS);
+      let got: { listing?: PickerListing; error?: string };
+      try { got = how.listing ? { listing: how.listing } : await this.listing(path, how.from); }
       finally { this.waiting--; clearTimeout(slow); }
       if (seq !== this.seq) return false;
-      this.loading = false;
+      this.heading = null;
+      const waited = this.pending;
+      this.loading = false; this.pending = null;
+      if (this.busy){ if (waited) this.changed(); return false; }
       if (!got.listing){
         if (how.typed != null){ this.typed = how.typed; this.note = this.refusal(how.typed, got.error); }
         else this.note = capital(got.error);
         this.changed();
         return false;
       }
-      const L = got.listing, trail = L.trail || [];
+      const L = got.listing, trail = L.trail || [], old = this.at;
+      this.move = how.dir !== undefined ? how.dir : !old || old.path === L.path ? 0
+        : trail.some(t => t.path === old.path) ? 1 : (old.trail || []).some(t => t.path === L.path) ? -1
+        : trail.length >= (old.trail || []).length ? 1 : -1;
       this.at = L;
       this.naming = null;
       if (!how.keepFwd) this.fwd = [];
-      this.typed = null; this.note = ""; this.edit = false; this.hot = -1; this.fresh = true;
+      this.typed = null; this.note = ""; this.edit = false; this.hot = -1;
       if (how.base) this.base = how.base;
       else if (how.up) this.base = trail[Math.max(0, trail.length - 1 - how.up)].path;
       else if (!trail.some(t => t.path === this.base)) this.base = trail.length > 1 ? trail[trail.length - 2].path : L.path;
@@ -264,7 +388,15 @@
       if (this.kind === "panel" && this.view === "columns") await this.fill();
       if (seq !== this.seq) return false;
       this.changed();
+      if (cached) this.refresh(path, seq);
       return true;
+    }
+    // the answer to a listing shown from what was kept: it takes the place of it where it stands, if it differs
+    async refresh(path: string, seq: number){
+      const got = await this.listing(path);
+      if (!got.listing || seq !== this.seq || this.busy || !this.at || this.at.path !== path) return;
+      if (JSON.stringify(got.listing) === JSON.stringify(this.at)) return;
+      this.at = got.listing; this.move = 0; this.changed();
     }
     // the sidebar row that stays on: a machine's stays wherever it leads, and a
     // place's while the folder is inside it; outside it the machine's is on
@@ -285,16 +417,18 @@
       }
     }
 
-    // Back is up one folder and Forward back down the same way, as the mocks do
+    // Back is up one folder and Forward back down the same way, as the mocks do.
+    // the folder above was listed on the way down, so it comes at once
     up(){
       const L = this.at;
       if (this.off || !L!.parent) return null;
       this.fwd.push(L!.path);
-      return this.go(L!.parent, { keepFwd: true, base: this.base === L!.path ? L!.parent : undefined });
+      return this.go(L!.parent, { keepFwd: true, dir: -1, base: this.base === L!.path ? L!.parent : undefined, listing: this.cache.get(L!.parent) });
     }
     async forward(){
       if (this.off || !this.fwd.length) return false;
-      const ok = await this.go(this.fwd.pop()!, { keepFwd: true });
+      const to = this.fwd.pop()!;
+      const ok = await this.go(to, { keepFwd: true, dir: 1, listing: this.cache.get(to) });
       if (!ok) this.fwd = [];
       return ok;
     }
@@ -307,26 +441,47 @@
       const other = this.machines.find(x => x.id === id);
       return other ? this.switchMachine(other) : null;
     }
-    // another machine, one of the person's servers: its home, listed there. the
-    // listings kept are this machine's, so they go with it, and a switch that
-    // could not list the other machine stays where it was and says why. an
-    // offline machine is not asked at all
+    // another machine, one of the person's servers: it takes the place of this
+    // one at once, at the folder it was left at, or at its home when it has not
+    // been looked at (listed when the picker opened, so it is usually there).
+    // nothing of the machine left stays on show: a machine with no folders yet
+    // shows none, and says why when it cannot give any. an offline machine is
+    // not asked for its folders; the board is asked again which machines answer
     async switchMachine(x: PickerMachine){
-      if (x.online === false){
-        this.note = x.name + " is offline";
-        this.changed();
-        return false;
-      }
-      const was = { id: this.machineId, cache: this.cache, fwd: this.fwd, place: this.place };
+      if (x.id === this.machineId) return true;
+      this.keep();
       this.machineId = x.id;
-      this.cache = new Map();
-      this.fwd = [];
-      const ok = await this.go(x.home, { place: x.id, base: x.top });
-      if (!ok && this.machineId === x.id){
-        Object.assign(this, { machineId: was.id, cache: was.cache, fwd: was.fwd, place: was.place });
-        this.changed();
+      const k = this.kept.get(x.id);
+      this.kept.delete(x.id);
+      Object.assign(this, k || { at: null, place: x.id, fwd: [], base: x.top, cache: new Map() });
+      this.seq++;   // a listing still on its way for the machine left is not this one's
+      Object.assign(this, { loading: false, pending: null, heading: null, move: 0, menu: null, note: "", typed: null, edit: false, naming: null, hot: -1 });
+      this.changed();
+      if (x.online === false){ this.recheck(x); return false; }
+      if (this.at) return true;
+      // its home folder is already being listed: that answer is waited for, not asked for again
+      const out = this.warming.get(x.id);
+      if (out){
+        setTimeout(() => { if (this.machineId === x.id && !this.at){ this.loading = true; this.changed(); } }, SLOW_MS);
+        await out;
+        return !!this.at;
       }
-      return ok;
+      return this.go(x.home, { place: x.id, base: x.top, dir: 0 });
+    }
+    // where a machine stood, for when it is gone back to
+    keep(){
+      this.kept.set(this.machineId, { at: this.at, place: this.place, fwd: this.fwd, base: this.base, cache: this.cache });
+    }
+    // a machine that was offline when the picker opened is asked about again when it is chosen:
+    // it may answer now
+    async recheck(x: PickerMachine){
+      const r = await this.ask("/machines");
+      const list = r.json && Array.isArray(r.json.machines) ? r.json.machines : [];
+      const now = list.find(m => m.id === x.id);
+      if (!r.ok || !now) return;
+      this.machines = list;
+      if (this.machineId !== x.id || now.online === false || this.at || this.waiting){ this.changed(); return; }
+      await this.go(now.home, { place: now.id, base: now.top, dir: 0 });
     }
     goTyped(text: string | null | undefined){
       const t = String(text == null ? "" : text).trim();
@@ -335,7 +490,7 @@
     }
     openRow(i: number){
       const r = this.rows().filter(x => !x.draft)[i];
-      return r && !this.off ? this.go(r.path!) : null;
+      return r && !this.off ? this.go(r.path!, { dir: 1 }) : null;
     }
 
     // the folders of the folder on show, with a new one being named among them
@@ -390,7 +545,7 @@
         return false;
       }
       this.cache.delete(n.at);
-      return this.go(n.at, { keepFwd: true, hotPath: r.json.path });
+      return this.go(n.at, { keepFwd: true, dir: 0, hotPath: r.json.path });
     }
     cancelName(){
       if (!this.naming) return;
@@ -404,8 +559,9 @@
     // picker kept open
     async choose(){
       const L = this.at;
-      if (this.off || (this.naming && this.naming.sending)) return null;
+      if (this.off || this.heading || (this.naming && this.naming.sending)) return null;
       const folder = { machine: this.machineId, path: L!.path, name: L!.name, short: L!.short };
+      this.picked = { machine: this.machineId, path: L!.parent || L!.path };
       this.busy = true; this.note = "";
       this.changed();
       const known = this.skipTrust ? null : await this.trusted(folder);
@@ -471,7 +627,7 @@
       if (this.kind !== "panel" || (view !== "list" && view !== "columns") || view === this.view) return;
       this.view = view;
       writeView(this.store, view);
-      this.hot = -1; this.menu = null; this.fresh = true;
+      this.hot = -1; this.menu = null;
       this.changed();
       if (view === "columns" && this.at){ const seq = this.seq; await this.fill(); if (seq === this.seq) this.changed(); }
     }
@@ -494,7 +650,13 @@
     }
 
     // ---- drawing --------------------------------------------------------------
-    target(path: string){ this.targets.push(path); return ' data-t="' + (this.targets.length - 1) + '"'; }
+    // the paths the rows and crumbs lead to are numbered once for as long as the picker lives, so
+    // a part of the drop drawn again keeps its numbers
+    target(path: string){
+      let i = this.targets.indexOf(path);
+      if (i < 0) i = this.targets.push(path) - 1;
+      return ' data-t="' + i + '"';
+    }
     // tip is the button's hover label on the Mac pages (hover-labels.js): its
     // name and its key, written the way the labels write keys
     ib(a: string, label: string, tip: string, k: string, disabled: boolean, extra = ""){
@@ -504,35 +666,36 @@
     cross(){
       return '<button type="button" class="fp-x" data-a="cancel" aria-label="Close the folder picker" data-tip="Close (Escape)">' + CROSS + "</button>";
     }
-    buttons(){
-      return '<button type="button" class="fp-btn" data-a="cancel">Cancel</button>' +
-        '<button type="button" class="fp-btn fp-go" data-a="choose"' + (this.off ? " disabled" : "") + ">Choose</button>";
-    }
     waitLine(){
       const m = this.M;
-      return this.loading ? '<div class="fp-ld"><span class="fp-spin">|</span>Reading folders on ' + esc(m ? m.name : "this machine") + "</div>" : "";
+      if (!this.loading) return "";
+      return this.kind === "drop" ? '<div class="fp-ld"><span class="fp-spin">|</span></div>'
+        : '<div class="fp-ld"><span class="fp-spin">|</span>Reading folders on ' + esc(m ? m.name : "this machine") + "</div>";
     }
     // what the well holds in place of folders, or null when there are folders
-    // to show: the machines could not be read, the first listing is still on
-    // its way (said once it takes a while), or the folder may not be read
+    // to show: the machines could not be read, the machine is offline, the
+    // first listing is still on its way (said once it takes a while) or has been
+    // refused, or the folder may not be read
     stopped(){
       if (this.failed) return '<div class="fp-card">' + mark("lock") + '<div class="fp-cardt">' + esc(this.failed) + "</div></div>";
-      if (!this.at) return this.waitLine();
+      const m = this.M;
+      if (m && m.online === false) return '<div class="fp-msg">' + esc(m.name + " is offline") + "</div>";
+      if (this.pending) return this.waitLine();
+      if (!this.at) return this.note ? '<div class="fp-msg">' + esc(this.note) + "</div>" : this.waitLine();
       if (this.at.unreadable) return '<div class="fp-card">' + mark("lock") + '<div class="fp-cardt">' + esc(this.at.name) +
         ' cannot be read</div><div class="fp-cardw">The board may not look inside this folder.</div></div>';
       return null;
     }
     nameField(){
       const n = this.naming;
-      return '<input class="fp-rn" data-f="name" value="' + esc(n!.value) + '" aria-label="The new folder\'s name" spellcheck="false" autocomplete="off" autocapitalize="off">';
+      return '<input class="fp-rn" data-f="name" value="' + esc(n!.value) + '" aria-label="The new folder\'s name" spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="done">';
     }
+    // a machine in the panel's sidebar: its name faded when it is offline, and no sign of whether it answers
     machineRow(m: PickerMachine, cls: string){
       const on = this.place === m.id ? " fp-on" : "", off = m.online === false ? " fp-off" : "";
       return '<button type="button" class="' + cls + on + off + '" data-a="place" data-p="' + esc(m.id) + '" title="' +
         esc(m.online === false ? m.name + " is offline" : m.name) + '">' + mark(m.kind === "server" ? "server" : "computer") +
-        '<span class="fp-nm">' + esc(m.name) + "</span>" +
-        (m.id === "this" ? "" : m.online === false ? '<span class="fp-tag">offline</span><span class="fp-dot fp-off"></span>' : '<span class="fp-dot"></span>') +
-        "</button>";
+        '<span class="fp-nm">' + esc(m.name) + "</span></button>";
     }
 
     // the question about a chosen folder, in the picker's own frame:
@@ -541,7 +704,6 @@
     // it, outside the box, as plain words of the question, and its two
     // options where Cancel and Choose stand, the cancel first
     drawTrust(){
-      this.targets = [];
       const t = this.trust!, off = this.busy || t.sending;
       const note = this.note ? '<div class="' + (this.kind === "drop" ? "fp-err" : "fp-note fp-bad") + '" role="alert">' + esc(this.note) + "</div>" : "";
       return '<div class="fp-titlebar">' + this.cross() + '<span class="fp-title">' + esc(TRUST.title) + "</span></div>" +
@@ -552,12 +714,21 @@
         '<button type="button" class="fp-btn fp-go" data-a="trust"' + (off ? " disabled" : "") + ">" + esc(TRUST.yes) + "</button></div>";
     }
 
+    // the button that chooses the folder on show: Open and the folder's name,
+    // or the house at the home folder. the name is cut in the middle to fit
+    openButton(cls: string){
+      const L = this.at, m = this.M, g = this.ghost;
+      const atTop = g ? g.home : !!(L && m && L.path === m.top), name = g ? g.name : L ? L.name : "";
+      return '<button type="button" class="' + cls + '" data-a="choose"' + (this.unready ? " disabled" : "") + "><span>Open</span>" +
+        (L || g ? atTop ? mark("home", "fp-hm") : '<span class="fp-gn" data-full="' + esc(name) + '">' + esc(name) + "</span>" : "") + "</button>";
+    }
+
     // mocks A and B in one: the bar, places and machines down the left, the
     // well with the list or the columns, the path field and the buttons
     drawPanel(){
       if (this.trust) return this.drawTrust();
       this.targets = [];
-      const L = this.at, m = this.M, off = this.off;
+      const L = this.at, m = this.M, off = this.unready;
       const atTop = L && m && L.path === m.top;
       const home = m && (m.places || []).find(p => p.id === "home");
       // the pop-up: the folder on show and the folders above it, up to home.
@@ -576,9 +747,9 @@
           '<button type="button" class="fp-vs' + (view === "list" ? " fp-on" : "") + '" data-a="view" data-v="list" aria-label="as a list" data-tip="List View" aria-pressed="' + (view === "list") + '">' + mark("list") + "</button>" +
           '<button type="button" class="fp-vs' + (view === "columns" ? " fp-on" : "") + '" data-a="view" data-v="columns" aria-label="as columns" data-tip="Column View" aria-pressed="' + (view === "columns") + '">' + mark("columns") + "</button></div>" +
         '<div class="fp-locw"><button type="button" class="fp-loc qn-glass" data-a="menu" data-m="loc" aria-haspopup="true" aria-expanded="' + (!!menu) + '"' + (off ? " disabled" : "") + ">" +
-          (!L || atTop ? mark("home") : mark("folder", "fp-fi")) + '<span class="fp-nm">' + esc(L ? L.name : home ? home.name : "") + "</span>" + mark("chev", "fp-cv") + "</button>" + menu + "</div>" +
+          ((this.ghost ? this.ghost.home : !L || atTop) ? mark("home") : mark("folder", "fp-fi")) + '<span class="fp-nm">' + esc(this.ghost ? this.ghost.name || (home ? home.name : "") : L ? L.name : home ? home.name : "") + "</span>" + mark("chev", "fp-cv") + "</button>" + menu + "</div>" +
         '<span class="fp-sp"></span>' +
-        '<button type="button" class="fp-ib" data-a="new"' + (off || (L && L.unreadable) || this.naming ? " disabled" : "") + ">" + mark("plusfolder") + "<span>New folder</span></button></div>";
+        this.ib("new", "New folder", "New Folder", "plusfolder", off || !!(L && L.unreadable) || !!this.naming) + "</div>";
       h += '<div class="fp-bd"><div class="fp-sb"><div class="fp-sbh">Places</div>';
       for (const p of (m && m.places) || [])
         h += '<button type="button" class="fp-sbi' + (this.place === p.id ? " fp-on" : "") + '" data-a="place" data-p="' + esc(p.id) + '">' +
@@ -586,8 +757,8 @@
       h += '<div class="fp-sbh">Machines</div>' + this.machines.map(x => this.machineRow(x, "fp-sbi")).join("") + "</div>";
       h += '<div class="fp-well">' + (view === "columns" ? this.drawColumns() : this.drawList()) + "</div></div>";
       h += '<div class="fp-ft"><label for="fp-goto">Go to</label><input id="fp-goto" class="fp-fld' + (this.typed != null && this.note ? " fp-bad" : "") +
-        '" data-f="path" value="' + esc(this.typed != null ? this.typed : L ? L.short : "") + '" placeholder="Type or paste a path" spellcheck="false" autocomplete="off" autocapitalize="off"' +
-        (this.failed ? " disabled" : "") + ">" + this.buttons() + "</div>";
+        '" data-f="path" value="' + esc(this.typed != null ? this.typed : this.heading ? this.heading.short : L ? L.short : "") + '" placeholder="Type or paste a path" spellcheck="false" autocomplete="off" autocapitalize="off"' +
+        (this.failed ? " disabled" : "") + ">" + this.openButton("fp-btn fp-go") + "</div>";
       return h;
     }
     // what the listing left out: folders past the rows it names, or, when the
@@ -601,7 +772,7 @@
       let h = "";
       const unlisted = this.unlisted();
       if (unlisted) h += '<div class="fp-note">' + esc(unlisted) + "</div>";
-      if (this.note) h += '<div class="fp-note fp-bad" role="alert">' + esc(this.note) + "</div>";
+      if (this.note && this.at) h += '<div class="fp-note fp-bad" role="alert">' + esc(this.note) + "</div>";
       return h;
     }
     drawList(){
@@ -609,7 +780,7 @@
       if (stop !== null) return '<div class="fp-ls">' + stop + "</div>" + this.notes();
       const L = this.at, now = this.now();
       let h = '<div class="fp-lh"><span class="fp-c-n">Name</span><span class="fp-c-d">Modified</span><span class="fp-c-c">Items</span><span class="fp-c-x"></span></div>';
-      h += '<div class="fp-ls' + (this.fresh ? " fp-fresh" : "") + '">';
+      h += '<div class="fp-ls">';
       const rows = this.rows();
       if (!rows.length) h += '<div class="fp-empty">No folders inside ' + esc(L!.name) + "</div>";
       let i = 0;
@@ -619,7 +790,7 @@
           continue;
         }
         h += '<button type="button" class="fp-fr' + (i === this.hot ? " fp-hot" : "") + '" data-a="goto"' + this.target(r.path!) + ">" + mark("folder", "fp-fi") +
-          '<span class="fp-nm">' + esc(r.name) + '</span><span class="fp-dt">' + when(r.modified, now) + '</span><span class="fp-ct">' + itemsText(r) + "</span>" +
+          '<span class="fp-nm" data-full="' + esc(r.name) + '">' + esc(r.name) + '</span><span class="fp-dt">' + when(r.modified, now) + '</span><span class="fp-ct">' + itemsText(r) + "</span>" +
           mark("right", "fp-cx") + "</button>";
         i++;
       }
@@ -632,7 +803,7 @@
       let h = '<div class="fp-cols">';
       cols.forEach((c, k) => {
         const last = k === cols.length - 1;
-        h += '<div class="fp-col' + (last && this.fresh ? " fp-fresh" : "") + '">';
+        h += '<div class="fp-col">';
         if (!c.listing) h += this.waitLine();
         else if (c.listing.unreadable) h += '<div class="fp-empty">' + esc(c.name) + " cannot be read</div>";
         else {
@@ -643,7 +814,7 @@
             if (r.draft){ h += '<div class="fp-fr fp-sel">' + mark("folder", "fp-fi") + this.nameField() + "</div>"; continue; }
             const cls = r.path === c.pick ? (k === cols.length - 2 ? " fp-cur" : " fp-path") : last && i === this.hot ? " fp-hot" : "";
             h += '<button type="button" class="fp-fr' + cls + '" data-a="goto"' + this.target(r.path!) + ">" + mark("folder", "fp-fi") +
-              '<span class="fp-nm">' + esc(r.name) + "</span>" + (r.items === 0 ? "" : mark("right", "fp-cx")) + "</button>";
+              '<span class="fp-nm" data-full="' + esc(r.name) + '">' + esc(r.name) + "</span>" + (r.items === 0 ? "" : mark("right", "fp-cx")) + "</button>";
             if (last) i++;
           }
         }
@@ -659,53 +830,92 @@
       return h + this.notes();
     }
 
-    // mock C: the title bar, the machines as the ticket list's names, the
-    // trail or the path field, the places, the folders as tickets, the plus
-    drawDrop(){
-      if (this.trust) return this.drawTrust();
-      this.targets = [];
-      const L = this.at, m = this.M, off = this.off, now = this.now();
-      let h = '<div class="fp-titlebar">' + this.cross() + '<span class="fp-title">Open a new folder</span></div>';
-      h += '<div class="fp-mh">' + this.machines.map(x => '<button type="button" class="fp-mt' + (x.id === this.machineId ? " fp-on" : "") +
-        (x.online === false ? " fp-off" : "") + '" data-a="place" data-p="' + esc(x.id) + '" title="' + esc(x.online === false ? x.name + " is offline" : x.name) + '">' +
-        (x.id === "this" ? "" : '<span class="fp-dot' + (x.online === false ? " fp-off" : "") + '"></span>') + "<span>" + esc(x.name) + "</span></button>").join("") + "</div>";
-      const upMark = this.ib("up", "Up one folder", "Parent Folder", "up", off || !L!.parent);
-      if (this.edit && L){
-        h += '<div class="fp-nav">' + upMark + '<input class="fp-fld' + (this.typed != null && this.note ? " fp-bad" : "") + '" data-f="path" value="' +
-          esc(this.typed != null ? this.typed : L.short) + '" placeholder="Type or paste a path" aria-label="A path to go to" spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="go">' +
-          this.ib("go", "Go", "Go (Enter)", "enter", false) + "</div>";
-      } else {
-        const trail = (L && L.trail) || [], sep = (m && m.sep) || "/";
-        h += '<div class="fp-nav">' + upMark + '<div class="fp-crumbs">' + trail.map((t, i) =>
-          (i ? '<span class="fp-csep">' + esc(sep) + "</span>" : "") + '<button type="button" class="fp-crumb' + (i === trail.length - 1 ? " fp-last" : "") + '" data-a="goto"' +
-          this.target(t.path) + ">" + esc(i === 0 && m && t.path === m.home ? "~" : t.name) + "</button>").join("") +
-          "</div>" + this.ib("edit", "Type a path", "Type Path", "pencil", !L) + "</div>";
-      }
-      h += '<div class="fp-sc">' + ((m && m.places) || []).map(p => '<button type="button" class="fp-psug' + (L && p.path === L.path ? " fp-on" : "") +
-        '" data-a="goto"' + this.target(p.path) + ">" + esc(p.id === "home" ? "Home" : p.name) + "</button>").join("") + "</div>";
-      h += '<div class="fp-ls' + (this.fresh ? " fp-fresh" : "") + '">';
-      const stop = this.stopped();
-      if (stop !== null) h += stop;
-      else {
-        const rows = this.rows();
-        if (!rows.length) h += '<div class="fp-empty">No folders inside ' + esc(L!.name) + "</div>";
-        let i = 0;
-        for (const r of rows){
-          const meta = '<span class="fp-tmeta"><span class="fp-tage">' + (r.draft ? "" : count(r)) + '</span><span class="fp-teng">' +
-            (r.draft ? "" : whenShort(r.modified, now)) + "</span></span>";
-          if (r.draft){ h += '<div class="fp-trow">' + mark("folder", "fp-fi") + this.nameField() + meta + "</div>"; continue; }
-          h += '<button type="button" class="fp-trow' + (i === this.hot ? " fp-hot" : "") + '" data-a="goto"' + this.target(r.path!) + ">" +
-            mark("folder", "fp-fi") + '<span class="fp-ttl">' + esc(r.name) + "</span>" + meta + "</button>";
-          i++;
+    // ---- the drop, the phone's picker (the file picker mock): it is drawn in parts,
+    // so the page puts each part where it stands and draws again only the one that
+    // changed: the bar with the cross, the machines' switch and the new folder's
+    // plus; the trail; the well, a pane of folders at a time; the foot's button
+    // the machines as a switch: a white seat under the one on show, which slides
+    // to the next. a machine that is offline has its name faded and no mark; the
+    // seat's width and place are set by the page from data-n and data-on
+    seg(){
+      const on = Math.max(0, this.machines.findIndex(x => x.id === this.machineId));
+      return '<div class="fp-seg" role="group" aria-label="Machine" data-n="' + Math.max(1, this.machines.length) + '" data-on="' + on + '">' + (this.machines.length ? '<span class="fp-thumb"></span>' : "") +
+        this.machines.map(x => '<button type="button" class="fp-sg' + (x.id === this.machineId ? " fp-on" : "") + (x.online === false ? " fp-off" : "") +
+          '" data-a="place" data-p="' + esc(x.id) + '" aria-pressed="' + (x.id === this.machineId) + '"><span class="fp-ml">' + esc(x.name) + "</span></button>").join("") + "</div>";
+    }
+    // the new folder's plus, at the bar's end
+    plus(){
+      const L = this.at;
+      return this.ib("new", "New folder", "New Folder", "plusfolder", this.unready || !!(L && L.unreadable) || !!this.naming);
+    }
+    // the trail: home as the house, then the folders down to the one on show. a trail too long for
+    // its row loses its first folders to "…" (cut of them), which stands for the last it hides
+    crumbs(cut = 0){
+      const m = this.M, sep = (m && m.sep) || "/";
+      const g = this.ghost, trail = g ? g.trail : this.at ? this.at.trail || [] : [];
+      const all = trail.length ? trail : [{ name: "", path: "" }];
+      let h = "";
+      for (let i = 0; i < all.length; i++){
+        if (i >= 1 && i <= cut){
+          if (i === cut) h += '<span class="fp-csep">' + esc(sep) + '</span><button type="button" class="fp-crumb" data-a="goto"' + this.target(all[i].path) + ' aria-label="' + esc(all[i].name) + '">…</button>';
+          continue;
         }
-        h += '<button type="button" class="fp-plus" data-a="new" aria-label="New folder" data-tip="New Folder"' + (off || this.naming ? " disabled" : "") + ">" + PLUS + "<span>New folder</span></button>";
+        if (i) h += '<span class="fp-csep">' + esc(sep) + "</span>";
+        const last = i === all.length - 1, go = !last && all[i].path && !(g && !this.at) ? ' data-a="goto"' + this.target(all[i].path) : "";
+        h += '<button type="button" class="fp-crumb' + (last ? " fp-last" : "") + (i ? "" : " fp-home") + '"' + go + (last && !all[i].path || (g && !this.at) ? " disabled" : "") +
+          (last && i ? ' data-full="' + esc(all[i].name) + '"' : "") + (i ? "" : ' aria-label="Home"') + ">" + (i ? esc(all[i].name) : mark("home", "fp-hm")) + "</button>";
+      }
+      return h;
+    }
+    // the trail's row: Up, the trail and the pencil; or the path being typed and Go
+    pathRow(cut = 0){
+      const L = this.at;
+      if (this.edit && L && !this.unready)
+        return '<input class="fp-fld' + (this.typed != null && this.note ? " fp-bad" : "") + '" data-f="path" value="' +
+          esc(this.typed != null ? this.typed : L.short) + '" placeholder="Type or paste a path" aria-label="A path to go to" spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="go">' +
+          this.ib("go", "Go", "Go (Enter)", "enter", false);
+      return this.ib("up", "Up one folder", "Parent Folder", "left", this.unready || !L!.parent) +
+        '<div class="fp-crumbs">' + this.crumbs(cut) + "</div>" + this.ib("edit", "Type a path", "Type Path", "pencil", this.unready);
+    }
+    // which pane the well shows, by name: a folder's, a machine's own when it has no folder to show, or
+    // the empty one that waits for a listing on its way
+    paneKey(){
+      if (this.failed) return "failed";
+      const m = this.M;
+      if (m && m.online === false) return m.id + ":off";
+      if (this.pending) return this.pending.key;
+      if (this.at) return this.machineId + ":" + this.at.path;
+      return this.machineId + ":wait";
+    }
+    // the pane's folders, or what stands in their place
+    dropPane(){
+      const stop = this.stopped();
+      if (stop !== null) return stop;
+      const L = this.at!, now = this.now(), rows = this.rows();
+      let h = "";
+      if (!rows.length) h += '<div class="fp-msg">No folders inside ' + esc(L.name) + "</div>";
+      let i = 0;
+      for (const r of rows){
+        if (r.draft){ h += '<div class="fp-row fp-draft">' + mark("folder", "fp-fi") + this.nameField() + "</div>"; continue; }
+        h += '<button type="button" class="fp-row' + (i === this.hot ? " fp-hot" : "") + '" data-a="goto"' + this.target(r.path!) + ">" + mark("folder", "fp-fi") +
+          '<span class="fp-nm" data-full="' + esc(r.name) + '">' + esc(r.name) + '</span><span class="fp-dt">' + whenShort(r.modified, now) + "</span>" +
+          mark("right", "fp-cv") + "</button>";
+        i++;
       }
       const unlisted = this.unlisted();
       if (unlisted) h += '<div class="fp-empty">' + esc(unlisted) + "</div>";
-      if (this.note) h += '<div class="fp-err" role="alert">' + esc(this.note) + "</div>";
-      h += "</div>";
-      h += '<div class="fp-ft"><div class="fp-opens"><span>Opens</span><code>' + esc((m ? m.name : "") + "  " + (L ? L.short : "")) + "</code></div>" + this.buttons() + "</div>";
       return h;
+    }
+    // the line that says why something was refused, over the top of the folders
+    dropErr(){
+      return this.note && this.at ? '<div class="fp-err" role="alert">' + esc(this.note) + "</div>" : "";
+    }
+    drawDrop(){
+      if (this.trust) return this.drawTrust();
+      return '<div class="fp-top">' + this.cross() + this.seg() + '<div class="fp-tr">' + this.plus() + "</div></div>" +
+        '<div class="fp-pth">' + this.pathRow(0) + "</div>" +
+        '<div class="fp-well"><div class="fp-pane fp-cur" data-k="' + esc(this.paneKey()) + '">' + this.dropPane() + "</div>" + this.dropErr() + "</div>" +
+        '<div class="fp-ft">' + this.openButton("fp-go fp-open") + "</div>";
     }
   }
 
@@ -720,10 +930,10 @@
     const view = el.ownerDocument.defaultView!;
     return el.getClientRects().length > 0 && view.getComputedStyle(el).visibility !== "hidden" && !el.closest("[inert]");
   }
+  const still = () => !!(root.matchMedia && root.matchMedia("(prefers-reduced-motion: reduce)").matches);
 
-  // opts: kind ("panel", or "drop" for the phone page), choose (see Picker),
-  // anchor and span (the drop's capsule and the two buttons at the ends of its
-  // row) and back (where the focus goes if the element that had it is no longer
+  // opts: kind ("panel", or "drop" for the phone page), choose (see Picker) and
+  // back (where the focus goes if the element that had it is no longer
   // shown). answers the chosen folder {machine, path, name, short}, or null
   function open(opts: FolderPickerOptions = {}, asking?: PickerTrust){
     if (live) return live.promise;
@@ -732,16 +942,16 @@
     let resolve!: (folder: ChosenFolder | null) => void;
     const promise = new Promise<ChosenFolder | null>(r => { resolve = r; });
     const veil = doc.createElement("div");
-    veil.className = "fp fp-veil" + (picker.kind === "drop" ? " fp-soft" : "");
+    veil.className = "fp fp-veil" + (picker.kind === "drop" ? " fp-dim" : "");
     const panel = doc.createElement("div");
-    panel.className = "fp fp-panel qn-glass " + (picker.kind === "drop" ? "fp-c" : "fp-a");
+    panel.className = "fp fp-panel " + (picker.kind === "drop" ? "fp-c" : "qn-glass fp-a");
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-modal", "true");
     panel.setAttribute("aria-label", "Open a new folder");
     panel.tabIndex = -1;
-    const L: FolderPickerLive<Picker> = live = { picker, veil, panel, opts, resolve, promise, was: doc.activeElement, drawing: false, spin: 0, frame: 0, watch: null };
+    const L: FolderPickerLive<Picker> = live = { picker, veil, panel, opts, resolve, promise, was: doc.activeElement, drawing: false, spin: 0, frame: 0, watch: null,
+      built: false, html: {}, scroll: new Map(), anims: [], under: "", paneAt: "", paneMachine: "", shownAt: null, shownView: "", ro: null };
     doc.body.append(veil, panel);
-    if (picker.kind === "drop") placeDrop(L);
     bind(L);
     picker.onchange = () => { if (live === L) render(L); };
     render(L);
@@ -766,25 +976,6 @@
     if (!known || typeof known === "string" || known.trusted) return true;
     await shut();
     return !!await open(opts, { folder, path: known.path, sending: false, focused: false });
-  }
-
-  // the drop stands over the capsule it came from, as the phone's project list
-  // does: centred on it and kept between the row's two end buttons, DROP_AIR
-  // above it, at most DROP_W wide and DROP_H tall, and below the top's safe area
-  function placeDrop(L: FolderPickerLive<Picker>){
-    const a = L.opts.anchor && L.opts.anchor.getBoundingClientRect();
-    const de = doc.documentElement, wide = de.clientWidth, high = de.clientHeight;
-    const ends = (L.opts.span || []).map(el => el && el.getBoundingClientRect());
-    const lo = ends[0] ? ends[0].left : 8, hi = ends[1] ? ends[1].right : wide - 8;
-    const w = Math.min(DROP_W, hi - lo);
-    const centre = a ? a.left + a.width / 2 : wide / 2, top = a ? a.top : high - 8;
-    const left = Math.max(lo, Math.min(centre - w / 2, hi - w));
-    // the question on a folder is a compact card: it keeps the drop's foot and
-    // width but stands only as tall as its words, never past the drop's top
-    const asking = !!L.picker.trust, room = top - DROP_AIR - DROP_H;
-    Object.assign(L.panel.style, { left: left + "px", width: w + "px", bottom: (high - top + DROP_AIR) + "px",
-      top: asking ? "auto" : "max(calc(env(safe-area-inset-top, 0px) + 12px), " + room + "px)",
-      maxHeight: asking ? "calc(" + (top - DROP_AIR) + "px - env(safe-area-inset-top, 0px) - 12px)" : "" });
   }
 
   function bind(L: FolderPickerLive<Picker>){
@@ -839,8 +1030,15 @@
     for (const layer of [veil, panel])
       for (const type of ["touchstart", "touchmove", "touchend", "mousedown", "pointerdown", "wheel"])
         layer.addEventListener(type, e => e.stopPropagation(), { passive: true });
-    L.onResize = () => { if (p.kind === "drop") placeDrop(L); };
+    // the names and the trail are cut to the room they have: again when the room changes, and
+    // when the faces they are set in have come
+    L.onResize = () => fit(L);
     root.addEventListener("resize", L.onResize);
+    if (typeof root.ResizeObserver === "function"){
+      L.ro = new root.ResizeObserver(() => { if (live === L) fit(L); });
+      L.ro.observe(panel);
+    }
+    if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(() => { if (live === L) fit(L); });
     // the Mac's phone view takes the window over: a picker on the board
     // under it could not be reached, so it closes
     if (typeof root.MutationObserver === "function"){
@@ -854,21 +1052,103 @@
     }
   }
 
+  // ---- names cut to fit ---------------------------------------------------------
+  // a name too long for its row is cut in the middle, the front the longer part, so names that
+  // differ only at their ends stay apart. the widths are measured on a canvas in the face the name
+  // is set in, so a list of thousands costs no layout for each name
+  let ruler: CanvasRenderingContext2D | null = null;
+  // the same folder on the same machine, whichever listing object holds it: a fresh answer for it keeps the scroll
+  function sameFolder(a: PickerListing | null, b: PickerListing | null){
+    return a === b || (!!a && !!b && a.path === b.path && a.machine === b.machine);
+  }
+  function cutNames(top: ParentNode){
+    const els = [...top.querySelectorAll<HTMLElement>("[data-full]")];
+    if (!els.length) return;
+    // all the writes, then all the reads
+    for (const el of els) if (el.textContent !== el.dataset.full) el.textContent = el.dataset.full!;
+    const over = els.filter(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 0.5);
+    if (!over.length) return;
+    if (!ruler) ruler = doc.createElement("canvas").getContext("2d");
+    const faces = over.map(el => { const s = root.getComputedStyle(el); return { room: el.clientWidth, font: s.fontStyle + " " + s.fontWeight + " " + s.fontSize + " " + s.fontFamily }; });
+    over.forEach((el, n) => {
+      const full = el.dataset.full!, { room, font } = faces[n];
+      const wide = (t: string) => { if (!ruler) return 0; ruler.font = font; return ruler.measureText(t).width; };
+      const cutTo = (k: number) => { const a = Math.ceil(k * 0.55), b = k - a; return full.slice(0, a) + "…" + (b ? full.slice(full.length - b) : ""); };
+      let lo = 1, hi = full.length - 1, best = "…";
+      while (lo <= hi){
+        const k = (lo + hi) >> 1;
+        if (wide(cutTo(k)) <= room - 1){ best = cutTo(k); lo = k + 1; } else hi = k - 1;
+      }
+      el.textContent = best;
+      // the canvas and the layout can differ by a hair: shorten until it fits
+      for (let k = best.length - 2; el.scrollWidth > el.clientWidth + 0.5 && k > 1; k--) el.textContent = cutTo(k);
+    });
+  }
+  // the drop's trail, fitted: the first folders go to "…" until it fits, then the last is cut in the middle
+  function fitCrumbs(L: FolderPickerLive<Picker>){
+    const c = L.panel.querySelector<HTMLElement>(".fp-crumbs");
+    const g = L.picker.ghost;
+    if (!c || !(L.picker.at || g)) return;
+    const n = g ? g.trail.length : (L.picker.at!.trail || []).length;
+    c.classList.add("fp-m");
+    c.innerHTML = L.picker.crumbs(0);
+    for (let cut = 1; c.clientWidth && c.scrollWidth > c.clientWidth + 0.5 && cut < n - 1; cut++) c.innerHTML = L.picker.crumbs(cut);
+    c.classList.remove("fp-m");
+    cutNames(c);
+  }
+  function fit(L: FolderPickerLive<Picker>){
+    if (L.picker.trust) return;
+    cutNames(L.panel);
+    if (L.picker.kind === "drop") fitCrumbs(L);
+  }
+
+  // ---- drawing on the page -------------------------------------------------------
+  // an element's markup replaced with the focus kept: a field keeps its place in its words, a
+  // button its own, and the frame has the focus when what had it is gone
+  function setHTML(L: FolderPickerLive<Picker>, el: Element, html: string){
+    const active: Element & Partial<HTMLInputElement> | null = doc.activeElement;
+    const inside = !!active && el.contains(active) && active !== el;
+    const field = inside && active!.dataset && active!.dataset.f ? { f: active!.dataset.f, start: active!.selectionStart, end: active!.selectionEnd } : null;
+    const button = inside && !field && active!.dataset && active!.dataset.a && active!.dataset.a !== "goto"
+      ? '[data-a="' + active!.dataset.a + '"]' + (active!.dataset.v ? '[data-v="' + active!.dataset.v + '"]' : "") + (active!.dataset.p ? '[data-p="' + active!.dataset.p + '"]' : "") : null;
+    L.drawing = true;
+    el.innerHTML = html;
+    L.drawing = false;
+    if (!inside) return;
+    const f = field && el.querySelector<HTMLInputElement>('[data-f="' + field.f + '"]');
+    const b = button && el.querySelector<HTMLElement>(button + ":not(:disabled)");
+    if (f && !f.disabled){
+      f.focus({ preventScroll: true });
+      try { f.setSelectionRange(field!.start!, field!.end!); } catch (_) {}
+    } else if (b) b.focus({ preventScroll: true });
+    else L.panel.focus({ preventScroll: true });
+  }
+  // a part of the drop drawn again only when its markup is not what is there
+  function part(L: FolderPickerLive<Picker>, name: string, el: Element, html: string){
+    if (L.html[name] === html) return false;
+    L.html[name] = html;
+    setHTML(L, el, html);
+    return true;
+  }
   function render(L: FolderPickerLive<Picker>){
+    if (L.picker.kind === "drop") renderDrop(L); else renderPanel(L);
+  }
+
+  // the Mac's panel: drawn whole each time, the list's scroll and the focus kept
+  function renderPanel(L: FolderPickerLive<Picker>){
     const p = L.picker, panel = L.panel;
     const active: Element & Partial<HTMLInputElement> | null = doc.activeElement, inside = active && panel.contains(active) && active !== panel;
     const keepField = inside && active.dataset && active.dataset.f ? { f: active.dataset.f, start: active.selectionStart, end: active.selectionEnd } : null;
     const keepButton = inside && !keepField && active.dataset && /^(up|fwd|view|new|edit|menu|go|trust|untrust)$/.test(active.dataset.a || "")
       ? '[data-a="' + active.dataset.a + '"]' + (active.dataset.v ? '[data-v="' + active.dataset.v + '"]' : "") : null;
-    const list = panel.querySelector(".fp-ls"), top = list && !p.fresh ? list.scrollTop : 0;
-    // the question on a folder has a frame that fits its words (.fp-ask); the
-    // drop is placed again when the question comes or goes
-    const asking = !!p.trust, wasAsking = panel.classList.contains("fp-ask");
-    panel.classList.toggle("fp-ask", asking);
-    if (asking !== wasAsking && p.kind === "drop") placeDrop(L);
+    // a folder just come in starts at its top; the same one drawn again stays where it was scrolled
+    const list = panel.querySelector(".fp-ls"), top = list && sameFolder(L.shownAt, p.at) && L.shownView === p.view ? list.scrollTop : 0;
+    // the question on a folder has a frame that fits its words (.fp-ask)
+    panel.classList.toggle("fp-ask", !!p.trust);
     L.drawing = true;
-    panel.innerHTML = p.kind === "drop" ? p.drawDrop() : p.drawPanel();
+    panel.innerHTML = p.drawPanel();
     L.drawing = false;
+    L.shownAt = p.at; L.shownView = p.view;
     const field = keepField && panel.querySelector<HTMLInputElement>('[data-f="' + keepField.f + '"]');
     const button = keepButton && panel.querySelector(keepButton + ":not(:disabled)");
     if (field && !field.disabled){
@@ -876,6 +1156,11 @@
       try { field.setSelectionRange(keepField.start!, keepField.end!); } catch (_) {}
     } else if (button) button.focus({ preventScroll: true });
     else if (inside || active === panel || !active || active === doc.body) panel.focus({ preventScroll: true });
+    afterDraw(L, top);
+  }
+  // what follows any drawing: the question's focus, a folder being named, the row reached, the scroll
+  function afterDraw(L: FolderPickerLive<Picker>, top: number){
+    const p = L.picker, panel = L.panel;
     // the trust question opens on its cancel, No, exit
     if (p.trust && !p.trust.focused){
       const no = panel.querySelector<HTMLButtonElement>("[data-a=untrust]");
@@ -889,11 +1174,168 @@
     if (newList && top) newList.scrollTop = top;
     const cols = panel.querySelector(".fp-cols");
     if (cols) cols.scrollLeft = cols.scrollWidth;
-    const hot = panel.querySelector(".fp-hot, .fp-sel");
+    const hot = panel.querySelector(".fp-hot, .fp-sel, .fp-draft");
     if (hot) hot.scrollIntoView({ block: "nearest" });
-    p.fresh = false;
+    if (p.kind === "panel") cutNames(panel);
     bands(L);
     spin(L);
+  }
+
+  // the phone's drop: built once, and each part drawn again only when it changed, so what is not
+  // changing does not blink, and a folder or a machine comes in as a pane of its own
+  function buildDrop(L: FolderPickerLive<Picker>){
+    const panel = L.panel;
+    L.drawing = true;
+    panel.innerHTML = '<div class="fp-top">' + L.picker.cross() + '<div class="fp-segw"></div><div class="fp-tr"></div></div>' +
+      '<div class="fp-pth"></div><div class="fp-well"></div><div class="fp-ft"></div>';
+    L.drawing = false;
+    L.built = true; L.html = {}; L.anims = []; L.under = ""; L.paneAt = ""; L.paneMachine = "";
+  }
+  function renderDrop(L: FolderPickerLive<Picker>){
+    const p = L.picker, panel = L.panel;
+    const asking = !!p.trust;
+    panel.classList.toggle("fp-ask", asking);
+    if (asking){
+      L.built = false;
+      setHTML(L, panel, p.drawTrust());
+      L.shownAt = null;
+      afterDraw(L, 0);
+      return;
+    }
+    if (!L.built) buildDrop(L);
+    const q = (sel: string) => panel.querySelector<HTMLElement>(sel)!;
+    // the machines' switch: its seat slides from one to the next, so it is changed, not drawn again,
+    // unless the machines themselves are not what it was made with
+    const segKey = p.machines.map(x => x.id + "|" + x.name + "|" + (x.online === false)).join("\n");
+    if (L.html.segKey !== segKey){
+      L.html.segKey = segKey;
+      setHTML(L, q(".fp-segw"), p.seg());
+    }
+    const seg = q(".fp-seg"), on = Math.max(0, p.machines.findIndex(x => x.id === p.machineId));
+    seg.dataset.on = String(on);
+    seg.style.setProperty("--n", String(Math.max(1, p.machines.length)));
+    seg.style.setProperty("--i", String(on));
+    seg.querySelectorAll<HTMLElement>(".fp-sg").forEach((b, i) => {
+      b.classList.toggle("fp-on", i === on);
+      b.setAttribute("aria-pressed", String(i === on));
+    });
+    part(L, "tr", q(".fp-tr"), p.plus());
+    if (part(L, "pth", q(".fp-pth"), p.pathRow(0))) fitCrumbs(L);
+    syncWell(L);
+    if (part(L, "ft", q(".fp-ft"), p.openButton("fp-go fp-open"))) cutNames(q(".fp-ft"));
+    L.shownAt = p.at;
+    p.move = 0;
+    afterDraw(L, 0);
+  }
+
+  // the well shows one pane. when what it should show is another pane, the new one comes in over the
+  // old: a folder slides in from the right and back out to it, and a machine's comes at once, as
+  // each is drawn in full before it moves. a folder that is slow comes as an empty pane that waits
+  // for it, and fills in where it stands
+  function syncWell(L: FolderPickerLive<Picker>){
+    const p = L.picker, well = L.panel.querySelector<HTMLElement>(".fp-well")!;
+    const k = p.paneKey(), html = p.dropPane();
+    const cur = well.querySelector<HTMLElement>(".fp-pane.fp-cur");
+    const err = p.dropErr();
+    if (!cur){
+      const first = paneOf(k, html);
+      swap(L, first, "instant", 0);
+      L.paneAt = k; L.paneMachine = p.machineId; L.html.pane = html; L.under = "";
+      cutNames(first);
+    } else if (cur.dataset.k === k){
+      if (L.html.pane !== html){
+        const top = cur.scrollTop;
+        setHTML(L, cur, html);
+        cur.scrollTop = top;
+        L.html.pane = html;
+        cutNames(cur);
+      }
+    } else {
+      L.scroll.set(cur.dataset.k!, cur.scrollTop);
+      if (L.paneMachine !== p.machineId){
+        // another machine: its pane takes the place of this one at once
+        const next = paneOf(k, html);
+        swap(L, next, "instant", 0);
+        L.under = "";
+        cutNames(next);
+      } else if (L.under && k === L.under){
+        // the folder that was on its way was refused: the one it covered comes forward again
+        const next = paneOf(k, html);
+        swap(L, next, "push", -1);
+        L.under = "";
+        cutNames(next);
+      } else if (L.under){
+        // the pane that waits is the answer, or waits for another: it fills in where it stands
+        cur.dataset.k = k;
+        setHTML(L, cur, html);
+        cur.scrollTop = L.scroll.get(k) || 0;
+        if (!p.pending) L.under = "";
+        cutNames(cur);
+      } else {
+        const next = paneOf(k, html);
+        if (p.pending){ swap(L, next, "push", p.pending.dir); L.under = cur.dataset.k!; }
+        else swap(L, next, p.move === 0 ? "instant" : "push", p.move);
+        cutNames(next);
+      }
+      L.paneAt = k; L.paneMachine = p.machineId; L.html.pane = html;
+    }
+    // the line that says why something was refused stands over the folders, not among them
+    const at = well.querySelector<HTMLElement>(".fp-err");
+    if (err){ if (!at) well.insertAdjacentHTML("beforeend", err); else if (at.outerHTML !== err) at.outerHTML = err; }
+    else if (at) at.remove();
+  }
+  function paneOf(key: string, html: string){
+    const el = doc.createElement("div");
+    el.className = "fp-pane";
+    el.dataset.k = key;
+    el.innerHTML = html;
+    return el;
+  }
+  // next comes in over the pane on show, dir 1 from the right (a folder opened: the old one steps back a
+  // third) and -1 from under it (a folder left: the old one slides away to the right)
+  function swap(L: FolderPickerLive<Picker>, next: HTMLElement, how: "instant" | "push", dir: number){
+    const well = L.panel.querySelector<HTMLElement>(".fp-well")!;
+    L.anims.forEach(a => { try { a.finish(); } catch (_) {} });
+    L.anims = [];
+    L.drawing = true;
+    well.querySelectorAll(".fp-pane:not(.fp-cur)").forEach(x => x.remove());
+    const old = well.querySelector<HTMLElement>(".fp-pane.fp-cur");
+    next.classList.add("fp-cur");
+    const top = L.scroll.get(next.dataset.k!) || 0;
+    if (!old || how === "instant" || still() || typeof next.animate !== "function"){
+      if (old) old.remove();
+      well.prepend(next);
+      next.scrollTop = top;
+      L.drawing = false;
+      return;
+    }
+    old.classList.remove("fp-cur");
+    const opt = { duration: PUSH_MS, easing: EASE, fill: "both" as FillMode };
+    let a: Animation, b: Animation;
+    if (dir > 0){
+      well.insertBefore(next, well.querySelector(".fp-err"));
+      next.scrollTop = top;
+      next.classList.add("fp-over");
+      a = next.animate([{ transform: "translateX(100%)" }, { transform: "none" }], opt);
+      b = old.animate([{ transform: "none", opacity: 1 }, { transform: "translateX(-30%)", opacity: 0.6 }], opt);
+    } else {
+      well.insertBefore(next, old);
+      next.scrollTop = top;
+      old.classList.add("fp-over");
+      a = next.animate([{ transform: "translateX(-30%)", opacity: 0.6 }, { transform: "none", opacity: 1 }], opt);
+      b = old.animate([{ transform: "none" }, { transform: "translateX(100%)" }], opt);
+    }
+    L.drawing = false;
+    const mine = [a, b];
+    L.anims = mine;
+    a.onfinish = () => {
+      L.drawing = true;
+      old.remove();
+      L.drawing = false;
+      next.classList.remove("fp-over");
+      mine.forEach(x => { try { x.cancel(); } catch (_) {} });
+      if (L.anims === mine) L.anims = [];
+    };
   }
 
   // how far each list has scrolled and still can, as far as the 22px ramp
@@ -930,15 +1372,18 @@
 
   // closes the open picker with what it answers. the focus goes back to where
   // it was, if that is still shown, else to the opener's own place for it, else
-  // nowhere, and never stays in the picker
+  // nowhere, and never stays in the picker. the place it was left at is kept,
+  // for the next time it opens
   function close(result: ChosenFolder | null){
     const L = live;
     if (!L) return;
     live = null;
+    L.picker.remember(!!result);
     L.picker.onchange = () => {};
     root.removeEventListener("resize", L.onResize!);
     if (L.keys) root.removeEventListener("keydown", L.keys, true);
     if (L.watch) L.watch.disconnect();
+    if (L.ro) L.ro.disconnect();
     if (L.spin) clearInterval(L.spin);
     L.veil.classList.add("fp-going");
     L.panel.classList.add("fp-going");

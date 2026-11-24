@@ -616,9 +616,10 @@ class Downloads:
     "other"). A copy's bytes never go past what it is to bring: one that brings
     more than it said is to bring as much as it brought. A copy of an agent that
     has an older working copy on disk is quiet (start): it is downloaded like the
-    rest, and a run's report tells it as an update (item update: true), so the
-    pages say "Updating" and not "Downloading", but not its failure, and no start
-    waits for it (brings): a start runs on the older copy (standing). Each run is told with by,
+    rest, but a run's report leaves it out, so the pages never cover the board for
+    an update and never hear of its failure, and no start waits for it (brings): a
+    start runs on the older copy (standing). A quiet copy whose download failed is
+    downloaded again later (retry). Each run is told with by,
     this operator's own mark, new at each start, so a page can tell a run of an
     operator that replaced this one from a run of this one with the same number.
     Thread-safe."""
@@ -639,6 +640,15 @@ class Downloads:
                             "quiet": n in quiet} for n in names]
             self._state = "running"
             return self._runs
+
+    def retry(self, names):
+        """These quiet copies, whose download failed, wait to be downloaded again. The run, its
+        number and how it stands are left as they are, and so are the other copies, a first
+        download that failed included: nothing is told to the board."""
+        with self._lock:
+            for item in self._items:
+                if item["quiet"] and item["agent"] in names:
+                    item.update(state="waiting", done=0, total=None, why=None)
 
     def _of(self, name):
         return next((i for i in self._items if i["agent"] == name), None)
@@ -727,15 +737,13 @@ class Downloads:
     def report(self):
         """The last run as a poll tells the board: {by, run, state, now, items:
         [{agent, state}], done, total} and, for a run that failed, failed and why; None
-        before the first run. A quiet copy (an update) is an item too, with update: true
-        (a first download's has no such key, as an older operator's items have none),
-        until its download fails: a failed quiet copy is left out, so an update that
-        failed is never a failed run, and a run with nothing else is None, which
-        takes the pages' cover down with nothing over the board; the agents stay on
-        the older copy, and the next operator start tries it again. done and total are
-        bytes across the copies told, total None while any one's cannot be told."""
+        before the first run. A quiet copy (an update) is never told: not while it
+        downloads, and not when it fails, so an update is never a run the pages cover the
+        board for, nor a failed run; the agents stay on the older copy, and the copy is
+        downloaded again later (Lanes.retry_updates). A run with nothing else is None. done and
+        total are bytes across the copies told, total None while any one's cannot be told."""
         with self._lock:
-            shown = [i for i in self._items if not (i["quiet"] and i["state"] == "failed")]
+            shown = [i for i in self._items if not i["quiet"]]
             if self._state is None or not shown:
                 return None
             totals = [i["total"] for i in shown]
@@ -744,8 +752,7 @@ class Downloads:
                 i["state"] in ("waiting", "downloading") for i in shown) else "failed" if first else "ready"
             out = {"by": self._by, "run": self._runs, "state": state,
                    "now": next((i["agent"] for i in shown if i["state"] == "downloading"), None),
-                   "items": [{"agent": i["agent"], "state": i["state"], **({"update": True} if i["quiet"] else {})}
-                             for i in shown],
+                   "items": [{"agent": i["agent"], "state": i["state"]} for i in shown],
                    "done": sum(i["done"] for i in shown),
                    "total": None if any(t is None for t in totals) else sum(totals)}
             if state == "failed":

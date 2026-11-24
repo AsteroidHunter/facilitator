@@ -143,13 +143,13 @@ test("an install keeps the editor and the white screen's fonts, and nothing of t
   let work: Promise<unknown> | null = null;
   handlers.install({ waitUntil: promise => { work = promise; } });
   await work;
-  assert.deepEqual(seen.adds.sort(), ["/cm-markdown.js", "/fonts/board.css", "/fonts/ibm-plex-mono-500-latin.woff2",
-                                      "/fonts/ibm-plex-sans-latin.woff2"]);
+  assert.deepEqual(seen.adds.sort(), ["/cm-markdown.js", "/fonts/board.css", "/fonts/ibm-plex-mono-400-latin.woff2",
+                                      "/fonts/ibm-plex-mono-500-latin.woff2"]);
   assert.equal(seen.addAll, 0, "the install fetched a list of the page's files");
 });
 
 test("the white screen's font files come from the kept copy before the Mac is asked, and the page's other fonts are left alone", async () => {
-  const fonts = ["/fonts/board.css", "/fonts/ibm-plex-sans-latin.woff2", "/fonts/ibm-plex-mono-500-latin.woff2"];
+  const fonts = ["/fonts/board.css", "/fonts/ibm-plex-mono-400-latin.woff2", "/fonts/ibm-plex-mono-500-latin.woff2"];
   const { handlers, seen } = await loadWorker({ kept: new Map(fonts.map(f => [f, new Response("kept " + f)])) });
   for (const font of fonts) {
     const answered = askFor(handlers, font);
@@ -158,7 +158,7 @@ test("the white screen's font files come from the kept copy before the Mac is as
   }
   assert.equal(seen.fetches.length, 0, "the Mac was asked for a font the worker keeps");
   // a font the screen is not set in is the browser's to ask for, as the page's code is
-  for (const font of ["/fonts/inter.css", "/fonts/ibm-plex-sans-greek.woff2", "/fonts/newsreader-normal-latin.woff2"]) {
+  for (const font of ["/fonts/inter.css", "/fonts/ibm-plex-sans-latin.woff2", "/fonts/ibm-plex-sans-greek.woff2", "/fonts/newsreader-normal-latin.woff2"]) {
     assert.equal(askFor(handlers, font), null, `the worker answered for ${font}`);
   }
 });

@@ -6,8 +6,9 @@
 // run start included, and a Try again the board answers 409 has the page read the
 // board again and follow it. One line names the copy downloading now and changes as
 // the next one starts, a product's name never split, no line ending in a full stop,
-// and a run of updates only says "Updating Facilitator" (an update that failed
-// is not told, so the cover goes); one box of squares fills one by one by the bytes of
+// and an update, a newer copy of an agent whose older one is on the Mac, has no cover
+// and no words: the board tells the pages nothing of it (operator_link.setup_of), so
+// the pages take a cover down for it or never put one up; one box of squares fills one by one by the bytes of
 // all of them and never moves back, and is never still: a wave runs along the squares
 // while no share can be told or the share is below a tenth (CSS: .busy), and the
 // filled squares dip and rise while the copy unpacks (.unpack), slower, never stopped,
@@ -133,34 +134,35 @@ const running = (fields: object = {}) => ({ run: 4, state: "running", now: "clau
 const ready = (run: number) => ({ run, state: "ready", now: null, items: [{ agent: "claude", state: "ready" }],
                                   done: 1000, total: 1000 });
 const failed = (fields: object = {}) => ({ ...running({ state: "failed", now: null }), failed: "claude", why: "network", ...fields });
-const NETWORK = "Facilitator's copy of Claude Code could not be downloaded. Check that the Mac is connected to the internet, then try again.";
+const NETWORK = "Part of Facilitator could not be downloaded. Check that the Mac is connected to the internet, then try again.";
 
-test("the line names the copy downloading now, and the copies once they are ready, a name never split", () => {
+test("the line says Facilitator is being set up, and that it is ready, and names no agent", () => {
   const { context } = harness();
   const line = (setup: object) => vm.runInContext("setupLine", context)(setup);
-  assert.equal(line(running()), "Downloading Facilitator's copy of Claude" + NBSP + "Code", "Claude Code can be split over two lines");
-  assert.equal(plain(line(running())), "Downloading Facilitator's copy of Claude Code");
+  assert.equal(line(running()), "Setting up Facilitator");
   assert.equal(line(running({ now: "codex", items: [{ agent: "claude", state: "ready" }, { agent: "codex", state: "downloading" }] })),
-    "Downloading Facilitator's copy of Codex");
-  assert.equal(line(running({ now: null, items: [{ agent: "codex", state: "waiting" }] })),
-    "Downloading Facilitator's copy of Codex", "before a copy starts, the line names the first to come");
-  assert.equal(plain(line(ready(4))), "Facilitator's copy of Claude Code is ready");
-  assert.equal(plain(line({ ...ready(4), items: [{ agent: "claude", state: "ready" }, { agent: "codex", state: "ready" }] })),
-    "Facilitator's copies of Claude Code and Codex are ready");
+    "Setting up Facilitator", "the line does not change as the next copy starts");
+  assert.equal(line(running({ now: null, items: [{ agent: "codex", state: "waiting" }] })), "Setting up Facilitator");
+  assert.equal(line(ready(4)), "Facilitator is ready");
+  assert.equal(line({ ...ready(4), items: [{ agent: "claude", state: "ready" }, { agent: "codex", state: "ready" }] }), "Facilitator is ready");
+  // no dots: a bar moves beside the working line, and the ready line says it is done
+  for (const words of [line(running()), line(ready(4))]) assert.doesNotMatch(words, /\.|…|Claude|Codex/);
 });
 
-test("a failed run says why in plain words, naming the copy that stopped", () => {
+test("a failed run says why in plain words, naming Facilitator and never the agent", () => {
   const { context } = harness();
   const failure = (why: string, agent = "claude") => plain(vm.runInContext("setupFailure", context)(failed({ failed: agent, why })));
   assert.equal(failure("network"), NETWORK);
   assert.equal(failure("server", "codex"),
-    "Facilitator's copy of Codex could not be downloaded, because the download site did not answer properly. Try again in a few minutes.");
+    "Part of Facilitator could not be downloaded, because the download site did not answer properly. Try again in a few minutes.");
   assert.equal(failure("checksum"),
-    "The download of Facilitator's copy of Claude Code did not match its fingerprint, so none of it was kept. Try again.");
+    "A download for Facilitator did not match its fingerprint, so none of it was kept. Try again.");
   assert.equal(failure("disk"),
-    "There is not enough free space on the Mac for Facilitator's copy of Claude Code. Free up some space, then try again.");
-  assert.equal(failure("other"), "Facilitator's copy of Claude Code could not be set up. Try again.");
+    "There is not enough free space on the Mac to set up Facilitator. Free up some space, then try again.");
+  assert.equal(failure("other"), "Facilitator could not be set up. Try again.");
   assert.equal(failure("anything else"), failure("other"));
+  for (const why of ["network", "server", "checksum", "disk", "other"])
+    for (const agent of ["claude", "codex"]) assert.doesNotMatch(failure(why, agent), /Claude|Codex/);
 });
 
 test("the bar fills by the bytes of every copy, and has no share while no size or no byte is known", () => {
@@ -236,7 +238,7 @@ test("nothing goes up with no run, nor for a run that was over before the page s
   assert.equal(h.veil.classList.contains("open"), false);
 });
 
-test("the cover goes up over the board with no spinner, its line changing as the next copy starts, and leaves by itself", async () => {
+test("the cover goes up over the board with no spinner, its line the same as the next copy starts, and leaves by itself", async () => {
   const h = harness();
   const focusedBefore = h.document.createElement("textarea");
   h.document.activeElement = focusedBefore;
@@ -247,7 +249,7 @@ test("the cover goes up over the board with no spinner, its line changing as the
   assert.equal(h.veil.attrs["aria-hidden"], "false");
   assert.deepEqual(h.work.kids.map(k => k.className), ["up-head su-words", "su-bar"], "something stands beside the line");
   assert.equal(h.spinners(), 0, "a spinner turns beside the line");
-  assert.equal(plain(h.words.textContent), "Downloading Facilitator's copy of Claude Code");
+  assert.equal(h.words.textContent, "Setting up Facilitator");
   assert.equal(h.words.attrs.role, "status");
   assert.equal(h.words.attrs["aria-live"], "polite", "a screen reader is not told the line as it changes");
   assert.equal(h.work.attrs["aria-modal"], "true");
@@ -256,7 +258,7 @@ test("the cover goes up over the board with no spinner, its line changing as the
   assert.equal(h.document.activeElement, h.work, "the focus stayed on the board under the cover");
   // about half way, the second copy downloading
   h.view.see(running({ now: "codex", done: 500, items: [{ agent: "claude", state: "ready" }, { agent: "codex", state: "downloading" }] }), false);
-  assert.equal(h.words.textContent, "Downloading Facilitator's copy of Codex");
+  assert.equal(h.words.textContent, "Setting up Facilitator");
   assert.equal(h.fill.style.transform, "scaleX(0.5)");
   h.view.see(running({ now: "codex", done: 300 }), false);
   assert.equal(h.fill.style.transform, "scaleX(0.5)", "the bar moved back");
@@ -265,7 +267,7 @@ test("the cover goes up over the board with no spinner, its line changing as the
   assert.equal(h.view.mode(), "done");
   assert.equal(h.fill.style.transform, "scaleX(1)");
   assert.ok(h.veil.classList.contains("full"), "the bar glides to full, so it reads short at ready");
-  assert.equal(plain(h.words.textContent), "Facilitator's copies of Claude Code and Codex are ready");
+  assert.equal(h.words.textContent, "Facilitator is ready");
   await h.pass(1199);
   assert.equal(h.view.mode(), "done");
   await h.pass(1);
@@ -310,7 +312,7 @@ test("a page that opens while a run is half way shows it as it stands", () => {
   const h = harness();
   h.view.see(running({ now: "codex", done: 520, items: [{ agent: "claude", state: "ready" }, { agent: "codex", state: "downloading" }] }), false);
   assert.equal(h.view.mode(), "work");
-  assert.equal(h.words.textContent, "Downloading Facilitator's copy of Codex");
+  assert.equal(h.words.textContent, "Setting up Facilitator");
   assert.equal(h.fill.style.transform, "scaleX(0.52)");
 });
 
@@ -321,7 +323,7 @@ test("a failure is cleared by a ready run the page never saw start", async () =>
   assert.equal(h.view.mode(), "told");
   h.view.see(ready(5), false);
   assert.equal(h.view.mode(), "done", "the failure stayed up for a run the board says is ready");
-  assert.equal(plain(h.words.textContent), "Facilitator's copy of Claude Code is ready");
+  assert.equal(h.words.textContent, "Facilitator is ready");
   await h.pass(1200);
   assert.equal(h.view.mode(), "shut");
   // and a running run it never saw start shows as it stands
@@ -356,7 +358,7 @@ test("a Try again answered 409 reads the board again and follows it", async () =
   assert.equal(h.refreshed(), 1, "the board was not read again");
   assert.equal(h.view.mode(), "work", "the failure came back for a run going or done");
   h.view.see(running({ run: 5, done: 300 }), false);
-  assert.equal(h.words.textContent, "Downloading Facilitator's copy of Claude" + NBSP + "Code");
+  assert.equal(h.words.textContent, "Setting up Facilitator");
   h.view.see(ready(5), false);
   assert.equal(h.view.mode(), "done");
   // a 409 whose fresh reading is already ready
@@ -499,6 +501,8 @@ test("one opaque surface in both views, one bar width for the run, and nothing g
   assert.match(rule(".su-bar"), /width:min\(240px, 100%\); height:22px/);
   assert.match(rule(".su-bar"), /gap:3px/);
   assert.match(rule(".su-bar.busy i"), /animation:su-wave calc\(1\.6s \* var\(--t\)\)/, "no wave runs without a share");
+  assert.match(rule(".su-bar.busy i"), /animation-delay:calc\(\(var\(--n\) - 1 - var\(--i\)\)/, "the wave travels left to right, like the fill");
+  assert.match(rule(".su-bar.unpack i"), /animation-delay:calc\(\(var\(--n\) - 1 - var\(--i\)\)/, "the dip travels left to right too");
   assert.match(rule(".su-bar.unpack i"), /animation:su-dip/, "nothing moves while the copy unpacks");
   assert.match(rule(".su-veil.full .su-bar i"), /background:var\(--green\)/);
   assert.match(TOKENS, /\.su-bar\.busy i\{animation:su-wave calc\(1\.6s \* 2\.4\) ease-in-out infinite !important/, "the wave stops for reduced motion");
@@ -519,6 +523,8 @@ test("one opaque surface in both views, one bar width for the run, and nothing g
   assert.ok(PHONE.includes("animation:none !important"), "the phone no longer switches animations off");
   assert.ok(!/:has\(/.test(TOKENS.slice(TOKENS.indexOf(".su-veil .up-fill{position"), TOKENS.indexOf("/* ---- the board restarting"))), "a :has() rule");
   assert.match(rule(".su-words"), /text-wrap:balance/);
+  assert.match(rule("#setupcover .su-words"), /font-family:var\(--mono\)/, "the first setup's line is not in the board's mono");
+  assert.doesNotMatch(rule(".su-words"), /font/, "the move into the app has the same class and keeps the board's plain face");
   const calm = TOKENS.slice(TOKENS.indexOf("@media (prefers-reduced-motion: reduce){\n  .sp-veil.up-veil.su-veil.open"));
   assert.match(calm.slice(0, 200), /transition-duration:0s/);
   assert.match(TOKENS, /@media \(prefers-reduced-motion: reduce\)\{\n {2}\.sp-veil\.up-veil\.open\.frost, \.up-fill\{transition-duration:0s\}/,
@@ -632,35 +638,32 @@ test("an agent's crash notice waits for the cover, and the board restarting stan
   assert.ok(layer(PHONE, "setupcover") < layer(PHONE, "restarting"), "the cover stands over the board restarting on the phone");
 });
 
-test("a run of updates says Updating Facilitator, a first download keeps its words, and a mixed run says the first's", () => {
+test("an update has no cover and no words, a first download keeps its cover and its words", () => {
   const h = harness();
   const line = vm.runInContext("setupLine", h.context);
-  const UPD = { agent: "claude", state: "downloading", update: true }, UPD2 = { agent: "codex", state: "waiting", update: true };
-  assert.equal(line(running({ items: [UPD, UPD2] })), "Updating Facilitator", "no space, no ellipsis, no full stop");
-  assert.equal(line(running({ items: [UPD] , now: "claude" })), "Updating Facilitator");
-  assert.equal(plain(line(running({ now: "codex", items: [{ ...CLAUDE, state: "ready", update: true }, { agent: "codex", state: "downloading" }] }))),
-    "Downloading Facilitator's copy of Codex", "a first download among them keeps the first download's words");
-  // the update downloading first in a mixed run is never named as a download: the line names the first download
-  // still to come, and once no first download is left to come, the update's words
-  assert.equal(plain(line(running({ now: "claude", items: [UPD, { agent: "codex", state: "waiting" }] }))),
-    "Downloading Facilitator's copy of Codex", "an update was named as a download");
-  assert.equal(line(running({ now: "codex", items: [{ agent: "claude", state: "ready" }, { agent: "codex", state: "downloading", update: true }] })),
-    "Updating Facilitator", "a first download that is there was named once only the update was left");
-  assert.equal(plain(line(running())), "Downloading Facilitator's copy of Claude Code", "an item with no update key is a first download");
-  assert.equal(plain(line({ ...ready(5), items: [{ agent: "claude", state: "ready", update: true }] })), "Facilitator's copy of Claude Code is ready",
-    "an update's ready line is today's");
-  h.view.see(running({ items: [UPD, UPD2] }), false);
-  assert.equal(h.words.textContent, "Updating Facilitator");
-  assert.equal(h.words.textContent.endsWith("."), false);
-  // an update that failed is not told (agents.Downloads.report): the phone's readings name no run, the Mac's say
-  // null, and the cover goes with no failure box over the board
-  h.view.see(undefined, false);
-  assert.equal(h.view.mode(), "shut", "a failed update left the board covered on the phone");
-  assert.ok(!h.veil.classList.contains("open"));
-  h.view.see(running({ items: [UPD] }), false);
+  assert.ok(!LOGIC.includes("Updating Facilitator") && !LOGIC.includes("SETUP_UPDATING"), "the cover still has words for an update");
+  // an update is told to nobody: the readings name no run (the phone's) or null (the Mac's), and nothing goes up
+  for (const nothing of [undefined, null]) {
+    h.view.see(nothing, false);
+    assert.equal(h.view.mode(), "shut", "an update covered the board");
+    assert.ok(!h.veil.classList.contains("open"));
+  }
+  // a first download still covers the board and says it is setting up, in a run of one copy or two
+  h.view.see(running(), false);
   assert.equal(h.view.mode(), "work");
+  assert.ok(h.veil.classList.contains("open"));
+  assert.equal(h.words.textContent, "Setting up Facilitator");
+  assert.equal(line(running({ now: "codex", items: [{ ...CLAUDE, state: "ready" }, { agent: "codex", state: "downloading" }] })), "Setting up Facilitator");
+  assert.equal(line(running({ now: null, items: [{ agent: "codex", state: "waiting" }] })), "Setting up Facilitator");
+  // its failure box is as it was, with Try again and Close
+  h.view.see(failed(), false);
+  assert.equal(h.view.mode(), "told");
+  assert.ok(!h.close.hidden && !h.again.hidden);
+  // a run that was only an update, which an operator that has not been replaced yet may still have told, is not
+  // taken for a first download: the board hands over nothing, and the cover goes
+  h.view.see(running(), false);
   h.view.see(null, false);
-  assert.equal(h.view.mode(), "shut", "a failed update left the board covered on the Mac");
+  assert.equal(h.view.mode(), "shut", "the cover stayed up for a run that is only an update");
 });
 
 test("the bar is a box of fourteen squares that fill one by one, wave while no share is told, and dip while unpacking", () => {

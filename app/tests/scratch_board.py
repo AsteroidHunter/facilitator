@@ -76,6 +76,50 @@ def until(check, seconds=20.0):
     return None
 
 
+def poll_as_operator(board, folder, mine, seconds=15.0):
+    """This Mac's operator's poll of a scratch board (WindowBoard, the lock on), on a thread of its own, answering the
+    board's questions as the operator does (agent_operator.answer_ask, over mine, its Lanes): what an agent's call
+    to move a running worker puts to it. folder is the operator folder holding operator.key. Returns the function that
+    ends it, once the board hears the operator connected; raises AssertionError when it never does."""
+    import threading
+    import agent_operator
+    key = agent_operator.read_secret(Path(folder) / "operator.key")
+    stopping = threading.Event()
+
+    def run():
+        challenge, answers = None, []
+        while not stopping.is_set():
+            body = {"answers": answers, "version": agent_operator.VERSION}
+            try:
+                status, said, proven = agent_operator.sealed_post(board.base, "/operator/poll?hold=1", key, challenge,
+                                                                  body, 15)
+            except agent_operator.Unreachable:
+                stopping.wait(0.2)
+                continue
+            given = said.get("challenge") if isinstance(said, dict) else None
+            challenge = given if isinstance(given, str) and agent_operator.CHALLENGE_SHAPE.fullmatch(given) else None
+            if status != 200 or not proven or not isinstance(said, dict):
+                continue
+            answers = [found for found in (agent_operator.answer_ask(ask, mine) for ask in said.get("asks") or [])
+                       if found is not None]
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+
+    def stop():
+        stopping.set()
+        thread.join(seconds)
+
+    def connected():
+        machines = board.call("GET", "/machines", page=True)[1].get("machines") or []
+        return next((m for m in machines if m.get("id") == "this"), {}).get("operator", {}).get("connected")
+
+    if not until(connected, seconds):
+        stop()
+        raise AssertionError("the operator's poll never reached the board")
+    return stop
+
+
 class ScratchBoard:
     def __init__(self, root):
         self.root = Path(root).resolve()

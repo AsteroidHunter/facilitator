@@ -227,12 +227,12 @@ test("the terminal's copies are the board's files, byte for byte", async () => {
   assert.deepEqual(mine.filter(name => name.endsWith(".woff2")).sort(), [...wanted].sort(), "a file the sheet does not name is shipped");
 });
 
-test("the phone's worker keeps the sheet and the two files its white screen is set in, and asks for the same sheet", async () => {
+test("the phone's worker keeps the sheet and the two files its white screen is set in (IBM Plex Mono 400 and 500), and asks for the same sheet", async () => {
   const worker = await readFile(path.join(ROOT, "m-sw.js"), "utf8");
   const kept = /const FONTS = \[([^\]]*)\];/.exec(worker);
   assert.ok(kept, "the worker lists no font files");
   const paths = [...kept[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(paths.slice(0, 1), ["/fonts/board.css"]);
+  assert.deepEqual(paths, ["/fonts/board.css", "/fonts/ibm-plex-mono-400-latin.woff2", "/fonts/ibm-plex-mono-500-latin.woff2"]);
   const sheet = await readFile(path.join(ROOT, "fonts", "board.css"), "utf8");
   for (const route of paths.slice(1)) {
     assert.ok(sheet.includes(`url(${route.slice("/fonts/".length)})`), `${route} is not a file board.css names`);

@@ -24,9 +24,20 @@ board asks a server's link and the answers it takes back.
             is not connected, a question past its time and a question that is
             not one of the three are refused; an answer not in the picker's
             shape never reaches it
+  moves     the agent's call to move a running worker to another card
+            (Remote.move_worker) reaches the operator of the lane's machine, a
+            server's or this Mac's, over the same poll and comes back in its
+            words; an operator older than WORKER_MOVE_VERSION or not heard from
+            is told of in plain words and never asked; an answer out of shape
+            never reaches the agent; one server's poll cannot answer another's
   keys      a minted key names its lane and server, a new key ends the lane's
             old one, a removed server's keys go
   lanes     which lane a join means
+  update    a server paired already is handed the pairing's files again, with
+            their SHA-256, the agents the Mac chose and the oldest python3 they
+            run on, and no key; the update program is the bundle's own with the
+            SHA-256 of those files written in, and is itself one of them; a
+            server is found by its name in any case
 
     python3 -B -m unittest tests/test_operator_link.py
 """
@@ -45,6 +56,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 CLONE = HERE.parent.parent
@@ -101,6 +113,9 @@ class Records(unittest.TestCase):
         self.assertEqual(files[".agents/skills/facilitator/scripts/onboard"][1], 0o700, "the wrapper can be run on a server")
         self.assertEqual(files["app/RUNBOOK.md"][1], 0o600)
         self.assertFalse([rel for rel in files if rel.startswith("data") or "/data/" in rel])
+        # the update program goes to a server at pairing, flat beside the operator, so the command is there next time
+        self.assertEqual(files["app/agent_operator/update.py"][1], 0o700)
+        self.assertIn(operator_link.UPDATER, operator_link.OPERATOR_FILES)
 
 
 class Addresses(unittest.TestCase):
@@ -524,6 +539,118 @@ class Questions(Board):
         self.assertLess(time.monotonic() - began, 2)
 
 
+class WorkerMoves(Board):
+    """The agent's call to move a running worker, put to the operator of the lane's machine over its poll."""
+
+    def poll_of(self, sid, answers=None, hold=operator_link.HOLD, version=operator_link.WORKER_MOVE_VERSION):
+        """One poll of the operator of the server sid, this Mac's when sid is None, that says which version it is."""
+        async def one():
+            if sid is None:
+                return await self.remote.poll_mac(answers or [], asyncio.Event(), hold, str(version))
+            return await self.remote.poll(sid, answers or [], asyncio.Event(), hold, str(version), True)
+        return self.loop.run(one())
+
+    def move(self, sid, also=False, answer=None, **told):
+        """A call made on a thread of its own while the operator holds a poll, and answered by the poll after: the
+        questions the operator took, and what the call answered."""
+        held = self.poll_of(sid)
+        time.sleep(0.2)
+        got = {}
+        asker = threading.Thread(target=lambda: got.update(r=self.remote.move_worker(sid, "demo", "opus-irm-15-1",
+                                                                                    "a1", "m2", also)))
+        asker.start()
+        asks = held.result(timeout=5)
+        if answer is not None:
+            self.poll_of(sid, [{**answer, "id": asks[0]["id"]}], hold=0).result(timeout=5)
+        asker.join(timeout=5)
+        return asks, got.get("r")
+
+    def test_a_move_reaches_a_servers_poll_and_its_answer_comes_back_in_the_shape_the_agent_is_told(self):
+        asks, said = self.move("lab", answer={"answer": {"ok": True, "from": "m1", "html": "<b>x</b>"}})
+        self.assertEqual([(a["op"], a["args"]) for a in asks],
+                         [("worker-card", ["demo", "opus-irm-15-1", "a1", "m2", ""])])
+        self.assertEqual(said, (200, {"from": "m1"}))
+        asks, said = self.move("lab", also=True, answer={"answer": {"ok": True, "from": None, "unchanged": True}})
+        self.assertEqual(asks[0]["args"][-1], "1")
+        self.assertEqual(said, (200, {"from": None, "unchanged": True}))
+
+    def test_a_move_reaches_this_macs_poll_the_same_way(self):
+        asks, said = self.move(None, answer={"answer": {"ok": True, "from": "m1"}})
+        self.assertEqual([(a["op"], a["args"]) for a in asks],
+                         [("worker-card", ["demo", "opus-irm-15-1", "a1", "m2", ""])])
+        self.assertEqual(said, (200, {"from": "m1"}))
+
+    def test_the_operators_refusal_comes_back_in_its_own_words_and_an_answer_out_of_shape_is_dropped(self):
+        for sid in ("lab", None):
+            for answer, want in (({"error": "no worker of this project's agent runs under that ID"},
+                                  (400, {"error": "no worker of this project's agent runs under that ID"})),
+                                 ({"error": "x" * 500}, (400, {"error": "x" * 200})),
+                                 ({"answer": {"ok": False}}, (400, {"error": "the operator's answer could not be read"})),
+                                 ({"answer": {"ok": True, "from": 5}}, (400, {"error": "the operator's answer could not be read"})),
+                                 ({"answer": {"ok": True, "from": "x" * 300}}, (400, {"error": "the operator's answer could not be read"})),
+                                 ({"answer": "moved"}, (400, {"error": "the operator's answer could not be read"}))):
+                with self.subTest(sid=sid, answer=answer):
+                    self.assertEqual(self.move(sid, answer=answer)[1], want)
+
+    def test_an_operator_older_than_the_question_or_not_heard_from_is_told_of_and_never_asked(self):
+        # never polled: no version is known, so it is not connected
+        self.assertEqual(self.remote.move_worker("lab", "demo", "a", "a1", "m2", False),
+                         (400, {"error": "lab's operator is not connected, so no worker can be moved now: try again in "
+                                         "a moment"}))
+        self.assertEqual(self.remote.move_worker(None, "demo", "a", "a1", "m2", False),
+                         (400, {"error": "This Mac's operator is not connected, so no worker can be moved now: try "
+                                         "again in a moment"}))
+        for sid in ("lab", None):
+            for version in (operator_link.WORKER_MOVE_VERSION - 1, 36):
+                with self.subTest(sid=sid, version=version):
+                    self.poll_of(sid, version=version, hold=0).result(timeout=5)
+                    status, said = self.remote.move_worker(sid, "demo", "a", "a1", "m2", False)
+                    name = "lab" if sid else "This Mac"
+                    self.assertEqual((status, said), (400, {"error": name + "'s operator is older than this board and "
+                                                                     "cannot move a worker: it keeps the card the "
+                                                                     "worker was started for until it ends"}))
+                    # nothing was put to its poll
+                    ch = self.remote.channels["lab"] if sid else self.remote.mac
+                    self.assertEqual(ch.asks, [])
+                    self.assertEqual(ch.waiting, {})
+
+    def test_a_server_that_went_quiet_a_question_past_its_time_and_a_machine_that_is_not_one_are_refused(self):
+        held = self.poll_of("lab", hold=0)
+        held.result(timeout=5)
+        time.sleep(0.1)
+        ch = self.remote.channels["lab"]
+        ch.seen -= operator_link.GRACE + 1            # its last poll ended some time ago
+        self.assertEqual(self.remote.move_worker("lab", "demo", "a", "a1", "m2", False),
+                         (400, {"error": "lab is not connected"}))
+        self.assertEqual(self.remote.move_worker("nope", "demo", "a", "a1", "m2", False),
+                         (400, {"error": "no such machine"}))
+        held = self.poll_of("lab", hold=3)
+        time.sleep(0.2)
+        with mock.patch.object(operator_link, "ASK_TIMEOUT", 0.4):
+            self.assertEqual(self.remote.move_worker("lab", "demo", "a", "a1", "m2", False),
+                             (400, {"error": "lab took too long to answer"}))
+        held.result(timeout=5)
+
+    def test_one_servers_poll_cannot_answer_anothers_move(self):
+        operator_link.Store(self.data).save_servers([record("lab", "server-key"), record("farm", "farm-key")])
+        self.remote.reload()
+        held = self.poll_of("lab")
+        time.sleep(0.2)
+        got = {}
+        asker = threading.Thread(target=lambda: got.update(r=self.remote.move_worker("lab", "demo", "a", "a1", "m2", False)))
+        asker.start()
+        asks = held.result(timeout=5)
+
+        async def farm():
+            return await self.remote.poll("farm", [{"id": asks[0]["id"], "answer": {"ok": True, "from": "m5"}}],
+                                          asyncio.Event(), 0, str(operator_link.WORKER_MOVE_VERSION), True)
+        self.loop.run(farm()).result(timeout=5)
+        self.assertNotIn("r", got)
+        self.poll_of("lab", [{"id": asks[0]["id"], "answer": {"ok": True, "from": "m1"}}], hold=0).result(timeout=5)
+        asker.join(timeout=5)
+        self.assertEqual(got["r"], (200, {"from": "m1"}))
+
+
 class Shapes(unittest.TestCase):
     def test_the_pickers_shape_only(self):
         self.assertEqual(operator_link.clean_listing(LISTING), LISTING)
@@ -588,6 +715,54 @@ class Keys(unittest.TestCase):
         self.assertIsNone(self.remote.server_of_key("server-key"))
         self.assertEqual(self.remote.store.keys(), {})
         self.assertEqual(self.remote.status(), {})
+
+
+class Updates(Board):
+    def test_what_an_update_hands_out_is_the_pairings_files_and_no_key(self):
+        said = self.remote.update_answer()
+        self.assertEqual(set(said), {"files", "files_sha256", "agents", "python"})
+        self.assertEqual(said["files"], operator_link.bundle(CLONE))
+        self.assertEqual(said["files_sha256"], operator_link.files_digest(said["files"]))
+        self.assertIsNone(said["agents"])
+        self.assertEqual(said["python"], [3, 7])
+        (self.data / "operator" / "agents").mkdir(parents=True)
+        (self.data / "operator" / "agents" / "chosen.json").write_text(json.dumps({"claude": True, "codex": False}))
+        self.assertEqual(self.remote.update_answer()["agents"], {"claude": True, "codex": False})
+        text = json.dumps(said)
+        self.assertNotIn("server-key", text)
+        self.assertNotIn(operator_link.digest("server-key"), text)
+
+    def test_a_missing_file_is_an_error_not_a_short_bundle(self):
+        scratch_clone = scratch("rl-clone-")
+        try:
+            remote = operator_link.Remote(self.data, scratch_clone)
+            with self.assertRaises(OSError):
+                remote.update_answer()
+            with self.assertRaises(OSError):
+                remote.updater_program()
+        finally:
+            shutil.rmtree(scratch_clone, ignore_errors=True)
+
+    def test_the_update_program_is_the_bundles_own_with_its_files_digest_written_in(self):
+        program = self.remote.updater_program()
+        written = b'\nFILES_SHA256 = "' + operator_link.files_digest(operator_link.bundle(CLONE)).encode() + b'"\n'
+        self.assertEqual(program.replace(written, operator_link.FILES_LINE), (CLONE / operator_link.UPDATER).read_bytes())
+        # the program a server later runs from its own folder is the bundle's, with no digest written in
+        self.assertEqual(operator_link.bundle(CLONE)[operator_link.UPDATER][0].encode(),
+                         (CLONE / operator_link.UPDATER).read_bytes())
+        self.assertNotEqual(program, self.remote.setup_program())
+        self.assertIn(operator_link.UPDATE_TARGET, operator_link.DOOR_ROUTES)
+        self.assertIn(operator_link.UPDATE_TARGET, operator_link.KNOWN_ROUTES)
+
+    def test_a_server_is_found_by_its_name_in_any_case(self):
+        self.assertEqual(self.remote.server_named("LAB")["id"], "lab")
+        self.assertEqual(self.remote.server_named(" lab ")["id"], "lab")
+        for name in ("", "lab2", None):
+            self.assertIsNone(self.remote.server_named(name))
+        # what it hands back is the name and the id and no key, and changing it changes nothing
+        self.assertEqual(self.remote.server_named("lab"), {"id": "lab", "name": "lab"})
+        self.remote.server_named("lab")["name"] = "other"
+        self.assertEqual(self.remote.server_named("lab")["name"], "lab")
 
 
 class Lanes(unittest.TestCase):

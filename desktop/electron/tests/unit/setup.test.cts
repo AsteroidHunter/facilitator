@@ -655,6 +655,23 @@ test("a step that failed without saying why shows its plain reason, and its raw 
   assert.doesNotMatch(block, /#fff|#cbc7bf|8px/i);
 });
 
+test("the starting line ends with a space and three dots and is set in the board's mono, a refusal's words are as they came", () => {
+  const starting = statusPage({ state: "starting", text: "Starting the board" });
+  assert.equal(starting.words.textContent, "Starting the board\u00a0...");
+  assert.equal(starting.words.classList.contains("starting"), true);
+  assert.equal(statusPage({ state: "starting" }).words.textContent, "Starting the board\u00a0...", "no words asked for");
+  const refused = statusPage({ state: "error", text: "The board that was running could not be stopped." });
+  assert.equal(refused.words.textContent, "The board that was running could not be stopped.");
+  assert.equal(refused.words.classList.contains("starting"), false);
+  const html = fs.readFileSync(path.join(SRC, "status", "status.html"), "utf8");
+  assert.match(html, /#words\.starting \{ font-family: "IBM Plex Mono", ui-monospace/);
+  // the face is IBM Plex Mono 400 (latin), the board's own file, inside the page
+  const face = html.match(/@font-face \{[^}]*font-family: "IBM Plex Mono"; font-style: normal; font-weight: 400;[^}]*url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)/);
+  assert.ok(face, "the page carries no IBM Plex Mono 400 face");
+  const own = fs.readFileSync(path.resolve(SRC, "..", "..", "..", "app", "fonts", "ibm-plex-mono-400-latin.woff2"));
+  assert.ok(Buffer.from(face[1], "base64").equals(own), "the face is not the board's ibm-plex-mono-400-latin.woff2");
+});
+
 test("the status view hands the raw line to its page, and main hands it a step's", async () => {
   const loads: any[] = [];
   const page: any = { setWindowOpenHandler() {}, on() {}, loadFile: async (file: string, options: any) => loads.push({ ...options.query }) };

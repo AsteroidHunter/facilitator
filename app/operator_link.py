@@ -13,7 +13,11 @@ see "pairing: the code proven, the answer sealed" below), with the skill, the ru
 (the modules that run agents, the pinned Node release's file and each agent's
 pinned package files among them), kept only when their SHA-256 is the one written
 in the program (setup_program), and the agents the person chose at setup on this
-Mac, which the server's operator then downloads our copies of, with the pinned Node. From then on the
+Mac, which the server's operator then downloads our copies of, with the pinned Node. A server paired
+already is brought up to date without pairing again by the line `facilitator remote update --name NAME`
+prints: it fetches the update program from the door (GET /remote/update), which the line checks by its
+SHA-256, and the program proves it holds the server's operator key, never sent, to be answered the same
+files, sealed with that key (POST /remote/update, UPDATE_TARGET; app/agent_operator/update.py). From then on the
 server's operator (app/agent_operator/agent_operator.py, a process of the
 person's account there) connects out to the door and holds a short poll (POST
 /remote/link, which proves itself and sends no key; one of a server paired
@@ -110,6 +114,13 @@ TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 SERVER_MARK = ("facilitator-remote", 0)
 # the setup program the door hands out, and what goes on a server with the key
 SETUP = "app/agent_operator/pair.py"
+# the update program the door hands out to a server that is paired already (GET), and the call its
+# operator key proves at the same path (POST) to be given the files again, with no new pairing
+UPDATER = "app/agent_operator/update.py"
+UPDATE_TARGET = "/remote/update"
+# the oldest python3 the files a server runs are written for (docs/servers.md): a server on an older
+# one is told so by the update, which changes nothing there
+PYTHON_MIN = (3, 7)
 # its line the door fills in with the SHA-256 of the files a pairing hands out
 # (files_digest), so the program, checked against the SHA-256 the Mac prints in
 # the pairing line, checks those files in turn before it writes or runs them
@@ -125,7 +136,7 @@ AGENT_NAMES = "app/agent_names.py"
 OPERATOR_FILES = tuple(OPERATOR_DIR + name for name in (
     "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "lanes.py", "fetch.py",
     "door.py", "node.json", "agents/claude/package.json", "agents/claude/package-lock.json",
-    "agents/codex/package.json", "agents/codex/package-lock.json")) + (AGENT_NAMES, SETUP)
+    "agents/codex/package.json", "agents/codex/package-lock.json")) + (AGENT_NAMES, SETUP, UPDATER)
 BUNDLE = (".agents/skills/facilitator/SKILL.md", ".agents/skills/facilitator/scripts/onboard.py",
           ".agents/skills/facilitator/scripts/onboard", ".agents/skills/facilitator/scripts/magic.py",
           "app/RUNBOOK.md") + OPERATOR_FILES
@@ -141,14 +152,20 @@ PROJECT_VERSION = 36
 # the first version of this Mac's operator whose poll says how the copies it downloads
 # ahead for its agents stand (setup): what an earlier one sends there is never read
 SETUP_VERSION = 30
+# the first version of an operator (this Mac's or a server's) that answers the board's question to move a
+# worker it runs to another card (WORKER_OP); an earlier one is told so in plain words and never asked
+WORKER_MOVE_VERSION = 60
 SETUP_AGENTS = ("claude", "codex")      # the copies a poll's setup can name
 SETUP_STATES = ("running", "ready", "failed")
 SETUP_ITEM_STATES = ("waiting", "downloading", "ready", "failed")
 SETUP_WHYS = ("network", "server", "checksum", "disk", "other")
 SETUP_BYTES_MAX = 1 << 40               # bytes a poll's setup may name
 SETUP_BY = re.compile(r"[0-9a-f]{8,32}")   # the mark of the operator a run is of (agents.Downloads)
-# the three questions a server's operator answers
+# the three questions a server's operator answers about its folders
 OPS = frozenset({"dirs", "mkdir", "describe"})
+# the board's question to the operator of a lane's machine, this Mac's or a server's, to move a worker that runs
+# now to another card (Remote.move_worker): asked and answered over the same poll, but about a lane, not a folder
+WORKER_OP = "worker-card"
 # this Mac's operator and the board prove themselves to each other with a key the
 # two share and neither ever sends (see "this Mac's operator: proofs" below)
 MAC_KEY_FILE = "operator.key"  # in data/operator, for this account alone
@@ -188,7 +205,8 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
                            ("POST", "/worker-card/take"), ("POST", "/live-work")})
 
 # what an agent on a server may ask with its lane's key, and how the lane it
-# names is read: from project=, from the card box= names, or the key's own lane
+# names is read: from project=, from the card box= names, from the two cards a
+# link joins ("link", from= and to=), or the key's own lane
 # ("own", which the route is handed with the lane and answers for that lane
 # alone: /titles, the lane's titles).
 # /note and /progress only answer that they were removed and change nothing;
@@ -221,13 +239,27 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # and, as a subagent of its agent starts, asks which card the agent named for it
 # (/worker-card/take, by project=); the agent makes that naming call itself
 # (/worker-card, by project=, so a card of another project or a missing card
-# reaches the route and gets its plain refusal there, not this door's),
+# reaches the route and gets its plain refusal there, not this door's), and
+# moves a worker that runs now to another card, or has it count for two
+# (/worker-card/move, the same way, which the board puts to the lane's operator),
 # and tells the board, whole, which of the lane's cards have work running, which
 # is what keeps them green (/live-work, by project=),
 # and tags its lane's cards and reads the tags in use there (/tag and /untag, by the card;
 # /tags and /tags/cards, by project=),
-# and marks one of its lane's question cards settled once the person has answered it
-# (/settle and /unsettle, by the card),
+# and marks one of its lane's cards settled once its last reply leaves the person
+# nothing to do there (/settle and /unsettle, by the card; a reply it posts itself
+# carries settle=1, which /reply's query passes through whole),
+# and puts one of its lane's cards in Done, Docked or Closed as on this Mac, where
+# a green card holds the move until its green ends (/done, /dock and /close, by the card),
+# and sets and reads a card's branch and status (/props, by the card) and reads its
+# earlier messages (/thread, by the card),
+# and links two of its lane's cards and takes a link away (/link and /unlink, "link": from= and to=
+# each one card of the lane), reads one card's links (/links, by the card) and all its lane's
+# (/links/all, handed the lane), and searches its lane's cards (/search, handed the lane: the route
+# answers that lane's cards alone and refuses a lane= that names another, and section=bin),
+# and opens a file the person attached to one of its lane's cards (GET /uploads/NAME, by the
+# card: the address names the file and no card, so the door takes the prefix and the board
+# serves the file only when that card's own messages name it),
 # and reads its own lane's cards (/remote/cards, "cards", which the door answers itself)
 # where this Mac's reads the board's whole state, which stays refused here
 AGENT_ROUTES = {
@@ -244,6 +276,7 @@ AGENT_ROUTES = {
     ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box", ("POST", "/release"): "box",
     ("POST", "/agent-typing"): "box", ("POST", "/crash"): "box",
     ("POST", "/worker-card"): "project", ("POST", "/worker-card/take"): "project",
+    ("POST", "/worker-card/move"): "project",
     ("POST", "/live-work"): "project",
     ("POST", "/sound"): "box",
     ("POST", "/tag"): "box", ("POST", "/untag"): "box",
@@ -254,10 +287,14 @@ AGENT_ROUTES = {
     ("POST", "/rule/pause"): "box", ("POST", "/rule/resume"): "box", ("POST", "/rule/edit"): "box",
     ("POST", "/rule/snooze"): "box", ("GET", "/rules/all"): "project", ("GET", "/rules/history"): "own",
     ("GET", "/rules/events"): "own",
+    ("POST", "/done"): "box", ("POST", "/dock"): "box", ("POST", "/close"): "box",
+    ("GET", "/props"): "box", ("POST", "/props"): "box", ("GET", "/thread"): "box",
+    ("POST", "/link"): "link", ("POST", "/unlink"): "link", ("GET", "/links"): "box",
+    ("GET", "/links/all"): "own", ("GET", "/search"): "own",
     ("GET", "/titles"): "own", ("GET", "/remote/cards"): "cards",
 }
 # the door's own routes, which the gate answers itself
-DOOR_ROUTES = frozenset({"/remote/setup", "/remote/pair", "/remote/link", "/remote/join"})
+DOOR_ROUTES = frozenset({"/remote/setup", "/remote/pair", "/remote/link", "/remote/join", UPDATE_TARGET})
 KNOWN_ROUTES = frozenset(route for _, route in AGENT_ROUTES) | DOOR_ROUTES
 
 
@@ -293,6 +330,12 @@ def tells_setup(version) -> bool:
     return isinstance(version, str) and version.isdigit() and int(version) >= SETUP_VERSION
 
 
+def moves_workers(version) -> bool:
+    """Whether an operator of this version, as its poll said it, answers the board's question to move a
+    worker to another card (WORKER_MOVE_VERSION or later)."""
+    return isinstance(version, str) and version.isdigit() and int(version) >= WORKER_MOVE_VERSION
+
+
 def _bytes(value, none=False) -> bool:
     if none and value is None:
         return True
@@ -302,12 +345,15 @@ def _bytes(value, none=False) -> bool:
 def setup_of(said) -> dict | None:
     """The copies this Mac's operator downloads ahead for its agents, as its
     poll says them (setup, agents.Downloads.report), in the shape the pages
-    read: {by, run, state, now, items: [{agent, state[, update]}], done, total}, by being
+    read: {by, run, state, now, items: [{agent, state}], done, total}, by being
     the operator's own mark, which a replaced operator's runs differ by, and for a run
-    that failed, failed and why. An item's update: true says its copy is an update
-    of one the agent has on disk (operator 56 on); an item with no such key, as
-    every item of an earlier operator's, is a first download. None for none, and
-    for anything not of that shape, which is never passed on in part."""
+    that failed, failed and why. A copy that is an update of one the agent has on disk
+    (its item says update: true, as operators 56 and 57 said it; this one never tells
+    one) covers nothing: it is left out, and a run of updates only is None, so an operator
+    that has not been replaced yet never has the pages cover the board for an update;
+    what is left of a run that held others stands as the first downloads alone stand
+    (running while one is still to come, else failed if one failed, else ready). None for
+    none, and for anything not of that shape, which is never passed on in part."""
     if not isinstance(said, dict):
         return None
     run, state, items, now = said.get("run"), said.get("state"), said.get("items"), said.get("now")
@@ -318,24 +364,37 @@ def setup_of(said) -> dict | None:
         return None
     if not isinstance(items, list) or not 1 <= len(items) <= len(SETUP_AGENTS):
         return None
-    kept = []
+    kept, named = [], []
     for item in items:
         if not isinstance(item, dict) or item.get("agent") not in SETUP_AGENTS \
-                or item.get("state") not in SETUP_ITEM_STATES or any(k["agent"] == item["agent"] for k in kept):
+                or item.get("state") not in SETUP_ITEM_STATES or item["agent"] in named:
             return None
         update = item.get("update", False)
         if not isinstance(update, bool):
             return None
-        kept.append({"agent": item["agent"], "state": item["state"], **({"update": True} if update else {})})
+        named.append(item["agent"])
+        if not update:
+            kept.append({"agent": item["agent"], "state": item["state"]})
     done, total = said.get("done"), said.get("total")
     if not _bytes(done) or not _bytes(total, none=True) or (total is not None and done > total):
         return None
-    if now is not None and now not in [k["agent"] for k in kept]:
+    if now is not None and now not in named:
         return None
+    if not kept:
+        return None
+    whole = len(kept) == len(items)
+    mine = [k["agent"] for k in kept]
+    if not whole:
+        bad = next((k for k in kept if k["state"] == "failed"), None)
+        state = "running" if state == "running" and any(k["state"] in ("waiting", "downloading") for k in kept) \
+            else "failed" if bad else "ready"
+        said = dict(said, failed=bad["agent"] if bad else None)
+    if now not in mine:
+        now = None
     out = {"by": by, "run": run, "state": state, "now": now, "items": kept, "done": done, "total": total}
     if state == "failed":
         failed, why = said.get("failed"), said.get("why")
-        if failed not in [k["agent"] for k in kept] or why not in SETUP_WHYS:
+        if failed not in mine or why not in SETUP_WHYS:
             return None
         out.update(failed=failed, why=why)
     return out
@@ -872,11 +931,12 @@ def files_digest(files: dict) -> str:
     return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 
-def setup_program(clone: Path) -> bytes:
+def setup_program(clone: Path, program: str = SETUP) -> bytes:
     """The setup program the door hands out: app/agent_operator/pair.py with
-    the SHA-256 of the files a pairing hands out written in. OSError when the
-    program or one of the files is missing, or the program has no line for it."""
-    text = (Path(clone) / SETUP).read_bytes()
+    the SHA-256 of the files a pairing hands out written in; or, with
+    program=UPDATER, the update program, which has the same line. OSError when
+    the program or one of the files is missing, or the program has no line for it."""
+    text = (Path(clone) / program).read_bytes()
     try:
         files = bundle(clone)
     except UnicodeDecodeError as unreadable:
@@ -959,6 +1019,17 @@ def clean_described(answer):
     if git is not None and (not _text(git) or not git.startswith("/")):
         return None
     return {"path": answer["path"], "name": answer["name"], "git": git}
+
+
+def clean_moved(answer):
+    """An operator's answer to a worker's move, in exactly the shape the agent is told, or None: the card the
+    worker counted for before (None when it counted for none), and whether nothing needed to change."""
+    if not isinstance(answer, dict) or answer.get("ok") is not True:
+        return None
+    was = answer.get("from")
+    if was is not None and not _text(was, 200):
+        return None
+    return {"from": was, **({"unchanged": True} if answer.get("unchanged") is True else {})}
 
 
 # ---- one server, as the board sees it ---------------------------------------------------
@@ -1263,6 +1334,30 @@ class Remote:
 
     def setup_program(self) -> bytes:
         return setup_program(self.clone)
+
+    # -- updating a server that is paired, with no new pairing
+    def updater_program(self) -> bytes:
+        """update.py with the SHA-256 of the files an update hands out written in."""
+        return setup_program(self.clone, UPDATER)
+
+    def update_answer(self) -> dict:
+        """What an update hands a server whose operator proved itself (the door
+        seals it with that server's operator key): the files as a pairing hands them
+        out, their SHA-256, the agents the Mac's setup chose (or None), and the
+        oldest python3 they run on. No key is in it. OSError when a file is missing."""
+        try:
+            files = bundle(self.clone)
+        except UnicodeDecodeError as unreadable:
+            raise OSError(str(unreadable)) from unreadable
+        return {"files": files, "files_sha256": files_digest(files), "agents": chosen_agents(self.data),
+                "python": list(PYTHON_MIN)}
+
+    def server_named(self, name: str):
+        """{id, name} of the server the person calls name (any case), or None: never a key."""
+        folded = (name or "").strip().casefold()
+        with self._lock:
+            return next(({"id": r["id"], "name": r["name"]} for r in self.records.values()
+                         if r["name"].casefold() == folded), None)
 
     # -- the operator
     def server_of_key(self, key: str):
@@ -1581,6 +1676,30 @@ class Remote:
         kept = clean_described(answer)
         return (200, kept) if kept is not None else (400, {"error": "the server's answer could not be read"})
 
+    def move_worker(self, sid, lane: str, agent: str, worker: str, card: str, also: bool) -> tuple:
+        """The agent's call to move a worker that runs now to a card, or to make it count for both its cards,
+        put to the operator of the lane's machine (sid is the server the lane's folder is on, None for this
+        Mac) and answered by it: (200, {from, unchanged?}) when it did, or (status, {error}) in plain words
+        when it could not or would not, with nothing changed. An operator older than WORKER_MOVE_VERSION, or
+        none connected, is told of in words and never asked. The operator alone keeps the record of which card a
+        worker is for, and so alone decides what is green from it."""
+        with self._lock:
+            ch = self.channels.get(sid) if sid else self.mac
+            if ch is None:
+                return 400, {"error": "no such machine"}
+            name, version = ch.rec["name"], ch.version
+        if version is None:
+            return 400, {"error": name + "'s operator is not connected, so no worker can be moved now: try again "
+                                         "in a moment"}
+        if not moves_workers(version):
+            return 400, {"error": name + "'s operator is older than this board and cannot move a worker: it keeps "
+                                         "the card the worker was started for until it ends"}
+        status, answer = self._ask(ch, WORKER_OP, (lane, agent, worker, card, "1" if also else ""), ASK_TIMEOUT)
+        if status != 200:
+            return status, answer
+        kept = clean_moved(answer)
+        return (200, kept) if kept is not None else (400, {"error": "the operator's answer could not be read"})
+
     # -- the agents' keys
     def mint(self, lane: str, sid: str) -> str:
         """A new key for the lane, for the server's operator, which ends the
@@ -1716,6 +1835,9 @@ def _json(raw):
 
 
 REFUSAL_WINDOW = 5.0     # seconds: one refusal line per reason and route per window
+# a file served by its name, GET /uploads/NAME, which AGENT_ROUTES cannot list (its keys are
+# exact paths): it takes the box rule, and a line names it by this prefix alone
+FILE_ROUTE = "/uploads/"
 
 
 async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extra=None, screen=None,
@@ -1792,8 +1914,8 @@ class RemoteGate:
         try:
             now = time.monotonic()
             # a route outside the door's own is named as other, so nothing the
-            # request made up reaches the file
-            route = route if route in KNOWN_ROUTES else "other"
+            # request made up reaches the file, and a file's name never does
+            route = FILE_ROUTE if route.startswith(FILE_ROUTE) else route if route in KNOWN_ROUTES else "other"
             name = reason + " " + route
             window = self._noted.get(name)
             if window is not None and now - window[0] < REFUSAL_WINDOW:
@@ -1844,6 +1966,9 @@ class RemoteGate:
                 return
             await _reply(send, 200, text, b"text/x-python; charset=utf-8")
             return
+        if path == UPDATE_TARGET and method in ("GET", "POST"):
+            await self._update(scope, receive, send, remote, method, named if sealing else "")
+            return
         if (method, path) == ("POST", "/remote/pair"):
             await self._pair(scope, receive, send, remote, key)
             return
@@ -1882,6 +2007,8 @@ class RemoteGate:
             return
         lane, sid = held
         rule = AGENT_ROUTES.get((method, path))
+        if rule is None and method == "GET" and path.startswith(FILE_ROUTE):
+            rule = "box"   # an attachment, by the card whose messages name it
         if rule is None:
             self._refuse_note(path, "route")
             await _reply(send, 403, {"error": "an agent on a server may not use this"})
@@ -1900,6 +2027,12 @@ class RemoteGate:
             ok = True   # the route reads the lane it is handed and nothing else
         elif rule == "project":
             ok = query.get("project") == [lane]
+        elif rule == "link":
+            # a link joins two cards: from= and to= each once, each a card of the key's lane
+            ends = [query.get(name) or [] for name in ("from", "to")]
+            ok = all(len(end) == 1 for end in ends)
+            if ok:
+                ok = [await self._in_thread(self.board.box_lane, end[0]) for end in ends] == [lane, lane]
         else:
             boxes = query.get("box") or []
             ok = len(boxes) == 1 and await self._in_thread(self.board.box_lane, boxes[0]) == lane
@@ -1909,6 +2042,44 @@ class RemoteGate:
             return
         door = {"lane": lane, "server": sid, "operator": True}
         await self.routes({**scope, "facilitator.remote": door}, receive, send)
+
+    async def _update(self, scope, receive, send, remote, method, named):
+        """Updating a server that is paired (the update program, UPDATER): a GET
+        hands out the program, which needs no key, as the setup program does. A POST is
+        the server's operator, proving itself with its operator key as its join does
+        (named is its server, given only when the board shares a key with it): it is
+        answered the files again, sealed (__call__), once its proof checks, and
+        refused, with a challenge to prove itself over, until then."""
+        if method == "GET":
+            try:
+                text = await self._in_thread(remote.updater_program)
+            except OSError:
+                await _reply(send, 503, {"error": "the update program is missing from the board"})
+                return
+            await _reply(send, 200, text, b"text/x-python; charset=utf-8")
+            return
+        rec = remote.server(named) if named else None
+        if rec is None:
+            self._refuse_note(UPDATE_TARGET, "key")
+            await _reply(send, 401, {"error": "this server's key is not known: pair it again"})
+            return
+        sid, said, nonce = rec["id"], header_of(scope, PROOF_HEADER), header_of(scope, NONCE_HEADER)
+        refusal = "this server's operator did not prove itself"
+        if not remote.mac_live(said, nonce, sid):
+            await _reply(send, 401, {"error": refusal, "challenge": remote.mac_challenge(sid)})
+            return
+        raw = await _read_body(receive, JOIN_BODY_MAX)
+        if raw is None or not remote.server_proven(sid, said, nonce, "POST", target_of(scope), raw):
+            self._refuse_note(UPDATE_TARGET, "proof")
+            await _reply(send, 401, {"error": refusal, "challenge": remote.mac_challenge(sid)})
+            return
+        try:
+            answer = await self._in_thread(remote.update_answer)
+        except OSError:
+            await _reply(send, 503, {"error": "the files an update hands out are missing from the board"})
+            return
+        self.board.log("remoteupdate", server=short(sid))
+        await _reply(send, 200, answer)
 
     async def _pair(self, scope, receive, send, remote, typed):
         """A pairing (pairing: the code proven, the answer sealed). One that sends a

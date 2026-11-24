@@ -468,8 +468,9 @@ says (cards.handoff_text), and only that file counts. No handoff starts, with a
 line in the log once each time
 the conversation becomes due, when the agent was not given the folder (one that
 offers no added folders, or a folder that could not be made), or with the
-skill's file missing (such a lane listens as any does), nor, for Claude Code on
-the Mac, while the limits file shows the plan's five-hour or weekly window at
+skill's file missing (such a lane listens as any does), nor, for Claude Code,
+while the limits file (the Mac's, or on a paired server the server's own) shows
+the plan's five-hour or weekly window at
 or above HANDOFF_LIMIT_MARK percent (a window whose reset time has passed
 counts as none), or the plan's weekly Fable window, which a conversation on
 Fable alone reads: the conversation goes on as before. Before the turn goes,
@@ -887,7 +888,19 @@ the board answered keeps the card of its turn until it did, and takes the
 named card then, unless a cycle of the agent's own answered its end first,
 which is posted where it was before any call (_Result.later). A Codex
 subagent's end comes as late work (_late), whose message names the card the
-agent tied it to, else the card of its turn, as before.
+agent tied it to, else the card of its turn, as before. A subagent that runs now
+can be moved to another card, or made to count for both (POST /worker-card/move,
+which the board puts to this operator as a question of its poll,
+agent_operator.answer_ask, Lanes.move_worker, Orchestrator.move_worker): the call
+changes this record of which card the subagent is for and nothing else, as the
+take does as one starts, so the same lookups follow it (_card_for: the result,
+the requests, the blocked steps, the record), for all its runs (_task_cards), and
+the board's rules hear it started on the new card; with also it keeps counting
+for the cards it counted for (_task_also), which the lane's list names beside the
+new one (live_cards). Which cards are green follows from that list alone: the
+old card drops off it after LIVE_SETTLE seconds, and the call answers once the
+board was told the new one (Lanes.live_flush). Refused, with nothing changed, for
+a worker that does not run here and an agent that is not this lane's.
 
 Which cards are green. The operator, not the agent, says which cards have work
 running, since it knows (the board's colour is its record): each lane's
@@ -1022,7 +1035,9 @@ again; the replies for a start that failed name the server where the Mac's
 say this machine, and a sign-in's fix says to log in there
 (agents.server_words); each agent is started with the lane as well
 (door.LANE_ENV), by which onboard.py's inspect names the key file the operator
-keeps for it; and no limits file is written.
+keeps for it; and the limits file is the server's own, in the operator's folder,
+written from the plan limits the Claude Code there reports (the account signed in
+on that server), so the stops at 98 and 99 percent run there as on the Mac.
 
 Runs on python3 3.7 and newer, standard library only."""
 
@@ -1108,6 +1123,8 @@ QUIET_EVERY = 60                # seconds between the checks
 TYPING_EVERY = 1.0              # seconds between the board's words that an agent is writing on a card, at most
 PAST_KEPT = 500                 # past conversation ids a record keeps
 AWAIT_COPIES_STEP = 0.5         # seconds between a waiting start's looks at the run of the downloads ahead
+UPDATE_RETRY_GAPS = (120, 300, 600, 900)    # seconds from an update copy's failed download to the next try, then to the one
+                                # after it: 2, 5 and 10 minutes, and then every 15 minutes (Lanes.retry_updates)
 # a conversation's own record fields, which a conversation started from a handoff keeps apart until it
 # answers (Orchestrator._keep_back, _answered), and which its mark holds a copy of (fresh's entry)
 OWN_FIELDS = ("name", "agent", "session", "program_folder", "started", "model", "model_id", "effort", "mode", "follows",
@@ -1129,7 +1146,8 @@ HANDOFF_DOC_MOST = 200 * 1024   # bytes of the largest handoff doc that is kept
 REGISTER_WAIT = 10              # seconds a switch waits for a pick-up to register its agent as the lane's (switch_off)
 HANDOFF_LIMIT_MARK = 98         # percent of the Claude plan's five-hour or weekly window, or of its weekly Fable window
                                 # for a conversation on Fable, at or above which no handoff starts for Claude Code
-                                # (Mac only: only its operator writes the limits file). The mark is the person's own
+                                # (each operator writes its own limits file, the Mac's and a paired server's alike).
+                                # The mark is the person's own
                                 # standing rule for their plan: start nothing new at 98
 HANDOFF_LIMIT_STOP = 99         # percent, and stop work at 99: a handoff turn under way is stopped at this percent
 HANDOFF_SKILL = (".claude", "skills", "handoff", "SKILL.md")    # the person's handoff skill, in the home folder
@@ -1503,6 +1521,7 @@ class _Binding:
     def __init__(self):
         self.card = None
         self.done = threading.Event()
+        self.moved = False      # the agent moved the subagent to a card since (Orchestrator.move_worker): that one stays
 
 
 class _HandoffTurn:
@@ -1542,6 +1561,8 @@ class Orchestrator:
                                         # BINDINGS_KEPT
         self._task_cards = {}           # a subagent's ID (Claude Code's task, Codex's thread) -> the card a call
                                         # tied it to, so a later run of the same subagent keeps it
+        self._task_also = {}            # a subagent's ID -> the other cards it counts for besides its own, when the
+                                        # agent moved it with also (move_worker), so a later run keeps them
         self._bind_lock = threading.Lock()      # guards the two tables above and nothing else (taken after _ask_lock)
         self._record_workers_lock = threading.Lock()    # one write of the record's workers at a time
         self._binds = queue.Queue()     # jobs for the binder, in order: ("take" or "let go", key, task, _Binding)
@@ -3587,6 +3608,7 @@ class Orchestrator:
                 card = self._card_for(key, one.get("id"), one["tag"], wait=False)
                 if card is not None:
                     live.add(card)
+                    live.update(self._also_cards(key, one))
             live.update(r.card for r in self._results
                         if r.state in ("pending", "posting") and r.card is not None and r.later is None)
             live.update(card for card, count in self._telling.items() if count > 0)
@@ -3828,12 +3850,15 @@ class Orchestrator:
                 self.owner.note("let go of a card the agent named for a subagent it did not start (lane %s)" % self.lane)
             return
         with self._bind_lock:
-            binding.card = card
-            if card is not None and task:
-                self._task_cards[task] = card
-                while len(self._task_cards) > BINDINGS_KEPT:
-                    self._task_cards.pop(next(iter(self._task_cards)))
-        if card is not None:
+            tied = card is not None and not binding.moved   # a subagent the agent moved meanwhile keeps that card
+            if tied:
+                binding.card = card
+                if task:
+                    self._task_cards[task] = card
+                    self._task_also.pop(task, None)
+                    while len(self._task_cards) > BINDINGS_KEPT:
+                        self._task_cards.pop(next(iter(self._task_cards)))
+        if tied:
             self.owner.note("tied a subagent to the card the agent named for it (lane %s)" % self.lane)
             self._record_workers()
 
@@ -3887,6 +3912,79 @@ class Orchestrator:
         if one is None:
             return None
         return self._card_for(key, one.get("id"), one["tag"], wait=True)
+
+    def _also_cards(self, key, one):
+        """The cards a worker counts for besides its own, as the agent moved it with also (move_worker); empty
+        for any other."""
+        with self._bind_lock:
+            return set(self._task_also.get(one.get("id") or key, ()))
+
+    def move_worker(self, agent, worker, card, also):
+        """The agent's call to say a worker that runs now (a Claude Code worker's agent ID, a Codex subagent's path
+        or thread, a paused one included) belongs to another card from here: the board asked (POST
+        /worker-card/move, Lanes.move_worker) and this is the operator's own record of which card a worker is for,
+        which is all the call changes; which cards are green follows from it (live_cards), as for a worker tied as
+        it started. The worker is tied to card for all its runs, so its result, its requests for an OK and its
+        blocked steps go there from now (one already being asked stays where the person sees it), the board's
+        rules hear it started there, and the record keeps it. With also it counts as well for each card it
+        counted for until now, whose green stays; without, those cards are left. (True, {"ok", "from": the card it
+        counted for, None for none, "unchanged": True when it already was so}), or (False, words), all checked
+        before anything changes: not this project's agent, no such worker running (unknown, ended, another agent's
+        or project's), the agent ending."""
+        if agent != self.name:
+            return False, ("%s is not this project's agent, which is %s: name yourself with the code name the "
+                           "operator gave you. A worker does not make this call." % (agent, self.name))
+        if self.stopping.is_set():
+            return False, "this project's agent is ending, so no worker can be moved now: try again once it is back"
+        self._reconcile()
+        told = None
+        with self._ask_lock:
+            found = next(((k, one) for k, one in self._workers.items()
+                          if worker and worker in (one.get("id"), one.get("path"))), None)
+            if found is None:
+                return False, ("no worker of this project's agent runs under that ID: it may have ended, or belong "
+                               "to another agent or project. Name a running worker by its agent ID (for Codex, the "
+                               "subagent's path)")
+            key, one = found
+            task = one.get("id")
+            with self._bind_lock:
+                binding = self._bindings.get(key)
+                waiting = binding is not None and not binding.done.is_set()    # counts for no card until it is known
+                named = binding.card if binding is not None and binding.card is not None else \
+                    self._task_cards.get(task) if task else None        # (_named_card, whose lock this holds)
+                before = None if waiting else (named if named is not None else self._card_of(one["tag"]))
+                kept = set(self._task_also.get(task or key, ()))
+                keep = (({before} if before is not None else set()) | kept) - {card} if also else set()
+                if before == card and keep == kept:
+                    return True, {"ok": True, "from": before, "unchanged": True}
+                if binding is None:
+                    binding = self._bindings[key] = _Binding()
+                    binding.done.set()
+                    while len(self._bindings) > BINDINGS_KEPT:
+                        self._bindings.pop(next(iter(self._bindings)))
+                binding.card, binding.moved = card, True
+                if task:
+                    self._task_cards[task] = card
+                    while len(self._task_cards) > BINDINGS_KEPT:
+                        self._task_cards.pop(next(iter(self._task_cards)))
+                if keep:
+                    self._task_also[task or key] = keep
+                else:
+                    self._task_also.pop(task or key, None)
+                while len(self._task_also) > BINDINGS_KEPT:
+                    self._task_also.pop(next(iter(self._task_also)))
+            reported = one.get("reported")
+            if reported not in (None, "cut off") and reported != card:
+                one["reported"] = card      # the board's rules hear it started on the card it is for now
+                told = one.get("id") or one.get("name") or str(key)
+        if told is not None:
+            self._work_event("worker", "started", card, told)
+        self._record_workers()
+        self._live()
+        self._report_workers()
+        self.owner.note("moved a worker to the card the agent named for it%s (lane %s)"
+                        % (", which it also keeps counting for its other cards" if keep else "", self.lane))
+        return True, {"ok": True, "from": before}
 
     def _worker_started(self, key, info):
         """A subagent runs in the background (on the client's reader thread):
@@ -4878,9 +4976,9 @@ class Orchestrator:
         model never touches the Fable limit, and one switched in place counts
         it from the switch on), at or above mark (HANDOFF_LIMIT_MARK), as the
         limits file the operator writes from Claude Code's reports says
-        (acp.write_limit), or None. Only for Claude Code on the Mac, whose
-        operator alone writes the file; a window whose reset time has passed
-        counts as none."""
+        (acp.write_limit), or None. Only for Claude Code, and only where the
+        operator names a file (the Mac's and a paired server's do); a window
+        whose reset time has passed counts as none."""
         path = getattr(self.owner, "limits_file", None) if self.agent == "claude" else None
         if not path:
             return None
@@ -6295,7 +6393,7 @@ class Lanes:
                                         # name its folder: "gone" until the first answer, "question" until a later one
         self._fresh_texts = {}          # lane -> the handoff text its next start opens a new conversation with
         self._closing = threading.Event()   # the operator is ending: nothing more is started or answered
-        self.limits_file = limits_file  # the board's claude-limits.json, or None: only the Mac's operator names one
+        self.limits_file = limits_file  # this operator's claude-limits.json (Mac or server), or None
         self._away = False              # the Node was not ready, so agents left running in the record wait to be brought back
         self.door = door                # on a paired server: the lanes' keys at the agent door (door.py)
         self.node_from = node_from      # on a paired server: the operator folder whose Node alone is used
@@ -6310,6 +6408,11 @@ class Lanes:
         self.downloads = agents.Downloads()     # the copies finish_installs downloads ahead, as the board is told
         self._finishing = None          # finish_installs's thread, while one runs
         self._tried = set()             # (agent, pin) of each copy a run of finish_installs set out to download
+        self._update_retry = {}         # agent -> {pin, tries, at}: an update copy whose download failed, how many times,
+                                        # and when (self._clock) it is downloaded again (retry_updates)
+        self._clock = time.monotonic    # the seconds _update_retry counts by; a test turns it by hand
+        self._quietly = False           # the thread of _finishing is a retry of updates, which the board is not told of
+        self._queued = False            # a run asked for while a retry of updates ran: set out when it ends
         self.handoff_percent = None     # the auto-handoff threshold the board sent last, in percent, or None
                                         # (agent_names.HANDOFF_DEFAULT until one comes)
         self.handoff_skill = None       # the handoff skill's file, or None for HANDOFF_SKILL in the home folder
@@ -6488,19 +6591,24 @@ class Lanes:
         before the run is set out waits under the install lock, agents.install),
         and if this one failed, makes its own try; except for an agent that has
         an older working copy on disk, whose copy is quiet (_run_of): the board
-        is told of it as an update and not of its failure, no start waits for it, and
-        starts, new or brought back, run on the older copy while it downloads and after
-        it fails (agents.launch_from, older); the next operator start tries it again. The copies it downloads, the
+        is told nothing of it, neither while it downloads nor when it fails, no start waits
+        for it, and starts, new or brought back, run on the older copy while it downloads and
+        after it fails (agents.launch_from, older); a few minutes after a failure it is
+        downloaded again, and again, until it is there or the pin moves (retry_updates). The copies it downloads, the
         bytes each is to bring (asked first, agents.download_size) and has
         brought, and how the run ended are kept in downloads (agents.Downloads),
         which each of the operator's polls tells the board, whose pages cover
         the board while it runs (downloads_report); with the answers on record,
         the run is set out before this returns, so the operator's next poll
-        tells of it. One runs at a time: while one does, its thread is returned.
+        tells of it. One runs at a time: while one does, its thread is returned,
+        and when that one only downloads updates again (retry_updates), this run
+        is set out the moment it ends, so a Try again is never lost.
         Returns the thread, which a test can join."""
         with self._lock:
             running = self._finishing
             if running is not None:
+                if self._quietly:
+                    self._queued = True
                 return running
             said = agents.chosen(self.folder)
             missing = self._missing(said) if said is not None else None
@@ -6527,9 +6635,9 @@ class Lanes:
 
     def _run_of(self, missing):
         """A new run of these copies (downloads.start), each one's pin kept as tried. A copy of an
-        agent with an older working copy on disk is quiet: the board is told of it as an update and
-        not of its failure (agents.Downloads.report), no start waits for it, and starts run on the
-        older copy (_older_copy)."""
+        agent with an older working copy on disk is quiet: the board is told nothing of it
+        (agents.Downloads.report), no start waits for it, and starts run on the older copy
+        (_older_copy)."""
         self._tried.update((name, self._pin_of(name)) for name in missing)
         self.downloads.start(missing, [n for n in missing if self._older_copy(n) is not None])
 
@@ -6543,7 +6651,8 @@ class Lanes:
         pin no run has tried: a pull or an update moved the pin while this operator
         ran, which the operator's polls look for (an operator that starts after it
         looks at its start). A pin whose download failed is tried again only when
-        the person asks for it (Try again), never by this. Never on a paired
+        the person asks for it (Try again), never by this; a failed update's is
+        tried again by retry_updates. Never on a paired
         server, whose own downloads bring its copies (agent_operator.download).
         True when a run started."""
         if self.door is not None:
@@ -6558,10 +6667,71 @@ class Lanes:
         self.finish_installs()
         return True
 
+    def retry_updates(self):
+        """Download again an update copy (of an agent with an older working copy on disk) whose
+        download failed, once its wait is over, and the board hears nothing of it: the
+        older copy keeps running, and is replaced only by a copy that came whole (agents.install
+        stamps a folder only after the program is there and every tarball matched its checksum;
+        a download cut short is started again whole, and a folder with no stamp is never used).
+        The wait is UPDATE_RETRY_GAPS[0] seconds after the first failure, and each failure
+        since makes it the next, the last one over and over, so a Mac with no internet is asked
+        a few times an hour and never in a loop. Called with every poll. Nothing starts while a
+        run of finish_installs goes on (a first download, which is the person's to try again,
+        or another update's retry), so a copy is never downloaded twice at once, and none
+        for a pin that moved (a run of its own looks after it, look_for_missing) or a copy that is
+        there. Never on a paired server. True when a retry started."""
+        if self.door is not None or self._closing.is_set():
+            return False
+        with self._lock:
+            if not self._update_retry or self._finishing is not None:
+                return False
+            said = agents.chosen(self.folder)
+            if said is None:
+                return False
+            missing = self._missing(said)
+            now, due = self._clock(), []
+            for name, held in list(self._update_retry.items()):
+                if name not in missing or held["pin"] != self._pin_of(name) or self._older_copy(name) is None:
+                    del self._update_retry[name]
+                elif now >= held["at"]:
+                    due.append(name)
+            if not due:
+                return False
+            tries = max(self._update_retry[n]["tries"] for n in due) + 1
+            self._quietly = True
+            self.downloads.retry(due)
+            thread = threading.Thread(target=self._finish_installs, args=(said, due), daemon=True)
+            self._finishing = thread
+            thread.start()
+        self.note("the update of %s is downloaded again (try %d)" % (", ".join(due), tries))
+        return True
+
+    def _update_failed(self, name):
+        """The download of this copy failed: when it is a quiet one (an update), it is tried
+        again after the next of UPDATE_RETRY_GAPS (retry_updates). A first download is not."""
+        if name not in self.downloads.standing() or self._closing.is_set():
+            return
+        pin = self._pin_of(name)
+        with self._lock:
+            held = self._update_retry.get(name)
+            tries = held["tries"] + 1 if held is not None and held["pin"] == pin else 1
+            gap = UPDATE_RETRY_GAPS[min(tries, len(UPDATE_RETRY_GAPS)) - 1]
+            self._update_retry[name] = {"pin": pin, "tries": tries, "at": self._clock() + gap}
+        self.note("the older copy of %s keeps running; its update is downloaded again in %d minutes"
+                  % (name, round(gap / 60)))
+
     def finishing(self):
         """Whether finish_installs's thread runs now."""
         with self._lock:
             return self._finishing is not None
+
+    def covering(self):
+        """Whether the board's pages cover the board for the downloads now: a copy that
+        no start can do without is still to come (agents.Downloads.brings). A poll then
+        asks the board to hold it a second at most, so the board hears how far the
+        copies are every second; an update downloading, which is told to nobody, needs
+        no such polls."""
+        return self.downloads.brings()
 
     def _await_copies(self, agent=None):
         """A start, a pick-up or a bringing back of an agent whose copy the run of
@@ -6605,7 +6775,11 @@ class Lanes:
             with self._lock:
                 if self._finishing is threading.current_thread():
                     self._finishing = None
+                    self._quietly = False
                 self.downloads.end()
+                queued, self._queued = self._queued, False
+            if queued and not self._closing.is_set():
+                self.finish_installs()      # asked for while updates were downloaded again
 
     def _finish(self, said, missing):
         if said is None:
@@ -6644,13 +6818,17 @@ class Lanes:
                 agents.install(name, self.table[name], self.folder,
                                progress=lambda done, name=name: self.downloads.moved(name, done))
                 self.downloads.ready(name)
+                with self._lock:
+                    self._update_retry.pop(name, None)
                 self.note("downloaded the current copy of %s" % name)
             except agents.AgentUnavailable as refused:
                 self.downloads.failed(name, refused.why)
                 self.note("could not download the current copy of %s: %s" % (name, refused))
+                self._update_failed(name)
             except Exception as problem:
                 self.downloads.failed(name)
                 self.note("could not download the current copy of %s: %s" % (name, type(problem).__name__))
+                self._update_failed(name)
 
     def _reload_one(self, entry):
         """One agent the record says was running with a turn open or a request
@@ -7949,6 +8127,19 @@ class Lanes:
             self._live_gone.clear()
             self._live_cv.notify_all()
 
+    def move_worker(self, lane, agent, worker, card, also):
+        """The board's question, from an agent's call, to move a worker of the lane's agent that runs now to a card
+        (Orchestrator.move_worker): (True, answer) or (False, plain words). Returns once the board has been told
+        the card the worker is for now (live_flush), so the agent's call answers after that card is green."""
+        with self._lock:
+            mine = self._running.get(lane)
+        if mine is None or mine.stopping.is_set():
+            return False, "no agent of this project runs now, so no worker can be moved"
+        done, said = mine.move_worker(agent, worker, card, also)
+        if done:
+            self.live_flush(lane)
+        return done, said
+
     def live_flush(self, lane, timeout=LIVE_FLUSH):
         """Return once the board has been told of every card that joined the lane's list before this call, or
         after timeout seconds: first the board's answer, for each subagent running, to which card the agent named
@@ -8201,9 +8392,10 @@ class Lanes:
         self._await_copies(agent)
         if not agent:
             _, pick = self.wanted()
+            harness = self.harness_of() if pick is None else None    # no walrus: servers run python3 3.7
             if pick is not None:
                 agent = pick[1]     # the agent model setting picks it: no other is tried
-            elif (harness := self.harness_of()) is not None:
+            elif harness is not None:
                 agent = harness     # so does a harness it picks, on that agent's own model
             else:
                 try:

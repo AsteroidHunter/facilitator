@@ -497,13 +497,15 @@
   border-bottom:var(--q-line) solid var(--q-ink); border-bottom-left-radius:var(--q-round)}
 .qkid:not(.qlast)::after{top:calc(50% + var(--q-line) / 2 - var(--q-round)); bottom:0}
 
-/* a question card its agent has settled (the person's answer is in and nothing is left for them to do,
-   .settled beside .queuedc, which the board and the phone both write): drawn white with the board's
-   grey edge, its title relaxed as a read card's is, and short like any question card the reader has answered
-   (.short, each page's own rule). the fill is on the row, inside the wrapper, and the joining line is
-   the wrapper's own drawing outside the row's box, so no fill ever lies over it */
+/* a card its agent has settled (its last reply leaves the person nothing to do there, .settled
+   beside .queuedc, which the board and the phone both write): drawn white with the board's grey
+   edge, and short like any question card the reader has answered (.short, each page's own rule), in Doing,
+   Docked, Deferred and the pinned strip alike. its title follows the reply as any card's does:
+   the darker title of a reply the reader has not opened until the reader opens the card, then the relaxed one
+   (.trow.seen, each page's own rule, which the page writes on a settled row too). the fill is on
+   the row, inside the wrapper, and the joining line is the wrapper's own drawing outside the
+   row's box, so no fill ever lies over it */
 .trow.queuedc.settled{background:#FFFFFF; border-color:var(--line)}
-.trow.settled .ttl{color:#847A6B}
 
 /* a card the board has not made yet (.pendc) and one that did not get through (.failc): the
    ticket is the grey of a queued card, faint, and carries the mark a message bubble carries while it
@@ -1909,6 +1911,9 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .su-veil .su-work{align-items:center; gap:18px; width:min(480px, calc(100vw - 120px))}
 .su-veil .su-work .up-bar{width:100%}
 .su-words{display:block; max-width:100%; text-align:center; text-wrap:balance; overflow-wrap:break-word}
+/* the line of the first setup is in the board's mono, as a screen that shows while the board loads;
+   the move into the app (.am-veil) has the same class and keeps the board's plain face */
+#setupcover .su-words{font-family:var(--mono)}
 .su-veil.full .up-fill{transition:none}
 /* the bar is never still while the work goes on (fillTo in setupView). with a share
    to show it is filled to it, and a light runs along what is filled for as long as
@@ -1947,18 +1952,18 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .su-bar i{flex:1 1 0; min-width:0; position:relative; background:var(--ink); border-radius:0; opacity:0; transition:opacity .3s ease}
 .su-bar i::before{content:""; position:absolute; inset:0; border-radius:inherit; background:color-mix(in srgb, var(--ink) 10%, transparent); z-index:-1}
 .su-bar.busy i{animation:su-wave calc(1.6s * var(--t)) ease-in-out infinite;
-  animation-delay:calc(var(--i) * 1.6s * var(--t) / var(--n) * -1)}
+  animation-delay:calc((var(--n) - 1 - var(--i)) * 1.6s * var(--t) / var(--n) * -1)}
 .su-bar.unpack i{animation:su-dip calc(1.6s * var(--t)) ease-in-out infinite;
-  animation-delay:calc(var(--i) * 1.6s * var(--t) / var(--n) * -1)}
+  animation-delay:calc((var(--n) - 1 - var(--i)) * 1.6s * var(--t) / var(--n) * -1)}
 .su-veil.full .su-bar{border-color:var(--green)}
 .su-veil.full .su-bar i{background:var(--green); opacity:1; animation:none !important; transition:none}
 @keyframes su-wave{0%, 100%{opacity:0} 30%{opacity:1} 60%{opacity:0}}
 @keyframes su-dip{0%, 100%{opacity:1} 35%{opacity:.3}}
 @media (prefers-reduced-motion: reduce){
   .su-bar.busy i{animation:su-wave calc(1.6s * 2.4) ease-in-out infinite !important;
-    animation-delay:calc(var(--i) * 1.6s * 2.4 / var(--n) * -1) !important}
+    animation-delay:calc((var(--n) - 1 - var(--i)) * 1.6s * 2.4 / var(--n) * -1) !important}
   .su-bar.unpack i{animation:su-dip calc(1.6s * 2.4) ease-in-out infinite !important;
-    animation-delay:calc(var(--i) * 1.6s * 2.4 / var(--n) * -1) !important}
+    animation-delay:calc((var(--n) - 1 - var(--i)) * 1.6s * 2.4 / var(--n) * -1) !important}
 }
 
 /* ---- the move into the Mac app (appMoveView in card-logic.js) ---------------------
@@ -2012,6 +2017,9 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 #restarting .ic, #restarting .cardspin{position:absolute; right:100%; top:.225em; width:1em; height:1em; margin-right:.4em}
 #restarting .ic svg{display:block; width:100%; height:100%}
 #restarting .cardspin{--cardspin-s:1em; transition:none}
+/* the words of every one of its screens but the update's are in the board's mono: only the face
+   changes, the size, ink and place stay (restartCover puts .mono on for them) */
+#restarting.mono{font-family:var(--mono)}
 @media (prefers-reduced-motion: reduce){
   #restarting, #restarting.on, #restarting .say, #restarting.said .say{transition:none !important}
 }

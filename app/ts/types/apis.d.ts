@@ -1065,13 +1065,10 @@ interface ChosenFolder {
 // answers words to show in place of closing, or nothing to close with the folder
 type PickerChoose = (folder: ChosenFolder) => string | null | undefined | Promise<string | null | undefined>;
 // how a page opens the picker: the panel or the phone's drop, what it does with a
-// choice, the drop's capsule and the buttons at the ends of its row, and where the
-// focus goes when what had it is gone
+// choice, and where the focus goes when what had it is gone
 interface FolderPickerOptions {
   kind?: "panel" | "drop";
   choose?: PickerChoose;
-  anchor?: Element | null;
-  span?: (Element | null)[];
   back?: HTMLElement | null;
   // a folder to open the picker on, as a path or ~ and a path, in place of the home folder (a
   // folder the board cannot list is passed over for the home folder), and whether a chosen
@@ -1147,10 +1144,19 @@ interface PickerTrust {
   sending: boolean;
   focused: boolean;
 }
+// where a machine the picker has left stood, for when it is gone back to (switchMachine)
+interface PickerKept {
+  at: PickerListing | null;
+  place: string;
+  fwd: string[];
+  base: string | null;
+  cache: Map<string, PickerListing>;
+}
 // how the picker opens a folder (go): keepFwd keeps the forward list, typed is the
 // words a typed path came from, from what a relative path is taken from, place the
 // sidebar row, base the first column, up the first column this many folders above,
-// hotPath the row to reach
+// hotPath the row to reach, dir which way it comes in (1 into a folder, -1 back out,
+// 0 in place) and listing one already in hand
 interface PickerGo {
   keepFwd?: boolean;
   typed?: string;
@@ -1159,12 +1165,17 @@ interface PickerGo {
   base?: string;
   up?: number;
   hotPath?: string;
+  dir?: number;
+  listing?: PickerListing;
 }
 // the picker open on the page (live): its Picker, the shade and the panel, what it was
 // opened with, how its promise is answered and the promise, where the focus was, whether
 // it is being drawn, the working spinner's timer and step, the watch on the page's
-// body, and the listeners it took for the window's resizes and keys. P is the Picker
-// class, which is the factory's own
+// body, and the listeners it took for the window's resizes and keys. the drop's own: whether
+// its frame is built, the markup each of its parts was last drawn with, where each pane was
+// scrolled to, the panes moving, the pane a waiting pane covers, the pane and machine on
+// show; the panel's: the listing and view it last drew; and the watch on the picker's
+// size. P is the Picker class, which is the factory's own
 interface FolderPickerLive<P> {
   picker: P;
   veil: HTMLDivElement;
@@ -1179,6 +1190,16 @@ interface FolderPickerLive<P> {
   watch: MutationObserver | null;
   onResize?: () => void;
   keys?: (e: Targeted<KeyboardEvent, PickerKeyTarget>) => void;
+  built: boolean;
+  html: Record<string, string>;
+  scroll: Map<string, number>;
+  anims: Animation[];
+  under: string;
+  paneAt: string;
+  paneMachine: string;
+  shownAt: PickerListing | null;
+  shownView: string;
+  ro: ResizeObserver | null;
 }
 // a key's target as the picker reads it (key): a node of the page, an element of the
 // picker when it is inside it, read for a field's words once it is matched as one

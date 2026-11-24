@@ -7,7 +7,13 @@
 (() => {
   const q = new URLSearchParams(location.search);
   const state = q.get("state") || "starting";
-  document.getElementById("words").textContent = q.get("text") || "Starting the board";
+  // the starting line has no motion beside it, so it ends with " ..." (a space and three periods; the space
+  // is a no-break one, so the dots never wrap away from the words), and
+  // it is set in the board's mono; a refusal's words are plain and read as they come
+  const words = document.getElementById("words");
+  const text = q.get("text") || "Starting the board";
+  words.textContent = state === "starting" ? text + "\u00a0..." : text;
+  if (state === "starting") words.classList.add("starting");
   const code = document.getElementById("code");
   code.textContent = q.get("code") || "";
   code.hidden = !code.textContent;

@@ -1,14 +1,14 @@
 // The phone page while the board restarts, and when the page's own files change
 // under it (THE BOARD RESTARTING: restartCover in card-logic.js, and m.html's use
 // of it). The white screen over the whole page says "Your board isn't answering"
-// with "Trying again …" under it after two readings in a row the board did not
+// with "Trying again" under it after two readings in a row the board did not
 // answer, never after one, and never a reason, since the page does not know one;
-// it says "Your board is restarting …" with "Back in a moment" only when an answered
+// it says "Your board is restarting" with "Back in a moment" only when an answered
 // reading names another run of the board, which is a restart the page has heard of.
 // It goes when a reading is answered, once it has stood a second. A new mark
 // of the page's files reloads the page once nothing is being typed, no input method
 // is composing and no reply box listens, after "Facilitator was updated." and
-// "Reloading …", and only once for each new mark. A new version of the board does
+// "Reloading", and only once for each new mark. A new version of the board does
 // not reload the page: the version shown in the heading, and the copy of it kept in
 // the phone, take it in place. Its two lines stand
 // as the server-down screen's do, a line drawing beside the first and the card's
@@ -31,10 +31,10 @@ const HTML = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
 const BOARD = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
 const SHEET = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
-const AWAY = ["Your board isn't answering", "Trying again …"];
-const OFFLINE = ["Your phone is offline", "Waiting for a connection …"];
-const RESTART = ["Your board is restarting …", "Back in a moment"];
-const UPDATED = ["Facilitator was updated.", "Reloading …"];
+const AWAY = ["Your board isn't answering", "Trying again"];
+const OFFLINE = ["Your phone is offline", "Waiting for a connection"];
+const RESTART = ["Your board is restarting", "Back in a moment"];
+const UPDATED = ["Facilitator was updated.", "Reloading"];
 
 function between(text: string, from: string, to: string){
   const a = text.indexOf(from), b = text.indexOf(to, a + from.length);
@@ -223,6 +223,30 @@ test("the lines are the chosen ones, and the measures are as stated", () => {
   assert.equal(p.COVER_FADE_MS, 300);
   assert.equal(p.RELOAD_SAY_MS, 1000);
   assert.equal(p.PAGE_RELOAD_MARK, "facilitator-page-reload");
+});
+
+test("the cover's words are in the board's mono, the update's in the plain face, and none of them ends in dots", () => {
+  const { page, p, answered, codeSeen } = pageParts();
+  answered("E1");
+  p.boardAway(null); p.boardAway(null);
+  assert.deepEqual(page.lines(), AWAY);
+  assert.equal(page.cover().classList.contains("mono"), true, "the board's words are not in the mono");
+  page.navigator.onLine = false;
+  page.fireWindow("offline");
+  assert.deepEqual(page.lines(), OFFLINE);
+  assert.equal(page.cover().classList.contains("mono"), true, "the offline words are not in the mono");
+  page.navigator.onLine = true;
+  answered("E2");
+  assert.deepEqual(page.lines(), RESTART);
+  assert.equal(page.cover().classList.contains("mono"), true, "the restart words are not in the mono");
+  page.clock.advance(1000);
+  codeSeen("A"); codeSeen("B");
+  page.clock.advance(0);
+  assert.deepEqual(page.lines(), UPDATED);
+  assert.equal(page.cover().classList.contains("mono"), false, "the update's words are in the mono");
+  // a spinner turns beside the second line of every one of them, so no line ends in dots
+  for (const words of [AWAY, OFFLINE, RESTART, UPDATED]) assert.doesNotMatch(words.join(" "), /…|\.\.\./);
+  assert.match(between(SHEET, "\n#restarting.mono{", "}"), /font-family:var\(--mono\)/);
 });
 
 test("the two drawings are the mock's: Lucide's rotate-cw and the face with stars for eyes", () => {

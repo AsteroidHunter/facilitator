@@ -36,8 +36,11 @@ The operator's side, with no board:
             there and run Facilitator's copy by its path; a start refused for want
             of Node starts the downloads again
   wiring    the server's lanes go through the door, on the operator folder's Node,
-            never the Mac app's agent host, with no limits file; pairing again
-            keeps the record of the agents but not the lanes' keys; forgetting
+            never the Mac app's agent host, with a limits file of its own (the
+            operator folder's claude-limits.json, kept from the plan limits the
+            server's Claude Code reports, for the stops at 98 and 99 percent);
+            pairing again keeps the record of the agents but not the lanes'
+            keys; forgetting
             ends the agents first and then removes the keys and downloads;
             magic.py finds the operator's lane keys
   seal      an answer at the board's address with no seal, a seal made with
@@ -54,8 +57,10 @@ failing node first on PATH:
   card      a waiting card starts the server's agent in the project's folder, on
             the operator folder's Node, with the operator's mark and its lane,
             on the defaults (Opus, auto, xhigh), told what it is; the card is
-            answered; the lane's key is kept for the account alone; the next card
-            starts nothing new and is answered at once
+            answered; the lane's key is kept for the account alone; the plan
+            window the agent reported is in the server's own limits file (mode
+            600), and the lane's stops at 98 and 99 percent read it; the next
+            card starts nothing new and is answered at once
   inspect   onboard.py's inspect, for an agent the operator started, names the
             operator's own key file for the lane and joins nothing
   drop      the relay drops: what is sent meanwhile is answered once it is back
@@ -657,7 +662,8 @@ class Operator(unittest.TestCase):
         self.assertIsInstance(mine.door, door.Door)
         self.assertEqual((mine.door.base, mine.door.room), ("http://127.0.0.1:9", self.folder / "lanes"))
         self.assertEqual((mine.door.server, mine.door.secret_file), ("lab", self.top / "operator.key"))
-        self.assertEqual((mine.node_from, mine.machine, mine.limits_file), (str(self.folder), "lab", None))
+        self.assertEqual((mine.node_from, mine.machine, mine.limits_file),
+                         (str(self.folder), "lab", str(self.folder / "claude-limits.json")))
         self.assertEqual(mine.folder, self.folder)
         self.assertEqual(mine.wait_seconds, lanes.DOOR_WAIT_SECONDS)
         self.assertEqual(mine.lane_env("demo"), {door.LANE_ENV: "demo"})
@@ -1049,10 +1055,15 @@ class EndToEnd(unittest.TestCase):
             cls.prompts = cls.root / "prompts.log"
             cls.env_file = cls.root / "env.json"
             cls.lanes = agent_operator.server_lanes(cls.rec)
+            # each turn also reports a plan window nearly full, as Claude Code does, for the server's limits file
+            cls.window = {"utilization": 0.99, "resetsAt": int(time.time()) + 3600}
             cls.lanes.table = {"claude": {**TABLE_ENTRY, "program": FAKE,
                                           "env": {"FAKE_ACP_PROMPTS": str(cls.prompts),
                                                   "FAKE_ACP_ENV_FILE": str(cls.env_file),
-                                                  "FAKE_ACP_PERMISSION": "both"}}}
+                                                  "FAKE_ACP_PERMISSION": "both",
+                                                  "FAKE_ACP_RATE_LIMITS": json.dumps(
+                                                      [{"status": "allowed",
+                                                        "unifiedWindows": {"five_hour": cls.window}}])}}}
             cls.stopping = threading.Event()
             cls.thread = threading.Thread(target=agent_operator.run, args=(cls.rec, cls.lanes, cls.stopping),
                                           daemon=True)
@@ -1166,7 +1177,21 @@ class EndToEnd(unittest.TestCase):
         kept = json.loads((self.data / "remote" / "keys.json").read_text())["lanes"][lane]
         self.assertEqual((kept["by"], kept["hash"]), ("operator", hashlib.sha256(key.encode()).hexdigest()))
         self.assertNotIn(key, self.log())
-        self.assertIsNone(self.lanes.limits_file)
+        # the server keeps its own record of the plan window its Claude Code reported, in the operator folder, for
+        # this account alone, and the lane's stops read it: the handoff stop at 98 sees the 99 percent
+        limits = self.folder / "claude-limits.json"
+        self.assertEqual(self.lanes.limits_file, str(limits))
+        self.assertEqual(json.loads(limits.read_text()),
+                         {"five_hour": {"used_percentage": 99, "resets_at": self.window["resetsAt"]}})
+        self.assertEqual(stat.S_IMODE(limits.stat().st_mode), 0o600)
+        self.assertEqual([p.name for p in self.folder.iterdir() if p.name.startswith("claude-limits")],
+                         ["claude-limits.json"])
+        with self.lanes._lock:
+            orchestrator = self.lanes._running[lane]
+        self.assertEqual(orchestrator._limit_near(), ("five_hour", 99))
+        self.assertEqual(orchestrator._limit_near(lanes.HANDOFF_LIMIT_STOP), ("five_hour", 99))
+        self.assertIsNone(orchestrator._limit_near(100))
+        self.assertNotIn(key, limits.read_text())
         # its next card goes to the same agent, which answers it
         second = self.card(lane, "Second", "and another")
         self.assertEqual(self.reply_of(second, 30), "ECHO: and another", self.log())

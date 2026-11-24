@@ -25,7 +25,12 @@ the agent started is the scripted one (fixtures/fake_acp_agent.py).
           downloaded and never told: no run in the poll for the pages to cover the
           board for, no start waits for it, tidy keeps the older copy, and a first
           setup (no copy on disk) is told in full as before; with one agent of
-          each kind, only the first setup's is told, in its own bytes
+          each kind, only the first setup's is told, in its own bytes. An update
+          whose download failed is downloaded again by the operator itself, after
+          2, 5 and 10 minutes and then every 15, until it is there or the pin
+          moves, with the older copy running meanwhile and replaced only by a copy
+          that came whole; never beside another download, never for a first
+          download, which the person tries again
   poll    each poll says how the run stands, and is short while it runs; an
           answer saying again starts the run again
   board   the board keeps what a poll says, in the shape the pages read, only from
@@ -338,6 +343,7 @@ class Run(unittest.TestCase):
                     self.gates[name].wait(20)
             if name in self.fail:
                 raise fetch.FetchError("it stopped", self.fail[name])
+            shutil.rmtree(str(Path(target) / "node_modules"), ignore_errors=True)    # as install_pin starts a cut-off try again
             (Path(target) / "node_modules/x").mkdir(parents=True)
             (Path(target) / "node_modules/x/index.js").write_text("//")
 
@@ -456,47 +462,42 @@ class Run(unittest.TestCase):
         thread.join(20)
         return blocked
 
-    def test_a_pin_move_with_an_older_copy_is_downloaded_and_told_as_an_update_and_no_start_waits(self):
+    def test_a_pin_move_with_an_older_copy_is_downloaded_and_told_to_nobody_and_no_start_waits(self):
         self.first_setup()
         self.assertEqual(self.report()["run"], 1)
         olds = {name: self.moved_pin(name) for name in agents.CHOICE}
         self.assertTrue(self.lanes.look_for_missing())
         self.assertTrue(until(lambda: self.fetched, 10), "the download did not start")
         self.assertTrue(self.lanes.finishing())
-        told = self.report()
-        self.assertEqual(told["state"], "running")
-        self.assertEqual(told["items"], [{"agent": "claude", "state": told["items"][0]["state"], "update": True},
-                                         {"agent": "codex", "state": "waiting", "update": True}],
-                         "a run of copies that have older ones was not told to the board as updates")
+        # nothing is told while it downloads, so nothing covers the board, and the poll is not made short
+        self.assertIsNone(self.report(), "an update was told to the board")
+        self.assertFalse(self.lanes.covering(), "the polls were made short for an update nobody hears of")
         self.assertFalse(self.waits_for("claude"), "a start waited for a copy it has an older one of")
         self.lanes.finish_installs().join(20)
         self.assertEqual(sorted(self.fetched), ["claude", "codex"])     # still downloaded, both
-        done = self.report()
-        self.assertEqual((done["state"], [i["update"] for i in done["items"]]), ("ready", [True, True]))
+        self.assertIsNone(self.report(), "a finished update was told to the board")
         for name, (old, new) in olds.items():
             self.assertEqual(agents.installed(name, self.table[name], folder=self.folder), new)
 
-    def test_a_first_setup_is_told_and_waited_for_beside_an_update_that_is_told_as_one_and_not_waited_for(self):
+    def test_a_first_setup_is_told_and_waited_for_beside_an_update_that_is_told_to_nobody_and_not_waited_for(self):
         self.first_setup(codex=False)
         old, new = self.moved_pin("claude")
         self.answer(True, True)         # codex has no copy at all: its setup is the first
         self.assertTrue(self.lanes.look_for_missing())
-        told = until(lambda: (lambda r: r if r and r["items"][0]["state"] == "downloading" else None)(
-            self.report()), 10)
-        # claude, whose older copy stands in, is downloading (held) and is told as an update; codex's first setup is
-        # told with no update mark, so the board says the first download's words
-        self.assertEqual(told, {"run": 2, "state": "running", "now": "claude", "done": 0, "total": 800,
-                                "items": [{"agent": "claude", "state": "downloading", "update": True},
-                                          {"agent": "codex", "state": "waiting"}]})
+        self.assertTrue(until(lambda: "claude" in self.fetched, 10), "the update did not start")
+        # claude, whose older copy stands in, is downloading (held) and is not told; codex's first setup is
+        # told in its own bytes, so the board says the first download's words
+        self.assertEqual(self.report(), {"run": 2, "state": "running", "now": None, "done": 0, "total": 500,
+                                         "items": [{"agent": "codex", "state": "waiting"}]})
+        self.assertTrue(self.lanes.covering())
         self.assertFalse(self.waits_for("claude"))
         self.assertEqual(self.lanes.downloads.standing(), {"claude"})
         self.gates["claude"].set()
         self.assertTrue(until(lambda: "codex" in self.fetched, 10))
         self.gates["codex"].set()
         until(lambda: not self.lanes.finishing(), 10)
-        self.assertEqual(self.report(), {"run": 2, "state": "ready", "now": None, "done": 800, "total": 800,
-                                         "items": [{"agent": "claude", "state": "ready", "update": True},
-                                                   {"agent": "codex", "state": "ready"}]})
+        self.assertEqual(self.report(), {"run": 2, "state": "ready", "now": None, "done": 500, "total": 500,
+                                         "items": [{"agent": "codex", "state": "ready"}]})
 
     def test_a_first_setups_run_is_still_waited_for(self):
         self.answer(True, False)
@@ -532,34 +533,226 @@ class Run(unittest.TestCase):
         self.lanes.tidy()
         self.assertTrue(old.is_dir())
         self.assertIsNone(agents.installed("claude", self.table["claude"], folder=self.folder))
-        self.assertFalse(self.lanes.look_for_missing())     # tried again at the next operator start, not by itself
+        self.assertFalse(self.lanes.look_for_missing())     # not by a look at the pin, but by retry_updates, later
+        self.assertFalse(self.lanes.retry_updates(), "the update was downloaded again at once")
 
-    def test_a_failed_update_is_left_out_and_a_first_downloads_failure_is_told_as_before(self):
+    def clock(self, at=0.0):
+        """The seconds the retries count by, turned by hand: a list whose first item is now."""
+        now = [at]
+        self.lanes._clock = lambda: now[0]
+        return now
+
+    def failed_update(self, now, name="claude"):
+        """An update of this agent whose download failed (network), at the clock's now; the older copy and
+        the folder the new one goes to."""
+        old, new = self.moved_pin(name)
+        self.fail = {name: "network"}
+        self.gates[name].set()
+        self.assertTrue(self.lanes.look_for_missing())
+        until(lambda: not self.lanes.finishing(), 10)
+        self.assertIsNone(self.report(), "a failed update was told to the board")
+        self.assertIsNone(agents.installed(name, self.table[name], folder=self.folder))
+        return old, new
+
+    def due(self, now, seconds):
+        """The clock turned this many seconds on, and whether retry_updates then started a retry (and waited for it)."""
+        now[0] += seconds
+        thread = None
+        if self.lanes.retry_updates():
+            thread = self.lanes._finishing
+        if thread is not None:
+            thread.join(20)
+            self.assertFalse(self.lanes.finishing())
+        return thread is not None
+
+    def test_a_failed_update_is_downloaded_again_by_itself_after_2_5_10_and_then_every_15_minutes(self):
+        self.first_setup(codex=False)
+        now = self.clock(1000.0)
+        old, new = self.failed_update(now)
+        self.assertEqual(self.fetched, ["claude"])
+        self.assertTrue(any("the older copy of claude keeps running; its update is downloaded again in 2 minutes" in n
+                            for n in self.notes), self.notes)
+        # nothing at once, and not before the gap is over; never a tight loop however often it is asked
+        for _ in range(50):
+            self.assertFalse(self.lanes.retry_updates())
+        self.assertFalse(self.due(now, 119))
+        self.assertEqual(self.fetched, ["claude"])
+        self.assertTrue(self.due(now, 2), "the update was not downloaded again after 2 minutes")
+        self.assertEqual(self.fetched, ["claude", "claude"])
+        # each failure since makes the wait longer: 5, then 10, then 15 minutes, and 15 again
+        for gap in (300, 600, 900, 900):
+            self.assertFalse(self.due(now, gap - 1), "a retry came %d seconds after a failure, before its %d" % (gap - 1, gap))
+            self.assertTrue(self.due(now, 1), "no retry after %d seconds" % gap)
+        self.assertEqual(len(self.fetched), 6)
+        # all the while the older copy runs, is kept, and nothing is told to the board
+        self.assertIsNone(self.report())
+        self.assertFalse(self.waits_for("claude"))
+        self.lanes.tidy()
+        self.assertTrue(old.is_dir(), "tidy removed the older copy while the update failed again and again")
+        self.assertIsNone(agents.installed("claude", self.table["claude"], folder=self.folder))
+        self.assertEqual(agents.installed("claude", self.table["claude"], folder=self.folder, older=True), old)
+        self.assertEqual([n for n in self.notes if "downloaded again (try" in n][:3],
+                         ["the update of claude is downloaded again (try 2)", "the update of claude is downloaded again (try 3)",
+                          "the update of claude is downloaded again (try 4)"])
+        self.assertTrue(any("again in 15 minutes" in n for n in self.notes))
+        # the connection is back: the next try brings the copy, which replaces the older one only now
+        self.fail = {}
+        self.assertFalse(self.due(now, 899))
+        self.assertEqual(agents.installed("claude", self.table["claude"], folder=self.folder, older=True), old)
+        self.assertTrue(self.due(now, 1))
+        self.assertEqual(agents.installed("claude", self.table["claude"], folder=self.folder), new)
+        self.assertIsNone(self.report())
+        self.assertEqual(self.lanes._update_retry, {})
+        self.assertFalse(self.due(now, 100000), "a copy that is there was downloaded again")
+        self.lanes.tidy()
+        self.assertFalse(old.exists(), "the older copy stayed after the new one was in")
+
+    def test_a_failed_download_is_cleaned_up_so_the_next_try_never_uses_part_of_it(self):
+        self.first_setup(codex=False)
+        now = self.clock()
+        old, new = self.moved_pin("claude")
+
+        def part(source, target, machine=None, registry=None, seconds=0, progress=None):
+            # what a connection that drops leaves behind: unpacked files, no stamp
+            self.fetched.append(Path(target).parent.name)
+            (Path(target) / "node_modules/x").mkdir(parents=True, exist_ok=True)
+            (Path(target) / "node_modules/x/index.js").write_text("half")
+            raise fetch.FetchError("the connection closed early", "network")
+
+        with mock.patch.object(agents.fetch, "install_pin", side_effect=part):
+            self.assertTrue(self.lanes.look_for_missing())
+            until(lambda: not self.lanes.finishing(), 10)
+            self.assertTrue(new.is_dir())
+            self.assertIsNone(agents.installed("claude", self.table["claude"], folder=self.folder),
+                              "a half-finished copy was taken for the new one")
+            self.assertEqual(agents.installed("claude", self.table["claude"], folder=self.folder, older=True), old)
+            self.assertFalse(self.waits_for("claude"))
+        # the next try starts the folder whole (the stamp is made last), and the older copy is not touched
+        self.gates["claude"].set()
+        self.assertTrue(self.due(now, 130))
+        self.assertEqual(agents.installed("claude", self.table["claude"], folder=self.folder), new)
+        self.assertEqual((new / "node_modules/x/index.js").read_text(), "//")
+        self.assertTrue(old.is_dir())
+
+    def test_no_retry_while_a_download_runs_and_never_two_of_the_same_copy(self):
+        self.first_setup(codex=False)
+        now = self.clock()
+        old, new = self.failed_update(now)
+        # codex has no copy at all: its first download runs, held; the run brings the update's copy too,
+        # which fails again before codex's turn
+        self.answer(True, True)
+        self.assertTrue(self.lanes.look_for_missing())
+        self.assertTrue(until(lambda: "codex" in self.fetched, 10))
+        self.assertTrue(self.lanes.finishing())
+        self.assertEqual(self.fetched.count("claude"), 2)
+        now[0] = 10000          # long past every wait
+        self.assertFalse(self.lanes.retry_updates(), "an update was downloaded again beside a first download")
+        self.assertEqual(self.fetched.count("claude"), 2)
+        self.gates["codex"].set()
+        until(lambda: not self.lanes.finishing(), 10)
+        self.assertEqual((self.report()["state"], self.report()["items"]), ("ready", [{"agent": "codex", "state": "ready"}]))
+        # the connection is back, and the update's try comes once the first download is over; it is held here
+        self.fail = {}
+        self.gates["claude"] = threading.Event()
+        self.assertTrue(self.lanes.retry_updates())
+        thread = self.lanes._finishing
+        self.assertTrue(until(lambda: self.fetched.count("claude") == 3, 10))
+        # a retry that runs holds the slot: no second download of the copy, by a retry, by a look at the pin, or by
+        # the person's ask, which is kept for when the retry ends
+        now[0] += 100000
+        self.assertFalse(self.lanes.retry_updates(), "a second download of the same copy started")
+        self.assertFalse(self.lanes.look_for_missing())
+        self.assertFalse(self.lanes.covering(), "a retry of an update made the polls short")
+        self.assertIs(self.lanes.finish_installs(), thread, "the person's ask started a second download")
+        self.assertTrue(self.lanes._queued)
+        self.assertEqual(self.fetched.count("claude"), 3)
+        self.gates["claude"].set()
+        thread.join(20)
+        until(lambda: not self.lanes.finishing(), 10)
+        self.assertEqual(self.fetched.count("claude"), 3, "the copy was downloaded again after it came")
+        self.assertEqual(agents.installed("claude", self.table["claude"], folder=self.folder), new)
+        self.assertFalse(self.lanes._queued)
+        self.assertEqual(self.lanes._update_retry, {})
+
+    def test_a_first_downloads_failure_is_not_downloaded_again_by_itself(self):
+        self.answer(True, False)
+        self.fail = {"claude": "network"}
+        self.gates["claude"].set()
+        now = self.clock()
+        self.lanes.finish_installs().join(20)
+        self.assertEqual((self.report()["state"], self.report()["why"]), ("failed", "network"))
+        self.assertEqual(self.lanes._update_retry, {})
+        self.fail = {}
+        self.assertFalse(self.due(now, 10 ** 6))
+        self.assertFalse(self.lanes.look_for_missing())
+        self.assertEqual((self.fetched, self.report()["state"]), (["claude"], "failed"))
+        self.lanes.finish_installs().join(20)       # the person's Try again
+        self.assertEqual(self.report()["state"], "ready")
+
+    def test_the_failure_box_of_a_first_download_stays_while_an_update_is_downloaded_again(self):
+        self.first_setup(codex=False)
+        now = self.clock()
+        self.moved_pin("claude")
+        self.answer(True, True)         # codex has no copy at all, and its download fails with the update's
+        self.fail = {"claude": "network", "codex": "disk"}
+        for gate in self.gates.values():
+            gate.set()
+        self.assertTrue(self.lanes.look_for_missing())
+        until(lambda: not self.lanes.finishing(), 10)
+        failed = self.report()
+        self.assertEqual((failed["state"], failed["failed"], failed["why"], failed["items"]),
+                         ("failed", "codex", "disk", [{"agent": "codex", "state": "failed"}]))
+        fetched = len(self.fetched)
+        self.assertTrue(self.due(now, 130), "the update was not downloaded again")
+        self.assertEqual(self.fetched[fetched:], ["claude"], "the first download was tried again by itself")
+        self.assertEqual(self.report(), failed, "the retry changed what the board is told of the first download")
+
+    def test_a_pin_that_moved_or_a_copy_that_is_there_ends_the_wait(self):
+        self.first_setup(codex=False)
+        now = self.clock()
+        old, new = self.failed_update(now)
+        self.assertIn("claude", self.lanes._update_retry)
+        # a pull moves the pin again: the retry of the earlier pin is dropped, and a run of its own looks after the new one
+        self.moved_pin("claude")
+        self.fail = {}
+        self.assertFalse(self.due(now, 10 ** 6), "the earlier pin was downloaded again")
+        self.assertEqual(self.lanes._update_retry, {})
+        self.assertTrue(self.lanes.look_for_missing())
+        until(lambda: not self.lanes.finishing(), 10)
+        self.assertIsNone(self.report())
+        self.assertIsNotNone(agents.installed("claude", self.table["claude"], folder=self.folder))
+        # a copy a start installed meanwhile is never downloaded again
+        self.fail = {"claude": "network"}
+        old2, new2 = self.failed_update(now)
+        self.fail = {}
+        agents.install("claude", self.table["claude"], self.folder)
+        fetched = len(self.fetched)
+        self.assertFalse(self.due(now, 10 ** 6))
+        self.assertEqual((len(self.fetched), self.lanes._update_retry), (fetched, {}))
+
+    def test_an_update_is_never_told_and_a_first_downloads_failure_is_told_as_before(self):
         downloads = agents.Downloads()
-        # updates only: one that failed is left out while the run goes on and after it, so the run is
-        # ready with the one that came, and never failed
+        # updates only: none of them is told, while they download, when one fails, or when they are there
         downloads.start(["claude", "codex"], quiet=["claude", "codex"])
+        self.assertIsNone(downloads.report())
+        self.assertFalse(downloads.brings())
+        downloads.begin("claude")
         downloads.failed("claude", "network")
-        told = downloads.report()
-        self.assertEqual((told["state"], told["items"]), ("running", [{"agent": "codex", "state": "waiting", "update": True}]))
+        self.assertIsNone(downloads.report())
         downloads.ready("codex")
-        downloads.end()
-        told = downloads.report()
-        self.assertEqual((told["state"], told["items"]), ("ready", [{"agent": "codex", "state": "ready", "update": True}]))
-        self.assertNotIn("failed", told)
-        # every update failed: nothing is told, and the board hears no run
-        downloads.start(["claude", "codex"], quiet=["claude", "codex"])
-        downloads.failed("claude", "network")
-        downloads.failed("codex", "server")
         downloads.end()
         self.assertIsNone(downloads.report())
-        # beside a first download that came: a ready run of the first download alone
+        self.assertEqual(downloads.standing(), {"claude", "codex"})
+        # beside a first download that came: a ready run of the first download alone, in its own bytes
         downloads.start(["claude", "codex"], quiet=["claude"])
+        downloads.sized("claude", 300)
+        downloads.sized("codex", 500)
         downloads.failed("claude", "network")
         downloads.ready("codex")
         downloads.end()
         told = downloads.report()
-        self.assertEqual((told["state"], told["items"]), ("ready", [{"agent": "codex", "state": "ready"}]))
+        self.assertEqual((told["state"], told["items"], told["done"], told["total"]),
+                         ("ready", [{"agent": "codex", "state": "ready"}], 500, 500))
         # a first download that failed is told as before, with its own why, whatever the update did
         downloads.start(["claude", "codex"], quiet=["claude"])
         downloads.failed("claude", "network")
@@ -569,6 +762,11 @@ class Run(unittest.TestCase):
         self.assertEqual((told["state"], told["failed"], told["why"], told["items"]),
                          ("failed", "codex", "disk", [{"agent": "codex", "state": "failed"}]))
         self.assertEqual(operator_link.setup_of(told), told)
+        # a quiet copy that failed waits to be downloaded again (retry) and changes nothing else: not the run,
+        # not its number, not the first download that failed and waits for the person
+        downloads.retry(["claude", "codex"])
+        self.assertEqual(downloads.report(), told, "a retry changed what the board is told")
+        self.assertEqual([i["state"] for i in downloads._items], ["waiting", "failed"])
 
     def test_a_replaced_operators_runs_are_told_apart_by_its_own_mark(self):
         first, second = agents.Downloads(), agents.Downloads()
@@ -617,11 +815,12 @@ class Poll(unittest.TestCase):
             agent_operator.poll_loop(self.rec, True, mine, stopping)
         return sent
 
-    def lanes_like(self, told, finishing):
+    def lanes_like(self, told, covering):
         mine = mock.Mock()
         mine.downloads_report.return_value = told
-        mine.finishing.return_value = finishing
+        mine.covering.return_value = covering
         mine.look_for_missing.return_value = False
+        mine.retry_updates.return_value = False
         return mine
 
     def test_a_poll_says_how_the_run_stands_and_is_short_while_it_runs(self):
@@ -640,6 +839,7 @@ class Poll(unittest.TestCase):
         self.run_polls(mine, [{"setup": "again"}, {}])
         self.assertEqual(mine.finish_installs.call_count, 1)
         self.assertEqual(mine.look_for_missing.call_count, 2)       # looked for before every poll
+        self.assertEqual(mine.retry_updates.call_count, 2)          # and an update that failed is tried again then
 
     def test_the_operator_version_is_one_the_board_reads_setup_from(self):
         self.assertTrue(operator_link.tells_setup(agent_operator.VERSION))
@@ -673,13 +873,8 @@ class Board(unittest.TestCase):
     def test_only_the_shape_the_pages_read_is_kept(self):
         self.assertEqual(operator_link.setup_of(dict(RUNNING, extra="dropped")), RUNNING)
         self.assertEqual(operator_link.setup_of(FAILED), FAILED)
-        # an item's update mark travels (operator 56 on); an earlier operator's items have none and are first downloads
-        marked = dict(RUNNING, items=[{"agent": "claude", "state": "ready", "update": True},
-                                      {"agent": "codex", "state": "downloading"}])
-        self.assertEqual(operator_link.setup_of(marked), marked)
-        self.assertNotIn("update", operator_link.setup_of(RUNNING)["items"][0])
-        self.assertEqual(operator_link.setup_of(dict(marked, now=None, items=[{"agent": "claude", "state": "ready", "update": False}]))["items"],
-                         [{"agent": "claude", "state": "ready"}])
+        self.assertEqual(operator_link.setup_of(dict(RUNNING, items=[{"agent": "claude", "state": "ready", "update": False},
+                                                                  {"agent": "codex", "state": "downloading"}])), RUNNING)
         self.assertIsNone(operator_link.setup_of(dict(RUNNING, items=[{"agent": "claude", "state": "ready", "update": "yes"}])))
         bad = [None, "running", dict(RUNNING, run=True), dict(RUNNING, run=0), dict(RUNNING, state="paused"),
                {k: v for k, v in RUNNING.items() if k != "by"}, dict(RUNNING, by="not a mark"), dict(RUNNING, by=7),
@@ -692,6 +887,30 @@ class Board(unittest.TestCase):
             with self.subTest(said=said):
                 self.assertIsNone(operator_link.setup_of(said))
         self.assertEqual(operator_link.setup_of(dict(RUNNING, total=None))["total"], None)
+
+    def test_an_update_told_by_an_operator_not_replaced_yet_covers_nothing(self):
+        # operators 56 and 57 told updates, each item marked update: true; none of that reaches the pages
+        mark = lambda item: dict(item, update=True)
+        claude, codex = {"agent": "claude", "state": "downloading"}, {"agent": "codex", "state": "waiting"}
+        # a run of updates only: nothing, whatever its state
+        for state, extra in (("running", {}), ("ready", {}), ("failed", {"failed": "claude", "why": "network"})):
+            said = dict(RUNNING, state=state, now=None if state != "running" else "claude", items=[mark(claude), mark(codex)], **extra)
+            self.assertIsNone(operator_link.setup_of(said), state)
+            self.poll(said)
+            self.assertIsNone(self.remote.mac_setup(), "an update covered the board (%s)" % state)
+        # beside a first download: the first download alone, as the operator says it now
+        said = dict(RUNNING, now="claude", items=[mark(claude), codex], done=5, total=20)
+        self.assertEqual(operator_link.setup_of(said), dict(RUNNING, now=None, items=[codex], done=5, total=20))
+        # the first download came, the update still goes on: the run stands as ready, not as running for ever
+        said = dict(RUNNING, now="claude", items=[mark(claude), {"agent": "codex", "state": "ready"}])
+        self.assertEqual(operator_link.setup_of(said), dict(RUNNING, state="ready", now=None,
+                                                            items=[{"agent": "codex", "state": "ready"}]))
+        # the first download failed beside an update: the failure is told, with its why
+        said = dict(FAILED, now=None, items=[mark({"agent": "claude", "state": "ready"}), {"agent": "codex", "state": "failed"}])
+        self.assertEqual(operator_link.setup_of(said), dict(FAILED, items=[{"agent": "codex", "state": "failed"}]))
+        # a first download with nothing marked is told whole, as before
+        self.assertEqual(operator_link.setup_of(RUNNING), RUNNING)
+        self.assertEqual(operator_link.setup_of(dict(RUNNING, items=[mark(claude), mark(claude)])), None, "a copy named twice")
 
     def test_an_earlier_operator_tells_nothing_and_a_later_one_is_heard_while_it_is_connected(self):
         self.poll(RUNNING, version=str(operator_link.SETUP_VERSION - 1))
@@ -819,6 +1038,11 @@ class Covered(unittest.TestCase):
         self.assertEqual(status, 200)
         return said["live"]["setup"]
 
+    def phone_setup_or_none(self):
+        status, said = self.board.call("GET", "/m/state", page=True)
+        self.assertEqual(status, 200)
+        return said["live"].get("setup")
+
     def lane(self, name):
         folder = self.allowed / name
         folder.mkdir(exist_ok=True)
@@ -870,7 +1094,7 @@ class Covered(unittest.TestCase):
         """The folder the program of the agent running for this project's lane was started from."""
         return next((o.program_folder for o in list(self.lanes._running.values()) if o.folder.endswith(lane_name)), None)
 
-    def test_an_update_is_told_as_one_and_a_card_is_answered_on_the_older_copy(self):
+    def test_an_update_is_told_to_nobody_and_a_card_is_answered_on_the_older_copy(self):
         older = self.an_older_copy()
         self.registry.pause = 1.5        # about nine seconds for the new copy to come
         lane = self.lane("older-while")
@@ -883,14 +1107,15 @@ class Covered(unittest.TestCase):
         self.assertTrue(self.lanes.finishing(), "the card waited for the download")
         self.assertFalse([n for n in self.notes[noted:] if "waits for the copy being downloaded" in n], self.notes[noted:])
         self.assertEqual(self.runs_from("older-while"), str(older))
-        seen = []
+        # nothing covers the board while it downloads: the readings of the Mac and the phone name no run
+        looked = 0
         while self.lanes.finishing():
-            told = self.setup_now()
-            if told is not None:
-                seen.append(told)
-                self.assertTrue(all(i.get("update") is True for i in told["items"]), "an update was told as a first download")
+            self.assertIsNone(self.setup_now(), "the board was covered for an update")
+            self.assertIsNone(self.phone_setup_or_none(), "the phone was covered for an update")
+            looked += 1
             time.sleep(0.3)
-        self.assertTrue(seen, "the board never heard of the update")
+        self.assertGreaterEqual(looked, 2, "the update was over before it could be looked at")
+        self.assertIsNone(self.setup_now())
         new = until(lambda: (lambda n: n if n and n != older else None)(
             agents.installed("claude", self.table["claude"], folder=self.folder)), 20)
         self.assertTrue(new, "the new copy did not come")
@@ -921,6 +1146,32 @@ class Covered(unittest.TestCase):
         self.assertEqual(self.runs_from("older-after-failure"), str(older))
         self.assertTrue(older.is_dir(), "tidy removed the copy the agent runs on")
         self.assertIsNone(self.setup_now())
+
+    def test_a_failed_update_is_downloaded_again_by_the_operator_itself_with_nothing_on_screen(self):
+        older = self.an_older_copy()
+        # the waits are seconds here (the real ones are minutes: lanes.UPDATE_RETRY_GAPS)
+        with mock.patch.object(lanes, "UPDATE_RETRY_GAPS", (1, 2)):
+            run = self.new_pin(update=True, served=tarball({"agent.py": "not the pinned one"}))
+            self.assertTrue(until(lambda: self.lanes.downloads._runs == run and not self.lanes.finishing(), 30),
+                            "the run did not end")
+            self.assertIsNone(agents.installed("claude", self.table["claude"], folder=self.folder))
+            # the connection comes back: the operator's own polls bring the copy, with no ask and no restart
+            self.registry.served["/acp.tgz"] = self.good
+            new = until(lambda: agents.installed("claude", self.table["claude"], folder=self.folder), 40)
+            self.assertTrue(new, "the update was not downloaded again by itself")
+            until(lambda: not self.lanes.finishing(), 20)
+        self.assertNotEqual(new, older)
+        self.assertEqual(self.lanes.downloads._runs, run, "the retry made a run of its own")
+        self.assertTrue([n for n in self.notes if "is downloaded again (try" in n], self.notes)
+        self.assertIsNone(self.setup_now(), "the board was covered for the update")
+        self.assertIsNone(self.phone_setup_or_none())
+        self.assertEqual(self.lanes._update_retry, {})
+        # a start after it runs on the new copy
+        lane = self.lane("new-after-retry")
+        card = self.board.new_card(lane, "After the retry")
+        self.board.say(card, "words after the retry")
+        self.assertEqual(until(lambda: self.board.card(card).get("reply"), 40), "ECHO: words after the retry")
+        self.assertEqual(self.runs_from("new-after-retry"), str(new))
 
     def test_a_failed_run_says_why_and_try_again_runs_it_once_more(self):
         run = self.new_pin(served=tarball({"agent.py": "not the pinned one"}))

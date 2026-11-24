@@ -6,7 +6,7 @@
 // just before zero the count fades out and the card spinner fades in to the left
 // of "Trying again" while the try runs; a failed try counts again and an answered
 // one opens the app. A phone with no connection says "Your phone is offline" and
-// "Waiting for a connection …" instead, with no count, and the board's words come
+// "Waiting for a connection ..." instead, with no count, and the board's words come
 // back with the connection; a page the board turned away says so, and a page whose
 // script threw says it did not start (downWords). The T of "Trying" stands under
 // the Y of "Your": one box, no indent, the face and the spinner hung outside the
@@ -411,6 +411,7 @@ test("just before zero the count fades and the card spinner fades in, held still
       return found.decls;
     };
     assert.equal(rule("#serverdown .spin").get("opacity"), "0", `${name}: the spinner shows while counting`);
+    assert.match(rule("#serverdown").get("font")!, /var\(--mono\)$/, `${name}: the screen's words are not in the board's mono`);
     assert.equal(rule("#serverdown .trying .spin").get("opacity"), "1", `${name}: the spinner does not come in`);
     assert.equal(rule("#serverdown .trying .in").get("opacity"), "0", `${name}: "in N seconds" does not fade out`);
     const transition = rule("#serverdown .in, #serverdown .spin").get("transition");
@@ -546,7 +547,7 @@ test("the screen's words are one function in both copies, and say what each stat
   const cases: [string, string[], boolean][] = [
     ["board", ["Your board isn't answering", "Trying again"], false],
     ["page", ["This page didn't start", "Trying again"], false],
-    ["phone", ["Your phone is offline", "Waiting for a connection …"], true],
+    ["phone", ["Your phone is offline", "Waiting for a connection\u00a0..."], true],
     ["signin", ["This phone needs to sign in again", "Close the app and open it again"], true],
     // a 403 on a reading is no refusal the board gives a reading (bridge_gate.py), so what refused it is not
     // said, no step is offered, and the screen goes on trying
@@ -558,8 +559,10 @@ test("the screen's words are one function in both copies, and say what each stat
     words(screen, mode);
     assert.deepEqual(screen.said(), said, mode);
     assert.equal(screen.classes.has("still"), still, `${mode}: the count and spinner`);
-    // a line that waits ends with an ellipsis and no full stop; none ends with a full stop at all
-    for (const line of said) assert.doesNotMatch(line, /\.$/, `${mode}: a full stop on "${line}"`);
+    // a line that waits with nothing moving beside it ends with a no-break space and three dots, which is the
+    // offline line alone; one with a count or a spinner beside it ends with no dots, and none ends with a full stop
+    assert.equal(said[1].endsWith("\u00a0..."), mode === "phone", `${mode}: the dots on "${said[1]}"`);
+    for (const line of said) assert.doesNotMatch(line.replace(/\u00a0\.\.\.$/, ""), /\.$|…/, `${mode}: a full stop on "${line}"`);
   }
   // the same screen goes from one state to the next and back, leaving nothing of the last
   const screen = fakeScreen();
@@ -575,7 +578,7 @@ test("the worker's screen says the phone is offline while it has no connection, 
   assert.deepEqual(page.screen.said(), ["Your board isn't answering", "Trying again"]);
   page.nav.onLine = false;
   page.on.offline();
-  assert.deepEqual(page.screen.said(), ["Your phone is offline", "Waiting for a connection …"]);
+  assert.deepEqual(page.screen.said(), ["Your phone is offline", "Waiting for a connection\u00a0..."]);
   assert.equal(page.screen.classes.has("still"), true);
   page.nav.onLine = true;
   page.on.online();
@@ -584,7 +587,7 @@ test("the worker's screen says the phone is offline while it has no connection, 
   // a screen opened while the phone has no connection says so from its first moment
   const offline = fakeClock();
   const first = await runDownPage(offline, () => new Promise(() => {}), { onLine: false });
-  assert.deepEqual(first.screen.said(), ["Your phone is offline", "Waiting for a connection …"]);
+  assert.deepEqual(first.screen.said(), ["Your phone is offline", "Waiting for a connection\u00a0..."]);
 });
 
 test("the offline words are for a page that reaches the board over the network, never one on the Mac's own address", async () => {
@@ -627,7 +630,7 @@ test("the worker's screen runs as the installed app: the page's own screen.heigh
   assert.equal(page.reloads, 1, "the installed app's screen did not open the app when it answered");
   // and offline in the installed app: the same words, the same listeners
   const offline = await runDownPage(fakeClock(), () => new Promise(() => {}), { standalone: true, onLine: false });
-  assert.deepEqual(offline.screen.said(), ["Your phone is offline", "Waiting for a connection …"]);
+  assert.deepEqual(offline.screen.said(), ["Your phone is offline", "Waiting for a connection\u00a0..."]);
 });
 
 // m.html's own: the link rules, the count and the reading schedule taken out of the page and run
@@ -771,7 +774,7 @@ test("m.html: the white screen says the phone is offline while it has no connect
   page.nav.onLine = false;
   link.linkDown(link.openedAt, null);
   assert.equal(page.down(), true);
-  assert.deepEqual(page.screen.said(), ["Your phone is offline", "Waiting for a connection …"]);
+  assert.deepEqual(page.screen.said(), ["Your phone is offline", "Waiting for a connection\u00a0..."]);
   assert.equal(page.screen.classes.has("still"), true, "a screen that waits for a connection kept its count");
   page.nav.onLine = true;
   link.linkDown(clock.now, null);

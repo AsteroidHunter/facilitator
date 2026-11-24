@@ -2071,6 +2071,11 @@ function cardState(b){
 // nulled in the copy so cardState recomputes from the flags instead of handing
 // back the server's "parked" when we peel the park off
 function queueState(b){ return b.parked ? cardState({ ...b, parked: false, state: null }) : cardState(b); }
+// a card its agent has marked settled (its last reply leaves the reader nothing to do there, server.py
+// "settled cards"): the board ships the mark as settled on a card that reads grey. every page
+// reads it through here: the ticket is white and short, the card sorts in its own run of Doing
+// (legacyDoingOrder), and its unread mark follows the reply as any card's does
+function settledShown(b){ return !!b && !!b.settled && queueState(b) === "queued"; }
 // The visible number a row shows before its title. Cards keep their internal
 // ids for routing and never renumber from list position: an m-prefixed id (a
 // card made on the board) shows its digits, an already-numeric seeded id shows
@@ -3361,8 +3366,11 @@ function poolOf(state, real = false){
 // Doing below and the order of the question cards under a card (sortedPool) read it
 function legacyDoingOrder(a, b, newest){
   // an untouched new card stays on top; the first send drops it into the
-  // waiting group; anything green (in progress) sinks below all of that
-  const g = x => ({ "new": 0, yours: 1, queued: 2, working: 3, done: 4 })[queueState(x)];
+  // waiting group; the grey cards come next, then the settled ones together as
+  // one run (their agent has marked that they need nothing of the reader), and
+  // anything green (in progress) sinks below all of that
+  const g = x => settledShown(x) ? 3 :
+    ({ "new": 0, yours: 1, queued: 2, working: 4, done: 5 })[queueState(x)];
   if (g(a) !== g(b)) return g(a) - g(b);
   if (g(a) === 0) return (b.ts || 0) - (a.ts || 0);   // newest created on top
   // the waiting group is a queue: oldest turn first, so old turns do not go
@@ -3372,15 +3380,16 @@ function legacyDoingOrder(a, b, newest){
   // turns only this comparison over: the jump does not read it, and the other
   // sections reach here with newest false, so they keep their fallback order
   if (g(a) === 1) return newest ? waitingSince(b) - waitingSince(a) : waitingSince(a) - waitingSince(b);
-  return (b.ts || 0) - (a.ts || 0);                    // queued and working: newest first
+  return (b.ts || 0) - (a.ts || 0);                    // queued, settled and working: newest first
 }
 // the order the board's record gives, narrowed to the page's own scope (poolScope),
 // which leaves the order of the cards it keeps as it was: Doing runs new cards, then
 // each card with a question card waiting on the reader, its question cards under it, then the
-// waiting group and the rest as they stood, a card whose questions are all answered or
-// settled (its agent has marked them as needing nothing of the reader, so they read as at rest,
-// grey, and wait on nobody) standing among them with its question cards under it, and a
-// green one at the foot of Doing as any green card is. held: the
+// waiting group, the grey cards, the settled cards together as one run (their agent has
+// marked that they need nothing of the reader, so they read as at rest and wait on nobody) and the
+// green ones at the foot as any green card is. A card whose questions are all answered or
+// settled stands where it sorts with its question cards under it; a settled card with a
+// green question card under it, work still going on there, stands with the green cards. held: the
 // cards that sort in Doing as they stood when they were sent on, each by its
 // copy from that moment, while the rest sort as they are
 function sortedPool(state, held = null){
@@ -3422,7 +3431,17 @@ function sortedPool(state, held = null){
   const groups = doing.filter(b => !kids.has(b.id)).map(b => [b, ...(under.get(b.id) || [])]);
   const rising = groups.filter(g => g.slice(1).some(waits))
     .sort((x, y) => legacyDoingOrder(sortAs(x[1]), sortAs(y[1]), newest));
-  const stay = groups.filter(g => !rising.includes(g));
+  // a settled card with a green question card under it stands as a green card does: work is still
+  // going on under it. the groups that stay stand in their order again by their card, that one read
+  // as green; every other group keeps the place it had
+  const working = (g) => settledShown(sortAs(g[0])) && g.slice(1).some(k => queueState(sortAs(k)) === "working");
+  const stood = (g) => {
+    if (!working(g)) return sortAs(g[0]);
+    const green = { ...sortAs(g[0]), state: "working" };
+    delete green.settled;
+    return green;
+  };
+  const stay = groups.filter(g => !rising.includes(g)).sort((x, y) => legacyDoingOrder(stood(x), stood(y), newest));
   const fresh = (g) => queueState(sortAs(g[0])) === "new";
   return [...stay.filter(fresh).flat(), ...rising.flat(), ...stay.filter(g => !fresh(g)).flat(), ...sorted.slice(end)];
 }
@@ -3756,12 +3775,13 @@ function readOnArrival(el, b, inUse){
 // does this lane still hold a reply the reader has not opened? this is the left
 // list's own seen test, card by card, so the tab and the row can never
 // disagree about what unread means: the agent has answered, the ball is with
-// the reader, nothing of the reader's is still queued behind it, and the reader has not opened the
-// card since that answer landed. cardState keeps done and deferred cards out,
-// so a lane the reader has finished with never asks again
+// the reader (or the card is settled: its agent has marked the reply as needing nothing of the reader,
+// but it is as new to the reader as any reply), nothing of the reader's is still queued behind it, and
+// the reader has not opened the card since that answer landed. cardState keeps done and deferred
+// cards out, so a lane the reader has finished with never asks again
 function laneUnread(state, project){
   return !!state && state.boxes.some(b =>
-    b.project === project && b.id !== "q" && cardState(b) === "yours" &&
+    b.project === project && b.id !== "q" && (cardState(b) === "yours" || (!!b.settled && cardState(b) === "queued")) &&
     (seenReplies[b.id] || 0) < (b.replies || 0));
 }
 
@@ -10149,7 +10169,7 @@ function holdSendsPass(state, asked){
     if (hold.grey){
       b.state = "queued";
       b.ball = "me";
-      delete b.settled;   // the reader's words end a question card's settled mark, as the board's send does
+      delete b.settled;   // the reader's words end a settled mark, as the board's send does
       if (!(b.pending > 0)) b.pending = 1;   // the board counts the message it is holding for the agent
       b.ts = Math.max(b.ts || 0, hold.stamp);   // and stamps the card with the moment of the send
     }
@@ -15711,19 +15731,19 @@ function loginRow(opts){
 // missing (server.py, the downloads the agents wait on), its readings carry setup,
 // and the Mac board and the phone cover the board with this, over everything the
 // board draws: one calm surface of the board's paper over a deep blur, and in its
-// middle one line naming the copy downloading now, which changes as the next one
-// starts, with one narrow box of squares under it, for all of them: the squares
+// middle one line, "Setting up Facilitator", which names no agent, with one narrow
+// box of squares under it, for all of the copies: the squares
 // fill one by one by the bytes brought of all there are to bring, and never move
-// back within a run. a copy of an agent that has an older copy on disk is an update
-// (its item says update), and a run of updates only says "Updating Facilitator"
-// where a first download names its copy; a run with both names its first download
-// (never the update) while one is still to come, and the update's words after.
+// back within a run. a copy of an agent that has an older copy on disk is an update,
+// which the board never tells these pages of (operator_link.setup_of), so no cover
+// goes up for one: it downloads with nothing on screen.
 // the bar is never still while the work goes on: while the share cannot be told (no
 // size yet, no byte yet), or is still below SETUP_LIGHT_FROM, a wave of light runs
 // along the squares, and once all the bytes are brought and the copy is not ready yet
 // (the unpacking) the filled squares dip and rise; with reduced motion both run
-// slower, never stop. the lines are one-off words, and end with no full stop.
-// while the copies download it has no close: Escape does nothing, and no press,
+// slower, never stop. the lines are one-off words, set in the board's mono (CSS
+// #setupcover .su-words), and end with no full stop and no "..." (the bar moves, or,
+// at ready, the line says it is done). while the copies download it has no close: Escape does nothing, and no press,
 // touch or key reaches the board under it, while the app's own Command keys (quit,
 // hide, the menu) still reach the app. each reading is settled by what the board says now, whatever this page saw
 // before: a run the board reports ready takes the cover down on any page, after the
@@ -15744,27 +15764,23 @@ const SETUP_MAY_CLOSE = true;
 // the failed run the person closed last (setupRun), kept in this browser's
 // localStorage for every page of the board, which hear it at once
 const SETUP_CLOSED_KEY = "setupclosed";
-// a product's name is never split over two lines: its words are held by a no-break space
-const SETUP_LABELS = { claude: "Claude\u00a0Code", codex: "Codex" };
 const SETUP_READY_MS = 1200;     // the full bar and the ready line, shown before the cover goes
 const SETUP_AGAIN_MS = 30000;    // trying again with no new run heard: the board's word as it stands then
 const SETUP_LIGHT_FROM = 0.1;    // the share from which the fill shows, wide enough for its light to be seen moving
 const SETUP_SQUARES = 14;        // the squares of the bar's box, which fill one by one (CSS .su-bar)
-// the line of a run of updates only (an agent that had an older copy): a person never sees "Downloading" for an update
-const SETUP_UPDATING = "Updating Facilitator";
 const SETUP_TITLE = "The download failed";
 const SETUP_TRYING = "Trying again";
-// why a run failed, in the person's words, {copy} being the copy that failed
+const SETUP_WORKING = "Setting up Facilitator";
+const SETUP_READY = "Facilitator is ready";
+// why a run failed, in the person's words. like the line over the bar, they name
+// Facilitator and never the agent whose copy failed
 const SETUP_WHY = {
-  network: "{copy} could not be downloaded. Check that the Mac is connected to the internet, then try again.",
-  server: "{copy} could not be downloaded, because the download site did not answer properly. Try again in a few minutes.",
-  checksum: "The download of {copy} did not match its fingerprint, so none of it was kept. Try again.",
-  disk: "There is not enough free space on the Mac for {copy}. Free up some space, then try again.",
-  other: "{copy} could not be set up. Try again.",
+  network: "Part of Facilitator could not be downloaded. Check that the Mac is connected to the internet, then try again.",
+  server: "Part of Facilitator could not be downloaded, because the download site did not answer properly. Try again in a few minutes.",
+  checksum: "A download for Facilitator did not match its fingerprint, so none of it was kept. Try again.",
+  disk: "There is not enough free space on the Mac to set up Facilitator. Free up some space, then try again.",
+  other: "Facilitator could not be set up. Try again.",
 };
-
-// how a line names a copy, as setup's lines name it (agents.copy_of)
-function setupCopy(agent){ return "Facilitator's copy of " + (SETUP_LABELS[agent] || agent); }
 
 // which run a reading's setup is of: its number and the mark of the operator that
 // runs it, since an operator that replaced another numbers its runs from 1 again
@@ -15776,24 +15792,11 @@ function setupLive(setup){
     setup.items.length > 0 && setup.items.every(i => i && typeof i.agent === "string");
 }
 
-// the one line over the bar: the copy downloading now (the first still to come
-// before one starts), or, once all are there, that they are ready. a run of updates
-// only (each item says update) has its own words; a run with a first download among
-// them keeps the first download's words, which name only a first download, the one
-// downloading now or else the first still to come, never an update, and once no first
-// download is left to come while an update still is, the update's words
+// the one line over the bar: that Facilitator is being set up, or, once all the
+// copies are there, that it is ready. it names no agent: the person has no use for the
+// name of a copy while it downloads, nor when one fails (SETUP_WHY)
 function setupLine(setup){
-  if (setup.state === "ready"){
-    const names = setup.items.map(i => SETUP_LABELS[i.agent] || i.agent);
-    return names.length > 1 ? "Facilitator's copies of " + names.slice(0, -1).join(", ") + " and " + names[names.length - 1] + " are ready"
-      : setupCopy(setup.items[0].agent) + " is ready";
-  }
-  const coming = (i) => i.state === "waiting" || i.state === "downloading";
-  const firsts = setup.items.filter(i => i.update !== true);
-  const now = firsts.find(i => i.agent === setup.now) || firsts.find(coming);
-  if (now) return "Downloading " + setupCopy(now.agent);
-  if (!firsts.length || setup.items.some(coming)) return SETUP_UPDATING;
-  return "Downloading " + setupCopy(firsts[0].agent);
+  return setup.state === "ready" ? SETUP_READY : SETUP_WORKING;
 }
 
 // how far along the bar stands, 0 to 1: the bytes brought of all there are to
@@ -15808,8 +15811,7 @@ function setupFill(setup){
 
 // why a failed run stopped, in plain words
 function setupFailure(setup){
-  const words = SETUP_WHY[setup.why || "other"] || SETUP_WHY.other;
-  return words.replace("{copy}", setupCopy(setup.failed || setup.items[0].agent));
+  return SETUP_WHY[setup.why || "other"] || SETUP_WHY.other;
 }
 
 // the cover, built once into host. opts.again() asks for a failed run once more
@@ -16550,16 +16552,16 @@ function appMoveView(host, opts){
 // on the Mac, buttons and all (#restarting, card-tokens.css), so a page that has
 // stopped working is seen to be waiting and not broken. It says only what the page
 // knows. It comes up after AWAY_READS readings in a row have not been answered,
-// never on one alone, and says "Your board isn't answering" with "Trying again …"
+// never on one alone, and says "Your board isn't answering" with "Trying again"
 // under it (AWAY_WORDS): a board that is restarting, a phone on a poor road and a
 // Mac that is asleep all look the same to the page, and nothing tells a page before
 // a restart. The one thing it can tell is that its own device has no connection
 // (navigator.onLine is false) and reaches the board over the network, as the phone does:
-// then it says "Your phone is offline" with "Waiting for a connection …" under it, and
+// then it says "Your phone is offline" with "Waiting for a connection" under it, and
 // goes back to the board's words when the connection is back, while the board still
 // does not answer. A page on the Mac's own address (127.0.0.1, localhost) reaches the
 // board with no network, so it never says so: the Mac having no Wi-Fi is no word on the board.
-// It says "Your board is restarting …" with "Back in a moment" under it
+// It says "Your board is restarting" with "Back in a moment" under it
 // (RESTART_WORDS) only when an answered reading names another run of the board
 // (epoch) than the last one did: the board has restarted, quicker than those
 // readings. It goes when a reading is answered, and
@@ -16577,7 +16579,7 @@ function appMoveView(host, opts){
 // (listens: the words in a box are kept as they are typed, draftSave; a hold that
 // talks into a box puts no caret in it, and the words it heard land when it ends)
 // and nothing else the page names holds it (held), with "Facilitator was updated."
-// and "Reloading …" on the cover for RELOAD_SAY_MS first. The mark it reloads for
+// and "Reloading" on the cover for RELOAD_SAY_MS first. The mark it reloads for
 // is kept for the tab under the page's own key (kept), and a page told that mark
 // again does not reload for it a second time, so a page that still comes up on the
 // old files cannot reload over and over.
@@ -16588,7 +16590,9 @@ function appMoveView(host, opts){
 // left of the second, directly under it. The spinner turns on its own frames and
 // step (SPIN_FRAMES, SPIN_STEP_MS) from when the cover comes up until it has faded,
 // COVER_FADE_MS after it goes; it stands on no card, so the cards' own ticker does
-// not turn it. The cover wears .on while it is up and .said while its words stand,
+// not turn it. Every one of these words but the update's is set in the board's mono
+// (the cover wears .mono, CSS #restarting.mono): the update's stay in the board's plain
+// face, since the person reads them as an update. The cover wears .on while it is up and .said while its words stand,
 // from when it comes up until it has faded, and the sheet moves both.
 //
 // One screen at a time: while a screen of the page's own stands for the restart
@@ -16599,12 +16603,14 @@ const AWAY_READS = 2;
 const COVER_MIN_MS = 1000;
 const COVER_FADE_MS = 300;
 const RELOAD_SAY_MS = 1000;
-const AWAY_WORDS = ["Your board isn't answering", "Trying again …"];
-const OFFLINE_WORDS = ["Your phone is offline", "Waiting for a connection …"];
+// the cover's words end with no "...": its spinner turns beside the second line for as long as
+// the cover stands, and a line that has motion beside it needs no dots to say it goes on
+const AWAY_WORDS = ["Your board isn't answering", "Trying again"];
+const OFFLINE_WORDS = ["Your phone is offline", "Waiting for a connection"];
 // the addresses a page reaches the board on with no network at all
 const LOOPBACK_HOST = /^(localhost|127\.[\d.]+|\[::1\])$/;
-const RESTART_WORDS = ["Your board is restarting …", "Back in a moment"];
-const UPDATED_WORDS = ["Facilitator was updated.", "Reloading …"];
+const RESTART_WORDS = ["Your board is restarting", "Back in a moment"];
+const UPDATED_WORDS = ["Facilitator was updated.", "Reloading"];
 // the two line drawings, each on a 24 grid with a 2 stroke, round caps and joins,
 // in the words' ink, as the down screen's face is (DOWN_ICON): for the restart
 // Lucide's rotate-cw (ISC license), its geometry unchanged, and for the update a
@@ -16646,6 +16652,7 @@ function restartCover(o){
     first.prepend(icon);
     second.prepend(spin);
     say.replaceChildren(first, second);
+    cover.classList.toggle("mono", words !== UPDATED_WORDS);
   }
   // the spinner turns from when the cover comes up until it has faded
   function turning(on){

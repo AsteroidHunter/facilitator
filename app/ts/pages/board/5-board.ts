@@ -8943,22 +8943,24 @@ function paintRows(pane: TicketPane, pool: HostBox[], state: BoardReading, view:
 // what a row draws apart from the open card's mark and its age, which are written in
 // place (paintRows): the state its colour is drawn from, which the board can move (a due
 // card turning green, a note) with no flag above changing; the marker, so a mark or a clear
-// draws the row; a settled question card, drawn white; and a question card's step-in, and
+// draws the row; a settled card, drawn white and short; and a question card's step-in, and
 // whether it is the last under its card
 function rowFace(b: HostBox, kid?: { last: boolean, short?: boolean } | null){
   const s = queueState(b);
   return b.id + b.ball + (b.writing ? "w" : "") + (b.bg ? "g" : "") + (b.done ? "d" : "") + b.pending + s +
          ((seenReplies[b.id] || 0) >= (b.replies || 0) ? "r" : "") + (b.task || "") + b.title +
-         (testReady(b) ? "T" : "") + (b.settled && s === "queued" ? "S" : "") + (b.agent || "") + (b.agentShown || "") +
+         (testReady(b) ? "T" : "") + (settledShown(b) ? "S" : "") + (b.agent || "") + (b.agentShown || "") +
          (b.standIn || "") +   // a card the board has not made yet: its ring, or its red arrow
          (kid ? (kid.last ? "K" : "k") + (kid.short ? "s" : "") : "");
 }
 // one ticket's row: its fill from the card's state, its title, its time (or the
 // spinner while the card works) and the agent that answered it, or, for the pinned
-// strip's short, pinned row (short), no agent; a question card the reader has answered is a short row
-// that is not pinned. ages is where the time is kept for drawClock
+// strip's short, pinned row (short), no agent; a question card the reader has answered, and a settled
+// card, are short rows that are not pinned. ages is where the time is kept for drawClock
 function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = false, pinned = short){
   const s = queueState(b);   // working covers claimed and a worker's job behind it
+  const settled = settledShown(b);
+  if (settled) short = true;   // a settled card is a short row wherever it is drawn (pinned stays as asked)
   // quirks kept: a claimed done row still pulses, and an untouched row
   // falls in with yours or queued by where the ball sits
   const busy = s === "working" || (s === "done" && cardState({ ...b, done: false, parked: false, state: null }) === "working");
@@ -8967,10 +8969,10 @@ function ticketRow(b: HostBox, state: BoardReading, ages: PaneAge[], short = fal
   const isMatch = selectedTask && b.task === selectedTask;
   const isTest = testReady(b);
   const r = h("div", "trow" + (b.id === selectedId ? " on" : "") + (busy ? " working" : "") +
-              (s === "yours" && read >= (b.replies || 0) ? " seen" : "") +
+              ((s === "yours" || settled) && read >= (b.replies || 0) ? " seen" : "") +
               (isYours ? " yours" : "") +
               (s === "queued" || (s === "new" && b.ball !== "you") ? " queuedc" : "") +
-              (b.settled && s === "queued" ? " settled" : "") +
+              (settled ? " settled" : "") +
               (s === "done" && !busy ? " donec" : "") +
               (isMatch ? " match" : "") +
               (isTest ? " testc" : "") + (b.standIn === "pending" ? " pendc" : b.standIn === "failed" ? " failc" : "") +

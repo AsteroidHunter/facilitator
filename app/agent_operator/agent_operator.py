@@ -24,6 +24,10 @@ carry the board's seal made with that key, as on the Mac (board.door_post).
     python3 agent_operator.py stop      stop it
     python3 agent_operator.py status    whether it runs and whether the board answers
     python3 agent_operator.py run       run in the foreground
+    python3 agent_operator.py update    on a server: bring the skill, the runbook, the docs and
+                                        this operator up to date from the board, with no new
+                                        pairing and no code (update.py), once no agent is in
+                                        the middle of a turn
     python3 agent_operator.py --folder DIR succeed
                                         on the Mac: take over from an operator of an
                                         earlier version once its agents are between turns
@@ -98,12 +102,13 @@ moved the pin of while it ran, and downloads that ahead the same way
 (lanes.Lanes.look_for_missing). While they download, each poll asks the
 board to hold it SETUP_HOLD seconds at most, so the board hears how far they are
 every second; the board's pages cover the board until they are done. A copy of an
-agent that has an older working copy on disk (a new pin after an update) is told
-too, as an update (its item says update: true, so the pages say "Updating" and
-not "Downloading"), and the agents start and come back on the older copy
-meanwhile and after a failed download, which the board is not told of, so
-nothing covers the board, and which the next operator start tries again; no
-start waits for it. An answer
+agent that has an older working copy on disk (a new pin after an update) is not
+told to the board at all: nothing covers the board while it downloads or when it
+fails, no start waits for it, and the agents start and come back on the older
+copy meanwhile and after a failed download. After a failed one the operator
+downloads it again by itself (lanes.Lanes.retry_updates, called before each poll),
+2 minutes later, then 5, then 10, then every 15 minutes, until it is there or the
+pin moves; the older copy is replaced only by a copy that came whole. An answer
 saying setup "again", which the board sends once the person asks after a
 failure, starts the downloads again.
 
@@ -116,7 +121,10 @@ own key (door.py, keys in lanes/ here), every answer sealed, and starts each
 agent's program itself, on the
 Node it downloaded (below) and no other. Its record is agents.json here. While
 its downloads still run no agent starts, with nothing posted; a start refused
-for want of Node starts them again. It writes no limits file.
+for want of Node starts them again. It keeps the plan limits that the Claude Code
+there reports (the account signed in on that server, which its agents spend) in
+claude-limits.json here, for this account alone, which the stops at 98 and 99
+percent of the plan read as on the Mac; pairing again starts that record afresh.
 
 On a server, the first start after pairing also downloads, in the background and
 without holding up the poll, the pinned Node 22 (fetch.install_node: only from
@@ -169,15 +177,17 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "57"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
-                                # to a server's operator from operator_link.PROJECT_VERSION on
+VERSION = "60"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+                                # to a server's operator from operator_link.PROJECT_VERSION on, and asks it to move a
+                                # worker from operator_link.WORKER_MOVE_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
                                 # the app puts in its folder; one before it kept them in the app's agent host
 ASKS_MAX = 8                   # questions one poll may bring
+WORKER_OP = "worker-card"      # the board's question to move a running worker to another card (operator_link.WORKER_OP)
 SETUP_HOLD = 1                 # on the Mac: seconds the board holds a poll while copies are downloaded ahead
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
-QUIET_PUBLISH = 5              # seconds between the Mac operator's words that nothing of its agents runs (quiet.json)
+QUIET_PUBLISH = 5              # seconds between the operator's words that nothing of its agents runs (quiet.json)
 STOP_WAIT = 15                 # seconds a stop waits for the operator to end, and the agents it started with it
 QUIET_FRESH = 20               # seconds a quiet.json word counts as the operator's own current one
 
@@ -250,11 +260,12 @@ def write_state(rec, connected, refused=False):
 
 
 def write_quiet(rec, lanes):
-    """The Mac operator's word that nothing of its agents runs, in quiet.json beside the record: {t, quiet, pid}.
-    quiet is the test going off and a handoff's safe moment use, asked of every agent it runs (Lanes.nothing_running),
-    so a turn, a subagent, a command or a request for the person's OK of any one of them is work. The board reads
-    it (server.py, _agents_quiet) to pick the moment a downloaded update's pop-up may come up, and counts it only
-    while it is fresh."""
+    """The operator's word that nothing of its agents runs, in quiet.json beside the record on the Mac and in
+    ~/.facilitator on a server: {t, quiet, pid}. quiet is the test going off and a handoff's safe moment use, asked
+    of every agent it runs (Lanes.nothing_running), so a turn, a subagent, a command or a request for the person's
+    OK of any one of them is work. On the Mac the board reads it (server.py, _agents_quiet) to pick the moment a
+    downloaded update's pop-up may come up; on a server the update reads it (update.py, not_quiet) so a background
+    command is not cut off. Each counts it only while it is fresh."""
     try:
         said = {"t": time.time(), "quiet": bool(lanes.nothing_running()), "pid": os.getpid()}
         private_write(files(rec)["quiet"], json.dumps(said) + "\n")
@@ -392,10 +403,13 @@ def server_lanes(rec):
     door = door_module.Door(rec["board"], rec["server"], files(rec)["secret"], HERE,
                             note=lambda words: note(rec, words))
     fetch_again = None if os.environ.get("FACILITATOR_TEST_NO_DOWNLOADS") else (lambda: start_downloads(rec))
-    # the operator starts the programs itself, on the downloaded Node
+    # the operator starts the programs itself, on the downloaded Node; and keeps the plan limits that the server's
+    # own Claude Code reports in claude-limits.json here (acp.write_limit), so the stops at 98 and 99 percent run
+    # here as on the Mac
     return lanes_module.Lanes(str(HERE), rec["board"], None, note=lambda words: note(rec, words), door=door,
                               node_from=str(HERE), machine=rec.get("name"), waiting=downloading,
-                              node_failed=node_failed, fetch=fetch_again)
+                              node_failed=node_failed, fetch=fetch_again,
+                              limits_file=str(HERE / "claude-limits.json"))
 
 
 def mac_lanes(rec):
@@ -549,7 +563,8 @@ def run(rec, lanes=None, stopping=None):
             lanes.reload()     # the agents the record says were running, brought back on threads of their own
         forgotten = threading.Event()
         ending = threading.Event()
-        if mac and lanes is not None:
+        if lanes is not None:
+            # on a server too: its update (update.py) waits on the word for a background command or a request
             threading.Thread(target=publish_quiet, args=(rec, lanes, ending), name="quiet-word", daemon=True).start()
         try:
             return poll_loop(rec, mac, lanes, stopping, forgotten)
@@ -607,10 +622,11 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
             # the agents stand, which the board's pages cover the board for; while they download, polls are
             # short, so the board hears how far they are every second
             lanes.look_for_missing()
+            lanes.retry_updates()       # an update that failed is downloaded again once its wait is over
             told = lanes.downloads_report()
             if told is not None:
                 body["setup"] = told
-            if lanes.finishing():
+            if lanes.covering():
                 target += "?hold=%d" % SETUP_HOLD
         try:
             if mac:
@@ -665,7 +681,7 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
         asks = said.get("asks") if isinstance(said.get("asks"), list) else []
         answers = []
         for ask in asks[:ASKS_MAX]:
-            found = answer(ask)
+            found = answer_ask(ask, lanes)
             if found is not None:
                 answers.append(found)
         if lanes is not None:
@@ -683,6 +699,26 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
             # the projects whose agent is to start by itself, in an answer the board sealed alone
             lanes.want(said.get("wanted"))
     return 0
+
+
+def answer_ask(ask, lanes):
+    """One question from the board, answered ({id, answer} or {id, error}, None for one with no id): a worker's
+    move (an agent's call to /worker-card/move, which the board puts to the operator of the lane's machine) goes
+    to the lanes, which hold the record of which card each worker is for, and any other question is the
+    folders'."""
+    if not (isinstance(ask, dict) and ask.get("op") == WORKER_OP):
+        return answer(ask)
+    qid, args = ask.get("id"), ask.get("args")
+    if not isinstance(qid, str):
+        return None
+    if lanes is None or not isinstance(args, list) or len(args) != 5 or not all(isinstance(a, str) for a in args):
+        return {"id": qid, "error": "the operator does not answer that"}
+    lane, agent, worker, card, also = args
+    try:
+        done, said = lanes.move_worker(lane, agent, worker, card, also == "1")
+    except Exception:
+        return {"id": qid, "error": "the operator could not move the worker"}
+    return {"id": qid, "answer": said} if done else {"id": qid, "error": str(said)[:200]}
 
 
 def outdated(rec, pid):
@@ -834,10 +870,12 @@ def in_background(rec, word):
 
 
 def in_a_turn(rec):
-    """The lanes of this Mac's agents that are in the middle of a turn, from
-    their record (agents.json), which the operator that runs them keeps."""
+    """The lanes of the agents that are in the middle of a turn, from their
+    record (agents.json), which the operator that runs them keeps: in its own
+    folder, which on the Mac is the record's home (the board's data/operator)
+    and on a server is this folder, not the record's home (~/.facilitator)."""
     import lanes as lanes_module
-    return lanes_module.mid_turn(rec["home"])
+    return lanes_module.mid_turn(rec["home"] if rec.get("mac") else HERE)
 
 
 def start(rec, quiet=False):
@@ -1222,9 +1260,12 @@ def main(argv):
         return sign_in_command(words[1:])
     if words[:1] == ["--folder"] and len(words) > 1:
         FOLDER, words = Path(words[1]), words[2:]
+    if words == ["update"] and not FOLDER:
+        import update
+        return update.main(["update"])
     if words not in (["start"], ["start", "--quiet"], ["stop"], ["status"], ["run"], ["succeed"]) \
             or (words == ["succeed"] and not FOLDER):
-        print("usage: agent_operator.py [--folder DIR] start | stop | status | run")
+        print("usage: agent_operator.py [--folder DIR] start | stop | status | run  (on a server also: update)")
         return 2
     rec = record()
     if rec is None:

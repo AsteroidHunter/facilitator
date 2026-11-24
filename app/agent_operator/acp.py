@@ -379,13 +379,13 @@ class AcpClosed(AcpError):
 
 # What tells that an agent's own plan has run out, read from the pinned adapters' installed code. Both
 # answer a failed session/prompt with a plain JSON-RPC error, since the operator declares no AIR
-# sessionFailure capability. Claude Code's (claude-agent-acp 0.109.1): code -32603 and the message
+# sessionFailure capability. Claude Code's (claude-agent-acp 0.110.0): code -32603 and the message
 # "Internal error: " followed by Claude Code's own words, which for a usage limit start with one of the
 # SDK's USAGE_LIMIT_ERROR_PREFIXES (sdk.d.ts line 10786 of claude-agent-sdk 0.3.330), copied exactly below;
 # a pin change that alters that list is a one-line update here, and test_operator_acp.py fails whenever the
 # pinned SDK is not the one named in CLAUDE_LIMIT_PREFIXES_CHECKED_SDK, so no pin moves without a re-check
 # of the list. Its errorKind "rate_limit" alone is not
-# definite, since a passing 429 gives it too. Codex's (codex-acp 2.9.0): code -32603 and, in the error's
+# definite, since a passing 429 gives it too. Codex's (codex-acp 2.10.0): code -32603 and, in the error's
 # data, codexErrorInfo "usageLimitExceeded"; "rateLimitExceeded" is a separate, passing category. A full
 # bar on the home page is no sign either: with usage credits an agent keeps working past it.
 INTERNAL_ERROR = -32603
@@ -1137,8 +1137,9 @@ def limit_window(update):
 
 
 def write_limit(path, update):
-    """Keep the limit windows a usage_update carries in the limits file (the board's
-    data/claude-limits.json, which app/limits.py reads): only those windows are
+    """Keep the limit windows a usage_update carries in the limits file (on the Mac the board's
+    data/claude-limits.json, which app/limits.py reads; on a paired server the operator folder's
+    own claude-limits.json, which only the stops at 98 and 99 percent read): only those windows are
     replaced, the others stay, and the file is written whole, mode 600, and moved
     into place. When the update carries the weekly window, each other window kept
     whose reset time has passed and that the update does not carry (left out, or

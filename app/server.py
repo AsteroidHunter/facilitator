@@ -454,6 +454,38 @@ Endpoints:
                                any other message of theirs marks it answered
                                by words. Agents only; sealed for this Mac's
                                operator (operator_link.SEALED_ROUTES)
+  POST /worker-card/move?project=LANE&box=ID&agent=NAME&worker=WORKER[&also=1]
+                               -> the lane's agent says that a worker running
+                               now (worker: the agent ID of a Claude Code
+                               worker, the path of a Codex subagent) belongs
+                               to the card box from here on, or, with also=1,
+                               to box and to every card it counted for until
+                               now: its results, requests for an OK and
+                               blocked steps go on box from then, and the
+                               operator keeps box green while it runs, the
+                               other cards only with also=1. A card it left
+                               goes yellow and is the person's turn, when no
+                               other work of its own runs. The agent only says
+                               which card the work belongs to: the operator,
+                               which keeps that record, is asked (a question
+                               on its poll) and alone decides which cards are
+                               green from it, as for a worker tied when it
+                               started. The card and the agent's name are
+                               checked as /worker-card checks them; the
+                               operator refuses, in its own words, a worker it
+                               does not know, one that ended, one of another
+                               project or agent, and an operator too old to
+                               move one (operator_link.WORKER_MOVE_VERSION)
+                               is told of in words, none asked. Nothing is
+                               saved or posted on the board, and the board's
+                               lock is not held while the operator is asked.
+                               Answers {"ok": true, "box": ID, "worker":
+                               WORKER, "also": bool, "from": the card the
+                               worker counted for, or null, "unchanged": true
+                               when it already was so}. Agents only; the agent
+                               door lets it through by project=. A route of
+                               its own, so a board older than this answers it
+                               as no route and ties nothing by mistake
   POST /live-work?project=LANE -> the lane's operator tells the board, whole,
                                which cards of the lane have work running (a
                                subagent tied to the card, a finished
@@ -517,24 +549,39 @@ Endpoints:
                                The pages send v=0 when the reader unfolds the
                                ticket.
                                It adds no reply, consumes no claim and moves no card
-  POST /settle?box=ID&agent=NAME -> mark a question card settled: its lane's
-                               agent says the question is answered, wherever
-                               the person answered it, so the card no longer
-                               needs them. A settled card is at rest (grey,
-                               not yellow), counts in no count of cards waiting
-                               on the person and raises no group, and the
-                               pages draw it white and short. 409 unless the
-                               card is a question card (asks for::) that
-                               waits on the person with nothing of theirs
-                               unanswered; 403 for a page, a card of another
+  POST /settle?box=ID&agent=NAME -> mark a card settled: its lane's agent says
+                               its last reply leaves the person nothing to do
+                               there (or, for a question card, that the person
+                               answered it wherever they did), so the card no
+                               longer waits on them. A settled card is at rest
+                               (grey, not yellow), counts in no count of cards
+                               waiting on the person, raises no group and sits
+                               in its own run in Doing, above the cards being
+                               worked on; the pages draw it white and short.
+                               A reply that lands settled still reaches the
+                               person like any reply (the phone is told, the
+                               Mac chimes, the ticket shows it unread). Any
+                               card in Doing, Docked or Deferred an agent has
+                               answered, whose last word is the agent's, is
+                               settled at once. A card that is green, held by
+                               the lane's claim or has an agent turn open on it
+                               is not: the mark is held on it (answer settled:
+                               "held") and lands with the turn's reply, or when
+                               its work ends. 409 for a card in Done, one
+                               nobody has answered, one with words of the
+                               person's waiting and one with its ready-to-test
+                               corner up; 403 for a page, a card of another
                                project (project=LANE, when given, must be the
                                card's) and a name other than the lane's agent.
-                               The person's next message, any reply on the card
-                               and Done end it; the agent settles again if it
+                               The person's next message, words typed in the
+                               card's widget, a reply of the agent's without
+                               its own mark, a reply with doing=1 or report=
+                               (it needs the person) and Done end the mark, a
+                               held one too; the agent settles again if it
                                needs to. Asking for what already is changes
                                nothing. Takes op= like the other agent writes
-  POST /unsettle?box=ID&agent=NAME -> take the mark off, the card waiting on the
-                               person again as it did before
+  POST /unsettle?box=ID&agent=NAME -> take the mark off, or a held one, the card
+                               waiting on the person again as it did before
   POST /pin?box=ID&v=1|0    -> pin a card to the top of its project's ticket list,
                                or unpin it (v=1 pins, v=0 unpins). A pin is the
                                reader's own mark, kept on the card by the board
@@ -690,7 +737,11 @@ Endpoints:
                                run has no record of it
   GET  /uploads/<file>      -> a previously uploaded attachment: served from
                                data/uploads/, falling back to data/uploads-old/ for
-                               images saved in the repo before attachments moved out
+                               images saved in the repo before attachments moved out.
+                               A server's agent asks with box=ID and gets the file
+                               only when a message sent on that card of its own
+                               project names it (never a reply, a note or a
+                               reminder); any other name is 404
   GET  /laneimg/<lane>/<file> -> a picture out of that lane's OWN internal folder,
                                <lane dir>/<lane id>-internal, the same rule for
                                every lane, the built-in one included. The
@@ -1884,6 +1935,14 @@ Endpoints:
                                no name, 503 when the setup program cannot be
                                read. Local only; the code is kept as its hash
                                and never written to the log
+  POST /remote/update/new?name=N -> {name, port, addresses, updater}: for
+                               `facilitator remote update --name N`, where the
+                               door listens and updater, the SHA-256 of the
+                               update program the door hands out
+                               (GET /remote/update), for the line to check it
+                               by. 400 for a name no server has, 503 when the
+                               update program cannot be read. Local only; no
+                               key or code is in it
   POST /remote/forget?server=S -> the server off this board, its lanes' keys
                                with it, its operator key kept in
                                data/remote/forgotten.json to seal the answer
@@ -1913,6 +1972,11 @@ Endpoints:
   operator gives it its lane's key, marked its own, and the first word of the
   profile's name (none for no name), in a sealed answer; a join with the
   server's key is refused (403), since only the operator works a lane. GET
+  /remote/update is the update program, with the SHA-256 of the files an update
+  hands out written in (operator_link.updater_program), and POST /remote/update,
+  proven by the server's operator as its join is, is answered those files again,
+  sealed with its operator key (operator_link, Remote.update_answer): the update
+  that brings a server paired already up to date with no new pairing. GET
   /remote/cards answers that lane's cards as the operator reads them, and the
   agent routes answer for that lane alone
   GET  /fresh?project=P[&held=1] -> while P's agent holds a card: any messages that
@@ -2083,7 +2147,7 @@ Endpoints:
                                only, it claims nothing and releases nothing; for
                                a Stop hook checking whether anything is waiting
                                before the agent goes idle, and for humans
-  POST /reply?box=ID[&ctx=S][&short=S][&claim=ACK][&doing=1] -> body = the agent's full final reply
+  POST /reply?box=ID[&ctx=S][&short=S][&claim=ACK][&doing=1][&settle=1] -> body = the agent's full final reply
                                text (plain text). doing=1 brings the card back to
                                Doing with this reply, for a reply that needs
                                the person: a move the agent held is let go, and
@@ -2093,7 +2157,20 @@ Endpoints:
                                answer says doing true, or, with no doing=1 and
                                a card standing in a section, filed (as /wait has
                                it), so the agent can decide that after the reply
-                               too. short is an OPTIONAL,
+                               too. settle=1 makes the card land settled with
+                               this reply (see POST /settle): the answer says
+                               settled true, or "held" while a working flag
+                               keeps the card green and the mark waits for
+                               that work to end, or false when words of the
+                               person's wait on the card. Only the literal 1
+                               counts, and a reply with settle=1 on a card
+                               in Done or with its ready-to-test corner up is
+                               refused (409, nothing stored), as is settle=1
+                               with doing=1 or report= (400): a reply that
+                               needs the person is not settled. A reply with
+                               doing=1 or report= also ends a mark held on
+                               the card, and any reply without settle=1 lands
+                               a mark held on it. short is an OPTIONAL,
                                separately stored small-card version. When it
                                is absent, the full text is used in both places.
                                claim is an OPTIONAL receipt (ack) of the claim
@@ -2210,7 +2287,11 @@ board also notes when each lane's agent last asked it anything, which is what
 keeps that lane's working cards green.
 
 State persists to state.json next to this file; every send/reply also appends
-to transcript.jsonl so the discussion survives anything. search-index.sqlite
+to transcript.jsonl so the discussion survives anything. Each save's state.json
+also carries that save's own transcript and reminder history rows, so a hard
+stop between installing the file and writing the rows loses none: the next
+start writes whichever are missing, once, before anything else is appended.
+search-index.sqlite
 beside them is built from those two by a thread of its own (card_search.py)
 and may be deleted at any time: the board builds it again. board.sqlite beside
 them is the board's own database (board_db.py), which keeps the reminder
@@ -2294,7 +2375,7 @@ import urllib.request
 import zoneinfo
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import parse_qs, urljoin, urlparse, quote
+from urllib.parse import parse_qs, urljoin, urlparse, quote, unquote
 
 # the person's servers and their links. A copy of the board without the file,
 # as the tests' fixtures make, has no links, no socket for them and no gate
@@ -3965,6 +4046,7 @@ LANE_ROUTES = {
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
     "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/snooze": "box", "/schedule/edit": "box", "/schedules/all": "project",
     "/work-done": "box", "/crash": "box", "/worker-card": "project", "/worker-card/take": "project",
+    "/worker-card/move": "project",
     "/live-work": "project", "/sound": "box",
     "/rule": "box", "/rules": "box", "/rule/cancel": "box", "/rule/pause": "box", "/rule/resume": "box",
     "/rule/snooze": "box", "/rule/edit": "box", "/rules/all": "project",
@@ -4913,6 +4995,9 @@ def _load_state() -> None:
     _title_rows = None
     if STATE_PATH.exists():
         _state = json.loads(STATE_PATH.read_text())
+        if isinstance(_state, dict):
+            # the rows of the last save, written now if a stop came before they were
+            _rows_recover(_state.pop(ROWS_DUE, None), _state.get("rev"))
         if isinstance(_state, dict) and "rev" not in _state:
             _backup_state()
     else:
@@ -5535,6 +5620,102 @@ _RULE_WAKE = threading.Event()   # set to make the schedules' thread look now (_
 # page's request, an agent's name for an agent's, "operator" for the operator's,
 # and the board itself for what no request made (a clock, a load)
 _acting = contextvars.ContextVar("acting", default="board")
+# ---- the rows a save carries ---------------------------------------------------------
+# The transcript rows and reminder history rows of a save are written once its
+# state file is installed (above). A board stopped hard between the two (a
+# crash, a Force Quit, a power cut) kept the change and lost its rows: a message
+# on the card that its history, search and an agent's /thread never had. So each
+# save's file carries its own rows under ROWS_DUE, in the same write that
+# installs the change, and the next start writes whichever of them the
+# transcript and board.sqlite do not hold yet (_rows_recover), before anything
+# else is appended, so they land where they would have. The field lives in the
+# file alone: it is taken off as the file is read and is never part of _state.
+# The next save's file carries only its own rows, which is safe because these
+# were handed to the drive first (the append's fsync, board.sqlite's own) and
+# that save's full flush ahead of its rename makes them lasting.
+ROWS_DUE = "rows_due"
+ROWS_TAIL = 1 << 16   # bytes before a save's rows that a start reads to find them
+
+
+def _transcript_complete(text: str) -> int:
+    """Append to the transcript whichever of these lines it does not end with
+    already, and finish a line that a stop cut short: the lines of the last
+    save, which a start looks for before anything else is appended, so they
+    are among the last lines if they were written at all. Each line carries
+    its own time to the microsecond, so one found is that very row. Answers
+    how many rows were written."""
+    want = [line.encode() for line in text.splitlines(keepends=True) if line.endswith("\n")]
+    if not want:
+        return 0
+    start, tail = 0, b""
+    try:
+        with TRANSCRIPT_PATH.open("rb") as transcript:
+            transcript.seek(0, os.SEEK_END)
+            start = max(0, transcript.tell() - sum(map(len, want)) - ROWS_TAIL)
+            transcript.seek(start)
+            tail = transcript.read()
+    except FileNotFoundError:
+        pass
+    whole, ended, cut = tail.rpartition(b"\n")
+    lines = whole.split(b"\n") if ended else []
+    if start:
+        lines = lines[1:]   # the window's first line may begin before it
+    held = {line + b"\n" for line in lines}
+    missing = [line for line in want if line not in held]
+    if not missing:
+        return 0
+    out = b""
+    if cut:
+        if missing[0].startswith(cut):
+            out = missing[0][len(cut):]   # the row a stop cut short, finished
+            out += b"".join(missing[1:])
+        else:
+            out = b"\n" + b"".join(missing)   # something else cut short: the rows start on a line of their own
+    else:
+        out = b"".join(missing)
+    with open(TRANSCRIPT_PATH, "ab", opener=_private_opener) as transcript:
+        transcript.write(out)
+        transcript.flush()
+        os.fsync(transcript.fileno())
+    return len(missing)
+
+
+def _rows_recover(due, rev=None) -> None:
+    """The rows the last save's file carries (ROWS_DUE), written where they are
+    missing: as the board starts, before its first save, so a board stopped
+    between installing a change and writing its rows has them after all, once.
+    A start that finds them all written changes nothing. rev is the file's
+    own. The reminder history rows are left to the history's one-time fill
+    (_history_backfill) when it has not filled the file yet, or filled it
+    from this very file: it makes them from the cards, which hold the change."""
+    if not isinstance(due, dict):
+        return
+    text = due.get("transcript")
+    if isinstance(text, str) and text:
+        try:
+            added = _transcript_complete(text)
+        except OSError as e:
+            _error("transcriptfail", step="recover", reason=e.strerror or type(e).__name__)
+        else:
+            if added:
+                _warning("rowsrecovered", file="transcript", rows=added)
+    rows = due.get("history")
+    if board_db is not None and isinstance(rows, list) and rows and all(isinstance(r, dict) for r in rows):
+        try:
+            db = _history_db()
+            mark = board_db.get_meta(db, "backfill")
+            try:
+                filled = json.loads(mark).get("rev") if mark is not None else None
+            except (ValueError, AttributeError):
+                filled = None
+            if mark is None or (isinstance(filled, int) and isinstance(rev, int) and filled >= rev):
+                pass   # the fill makes them, or made them, from the cards
+            # one transaction wrote them all or none, so the first says which
+            elif not board_db.holds(db, rows[0]):
+                _history_write(rows)
+                _warning("rowsrecovered", file="history", rows=len(rows))
+        except Exception as e:
+            _error("historyfail", step="recover", reason=getattr(e, "strerror", None) or type(e).__name__)
 
 
 def _side_effect_failure(kind: str, box: str = "", **fields) -> None:
@@ -5547,12 +5728,13 @@ def _side_effect_failure(kind: str, box: str = "", **fields) -> None:
         pass
 
 
-def _commit_side_effects() -> None:
+def _commit_side_effects(encoded: str | None = None) -> None:
     """After a successful rename: append the queued transcript rows in one
     open, write their log lines, and start the pushes. The state is already
     installed, so a transcript that cannot be appended is written down as its
     own failure and never fails the save; the state stays the source of truth
-    and the transcript is the record that follows it."""
+    and the transcript is the record that follows it. encoded is the rows as
+    _save encoded them for its file (ROWS_DUE); None encodes them here."""
     global _transcript_due, _push_due, _magic_sweep_due, _history_due, _rule_woke
     due, _transcript_due = _transcript_due, []
     pushes, _push_due = _push_due, []
@@ -5562,10 +5744,16 @@ def _commit_side_effects() -> None:
         try:
             # Encode the batch before opening the file. A malformed internal
             # event then appends none of the batch instead of a prefix of it.
-            encoded = "".join(json.dumps(event) + "\n"
-                              for event, _kind, _box, _chars, _fields in due)
+            if encoded is None:
+                encoded = "".join(json.dumps(event) + "\n"
+                                  for event, _kind, _box, _chars, _fields in due)
             with open(TRANSCRIPT_PATH, "a", opener=_private_opener) as f:
                 f.write(encoded)
+                # handed to the drive before the next save, whose full flush
+                # ahead of its rename makes these rows lasting before its file
+                # stops carrying them (ROWS_DUE)
+                f.flush()
+                os.fsync(f.fileno())
         except Exception as e:
             _side_effect_failure("transcriptfail", rows=len(due),
                                  reason=getattr(e, "strerror", None) or type(e).__name__)
@@ -5633,6 +5821,7 @@ def _restore_last_durable() -> None:
     _discard_side_effects()
     if _last_durable is not None:
         restored = json.loads(_last_durable)
+        restored.pop(ROWS_DUE, None)   # the file's own, never memory's
         _state.clear()
         _state.update(restored)
         _sync_lane_registries()
@@ -5691,7 +5880,18 @@ def _save() -> None:
     _rules_match()   # the events this stretch made ready the rules that wait on them, in this same write
     _state["rev"] = int(_state.get("rev", 0)) + 1
     _green_track()   # a card that turned green or stopped with this change is dated in the same save
-    payload = json.dumps(_state, indent=1)
+    # this save's rows ride in its own file, so a stop after the rename and
+    # before they are written leaves them for the next start (ROWS_DUE)
+    try:
+        encoded = "".join(json.dumps(event) + "\n" for event, _kind, _box, _chars, _fields in _transcript_due)
+    except Exception:
+        encoded = None   # written down as a transcript failure once the save lands, as before
+    carried = {}
+    if encoded:
+        carried["transcript"] = encoded
+    if _history_due:
+        carried["history"] = list(_history_due)
+    payload = json.dumps({**_state, ROWS_DUE: carried} if carried else _state, indent=1)
     tmp = STATE_PATH.with_suffix(".tmp")
     try:
         with open(tmp, "w", opener=_private_opener) as f:
@@ -5725,7 +5925,7 @@ def _save() -> None:
     except OSError as e:
         _side_effect_failure("syncfail", step="folder",
                              reason=e.strerror or type(e).__name__)
-    _commit_side_effects()
+    _commit_side_effects(encoded)
 
 
 def _log(kind: str, box: str, text: str, log_fields: dict | None = None,
@@ -5824,7 +6024,8 @@ def _mark_box_done(box: dict) -> str:
     box["docked"] = False
     box["parked"] = False
     box["testing"] = False   # a closed card is not awaiting a test
-    box.pop("settled", None)   # nor is it a settled question
+    box.pop("settled", None)   # nor is it settled, or about to be
+    box.pop("settle_after", None)
     box.pop("pinned_ts", None)   # a card put away leaves the pinned strip for good
     _end_asks(box)   # a question card put away is no longer nested (see question cards)
     _stamp_rest(box, time.time())
@@ -6006,18 +6207,32 @@ def _section_name(card: dict) -> str:
 # card stepped in under the card it asks about while both are in Doing. Nothing
 # else reads the time, and /links, /links/all and the graph are unchanged.
 #
-# settled question cards. A question card that stays yellow after the person has
-# answered it elsewhere (on the working card, say) lifts its group to the top of
-# Doing for nothing, since the board cannot see the answer. The lane's agent
-# says so (POST /settle): the card keeps box["settled"], {ts, agent, was}, the
-# time, the agent and where the card stood (was: yours or rest), and moves to rest
-# with the ball on the agent's side, so everything that reads the card's turn
-# (the colour, the order of Doing, the counts, the dot on a project, the phone's
-# push) reads it as not the person's turn, with nothing new to teach any of them.
-# The readings add settled: ts on the card, which the pages draw white and short
-# (the question card's own row, stepped in). The mark is the agent's to give and
-# the person's words, any reply and Done end it (_unsettle, and a pop where a send,
+# settled cards. A card whose last reply leaves the person nothing to do there
+# sits yellow and lifts its place in Doing for nothing: the board cannot tell
+# that a reply needs nothing, and a question card the person answered on the
+# working card keeps waiting on an answer that is in. The lane's agent says so
+# (POST /settle, or settle=1 on a reply it posts itself): the card keeps
+# box["settled"], {ts, agent, was}, the time, the agent and where the card stood
+# (was: yours or rest), and moves to rest with the ball on the agent's side, so
+# everything that reads the card's turn (the colour, the order of Doing, the
+# counts, the dot on a project) reads it as not the person's turn, with nothing
+# new to teach any of them. The readings add settled: ts on the card, which the
+# pages draw white and short, in its own run in Doing above the cards being
+# worked on. The mark is the agent's to give; the person's words, any reply that
+# does not carry its own mark and Done end it (_unsettle, and a pop where a send,
 # a reply or Done sets the state itself); POST /unsettle takes it back.
+#
+# A card's own last reply is posted after the agent's turn ends, usually by the
+# operator, and any reply ends the mark, so a call made during the turn is held:
+# a card that is green, held by the lane's claim or has an agent turn open on it
+# keeps box["settle_after"], {ts, agent}, and the mark lands as the card turns
+# to the person (_turn_to_you), with the reply or when the work on the card ends
+# (_settle_held). A reply that needs the person (doing=1, report=) ends the held
+# mark and lands yellow. A settled reply still reaches the person like any
+# reply: _turn_to_you stamps the turn, rings a sound the card asked for and
+# queues the phone's push (_settled_reply_notifies decides that last one; the
+# Mac's chime reads the turn's time as it does for every reply), and the
+# card.settled rule event still comes (_answer_in).
 LINK_KINDS = ("continues", "split", "merge")
 
 
@@ -6029,19 +6244,20 @@ def _settled_mark(card: dict) -> dict | None:
 
 
 def _settled_now(card: dict) -> dict | None:
-    """The mark, while it counts: the card is at rest and no work holds it. The
-    pages read a settled card as one that waits on nobody (the machine's own
-    state, rest), so a card that has moved on, to a message waiting or work, shows
-    nothing even if a mark was left behind. Caller holds _lock."""
+    """The mark, while it counts: the card is at rest and no work holds it and
+    nothing waits for its agent. The pages read a settled card as one that waits
+    on nobody (the machine's own state, rest), so a card that has moved on, to a
+    message or a reminder waiting, or to work, shows nothing even if a mark was
+    left behind. Caller holds _lock."""
     mark = _settled_mark(card)
-    if mark is None or card.get("done") or card.get("state") != "rest" or _green_now(card):
+    if mark is None or card.get("done") or card.get("state") != "rest" or _green_now(card) or _waiting(card):
         return None
     return mark
 
 
 def _settled_reading(card: dict) -> dict:
-    """{settled: ts} for a settled question card, nothing for every other card, so
-    a card reads as it always did. Caller holds _lock."""
+    """{settled: ts} for a settled card, nothing for every other card, so a card
+    reads as it always did. Caller holds _lock."""
     mark = _settled_now(card)
     return {"settled": mark["ts"]} if mark else {}
 
@@ -6054,16 +6270,76 @@ def _settled_row(card: dict) -> dict:
 
 
 def _unsettle(card: dict) -> bool:
-    """Take a card's mark off and give the card back to the person as it stood
-    before (a card that was waiting on them is yellow again), unless something
-    has moved it on since. True when a mark was there. Caller holds _lock and
-    saves."""
+    """Take a card's mark and a held one (settle_after) off and give the card
+    back to the person as it stood before (a card that was waiting on them is
+    yellow again), unless something has moved it on since. True when either was
+    there. Caller holds _lock and saves."""
+    held = card.pop("settle_after", None) is not None
     mark = card.pop("settled", None)
     if not isinstance(mark, dict):
-        return mark is not None
+        return mark is not None or held
     if mark.get("was") == "yours" and card.get("state") == "rest" and card.get("ball") == "me":
         card["ball"] = "you"
         card["state"] = _rest(card)
+    return True
+
+
+def _turn_open(card: dict) -> bool:
+    """An agent turn is open on the card by the lane's operator's latest list
+    (the turns it told in POST /live-work). An operator that tells none (older
+    than 51) leaves every card without one. Caller holds _lock."""
+    lane = card.get("project", "facilitator")
+    return card["id"] in ((_live_work.get(lane) or {}).get("turns") or ())
+
+
+def _settled_was_yours(card: dict) -> bool:
+    """The card is settled as it stands and stood as the person's turn before it
+    was: an answer is in on it, though it waits on nobody now. Caller holds
+    _lock."""
+    mark = _settled_now(card)
+    return mark is not None and mark.get("was") == "yours"
+
+
+def _answer_in(card: dict) -> bool:
+    """The card's newest word is the agent's reply and nobody holds it: the
+    person's turn, which a settled card is too for what the board makes of the
+    answer (the card.settled rule event, a sound a rule left on the card), though
+    it waits on nobody. Caller holds _lock."""
+    return _shown(card) == "yours" or _settled_was_yours(card)
+
+
+def _settled_reply_notifies(card: dict) -> bool:
+    """Whether a reply that lands settled still tells the person's phone, as any
+    reply does. The person chose this on Nov 23: a settled reply reaches them
+    like any other, and only its colour, the counts of cards waiting on them and
+    its place in Doing change. Change this one answer to quiet them (nothing
+    else on the board decides it); the Mac's chime follows the card's turn time
+    (chimeWatch, 5-board.ts) and the unread marks follow the card's reading
+    (settledShown, card-logic.ts), which a quiet choice would skip there too."""
+    return True
+
+
+def _settle_held(card: dict) -> bool:
+    """A held mark (settle_after) once no work and no turn holds the card and
+    its reply never came to carry it (the turn ended with nothing posted, or the
+    card's work ended with no reply deferred): the mark lands on the card as it
+    stands when it still reads as the person's or at rest with nothing waiting,
+    and is let go otherwise. One still held by work or a turn waits. True when
+    the card changed. Caller holds _lock and saves."""
+    held = card.get("settle_after")
+    if held is None or _green_now(card) or _turn_open(card):
+        return False
+    del card["settle_after"]
+    name = held.get("agent", "") if isinstance(held, dict) else ""
+    if (isinstance(held, dict) and not card.get("done") and not card.get("testing")
+            and card.get("state") in ("yours", "rest") and not _waiting(card)):
+        was = "yours" if card.get("state") == "yours" else "rest"
+        card["settled"] = {"ts": time.time(), "agent": name, "was": was}
+        card["ball"] = "me"
+        card["state"] = "rest"
+        _log("settle", card["id"], "", log_fields={"was": was, "via": "end"}, agent=name, was=was, via="end")
+    else:
+        _log("unsettle", card["id"], "", log_fields={"via": "end"}, agent=name, held=True, via="end")
     return True
 
 
@@ -7633,7 +7909,7 @@ def _await_reader_test(b: dict) -> bool:
     return b.get("state") == "yours"
 
 
-def _turn_to_you(b: dict) -> None:
+def _turn_to_you(b: dict) -> bool:
     """The one move that makes a card the person's turn. The turn register
     flips, the moment is kept so the phone can tell which card turned last,
     and a push is queued for every phone subscribed. Callers hold _lock and
@@ -7644,20 +7920,46 @@ def _turn_to_you(b: dict) -> None:
     flag, and a deferred turn handed over when its flag drops or expires. A
     progress note never does. A sound the card asks for, once its work is
     marked done, rings here, at this moment (see a sound when a card's work is
-    done)."""
+    done).
+
+    A card carrying a held mark (settle_after, see settled cards) lands settled
+    as the turn comes: the person is told as for any reply (the turn is stamped,
+    the sound rings, the push is queued unless _settled_reply_notifies says
+    not) and the ball goes to the agent's side, so the callers' state move
+    (_rest) puts the card at rest. Words of the person's waiting for the agent
+    let it go instead: the card turns yellow as it always did. True when the
+    card landed settled; the caller writes its row (_settled_row_log) once the
+    reply's own is written."""
+    held = b.pop("settle_after", None)
     b["ball"] = "you"
     b["turn_ts"] = time.time()
     _sound_ring(b, b["turn_ts"])
-    if _state.get("push_subs"):
+    lands = (isinstance(held, dict) and not b.get("done") and not b.get("testing") and not _waiting(b))
+    if lands:
+        b["settled"] = {"ts": b["turn_ts"], "agent": held.get("agent", ""), "was": "yours"}
+        b["ball"] = "me"
+    if _state.get("push_subs") and (not lands or _settled_reply_notifies(b)):
         _push_due.append(b["id"])
+    return lands
+
+
+def _settled_row_log(b: dict, via: str) -> None:
+    """The row for a mark that landed with a turn (_turn_to_you). Caller holds
+    _lock and saves."""
+    mark = b.get("settled") or {}
+    _log("settle", b["id"], "", log_fields={"was": "yours", "via": via}, agent=mark.get("agent", ""),
+         was="yours", via=via)
 
 
 def _handover(b: dict) -> None:
     """A deferred card leaving green: the reply recorded under the flag is
-    finally waiting on the reader, so the turn register flips as the state moves."""
+    finally waiting on the reader, so the turn register flips as the state moves
+    (and a mark held on the card lands, _turn_to_you)."""
     if b["state"] == "deferred":
-        _turn_to_you(b)
+        landed = _turn_to_you(b)
         _log("handover", b["id"], "working flag down, deferred turn handed over")
+        if landed:
+            _settled_row_log(b, "handover")
 
 
 def _note_said(b: dict, answered: list) -> None:
@@ -8089,6 +8391,10 @@ def _sweep(persist: bool = True) -> bool:
     # an empty card off the board, so the cards are walked from a copy
     for b in [b for b in _state["boxes"] if "move_after" in b]:
         moved = _move_after(b) or moved
+    # and a mark an agent held on a card (settle_after) whose reply never came
+    # to carry it, once nothing runs on the card (_settle_held)
+    for b in [b for b in _state["boxes"] if "settle_after" in b]:
+        moved = _settle_held(b) or moved
     if moved and persist:
         _save()
     return moved
@@ -8404,8 +8710,9 @@ def _push_turn(bid: str) -> None:
     with _lock:
         subs = list(_state.get("push_subs", []))
         card = _box(bid) or {}
-        if card and _settled_now(card):
-            return   # settled before the phone was reached: the card waits on nobody
+        mark = _settled_now(card) if card else None
+        if mark is not None and mark["ts"] > card.get("turn_ts", 0):
+            return   # settled after this turn, before the phone was reached: the card waits on nobody
         title = card.get("title")
     # the words the phone's worker fell back to; iOS now shows the message
     # itself, so the fallback is made here. The worker's trim() also dropped
@@ -10418,6 +10725,18 @@ def _start_card_search() -> None:
 def _get_search(q: Query, _):
     if _card_search is None:
         return 503, {"error": "search is not running on this board"}
+    if q.remote_lane is not None:
+        # a server's key searches its own project's cards on the board: a lane= that names another
+        # is refused, and so is section=bin, as a card in the Bin is everywhere else through the
+        # door; the search runs on that lane alone. lane= and section= are read as card_search
+        # reads them (repeated or comma separated)
+        def asked(name: str) -> list:
+            return [part.strip() for value in q.get(name) or [] for part in value.split(",") if part.strip()]
+        if any(lane != q.remote_lane for lane in asked("lane")):
+            return 403, {"error": "this key is for another project"}
+        if "bin" in asked("section"):
+            return 403, {"error": "the Bin is searched on the Mac alone"}
+        return _card_search.search({**q, "lane": [q.remote_lane]})
     return _card_search.search(q)
 
 
@@ -11024,10 +11343,53 @@ def _post_mkdir(q: Query, _text: str):
     return 200, {"ok": True, "name": name, "path": str(made)}
 
 
+def _card_names_upload(bid: str, fn: str) -> bool:
+    """Whether a message sent on this card names the attachment fn, as the line
+    /uploads/NAME the pages put ahead of the person's words (NAME URL-quoted):
+    one still waiting or a user row of the transcript, which is read outside
+    the lock as _get_thread reads it. Those rows are the person's messages and
+    any an agent on this Mac sent there with /send, which a server's key cannot
+    call. An agent's reply, a note or a reminder names none, so a file name a
+    server's agent only wrote down opens nothing."""
+    def names(text) -> bool:
+        return isinstance(text, str) and any(
+            word.startswith("/uploads/") and unquote(word[len("/uploads/"):]) == fn for word in text.split())
+    with _lock:
+        card = _box(bid)
+        if card is None:
+            return False
+        if any(names(m.get("text")) for m in card.get("pending") or []):
+            return True
+    try:
+        with TRANSCRIPT_PATH.open() as f:
+            for line in f:
+                if "/uploads/" not in line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and e.get("box") == bid and e.get("kind") == "user" and names(e.get("text")):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def _get_upload(q: Query, _):
     fn = q.path[len("/uploads/"):]
     if not fn or "/" in fn or "\\" in fn or fn in (".", ".."):
         return 404, {"error": "not found"}
+    if q.remote_lane is not None:
+        # a server's key opens a file only through a card of its own project whose messages name it
+        # (the gate asked the card's lane before this; this is the second wall). Any other name is
+        # answered as a file that is not there, so the server learns nothing of the board's other files
+        bid = q.one("box")
+        with _lock:
+            if _off_lane(q, bid):
+                return 403, {"error": "this key is for another project"}
+        if not _card_names_upload(bid, fn):
+            return 404, {"error": "not found"}
     for base in (UPLOADS, OLD_UPLOADS):
         p = base / fn
         if p.is_file() and p.resolve().parent == base.resolve() and p.suffix.lower() in UPLOAD_TYPES:
@@ -13141,7 +13503,8 @@ def _post_send(q: Query, text: str):
         # receipt above, so a deduplicated retry of an already-accepted send
         # returns without reaching here and cannot clear a later fresh marker.
         box["testing"] = False
-        box.pop("settled", None)   # a new message ends a question card's settled mark
+        box.pop("settled", None)   # a new message ends a settled mark, and a held one
+        box.pop("settle_after", None)
         box["ball"] = "me"  # the message is sent: the ball is in the agent's court
         # the message queues the card; a live flag keeps its green,
         # and a deferred turn dies here, since the reader has read and
@@ -15542,10 +15905,11 @@ def _sound_louder(*levels) -> str | None:
 
 
 def _sound_turn_now(card: dict) -> bool:
-    """Whether the card is the person's turn as it stands: the ball is theirs,
-    no working flag keeps it green and no lane holds it. A mark that comes now
-    rings at once."""
-    return (card.get("ball", "you") == "you" and not _flag_live(card)
+    """Whether the card is the person's turn as it stands: the ball is theirs
+    (or the card is settled with the answer in, _settled_was_yours: it waits on
+    nobody but the answer is the person's), no working flag keeps it green and
+    no lane holds it. A mark that comes now rings at once."""
+    return ((card.get("ball", "you") == "you" or _settled_was_yours(card)) and not _flag_live(card)
             and card["id"] not in _state["busy"].values())
 
 
@@ -16748,7 +17112,9 @@ def _history_backfill(db) -> int | None:
                              "actor": actor if isinstance(actor, str) and actor else "agent", "text": s["text"],
                              "record": json.dumps(record), "details": json.dumps(said), "source": "backfill"})
     rows.sort(key=lambda row: row["ts"])
-    board_db.record(db, rows, meta={"backfill": json.dumps({"at": time.time(), "events": len(rows)})})
+    # the state it was filled from: the rows a start recovers that came before it are among these (_rows_recover)
+    board_db.record(db, rows, meta={"backfill": json.dumps({"at": time.time(), "events": len(rows),
+                                                            "rev": int(_state.get("rev", 0) or 0)})})
     return len(rows)
 
 
@@ -16880,6 +17246,19 @@ def _post_reply(q: Query, text: str):
             if "alone" in q and q.one("alone") != "1":
                 return 400, {"error": "alone is 1, or left out"}
         alone = q.one("alone") == "1"
+        # settle=1 is the agent's reply landing settled, for a reply that leaves
+        # the person nothing to do on the card (see settled cards). Only the
+        # literal 1 counts and anything else is refused before anything is
+        # stored, as doing is; a reply that needs the person (doing=1, or a
+        # failure's report=) is not settled
+        settle = False
+        if "settle" in q:
+            if q.one("settle") != "1":
+                return 400, {"error": "settle is 1, to have the reply settle the card, or left out"}
+            if "doing" in q or q.one("report"):
+                return 400, {"error": "a reply that needs the person is not settled: leave settle out, or "
+                                      "doing and report"}
+            settle = bool(q.agent)
         # the summary strip is optional as of 20260821: the person had
         # the summary box taken off the card, so nothing displays it and
         # the agent no longer writes one. a ctx that is passed is still
@@ -16920,6 +17299,14 @@ def _post_reply(q: Query, text: str):
                 return 409, {"error": "operation id reused with a different payload"}
             if found == "same":
                 return 200, {**((_rec or {}).get("result") or {"ok": True}), "replayed": True}
+        # a card in Done, or with its ready-to-test corner up, is not settled
+        # either (checked past the receipt above, so a reply sent again lands as
+        # it did the first time)
+        if settle and box.get("done"):
+            return 409, {"error": "the card is done: a card in Done is not settled", "settled": False}
+        if settle and box.get("testing"):
+            return 409, {"error": "its ready-to-test corner is up: lower it with POST /testing?box=ID&v=0 "
+                                  "when nothing is left for the person to try", "settled": False}
         last_values = parse_qs(q.raw, keep_blank_values=True).get("last")
         if last_values is not None and box.get("reply_id", "") != last_values[0]:
             return 409, {"error": "the card has had another reply since", "answered": True}
@@ -17006,7 +17393,7 @@ def _post_reply(q: Query, text: str):
         else:
             box.pop("reply_report", None)
         box["replies"] += 1
-        box.pop("settled", None)   # a reply ends a question card's settled mark: the agent settles it again if it needs to
+        box.pop("settled", None)   # a reply ends a settled mark: the agent settles again if it needs to (settle_after, below, is how)
         # and the count the history arrows walk, which the aggregate above
         # cannot be: it counts progress notes too. The card is showing this
         # reply now, so it is the page you are on rather than one behind you
@@ -17075,10 +17462,20 @@ def _post_reply(q: Query, text: str):
         if answerer:
             box["agent"] = answerer
         _history_answered(box, settled, answerer or "agent")
+        # a reply that needs the person lets go a mark held on the card; settle=1
+        # holds one of its own, and any other reply lets one held land with it,
+        # as the card turns to the person (_turn_to_you) or, under a live flag,
+        # when that work ends (_handover)
+        if keep or report:
+            box.pop("settle_after", None)
+        if settle:
+            box["settle_after"] = {"ts": now, "agent": _agent_cut(q.one("agent")) or answerer or ""}
+        asked_settle = "settle_after" in box
+        landed = False
         if _flag_live(box):
             box["state"] = "deferred"
         else:
-            _turn_to_you(box)
+            landed = _turn_to_you(box)
             box["state"] = _rest(box)
         # the row carries the same three facts, so an older page of the history
         # states what it answered and when it was completed exactly as the card
@@ -17093,6 +17490,8 @@ def _post_reply(q: Query, text: str):
              **({"agent": answerer} if answerer else {}),
              **({"reply_refs": refs} if refs else {}),
              **({"reply_steps": {"alone": alone, "steps": [dict(s) for s in taken_steps]}} if taken_steps else {}))
+        if landed:
+            _settled_row_log(box, "reply")
         # the reply ended the claim: a move the agent held on the card is made
         # now, when no working flag keeps the card green, unless the agent
         # brought the card back to Doing. The section the card stands in is read
@@ -17119,6 +17518,14 @@ def _post_reply(q: Query, text: str):
             answer["doing"] = True
         elif filed:
             answer["filed"] = filed
+        # a reply that asked to be settled, or one that lets a held mark land, says
+        # how that went: settled, held until the card's work ends, or not (words wait)
+        if landed:
+            answer["settled"] = True
+        elif "settle_after" in box:
+            answer["settled"] = "held"
+        elif asked_settle:
+            answer["settled"] = False
         if op:
             _op_commit(op, fp, "reply", bid, answer)
         _save()
@@ -17172,6 +17579,7 @@ def _post_release(q: Query, text: str):
         _last_wait[lane] = time.time()   # the lane's agent is alive, as a reply shows
         _log("release", bid, "")
         _move_after(box)   # the turn ended with no answer: a move it asked for is made
+        _settle_held(box)   # and a mark it held lands, once no turn is open on the card
         _op_here()
         _save()
         return 200, {"ok": True}
@@ -17373,8 +17781,8 @@ def _post_doing(q: Query, text: str):
     (move_after) is let go, and a card in Done, Docked or Deferred, where the
     person put it, comes back to Doing the way their own routes take it out
     (_to_doing). Under the claim or after the answer, with or without a reply:
-    the one call that works on a server too, where /done and /dock are not the
-    agent's. A page asks 403, since a page has the sun and the moves back; a
+    the move back, where /done and /dock send a card away, on a server as on
+    the Mac. A page asks 403, since a page has the sun and the moves back; a
     card not on the board is 400. Answers {ok, doing: true, sections}; a card
     already in Doing with nothing held changes nothing and says the same."""
     if not q.agent:
@@ -17489,7 +17897,8 @@ def _settle_checks(lane: str, before: dict | None, now: dict, events: list) -> b
     work running or its turns, or that a turn or worker of the operator's
     events ended on, is checked once the sweep has run. It settles when it is
     the person's turn (its newest thing is the agent's reply, no claim holds
-    it and no flag), nothing runs on it by this picture, no worker of it was
+    it and no flag; a card its agent has settled counts, _answer_in), nothing
+    runs on it by this picture, no worker of it was
     stopped or cut off since its agent last took a turn (_unsettled), and it has not settled
     at this turn already. Never for the first picture of a lane after the
     board starts (nothing is known to have stopped), nor for one of a new run
@@ -17504,7 +17913,7 @@ def _settle_checks(lane: str, before: dict | None, now: dict, events: list) -> b
         card = _box(bid)
         if card is None or card.get("project", "facilitator") != lane or bid in now["cards"] or bid in now["turns"]:
             continue
-        if _shown(card) != "yours" or _green_now(card) or bid in _unsettled:
+        if not _answer_in(card) or _green_now(card) or bid in _unsettled:
             continue
         turn = card.get("turn_ts", 0)
         if _settled_ts.get(bid) == turn:
@@ -17600,6 +18009,46 @@ def _post_live_work(q: Query, text: str):
         return 200, {"ok": True, "cards": sorted(taken)}
 
 
+def _worker_card_fields(q: Query):
+    """What the agent's calls to /worker-card and /worker-card/move both name,
+    read the same way: (a refusal, None) or (None, (project, card id, agent's
+    name)). Only the lane's agent asks; a page is refused."""
+    if not q.agent:
+        return (403, {"error": AGENT_ONLY}), None
+    project = q.one("project")
+    if not project:
+        return (400, {"error": "name your project with project=YOURLANE"}), None
+    if project not in LANES:
+        return (400, {"error": f"there is no project {project} on this board"}), None
+    bid = q.one("box")
+    if not bid:
+        return (400, {"error": "name the card the subagent is for with box=ID"}), None
+    name = _agent_cut(q.one("agent"))
+    if not name:
+        return (400, {"error": "name yourself with agent=, the code name the operator gave you"}), None
+    return None, (project, bid, name)
+
+
+def _worker_card_refused(project: str, bid: str, name: str):
+    """A refusal, in plain words, of the card a subagent is to be tied to or a
+    worker moved to, or None when it may be: the card is on the board and not
+    in the Bin, is of the named project, and the name is the lane's agent's
+    (when its listen call has named one). Callers hold _lock."""
+    box = _box(bid)
+    if box is None:
+        return 400, {"error": f"there is no card {bid} on the board: name a card of your own project that is "
+                              "not in the Bin"}
+    of = box.get("project", "facilitator")
+    if of != project:
+        return 403, {"error": f"card {bid} belongs to project {of}, not {project}: a subagent can be tied only "
+                              "to a card of your own project"}
+    known = _lane_agent(project)
+    if known and known != name:
+        return 403, {"error": f"{name} is not this project's agent, which is {known}: name yourself with the "
+                              "code name the operator gave you. A worker does not make this call."}
+    return None
+
+
 def _post_worker_card(q: Query, text: str):
     """The lane's agent names the card the next subagent it starts is for (the
     runbook's call, made in the agent's own turn right before it starts one):
@@ -17612,34 +18061,60 @@ def _post_worker_card(q: Query, text: str):
     card of another project than the one named; a name other than the lane's
     agent's, when its listen call has named one (a worker's own call, an old
     conversation's)."""
-    if not q.agent:
-        return 403, {"error": AGENT_ONLY}
-    project = q.one("project")
-    if not project:
-        return 400, {"error": "name your project with project=YOURLANE"}
-    if project not in LANES:
-        return 400, {"error": f"there is no project {project} on this board"}
-    bid = q.one("box")
-    if not bid:
-        return 400, {"error": "name the card the subagent is for with box=ID"}
-    name = _agent_cut(q.one("agent"))
-    if not name:
-        return 400, {"error": "name yourself with agent=, the code name the operator gave you"}
+    bad, fields = _worker_card_fields(q)
+    if bad:
+        return bad
+    project, bid, name = fields
     with _lock:
-        box = _box(bid)
-        if box is None:
-            return 400, {"error": f"there is no card {bid} on the board: name a card of your own project that is "
-                                  "not in the Bin"}
-        of = box.get("project", "facilitator")
-        if of != project:
-            return 403, {"error": f"card {bid} belongs to project {of}, not {project}: a subagent can be tied only "
-                                  "to a card of your own project"}
-        known = _lane_agent(project)
-        if known and known != name:
-            return 403, {"error": f"{name} is not this project's agent, which is {known}: name yourself with the "
-                                  "code name the operator gave you. A worker does not make this call."}
+        bad = _worker_card_refused(project, bid, name)
+        if bad:
+            return bad
         _worker_cards[(project, name)] = bid
         return 200, {"ok": True, "box": bid}
+
+
+WORKER_ID_MAX = 300     # the characters of a running worker's ID or path a call may name
+
+
+def _post_worker_card_move(q: Query, text: str):
+    """The lane's agent moves a worker that runs now to another card, or makes
+    it count for both its cards: the agent only says which card the work
+    belongs to, and the lane's operator, which keeps the record of that, is
+    asked (operator_link.Remote.move_worker, the board's question to the
+    operator of the lane's machine) and answers whether it did: it alone
+    decides from its record which cards are green. The card is checked as
+    /worker-card checks it (the same refusals); the operator's own refusals
+    come on in its words: a worker it does not know, one that ended, one of
+    another agent, an operator older than this question, or none connected.
+    Nothing is kept on the board, saved or posted, and no card changes here:
+    the green follows from the operator's next list of cards with work
+    running. Not a state endpoint: the board's lock is not held while the
+    operator is asked, a few seconds at most. Answers {"ok": true, "box": ID,
+    "worker": WORKER, "also": bool, "from": the card it was on or null,
+    "unchanged": true only when nothing needed to move}."""
+    bad, fields = _worker_card_fields(q)
+    if bad:
+        return bad
+    project, bid, name = fields
+    worker = q.one("worker").strip()
+    if not worker or len(worker) > WORKER_ID_MAX:
+        return 400, {"error": "name the running worker with worker=ID: the agent ID of a Claude Code worker, the "
+                              "path of a Codex subagent"}
+    also = q.one("also", "0")
+    if also not in ("0", "1"):
+        return 400, {"error": "also is 1 to make the worker count for both its cards, and left out otherwise"}
+    with _lock:
+        bad = _worker_card_refused(project, bid, name)
+        if bad:
+            return bad
+        server = _lane_server(project)
+    remote = _remote
+    if remote is None:
+        return 400, {"error": "this board keeps no operator, so no worker can be moved"}
+    status, said = remote.move_worker(server, project, name, worker, bid, also == "1")
+    if status != 200:
+        return status, said
+    return 200, {"ok": True, "box": bid, "worker": worker, "also": also == "1", **said}
 
 
 def _post_worker_card_take(q: Query, text: str):
@@ -17726,7 +18201,7 @@ def _settle_card(q: Query):
         return None, "", (403, {"error": AGENT_ONLY})
     bid = q.one("box")
     if not bid:
-        return None, "", (400, {"error": "name the question card: box=ID"})
+        return None, "", (400, {"error": "name the card: box=ID"})
     card = _box(bid)
     if card is None:
         return None, "", (400, {"error": f"no card {bid} on the board"})
@@ -17734,7 +18209,7 @@ def _settle_card(q: Query):
     given = q.one("project")
     if given and given != lane:
         return None, "", (403, {"error": f"card {bid} belongs to project {lane}, not {given}: an agent "
-                                         "settles only the question cards of its own project"})
+                                         "settles only the cards of its own project"})
     name = _agent_cut(q.one("agent"))
     known = _lane_agent(lane)
     if known and name and known != name:
@@ -17744,13 +18219,16 @@ def _settle_card(q: Query):
 
 
 def _post_settle(q: Query, text: str):
-    # A question card (asks for::) marked settled by its lane's agent once the
-    # person's answer is in, wherever they gave it (see settled question cards).
-    # The card moves to rest, so it is not the person's turn for any page or count,
-    # and keeps {ts, agent, was} so /unsettle can give it back. Refused unless
-    # the card is a question card that waits on the person (yellow, or already at
-    # rest) with nothing of theirs unanswered; one already settled is left as it
-    # stands, with its own time and agent. No reply is added and no claim taken.
+    # A card marked settled by its lane's agent once its last reply leaves the
+    # person nothing to do there (see settled cards). The card moves to rest, so
+    # it is not the person's turn for any page or count, and keeps {ts, agent,
+    # was} so /unsettle can give it back. A card the agent has answered, whose
+    # last word is its own (yellow, or already at rest), is settled at once; one
+    # already settled is left as it stands, with its own time and agent. A card
+    # that is green, held by the lane's claim or has an agent turn open on it is
+    # not settled now, since the turn's reply, posted after, would end the mark:
+    # it is held (settle_after) and lands with that reply (_turn_to_you), or
+    # when the work ends (_settle_held). No reply is added and no claim taken.
     with _lock:
         card, name, refused = _settle_card(q)
         if refused:
@@ -17759,15 +18237,30 @@ def _post_settle(q: Query, text: str):
         if _settled_now(card):
             return 200, {"ok": True, "settled": True, "id": bid, "unchanged": True}
         if card.get("done"):
-            return 409, {"error": "the card is done: only a question card in Doing is settled", "settled": False}
-        if not _asks_reading(card):
-            return 409, {"error": "the card is not a question card: only a card that asks about another card "
-                                  "(asks for:: in its first reply) is settled", "settled": False}
-        if _green_now(card) or _waiting(card) or card.get("state") not in ("yours", "rest"):
+            return 409, {"error": "the card is done: a card in Done is not settled", "settled": False}
+        if card.get("testing"):
+            return 409, {"error": "its ready-to-test corner is up: lower it with POST /testing?box=ID&v=0 "
+                                  "when nothing is left for the person to try", "settled": False}
+        if _green_now(card) or _turn_open(card):
+            if "settle_after" in card:
+                return 200, {"ok": True, "settled": "held", "id": bid, "unchanged": True}
+            now = time.time()
+            card["settle_after"] = {"ts": now, "agent": name}
+            _log("settle", bid, "", log_fields={"held": True}, agent=name, held=True)
+            _op_here()
+            _save()
+            ends = "its work ends" if _flag_live(card) else "your answer is posted"
+            return 200, {"ok": True, "settled": "held", "id": bid,
+                         "note": f"the card is settled when {ends}"}
+        if card.get("state") == "new":
+            return 409, {"error": "nobody has answered the card yet: it is settled with the reply that answers "
+                                  "it (settle=1 on /reply)", "settled": False}
+        if _waiting(card) or card.get("state") not in ("yours", "rest"):
             return 409, {"error": "the card does not wait on the person: words of theirs, work or your own "
                                   "reply is still to come on it", "settled": False}
         now = time.time()
         was = "yours" if card.get("state") == "yours" else "rest"
+        card.pop("settle_after", None)
         card["settled"] = {"ts": now, "agent": name, "was": was}
         card["ball"] = "me"
         card["state"] = "rest"
@@ -17778,14 +18271,15 @@ def _post_settle(q: Query, text: str):
 
 
 def _post_unsettle(q: Query, text: str):
-    # The mark taken off: the card waits on the person again as it did when it
-    # was settled. A card with no mark is answered as already not settled.
+    # The mark taken off, or one held on the card: the card waits on the person
+    # again as it did when it was settled. A card with neither is answered as
+    # already not settled.
     with _lock:
         card, name, refused = _settle_card(q)
         if refused:
             return refused
         bid = card["id"]
-        if _settled_mark(card) is None and "settled" not in card:
+        if _settled_mark(card) is None and "settled" not in card and "settle_after" not in card:
             return 200, {"ok": True, "settled": False, "id": bid, "unchanged": True}
         _unsettle(card)   # a mark damaged on disk goes with the call
         _log("unsettle", bid, "", agent=name)
@@ -18015,9 +18509,20 @@ def _post_context(q: Query, text: str):
         return 200, {"ok": True}
 
 
+def _off_lane(q: Query, *ids: str) -> bool:
+    """Whether the request came through a server's agent door and any of these
+    cards is not on that key's project: a card of another, the Mac's, one in
+    the Bin or on none. The gate asks the same before the route runs; this is
+    the second wall. Caller holds _lock."""
+    if q.remote_lane is None:
+        return False
+    return any((card := _box(bid)) is None or card.get("project", "facilitator") != q.remote_lane for bid in ids)
+
+
 def _post_link(q: Query, text: str):
     # one card linked to a card it is related to, by id (see _card_links). the
-    # same link made again is the one already kept, answered as it stands
+    # same link made again is the one already kept, answered as it stands. A
+    # server's key links two cards of its own project and no others
     src, dst = q.one("from"), q.one("to")
     agent = _agent_cut(q.one("agent"))
     if not src or not dst:
@@ -18025,6 +18530,8 @@ def _post_link(q: Query, text: str):
     if src == dst:
         return 400, {"error": "a card cannot link to itself"}
     with _lock:
+        if _off_lane(q, src, dst):
+            return 403, {"error": "this key is for another project"}
         for bid in (src, dst):
             if _box(bid) is None:
                 return 400, {"error": f"no card {bid} on the board"}
@@ -18039,12 +18546,15 @@ def _post_link(q: Query, text: str):
 
 
 def _post_unlink(q: Query, text: str):
-    # a link taken away; one that is not there is answered as already gone
+    # a link taken away; one that is not there is answered as already gone. A
+    # server's key takes away a link between two cards of its own project alone
     src, dst = q.one("from"), q.one("to")
     agent = _agent_cut(q.one("agent"))
     if not src or not dst:
         return 400, {"error": "name both cards: from=ID&to=ID"}
     with _lock:
+        if _off_lane(q, src, dst):
+            return 403, {"error": "this key is for another project"}
         card = _box(src)
         if card is None:
             return 400, {"error": f"no card {src} on the board"}
@@ -18062,12 +18572,20 @@ def _get_links(q: Query, _):
     """One card's links both ways: the cards it links to and the cards linking
     to it, each oldest link first, with the other card's title and section as
     they are now, and the link's kind (LINK_KINDS) on each that has one. A card
-    in the Bin is in neither list until it is restored."""
+    in the Bin is in neither list until it is restored. A server's key reads the
+    links of a card of its own project, and each list holds that project's cards
+    alone: a card of another, a Mac card linked to this one by id included, is
+    in neither."""
     bid = q.one("box")
     with _lock:
+        if _off_lane(q, bid):
+            return 403, {"error": "this key is for another project"}
         card = _box(bid)
         if card is None:
             return 400, {"error": f"no card {bid} on the board"}
+
+        def mine(other: dict) -> bool:
+            return q.remote_lane is None or other.get("project", "facilitator") == q.remote_lane
 
         def row(other: dict, link: dict) -> dict:
             ts, kind = link.get("ts", 0), _link_kind(link)
@@ -18079,9 +18597,9 @@ def _get_links(q: Query, _):
         links = []
         for link in _card_links(card):
             other = _box(link["to"])
-            if other is not None:
+            if other is not None and mine(other):
                 links.append(row(other, link))
-        back = sorted((row(other, link) for other in _state["boxes"] if other is not card
+        back = sorted((row(other, link) for other in _state["boxes"] if other is not card and mine(other)
                        for link in _card_links(other) if link["to"] == bid),
                       key=lambda r: r["ts"])
         return 200, {"box": bid, "title": card.get("title", ""),
@@ -18094,11 +18612,14 @@ def _get_links_all(q: Query, _):
     ts, agent} and a kind (LINK_KINDS) where the link has one, and the cards in board order, each with its properties as
     /props reads them, all under the lock. A link with a card in the Bin at
     either end is in no reading, as on /links, and comes back with a restore.
-    now is the board's clock, for the page's today."""
+    now is the board's clock, for the page's today. A server's key reads the
+    links with both ends in its own project and those cards alone."""
     with _lock:
-        board = {card["id"] for card in _state["boxes"]}
+        mine = _state["boxes"] if q.remote_lane is None else [
+            card for card in _state["boxes"] if card.get("project", "facilitator") == q.remote_lane]
+        board = {card["id"] for card in mine}
         links, touched = [], set()
-        for card in _state["boxes"]:
+        for card in mine:
             for link in _card_links(card):
                 if link["to"] not in board:
                     continue
@@ -18109,7 +18630,7 @@ def _get_links_all(q: Query, _):
                               **({"kind": kind} if kind else {})})
                 touched.update((card["id"], link["to"]))
         cards = []
-        for card in _state["boxes"]:
+        for card in mine:
             if card["id"] not in touched:
                 continue
             made, changed = _card_times(card)
@@ -19626,6 +20147,28 @@ def _post_remote_pair_new(q: Query, _text: str):
                  "port": _door.port, "addresses": _door.wait_open(DOOR_OPEN_WAIT), "setup": setup}
 
 
+def _post_remote_update_new(q: Query, _text: str):
+    """What `facilitator remote update --name NAME` prints for the person to run on
+    the server: where the door listens and the SHA-256 of the update program the
+    door hands out, for the line to check it by. No code: the server's operator
+    proves itself with the key it holds. 400 for a name no server has. The answer
+    goes to this Mac alone and holds no key."""
+    if not q.local:
+        return 404, {"error": "not found"}
+    if _remote is None or _door is None:
+        return 400, {"error": "this board has no agent door"}
+    server = _remote.server_named(q.one("name") or "")
+    if server is None:
+        return 400, {"error": "no server is named that: facilitator remote list shows the servers"}
+    try:
+        updater = hashlib.sha256(_remote.updater_program()).hexdigest()
+    except OSError:
+        return 503, {"error": "the update program is missing from the board"}
+    _door.poke()
+    return 200, {"name": server["name"], "port": _door.port, "addresses": _door.wait_open(DOOR_OPEN_WAIT),
+                 "updater": updater}
+
+
 def _post_remote_forget(q: Query, _text: str):
     if not q.local:
         return 404, {"error": "not found"}
@@ -19902,6 +20445,7 @@ def _post_dismiss(q: Query, text: str):  # drop a box's queued messages, unanswe
             _handover(box)
             box["state"] = _rest(box)
         _log("dismiss", bid, f"{n} queued dropped")
+        _settle_held(box)   # a mark held on the card lands or is let go, once no turn is open on it
         _save()
         return 200, {"ok": True, "dropped": n}
 
@@ -22044,9 +22588,11 @@ def _post_update_app(q: Query, _):
 # new pin after an update, a board moved into the app, a download cut short), it
 # downloads it ahead (lanes.Lanes.finish_installs), and no agent of that kind starts
 # until it is there; except that a copy of an agent with an older working copy on disk (a
-# new pin after an update) is told as an update (its item says update: true, operator 56 on), which the
-# pages word "Updating", and no start waits for it: the agents start on the older copy meanwhile, and stay
-# on it if it fails, which the operator does not tell, so a failed update covers nothing (agents.Downloads.report).
+# new pin after an update) is not told at all, and no start waits for it: nothing covers the board
+# while it downloads or when it fails (agents.Downloads.report, and operator_link.setup_of for an
+# operator of 56 or 57, which told it), the agents start on the older copy meanwhile and stay on it
+# if it fails, and the operator downloads it again by itself after a few minutes, and again, until
+# it is there (lanes.Lanes.retry_updates).
 # Each of its polls says how that stands (operator_link.setup_of),
 # and every reading carries it as setup while the operator is connected: {by, the
 # operator's own mark, which a run of an operator that replaced it differs by, run, state:
@@ -23502,6 +24048,8 @@ ROUTES = [
     Route("/working", _state_endpoint(_with_op(_post_working, "working"), "text"), methods=["POST"]),
     Route("/worker-card", _state_endpoint(_with_op(_post_worker_card, "worker-card"), "text"), methods=["POST"]),
     Route("/worker-card/take", _state_endpoint(_with_op(_post_worker_card_take, "worker-card/take"), "text"), methods=["POST"]),
+    # not a state endpoint: it asks the lane's operator and waits, which no hold of the board's lock may
+    Route("/worker-card/move", _endpoint(_with_op(_post_worker_card_move, "worker-card/move"), "text"), methods=["POST"]),
     Route("/live-work", _state_endpoint(_with_op(_post_live_work, "live-work"), "text"), methods=["POST"]),
     Route("/ping", _state_endpoint(_with_op(_post_ping, "ping"), "text"), methods=["POST"]),
     Route("/testing", _state_endpoint(_with_op(_post_testing, "testing"), "text"), methods=["POST"]),
@@ -23526,6 +24074,7 @@ ROUTES = [
     Route("/operator/poll", OperatorPollRoute(), methods=["POST"]),
     Route("/remote/servers", _endpoint(_get_remote_servers), methods=["GET"]),
     Route("/remote/pair/new", _endpoint(_post_remote_pair_new, "text"), methods=["POST"]),
+    Route("/remote/update/new", _endpoint(_post_remote_update_new, "text"), methods=["POST"]),
     Route("/remote/forget", _endpoint(_post_remote_forget, "text"), methods=["POST"]),
     Route("/close", _state_endpoint(_post_close, "text"), methods=["POST"]),
     Route("/delete", _state_endpoint(_post_delete, "text"), methods=["POST"]),
