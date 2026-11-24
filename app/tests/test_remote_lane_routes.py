@@ -13,9 +13,26 @@ test_remote_gate.py has the gate alone, in front of stand-in routes.
   props    /props sets, reads and clears a demo card's branch and status
   thread   /thread answers a demo card's messages, oldest first, the last
            n of them
+  links    /link and /unlink join and part two demo cards, and /links and
+           /links/all read them back both ways; a link the Mac made by id
+           between a Mac card, or a card of another project, and a demo card
+           shows on neither of demo's readings, and stays on the Mac's
+  search   /search runs on demo's cards alone: with lane= naming demo or none
+           it is handed demo, with one that names another lane, even beside
+           demo, or with section=bin, it is 403, and a real index finds no
+           word of another lane's card or of a card in the Bin by any mode;
+           the Mac's own search is handed lane= and section= as it sent them
+  uploads  a file the person attached to a demo card, as an /uploads/NAME line
+           in a message waiting or answered, is served through the door with
+           its bytes and headers when box= is that card; a name that card's
+           messages do not hold (an agent's own words never count), a Mac
+           card's file, another project's file and a file no card names are
+           404, as a file that is not there; the Mac's own GET /uploads/NAME
+           is unchanged
   lanes    each of those on a Mac card, on a card of another project on the
            same server, on a card of another server's project, on a card in
-           the Bin or on none is 403, and the board is left as it was
+           the Bin or on none is 403, and the board is left as it was; so is
+           each route, reached with no gate in front, with a key for demo
   refused  /history, /delete and /discard stay refused through the door, a
            demo card kept
   mac      the Mac's own calls to the same routes answer as they did, every
@@ -31,11 +48,13 @@ import importlib.util
 import json
 import os
 import shutil
+import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = Path(tempfile.mkdtemp(prefix="remote-lane-routes-logs-"))
@@ -63,15 +82,18 @@ PAGE_WRITE = {**PAGE_READ, "origin": f"http://127.0.0.1:{S.PORT}"}
 CURL = {"user-agent": "curl/8.7.1", "accept": "*/*"}
 
 
-def scope_of(method, path, query="", headers=None, server=None):
+def scope_of(method, path, query="", headers=None, server=None, remote=None):
     head = {"host": f"127.0.0.1:{S.PORT}", **(headers or {})}
-    return {"type": "http", "method": method, "path": path, "query_string": query.encode(),
-            "http_version": "1.1", "scheme": "http", "client": ("127.0.0.1", 50000),
-            "server": server or ("127.0.0.1", S.PORT), "root_path": "",
-            "headers": [(k.encode(), v.encode()) for k, v in head.items()]}
+    scope = {"type": "http", "method": method, "path": path, "query_string": query.encode(),
+             "http_version": "1.1", "scheme": "http", "client": ("127.0.0.1", 50000),
+             "server": server or ("127.0.0.1", S.PORT), "root_path": "",
+             "headers": [(k.encode(), v.encode()) for k, v in head.items()]}
+    if remote is not None:
+        scope["facilitator.remote"] = remote   # what the gate adds to a call it lets through
+    return scope
 
 
-async def ask(app, method, path, query="", body=b"", headers=None, server=None):
+async def ask(app, method, path, query="", body=b"", headers=None, server=None, remote=None):
     sent = []
     given = [False]
 
@@ -84,8 +106,10 @@ async def ask(app, method, path, query="", body=b"", headers=None, server=None):
     async def send(message):
         sent.append(message)
 
-    await app(scope_of(method, path, query, headers, server), receive, send)
+    await app(scope_of(method, path, query, headers, server, remote), receive, send)
     status = next((m["status"] for m in sent if m["type"] == "http.response.start"), None)
+    ask.headers = {k.decode().lower(): v.decode() for m in sent if m["type"] == "http.response.start"
+                   for k, v in m.get("headers") or []}   # the last answer's, for a test that reads a file's
     data = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
     try:
         return status, json.loads(data) if data else None
@@ -155,6 +179,14 @@ class Lane(unittest.TestCase):
         headers = {"host": "board", "authorization": "Bearer " + self.key, **CURL}
         body = body.encode() if isinstance(body, str) else body
         return asyncio.run(ask(self.gate, method, path, query, body, headers, server=operator_link.SERVER_MARK))
+
+    def behind(self, method, path, query="", body=b""):
+        """The call the gate let through for demo's key, with no gate in front of
+        the routes: what the route itself answers, the second wall."""
+        body = body.encode() if isinstance(body, str) else body
+        door = {"lane": "demo", "server": "lab", "operator": True}
+        return asyncio.run(ask(self.app, method, path, query, body, {"host": "board", **CURL},
+                               server=operator_link.SERVER_MARK, remote=door))
 
     def mac(self, method, path, query="", body=b""):
         """An agent on the Mac, on the board's own port."""
@@ -411,6 +443,501 @@ class Thread(Lane):
         self.assertEqual(self.page("GET", "/thread", "box=m101")[0], 200)
 
 
+def link_of(rows, bid):
+    return [row for row in rows if row["id"] == bid]
+
+
+class Links(Lane):
+    def link(self, ask, src, dst, path="/link"):
+        return ask("POST", path, f"from={src}&to={dst}&agent=claude")
+
+    def test_two_demo_cards_are_linked_and_read_both_ways(self):
+        status, said = self.link(self.door, "m105", "m106")
+        self.assertEqual((status, said["ok"], said["added"], said["from"], said["to"]), (200, True, True, "m105", "m106"))
+        # the same link again is the one already kept
+        self.assertEqual(self.link(self.door, "m105", "m106")[1]["added"], False)
+        status, said = self.door("GET", "/links", "box=m105")
+        self.assertEqual(status, 200, said)
+        self.assertEqual([(r["id"], r["title"], r["project"], r["section"], r["agent"]) for r in said["links"]],
+                         [("m106", "Sensor wiring", "demo", "doing", "claude")])
+        self.assertEqual(said["backlinks"], [])
+        status, said = self.door("GET", "/links", "box=m106")
+        self.assertEqual((status, [r["id"] for r in said["backlinks"]], said["links"]), (200, ["m105"], []))
+        # the same reading as the Mac's, for a lane whose links are all its own
+        self.assertEqual(self.door("GET", "/links", "box=m105")[1], self.mac("GET", "/links", "box=m105")[1])
+        status, said = self.door("GET", "/links/all")
+        self.assertEqual(status, 200, said)
+        self.assertEqual([(l["from"], l["to"]) for l in said["links"]], [("m105", "m106")])
+        self.assertEqual([c["id"] for c in said["cards"]], ["m105", "m106"])
+        self.assertEqual(said, {**self.mac("GET", "/links/all")[1], "now": said["now"]})
+
+    def test_a_link_is_taken_away_and_one_that_is_not_there_is_already_gone(self):
+        self.link(self.door, "m105", "m106")
+        status, said = self.link(self.door, "m105", "m106", "/unlink")
+        self.assertEqual((status, said), (200, {"ok": True, "removed": True}))
+        self.assertEqual(self.door("GET", "/links", "box=m105")[1]["links"], [])
+        self.assertEqual(self.link(self.door, "m105", "m106", "/unlink")[1], {"ok": True, "removed": False})
+        self.assertEqual(self.door("GET", "/links/all")[1]["links"], [])
+
+    def test_the_boards_own_refusals_still_answer_through_the_door(self):
+        self.assertEqual(self.link(self.door, "m105", "m105")[0], 400)
+        self.assertEqual(self.door("POST", "/link", "from=m105&agent=claude")[0], 403)   # the gate: both cards named
+        self.assertEqual(self.behind("POST", "/link", "from=m105")[0], 400)
+        self.assertEqual(self.behind("POST", "/unlink", "to=m105")[0], 400)
+
+    def test_what_the_mac_linked_to_a_demo_card_by_id_is_hidden_from_the_server(self):
+        self.link(self.door, "m105", "m106")
+        # from the Mac's cards, and from another project of the same server, in both directions
+        for bid in ("m101", "m108"):
+            self.assertEqual(self.link(self.mac, bid, "m105")[0], 200)
+            self.assertEqual(self.link(self.mac, "m105", bid)[0], 200)
+        # an agent of another server's project links its own cards, which the Mac's reading shows
+        self.assertEqual(self.link(self.mac, "m109", "m105")[0], 200)
+        shown = self.door("GET", "/links", "box=m105")[1]
+        self.assertEqual([r["id"] for r in shown["links"]], ["m106"])
+        self.assertEqual(shown["backlinks"], [])
+        self.assertEqual([r["id"] for r in self.door("GET", "/links", "box=m106")[1]["backlinks"]], ["m105"])
+        every = self.door("GET", "/links/all")[1]
+        self.assertEqual([(l["from"], l["to"]) for l in every["links"]], [("m105", "m106")])
+        self.assertEqual([c["id"] for c in every["cards"]], ["m105", "m106"])
+        for title in ("Where we write", "Notes plan", "Crop rows", "m101", "m108", "m109"):
+            self.assertNotIn(title, json.dumps([shown, every, self.door("GET", "/links", "box=m106")[1]]))
+        # all of it is still there on the Mac's own readings
+        mac = self.mac("GET", "/links", "box=m105")[1]
+        self.assertEqual(sorted(r["id"] for r in mac["links"]), ["m101", "m106", "m108"])
+        self.assertEqual(sorted(r["id"] for r in mac["backlinks"]), ["m101", "m108", "m109"])
+        self.assertEqual(len(self.mac("GET", "/links/all")[1]["links"]), 6)
+        self.assertEqual({c["id"] for c in self.mac("GET", "/links/all")[1]["cards"]},
+                         {"m101", "m105", "m106", "m108", "m109"})
+
+    def test_a_link_naming_a_card_that_is_not_the_lanes_is_refused_and_nothing_is_kept(self):
+        # a link the Mac made to the demo card stays when the server asks to take it away
+        self.assertEqual(self.link(self.mac, "m101", "m105")[0], 200)
+        for bid in self.OTHERS:
+            for path in ("/link", "/unlink"):
+                with self.subTest(card=bid, route=path):
+                    self.refused("POST", path, f"from=m105&to={bid}&agent=claude")
+                    self.refused("POST", path, f"from={bid}&to=m105&agent=claude")
+                    self.refused("POST", path, f"from={bid}&to={bid}")
+        for path in ("/link", "/unlink"):
+            self.refused("POST", path, "from=m105&to=m106&to=m101")
+            self.refused("POST", path, "from=m105&from=m101&to=m106")
+            self.refused("POST", path, "from=m105")
+            self.refused("POST", path, "to=m105")
+            self.refused("POST", path, "")
+        self.assertEqual([r["id"] for r in self.mac("GET", "/links", "box=m105")[1]["backlinks"]], ["m101"])
+        self.assertEqual(self.door("GET", "/links", "box=m105")[1]["backlinks"], [])
+
+    def test_a_card_that_is_not_the_lanes_is_not_read(self):
+        self.assertEqual(self.link(self.mac, "m101", "m108")[0], 200)
+        for bid in self.OTHERS:
+            with self.subTest(card=bid):
+                self.refused("GET", "/links", f"box={bid}")
+        self.refused("GET", "/links", "")
+        self.refused("GET", "/links", "box=m105&box=m101")
+
+    def test_a_card_in_the_bin_is_refused(self):
+        self.bin("m110")
+        self.refused("POST", "/link", "from=m105&to=m110&agent=claude")
+        self.refused("POST", "/link", "from=m110&to=m105&agent=claude")
+        self.refused("POST", "/unlink", "from=m105&to=m110")
+        self.refused("GET", "/links", "box=m110")
+
+    def test_the_routes_refuse_a_card_that_is_not_the_lanes_with_no_gate_in_front(self):
+        # the second wall: the routes themselves, handed demo's lane, answer 403 and keep nothing
+        self.assertEqual(self.link(self.mac, "m101", "m105")[0], 200)
+        self.assertEqual(self.link(self.mac, "m108", "m105")[0], 200)
+        before = self.board()
+        for bid in self.OTHERS:
+            with self.subTest(card=bid):
+                for path in ("/link", "/unlink"):
+                    self.assertEqual(self.behind("POST", path, f"from=m105&to={bid}")[0], 403)
+                    self.assertEqual(self.behind("POST", path, f"from={bid}&to=m105")[0], 403)
+                self.assertEqual(self.behind("GET", "/links", f"box={bid}")[0], 403)
+        self.assertEqual(self.behind("GET", "/links", "")[0], 403)
+        self.assertEqual(self.board(), before)
+        # the same calls on demo's own cards answer as through the gate, and hide the others'
+        self.assertEqual(self.behind("POST", "/link", "from=m105&to=m106")[0], 200)
+        shown = self.behind("GET", "/links", "box=m105")[1]
+        self.assertEqual(([r["id"] for r in shown["links"]], shown["backlinks"]), (["m106"], []))
+        every = self.behind("GET", "/links/all")[1]
+        self.assertEqual([(l["from"], l["to"]) for l in every["links"]], [("m105", "m106")])
+        self.assertEqual(self.behind("POST", "/unlink", "from=m105&to=m106")[1]["removed"], True)
+
+    def test_the_mac_links_and_reads_every_lanes_cards_as_before(self):
+        self.assertEqual(self.link(self.mac, "m101", "m108")[0], 200)
+        self.assertEqual(self.link(self.mac, "m105", "m109")[0], 200)
+        self.assertEqual([r["id"] for r in self.mac("GET", "/links", "box=m101")[1]["links"]], ["m108"])
+        self.assertEqual([r["id"] for r in self.mac("GET", "/links", "box=m109")[1]["backlinks"]], ["m105"])
+        every = self.page("GET", "/links/all")[1]
+        self.assertEqual(sorted((l["from"], l["to"]) for l in every["links"]), [("m101", "m108"), ("m105", "m109")])
+        self.assertEqual(self.link(self.mac, "m101", "m108", "/unlink")[1]["removed"], True)
+        self.assertEqual(self.mac("GET", "/links", "box=nope")[0], 400)
+
+
+class Search(Lane):
+    class Stub:
+        """A search index that keeps what it was asked and finds nothing."""
+        def __init__(self):
+            self.asked = []
+
+        def search(self, args):
+            self.asked.append(dict(args))
+            return 200, {"results": [], "total": 0}
+
+        def status(self):
+            return {"ready": True}
+
+    def setUp(self):
+        super().setUp()
+        self.stub = self.Stub()
+        patch = mock.patch.object(S, "_card_search", self.stub)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_search_through_the_door_runs_on_the_lane_alone(self):
+        for query in ("q=wiring", "q=wiring&lane=demo", "q=wiring&lane=demo,demo", "q=wiring&lane=demo&lane=demo",
+                      "q=wiring&lane=+demo+", "q=wiring&lane=", "q=wiring&lane=demo,", "q=wiring&section=done&mode=keyword"):
+            with self.subTest(query=query):
+                self.stub.asked.clear()
+                status, said = self.door("GET", "/search", query)
+                self.assertEqual((status, said), (200, {"results": [], "total": 0}))
+                self.assertEqual(len(self.stub.asked), 1)
+                asked = self.stub.asked[0]
+                self.assertEqual(asked["lane"], ["demo"])
+                self.assertEqual(asked["q"], ["wiring"])
+                self.assertEqual({k: v for k, v in asked.items() if k not in ("lane", "q")},
+                                 {"section": ["done"], "mode": ["keyword"]} if "section" in query else {})
+
+    def test_a_lane_that_is_not_the_keys_is_refused_and_nothing_is_searched(self):
+        for query in ("q=wiring&lane=facilitator", "q=wiring&lane=demo,facilitator", "q=wiring&lane=facilitator,demo",
+                      "q=wiring&lane=demo&lane=notes", "q=wiring&lane=notes", "q=wiring&lane=crops",
+                      "q=wiring&lane=DEMO", "q=wiring&lane=demo2", "lane=notes&lane=demo&lane=demo"):
+            with self.subTest(query=query):
+                status, said = self.door("GET", "/search", query)
+                self.assertEqual((status, said), (403, {"error": "this key is for another project"}))
+        self.assertEqual(self.stub.asked, [])
+
+    def test_the_bin_is_refused_and_nothing_is_searched(self):
+        for query in ("q=wiring&section=bin", "q=wiring&section=doing,bin", "q=wiring&section=done&section=+bin+",
+                      "section=bin", "q=wiring&lane=demo&section=bin"):
+            with self.subTest(query=query):
+                status, said = self.door("GET", "/search", query)
+                self.assertEqual((status, said), (403, {"error": "the Bin is searched on the Mac alone"}))
+                self.assertEqual(self.behind("GET", "/search", query)[0], 403)
+        self.assertEqual(self.stub.asked, [])
+
+    def test_the_search_status_stays_refused(self):
+        self.refused("GET", "/search/status", "")
+        self.assertEqual(self.mac("GET", "/search/status")[0], 200)
+
+    def test_the_routes_refuse_another_lane_with_no_gate_in_front(self):
+        self.assertEqual(self.behind("GET", "/search", "q=wiring&lane=notes")[0], 403)
+        self.assertEqual(self.behind("GET", "/search", "q=wiring&lane=demo,notes")[0], 403)
+        self.assertEqual(self.stub.asked, [])
+        self.assertEqual(self.behind("GET", "/search", "q=wiring&lane=demo")[0], 200)
+        self.assertEqual(self.stub.asked[0]["lane"], ["demo"])
+
+    def test_the_search_that_is_not_running_answers_as_it_did(self):
+        with mock.patch.object(S, "_card_search", None):
+            self.assertEqual(self.door("GET", "/search", "q=wiring")[0], 503)
+            self.assertEqual(self.door("GET", "/search", "q=wiring&lane=notes")[0], 503)
+            self.assertEqual(self.mac("GET", "/search", "q=wiring")[0], 503)
+
+    def test_the_macs_own_search_is_handed_lane_as_it_sent_it(self):
+        self.mac("GET", "/search", "q=wiring&lane=facilitator&lane=notes,demo&section=done")
+        self.page("GET", "/search", "q=wiring")
+        self.mac("GET", "/search", "q=wiring&section=bin")
+        self.assertEqual(self.stub.asked, [{"q": ["wiring"], "lane": ["facilitator", "notes,demo"], "section": ["done"]},
+                                           {"q": ["wiring"]}, {"q": ["wiring"], "section": ["bin"]}])
+        self.assertEqual(self.mac("GET", "/search", "q=x&lane=crops")[0], 200)
+
+
+class SearchIndex(Lane):
+    """The real index, built from the board's cards, behind the same route."""
+
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, str(ROOT))
+        self.addCleanup(sys.path.remove, str(ROOT))
+        try:
+            import card_search
+        except ImportError:
+            self.skipTest("card_search.py is not loadable here")
+        for bid, words in (("m101", "calibration secret of the mac"), ("m105", "calibration of the demo sensor"),
+                           ("m108", "calibration plan of the notes"), ("m109", "calibration of the crop rows")):
+            self.said(bid, words)
+        self.said("m110", "calibration of a demo card that went to the bin")
+        self.bin("m110")
+        index = card_search.Index(self.dir / "search-index.sqlite", S.TRANSCRIPT_PATH, S._search_cards,
+                                  row_text=S._row_reply_full, is_boundary=S._is_reply_schema_boundary)
+        index.open()
+        self.addCleanup(lambda: index._db and index._db.close())
+        index._pass()
+        patch = mock.patch.object(S, "_card_search", index)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def found(self, ask, query):
+        status, said = ask("GET", "/search", query)
+        self.assertEqual(status, 200, said)
+        return sorted({r["card"] for r in said["results"]}), said
+
+    def test_the_mac_finds_every_lanes_cards_and_the_door_finds_the_lanes_alone(self):
+        self.assertEqual(self.found(self.mac, "q=calibration")[0], ["m101", "m105", "m108", "m109"])
+        self.assertEqual(self.found(self.door, "q=calibration")[0], ["m105"])
+
+    def test_every_way_of_searching_stays_on_the_lane(self):
+        for query in ("q=calibration&mode=keyword", "q=calibration&mode=auto", "q=calibration&mode=hybrid",
+                      "q=calibration&prefix=1", "q=calibration&lane=demo", "q=calibration&lane=",
+                      "q=calibration+secret", "q=calibration+of+the", "q=calibration&sort=changed",
+                      "q=calibration&date=message&from=2000-01-01", "q=calibration&date=changed&from=2000-01-01",
+                      "q=calibration&section=doing", "q=calibration&section=doing,docked,deferred,done"):
+            with self.subTest(query=query):
+                found, said = self.found(self.door, query)
+                self.assertEqual(found, ["m105"], said)
+                self.assertEqual({r["lane"] for r in said["results"]}, {"demo"})
+                self.assertNotIn("of the mac", json.dumps(said))
+                self.assertNotIn("went to the bin", json.dumps(said))
+        # the Bin, even the lane's own card there, is the Mac's to search
+        for query in ("q=calibration&section=bin", "q=calibration&section=doing,docked,deferred,done,bin", "section=bin"):
+            self.assertEqual(self.door("GET", "/search", query)[0], 403)
+        self.assertIn("m110", self.found(self.mac, "q=calibration&section=bin")[0])
+
+    def test_a_search_with_no_words_lists_the_lanes_cards_alone(self):
+        found, said = self.found(self.door, "")
+        self.assertEqual(found, ["m105", "m106", "m107"])
+        self.assertEqual(said["total"], 3)
+        self.assertEqual(self.found(self.door, "section=doing&lane=demo")[0], ["m105", "m106", "m107"])
+        self.assertEqual(self.found(self.door, "date=message&from=2000-01-01")[0], ["m105"])
+        every = self.found(self.mac, "")[0]
+        self.assertTrue({"m101", "m102", "m105", "m108", "m109"} <= set(every))
+
+    def test_another_lane_by_name_is_refused_and_the_cards_of_other_lanes_never_come_back(self):
+        for lane in ("facilitator", "notes", "crops", "notes,demo"):
+            self.assertEqual(self.door("GET", "/search", f"q=calibration&lane={lane}")[0], 403)
+        self.assertEqual(self.found(self.door, "q=mac")[0], [])
+        self.assertEqual(self.found(self.door, "q=secret")[0], [])
+
+
+class Uploads(Lane):
+    PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+    WIRING = "1761600000001-wiring.png"          # named in demo card m105's message
+    SPACED = "1761600000002-my plan.png"         # named there as 1761600000002-my%20plan.png
+    DOTS = "1761600000003-caf\u00e9 \u2026.png"     # named there quoted too
+    SECRET = "1761600000004-mac-secret.png"      # named in Mac card m101's message
+    NOTES = "1761600000005-notes-scan.png"       # named in notes card m108's message
+    ORPHAN = "1761600000006-orphan.png"          # named in no message
+    OLD = "1761600000007-older.png"              # in the old folder, named in m105's message
+    CROPS = "1761600000008-rows.png"             # named in crops card m109's message
+    ALL = (WIRING, SPACED, DOTS, SECRET, NOTES, ORPHAN, OLD, CROPS)
+
+    def setUp(self):
+        super().setUp()
+        for base in (S.UPLOADS, S.OLD_UPLOADS):
+            base.mkdir(parents=True, exist_ok=True)
+        for name in self.ALL:
+            (S.OLD_UPLOADS if name == self.OLD else S.UPLOADS).joinpath(name).write_bytes(self.PNG + name.encode())
+
+    def line(self, name):
+        return "/uploads/" + quote(name)
+
+    def attach(self, bid, *names, words="Can you look at this?"):
+        """The person sends a message on the card with these files ahead of their words."""
+        self.said(bid, "\n".join([*(self.line(n) for n in names), words]))
+
+    def get(self, caller, name, query=""):
+        status, said = caller("GET", "/uploads/" + name, query)
+        return status, said, dict(ask.headers)
+
+    def served(self, name, bid="m105"):
+        status, said, heads = self.get(self.door, name, f"box={bid}")
+        self.assertEqual(status, 200, (name, bid, said))
+        self.assertEqual(said, self.PNG + name.encode())
+        return heads
+
+    def gone(self, name, bid="m105", caller=None):
+        """A name the card does not hold answers as a file that is not there."""
+        status, said, _ = self.get(caller or self.door, name, f"box={bid}")
+        self.assertEqual((status, said), (404, {"error": "not found"}), name)
+
+    def test_a_file_a_demo_card_names_is_served_with_its_bytes_and_headers(self):
+        self.attach("m105", self.WIRING)
+        heads = self.served(self.WIRING)
+        self.assertEqual(heads["content-type"], "image/png")
+        self.assertEqual(heads["cache-control"], "no-store")
+        self.assertEqual(heads["x-content-type-options"], "nosniff")
+        self.assertEqual(heads["content-security-policy"], "sandbox")
+        self.assertEqual(heads["content-disposition"], 'inline; filename="wiring.png"')
+        # the Mac's own call for the same file answers the same bytes and headers
+        status, said, mine = self.get(self.page, self.WIRING)
+        self.assertEqual((status, said), (200, self.PNG + self.WIRING.encode()))
+        for name in ("content-type", "cache-control", "x-content-type-options", "content-security-policy",
+                     "content-disposition", "content-length"):
+            self.assertEqual(heads[name], mine[name], name)
+        status, said, heads = self.get(self.door, self.WIRING, "box=m105&download=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(heads["content-disposition"], 'attachment; filename="wiring.png"')
+
+    def test_a_file_in_a_message_still_waiting_is_served(self):
+        self.attach("m105", self.WIRING)
+        S.TRANSCRIPT_PATH.write_text("")      # only the card's waiting message names it now
+        self.assertIn(self.WIRING, json.dumps(self.card("m105")["pending"]))
+        self.served(self.WIRING)
+
+    def test_a_file_in_a_message_already_answered_is_served(self):
+        self.attach("m105", self.WIRING)
+        self.assertIn(self.WIRING, S.TRANSCRIPT_PATH.read_text())
+        with S._lock:
+            self.card("m105")["pending"] = []     # answered: the card no longer holds the message, the transcript does
+        self.served(self.WIRING)
+        # one of several files in one message, and the words after them
+        self.attach("m105", self.SPACED, self.OLD, words="Both of these, please")
+        with S._lock:
+            self.card("m105")["pending"] = []
+        self.served(self.SPACED)
+        self.served(self.OLD)
+
+    def test_a_name_is_read_as_the_pages_quote_it(self):
+        self.attach("m105", self.SPACED, self.DOTS)
+        self.assertIn("my%20plan", json.dumps(self.card("m105")["pending"]))
+        self.served(self.SPACED)
+        self.served(self.DOTS)
+
+    def test_the_older_folder_still_serves_a_file_a_card_names(self):
+        self.attach("m105", self.OLD)
+        self.served(self.OLD)
+
+    def test_a_name_the_card_does_not_hold_is_404_as_a_file_that_is_not_there(self):
+        self.attach("m105", self.WIRING)
+        self.attach("m101", self.SECRET)
+        self.attach("m108", self.NOTES)
+        self.attach("m109", self.CROPS)
+        # a file of the Mac's, one of another project of the same server, one of another server's, one no card
+        # names, one that is not on the disk, and a name that is only part of the one the card holds
+        for name in (self.SECRET, self.NOTES, self.CROPS, self.ORPHAN, "1761600000099-nothing.png", "nothing.png",
+                     self.WIRING[:-4], self.WIRING[:-1], self.WIRING + "x", self.WIRING.upper(), "wiring.png",
+                     "1761600000001-wiring.PNG"):
+            with self.subTest(name=name):
+                self.gone(name)
+        self.served(self.WIRING)
+
+    def test_a_name_in_part_of_a_word_does_not_count(self):
+        self.said("m105", f"see the file{self.line(self.ORPHAN)} and {self.line(self.ORPHAN)}.bak or "
+                          f"[{self.line(self.ORPHAN)}] or http://x{self.line(self.ORPHAN)}")
+        self.gone(self.ORPHAN)
+        self.said("m105", f"here it is:\n{self.line(self.ORPHAN)}\nthe words")
+        self.served(self.ORPHAN)
+
+    def test_the_agents_own_words_name_no_file(self):
+        # an agent that learned or guessed a name and wrote it down opens nothing: only the person's
+        # messages count, a reply, a note, a reminder and the card's other fields never do
+        self.said("m105", "Hello")
+        for kind in ("agent", "note", "reminder"):
+            with S.TRANSCRIPT_PATH.open("a") as f:
+                f.write(json.dumps({"kind": kind, "box": "m105", "text": "look: " + self.line(self.ORPHAN),
+                                    "ts": time.time()}) + "\n")
+        with S._lock:
+            self.card("m105")["reminder_pending"] = [{"mid": 90, "text": self.line(self.ORPHAN), "ts": 1.0}]
+            self.card("m105")["widget_pending"] = [{"wid": "w1", "text": self.line(self.ORPHAN), "ts": 1.0}]
+        for path, query, body in (("/context", "box=m105&agent=claude", self.line(self.ORPHAN)),
+                                  ("/title", "box=m105&agent=claude", self.line(self.ORPHAN))):
+            self.assertEqual(self.door("POST", path, query, body)[0], 200, path)
+        self.gone(self.ORPHAN)
+        # a user row that is a different card's does not count either
+        with S.TRANSCRIPT_PATH.open("a") as f:
+            f.write(json.dumps({"kind": "user", "box": "m106", "text": self.line(self.ORPHAN), "ts": time.time()}) + "\n")
+        self.gone(self.ORPHAN)
+        # while the person's own message on m106 opens it through m106, and still not through m105
+        self.said("m106", self.line(self.ORPHAN))
+        self.served(self.ORPHAN, "m106")
+        self.gone(self.ORPHAN)
+
+    def test_a_card_that_is_not_the_lanes_is_refused_and_the_board_is_left_as_it_is(self):
+        self.attach("m105", self.WIRING)
+        self.attach("m101", self.SECRET)
+        self.attach("m108", self.NOTES)
+        self.attach("m109", self.CROPS)
+        for bid, name in (("m101", self.SECRET), ("m108", self.NOTES), ("m109", self.CROPS), ("m101", self.WIRING),
+                          ("m108", self.WIRING), ("nope", self.WIRING), ("m102", self.ORPHAN)):
+            with self.subTest(card=bid, name=name):
+                self.refused("GET", "/uploads/" + name, f"box={bid}")
+        # no card and two cards, named or not
+        for query in ("", "box=", "project=demo", "box=m105&box=m101", "box=m101&box=m105", "download=1"):
+            with self.subTest(query=query):
+                self.refused("GET", "/uploads/" + self.WIRING, query)
+
+    def test_a_card_in_the_bin_is_refused_and_its_file_is_gone_to_the_lane(self):
+        self.attach("m110", self.ORPHAN)
+        self.served(self.ORPHAN, "m110")
+        self.bin("m110")
+        self.refused("GET", "/uploads/" + self.ORPHAN, "box=m110")
+        self.assertEqual(self.behind("GET", "/uploads/" + self.ORPHAN, "box=m110")[0], 403)
+        self.gone(self.ORPHAN)
+        self.attach("m105", self.WIRING)
+        self.served(self.WIRING)
+        self.assertEqual(self.mac("GET", "/uploads/" + self.ORPHAN)[0], 200)
+
+    def test_the_route_refuses_a_card_that_is_not_the_lanes_with_no_gate_in_front(self):
+        self.attach("m105", self.WIRING)
+        self.attach("m101", self.SECRET)
+        self.attach("m108", self.NOTES)
+        before = self.board()
+        for bid in self.OTHERS:
+            for name in (self.WIRING, self.SECRET, self.NOTES):
+                with self.subTest(card=bid, name=name):
+                    status, said, _ = self.get(self.behind, name, f"box={bid}")
+                    self.assertEqual((status, said), (403, {"error": "this key is for another project"}))
+        for query in ("", "box=", "download=1"):
+            self.assertEqual(self.get(self.behind, self.WIRING, query)[0], 403)
+        self.assertEqual(self.board(), before)
+        # the lane's own card answers as through the gate
+        self.assertEqual(self.get(self.behind, self.WIRING, "box=m105")[:2], (200, self.PNG + self.WIRING.encode()))
+        self.assertEqual(self.get(self.behind, self.SECRET, "box=m105")[:2], (404, {"error": "not found"}))
+
+    def test_another_servers_key_and_a_forgotten_server_open_no_file_of_the_lane(self):
+        self.attach("m105", self.WIRING)
+        self.attach("m109", self.CROPS)
+        crops = S._remote.mint("crops", "farm")
+        own = self.key
+        try:
+            self.key = crops
+            self.refused("GET", "/uploads/" + self.WIRING, "box=m105")
+            self.served(self.CROPS, "m109")
+            self.gone(self.WIRING, "m109")
+            self.key = own
+            self.gone(self.CROPS, "m105")
+        finally:
+            self.key = own
+        self.assertTrue(S._remote.forget_server("lab"))
+        self.assertEqual(self.get(self.door, self.WIRING, "box=m105")[0], 401)
+        self.assertEqual(self.get(self.door, self.WIRING, "box=m105")[1], {"error": "this key is not known: join again"})
+
+    def test_a_name_that_is_not_a_plain_file_name_is_404(self):
+        self.attach("m105", self.WIRING)
+        for path in ("/uploads/", "/uploads/..", "/uploads/.", "/uploads/../state.json", "/uploads/a/b.png",
+                     "/uploads/..%2Fstate.json", "/uploads/a\\b.png"):
+            with self.subTest(path=path):
+                self.assertEqual(self.door("GET", path, "box=m105"), (404, {"error": "not found"}))
+        # a file the card names that is not a kind of attachment stays unserved
+        (S.UPLOADS / "1761600000009-notes.exe").write_bytes(b"MZ")
+        self.attach("m105", "1761600000009-notes.exe")
+        self.gone("1761600000009-notes.exe")
+
+    def test_the_mac_opens_any_file_by_name_as_before(self):
+        self.attach("m101", self.SECRET)
+        self.attach("m105", self.WIRING)
+        for caller in (self.page, self.mac):
+            for name in (self.SECRET, self.WIRING, self.NOTES, self.ORPHAN, self.OLD):
+                with self.subTest(caller=caller.__name__, name=name):
+                    self.assertEqual(self.get(caller, name)[:2], (200, self.PNG + name.encode()))
+        # box= means nothing to its own route, named or not, a card that is there or not
+        for query in ("box=m101", "box=m105", "box=nope", "box=m101&box=m105", "box="):
+            self.assertEqual(self.get(self.page, self.ORPHAN, query)[0], 200, query)
+        self.assertEqual(self.get(self.page, "nothing.png")[:2], (404, {"error": "not found"}))
+        self.assertEqual(self.get(self.page, "")[:2], (404, {"error": "not found"}))
+
+
 class StillRefused(Lane):
     def test_the_pages_history_and_the_card_removals_stay_refused(self):
         self.said("m105")
@@ -427,6 +954,15 @@ class StillRefused(Lane):
             with self.subTest(route=key):
                 self.assertEqual(operator_link.AGENT_ROUTES[key], "box")
                 self.assertIn(key[1], operator_link.KNOWN_ROUTES)
+
+    def test_the_links_and_the_search_are_the_lanes_by_their_rules(self):
+        for key, rule in ((("POST", "/link"), "link"), (("POST", "/unlink"), "link"), (("GET", "/links"), "box"),
+                          (("GET", "/links/all"), "own"), (("GET", "/search"), "own")):
+            with self.subTest(route=key):
+                self.assertEqual(operator_link.AGENT_ROUTES[key], rule)
+                self.assertIn(key[1], operator_link.KNOWN_ROUTES)
+        self.assertNotIn(("GET", "/search/status"), operator_link.AGENT_ROUTES)
+        self.assertNotIn("/search/status", operator_link.KNOWN_ROUTES)
 
 
 if __name__ == "__main__":

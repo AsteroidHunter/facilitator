@@ -2841,7 +2841,7 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
     let part = rows.get(b.id);
     if (!part){
       touch();
-      part = phoneRow(b, marks, age, eng, !!kid?.short, false);
+      part = phoneRow(b, marks, age, eng, !!kid?.short || settledShown(b), false);
       part.node = questionNode(part.row, kid);
       rows.set(b.id, part);
       if (marks & 1) spin = true;
@@ -2857,8 +2857,8 @@ function paintPhonePane(pane: Element, pool: PhoneBox[], view: string, state: Ph
       if (part.ttl.textContent !== b.title){ touch(); omniRowFace(r, b.title); }
       if (part.age.textContent !== age){ touch(); clockText(part.age, age); }
       if (part.eng.textContent !== eng){ touch(); part.eng.textContent = eng; part.eng.title = eng; }
-      // a question card turns short once the reader has answered it, and full again when it waits on the reader
-      const short = !!kid?.short;
+      // a question card turns short once the reader has answered it, and full again when it waits on the reader; a settled card is short too
+      const short = !!kid?.short || settledShown(b);
       if (part.short !== short){
         touch();
         part.short = short;
@@ -2904,12 +2904,12 @@ const ROW_FAIL = 1 << 8;   // one that did not get through: the red arrow asks a
 function rowMarks(b: HostBox, s: string, busy: boolean){
   const read = seenReplies[b.id] || 0;
   return (busy ? 1 : 0) |
-         (s === "yours" && read >= (b.replies || 0) ? 2 : 0) |
+         ((s === "yours" || settledShown(b)) && read >= (b.replies || 0) ? 2 : 0) |
          (s === "yours" || (s === "new" && b.ball === "you") ? 4 : 0) |
          (s === "queued" || (s === "new" && b.ball !== "you") ? 8 : 0) |
          (s === "done" && !busy ? 16 : 0) |
          (testReady(b) ? ROW_FOLDED : 0) |
-         (b.settled && s === "queued" ? ROW_SETTLED : 0) |   // a question card its agent has settled, drawn white
+         (settledShown(b) ? ROW_SETTLED : 0) |   // a card its agent has settled, drawn white
          (b.standIn === "pending" ? ROW_PEND : b.standIn === "failed" ? ROW_FAIL : 0);
 }
 function setRowMarks(row: Element, marks: number){
