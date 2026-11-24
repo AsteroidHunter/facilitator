@@ -82,7 +82,10 @@ review's own tool call (an id starting "guardian_assessment:") ending failed:
 its title is the review's "Action:" line, its reason the "Rationale:" line.
 Either goes to the oldest open turn's blocked list, or to on_blocked when no
 turn is open (the Claude agent can start work of its own after a background
-task ends; a step of such a cycle names it, "cycle").
+task ends; a step of such a cycle names it, "cycle"). A turn marks the steps a
+post showed already (Turn.show: the stopped reply of a request for an OK lists
+the steps blocked before it), so its own reply lists only those blocked after
+(Turn.unshown).
 
 A step the agent started in a turn can end after that turn closed: a
 background command, or a subagent. The agent then reports a tool call ending
@@ -1191,6 +1194,8 @@ class Turn:
         self.messages = []      # [{"id": messageId or None, "text": str}]
         self.usage = None       # the last usage_update
         self.blocked = []       # each step auto mode blocked while this turn was the oldest open: {id, title, reason}
+        self.shown = set()      # ids of those a post already showed (a stopped reply), which the turn's own reply
+                                # does not show again (unshown, show)
         self.tag = tag
         self.done = threading.Event()
         self.error = None
@@ -1251,6 +1256,14 @@ class Turn:
                 return message["text"]
         return ""
 
+    def unshown(self):
+        """The steps auto mode blocked in this turn that no post showed yet, in order."""
+        return [step for step in self.blocked if step.get("id") not in self.shown]
+
+    def show(self, steps):
+        """Steps a post showed: the turn's own reply does not list them again."""
+        self.shown.update(step.get("id") for step in steps)
+
 
 class Cycle(Turn):
     """A model cycle the Claude agent ran with no prompt open (see the top of
@@ -1273,9 +1286,11 @@ class Request:
     state "waiting"), the options it offers in the agent's order (each with its
     optionId, name and kind), turn, the oldest open turn when it came (None
     when none was), and worker, the worker whose step it is, when a worker
-    asks (see the top of this file), else None. done is set once it is no
-    longer open, and ended says how: "answered", "cancelled", "withdrawn" (by
-    the agent) or "ended" (its program ended)."""
+    asks (see the top of this file), else None. explaining is the Job of the
+    explanation of its step (explain.py) once the operator started one, else
+    None. done is set once it is no longer open, and ended says how:
+    "answered", "cancelled", "withdrawn" (by the agent) or "ended" (its program
+    ended)."""
 
     def __init__(self, ident, params, turn, worker=None, remembered=None):
         self.id = ident
@@ -1296,6 +1311,7 @@ class Request:
         self.worker = worker
         self.ended = None
         self.confirmed = False  # Claude Code's state said it waits for an OK (requires_action) since it was made
+        self.explaining = None  # the explanation of its step (explain.Job), started when it came, or None
         self.done = threading.Event()
 
     def close(self, how):

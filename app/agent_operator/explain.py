@@ -103,6 +103,11 @@ class Job:
         self._done.wait(seconds)
         return self.text if self._done.is_set() else None
 
+    def finished(self):
+        """Whether the call is over, with a text or without one (wait gives None for a failure and for a
+        call still running alike)."""
+        return self._done.is_set()
+
 
 class Explainer:
     """program: Claude Code's own program (agents.claude_code), or None when it is not there.

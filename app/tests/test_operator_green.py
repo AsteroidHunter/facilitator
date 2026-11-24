@@ -1209,14 +1209,14 @@ class Operator(OperatorKit):
         self.assertTrue(until(lambda: self.shown(other) == "working", 10), self.shown(other))
         sampler = self.watch(other)
         self.board.say(turn, "please let the worker ask")
-        self.assertTrue(until(lambda: "Worker step" in (self.board.card(other).get("reply") or ""), 30))
+        self.assertTrue(until(lambda: self.board.waiting(other, "wt2"), 30), self.board.card(other).get("replySteps"))
         # the question is the person's turn: yellow while the worker waits, with the card in Doing
         self.assertTrue(until(lambda: self.shown(other) == "yours", 10), self.shown(other))
         time.sleep(2.5)
         self.assertEqual(self.shown(other), "yours", "the card went back under the green while the request waited")
         self.assertFalse(self.board.card(other)["parked"])
         # the person's answer reaches the worker, which runs on: the card is green again
-        self.board.say(other, "1")
+        self.board.press(other, "allow", "wt2")
         self.assertTrue(until(lambda: self.shown(other) == "working", 20), self.shown(other))
         answered = 'ECHO: This message answers your request for permission for the step "Worker step"'
         self.assertTrue(until(lambda: (self.board.card(other).get("reply") or "").startswith(answered), 30))
