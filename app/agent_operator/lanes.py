@@ -732,7 +732,8 @@ record lets go of a card's cut-off workers once the turn that told of them ends,
 unless the operator is ending then, so a second quit tells them again. A new
 conversation the lane starts because the old one could not be picked up
 (Orchestrator.start) keeps the field, each marked gone, and is told, in a message of its
-own, with the card's title, that it cannot reach them and has no briefs. A card with
+own, with the card's title, that it cannot reach them and has no briefs; a worker that
+had ended with its result not posted is named there too, saying so (_gone_ended). A card with
 words waiting is left to the board, which hands it out on its own. A program that cannot come back, a folder
 that cannot be used any more and a conversation the agent no longer knows are
 each recorded as failed, with the reason.
@@ -841,7 +842,7 @@ wound down before a handoff, and its end posts nothing itself, since its result
 comes through late work, below. A run resumed in a new conversation of the client
 (SendMessage) is told by a new call, which the client matches to the first one
 (acp.Client.set_resumed_calls, from the record), so it keeps the card it had: a
-bring-back ties every worker the record names back to its card by its ID
+bring-back ties every worker the record names, one marked ended too, back to its card by its ID
 (_tie_recorded, filled into _task_cards), a card the board no longer shows
 excepted, so a worker carried on in any card's turn reports on its own card, its
 requests are asked there and its result posted there, unless the agent makes a
@@ -1157,7 +1158,7 @@ UPDATE_RETRY_GAPS = (120, 300, 600, 900)    # seconds from an update copy's fail
 # a conversation's own record fields, which a conversation started from a handoff keeps apart until it
 # answers (Orchestrator._keep_back, _answered), and which its mark holds a copy of (fresh's entry)
 OWN_FIELDS = ("name", "agent", "session", "program_folder", "started", "model", "model_id", "effort", "mode", "follows",
-              "usage", "introduced", "told", "handoff", "workers", "cut_off_workers")
+              "usage", "introduced", "told", "handoff", "workers", "cut_off_workers", "held_cards")
 HANDOFF_GOES_AHEAD = True       # whether a handoff goes ahead at its safe moment (Lanes.hand_off). While it does
                                 # not, a due lane's listen calls wait as long as any (Orchestrator._listen_wait), so
                                 # it takes and answers its cards exactly as before (a test turns it off)
@@ -1729,8 +1730,10 @@ class Orchestrator:
                 fresh["failures"] = failures
             # the workers the earlier conversation had running, or was already to be told were cut off, which this
             # one cannot reach (the one before could not be picked up again, or a handoff started this one): it is
-            # told of them as of work whose brief it does not have (_take_up_again)
-            gone = [dict(one, gone=True) for one in _merged_workers(before.get("cut_off_workers"), before.get("workers"))]
+            # told of them as of work whose brief it does not have (_take_up_again); so is a worker that had ended
+            # with its result not posted (_gone_ended), which is never dropped unsaid
+            running = _merged_workers(before.get("cut_off_workers"), before.get("workers"))
+            gone = [dict(one, gone=True) for one in running + _gone_ended(before.get("workers"), running)]
             if gone:
                 fresh["cut_off_workers"] = gone
                 self._cut_off_workers = [dict(one) for one in gone]
@@ -1926,10 +1929,11 @@ class Orchestrator:
         crashed = self._crash.get("card") if self._crash is not None else None
         named = _merged_workers(entry.get("cut_off_workers"), entry.get("workers"))
         self._cut_off_workers = [one for one in named if one["card"] != crashed]
-        self._tie_recorded(named)
         # a worker that had already ended, whose result was not posted, is not carried on: it stays in the record
-        # until its result settles, and the agent is told of it (_restore_ended)
+        # until its result settles, and the agent is told of it (_restore_ended); one the agent carries on all the
+        # same keeps its card, as the others do
         ended = _ended_workers(entry.get("workers"))
+        self._tie_recorded(named + ended)
         refused = self._come_back(table, entry, top)
         if refused is None and self.stopping.is_set():
             refused = Refusal("the operator ended first")
@@ -1944,7 +1948,7 @@ class Orchestrator:
                          workers=[dict(one) for one in ended])
         # a worker carried on in this conversation starts a run of its own, named by the call that carries it on,
         # while its steps still name the call that first started it, which the record kept
-        self.client.set_resumed_calls({one["id"]: one["call"] for one in named
+        self.client.set_resumed_calls({one["id"]: one["call"] for one in named + ended
                                        if not one.get("gone") and isinstance(one.get("id"), str)
                                        and isinstance(one.get("call"), str)})
         self._name_old(entry)
@@ -6301,6 +6305,17 @@ def _ended_workers(kept):
     return [dict(one) for one in (kept if isinstance(kept, list) else ())
             if isinstance(one, dict) and isinstance(one.get("card"), str) and isinstance(one.get("name"), str)
             and isinstance(one.get("ended"), str) and one["ended"]][-ENDED_KEPT:]
+
+
+def _gone_ended(kept, known=()):
+    """The workers in the record's workers list that had ended with their result not posted (_ended_workers), for
+    a new conversation that cannot reach them (Orchestrator.start's gone list): each copied without what marks it
+    ended (ended, ref, run), so a later reload's _merged_workers keeps it among the cut-off workers, and marked
+    ended_unposted, so the message names it as work that had ended (cards.workers_cut_off_text). One already in
+    known (the running workers' list) is left out."""
+    seen = {_worker_id(one) for one in known}
+    return [dict({k: v for k, v in one.items() if k not in ("ended", "ref", "run")}, ended_unposted=True)
+            for one in _ended_workers(kept) if _worker_id(one) not in seen]
 
 
 def _merged_workers(*lists):

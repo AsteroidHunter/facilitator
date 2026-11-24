@@ -1370,6 +1370,32 @@ class Operator(unittest.TestCase):
         self.assertTrue(self.reply_of(asked, 60))
         self.assertTrue(until(lambda: self.workers_kept(lane) == [(asked, "beta")], 20), self.workers_kept(lane))
 
+    def test_an_ended_worker_carried_on_in_another_cards_turn_after_a_restart_keeps_its_recorded_card(self):
+        # a worker that had ended with its result not posted when the operator ended is not carried on by the
+        # message about it, but one the agent carries on all the same keeps its card, as a cut-off one does
+        mine, lane, folder = self.started("ended-elsewhere")
+        other = self.answered(lane, "Other")
+        self.worker_for(lane, "beta", other)
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [(other, "beta")], 10), self.workers_kept(lane))
+        with mock.patch.object(lanes, "WORKER_SETTLE", 60):
+            self.end("beta", text="Beta's result.", no_run=True)
+            self.assertTrue(until(lambda: [w for w in (self.entry(lane) or {}).get("workers") or []
+                                           if w.get("ended") and "ref" in w], 20), self.entry(lane))
+            again = self.restarted(mine)
+        told = cards.late_text(other, [("beta", "completed", "a1")], True)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 40), self.prompts_seen()[-3:])
+        self.rows_are(other, ["ECHO: a plain question", "ECHO: " + told.splitlines()[-1]], 40)
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("workers") == [], 20), self.entry(lane))
+        asked = self.say(lane, "Elsewhere", "carry this on\n- beta (agent ID a1)")
+        self.assertTrue(self.reply_of(asked, 60))
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [(other, "beta")], 20), self.workers_kept(lane))
+        self.end("beta", text="Beta finished after the restart.")
+        self.rows_are(other, ["ECHO: a plain question", "ECHO: " + told.splitlines()[-1],
+                              "Beta finished after the restart."], 40)
+        self.assertNotIn("Beta finished after the restart.", self.rows(asked))
+        self.assertTrue([n for n in again.notes if "tied 1 worker(s) back to the cards the record names" in n],
+                        again.notes)
+
     def test_a_crashed_cards_worker_is_matched_to_its_first_call_after_the_crash(self):
         # the record names the crashed card's workers too: a run of one carried on after the crash hand-over, whose
         # steps still name the call that first started it, is found by that call (acp.Client.set_resumed_calls)

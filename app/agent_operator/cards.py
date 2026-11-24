@@ -308,6 +308,8 @@ CUT_OFF_ITEM = {"claude": "- %s (agent ID %s)", "codex": "- %s (path %s)"}
 CUT_OFF_NO_ID = {"claude": "- %s (its agent ID is in the result of the call that started it)",
                  "codex": "- %s (its path is in the result of the call that started it)"}
 CUT_OFF_GONE_ITEM = "- %s"
+# a worker of the earlier conversation that had ended, whose result was not posted (lanes.py _gone_ended)
+CUT_OFF_GONE_ENDED_ITEM = "- %s (it had already ended, and what that conversation wrote about it was not posted)"
 CUT_OFF_UNNAMED = {"claude": "the workers you started for it (each one's agent ID is in the result of the call that "
                              "started it)",
                    "codex": "the workers you started for it (each one's path is in the result of the call that "
@@ -1050,11 +1052,15 @@ def workers_cut_off_text(card, workers, agent, title=None, gone=False, held_open
     finish whatever it was doing for the card there itself (CUT_OFF_OWN_TURN).
     gone: the conversation that started them could not be picked up again, so
     the agent cannot reach them: it is told only their names and the card's
-    title (when the board shows it), to check what each left. cause: what stopped the agent
+    title (when the board shows it), to check what each left; one that had
+    ended with what was written about it not posted (ended_unposted) says so
+    on its line. cause: what stopped the agent
     (cause_words), None for a real quit, which is the only time the words say Facilitator quit."""
     if gone:
-        names = [str(one.get("name") if isinstance(one, dict) else one).strip() for one in workers or ()]
-        listed = "\n".join(CUT_OFF_GONE_ITEM % name for name in names if name) or CUT_OFF_UNNAMED[_kind(agent)]
+        items = [(str(one.get("name") if isinstance(one, dict) else one).strip(),
+                  CUT_OFF_GONE_ENDED_ITEM if isinstance(one, dict) and one.get("ended_unposted") else CUT_OFF_GONE_ITEM)
+                 for one in workers or ()]
+        listed = "\n".join(item % name for name, item in items if name) or CUT_OFF_UNNAMED[_kind(agent)]
         named = ' ("%s")' % " ".join(str(title).split())[:200] if title else ""
         return _say(CUT_OFF_GONE_FOR, cause) % (card, named, listed, card)
     lines = _worker_lines(workers, agent)

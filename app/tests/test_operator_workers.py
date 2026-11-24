@@ -1336,5 +1336,38 @@ class Workers(unittest.TestCase):
         self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
         self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha"])
 
+    def test_a_new_conversation_started_because_the_old_one_is_gone_is_told_of_an_ended_worker_whose_result_waited(self):
+        mine, lane, folder = self.started("gone-ended")
+        card = self.worker(lane, "alpha", "Docs job")
+        with mock.patch.object(lanes, "WORKER_SETTLE", 60):
+            self.waiting_end(lane)
+            self.assertTrue(until(lambda: "ref" in self.workers_recorded(lane)[0], 10), self.workers_recorded(lane))
+            mine.close_all()        # the operator ends before the agent was told of the end
+        self.assertEqual([(w["name"], w["ended"]) for w in self.workers_recorded(lane)], [("alpha", "completed")])
+        # the agent no longer knows the conversation: a new one starts, which cannot reach the worker
+        path = self.folder / "agents.json"
+        record = json.loads(path.read_text())
+        for item in record["agents"]:
+            item["session"] = "another-session"
+        path.write_text(json.dumps(record))
+        again = self.generation()
+        again.agent, again.model = "fake", "haiku"
+        wanted = [{"lane": lane, "folder": str(folder), "project": folder.name, "since": time.time(), "trusted": True}]
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            for thread in again.want(wanted):
+                thread.join(60)
+        self.assertEqual(again.running(), [lane], again.notes)
+        self.assertNotEqual(self.entry(lane)["session"], "another-session")
+        # the result is not dropped unsaid: the worker is named in the message about the earlier conversation's
+        # workers, on a line saying it had ended and what was written about it was not posted
+        told = cards.workers_cut_off_text(card, [{"name": "alpha", "ended_unposted": True}], "fake", "Docs job",
+                                          gone=True)
+        self.assertIn("- alpha (it had already ended, and what that conversation wrote about it was not posted)", told)
+        self.assertTrue(until(lambda: any(p.endswith(told) for p in self.prompts_seen()), 30), self.prompts_seen()[-2:])
+        self.assertFalse([p for p in self.prompts_seen() if "ended and before what you wrote" in p])
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
+        self.assertEqual(self.workers_recorded(lane), [])
+        self.assertEqual(lanes.mid_turn(self.folder), [])
+
 if __name__ == "__main__":
     unittest.main()
