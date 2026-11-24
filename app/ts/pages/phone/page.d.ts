@@ -150,8 +150,12 @@ interface PhoneSendOp extends PhoneOpBase {
   // the cards its words name by [[title]], as the page found them at the press (sentRefsFor)
   refs?: CardRefs;
   // sent with words speech to text put in the box still in it (ComposeFormat.dictated),
-  // which every try says to the board and its row shows
-  via?: "dictation";
+  // which every try says to the board and its row shows; or a tap on a button of the Stopped
+  // box ("allow" or "another"), which every try says to the board with the step it answers
+  via?: "dictation" | "allow" | "another";
+  // the step a button's tap answers (via allow or another): kept with the operation, so a send
+  // tried again after a reload or a lost answer says the same to the board
+  step?: string;
   reopen?: boolean;
   // the card was put in Done, Docked or Deferred while this send waited for the last spoken
   // words, so the board is told to leave it there (stay) and nothing reopens it

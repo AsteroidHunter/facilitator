@@ -2348,7 +2348,7 @@ function draftWords(el: CardParts){
 // a reload gives them back in the row. the phone's sent list holds only what
 // the board confirmed; its own unsent messages are its operations' to keep
 function draftUnsent(el: CardParts){
-  return [...(el.sentItems || []).filter(sentUndelivered), ...(el.sentHeld || [])].filter(m => !m.durable).map(m => m.text);
+  return [...(el.sentItems || []).filter(sentUndelivered), ...(el.sentHeld || [])].filter(m => !m.durable && !m.pick).map(m => m.text);
 }
 // a card just built takes its kept draft back: the words, when the row is
 // empty, with the caret at their end, and the files into its tray. nothing is
@@ -7391,6 +7391,8 @@ function sentFailed(el: Partial<CardParts>, item: SentItem, refused: boolean){
   sentSettled(el);
   syncSent(el, el.sentItems);
   sendHoldDone(sentBox(item), item.op, false);   // not sent: the card is back as the board has it
+  // a button of the Stopped box the board turned down is not answered: its buttons are live again
+  if (refused && item.pick) stepPickClear(item.pick.card, item.pick.step);
 }
 function sentHeldOut(el: Partial<CardParts>, item: SentItem){
   el.sentHeld = (el.sentHeld || []).filter(m => m !== item);
@@ -7429,9 +7431,14 @@ function sentBack(el: Partial<CardParts>, item: SentItem){
   sentHeldOut(el, item);
   // a send of the outbox is kept until it has gone; taken back, nothing of it is
   if (item.durable) outboxForget(item.op!);
-  const draft = el.ta!.value;
-  el.ta!.value = draft.trim() ? draft.trimEnd() + "\n\n" + item.text : item.text;
-  el.tick!();
+  if (item.pick){
+    // a button of the Stopped box has no words to give back: its bubble goes and the buttons are live again
+    stepPickClear(item.pick.card, item.pick.step);
+  } else {
+    const draft = el.ta!.value;
+    el.ta!.value = draft.trim() ? draft.trimEnd() + "\n\n" + item.text : item.text;
+    el.tick!();
+  }
   draftSave(draftCardOf(el));
   syncSent(el, el.sentItems!);
 }
@@ -11170,7 +11177,7 @@ function histDraw(el: { reply: HTMLElement }, id: string, list: HistoryList, ste
   const steps = stepsOf(meta);
   el.reply.innerHTML = steps && steps.alone ? "" : fmt(list[list.length - step], refs);
   el.reply.dataset.refs = refsKey(refs);
-  stepsRow(el, id, (meta && meta.id) || "page" + (list.length - step), steps);
+  stepsRow(el, id, (meta && meta.id) || "page" + (list.length - step), steps, true);
 }
 
 // ---- the list's spinner ----------------------------------------------------------------
@@ -13314,9 +13321,12 @@ function replyReportRow(el: { reply: HTMLElement }, b: HostBox | null | undefine
 // command when it has none), and a tap on a row opens its command in the board's own code block with
 // auto mode's reason as the label in the corner. the words of the line are the board's (head), and
 // every name, command and reason goes in as text, never as html. a reply of steps alone draws the
-// line and no words. the steps that wait for the person's answer (state "waiting") belong to the
-// Stopped box; until that box is built here, every step, a waiting one included, is drawn as a
-// carried row
+// line and no words. the steps that wait for the person's answer (state "waiting") are the Stopped
+// box: the line is not faint and wears the alert, the list is open, and the waiting step is a row
+// open on its command, with the red mark and, on the Mac, "blocked" (the carried rows say "carried
+// on"; the phone's rows are narrow and say "blocked" alone), and under the command a box of the
+// agent's own explanation of the step (the board's explain, plain text, left out when there is none)
+// and the two buttons, "Allow it" and "Ask for another way"
 //
 // the drawing is made once, from the data, and the folds the reader opened are kept in the page's
 // memory by card, reply and fold, so a card drawn again (a step has come, an older page is left)
@@ -13324,6 +13334,10 @@ function replyReportRow(el: { reply: HTMLElement }, b: HostBox | null | undefine
 const STEP_ICON_INFO = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.2M12 7.8h.01"/></svg>';
 const STEP_CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 const STEP_MARK_CARRIED = '<svg class="mk" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>';
+const STEP_ICON_ALERT = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l9.4 16.2H2.6z"/><path d="M12 10v4.4M12 17.2h.01"/></svg>';
+const STEP_MARK_STOP = '<svg class="mk stop" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><path d="M12 6.8v6.2M12 16.9h.01"/></svg>';
+// the two buttons of the Stopped box: the words on them are also the person's message when one is tapped
+const STEP_ALLOW = "Allow it", STEP_ANOTHER = "Ask for another way";
 // the copy glyph the code block's own button wears (card-markdown.js), so a copy that puts the tick
 // on it and then this back leaves the button as it was
 const STEP_COPY_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
@@ -13335,24 +13349,53 @@ function stepsOf(from: Partial<ReplySteps> | null | undefined): ReplySteps | nul
 }
 // what a drawing was made from, so a change in the steps alone is seen
 function stepsKey(steps: ReplySteps | null){ return steps ? JSON.stringify(steps) : ""; }
-// the steps drawn after the reply's words, and what they were drawn from kept on it (dataset.steps)
-function stepsRow(el: { reply: HTMLElement }, card: string | null | undefined, reply: string | null | undefined, steps: ReplySteps | null){
+// the steps drawn after the reply's words, and what they were drawn from kept on it (dataset.steps).
+// read: a page of the history, which shows what was asked and never buttons
+function stepsRow(el: { reply: HTMLElement }, card: string | null | undefined, reply: string | null | undefined, steps: ReplySteps | null, read = false){
   el.reply.dataset.steps = stepsKey(steps);
-  if (steps) el.reply.appendChild(stepsBlock(card || "", reply || "", steps));
+  if (steps) el.reply.appendChild(stepsBlock(card || "", reply || "", steps, read));
 }
-function stepsBlock(card: string, reply: string, steps: ReplySteps){
+// the button a step's two buttons were last tapped with, by card and step, for the time between the
+// tap and the board's reading that carries the answer (step.answer): the buttons stand pressed and
+// off from the tap, and the board's own word is the one that stands once it has come. a send the
+// board turned down, or one taken back, lets it go, and the buttons are live again
+const stepPicks = new Map<string, "allow" | "another">();
+// the drawing of each box's buttons by the same key, so a pick that comes or goes is shown at once
+// without drawing the card again
+const stepPaints = new Map<string, () => void>();
+const stepPickKey = (card: string, step: string) => card + "\n" + step;
+function stepPickSet(card: string, step: string, via: "allow" | "another"){
+  const key = stepPickKey(card, step);
+  stepPicks.set(key, via);
+  const paint = stepPaints.get(key);
+  if (paint) paint();
+}
+function stepPickClear(card: string, step: string){
+  const key = stepPickKey(card, step);
+  if (!stepPicks.delete(key)) return;
+  const paint = stepPaints.get(key);
+  if (paint) paint();
+}
+// how a page sends a button: the Mac board and the phone each say (5-board.ts, 6-phone.ts). It is
+// the person's own message, the words on the button, under the card's operation like any send, with
+// via and step on it so the board marks the step answered
+const stepAnswerPage: StepAnswerPage = { send(){} };
+function stepsBlock(card: string, reply: string, steps: ReplySteps, read = false){
   const key = (fold: string) => card + "\n" + reply + "\n" + fold;
+  // the Stopped case: some step waits for the person's answer
+  const stopped = steps.steps.some(step => step.state === "waiting");
   // a fold is a button and the grid row it opens: closed it is 0 high and hidden, open it is as
   // high as what it holds, and the sheet moves between the two (.col). what it holds is built the
-  // first time it opens, a long command included
-  const fold = (name: string, button: HTMLButtonElement, col: HTMLElement, fill: () => void, change?: (open: boolean) => void) => {
+  // first time it opens, a long command included. shown is how it stands until the reader moves it
+  const fold = (name: string, button: HTMLButtonElement, col: HTMLElement, fill: () => void, change?: (open: boolean) => void, shown = false) => {
     const set = (open: boolean) => {
       if (open) fill();
       button.setAttribute("aria-expanded", String(open));
       col.toggleAttribute("data-open", open);
       if (change) change(open);
     };
-    set(stepFolds.get(key(name)) === true);
+    const kept = stepFolds.get(key(name));
+    set(kept === undefined ? shown : kept);
     button.addEventListener("click", e => {
       e.stopPropagation();
       const open = button.getAttribute("aria-expanded") !== "true";
@@ -13369,27 +13412,77 @@ function stepsBlock(card: string, reply: string, steps: ReplySteps){
   const blk = h("div", steps.alone ? "blk alone" : "blk"), ab = h("div", "ab");
   const head = h("button", "abh");
   head.type = "button";
-  head.innerHTML = STEP_ICON_INFO;
+  head.innerHTML = stopped ? STEP_ICON_ALERT : STEP_ICON_INFO;
   head.appendChild(h("span", "t", steps.head));
   head.insertAdjacentHTML("beforeend", STEP_CHEV);
   const kids = h("div", "kids"), list = col(kids);
   for (const step of steps.steps){
+    const waiting = step.state === "waiting";
     const kid = h("div", "kid"), row = h("button", "kr"), body = h("div", "kbody");
     row.type = "button";
-    row.innerHTML = STEP_MARK_CARRIED;
+    row.innerHTML = waiting ? STEP_MARK_STOP : STEP_MARK_CARRIED;
     row.appendChild(h("span", step.name ? "gp" : "gp cmd", step.name || step.command));
+    // in the Stopped case a row says where its step stands: "blocked" for the one that waits and, where there
+    // is room (the Mac board), "carried on" for the others. the Carried-on display says nothing of the sort
+    if (stopped && (waiting || outboxPage.layout !== "phone"))
+      row.appendChild(h("span", waiting ? "st stopped" : "st", waiting ? "blocked" : "carried on"));
     row.insertAdjacentHTML("beforeend", STEP_CHEV);
     kid.appendChild(row);
     kid.appendChild(col(body));
     kids.appendChild(kid);
-    fold("step:" + step.id, row, kid.lastElementChild as HTMLElement, () => { if (!body.firstChild) body.appendChild(stepCommand(step)); });
+    fold("step:" + step.id, row, kid.lastElementChild as HTMLElement, () => {
+      if (body.firstChild) return;
+      body.appendChild(stepCommand(step));
+      const box = waiting ? stepAnswerBox(card, step, read) : null;
+      if (box) body.appendChild(box);
+    }, undefined, waiting);
   }
-  // the line is faint while it is closed, and goes back to the card's own ink once opened
-  fold("head", head, list, () => {}, open => { ab.toggleAttribute("data-faint", !open); });
+  // the line is faint while it is closed, and goes back to the card's own ink once opened; a Stopped
+  // line is never faint, and starts open
+  fold("head", head, list, () => {}, open => { ab.toggleAttribute("data-faint", !stopped && !open); }, stopped);
   ab.appendChild(head);
   ab.appendChild(list);
   blk.appendChild(ab);
   return blk;
+}
+// the box under a waiting step's command: the agent's explanation of the step, as plain text and left
+// out when there is none (never a placeholder), then the two buttons. one tap answers: the tapped
+// button stands pressed and both go off, and the page sends the words on it (stepAnswerPage). the
+// board's own answer, once it has come, is what stands: allow and another press their button, and
+// words (the person typed instead) leave both off and neither pressed. a page of the history is read
+// only, so its box is the explanation alone, and nothing at all when there was none
+function stepAnswerBox(card: string, step: BlockStep, read: boolean){
+  const said = typeof step.explain === "string" ? step.explain.trim() : "";
+  if (read && !said) return null;
+  const ans = h("div", "ans");
+  if (said) ans.appendChild(h("p", "ax", said));
+  if (read) return ans;
+  const bar = h("div", "abar");
+  const allow = h("button", "abtn main", STEP_ALLOW), other = h("button", "abtn", STEP_ANOTHER);
+  allow.type = other.type = "button";
+  const key = stepPickKey(card, step.id);
+  const paint = () => {
+    const chosen = step.answer || stepPicks.get(key) || "";
+    allow.disabled = other.disabled = !!chosen;
+    allow.setAttribute("aria-pressed", String(chosen === "allow"));
+    other.setAttribute("aria-pressed", String(chosen === "another"));
+  };
+  const tap = (via: "allow" | "another") => (e: Event) => {
+    e.stopPropagation();
+    if (step.answer || stepPicks.has(key)) return;
+    stepPickSet(card, step.id, via);
+    // a page that could not start the send leaves no button pressed for a message that never went
+    try { stepAnswerPage.send(card, step.id, via, via === "allow" ? STEP_ALLOW : STEP_ANOTHER); }
+    catch (error) { stepPickClear(card, step.id); throw error; }
+  };
+  allow.addEventListener("click", tap("allow"));
+  other.addEventListener("click", tap("another"));
+  bar.appendChild(allow);
+  bar.appendChild(other);
+  ans.appendChild(bar);
+  paint();
+  stepPaints.set(key, paint);
+  return ans;
 }
 // a step's command in the board's own code block (card-markdown.js codeBlock: its copy button, its
 // touch rules, its label in the corner), made from the command's text, never html. the label is

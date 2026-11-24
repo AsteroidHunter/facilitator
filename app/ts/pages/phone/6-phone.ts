@@ -1193,6 +1193,9 @@ function loadOps(){
     // whose outcome is unknown, and an absent receipt does not prove it never
     // landed: it is kept as unsure and asked about
     if (op.state === "failed" && op.by !== "board"){ op.state = "unsure"; op.why = "not confirmed by the board"; }
+    // a tap on a button of the Stopped box still on its way: its buttons stand pressed and off until the board has it
+    const pick = op.state === "failed" ? "" : stepPick(op);
+    if (pick && op.kind === "send" && op.via && op.via !== "dictation") stepPickSet(op.box, pick, op.via);
   }
   if (renamed) saveOps();
   // what was typed on a card not made yet is kept only for the cards still to be made
@@ -1214,6 +1217,11 @@ function mintOp<K extends PhoneOp["kind"]>(kind: K, fields: PhoneOpFields<K>){
 }
 // each new card has a lane of its own: one that is slow to be made never holds another back
 function laneOf(op: PhoneOp){ return op.kind === "create" ? "create:" + op.id : "send:" + op.box; }
+// the step a send answers, when it is a tap on a button of the Stopped box (via allow or another with a step),
+// else "". the one place that decides it, for the route a try posts to and for what a refusal or a take back lets go
+function stepPick(op: PhoneOp){
+  return op.kind === "send" && (op.via === "allow" || op.via === "another") && typeof op.step === "string" && op.step ? op.step : "";
+}
 // the new card a stand-in id stands for, while the board has not made it
 function createOf(stand: string){ return ops.find(o => o.kind === "create" && standId(o.id) === stand) as PhoneOpOf<"create"> | undefined; }
 function localSends(box: string){ return ops.filter(o => o.kind === "send" && o.box === box) as PhoneSendOp[]; }
@@ -1285,6 +1293,8 @@ async function tryOp(op: PhoneOp){
   drawOpState(op);
   const url = op.kind === "send"
     ? "/send?box=" + encodeURIComponent(op.box) + "&op=" + encodeURIComponent(op.id) + (op.via === "dictation" ? "&via=dictation" : "")
+      // a tap on a button of the Stopped box says which, and the step it answers, on every try
+      + (stepPick(op) ? "&via=" + op.via + "&step=" + encodeURIComponent(op.step!) : "")
       // a card put in Done, Docked or Deferred while the send waited for its last words stays there
       + (op.stay ? "&stay=1" : "")
       // the Mac's narrow window shows this page: the board says the message came from there (the phone's own
@@ -1448,6 +1458,9 @@ function failOp(op: PhoneOp, why: string, by?: string){
       op.refused ? { step: "card: the board turned it down", reason: "The card could not be made: " + why, error: why } : null);
   } else {
     sendHoldDone(op.box, op.id, false);   // refused: the card is yellow again at once
+    // a button of the Stopped box the board turned down is not answered: its buttons are live again
+    const pick = op.refused ? stepPick(op) : "";
+    if (pick) stepPickClear(op.box, pick);
     const el = els[op.box];
     if (el) drawSent(el, op.box);
   }
@@ -1633,11 +1646,16 @@ function takeBack(op: PhoneSendOp){
   ops = ops.filter(o => o !== op);
   saveOps();
   sendHoldDone(op.box, op.id, false);
+  // a button of the Stopped box has no words to give back: the buttons are live again
+  const pick = stepPick(op);
+  if (pick) stepPickClear(op.box, pick);
   const el = ensureCard(op.box);
   if (!el) return;
-  el.ta.value = el.ta.value.trim() ? el.ta.value.trimEnd() + "\n\n" + op.text : op.text;
-  el.tick();
-  draftSave(op.box);   // the words are a draft again: kept here, and given to the board for the Mac
+  if (!pick){
+    el.ta.value = el.ta.value.trim() ? el.ta.value.trimEnd() + "\n\n" + op.text : op.text;
+    el.tick();
+    draftSave(op.box);   // the words are a draft again: kept here, and given to the board for the Mac
+  }
   drawSent(el, op.box);
   // taking one back makes room: a send held for want of it may go now
   if (el.meta.textContent.indexOf("send held") === 0 && ops.length < OPS_MAX) el.meta.textContent = "";
@@ -1737,6 +1755,30 @@ function speechHeard(id: string){
   const el = els[id];
   return !!phoneDictation && !!el && phoneDictation.pending({ box: id, ta: el.ta });
 }
+// a tap on a button of the Stopped box (card-logic.js stepAnswerBox, stepAnswerPage): the words on the button
+// are the person's own message, an operation like any send of this phone, kept with its via and step so every try
+// says the same to the board, which marks that step answered. it stands in the sent panel at once, faded until
+// the board has it; one that does not get through wears the red mark with its arrow and cross. nothing is taken
+// from the typing row, and the card does not move on: the person stays to see the agent go on
+function phonePick(id: string, step: string, via: "allow" | "another", text: string){
+  const el = ensureCard(id);
+  if (!el){ stepPickClear(id, step); return; }
+  const op = mintOp("send", { box: id, text, via, step });
+  if (!op){
+    el.meta.textContent = "send held: fifty messages are still unconfirmed on this phone; wait for the board, or take some back";
+    stepPickClear(id, step);
+    return;
+  }
+  tracePhone("note", "operation", { op: op.id, box: id, outcome: "minted" });
+  op.followView = captureSentView(id);
+  holdListOrder(id);   // the card keeps its place on screen while the reader is on it
+  op.advance = false;
+  drawSent(el, id, true);
+  if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
+  sendHoldPress(id, op.id);   // the card goes grey now, as the board will turn it
+  runOps(laneOf(op));
+}
+Object.assign(stepAnswerPage, { send: phonePick });
 function doSend(id: string, opts?: PhoneSendOpts){
   opts = opts || {};
   const trace = tracePhone("begin", "send", { box: id });
