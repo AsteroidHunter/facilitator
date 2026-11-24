@@ -489,6 +489,8 @@ interface MagicBoxUnitPhoneAnim {
   onfinish?: () => void;
   playState?: string;
   currentTime?: number;
+  // set to null by the page once it puts the run away
+  timeline?: unknown;
 }
 // a stand-in part's animate, which records what it played
 type MagicBoxUnitPhoneAnimate = (keys: Keyframe[], opts: KeyframeAnimationOptions) => MagicBoxUnitPhoneAnim;
