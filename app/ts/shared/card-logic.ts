@@ -13314,8 +13314,9 @@ function replyReportRow(el: { reply: HTMLElement }, b: HostBox | null | undefine
 // command when it has none), and a tap on a row opens its command in the board's own code block with
 // auto mode's reason as the label in the corner. the words of the line are the board's (head), and
 // every name, command and reason goes in as text, never as html. a reply of steps alone draws the
-// line and no words. the steps that wait for the person's answer (state "waiting") are the Stopped
-// box's, drawn where that box is built; a carried step is all this draws
+// line and no words. the steps that wait for the person's answer (state "waiting") belong to the
+// Stopped box; until that box is built here, every step, a waiting one included, is drawn as a
+// carried row
 //
 // the drawing is made once, from the data, and the folds the reader opened are kept in the page's
 // memory by card, reply and fold, so a card drawn again (a step has come, an older page is left)
