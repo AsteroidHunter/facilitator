@@ -31,6 +31,13 @@ answered by the gate, or refused.
             as the operator's, lets its lane's claim go, says its agent is
             writing on its lane's card, and reads its lane's cards, which the
             gate answers itself
+  update    the update program needs no key and is the skill's own; the
+            server's operator, proving itself with its operator key as its join
+            does, is answered the files again, sealed, with nothing of a key in
+            them; no proof, a wrong or replayed one, a challenge made for another
+            server, the server's key or a lane's key as a bearer, a server with
+            no operator key and one the board does not know get no files; a
+            server forgotten a moment ago is told so, sealed
   seal      the operator's poll and join prove themselves with its operator key
             over a challenge good once, for its own server alone, and never
             with the server's key as a bearer; every answer to a call that
@@ -658,6 +665,119 @@ class Gate(unittest.TestCase):
         self.assertEqual(body.replace(written, operator_link.FILES_LINE),
                          (CLONE / operator_link.SETUP).read_bytes())
         self.nothing_behind()
+
+    # -- updating a server that is paired
+    def test_the_update_program_needs_no_key_and_is_the_skills_own(self):
+        status, body = call(self.gate, "GET", "/remote/update", raw=True)
+        self.assertEqual(status, 200)
+        written = b'\nFILES_SHA256 = "' + operator_link.files_digest(operator_link.bundle(CLONE)).encode() + b'"\n'
+        self.assertIn(written, body)
+        self.assertEqual(body.replace(written, operator_link.FILES_LINE), (CLONE / operator_link.UPDATER).read_bytes())
+        # the setup program is another program, with the same files in it
+        self.assertNotEqual(body, call(self.gate, "GET", "/remote/setup", raw=True)[1])
+        self.assertIn("app/agent_operator/update.py", operator_link.bundle(CLONE))
+        self.nothing_behind()
+
+    def test_an_operator_that_proves_itself_is_given_the_files_again_sealed(self):
+        status, said, nonce, data, head, _, _ = self.proving("/remote/update", {"operator": "58"})
+        self.assertEqual(status, 200, said)
+        self.assertTrue(self.sealed(nonce, "POST", "/remote/update", status, data, head))
+        self.assertEqual(said["files"], operator_link.bundle(CLONE))
+        self.assertEqual(said["files_sha256"], operator_link.files_digest(said["files"]))
+        self.assertEqual(said["agents"], operator_link.chosen_agents(self.data))
+        self.assertEqual(said["python"], list(operator_link.PYTHON_MIN))
+        # the pairing's own files, and no key: neither of this server's, nor any lane's
+        for secret in (self.farm_secret, self.other_key, self.server_key, self.demo):
+            self.assertNotIn(secret.encode(), data)
+        self.assertNotIn("remote.json", said["files"])
+        self.assertEqual(set(said), {"files", "files_sha256", "agents", "python"})
+        self.nothing_behind()
+
+    def test_the_agents_the_mac_chose_go_with_an_update(self):
+        (self.data / "operator" / "agents").mkdir(parents=True)
+        (self.data / "operator" / "agents" / "chosen.json").write_text(json.dumps({"claude": False, "codex": True}))
+        status, said, *_ = self.proving("/remote/update", {})
+        self.assertEqual((status, said["agents"]), (200, {"claude": False, "codex": True}))
+
+    def test_an_update_is_refused_with_no_proof_a_wrong_one_or_a_replayed_one(self):
+        from agent_operator import board as wire
+        # no proof: turned away with a challenge, in a sealed answer, before any body is read
+        nonce = wire.new_nonce()
+        status, data, head = call(self.gate, "POST", "/remote/update", body=b"{}", full=True,
+                                  headers={wire.SERVER_HEADER: "farm", wire.NONCE_HEADER: nonce})
+        self.assertEqual(status, 401)
+        self.assertTrue(self.sealed(nonce, "POST", "/remote/update", status, data, head))
+        self.assertRegex(json.loads(data)["challenge"], operator_link.CHALLENGE_SHAPE.pattern)
+        self.assertNotIn(b"files", data)
+        # a proof made with another key, and one that is wrong
+        for proof, secret in ((None, "f" * 64), ("0" * 64, None)):
+            with self.subTest(proof=proof):
+                got = self.proving("/remote/update", {}, secret=secret, proof=proof)
+                self.assertEqual(got[0], 401)
+                self.assertNotIn("files", got[1])
+                self.assertIn("challenge", got[1])
+        # a proven call made again, challenge and all, is refused
+        status, said, nonce, data, head, challenge, raw = self.proving("/remote/update", {})
+        self.assertEqual(status, 200)
+        again = call(self.gate, "POST", "/remote/update", body=raw, full=True,
+                     headers={wire.SERVER_HEADER: "farm", wire.NONCE_HEADER: nonce,
+                              wire.PROOF_HEADER: challenge + " " + wire.door_proof(
+                                  self.farm_secret, challenge, nonce, "POST", "/remote/update", raw)})
+        self.assertEqual(again[0], 401)
+        self.assertNotIn(b"files", again[1])
+        # a challenge made for another server is refused
+        made_for_lab = server._remote.mac_challenge("lab")
+        nonce = wire.new_nonce()
+        got = call(self.gate, "POST", "/remote/update", body=b"{}", full=True, headers={
+            wire.SERVER_HEADER: "farm", wire.NONCE_HEADER: nonce,
+            wire.PROOF_HEADER: made_for_lab + " " + wire.door_proof(
+                self.farm_secret, made_for_lab, nonce, "POST", "/remote/update", b"{}")})
+        self.assertEqual(got[0], 401)
+        # a proof over another path does not carry
+        nonce = wire.new_nonce()
+        challenge = server._remote.mac_challenge("farm")
+        got = call(self.gate, "POST", "/remote/update", body=b"{}", full=True, headers={
+            wire.SERVER_HEADER: "farm", wire.NONCE_HEADER: nonce,
+            wire.PROOF_HEADER: challenge + " " + wire.door_proof(
+                self.farm_secret, challenge, nonce, "POST", "/remote/link", b"{}")})
+        self.assertEqual(got[0], 401)
+        self.nothing_behind()
+
+    def test_an_update_is_not_for_a_key_sent_as_a_bearer_or_a_server_that_cannot_prove_itself(self):
+        from agent_operator import board as wire
+        # the server's key, a lane's key or none sent as a bearer is no operator
+        for key in (self.other_key, self.server_key, self.demo, None):
+            with self.subTest(key=key):
+                status, said = call(self.gate, "POST", "/remote/update", key=key, body=b"{}")
+                self.assertEqual(status, 401)
+                self.assertNotIn("files", said)
+        # lab was paired before there was an operator key, and a server the board does not know has none
+        for sid in ("lab", "nobody"):
+            with self.subTest(server=sid):
+                nonce = wire.new_nonce()
+                got = call(self.gate, "POST", "/remote/update", body=b"{}", full=True,
+                           headers={wire.SERVER_HEADER: sid, wire.NONCE_HEADER: nonce})
+                self.assertEqual(got[0], 401)
+                self.assertNotIn(b"files", got[1])
+                self.assertNotIn("x-facilitator-seal", got[2])
+        self.nothing_behind()
+
+    def test_a_server_forgotten_a_moment_ago_is_told_so_sealed_and_given_nothing(self):
+        from agent_operator import board as wire
+        self.assertTrue(server._remote.forget_server("farm"))
+        nonce = wire.new_nonce()
+        status, data, head = call(self.gate, "POST", "/remote/update", body=b"{}", full=True,
+                                  headers={wire.SERVER_HEADER: "farm", wire.NONCE_HEADER: nonce})
+        self.assertEqual((status, json.loads(data)), (401, {"error": "this server was forgotten: pair it again",
+                                                              "forgotten": True}))
+        self.assertTrue(self.sealed(nonce, "POST", "/remote/update", status, data, head))
+        self.assertNotIn(b"files", data)
+
+    def test_a_board_whose_files_are_missing_says_so_sealed(self):
+        with mock.patch.object(server._remote, "update_answer", side_effect=OSError("gone")):
+            status, said, nonce, data, head, *_ = self.proving("/remote/update", {})
+        self.assertEqual((status, said["error"]), (503, "the files an update hands out are missing from the board"))
+        self.assertTrue(self.sealed(nonce, "POST", "/remote/update", status, data, head))
 
     def pairing(self, code, asked=None, challenge=None):
         """A pairing through the gate as the setup program makes it: a first call

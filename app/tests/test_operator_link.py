@@ -27,6 +27,11 @@ board asks a server's link and the answers it takes back.
   keys      a minted key names its lane and server, a new key ends the lane's
             old one, a removed server's keys go
   lanes     which lane a join means
+  update    a server paired already is handed the pairing's files again, with
+            their SHA-256, the agents the Mac chose and the oldest python3 they
+            run on, and no key; the update program is the bundle's own with the
+            SHA-256 of those files written in, and is itself one of them; a
+            server is found by its name in any case
 
     python3 -B -m unittest tests/test_operator_link.py
 """
@@ -101,6 +106,9 @@ class Records(unittest.TestCase):
         self.assertEqual(files[".agents/skills/facilitator/scripts/onboard"][1], 0o700, "the wrapper can be run on a server")
         self.assertEqual(files["app/RUNBOOK.md"][1], 0o600)
         self.assertFalse([rel for rel in files if rel.startswith("data") or "/data/" in rel])
+        # the update program goes to a server at pairing, flat beside the operator, so the command is there next time
+        self.assertEqual(files["app/agent_operator/update.py"][1], 0o700)
+        self.assertIn(operator_link.UPDATER, operator_link.OPERATOR_FILES)
 
 
 class Addresses(unittest.TestCase):
@@ -588,6 +596,54 @@ class Keys(unittest.TestCase):
         self.assertIsNone(self.remote.server_of_key("server-key"))
         self.assertEqual(self.remote.store.keys(), {})
         self.assertEqual(self.remote.status(), {})
+
+
+class Updates(Board):
+    def test_what_an_update_hands_out_is_the_pairings_files_and_no_key(self):
+        said = self.remote.update_answer()
+        self.assertEqual(set(said), {"files", "files_sha256", "agents", "python"})
+        self.assertEqual(said["files"], operator_link.bundle(CLONE))
+        self.assertEqual(said["files_sha256"], operator_link.files_digest(said["files"]))
+        self.assertIsNone(said["agents"])
+        self.assertEqual(said["python"], [3, 7])
+        (self.data / "operator" / "agents").mkdir(parents=True)
+        (self.data / "operator" / "agents" / "chosen.json").write_text(json.dumps({"claude": True, "codex": False}))
+        self.assertEqual(self.remote.update_answer()["agents"], {"claude": True, "codex": False})
+        text = json.dumps(said)
+        self.assertNotIn("server-key", text)
+        self.assertNotIn(operator_link.digest("server-key"), text)
+
+    def test_a_missing_file_is_an_error_not_a_short_bundle(self):
+        scratch_clone = scratch("rl-clone-")
+        try:
+            remote = operator_link.Remote(self.data, scratch_clone)
+            with self.assertRaises(OSError):
+                remote.update_answer()
+            with self.assertRaises(OSError):
+                remote.updater_program()
+        finally:
+            shutil.rmtree(scratch_clone, ignore_errors=True)
+
+    def test_the_update_program_is_the_bundles_own_with_its_files_digest_written_in(self):
+        program = self.remote.updater_program()
+        written = b'\nFILES_SHA256 = "' + operator_link.files_digest(operator_link.bundle(CLONE)).encode() + b'"\n'
+        self.assertEqual(program.replace(written, operator_link.FILES_LINE), (CLONE / operator_link.UPDATER).read_bytes())
+        # the program a server later runs from its own folder is the bundle's, with no digest written in
+        self.assertEqual(operator_link.bundle(CLONE)[operator_link.UPDATER][0].encode(),
+                         (CLONE / operator_link.UPDATER).read_bytes())
+        self.assertNotEqual(program, self.remote.setup_program())
+        self.assertIn(operator_link.UPDATE_TARGET, operator_link.DOOR_ROUTES)
+        self.assertIn(operator_link.UPDATE_TARGET, operator_link.KNOWN_ROUTES)
+
+    def test_a_server_is_found_by_its_name_in_any_case(self):
+        self.assertEqual(self.remote.server_named("LAB")["id"], "lab")
+        self.assertEqual(self.remote.server_named(" lab ")["id"], "lab")
+        for name in ("", "lab2", None):
+            self.assertIsNone(self.remote.server_named(name))
+        # what it hands back is the name and the id and no key, and changing it changes nothing
+        self.assertEqual(self.remote.server_named("lab"), {"id": "lab", "name": "lab"})
+        self.remote.server_named("lab")["name"] = "other"
+        self.assertEqual(self.remote.server_named("lab")["name"], "lab")
 
 
 class Lanes(unittest.TestCase):

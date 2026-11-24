@@ -24,6 +24,10 @@ carry the board's seal made with that key, as on the Mac (board.door_post).
     python3 agent_operator.py stop      stop it
     python3 agent_operator.py status    whether it runs and whether the board answers
     python3 agent_operator.py run       run in the foreground
+    python3 agent_operator.py update    on a server: bring the skill, the runbook, the docs and
+                                        this operator up to date from the board, with no new
+                                        pairing and no code (update.py), once no agent is in
+                                        the middle of a turn
     python3 agent_operator.py --folder DIR succeed
                                         on the Mac: take over from an operator of an
                                         earlier version once its agents are between turns
@@ -170,7 +174,7 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "58"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+VERSION = "59"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
                                 # to a server's operator from operator_link.PROJECT_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
                                 # the app puts in its folder; one before it kept them in the app's agent host
@@ -178,7 +182,7 @@ ASKS_MAX = 8                   # questions one poll may bring
 SETUP_HOLD = 1                 # on the Mac: seconds the board holds a poll while copies are downloaded ahead
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
-QUIET_PUBLISH = 5              # seconds between the Mac operator's words that nothing of its agents runs (quiet.json)
+QUIET_PUBLISH = 5              # seconds between the operator's words that nothing of its agents runs (quiet.json)
 STOP_WAIT = 15                 # seconds a stop waits for the operator to end, and the agents it started with it
 QUIET_FRESH = 20               # seconds a quiet.json word counts as the operator's own current one
 
@@ -251,11 +255,12 @@ def write_state(rec, connected, refused=False):
 
 
 def write_quiet(rec, lanes):
-    """The Mac operator's word that nothing of its agents runs, in quiet.json beside the record: {t, quiet, pid}.
-    quiet is the test going off and a handoff's safe moment use, asked of every agent it runs (Lanes.nothing_running),
-    so a turn, a subagent, a command or a request for the person's OK of any one of them is work. The board reads
-    it (server.py, _agents_quiet) to pick the moment a downloaded update's pop-up may come up, and counts it only
-    while it is fresh."""
+    """The operator's word that nothing of its agents runs, in quiet.json beside the record on the Mac and in
+    ~/.facilitator on a server: {t, quiet, pid}. quiet is the test going off and a handoff's safe moment use, asked
+    of every agent it runs (Lanes.nothing_running), so a turn, a subagent, a command or a request for the person's
+    OK of any one of them is work. On the Mac the board reads it (server.py, _agents_quiet) to pick the moment a
+    downloaded update's pop-up may come up; on a server the update reads it (update.py, not_quiet) so a background
+    command is not cut off. Each counts it only while it is fresh."""
     try:
         said = {"t": time.time(), "quiet": bool(lanes.nothing_running()), "pid": os.getpid()}
         private_write(files(rec)["quiet"], json.dumps(said) + "\n")
@@ -550,7 +555,8 @@ def run(rec, lanes=None, stopping=None):
             lanes.reload()     # the agents the record says were running, brought back on threads of their own
         forgotten = threading.Event()
         ending = threading.Event()
-        if mac and lanes is not None:
+        if lanes is not None:
+            # on a server too: its update (update.py) waits on the word for a background command or a request
             threading.Thread(target=publish_quiet, args=(rec, lanes, ending), name="quiet-word", daemon=True).start()
         try:
             return poll_loop(rec, mac, lanes, stopping, forgotten)
@@ -836,10 +842,12 @@ def in_background(rec, word):
 
 
 def in_a_turn(rec):
-    """The lanes of this Mac's agents that are in the middle of a turn, from
-    their record (agents.json), which the operator that runs them keeps."""
+    """The lanes of the agents that are in the middle of a turn, from their
+    record (agents.json), which the operator that runs them keeps: in its own
+    folder, which on the Mac is the record's home (the board's data/operator)
+    and on a server is this folder, not the record's home (~/.facilitator)."""
     import lanes as lanes_module
-    return lanes_module.mid_turn(rec["home"])
+    return lanes_module.mid_turn(rec["home"] if rec.get("mac") else HERE)
 
 
 def start(rec, quiet=False):
@@ -1224,9 +1232,12 @@ def main(argv):
         return sign_in_command(words[1:])
     if words[:1] == ["--folder"] and len(words) > 1:
         FOLDER, words = Path(words[1]), words[2:]
+    if words == ["update"] and not FOLDER:
+        import update
+        return update.main(["update"])
     if words not in (["start"], ["start", "--quiet"], ["stop"], ["status"], ["run"], ["succeed"]) \
             or (words == ["succeed"] and not FOLDER):
-        print("usage: agent_operator.py [--folder DIR] start | stop | status | run")
+        print("usage: agent_operator.py [--folder DIR] start | stop | status | run  (on a server also: update)")
         return 2
     rec = record()
     if rec is None:

@@ -13,7 +13,11 @@ see "pairing: the code proven, the answer sealed" below), with the skill, the ru
 (the modules that run agents, the pinned Node release's file and each agent's
 pinned package files among them), kept only when their SHA-256 is the one written
 in the program (setup_program), and the agents the person chose at setup on this
-Mac, which the server's operator then downloads our copies of, with the pinned Node. From then on the
+Mac, which the server's operator then downloads our copies of, with the pinned Node. A server paired
+already is brought up to date without pairing again by the line `facilitator remote update --name NAME`
+prints: it fetches the update program from the door (GET /remote/update), which the line checks by its
+SHA-256, and the program proves it holds the server's operator key, never sent, to be answered the same
+files, sealed with that key (POST /remote/update, UPDATE_TARGET; app/agent_operator/update.py). From then on the
 server's operator (app/agent_operator/agent_operator.py, a process of the
 person's account there) connects out to the door and holds a short poll (POST
 /remote/link, which proves itself and sends no key; one of a server paired
@@ -110,6 +114,13 @@ TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 SERVER_MARK = ("facilitator-remote", 0)
 # the setup program the door hands out, and what goes on a server with the key
 SETUP = "app/agent_operator/pair.py"
+# the update program the door hands out to a server that is paired already (GET), and the call its
+# operator key proves at the same path (POST) to be given the files again, with no new pairing
+UPDATER = "app/agent_operator/update.py"
+UPDATE_TARGET = "/remote/update"
+# the oldest python3 the files a server runs are written for (docs/servers.md): a server on an older
+# one is told so by the update, which changes nothing there
+PYTHON_MIN = (3, 7)
 # its line the door fills in with the SHA-256 of the files a pairing hands out
 # (files_digest), so the program, checked against the SHA-256 the Mac prints in
 # the pairing line, checks those files in turn before it writes or runs them
@@ -125,7 +136,7 @@ AGENT_NAMES = "app/agent_names.py"
 OPERATOR_FILES = tuple(OPERATOR_DIR + name for name in (
     "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "lanes.py", "fetch.py",
     "door.py", "node.json", "agents/claude/package.json", "agents/claude/package-lock.json",
-    "agents/codex/package.json", "agents/codex/package-lock.json")) + (AGENT_NAMES, SETUP)
+    "agents/codex/package.json", "agents/codex/package-lock.json")) + (AGENT_NAMES, SETUP, UPDATER)
 BUNDLE = (".agents/skills/facilitator/SKILL.md", ".agents/skills/facilitator/scripts/onboard.py",
           ".agents/skills/facilitator/scripts/onboard", ".agents/skills/facilitator/scripts/magic.py",
           "app/RUNBOOK.md") + OPERATOR_FILES
@@ -274,7 +285,7 @@ AGENT_ROUTES = {
     ("GET", "/titles"): "own", ("GET", "/remote/cards"): "cards",
 }
 # the door's own routes, which the gate answers itself
-DOOR_ROUTES = frozenset({"/remote/setup", "/remote/pair", "/remote/link", "/remote/join"})
+DOOR_ROUTES = frozenset({"/remote/setup", "/remote/pair", "/remote/link", "/remote/join", UPDATE_TARGET})
 KNOWN_ROUTES = frozenset(route for _, route in AGENT_ROUTES) | DOOR_ROUTES
 
 
@@ -905,11 +916,12 @@ def files_digest(files: dict) -> str:
     return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 
-def setup_program(clone: Path) -> bytes:
+def setup_program(clone: Path, program: str = SETUP) -> bytes:
     """The setup program the door hands out: app/agent_operator/pair.py with
-    the SHA-256 of the files a pairing hands out written in. OSError when the
-    program or one of the files is missing, or the program has no line for it."""
-    text = (Path(clone) / SETUP).read_bytes()
+    the SHA-256 of the files a pairing hands out written in; or, with
+    program=UPDATER, the update program, which has the same line. OSError when
+    the program or one of the files is missing, or the program has no line for it."""
+    text = (Path(clone) / program).read_bytes()
     try:
         files = bundle(clone)
     except UnicodeDecodeError as unreadable:
@@ -1296,6 +1308,30 @@ class Remote:
 
     def setup_program(self) -> bytes:
         return setup_program(self.clone)
+
+    # -- updating a server that is paired, with no new pairing
+    def updater_program(self) -> bytes:
+        """update.py with the SHA-256 of the files an update hands out written in."""
+        return setup_program(self.clone, UPDATER)
+
+    def update_answer(self) -> dict:
+        """What an update hands a server whose operator proved itself (the door
+        seals it with that server's operator key): the files as a pairing hands them
+        out, their SHA-256, the agents the Mac's setup chose (or None), and the
+        oldest python3 they run on. No key is in it. OSError when a file is missing."""
+        try:
+            files = bundle(self.clone)
+        except UnicodeDecodeError as unreadable:
+            raise OSError(str(unreadable)) from unreadable
+        return {"files": files, "files_sha256": files_digest(files), "agents": chosen_agents(self.data),
+                "python": list(PYTHON_MIN)}
+
+    def server_named(self, name: str):
+        """{id, name} of the server the person calls name (any case), or None: never a key."""
+        folded = (name or "").strip().casefold()
+        with self._lock:
+            return next(({"id": r["id"], "name": r["name"]} for r in self.records.values()
+                         if r["name"].casefold() == folded), None)
 
     # -- the operator
     def server_of_key(self, key: str):
@@ -1880,6 +1916,9 @@ class RemoteGate:
                 return
             await _reply(send, 200, text, b"text/x-python; charset=utf-8")
             return
+        if path == UPDATE_TARGET and method in ("GET", "POST"):
+            await self._update(scope, receive, send, remote, method, named if sealing else "")
+            return
         if (method, path) == ("POST", "/remote/pair"):
             await self._pair(scope, receive, send, remote, key)
             return
@@ -1953,6 +1992,44 @@ class RemoteGate:
             return
         door = {"lane": lane, "server": sid, "operator": True}
         await self.routes({**scope, "facilitator.remote": door}, receive, send)
+
+    async def _update(self, scope, receive, send, remote, method, named):
+        """Updating a server that is paired (the update program, UPDATER): a GET
+        hands out the program, which needs no key, as the setup program does. A POST is
+        the server's operator, proving itself with its operator key as its join does
+        (named is its server, given only when the board shares a key with it): it is
+        answered the files again, sealed (__call__), once its proof checks, and
+        refused, with a challenge to prove itself over, until then."""
+        if method == "GET":
+            try:
+                text = await self._in_thread(remote.updater_program)
+            except OSError:
+                await _reply(send, 503, {"error": "the update program is missing from the board"})
+                return
+            await _reply(send, 200, text, b"text/x-python; charset=utf-8")
+            return
+        rec = remote.server(named) if named else None
+        if rec is None:
+            self._refuse_note(UPDATE_TARGET, "key")
+            await _reply(send, 401, {"error": "this server's key is not known: pair it again"})
+            return
+        sid, said, nonce = rec["id"], header_of(scope, PROOF_HEADER), header_of(scope, NONCE_HEADER)
+        refusal = "this server's operator did not prove itself"
+        if not remote.mac_live(said, nonce, sid):
+            await _reply(send, 401, {"error": refusal, "challenge": remote.mac_challenge(sid)})
+            return
+        raw = await _read_body(receive, JOIN_BODY_MAX)
+        if raw is None or not remote.server_proven(sid, said, nonce, "POST", target_of(scope), raw):
+            self._refuse_note(UPDATE_TARGET, "proof")
+            await _reply(send, 401, {"error": refusal, "challenge": remote.mac_challenge(sid)})
+            return
+        try:
+            answer = await self._in_thread(remote.update_answer)
+        except OSError:
+            await _reply(send, 503, {"error": "the files an update hands out are missing from the board"})
+            return
+        self.board.log("remoteupdate", server=short(sid))
+        await _reply(send, 200, answer)
 
     async def _pair(self, scope, receive, send, remote, typed):
         """A pairing (pairing: the code proven, the answer sealed). One that sends a
