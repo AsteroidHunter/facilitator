@@ -110,6 +110,9 @@ interface BoardBox {
   settled?: number;
   // where a reply that says a failure failed, and the raw error (_reply_report_reading)
   replyReport?: { step: string; error: string };
+  // the steps auto mode blocked under the card's reply, with the board's header words, only on a card
+  // that has some (_reply_steps_reading)
+  replySteps?: ReplySteps;
   ws: unknown;
   task: unknown;
   worktree: string;
@@ -412,6 +415,9 @@ interface PhoneBox {
   settled?: number;
   // where a reply that says a failure failed, and the raw error (_reply_report_reading)
   replyReport?: { step: string; error: string };
+  // the steps auto mode blocked under the card's reply, with the board's header words, only on a card
+  // that has some (_reply_steps_reading)
+  replySteps?: ReplySteps;
   agentTs: number;
   // as on the board's card: the agent's real name and the name the person sees for it
   agent: string;
@@ -530,10 +536,32 @@ interface ThreadAnswer {
 }
 
 // one history page's identity, completion time and answered batch (_row_reply_meta)
-interface ReplyMeta extends MessageRefs {
+interface ReplyMeta extends MessageRefs, Partial<ReplySteps> {
   id: string | null;
   ts: number;
   answered: AnsweredMessage[] | null;
+}
+// one step auto mode blocked, as the board keeps it (_steps_checked): its name (the agent's
+// description of it) or null, its whole command, the tool, auto mode's reason or null, and
+// whether the work carried on without it or waits for the person's answer (the answer is
+// the board's: allow, another, or words)
+interface BlockStep {
+  id: string;
+  name: string | null;
+  command: string;
+  tool: string | null;
+  reason: string | null;
+  state: "carried" | "waiting";
+  cut?: true;
+  explain?: string | null;
+  answer?: "allow" | "another" | "words";
+}
+// the steps under one reply (_reply_steps_reading, _row_steps_out): the header words, which are
+// the board's; alone when the reply is those steps and nothing else
+interface ReplySteps {
+  head: string;
+  alone: boolean;
+  steps: BlockStep[];
 }
 // a card's older replies, oldest first, with each one's meta (_get_history)
 interface HistoryAnswer {

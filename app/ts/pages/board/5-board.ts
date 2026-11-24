@@ -8717,9 +8717,9 @@ function renderMiniCards(state: BoardReading){
     const waits = turn === TURN_WAIT;
     if (!waits && el.reply.dataset.raw !== shortReply){
       el.reply.dataset.raw = shortReply;
-      replyDraw(el, b, shortReply);
+      replyDraw(el, b, shortReply, true);   // the words alone: the small card draws no steps
     }
-    if (!waits) replyRefsFollow(el, b);
+    if (!waits) replyRefsFollow(el, b, true);
     // the large card's own passes, told to answer to nobody: the small card has
     // no answer to re-snap when a panel opens or is cut back. a reading asked
     // for before this card's own last send landed may not take it away

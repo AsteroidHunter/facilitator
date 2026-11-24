@@ -343,7 +343,7 @@ type PanelMessage = { text: string; badge?: string } & Partial<Omit<AnsweredMess
 // first, and as far as the board says it, what each was given (ReplyMeta). the
 // onboarding's own pages carry their messages' words alone, or nothing
 type HistoryList = readonly string[] & { meta?: HistoryMeta[] };
-interface HistoryMeta {
+interface HistoryMeta extends Partial<ReplySteps> {
   id?: string | null;
   ts?: number;
   answered?: PanelMessage[] | null;
