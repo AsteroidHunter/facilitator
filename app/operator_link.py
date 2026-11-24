@@ -237,6 +237,9 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # each one card of the lane), reads one card's links (/links, by the card) and all its lane's
 # (/links/all, handed the lane), and searches its lane's cards (/search, handed the lane: the route
 # answers that lane's cards alone and refuses a lane= that names another, and section=bin),
+# and opens a file the person attached to one of its lane's cards (GET /uploads/NAME, by the
+# card: the address names the file and no card, so the door takes the prefix and the board
+# serves the file only when that card's own messages name it),
 # and reads its own lane's cards (/remote/cards, "cards", which the door answers itself)
 # where this Mac's reads the board's whole state, which stays refused here
 AGENT_ROUTES = {
@@ -1745,6 +1748,9 @@ def _json(raw):
 
 
 REFUSAL_WINDOW = 5.0     # seconds: one refusal line per reason and route per window
+# a file served by its name, GET /uploads/NAME, which AGENT_ROUTES cannot list (its keys are
+# exact paths): it takes the box rule, and a line names it by this prefix alone
+FILE_ROUTE = "/uploads/"
 
 
 async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extra=None, screen=None,
@@ -1821,8 +1827,8 @@ class RemoteGate:
         try:
             now = time.monotonic()
             # a route outside the door's own is named as other, so nothing the
-            # request made up reaches the file
-            route = route if route in KNOWN_ROUTES else "other"
+            # request made up reaches the file, and a file's name never does
+            route = FILE_ROUTE if route.startswith(FILE_ROUTE) else route if route in KNOWN_ROUTES else "other"
             name = reason + " " + route
             window = self._noted.get(name)
             if window is not None and now - window[0] < REFUSAL_WINDOW:
@@ -1911,6 +1917,8 @@ class RemoteGate:
             return
         lane, sid = held
         rule = AGENT_ROUTES.get((method, path))
+        if rule is None and method == "GET" and path.startswith(FILE_ROUTE):
+            rule = "box"   # an attachment, by the card whose messages name it
         if rule is None:
             self._refuse_note(path, "route")
             await _reply(send, 403, {"error": "an agent on a server may not use this"})
