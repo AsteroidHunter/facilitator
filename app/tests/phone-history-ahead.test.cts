@@ -65,12 +65,14 @@ function page() {
     // the rest of a step: the page's drawing, which this does not judge
     fmt: (text: string) => text, histRefs: () => [], refsKey: () => "", stateBoxOf: () => null,
     scrollCardTop() {}, syncAnswered() {}, histAnswered: () => null,
+    stepsOf: () => null, stepsRow() {},
     histExit(id: string) { ctx.probe.exits.push(id); },
   });
   vm.runInContext(
     `let selectedId = null;\nconst els = {};\n` +
     line(LOGIC, "const histCache") + line(LOGIC, "let hist = null") + line(LOGIC, "const HIST_UNKNOWN") +
     block(LOGIC, "function histList(") + block(LOGIC, "async function histStep(") +
+    block(LOGIC, "function histDraw(") +
     block(PHONE, "function syncPhoneHistory(") +
     `globalThis.probe = { els, histCache, syncPhoneHistory, histStep, exits: [],\n` +
     `  get selectedId(){ return selectedId; }, set selectedId(id){ selectedId = id; } };\n`, ctx);

@@ -125,9 +125,9 @@ function painter({ seen = {}, selected = "none", task = null }: { seen?: Record<
   return new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
     "spinGlyph", "clockText", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
     "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
-    "agentShown", `${functionSource(HTML, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
+    "agentShown", "settledShown", `${functionSource(HTML, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
   )(ClockDate, queueState, cardState, h, seen, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, () => "done", selected, task, testReady,
-    appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
+    appendOmniRowArt, noop, noop, noop, sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown);
 }
 
 // a section that counts its rebuilds: each rebuild writes a new data-sig

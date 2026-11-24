@@ -489,7 +489,7 @@ class Reload(unittest.TestCase):
         # the reply waits for the board: the turn is open in the record, so an operator of a later
         # version waits for it (agent_operator.in_a_turn), and the lane still holds the card
         self.assertEqual(self.entry(lane)["working"], [card])
-        self.assertEqual(agent_operator.in_a_turn({"home": str(self.folder)}), [lane])
+        self.assertEqual(agent_operator.in_a_turn({"home": str(self.folder), "mac": True}), [lane])
         self.assertTrue(self.board.holds_claim(lane))
         # it ends anyway, with the reply still waiting, as a stop or a crash ends it
         self.ended(first, lane)

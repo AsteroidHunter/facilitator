@@ -2348,7 +2348,7 @@ class Handoff(unittest.TestCase):
         self.assertTrue(until(lambda: self.stage(lane) == "writing" and self.entry(lane)["working"] == [], 20),
                         (self.entry(lane), mine.notes))
         self.assertEqual(lanes.mid_turn(self.folder), [lane])
-        self.assertEqual(agent_operator.in_a_turn({"home": str(self.folder)}), [lane])
+        self.assertEqual(agent_operator.in_a_turn({"home": str(self.folder), "mac": True}), [lane])
         self.assertFalse(mine.nothing_running())
 
     def test_a_newer_operator_waits_for_a_handoff_turn_whose_doc_is_kept(self):
@@ -5092,7 +5092,7 @@ class Elsewhere(unittest.TestCase):
                     self.setUp()
                     del calls[:]
                     during = self.lanes.close_all if when == "while" else (lambda: None)
-                    with mock.patch.object(HELPER, "_launch", lambda helper, table: (["not-started"], {})), \
+                    with mock.patch.object(HELPER, "_launch", lambda helper, table, start=None: (["not-started"], {})), \
                             mock.patch.object(HELPER, "_client", lambda helper, argv, env: Program(during)), \
                             mock.patch.object(lanes, "_Helper", HELPER):
                         helper = self.lanes._helper(self.mine, "codex")
