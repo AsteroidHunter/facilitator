@@ -24,6 +24,10 @@ carry the board's seal made with that key, as on the Mac (board.door_post).
     python3 agent_operator.py stop      stop it
     python3 agent_operator.py status    whether it runs and whether the board answers
     python3 agent_operator.py run       run in the foreground
+    python3 agent_operator.py update    on a server: bring the skill, the runbook, the docs and
+                                        this operator up to date from the board, with no new
+                                        pairing and no code (update.py), once no agent is in
+                                        the middle of a turn
     python3 agent_operator.py --folder DIR succeed
                                         on the Mac: take over from an operator of an
                                         earlier version once its agents are between turns
@@ -836,10 +840,12 @@ def in_background(rec, word):
 
 
 def in_a_turn(rec):
-    """The lanes of this Mac's agents that are in the middle of a turn, from
-    their record (agents.json), which the operator that runs them keeps."""
+    """The lanes of the agents that are in the middle of a turn, from their
+    record (agents.json), which the operator that runs them keeps: in its own
+    folder, which on the Mac is the record's home (the board's data/operator)
+    and on a server is this folder, not the record's home (~/.facilitator)."""
     import lanes as lanes_module
-    return lanes_module.mid_turn(rec["home"])
+    return lanes_module.mid_turn(rec["home"] if rec.get("mac") else HERE)
 
 
 def start(rec, quiet=False):
@@ -1224,9 +1230,12 @@ def main(argv):
         return sign_in_command(words[1:])
     if words[:1] == ["--folder"] and len(words) > 1:
         FOLDER, words = Path(words[1]), words[2:]
+    if words == ["update"] and not FOLDER:
+        import update
+        return update.main(["update"])
     if words not in (["start"], ["start", "--quiet"], ["stop"], ["status"], ["run"], ["succeed"]) \
             or (words == ["succeed"] and not FOLDER):
-        print("usage: agent_operator.py [--folder DIR] start | stop | status | run")
+        print("usage: agent_operator.py [--folder DIR] start | stop | status | run  (on a server also: update)")
         return 2
     rec = record()
     if rec is None:

@@ -14,7 +14,15 @@ board is in test_remote_board.py.
   remove    an unknown server is refused; a known one is forgotten in the file,
             its operator key, when it has one, kept in forgotten.json
             while the board is down
-  help      names pair, list and remove
+  update    with no --name, update says in one line that the name is needed,
+            and a stray word shows the help; with no board running it says to
+            start it and prints no line; a running board older than updates is
+            to be restarted; a name no server has is refused in the board's
+            own words; a board that answers has the command print the one line
+            to run on the server, with the update program's SHA-256 and the
+            door's address, no pairing code, and the command to run there next
+            time
+  help      names pair, update, list and remove
   installer install.sh on a Linux server stops at its Chrome step and points
             at pair, before anything is changed
 
@@ -115,6 +123,86 @@ class RemoteCommand(unittest.TestCase):
         self.assertEqual(said.strip(), "⚠ The running board is older than this command.\n"
                                        "  Restart it with facilitator restart, then pair again.")
 
+    def board_answering(self, status, answer):
+        """A stand-in board that answers every POST as given."""
+        class Board(http.server.BaseHTTPRequestHandler):
+            asked = []
+
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                Board.asked.append(self.path)
+                raw = json.dumps(answer).encode()
+                self.send_response(status)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+        board = http.server.ThreadingHTTPServer(("127.0.0.1", self.port), Board)
+        threading.Thread(target=board.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (board.shutdown(), board.server_close()))
+        return Board
+
+    def test_update_needs_a_name_and_a_running_board(self):
+        code, said = self.cli("remote", "update")
+        self.assertEqual(code, 1)
+        self.assertEqual(said.strip(), "⚠ Updating needs the server's name: run facilitator remote update --name NAME, "
+                                       "for example --name lab.\n  facilitator remote list shows the names.")
+        for words in (("--name",), ("lab",), ("--name", "lab", "more"), ("--name", "  ")):
+            code, said = self.cli("remote", "update", *words)
+            self.assertEqual(code, 1, words)
+            self.assertIn("usage: facilitator remote pair --name NAME", said)
+        code, said = self.cli("remote", "update", "--name", "lab")
+        self.assertEqual(code, 1)
+        self.assertIn("The board is not running.", said)
+        self.assertNotIn("curl", said)
+        self.assertFalse((self.data / "remote").exists())
+
+    def test_update_asks_for_a_restart_of_a_board_that_has_no_update_for_servers(self):
+        self.board_answering(404, {"error": "not found"})
+        code, said = self.cli("remote", "update", "--name", "lab")
+        self.assertEqual(code, 1)
+        self.assertEqual(said.strip(), "⚠ The running board predates updating servers.\n"
+                                       "  Restart it with facilitator restart, then run this again.")
+
+    def test_update_for_a_name_no_server_has(self):
+        self.board_answering(400, {"error": "no server is named that: facilitator remote list shows the servers"})
+        code, said = self.cli("remote", "update", "--name", "nothing")
+        self.assertEqual(code, 1)
+        self.assertEqual(said.strip(), "⚠ No server is named nothing.\n  facilitator remote list shows the servers.")
+
+    def test_update_prints_the_line_for_the_server_and_no_code(self):
+        asked = self.board_answering(200, {"name": "lab", "port": 8870, "addresses": ["fd7a:115c:a1e0::1", "100.64.0.1"],
+                                           "updater": "ab" * 32})
+        code, said = self.cli("remote", "update", "--name", "Lab box")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(asked.asked, ["/remote/update/new?name=Lab+box"])
+        lines = said.splitlines()
+        self.assertEqual(lines[0], "On lab, logged in there yourself, run this line:")
+        check = ("import sys,hashlib as h;s=sys.stdin.buffer.read();h.sha256(s).hexdigest()==sys.argv.pop() "
+                 "or sys.exit('The update program did not match the one on your Mac, so nothing was run.');exec(s)")
+        self.assertEqual(lines[2], "  curl -fsS --noproxy '*' http://100.64.0.1:8870/remote/update | python3 -c \"%s\" "
+                                   "http://100.64.0.1:8870 %s" % (check, "ab" * 32))
+        self.assertNotIn("code", said.lower().replace("no code", "").replace("with no code", ""))
+        self.assertNotIn("Pairing code", said)
+        self.assertIn("python3 ~/.facilitator/operator/agent_operator.py update", said)
+        self.assertIn("waits for any agent there to finish its turn", said)
+
+    def test_update_on_the_tailnet_when_the_door_has_no_address_yet(self):
+        self.board_answering(200, {"name": "lab", "port": 8870, "addresses": [], "updater": "ab" * 32})
+        code, said = self.cli("remote", "update", "--name", "lab")
+        self.assertEqual(code, 1)
+        self.assertIn("The board is not listening on the tailnet yet.", said)
+        self.assertNotIn("curl", said)
+
+    def test_update_from_a_board_older_than_the_command(self):
+        self.board_answering(200, {"name": "lab", "port": 8870, "addresses": ["100.64.0.1"]})
+        code, said = self.cli("remote", "update", "--name", "lab")
+        self.assertEqual(code, 1)
+        self.assertIn("The running board is older than this command.", said)
+
     def test_add_is_retired_and_changes_nothing(self):
         code, said = self.cli("remote", "add", "you@lab")
         self.assertEqual(code, 1)
@@ -186,6 +274,8 @@ class RemoteCommand(unittest.TestCase):
         code, said = self.cli("remote", "--help")
         self.assertEqual(code, 0)
         self.assertIn("usage: facilitator remote pair --name NAME\n", said)
+        self.assertIn("       facilitator remote update --name NAME\n", said)
+        self.assertIn("with no new pairing and no code", said)
         self.assertIn("--name is needed", said)
         self.assertIn("Nothing logs in to the server", said)
         self.assertNotIn("remote add", said)
