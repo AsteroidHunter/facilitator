@@ -228,6 +228,10 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # /tags and /tags/cards, by project=),
 # and marks one of its lane's question cards settled once the person has answered it
 # (/settle and /unsettle, by the card),
+# and puts one of its lane's cards in Done, Docked or Closed as on this Mac, where
+# a green card holds the move until its green ends (/done, /dock and /close, by the card),
+# and sets and reads a card's branch and status (/props, by the card) and reads its
+# earlier messages (/thread, by the card),
 # and reads its own lane's cards (/remote/cards, "cards", which the door answers itself)
 # where this Mac's reads the board's whole state, which stays refused here
 AGENT_ROUTES = {
@@ -254,6 +258,8 @@ AGENT_ROUTES = {
     ("POST", "/rule/pause"): "box", ("POST", "/rule/resume"): "box", ("POST", "/rule/edit"): "box",
     ("POST", "/rule/snooze"): "box", ("GET", "/rules/all"): "project", ("GET", "/rules/history"): "own",
     ("GET", "/rules/events"): "own",
+    ("POST", "/done"): "box", ("POST", "/dock"): "box", ("POST", "/close"): "box",
+    ("GET", "/props"): "box", ("POST", "/props"): "box", ("GET", "/thread"): "box",
     ("GET", "/titles"): "own", ("GET", "/remote/cards"): "cards",
 }
 # the door's own routes, which the gate answers itself

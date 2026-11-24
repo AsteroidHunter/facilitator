@@ -17195,8 +17195,8 @@ def _post_doing(q: Query, text: str):
     (move_after) is let go, and a card in Done, Docked or Deferred, where the
     person put it, comes back to Doing the way their own routes take it out
     (_to_doing). Under the claim or after the answer, with or without a reply:
-    the one call that works on a server too, where /done and /dock are not the
-    agent's. A page asks 403, since a page has the sun and the moves back; a
+    the move back, where /done and /dock send a card away, on a server as on
+    the Mac. A page asks 403, since a page has the sun and the moves back; a
     card not on the board is 400. Answers {ok, doing: true, sections}; a card
     already in Doing with nothing held changes nothing and says the same."""
     if not q.agent:
