@@ -38,6 +38,18 @@ as before.
              card it was named for; no real claude, codex or node is started (Codex's
              subagents: test_operator_codex.py)
 
+  moving     a worker that runs now is moved to another card, or made to count for both, by one call
+             (POST /worker-card/move, which the board puts to the operator of the lane's machine,
+             operator_link.Remote.move_worker, over the poll's questions): the call only changes the
+             operator's record of which card the worker is for, and the operator alone decides which
+             cards are green from it. board: the same checks of the card and the agent's name, the
+             operator's refusals and an older operator's passed on, the board's lock not held while it
+             asks, nothing saved. record: the card the worker is tied to for all its runs, the cards it
+             also counts for, its start told to the board's rules on the new card, a worker not bound yet,
+             a paused one and a Codex one (by its path), the refusals (not the agent's, not running)
+             that change nothing; what follows the card (live list, result, requests, blocked steps, the
+             record). operator: end to end, over the real poll, a worker moved to a card and to two
+
     python3 -B -m unittest tests/test_worker_card.py -v
 """
 
@@ -66,7 +78,7 @@ import cards  # noqa: E402
 import lanes  # noqa: E402
 import operator_link  # noqa: E402
 import test_events_stream as E  # noqa: E402
-from scratch_board import WindowBoard, until, untimed  # noqa: E402
+from scratch_board import WindowBoard, poll_as_operator, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 S = E.S
@@ -86,7 +98,25 @@ class Routes(unittest.TestCase):
             self.assertEqual(found.methods, {"POST"}, route)
 
 
-class BoardSide(E.Board):
+    def test_the_move_is_an_agents_call_let_through_the_door_by_project_and_not_sealed(self):
+        # the move is no call of the operator's: the agent makes it, and the board puts it to the operator
+        self.assertNotIn(("POST", "/worker-card/move"), operator_link.SEALED_ROUTES)
+        self.assertEqual(operator_link.AGENT_ROUTES[("POST", "/worker-card/move")], "project")
+        self.assertEqual(S.LANE_ROUTES["/worker-card/move"], "project")
+        [found] = [r for r in S.ROUTES if getattr(r, "path", None) == "/worker-card/move"]
+        self.assertEqual(found.methods, {"POST"})
+
+    def test_the_operators_question_is_one_name_on_both_sides_and_a_version_says_who_answers_it(self):
+        self.assertEqual(operator_link.WORKER_OP, agent_operator.WORKER_OP)
+        self.assertNotIn(operator_link.WORKER_OP, operator_link.OPS)     # a lane's question, not a folder's
+        version = operator_link.WORKER_MOVE_VERSION
+        self.assertLessEqual(version, int(agent_operator.VERSION))
+        for said, answers in ((str(version), True), (str(version + 20), True), (str(version - 1), False), ("9", False),
+                              (None, False), ("", False), ("x", False), (version, False)):
+            self.assertEqual(operator_link.moves_workers(said), answers, said)
+
+
+class BoardKit(E.Board):
     """The routes through the board's own application, a copy of the board with no lock."""
 
     def setUp(self):
@@ -116,6 +146,8 @@ class BoardSide(E.Board):
         with S._lock:
             S._box("m3")["project"] = "other"
 
+
+class BoardSide(BoardKit):
     def test_a_named_card_is_taken_once_by_the_operator(self):
         async def go():
             disk = self.saved()["rev"]
@@ -249,6 +281,137 @@ class BoardSide(E.Board):
                 self.assertEqual((await ask())[0], 200)
                 with S._lock:
                     self.assertIn("facilitator", S._lane_heard)
+        self.run_(go())
+
+
+class MoveBoard(BoardKit):
+    """The board's own side of the call that moves a running worker, with the lane's operator a stand-in that
+    is asked what a real one is (operator_link.Remote.move_worker) and answers what it is told to."""
+
+    def setUp(self):
+        super().setUp()
+        self.asked, self.answer, self.free = [], (200, {"from": "m2"}), []
+
+        def move(*fields):
+            self.asked.append(fields)
+            # the board's lock must not be held while the operator is asked: another thread takes it meanwhile
+            taker = threading.Thread(target=lambda: self.free.append(S._lock.acquire(timeout=2) and (S._lock.release() or True)))
+            taker.start()
+            taker.join(5)
+            return self.answer
+
+        self.operator = SimpleNamespace(move_worker=move)
+
+    async def move(self, worker="a1", box="m1", agent=NAME, project="facilitator", also=None, page=False, **more):
+        ask = self.page if page else self.agent
+        with mock.patch.object(S, "_remote", self.operator):
+            return await ask("POST", "/worker-card/move",
+                             self.query(project=project, box=box, agent=agent, worker=worker, also=also, **more))
+
+    def test_the_call_is_put_to_the_operator_of_the_lanes_machine_and_its_answer_comes_back(self):
+        async def go():
+            disk = self.saved()["rev"]
+            _, before = await self.page("GET", "/state")
+            self.assertEqual(await self.move(), (200, {"ok": True, "box": "m1", "worker": "a1", "also": False,
+                                                       "from": "m2"}))
+            self.assertEqual(self.asked, [(None, "facilitator", NAME, "a1", "m1", False)])
+            # the board keeps, saves and changes nothing: the operator's record is what moved
+            self.assertEqual(self.saved()["rev"], disk)
+            _, after = await self.page("GET", "/state")
+            self.assertEqual(after["boxes"], before["boxes"])
+            # and it is no call that ties the next subagent: nothing waits for the operator's take
+            self.assertEqual(await self.take(), (200, {"ok": True, "box": None}))
+            # with also, and an answer that says nothing needed to move
+            self.answer = (200, {"from": "m1", "unchanged": True})
+            self.assertEqual(await self.move("a2", "m1", also="1"),
+                             (200, {"ok": True, "box": "m1", "worker": "a2", "also": True, "from": "m1",
+                                    "unchanged": True}))
+            self.assertEqual(self.asked[-1], (None, "facilitator", NAME, "a2", "m1", True))
+            self.assertEqual(await self.move("a2", "m1", also="0"), (200, {"ok": True, "box": "m1", "worker": "a2",
+                                                                           "also": False, "from": "m1",
+                                                                           "unchanged": True}))
+        self.run_(go())
+
+    def test_the_board_asks_without_holding_its_lock(self):
+        async def go():
+            self.assertEqual((await self.move())[0], 200)
+            self.assertEqual(self.free, [True], "the board's lock was held while the operator was asked")
+        self.run_(go())
+
+    def test_a_card_a_name_or_a_worker_that_cannot_be_named_is_refused_before_the_operator_is_asked(self):
+        self.other_project()
+
+        async def go():
+            words = "there is no card %s on the board: name a card of your own project that is not in the Bin"
+            self.assertEqual(await self.move(box="m404"), (400, {"error": words % "m404"}))
+            self.assertEqual((await self.page("POST", "/bin", "box=m2"))[0], 200)
+            self.assertEqual(await self.move(box="m2"), (400, {"error": words % "m2"}))
+            self.assertEqual(await self.move(box="m3"), (403, {"error": "card m3 belongs to project other, not "
+                                                                        "facilitator: a subagent can be tied only to "
+                                                                        "a card of your own project"}))
+            self.assertEqual(await self.move(page=True), (403, AGENT_ONLY))
+            self.assertEqual(await self.move(project=None), (400, {"error": "name your project with project=YOURLANE"}))
+            self.assertEqual(await self.move(project="nowhere"),
+                             (400, {"error": "there is no project nowhere on this board"}))
+            self.assertEqual(await self.move(box=None),
+                             (400, {"error": "name the card the subagent is for with box=ID"}))
+            self.assertEqual(await self.move(agent=None),
+                             (400, {"error": "name yourself with agent=, the code name the operator gave you"}))
+            named = "name the running worker with worker=ID: the agent ID of a Claude Code worker, the path of a Codex subagent"
+            for worker in (None, "", "   ", "x" * (S.WORKER_ID_MAX + 1)):
+                self.assertEqual(await self.move(worker=worker), (400, {"error": named}), repr(worker)[:20])
+            for also in ("2", "yes", "true"):
+                self.assertEqual(await self.move(also=also),
+                                 (400, {"error": "also is 1 to make the worker count for both its cards, and left "
+                                                 "out otherwise"}), also)
+            # the lane's agent is the one its listen call last named: a worker's or an old conversation's name is refused
+            status, _ = await self.agent("GET", "/wait", "project=facilitator&timeout=0.2&agent=" + NAME)
+            self.assertEqual(status, 200)
+            self.assertEqual((await self.move(agent="opus-irm-15-1/sonnet-irm-15-1"))[0], 403)
+            self.assertEqual((await self.move(agent="claude"))[0], 403)
+            self.assertEqual(self.asked, [], "the operator was asked about a call that was refused")
+            self.assertEqual((await self.move())[0], 200)
+        self.run_(go())
+
+    def test_the_operators_own_refusals_and_a_machine_it_cannot_ask_come_back_in_its_words(self):
+        async def go():
+            for status, said in ((400, {"error": "no worker of this project's agent runs under that ID: it may have "
+                                                 "ended"}),
+                                 (400, {"error": "This Mac's operator is older than this board and cannot move a worker"}),
+                                 (400, {"error": "lab took too long to answer"}),
+                                 (429, {"error": "lab has too many questions waiting, try again shortly"})):
+                self.answer = (status, said)
+                self.assertEqual(await self.move(), (status, said))
+            # a board with no operator at all says so
+            self.operator = None
+            self.assertEqual(await self.move(), (400, {"error": "this board keeps no operator, so no worker can be "
+                                                                "moved"}))
+        self.run_(go())
+
+    def test_a_project_on_a_server_is_asked_through_that_servers_link(self):
+        async def go():
+            with mock.patch.object(S, "_lane_server", lambda lane: "lab"):
+                self.assertEqual((await self.move("a7", also="1"))[0], 200)
+            self.assertEqual(self.asked, [("lab", "facilitator", NAME, "a7", "m1", True)])
+        self.run_(go())
+
+    def test_a_retry_under_the_same_operation_id_is_answered_from_the_receipt(self):
+        async def go():
+            first = await self.move(op="move-op-1")
+            self.assertEqual(first[0], 200)
+            again = await self.move(op="move-op-1")
+            self.assertEqual(again, (200, {**first[1], "replayed": True}))
+            self.assertEqual(len(self.asked), 1, "the operator was asked twice for one operation id")
+            self.assertEqual((await self.move("a2", op="move-op-1"))[0], 409)
+        self.run_(go())
+
+    def test_the_call_counts_as_the_lane_in_touch(self):
+        async def go():
+            with S._lock:
+                S._lane_heard.pop("facilitator", None)
+            self.assertEqual((await self.move())[0], 200)
+            with S._lock:
+                self.assertIn("facilitator", S._lane_heard)
         self.run_(go())
 
 
@@ -505,6 +668,323 @@ class Binder(unittest.TestCase):
                                           and "(lane demo)" in n for n in owner.notes), 3), owner.notes)
 
 
+class StateBoard(FakeBoard):
+    """A lane's board that takes a worker-card ask as FakeBoard does, and says each card's last reply."""
+
+    def call(self, method, route, query=None, body=None, timeout=30):
+        if route == "/state":
+            self.calls.append((method, route, dict(query or {}), timeout))
+            return 200, {"boxes": [{"id": c, "replyId": "r-" + c} for c in ("m1", "m2", "m3", "m9")]}
+        return super().call(method, route, query, body, timeout)
+
+
+class Moves(unittest.TestCase):
+    """The operator's record of which card a worker is for, which the agent's call moves (Orchestrator.move_worker):
+    what the lane's list, a result, a request, a blocked step, the record and the board's rules then say; a scripted
+    board and no program."""
+
+    def orchestrator(self, board=None, binder=False, lane="demo", name=NAME):
+        self.recorded = []
+        record = SimpleNamespace(get=lambda lane: {}, update=lambda lane, **fields: self.recorded.append(fields),
+                                 start_turn=lambda lane, card: None, end_turn=lambda lane, card: None)
+        owner = SimpleNamespace(base="http://127.0.0.1:1", key_file="/nonexistent", seal_file=None, door=None, notes=[],
+                                record=record, events=[], woken=[])
+        owner.note = owner.notes.append
+        owner.work_event = lambda lane, fact: owner.events.append(fact)
+        owner.live_changed = owner.woken.append
+        mine = lanes.Orchestrator(owner, lane, "claude", name, "Opus 5.5", "/", lane)
+        mine.api = board or StateBoard(200, {"ok": True, "box": None})
+        self.addCleanup(mine.stopping.set)
+        if binder:
+            thread = threading.Thread(target=mine._binder, daemon=True)
+            thread.start()
+            self.addCleanup(thread.join, 5)
+        return mine, owner
+
+    @staticmethod
+    def info(task="a1", key="toolu_1", tag=None, **more):
+        return {"name": "beta", "tag": tag, "task": task, "id": task, "run": "r1", "call": key, "path": None,
+                "kind": "task", **more}
+
+    def running(self, mine, key="toolu_1", task="a1", tag=None, named=None, **more):
+        """A worker that runs for the card its turn was for, or the card the agent named for it, as the board said;
+        its start told to the board's rules."""
+        info = self.info(task, key, tag, **more)
+        binding = lanes._Binding()
+        binding.card = named
+        binding.done.set()
+        mine._bindings[key] = binding
+        mine._worker_started(key, info)
+        return info
+
+    def fresh(self, owner):
+        owner.events.clear()
+        owner.woken.clear()
+        self.recorded.clear()
+
+    @staticmethod
+    def started(card, ident="a1"):
+        return {"card": card, "what": "worker", "state": "started", "id": ident, "how": None}
+
+    def test_a_running_worker_is_tied_to_the_card_it_is_moved_to_for_all_its_runs(self):
+        mine, owner = self.orchestrator()
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        self.running(mine, tag=hand)
+        self.assertEqual(mine.live_cards(), {"m1"})
+        self.assertEqual(owner.events, [self.started("m1")])
+        self.fresh(owner)
+        self.assertEqual(mine.move_worker(NAME, "a1", "m2", False), (True, {"ok": True, "from": "m1"}))
+        # the lane's list, the one the operator tells the board, names the new card and not the old one
+        self.assertEqual(mine._card_for("toolu_1", "a1", hand, wait=False), "m2")
+        self.assertEqual(mine.live_cards(), {"m2"})
+        # a later run of the same worker, whatever its call or turn, is the new card's
+        self.assertEqual(mine._card_for("toolu_9", "a1", hand, wait=False), "m2")
+        # the board's rules hear the worker started on the new card, the sender is woken, the record names the card
+        self.assertEqual([(e["card"], e["state"], e["id"]) for e in owner.events], [("m2", "started", "a1")])
+        self.assertTrue(owner.woken)
+        self.assertEqual(self.recorded[-1]["workers"], [{"card": "m2", "name": "beta", "id": "a1", "call": "toolu_1"}])
+        self.assertTrue(any("moved a worker" in n and "(lane demo)" in n for n in owner.notes), owner.notes)
+        # and it can be moved again, to a card of a worker that named none too
+        self.assertEqual(mine.move_worker(NAME, "a1", "m3", False), (True, {"ok": True, "from": "m2"}))
+        self.assertEqual(mine.live_cards(), {"m3"})
+
+    def test_its_result_its_end_to_the_rules_its_requests_and_its_blocked_steps_follow_the_card(self):
+        mine, owner = self.orchestrator()
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        info = self.running(mine, tag=hand)
+        self.assertEqual(mine.move_worker(NAME, "a1", "m2", False)[0], True)
+        # a request for the person's OK that comes now is asked on the card the worker is for
+        self.assertEqual(mine._worker_card("toolu_1"), "m2")
+        # a blocked step of the worker goes on that card once the gather is over
+        posted = []
+        mine._post_steps = lambda card, steps: posted.append((card, [s["title"] for s in steps]))
+        with mock.patch.object(lanes, "GATHER_SECONDS", 0.3):
+            mine._stray_step({"worker": "toolu_1", "id": "tb1", "title": "rm -rf build", "reason": "blocked"})
+            self.assertTrue(until(lambda: posted, 5))
+        self.assertEqual(posted, [("m2", ["rm -rf build"])])
+        # its end is told to the rules on that card, and its result waits to be posted there
+        self.fresh(owner)
+        mine._worker_ended("toolu_1", info, "completed")
+        self.assertEqual([(e["card"], e["state"], e["how"]) for e in owner.events], [("m2", "ended", "finished")])
+        self.assertEqual([r.card for r in mine._results], ["m2"])
+        self.assertEqual(self.recorded[-1]["workers"], [])
+
+    def test_a_worker_moved_with_also_counts_for_both_cards_and_a_later_move_without_it_leaves_the_others(self):
+        mine, owner = self.orchestrator()
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        info = self.running(mine, tag=hand)
+        self.fresh(owner)
+        self.assertEqual(mine.move_worker(NAME, "a1", "m2", True), (True, {"ok": True, "from": "m1"}))
+        # green for both; its result, its requests and its blocked steps are the new card's alone
+        self.assertEqual(mine.live_cards(), {"m1", "m2"})
+        self.assertEqual(mine._card_for("toolu_1", "a1", hand, wait=False), "m2")
+        self.assertEqual(mine._worker_card("toolu_1"), "m2")
+        self.assertEqual([(e["card"], e["state"]) for e in owner.events], [("m2", "started")])
+        # a later run keeps both
+        self.assertEqual(mine._also_cards("toolu_9", {"id": "a1"}), {"m1"})
+        # a third card joins, and the other two stay
+        self.assertEqual(mine.move_worker(NAME, "a1", "m3", True), (True, {"ok": True, "from": "m2"}))
+        self.assertEqual(mine.live_cards(), {"m1", "m2", "m3"})
+        # the card it is on, with also: nothing to change
+        self.assertEqual(mine.move_worker(NAME, "a1", "m3", True), (True, {"ok": True, "from": "m3", "unchanged": True}))
+        # without also the worker leaves every card but the one named
+        self.assertEqual(mine.move_worker(NAME, "a1", "m2", False), (True, {"ok": True, "from": "m3"}))
+        self.assertEqual(mine.live_cards(), {"m2"})
+        self.assertEqual(mine._also_cards("toolu_1", {"id": "a1"}), set())
+        # and when it ends the card its result goes to is the card it was moved to last
+        mine._worker_ended("toolu_1", info, "completed")
+        self.assertEqual([r.card for r in mine._results], ["m2"])
+
+    def test_a_worker_moved_to_the_card_it_is_on_changes_nothing(self):
+        mine, owner = self.orchestrator()
+        self.running(mine, tag=lanes._Hand({"box": "m1"}, 1, "text"))
+        self.fresh(owner)
+        self.assertEqual(mine.move_worker(NAME, "a1", "m1", False), (True, {"ok": True, "from": "m1", "unchanged": True}))
+        self.assertEqual(mine.move_worker(NAME, "a1", "m1", True), (True, {"ok": True, "from": "m1", "unchanged": True}))
+        self.assertEqual((owner.events, owner.woken, self.recorded, mine._task_cards, mine._task_also),
+                         ([], [], [], {}, {}))
+
+    def test_what_is_not_a_running_worker_of_this_agent_is_refused_and_changes_nothing(self):
+        mine, owner = self.orchestrator()
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        info = self.running(mine, tag=hand)
+        self.running(mine, "toolu_2", "a2", tag=hand)
+        mine._worker_ended("toolu_2", self.info("a2", "toolu_2", hand), "completed")
+        self.fresh(owner)
+        gone = ("no worker of this project's agent runs under that ID: it may have ended, or belong to another agent "
+                "or project. Name a running worker by its agent ID (for Codex, the subagent's path)")
+        # one that ended, one that never was, the Agent call's id, a thread or a path of no worker, and none named;
+        # the words fit the 200 characters the board keeps of an operator's refusal
+        self.assertLessEqual(len(gone), 200)
+        for worker in ("a2", "a404", "", "toolu_1", "child-thread-x", "/root/beta"):
+            self.assertEqual(mine.move_worker(NAME, worker, "m2", True), (False, gone), worker)
+        # an agent that is not this one: a worker's own name, an old conversation's
+        for name in (NAME + "/sonnet-irm-15-1", "sonnet-irm-15-1", "claude", ""):
+            said = mine.move_worker(name, "a1", "m2", False)
+            self.assertFalse(said[0])
+            self.assertIn("is not this project's agent, which is " + NAME, said[1])
+        # an agent that is being ended
+        mine.stopping.set()
+        said = mine.move_worker(NAME, "a1", "m2", False)
+        self.assertFalse(said[0])
+        self.assertIn("is ending", said[1])
+        mine.stopping.clear()
+        # nothing changed by any of them
+        self.assertEqual((owner.events, owner.woken, self.recorded, mine._task_cards, mine._task_also),
+                         ([], [], [], {}, {}))
+        self.assertEqual(mine.live_cards(), {"m1"})
+        self.assertEqual(mine._card_for("toolu_1", "a1", hand, wait=False), "m1")
+        self.assertEqual(info["id"], "a1")
+
+    def test_a_worker_of_another_lane_is_not_found_by_this_lanes_call(self):
+        mine, _ = self.orchestrator()
+        theirs, _ = self.orchestrator(lane="other", name=NAME + "-b")
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        self.running(mine, tag=hand)
+        self.running(theirs, "toolu_5", "a5", lanes._Hand({"box": "m3"}, 1, "text"))
+        lane_set = SimpleNamespace(_lock=threading.Lock(), _running={"demo": mine, "other": theirs},
+                                   live_flush=lambda lane: None)
+        gone = lanes.Lanes.move_worker(lane_set, "demo", NAME, "a5", "m2", False)
+        self.assertEqual(gone[0], False)
+        self.assertIn("no worker of this project's agent runs under that ID", gone[1])
+        # nor does the other lane's agent, with its own name, find this lane's worker; and nothing moved
+        self.assertFalse(lanes.Lanes.move_worker(lane_set, "other", NAME + "-b", "a1", "m2", False)[0])
+        self.assertFalse(lanes.Lanes.move_worker(lane_set, "other", NAME, "a5", "m2", False)[0])      # not its name
+        self.assertEqual((mine.live_cards(), theirs.live_cards()), ({"m1"}, {"m3"}))
+        self.assertEqual(lanes.Lanes.move_worker(lane_set, "other", NAME + "-b", "a5", "m4", False),
+                         (True, {"ok": True, "from": "m3"}))
+        self.assertEqual((mine.live_cards(), theirs.live_cards()), ({"m1"}, {"m4"}))
+
+    def test_a_worker_paused_on_its_own_background_work_is_moved_too(self):
+        mine, owner = self.orchestrator()
+        info = self.running(mine, tag=lanes._Hand({"box": "m1"}, 1, "text"))
+        mine._worker_ended("toolu_1", info, acp.PAUSED)         # Claude Code reports it ended; it waits on its own work
+        self.assertTrue(mine._workers["toolu_1"].get("paused"))
+        self.assertEqual(mine.move_worker(NAME, "a1", "m2", True), (True, {"ok": True, "from": "m1"}))
+        self.assertEqual(mine.live_cards(), {"m1", "m2"})
+        self.assertTrue(mine._workers["toolu_1"].get("paused"))
+
+    def test_a_worker_whose_card_the_board_has_not_said_yet_is_moved_and_the_board_does_not_undo_it(self):
+        gate = threading.Event()
+
+        class Slow(StateBoard):
+            def call(self, method, route, query=None, body=None, timeout=30):
+                if route == "/worker-card/take":
+                    gate.wait(10)
+                    return 200, {"ok": True, "box": "m9"}
+                return super().call(method, route, query, body, timeout)
+
+        mine, owner = self.orchestrator(Slow(), binder=True)
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        info = self.info(tag=hand)
+        mine._subagent_started("toolu_1", info)
+        mine._worker_started("toolu_1", info)
+        self.assertEqual(mine.live_cards(), set(), "a worker counts for no card until the board said which")
+        # nothing is known to count for yet: no card to keep green with also, and none was reported
+        self.assertEqual(mine.move_worker(NAME, "a1", "m2", True), (True, {"ok": True, "from": None}))
+        self.assertEqual(mine.live_cards(), set())
+        self.assertEqual(owner.events, [])
+        gate.set()
+        # the call the agent made before the start named m9, and was taken: the move after it is the latest word
+        self.assertTrue(until(lambda: mine.live_cards() == {"m2"}, 5), mine.live_cards())
+        self.assertEqual(mine._card_for("toolu_1", "a1", hand, wait=True), "m2")
+        self.assertTrue(until(lambda: [(e["card"], e["state"]) for e in owner.events] == [("m2", "started")], 5),
+                        owner.events)
+
+    def test_a_codex_subagent_is_found_by_its_path_or_its_thread_and_its_end_is_told_on_the_new_card(self):
+        mine, owner = self.orchestrator()
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        self.running(mine, "thread child-thread-w", "child-thread-w", hand, name="w", path="/root/w", kind="thread",
+                     call=None)
+        self.fresh(owner)
+        self.assertEqual(mine.move_worker(NAME, "/root/w", "m2", False), (True, {"ok": True, "from": "m1"}))
+        self.assertEqual(mine.live_cards(), {"m2"})
+        # the late work of its thread, which Codex is woken with, names the card it was moved to
+        self.assertEqual(mine._named_card("thread child-thread-w", "child-thread-w", wait=False), "m2")
+        self.assertEqual(mine.move_worker(NAME, "child-thread-w", "m2", False)[1], {"ok": True, "from": "m2",
+                                                                                     "unchanged": True})
+        self.assertEqual(mine.move_worker(NAME, "child-thread-w", "m3", True)[1], {"ok": True, "from": "m2"})
+        self.assertEqual(mine.live_cards(), {"m2", "m3"})
+        self.assertEqual(self.recorded[-1]["workers"], [{"card": "m3", "name": "w", "id": "child-thread-w",
+                                                         "path": "/root/w"}])
+
+    def test_a_move_tied_by_a_call_a_later_run_made_is_dropped_by_the_later_call(self):
+        # a later run of a moved worker that the agent ties to a card with the call before a start is that call's
+        # card, with none of the cards the move kept
+        board = StateBoard(200, {"ok": True, "box": "m9"})
+        mine, owner = self.orchestrator(board, binder=True)
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        self.running(mine, tag=hand)
+        self.assertEqual(mine.move_worker(NAME, "a1", "m2", True)[0], True)
+        self.assertEqual(mine.live_cards(), {"m1", "m2"})
+        mine._subagent_started("toolu_2", self.info("a1", "toolu_2", hand))
+        mine._worker_started("toolu_2", self.info("a1", "toolu_2", hand))
+        self.assertTrue(until(lambda: mine.live_cards() == {"m9"}, 5), mine.live_cards())
+        self.assertEqual(mine._task_also, {})
+
+    def test_the_lanes_ask_the_agent_of_the_lane_and_the_board_is_told_before_the_answer(self):
+        done = []
+
+        class Agent:
+            stopping = threading.Event()
+
+            def move_worker(self, *fields):
+                done.append(("moved",) + fields)
+                return True, {"ok": True, "from": "m1"}
+
+        lane_set = SimpleNamespace(_lock=threading.Lock(), _running={"demo": Agent()},
+                                   live_flush=lambda lane: done.append(("flushed", lane)))
+        move = lambda *fields: lanes.Lanes.move_worker(lane_set, *fields)       # noqa: E731
+        self.assertEqual(move("demo", NAME, "a1", "m2", True), (True, {"ok": True, "from": "m1"}))
+        self.assertEqual(done, [("moved", NAME, "a1", "m2", True), ("flushed", "demo")])
+        # no agent of the lane, or one that is ending: refused in words, nothing flushed
+        done.clear()
+        self.assertEqual(move("other", NAME, "a1", "m2", False),
+                         (False, "no agent of this project runs now, so no worker can be moved"))
+        Agent.stopping.set()
+        self.addCleanup(Agent.stopping.clear)
+        self.assertFalse(move("demo", NAME, "a1", "m2", False)[0])
+        self.assertEqual(done, [])
+
+    def test_the_operators_poll_answers_the_boards_question_through_the_lanes(self):
+        asked = []
+
+        class Lanes:
+            def __init__(self, answer):
+                self.answer = answer
+
+            def move_worker(self, *fields):
+                asked.append(fields)
+                if isinstance(self.answer, Exception):
+                    raise self.answer
+                return self.answer
+
+        ask = {"id": "7-ab", "op": "worker-card", "args": ["demo", NAME, "a1", "m2", ""]}
+        self.assertEqual(agent_operator.answer_ask(ask, Lanes((True, {"ok": True, "from": "m1"}))),
+                         {"id": "7-ab", "answer": {"ok": True, "from": "m1"}})
+        self.assertEqual(asked, [("demo", NAME, "a1", "m2", False)])
+        self.assertEqual(agent_operator.answer_ask({**ask, "args": ["demo", NAME, "a1", "m2", "1"]},
+                                                   Lanes((True, {"ok": True, "from": None}))),
+                         {"id": "7-ab", "answer": {"ok": True, "from": None}})
+        self.assertEqual(asked[-1][-1], True)
+        # a refusal is the operator's words, cut at 200 characters as the board keeps them
+        self.assertEqual(agent_operator.answer_ask(ask, Lanes((False, "no worker runs under that ID"))),
+                         {"id": "7-ab", "error": "no worker runs under that ID"})
+        self.assertEqual(len(agent_operator.answer_ask(ask, Lanes((False, "x" * 500)))["error"]), 200)
+        # a question that is not in shape, one for a lane's operator with no lanes, and a call that breaks
+        for bad in ({**ask, "args": ["demo", NAME, "a1"]}, {**ask, "args": ["demo", NAME, "a1", "m2", 1]},
+                    {**ask, "args": "demo"}):
+            self.assertEqual(agent_operator.answer_ask(bad, Lanes((True, {}))),
+                             {"id": "7-ab", "error": "the operator does not answer that"})
+        self.assertEqual(agent_operator.answer_ask(ask, None), {"id": "7-ab", "error": "the operator does not answer that"})
+        self.assertEqual(agent_operator.answer_ask(ask, Lanes(RuntimeError("boom"))),
+                         {"id": "7-ab", "error": "the operator could not move the worker"})
+        self.assertIsNone(agent_operator.answer_ask({"op": "worker-card", "args": []}, Lanes((True, {}))))
+        # the folders' questions are still the folders'
+        self.assertEqual(agent_operator.answer_ask({"id": "1-x", "op": "run", "args": ["rm"]}, None),
+                         {"id": "1-x", "error": "the server does not answer that"})
+
+
 class Operator(unittest.TestCase):
     """The real operator and the scripted agent, with its worker calls, on a scratch board with its lock on."""
 
@@ -645,6 +1125,11 @@ class Operator(unittest.TestCase):
     def took(self, card, answers=1):
         """The agent's calls the board took, each naming card."""
         self.assertEqual(self.logged("worker_card"), [{"status": 200, "answer": {"ok": True, "box": card}}] * answers)
+
+    def polling(self, mine):
+        """The operator's poll of this scratch board, as the operator makes it for this Mac, until the test ends: the
+        board's questions (an agent's move of a worker) are answered by what the operator hands them to, over mine."""
+        self.addCleanup(poll_as_operator(self.board, self.folder, mine))
 
     # -- the board, with its lock on
     def test_only_an_agent_names_a_card_and_only_the_operator_takes_one(self):
@@ -844,6 +1329,129 @@ class Operator(unittest.TestCase):
         self.rows_are(turn, ["ECHO: please start a background worker called beta for card " + foreign,
                              "Beta's result."])
         self.assertEqual(self.rows(foreign), [])
+
+    # -- a worker that runs, moved to another card
+    def state_of(self, card):
+        return self.board.card(card)["state"]
+
+    def test_a_running_worker_moved_to_another_card_turns_that_card_green_and_its_result_lands_there(self):
+        mine, lane, _ = self.started("moves")
+        self.polling(mine)
+        old = self.worker(lane, "beta")
+        new = self.answered(lane, "Other")
+        self.assertTrue(until(lambda: self.state_of(old) == "working", 10), self.state_of(old))
+        self.assertEqual(self.state_of(new), "yours")
+        said = "please move worker beta to card " + new
+        turn = self.say(lane, "Move", said)
+        self.assertEqual(self.reply_of(turn), "ECHO: " + said)
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        # the call was answered by the operator: it was on the old card
+        self.assertEqual(self.logged("worker_move"), [{"status": 200, "answer": {
+            "ok": True, "box": new, "worker": "a1", "also": False, "from": old}}])
+        # green follows the work: the new card turns green, the old one is the person's turn
+        self.assertTrue(until(lambda: self.state_of(new) == "working", 10), self.state_of(new))
+        self.assertTrue(until(lambda: self.state_of(old) == "yours", 10), self.state_of(old))
+        self.assertEqual(self.state_of(turn), "yours")
+        # the record, which a restart reads, names the new card
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [(new, "beta")], 10), self.workers_kept(lane))
+        # its result is posted on the new card and nowhere else, and then that card is the person's turn
+        self.end("beta", text="Beta's result.")
+        self.rows_are(new, ["ECHO: a plain question", "Beta's result."])
+        self.assertTrue(until(lambda: self.state_of(new) == "yours", 15), self.state_of(new))
+        self.assertEqual(self.rows(old), ["ECHO: please start a background worker called beta"])
+        self.assertEqual(self.rows(turn), ["ECHO: " + said])
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [], 10))
+
+    def test_a_worker_moved_with_also_keeps_both_cards_green_until_it_ends(self):
+        mine, lane, _ = self.started("both")
+        self.polling(mine)
+        old = self.worker(lane, "beta")
+        new = self.answered(lane, "Other")
+        said = "please move worker beta to card %s also" % new
+        turn = self.say(lane, "Move", said)
+        self.assertEqual(self.reply_of(turn), "ECHO: " + said)
+        self.assertTrue(until(lambda: self.settled(lane), 10))
+        self.assertEqual(self.logged("worker_move"), [{"status": 200, "answer": {
+            "ok": True, "box": new, "worker": "a1", "also": True, "from": old}}])
+        self.assertTrue(until(lambda: self.state_of(new) == "working", 10), self.state_of(new))
+        time.sleep(2.5)         # past the settle second: the old card must not have gone yellow
+        self.assertEqual((self.state_of(old), self.state_of(new)), ("working", "working"))
+        # the result is the new card's: the old card is the person's turn once the work ends, with no post of it
+        self.end("beta", text="Beta's result.")
+        self.rows_are(new, ["ECHO: a plain question", "Beta's result."])
+        self.assertTrue(until(lambda: (self.state_of(old), self.state_of(new)) == ("yours", "yours"), 15),
+                        (self.state_of(old), self.state_of(new)))
+        self.assertEqual(self.rows(old), ["ECHO: please start a background worker called beta"])
+
+    def test_a_later_run_of_a_moved_worker_is_told_and_posted_on_its_new_card(self):
+        mine, lane, _ = self.started("moved-later")
+        self.polling(mine)
+        old = self.worker(lane, "beta")
+        new = self.answered(lane, "Other")
+        said = "please move worker beta to card " + new
+        self.assertEqual(self.reply_of(self.say(lane, "Move", said)), "ECHO: " + said)
+        self.assertTrue(until(lambda: self.state_of(new) == "working", 10), self.state_of(new))
+        self.end("beta", text="Beta's first result.")
+        self.rows_are(new, ["ECHO: a plain question", "Beta's first result."])
+        # the worker runs again and ends with no cycle of the agent's own: an idle notice, told once the agent is
+        # quiet, names the card it was moved to, and the agent's answer is posted there
+        self.end("beta", run="r9", cycle=False)
+        told = cards.late_text(new, [("beta", "completed")])
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 30), self.prompts_seen()[-3:])
+        self.rows_are(new, ["ECHO: a plain question", "Beta's first result.", "ECHO: " + told.splitlines()[-1]])
+        self.assertNotIn(cards.late_text(old, [("beta", "completed")]), self.prompts_seen())
+        self.assertEqual(self.rows(old), ["ECHO: please start a background worker called beta"])
+
+    def test_a_moved_workers_blocked_steps_go_on_the_new_card(self):
+        mine, lane, _ = self.started("moved-steps")
+        self.polling(mine)
+        old = self.worker(lane, "beta")
+        new = self.answered(lane, "Other")
+        said = "please move worker beta to card " + new
+        self.assertEqual(self.reply_of(self.say(lane, "Move", said)), "ECHO: " + said)
+        self.assertTrue(until(lambda: self.state_of(new) == "working", 10), self.state_of(new))
+        self.end("beta", blocked="rm -rf build", text="Beta's result.")
+        line = "Auto mode blocked a step: rm -rf build"
+        self.assertTrue(until(lambda: len(self.rows(new)) == 3, 30), self.rows(new))
+        rows = self.rows(new)
+        self.assertEqual(len([r for r in rows if r.startswith(line)]), 1, rows)
+        self.assertIn("Beta's result.", rows)
+        self.assertEqual(self.rows(old), ["ECHO: please start a background worker called beta"])
+
+    def test_a_moved_workers_request_for_an_ok_is_asked_on_the_new_card(self):
+        mine, lane, _ = self.started("moved-asks", FAKE_ACP_PERMISSION="both", FAKE_ACP_WORKER_ASKS="beta")
+        self.polling(mine)
+        old = self.worker(lane, "beta")
+        new = self.answered(lane, "Other")
+        said = "please move worker beta to card " + new
+        turn = self.say(lane, "Move", said)
+        self.assertEqual(self.reply_of(turn), "ECHO: " + said)
+        self.assertTrue(until(lambda: self.state_of(new) == "working", 10), self.state_of(new))
+        # a later turn lets the worker ask: its request is asked on the card it is for now, not on the old one
+        self.board.say(turn, "please let the worker ask")
+        self.assertTrue(until(lambda: "Worker step" in (self.board.card(new).get("reply") or ""), 30),
+                        (self.board.card(new).get("reply"), mine.notes[-5:]))
+        self.assertNotIn("Worker step", self.board.card(old).get("reply") or "")
+        self.assertTrue(until(lambda: self.state_of(new) == "yours", 10), "the question is the person's turn")
+
+    def test_what_is_not_a_worker_that_runs_now_is_refused_in_the_operators_words_and_nothing_moves(self):
+        mine, lane, _ = self.started("refuses")
+        self.polling(mine)
+        old = self.worker(lane, "beta")
+        new = self.answered(lane, "Other")
+        gone = ("no worker of this project's agent runs under that ID: it may have ended, or belong to another agent "
+                "or project. Name a running worker by its agent ID (for Codex, the subagent's path)")
+        # an ID the operator does not know, and a worker that ended
+        said = "please move worker nobody to card " + new
+        self.assertEqual(self.reply_of(self.say(lane, "Unknown", said)), "ECHO: " + said)
+        self.end("beta", text="Beta's result.")
+        self.rows_are(old, ["ECHO: please start a background worker called beta", "Beta's result."])
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [], 10))
+        said = "please move worker beta to card " + new
+        self.assertEqual(self.reply_of(self.say(lane, "Ended", said)), "ECHO: " + said)
+        self.assertEqual(self.logged("worker_move"), [{"status": 400, "answer": {"error": gone}}] * 2)
+        self.assertEqual(self.state_of(new), "yours")
+        self.assertEqual(self.rows(new), ["ECHO: a plain question"])
 
 
 if __name__ == "__main__":

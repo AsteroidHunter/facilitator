@@ -210,7 +210,8 @@ class Gate(unittest.TestCase):
 
     def test_a_key_names_and_takes_a_worker_card_on_its_own_lane_only(self):
         for path, query in (("/worker-card", "project=demo&box=m1&agent=opus-abc"),
-                            ("/worker-card/take", "project=demo&agent=opus-abc")):
+                            ("/worker-card/take", "project=demo&agent=opus-abc"),
+                            ("/worker-card/move", "project=demo&box=m1&agent=opus-abc&worker=a1&also=1")):
             with self.subTest(route=path):
                 self.assertTrue(self.reached("POST", path, query, key=self.demo))
                 self.assertTrue(self.reached("POST", path, query.replace("demo", "notes").replace("m1", "m2"),
@@ -227,6 +228,16 @@ class Gate(unittest.TestCase):
         # the door's own refusal is for a key that names another project
         self.assertTrue(self.reached("POST", "/worker-card", "project=demo&box=m2&agent=x", key=self.demo))
         self.assertTrue(self.reached("POST", "/worker-card", "project=demo&box=nope&agent=x", key=self.demo))
+        self.assertTrue(self.reached("POST", "/worker-card/move", "project=demo&box=m2&agent=x&worker=a1", key=self.demo))
+        self.assertTrue(self.reached("POST", "/worker-card/move", "project=demo&box=nope&agent=x&worker=a1", key=self.demo))
+
+    def test_the_move_reaches_the_board_with_its_worker_and_also_whole(self):
+        # the door passes the call on as it was made: the worker and also are read by the route, not by the door
+        query = "project=demo&box=m1&agent=opus-abc&worker=%2Froot%2Fbeta&also=1"
+        self.assertTrue(self.reached("POST", "/worker-card/move", query, key=self.demo))
+        door = self.routes.scopes[-1]
+        self.assertEqual(door["query_string"], query.encode())
+        self.assertEqual(door["facilitator.remote"], {"lane": "demo", "server": "lab", "operator": True})
 
     def test_an_old_call_that_still_says_owner_is_told_the_field_was_renamed(self):
         for method, path in (("GET", "/wait"), ("POST", "/ack"), ("GET", "/fresh"), ("GET", "/unread"),
