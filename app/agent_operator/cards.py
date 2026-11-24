@@ -1512,10 +1512,11 @@ def both_plans_out(old_plan, new_plan, new_label):
 
 
 # the first message of a conversation the operator started right after a handoff, with no card attached
-# (lanes.py, Lanes._wake): it names each note a stopped worker left, when there are any
+# (lanes.py, Lanes._wake_lane): it names each note a stopped worker left; it is only sent when there are any
 WOKEN = ("This message is from Facilitator's operator, not from a card. This conversation started right after the "
          "previous conversation's handoff, so that work stopped for the handoff carries on now and does not wait for "
-         "the next card. Nothing you write in this turn is posted on any card, and asking the person is for a card.")
+         "the next card. Nothing you write in this turn is posted on any card, so a question for the person goes on "
+         "its card with your own reply call.")
 WOKEN_NOTES = ("\n\nWorkers the previous conversation stopped for the handoff left these notes:\n%s\n\n"
                "For each one whose card is still open, call /worker-card for that card first, then start a fresh worker "
                "from the note, as the handoff doc says. Where a note and the card or the board differ, the card and "

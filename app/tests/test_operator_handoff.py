@@ -1777,6 +1777,7 @@ class Handoff(unittest.TestCase):
         self.assertTrue(until(lambda: self.entry(lane)["working"] == [] and not self.board.holds_claim(lane), 20))
         self.assertEqual(self.posts(), posts)       # nothing of the wake turn is posted on any card
         self.assertEqual(mine.running(), [lane])
+        self.assertEqual(mine._wake_notes, {})
         # a card after it is answered by the same conversation
         later = self.say(lane, "After", "words after the wake")
         self.assertEqual(self.reply_of(later), "ECHO: words after the wake")
@@ -1785,13 +1786,32 @@ class Handoff(unittest.TestCase):
 
     def test_a_card_that_comes_while_the_woken_conversation_starts_goes_to_that_one_conversation(self):
         mine, lane, folder, handoffs = self.writes("wake-race")
-        card, note = self.keep_doc(mine, lane, handoffs)
-        during = self.say(lane, "During", "words during the wake")
+        real, seen = mine._bring_up, {}
+
+        def bring_up(*args):
+            # the wake's start is under way: a card comes, and the board's next poll wants the lane started
+            seen["card"] = self.say(lane, "During", "words during the wake")
+            wanted = [{"lane": lane, "folder": str(folder), "project": folder.name, "since": time.time(),
+                       "trusted": True}]
+            seen["threads"] = mine.want(wanted)
+            return real(*args)
+
+        mine._bring_up = bring_up
+        self.keep_doc(mine, lane, handoffs)
         self.ended(mine, lane)
+        self.assertTrue(until(lambda: "card" in seen, 20), mine.notes)
+        during = seen["card"]
+        self.assertEqual(seen["threads"], [])       # no second start
         self.assertEqual(self.reply_of(during, 60), "ECHO: words during the wake")
         self.assertEqual(self.logged("new_session"), ["fake-session-1", "fake-session-2"])
         self.assertEqual(mine.running(), [lane])
         self.assertEqual(self.posts()[during], 1)
+        # the new conversation had it, after the message that woke it
+        sent = self.prompts_sent()
+        woke = next(i for i, p in enumerate(sent) if "not from a card" in p)
+        card = next(i for i, p in enumerate(sent) if "words during the wake" in p)
+        self.assertLess(woke, card)
+        self.assertNotIn(DOC.strip().split("\n")[-1], sent[card])      # what it is and the doc went with the wake
 
     def test_a_kept_doc_with_no_notes_starts_nothing_until_the_next_card(self):
         mine, lane, folder, handoffs = self.writes("wake-none")
@@ -1804,15 +1824,95 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.entry(lane)["state"], "off")
         self.assertEqual(mine._wake_notes, {})
 
-    def test_a_lane_held_off_after_a_failed_start_is_not_woken(self):
+    def test_a_lane_held_off_after_a_failed_start_is_not_woken_and_its_next_card_starts_it_as_before(self):
         mine, lane, folder, handoffs = self.writes("wake-held")
         self.keep_doc(mine, lane, handoffs, held=True)
         self.ended(mine, lane)
         self.assertTrue(until(lambda: mine.running() == [], 10), mine.notes)
+        self.assertTrue(until(lambda: self.said(mine, "did not start the new conversation of lane %s right after its "
+                                                      "handoff: a start failed" % lane), 10), mine.notes)
         time.sleep(2)
         self.assertEqual(mine.running(), [])
         self.assertEqual(self.logged("new_session"), ["fake-session-1"])
-        self.assertEqual(len(mine._wake_notes.get(lane, [])), 1)        # kept for the lane's next start
+        self.assertEqual(mine._wake_notes, {})          # nothing kept over for a later start
+        nxt = self.next_card(mine, lane, folder, "words after the handoff")
+        self.assertEqual(self.reply_of(nxt), "ECHO: words after the handoff")
+        self.assertEqual(self.logged("new_session"), ["fake-session-1", "fake-session-2"])
+        self.assertFalse(any("not from a card" in p for p in self.prompts_sent()))
+        first = next(p for p in self.prompts_sent() if "words after the handoff" in p)
+        self.assertIn(DOC.strip().split("\n")[-1], first)      # the doc, then the card, as before
+
+    def test_a_claude_lane_at_the_plans_limit_mark_is_not_woken(self):
+        mine, lane, folder, handoffs, limits = self.claude("wake-limit")
+        limits.write_text(json.dumps({"five_hour": {"used_percentage": 98, "resets_at": time.time() + 3600}}))
+        self.keep_doc(mine, lane, handoffs)
+        self.ended(mine, lane)
+        self.assertTrue(until(lambda: mine.running() == [], 10), mine.notes)
+        self.assertTrue(until(lambda: self.said(mine, "did not start the new conversation of lane %s right after its "
+                                                      "handoff: the Claude plan's five-hour limit is at 98%%, at or "
+                                                      "above 98%%" % lane), 10), mine.notes)
+        time.sleep(2)
+        self.assertEqual(mine.running(), [])
+        self.assertEqual(self.logged("new_session"), ["fake-session-1"])
+        self.assertFalse(any("not from a card" in p for p in self.prompts_sent()))
+        self.assertEqual(mine._wake_notes, {})
+
+    def test_the_wake_starts_only_when_nothing_else_holds_the_lane_back_and_keeps_notes_for_its_own_start(self):
+        mine = self.generation()
+        lane, folder = self.lane("wake-gate")
+        note = self.root / "worker-wake-gate-1.md"
+        note.write_text("A worker's note.\n")
+        notes = [{"key": "worker-1", "card": "c1", "name": "worker-gate-1", "path": str(note)}]
+
+        class Ended:
+            """The conversation that ended for its doc, as _wake_lane reads it."""
+            near = None
+
+            def _limit_near(self):
+                return self.near
+
+        one = Ended()
+        one.lane, one.folder, one.project = lane, str(folder), "wake-gate"
+        starts = []
+        mine._wake_start = lambda *args: starts.append(args)
+        holds = {
+            "a start under way (a card's that came first)": (lambda: mine._starting.add(lane),
+                                                             lambda: mine._starting.discard(lane), None),
+            "an agent running on the lane": (lambda: mine._running.__setitem__(lane, object()),
+                                             lambda: mine._running.pop(lane), None),
+            "the operator ending": (mine._closing.set, mine._closing.clear, None),
+            "an untrusted folder": (lambda: mine._untrusted.__setitem__(lane, None),
+                                    lambda: mine._untrusted.pop(lane), "the board does not trust"),
+            "held off": (lambda: mine._held_off.__setitem__(lane, LATER), lambda: mine._held_off.pop(lane),
+                         "a start failed"),
+            "the plan's limit mark": (lambda: setattr(one, "near", ("seven_day", 98)), lambda: setattr(one, "near", None),
+                                      "the Claude plan's weekly limit is at 98%"),
+            "the Node not ready": (lambda: setattr(mine, "_waiting", lambda: True),
+                                   lambda: (setattr(mine, "_waiting", None), setattr(mine, "_away", False)),
+                                   "the Node the agents run on is not ready"),
+        }
+        for name, (hold, let_go, said) in holds.items():
+            with self.subTest(name):
+                hold()
+                try:
+                    mine._wake_lane(one, notes)
+                finally:
+                    let_go()
+                time.sleep(0.2)
+                self.assertEqual((starts, mine._wake_notes), ([], {}))
+                self.assertNotIn(lane, mine._starting)
+                if said is not None:
+                    self.assertTrue(self.said(mine, "right after its handoff: " + said), mine.notes)
+        # a note whose file is gone starts nothing
+        mine._wake_lane(one, [dict(notes[0], path=str(self.root / "gone.md"))])
+        time.sleep(0.2)
+        self.assertEqual((starts, mine._wake_notes), ([], {}))
+        # nothing holds it back: the start goes, the lane marked starting, the notes kept for that start alone
+        mine._wake_lane(one, notes)
+        self.assertTrue(until(lambda: starts, 5))
+        self.assertEqual(starts, [(lane, str(folder), "wake-gate")])
+        self.assertIn(lane, mine._starting)
+        self.assertEqual(mine._wake_notes, {lane: [("worker-gate-1", "c1", str(note))]})
 
     def test_a_codex_lane_is_woken_too(self):
         self.goes_ahead()
@@ -3464,6 +3564,7 @@ class Moment(unittest.TestCase):
             "a claim kept for an open turn": lambda m: setattr(m, "_kept", (1, "receipt")),
             "a hand-over not finished": lambda m: m._open_hands.add(hand),
             "a cut-off card": lambda m: m._cut_off.append("m1"),
+            "a wake after a handoff not sent yet": lambda m: setattr(m, "_woken", [("w", "m1", "/a/note.md")]),
             "a request asked on a card": lambda m: setattr(m, "_asking", object()),
             "a request waiting to be asked": lambda m: m._requests.append(object()),
             "an answer owed its claim": lambda m: m._early.setdefault("m1", []).append(object()),
@@ -4179,6 +4280,61 @@ class Moment(unittest.TestCase):
         self.owner.record.update("demo", handoff={"stage": "writing", "since": 7, "doc": "/x.md", "tries": 3})
         self.mine._writing_lost()           # guard: a threshold handoff goes back to due with the try counted
         self.assertEqual(self.owner.record.get("demo")["handoff"], {"stage": "due", "since": 7, "doc": None, "tries": 3})
+
+
+# -- the message with no card that wakes a conversation after its handoff, with a scripted client --------------
+
+class TagClient:
+    """What the list of cards with work running and late work ask of an agent's client: the turn each open tool
+    call was started in (tags), and a call's title."""
+
+    def __init__(self):
+        self.tags = []
+
+    def open_call_tags(self, workers=True):
+        return list(self.tags)
+
+    def title(self, ident):
+        return "a command"
+
+
+class NoCard(unittest.TestCase):
+    """The wake's turn holds no card (Orchestrator._wake_up): what it starts never names one, for Codex too, whose
+    commands may run on after their turn."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="operator-handoff-nocard-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.owner = Owner(self.root)
+        project = self.root / "demo"
+        project.mkdir()
+        self.mine = lanes.Orchestrator(self.owner, "demo", "codex", "gpt-6-astra-xhigh-irm-06-1", "", str(project),
+                                       "demo")
+        self.mine.table = {"codex": {"late_work": lanes.agents.LATE_WAKE}}
+        self.mine.client = TagClient()
+        self.woken = lanes._Hand({"box": None}, None, "the message that wakes it")
+        self.card = lanes._Hand({"box": "c1"}, None, "a message about a card")
+
+    def test_a_command_of_the_wake_turn_still_running_after_it_turns_no_card_green(self):
+        self.mine.client.tags = [self.woken, self.card]
+        self.assertEqual(self.mine.live_cards(), {"c1"})
+        self.mine.client.tags = [self.woken]
+        self.assertEqual(self.mine.live_cards(), set())
+
+    def test_work_of_the_wake_turn_that_ends_after_it_is_told_on_no_card_not_even_the_last_one(self):
+        self.mine._last_card = "c1"
+        told = []
+        self.mine._wake = lambda: told.append(True)
+        self.mine._late({"toolCallId": "t1", "title": "a long build", "status": "completed"}, self.woken)
+        self.assertEqual((self.mine._late_work, self.mine._late_gathering), ([], False))
+        self.assertEqual(self.mine.live_cards(), set())
+        self.assertTrue(any("in a message with no card ended after its turn" in n for n in self.owner.notes))
+        time.sleep(0.2)
+        self.assertEqual(told, [])
+        # guard: work of a card's turn is gathered and told as before
+        self.mine._late({"toolCallId": "t2", "title": "a build", "status": "completed"}, self.card)
+        self.assertEqual(self.mine._late_work, [("c1", "a build", "completed")])
+        self.assertTrue(until(lambda: told == [True], 5))
 
 
 # -- the lane's switch to the other agent, with its parts scripted ---------------------------

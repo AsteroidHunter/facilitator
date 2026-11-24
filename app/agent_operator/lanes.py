@@ -513,7 +513,26 @@ handoff saying fresh due with that path, in the same write as the mark. The
 lane's next card or reminder then starts the new conversation from the doc, as
 a new conversation from a handoff starts (above), and once a turn of it ends
 well the record moves to it, the handoff and the mark cleared with the move,
-and its own handoff starts from nothing. When something of the agent ran
+and its own handoff starts from nothing. When workers were stopped for the
+handoff and their note files are there (the record's handoff keeps the notes
+through written and fresh due), the operator does not wait for that card: it
+starts the new conversation at once (Lanes._wake_lane, on a thread of its own,
+the lane marked starting meanwhile, so no second start is made and a card that
+comes then goes to that conversation after its first message), and the first
+message, which holds no card, is what
+the agent is, the doc, then the notes, each with its card, and that the agent
+calls /worker-card for each card still open before it starts a fresh worker
+from its note (cards.woken_text, Orchestrator._wake_up). That turn holds no
+claim and is not recorded as a card's turn: nothing of it is posted (its
+blocked steps go to the log), it turns no card green, a request for the
+person's OK in it is asked on an Omni ticket as any request with no card's
+turn is, and work it started that ends after it tied to no card is only logged.
+Its end_turn moves the record to the new conversation, as a first card's does.
+No wake is made, and the next card starts the new conversation as before, when
+a start is already under way (a card's), the board does not trust the folder,
+the lane is held off after a failed start, the Node is not ready, or, for
+Claude Code, the plan's five-hour or weekly window is at HANDOFF_LIMIT_MARK or
+above; nor for a switch doc (below). When something of the agent ran
 between the doc and the end, the record's handoff stays written, the agent
 takes cards again, and the conversation is ended for that doc, read again from
 its file, at its next safe moment.
@@ -1434,7 +1453,9 @@ class _Hand:
     request posted on its card let its claim go, so a card the lane no longer
     holds was not answered by the agent itself). mine is None for a message
     with no claim (workers the restart cut off, or work that ended after its
-    turn); result is the _Result such a message's answer is posted as (_tell_late), else None;
+    turn), and card is None too for the one message that names no card at all
+    (the first message of a conversation woken after its handoff, _wake_up);
+    result is the _Result such a message's answer is posted as (_tell_late), else None;
     workers are the record's cut-off workers (cut_off_workers) this hand-over or message tells of,
     which the record lets go once its turn has ended."""
 
@@ -2439,6 +2460,9 @@ class Orchestrator:
                 steps = cards.steps_of(hand.turns)
                 if steps and hand.card:
                     self._post_steps(hand.card, steps)
+                elif steps:
+                    self.owner.note("auto mode blocked %d step(s) in a message with no card (lane %s); nothing was "
+                                    "posted for them" % (len(steps), self.lane))
                 if turn.stop_reason == "end_turn":
                     self._answered()        # a conversation started from a handoff: the record moves to it
         except acp.AcpError as problem:
@@ -3713,7 +3737,7 @@ class Orchestrator:
         client = self.client
         if client is not None and self._late_work_wakes():
             live.update(tag.card for tag in client.open_call_tags(workers=False)
-                        if isinstance(tag, _Hand) and not tag.open())
+                        if isinstance(tag, _Hand) and not tag.open() and tag.card)    # none for a message with no card
         live.discard(asking)
         return live
 
@@ -3769,6 +3793,12 @@ class Orchestrator:
         thread = raw.get("agentThreadId")
         if isinstance(thread, str) and thread:
             card = self._named_card("thread " + thread, thread, wait=False) or card
+        if card is None and isinstance(tag, _Hand):
+            # work of the message with no card that woke a conversation after its handoff (_wake_up), tied to no
+            # card: nothing is told or posted for it, and it never falls to the agent's most recent card
+            self.owner.note("work an agent started in a message with no card ended after its turn; nothing was told "
+                            "or posted for it (lane %s)" % self.lane)
+            return
         title = acp.one_line(update.get("title") or self.client.title(update.get("toolCallId")), acp.TITLE_SHOWN)
         with self._ask_lock:
             self._late_work.append((card, title, update.get("status")))
@@ -5284,7 +5314,7 @@ class Orchestrator:
                 return False
         with self._handed_lock:
             if self._open_hands or self._claiming or self._kept is not None or self._cut_off \
-                    or self._cut_off_workers:
+                    or self._cut_off_workers or self._woken is not None:
                 return False
             if hold:
                 self._off_now = True
@@ -5377,6 +5407,8 @@ class Orchestrator:
                 ("_cut_off_workers", "%d: %s" % (len(self._cut_off_workers), _rows(
                     acp.one_line(one.get("name") or one.get("id") or "", 40) for one in self._cut_off_workers
                     if isinstance(one, dict))) if self._cut_off_workers else ""),
+                ("_woken", "the message with no card that wakes it after a handoff, %d note(s)" % len(self._woken)
+                 if self._woken is not None else ""),
             )
         found.extend((name, said) for name, said in handed if said)
         return found
@@ -7246,24 +7278,45 @@ class Lanes:
         that has no card and lists them (Orchestrator._wake_up), so their work
         carries on at once and does not wait for the lane's next card. Without
         notes nothing starts: an idle lane starts at its next card as before.
-        The notes are kept for whichever start comes first; a card that arrives
-        while this start runs finds the lane starting and is handed to the
-        conversation once it listens. A lane held off (a start failed for a
-        usage limit or the like) or a lane the Node is not ready for waits for
-        its next card, as it did."""
-        left = [(one["name"], one["card"], one["path"]) for one in notes if os.path.isfile(one["path"])]
+        A card that arrives while this start runs finds the lane starting and
+        is handed to the conversation once it listens. Nothing starts, and the
+        lane's next card starts the new conversation from the doc as before
+        (the doc names the notes), when a start is under way already (a card's
+        that came first), the operator is ending, the board does not trust the
+        folder, a start failed there and nothing newer came (held off), the
+        Node is not ready, or the Claude plan's five-hour or weekly window is
+        at HANDOFF_LIMIT_MARK or above (start nothing new at 98). The notes are
+        kept here only for this start's own (_wake_start), so none is left
+        over for a later one."""
+        left = [(one.get("name") or "a worker", one.get("card"), one["path"]) for one in notes
+                if os.path.isfile(one["path"])]
         if not left:
             return
         lane = mine.lane
+        near = mine._limit_near()
+        why = None
         with self._lock:
-            self._wake_notes[lane] = left
             if self._closing.is_set() or lane in self._starting or lane in self._loading \
-                    or lane in self._elsewhere or lane in self._running or lane in self._held_off:
-                return
-            self._starting.add(lane)
-        if not self._ready():
+                    or lane in self._elsewhere or lane in self._running:
+                return      # a start under way (a card's) starts the new conversation from the doc
+            if lane in self._untrusted:
+                why = "the board does not trust the project's folder"
+            elif lane in self._held_off:
+                why = "a start failed for the lane and no newer card came"
+            elif near is not None:
+                why = "the Claude plan's %s limit is at %d%%, at or above %d%%" % (
+                    LIMIT_NAMES.get(near[0], near[0]), near[1], HANDOFF_LIMIT_MARK)
+            else:
+                self._starting.add(lane)
+                self._wake_notes[lane] = left
+        if why is None and not self._ready():
             with self._lock:
                 self._starting.discard(lane)
+                self._wake_notes.pop(lane, None)
+            why = "the Node the agents run on is not ready"
+        if why is not None:
+            self.note("did not start the new conversation of lane %s right after its handoff: %s; its next card "
+                      "starts it" % (lane, why))
             return
         thread = threading.Thread(target=self._wake_start, args=(lane, mine.folder, mine.project), daemon=True)
         thread.start()
@@ -7273,7 +7326,9 @@ class Lanes:
         """The start of _wake_lane, for a lane marked starting there: the new
         conversation from the kept doc, as a card's start makes it (_bring_up),
         with the notes in its first message. A start that fails is only logged:
-        the lane's next card starts it again, with the notes still kept."""
+        the lane's next card starts it again, from the doc, as before (a new
+        conversation that cannot start has the previous one picked up instead,
+        which ends for the doc again after its next card, _start_from)."""
         try:
             try:
                 self._bring_up(lane, folder, project)
@@ -7287,6 +7342,7 @@ class Lanes:
         finally:
             with self._lock:
                 self._starting.discard(lane)
+                self._wake_notes.pop(lane, None)
             self.tidy()
 
     def _doc_text(self, lane, path, kept=False):
