@@ -15,7 +15,8 @@
    var(--ts, 1), the lines that go with them and the columns that hold dates and
    counts too, and nothing else reads it: no button, bar, icon or row height. At the
    default size, 1, each is the pixel count it names. The wait sign's glyph is the
-   one size left alone, as it is a mark and no words */
+   one size left alone, as it is a mark and no words. The phone's drop (.fp-c, at the
+   foot of this sheet) is the one place that does not follow the setting: it holds --ts at .9 */
 .fp{
   /* the magic box's bar and its cross's soft red seat (card-tokens.css, .magicbox) */
   --fp-x:17px; --fp-gap:6.5px; --fp-bar:calc(var(--fp-x) + 2 * var(--fp-gap)); --fp-pink:#FF7A72;
@@ -330,9 +331,11 @@
    the sizes are the mock's final settings: the corner 16, the rows 48 tall with their names
    at 16 and 16 in from the left, no gap between rows, a bar 56 tall and a foot 69 tall.
    the sizes of its words are those pixels times the Text size (see the top of this sheet),
-   so a bar or a row keeps its height and only its words grow.
+   but on the drop the Text size is held at the Text size setting's second stop, .9 (the
+   second of TEXT_SIZE_STOPS in card-logic.js), whatever the setting is: --ts is written
+   again on the frame, so every word in it is drawn at the size it has with that stop.
    it grows from 96 percent in place as it fades in (.23s) and shrinks to 97 as it fades out (.16s) */
-.fp-c{--fp-rad:16px; --fp-rowh:48px; --fp-fs:calc(16px * var(--ts, 1)); --fp-pad:16px; --fp-toph:56px; --fp-footh:69px;
+.fp-c{--ts:.9; --fp-rad:16px; --fp-rowh:48px; --fp-fs:calc(16px * var(--ts, 1)); --fp-pad:16px; --fp-toph:56px; --fp-footh:69px;
   left:0; right:0; margin:auto; width:86%; max-width:504px;
   top:env(safe-area-inset-top, 0px); bottom:env(safe-area-inset-bottom, 0px);
   height:calc((100% - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) * .75);
