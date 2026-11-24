@@ -1520,7 +1520,6 @@ class Failed(unittest.TestCase):
         self.assertEqual(board.posted, ["Partial words."])
         self.assertEqual(board.queries[-1].get("doing"), "1", board.queries)
 
-
     def test_what_a_failing_agent_wrote_takes_its_steps_and_one_turned_down_with_them_goes_bare_and_attaches_them(self):
         step = {"id": "s1", "title": "ls", "reason": None}
         board = Scripted()
@@ -1533,6 +1532,10 @@ class Failed(unittest.TestCase):
         board = Scripted(stage_lost=True)
         lanes.Lanes._give_up(self.owner(board), "lane", hand)
         self.assertEqual((board.posted, board.taken, board.attached), (["Partial words."], [[]], [["s1"]]))
+        # an older board that turns the words with the lines down: the words alone, then the lines as a reply of their own
+        board = Scripted(steps="unsealed", take=["Partial words.\n\nAuto mode blocked a step: ls."])
+        lanes.Lanes._give_up(self.owner(board), "lane", hand)
+        self.assertEqual((board.posted, board.attached), (["Partial words.", "Auto mode blocked a step: ls."], []))
         # nothing written: the steps are the reply
         board = Scripted()
         hand = mock.Mock(card="m1", claim={"box": "m1", "ack": "t1"}, turns=[Turn("", "max_tokens", blocked=["ls"])],

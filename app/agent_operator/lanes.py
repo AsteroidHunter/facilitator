@@ -7532,7 +7532,8 @@ class Lanes:
     def _give_up(self, lane, hand):
         """Post what the agent last wrote on the card, with the steps auto mode
         blocked (the words alone when the board turns the reply with them down,
-        and the steps then go under it; the steps alone for a turn that wrote
+        and the steps then go under it, or as a reply of their lines on a board
+        that does not take steps; the steps alone for a turn that wrote
         nothing), naming the claim's receipt, so
         nothing lands on a newer claim; with nothing to post, or when the board
         turns each text down, the claim is let go (POST /release). No line of
@@ -7553,7 +7554,9 @@ class Lanes:
                         self.note("answered a card the agent kept failing on with what it wrote (lane %s)" % lane)
                         if dropped:
                             try:
-                                cards.attach_steps(api, card, found)    # the reply went without them: they go under it
+                                # the reply went without them: they go under it, or as their lines on an older board
+                                if not cards.attach_steps(api, card, found):
+                                    cards.post_lines(api, lane, card, cards.blocked_lines(found))
                             except cards.BoardError:
                                 pass
                     else:
