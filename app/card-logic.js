@@ -2016,23 +2016,32 @@ function refsKey(refs){
 }
 // a card's reply drawn into its place with the cards it names, and the refs it was drawn with kept
 // on it (dataset.refs), so a change in them alone can be seen
-function replyDraw(el, b, text){
+// small: the Mac's small card, which draws the words alone (a reply of steps alone is its header
+// line there) and never the steps under them
+function replyDraw(el, b, text, small = false){
   const refs = replyRefs(b);
-  el.reply.innerHTML = fmt(text, refs);
+  const steps = small ? null : stepsOf(b && b.replySteps);
+  // a reply of steps alone is the line of steps and no words: the header the board keeps as its
+  // plain text is for the list, the search and the small card, never drawn above the line
+  el.reply.innerHTML = steps && steps.alone ? "" : fmt(text, refs);
   el.reply.dataset.refs = refsKey(refs);
   replyReportRow(el, b, text);
+  stepsRow(el, b && b.id, b && b.replyId, steps);
 }
 // the reply on show, drawn again in place when only the cards it names have changed: a card now has
 // a title the reply waited on, or has lost one, or a card it names has been renamed. an older page
 // of the history showing over it is drawn again in place the same way (histFollow), and the live
 // reply is left alone under it (histExit draws it again with the refs it has then)
-function replyRefsFollow(el, b){
+// the steps under a reply are drawn again in place the same way when they change: a step has come,
+// or has gone. small: the Mac's small card, which draws none
+function replyRefsFollow(el, b, small = false){
   if (hist && hist.id === b.id){
     if (el === els[b.id]) histFollow(b.id);
     return;
   }
   if ((el.reply.dataset.refs || "") !== refsKey(replyRefs(b)) ||
-      (el.reply.dataset.report || "") !== (b.replyReport ? JSON.stringify(b.replyReport) : "")) replyDraw(el, b, el.reply.dataset.raw);
+      (el.reply.dataset.report || "") !== (b.replyReport ? JSON.stringify(b.replyReport) : "") ||
+      (el.reply.dataset.steps || "") !== (small ? "" : stepsKey(stepsOf(b.replySteps)))) replyDraw(el, b, el.reply.dataset.raw, small);
 }
 
 // ---- the one state a card's colour and place come from ---------------------------
@@ -11131,9 +11140,7 @@ async function histStep(id, dir){   // +1 steps older, -1 steps back toward live
   if (!step){ histExit(id); return; }
   hist = { id, step, list };
   const el = els[id];
-  const refs = histRefs(list, step, stateBoxOf(id)?.project);
-  el.reply.innerHTML = fmt(list[list.length - step], refs);
-  el.reply.dataset.refs = refsKey(refs);
+  histDraw(el, id, list, step);
   scrollCardTop(el);   // the answer's own scroller back to its top
   // this page's own batch, so an older answer is read with the messages it was
   // actually given and never with the live card's
@@ -11152,11 +11159,18 @@ function histFollow(id){
   if (!hist || hist.id !== id || !hist.list || !el) return;
   const { list, step } = hist;
   const refs = histRefs(list, step, stateBoxOf(id)?.project);
-  if ((el.reply.dataset.refs || "") !== refsKey(refs)){
-    el.reply.innerHTML = fmt(list[list.length - step], refs);
-    el.reply.dataset.refs = refsKey(refs);
-  }
+  if ((el.reply.dataset.refs || "") !== refsKey(refs)) histDraw(el, id, list, step);
   syncAnswered(el, histAnswered(list, step));
+}
+// an older page drawn into the answer: its words with the cards they name, and the steps it took
+// (the board's replyMeta for it), read only. a page of steps alone draws the line and no words
+function histDraw(el, id, list, step){
+  const refs = histRefs(list, step, stateBoxOf(id)?.project);
+  const meta = list.meta && list.meta[list.length - step];
+  const steps = stepsOf(meta);
+  el.reply.innerHTML = steps && steps.alone ? "" : fmt(list[list.length - step], refs);
+  el.reply.dataset.refs = refsKey(refs);
+  stepsRow(el, id, (meta && meta.id) || "page" + (list.length - step), steps);
 }
 
 // ---- the list's spinner ----------------------------------------------------------------
@@ -13290,6 +13304,119 @@ function replyReportRow(el, b, text){
   const row = h("div", "rptrow");
   row.appendChild(reportButton(() => ({ step: report.step, reason: String(text || ""), error: report.error })));
   el.reply.appendChild(row);
+}
+
+// ---- the steps auto mode blocked, under a reply -------------------------------------
+// the board keeps each blocked step whole (server.py _steps_checked) and hands it over as data: a
+// card's reading carries replySteps for the reply on it, and a page of the history carries its own
+// steps in its replyMeta. the pages draw one faint line under the agent's words, "N steps blocked,
+// work carried on", closed; a tap opens the steps on elbow lines, each row the step's name (its
+// command when it has none), and a tap on a row opens its command in the board's own code block with
+// auto mode's reason as the label in the corner. the words of the line are the board's (head), and
+// every name, command and reason goes in as text, never as html. a reply of steps alone draws the
+// line and no words. the steps that wait for the person's answer (state "waiting") belong to the
+// Stopped box; until that box is built here, every step, a waiting one included, is drawn as a
+// carried row
+//
+// the drawing is made once, from the data, and the folds the reader opened are kept in the page's
+// memory by card, reply and fold, so a card drawn again (a step has come, an older page is left)
+// opens them as they were. a reload goes back to the defaults: closed
+const STEP_ICON_INFO = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.2M12 7.8h.01"/></svg>';
+const STEP_CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+const STEP_MARK_CARRIED = '<svg class="mk" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>';
+// the copy glyph the code block's own button wears (card-markdown.js), so a copy that puts the tick
+// on it and then this back leaves the button as it was
+const STEP_COPY_ICON = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+const stepFolds = new Map();   // card, reply and fold -> open, for a fold the reader has moved
+// the steps a reading or a page of the history carries, or null when it has none
+function stepsOf(from){
+  return from && Array.isArray(from.steps) && from.steps.length ?
+    { head: String(from.head || ""), alone: !!from.alone, steps: from.steps } : null;
+}
+// what a drawing was made from, so a change in the steps alone is seen
+function stepsKey(steps){ return steps ? JSON.stringify(steps) : ""; }
+// the steps drawn after the reply's words, and what they were drawn from kept on it (dataset.steps)
+function stepsRow(el, card, reply, steps){
+  el.reply.dataset.steps = stepsKey(steps);
+  if (steps) el.reply.appendChild(stepsBlock(card || "", reply || "", steps));
+}
+function stepsBlock(card, reply, steps){
+  const key = (fold) => card + "\n" + reply + "\n" + fold;
+  // a fold is a button and the grid row it opens: closed it is 0 high and hidden, open it is as
+  // high as what it holds, and the sheet moves between the two (.col). what it holds is built the
+  // first time it opens, a long command included
+  const fold = (name, button, col, fill, change) => {
+    const set = (open) => {
+      if (open) fill();
+      button.setAttribute("aria-expanded", String(open));
+      col.toggleAttribute("data-open", open);
+      if (change) change(open);
+    };
+    set(stepFolds.get(key(name)) === true);
+    button.addEventListener("click", e => {
+      e.stopPropagation();
+      const open = button.getAttribute("aria-expanded") !== "true";
+      stepFolds.set(key(name), open);
+      set(open);
+    });
+  };
+  const col = (inner) => {
+    const outer = h("div", "col"), body = h("div", "colin");
+    body.appendChild(inner);
+    outer.appendChild(body);
+    return outer;
+  };
+  const blk = h("div", steps.alone ? "blk alone" : "blk"), ab = h("div", "ab");
+  const head = h("button", "abh");
+  head.type = "button";
+  head.innerHTML = STEP_ICON_INFO;
+  head.appendChild(h("span", "t", steps.head));
+  head.insertAdjacentHTML("beforeend", STEP_CHEV);
+  const kids = h("div", "kids"), list = col(kids);
+  for (const step of steps.steps){
+    const kid = h("div", "kid"), row = h("button", "kr"), body = h("div", "kbody");
+    row.type = "button";
+    row.innerHTML = STEP_MARK_CARRIED;
+    row.appendChild(h("span", step.name ? "gp" : "gp cmd", step.name || step.command));
+    row.insertAdjacentHTML("beforeend", STEP_CHEV);
+    kid.appendChild(row);
+    kid.appendChild(col(body));
+    kids.appendChild(kid);
+    fold("step:" + step.id, row, kid.lastElementChild, () => { if (!body.firstChild) body.appendChild(stepCommand(step)); });
+  }
+  // the line is faint while it is closed, and goes back to the card's own ink once opened
+  fold("head", head, list, () => {}, open => { ab.toggleAttribute("data-faint", !open); });
+  ab.appendChild(head);
+  ab.appendChild(list);
+  blk.appendChild(ab);
+  return blk;
+}
+// a step's command in the board's own code block (card-markdown.js codeBlock: its copy button, its
+// touch rules, its label in the corner), made from the command's text, never html. the label is
+// auto mode's reason. the lines of this block wrap (.stepcmd); a break may fall after a slash, an
+// underscore or a hyphen, so a long path breaks at its own parts, and the text of the block, which
+// is what the copy button takes, stays exactly the command
+function stepCommand(step){
+  const wrap = h("div", "codeblockwrap stepcmd");
+  const label = step.reason || "";
+  if (label) wrap.dataset.language = label;
+  if (!/\n/.test(step.command.replace(/\n$/, ""))) wrap.dataset.lines = "1";
+  const copy = h("button", "copybtn");
+  copy.type = "button";
+  copy.setAttribute("aria-label", "copy code");
+  copy.dataset.tip = "Copy Code";
+  copy.innerHTML = STEP_COPY_ICON;
+  wrap.appendChild(copy);
+  if (label) wrap.appendChild(h("span", "codelang", label));
+  const pre = h("pre", "codeblock"), code = h("code");
+  const parts = step.command.match(/[^/_-]*[/_-]|[^/_-]+/g) || [""];
+  parts.forEach((part, i) => {
+    code.appendChild(document.createTextNode(part));
+    if (i < parts.length - 1) code.appendChild(h("wbr"));
+  });
+  pre.appendChild(code);
+  wrap.appendChild(pre);
+  return wrap;
 }
 // the agents that stopped unexpectedly (crashes, on every reading, oldest first): the oldest
 // the page has not shown opens as a notice, the moment it comes (wait: not while another pop-up is up); OK on it, here or on the other screen,
