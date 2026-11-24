@@ -226,8 +226,9 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # is what keeps them green (/live-work, by project=),
 # and tags its lane's cards and reads the tags in use there (/tag and /untag, by the card;
 # /tags and /tags/cards, by project=),
-# and marks one of its lane's question cards settled once the person has answered it
-# (/settle and /unsettle, by the card),
+# and marks one of its lane's cards settled once its last reply leaves the person
+# nothing to do there (/settle and /unsettle, by the card; a reply it posts itself
+# carries settle=1, which /reply's query passes through whole),
 # and reads its own lane's cards (/remote/cards, "cards", which the door answers itself)
 # where this Mac's reads the board's whole state, which stays refused here
 AGENT_ROUTES = {
