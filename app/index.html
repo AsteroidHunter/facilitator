@@ -8562,6 +8562,33 @@ async function doSend(id, opts){
 function deskRoute(id, dictated, stays){
   return "/send?box=" + encodeURIComponent(id) + (dictated ? "&via=dictation" : "") + (stays ? "&stay=1" : "");
 }
+// a tap on a button of the Stopped box (card-logic.js stepAnswerBox, stepAnswerPage): the words on the
+// button are the person's own message, posted to the card as /send with via=allow or via=another and
+// the step it answers, under an operation id of its own like any send, so the board marks that step
+// answered and the agent is told. it stands in the sent panel at once, faded until the board has it;
+// one that does not get through wears the fail mark and the arrow sends it again by the same route.
+// nothing is taken from the typing row, and the card does not move on to the next one: the person
+// stays to see the agent go on. the board turning it down (the step is not waiting any more) gives
+// the buttons back
+async function deskPick(id, step, via, text){
+  const el = els[id];
+  if (!el){ stepPickClear(id, step); return; }
+  const followView = captureSentView(id);
+  holdListOrder(id);   // the card keeps its place on screen while the reader is on it
+  const route = "/send?box=" + encodeURIComponent(id) + "&via=" + via + "&step=" + encodeURIComponent(step);
+  const item = sentLaunch(el, text, route, false, { pick: { card: id, step } });
+  item.landed = () => {
+    if (followView()) renderCarousel(lastState);
+    if (hist && hist.id === id) histExit(id);   // a send lands you back on the live reply
+    poll(!document.hidden);
+  };
+  const result = await sentTry(item);
+  if (result === "landed"){
+    sentLanded(el, item);
+    item.landed();
+  } else sentFailed(el, item, result === "refused");
+}
+Object.assign(stepAnswerPage, { send: deskPick });
 // a send that waited on its files has them all stored: it is posted as a send that waited for its
 // last words, as the message it always was, its files after its words. the bubble it was drawn
 // as at the press takes the finished message in place. it keeps the record until the board has it

@@ -96,8 +96,9 @@ interface BoardBox {
   // the operation id each queued message was sent under, null for one sent without
   pendingOps: (string | null)[];
   pendingBy: ("agent" | null)[];
-  // "dictation" for each queued message sent with dictated words in it, null for any other
-  pendingVia?: ("dictation" | null)[];
+  // "dictation" for each queued message sent with dictated words in it, "allow" or "another" for a tap on a
+  // button of the Stopped box, null for any other
+  pendingVia?: ("dictation" | "allow" | "another" | null)[];
   pendingStates: PendingState[];
   notedTexts: string[];
   // one entry for each queued message, null for one that names no card (_card_refs_reading)
@@ -402,8 +403,9 @@ interface PhoneBox {
   pendingStamps: number[];
   pendingOps: (string | null)[];
   pendingBy: ("agent" | null)[];
-  // "dictation" for each queued message sent with dictated words in it, null for any other
-  pendingVia?: ("dictation" | null)[];
+  // "dictation" for each queued message sent with dictated words in it, "allow" or "another" for a tap on a
+  // button of the Stopped box, null for any other
+  pendingVia?: ("dictation" | "allow" | "another" | null)[];
   pendingStates: PendingState[];
   notedTexts: string[];
   pendingRefs?: (CardRefs | null)[];

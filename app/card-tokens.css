@@ -2424,6 +2424,7 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
    as the reply's own words do; the tap areas are real pixels */
 .blk{--ab-fs:calc(14 * var(--u) * var(--ts)); --ab-lh:calc(var(--ab-fs) * 1.4); --ab-row:44px; --ab-line:#9A907E; --ab-elr:8px;
   --ab-ki:calc(22 * var(--u)); --ab-gap:calc(4 * var(--u)); --ab-fo:.6; --ab-tr:280ms; --ab-ease:cubic-bezier(.42,.06,.38,1);
+  --ab-pad:calc(14 * var(--u)); --ab-rad:calc(12 * var(--u));
   margin:calc(10 * var(--u)) 0 0; font:400 var(--ab-fs)/1.4 var(--inter); color:var(--ink)}
 .blk.alone{margin-top:0}
 .blk .ab{transition:opacity var(--ab-tr) var(--ab-ease)}
@@ -2469,3 +2470,27 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .cardmd .blk .codeblockwrap{margin:0}
 /* the lines of this block's commands wrap; every other code block keeps scrolling sideways */
 .cardmd .stepcmd .codeblock{white-space:pre-wrap; overflow-wrap:anywhere; overflow-x:visible}
+
+/* ---- the Stopped box: a step waits for the person's OK (stepsBlock, stepAnswerBox in card-logic.js) ---- */
+/* the same approved design, in the case where the work stopped: the line is not faint and wears the
+   alert, the list is open, the step that waits is a row with the red mark and, on the Mac, "blocked"
+   in red (the carried rows say "carried on" in grey; the phone's rows are narrow and say "blocked"
+   alone), open on its command, and under the command the box: the agent's explanation as plain text,
+   then the two buttons. red is on the blocked step only */
+.blk .mk.stop{color:var(--must)}
+.blk .mk.stop circle{fill:var(--must); stroke:none}
+.blk .mk.stop path{stroke:#fff}
+.blk .kr .st{flex:none; font:500 .86em/var(--ab-lh) var(--inter); color:var(--sub)}
+.blk .kr .st.stopped{color:var(--must); font-weight:600}
+.blk .ans{margin-top:calc(12 * var(--u)); padding:var(--ab-pad); background:#fff; border:var(--edge) solid var(--line);
+  border-radius:var(--ab-rad); box-shadow:0 1px 2px rgba(60,45,20,.06), 0 6px 18px -6px rgba(60,45,20,.16)}
+.blk .ax{margin:0 0 calc(12 * var(--u)); font:400 1em/1.45 var(--inter); color:var(--ink)}
+.blk .abar{display:grid; grid-template-columns:repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap:calc(8 * var(--u))}
+.blk .abtn{min-height:44px; padding:4px 10px; border:var(--edge) solid var(--line); border-radius:max(4px, calc(var(--ab-rad) - 5px));
+  background:#fff; font:600 .95em/1.2 var(--inter); color:var(--ink); text-align:center}
+.blk .abtn.main{background:var(--ink); border-color:var(--ink); color:#fff}
+.blk .abtn[aria-pressed="true"]{box-shadow:0 0 0 2px #fff, 0 0 0 3.5px var(--ink)}
+/* answered or sent: both are off, the tapped one stands pressed and the other is dimmed; a typed answer leaves
+   both off and dimmed, neither pressed */
+.blk .abtn:disabled{cursor:default}
+.blk .abtn:disabled:not([aria-pressed="true"]){opacity:.45}
