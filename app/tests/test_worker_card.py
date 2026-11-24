@@ -863,6 +863,46 @@ class Moves(unittest.TestCase):
         self.assertEqual(mine.move_worker(NAME, "a1", "m2", True), (True, {"ok": True, "from": "m1"}))
         self.assertEqual(mine.live_cards(), {"m1", "m2"})
         self.assertTrue(mine._workers["toolu_1"].get("paused"))
+        # moved on without also while still paused, it leaves the old card, and its real end is posted on the new one
+        self.assertEqual(mine.move_worker(NAME, "a1", "m3", False), (True, {"ok": True, "from": "m2"}))
+        self.assertEqual(mine.live_cards(), {"m3"})
+        mine._worker_ended("toolu_1", info, "completed")
+        self.assertEqual([r.card for r in mine._results], ["m3"])
+
+    def test_the_card_a_worker_leaves_stays_on_the_list_while_other_work_of_its_own_runs(self):
+        mine, owner = self.orchestrator()
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        self.running(mine, tag=hand)
+        self.running(mine, "toolu_2", "a2", tag=hand)
+        self.assertEqual(mine.move_worker(NAME, "a1", "m2", False), (True, {"ok": True, "from": "m1"}))
+        # the other worker still runs for m1, so m1 stays green and is not the person's turn yet
+        self.assertEqual(mine.live_cards(), {"m1", "m2"})
+        # once that one leaves it too, m1 drops off the list
+        self.assertEqual(mine.move_worker(NAME, "a2", "m3", False), (True, {"ok": True, "from": "m1"}))
+        self.assertEqual(mine.live_cards(), {"m2", "m3"})
+
+    def test_a_move_while_the_worker_asks_for_an_ok_leaves_that_request_on_the_card_it_was_asked_on(self):
+        mine, owner = self.orchestrator()
+        hand = lanes._Hand({"box": "m1"}, 1, "text")
+        self.running(mine, tag=hand)
+        # the worker's request for the person's OK is asked on m1, which is the person's turn while it waits
+        mine._asking = lanes._Asking(SimpleNamespace(worker="toolu_1"), "m1", None)
+        self.assertEqual(mine.live_cards(), set())
+        self.assertEqual(mine.move_worker(NAME, "a1", "m2", True), (True, {"ok": True, "from": "m1"}))
+        # the new card is green at once; m1 stays the person's turn while the request waits there
+        self.assertEqual(mine.live_cards(), {"m2"})
+        self.assertEqual(mine._asking.card, "m1")
+        # answered, the worker counts for both cards again
+        mine._asking = None
+        self.assertEqual(mine.live_cards(), {"m1", "m2"})
+        # moved without also while it asks, m1 stays the person's turn after the answer
+        mine._asking = lanes._Asking(SimpleNamespace(worker="toolu_1"), "m1", None)
+        self.assertEqual(mine.move_worker(NAME, "a1", "m2", False), (True, {"ok": True, "from": "m2"}))
+        self.assertEqual(mine.live_cards(), {"m2"})
+        mine._asking = None
+        self.assertEqual(mine.live_cards(), {"m2"})
+        # and its next request is asked on the card it is for now
+        self.assertEqual(mine._worker_card("toolu_1"), "m2")
 
     def test_a_worker_whose_card_the_board_has_not_said_yet_is_moved_and_the_board_does_not_undo_it(self):
         gate = threading.Event()
