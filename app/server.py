@@ -10297,6 +10297,13 @@ def _start_card_search() -> None:
 def _get_search(q: Query, _):
     if _card_search is None:
         return 503, {"error": "search is not running on this board"}
+    if q.remote_lane is not None:
+        # a server's key searches its own project's cards: a lane= that names another is refused,
+        # and the search runs on that lane alone, as lane= is read (repeated or comma separated)
+        asked = [part.strip() for value in q.get("lane") or [] for part in value.split(",") if part.strip()]
+        if any(lane != q.remote_lane for lane in asked):
+            return 403, {"error": "this key is for another project"}
+        return _card_search.search({**q, "lane": [q.remote_lane]})
     return _card_search.search(q)
 
 
@@ -17837,9 +17844,20 @@ def _post_context(q: Query, text: str):
         return 200, {"ok": True}
 
 
+def _off_lane(q: Query, *ids: str) -> bool:
+    """Whether the request came through a server's agent door and any of these
+    cards is not on that key's project: a card of another, the Mac's, one in
+    the Bin or on none. The gate asks the same before the route runs; this is
+    the second wall. Caller holds _lock."""
+    if q.remote_lane is None:
+        return False
+    return any((card := _box(bid)) is None or card.get("project", "facilitator") != q.remote_lane for bid in ids)
+
+
 def _post_link(q: Query, text: str):
     # one card linked to a card it is related to, by id (see _card_links). the
-    # same link made again is the one already kept, answered as it stands
+    # same link made again is the one already kept, answered as it stands. A
+    # server's key links two cards of its own project and no others
     src, dst = q.one("from"), q.one("to")
     agent = _agent_cut(q.one("agent"))
     if not src or not dst:
@@ -17847,6 +17865,8 @@ def _post_link(q: Query, text: str):
     if src == dst:
         return 400, {"error": "a card cannot link to itself"}
     with _lock:
+        if _off_lane(q, src, dst):
+            return 403, {"error": "this key is for another project"}
         for bid in (src, dst):
             if _box(bid) is None:
                 return 400, {"error": f"no card {bid} on the board"}
@@ -17861,12 +17881,15 @@ def _post_link(q: Query, text: str):
 
 
 def _post_unlink(q: Query, text: str):
-    # a link taken away; one that is not there is answered as already gone
+    # a link taken away; one that is not there is answered as already gone. A
+    # server's key takes away a link between two cards of its own project alone
     src, dst = q.one("from"), q.one("to")
     agent = _agent_cut(q.one("agent"))
     if not src or not dst:
         return 400, {"error": "name both cards: from=ID&to=ID"}
     with _lock:
+        if _off_lane(q, src, dst):
+            return 403, {"error": "this key is for another project"}
         card = _box(src)
         if card is None:
             return 400, {"error": f"no card {src} on the board"}
@@ -17884,12 +17907,20 @@ def _get_links(q: Query, _):
     """One card's links both ways: the cards it links to and the cards linking
     to it, each oldest link first, with the other card's title and section as
     they are now, and the link's kind (LINK_KINDS) on each that has one. A card
-    in the Bin is in neither list until it is restored."""
+    in the Bin is in neither list until it is restored. A server's key reads the
+    links of a card of its own project, and each list holds that project's cards
+    alone: a card of another, a Mac card linked to this one by id included, is
+    in neither."""
     bid = q.one("box")
     with _lock:
+        if _off_lane(q, bid):
+            return 403, {"error": "this key is for another project"}
         card = _box(bid)
         if card is None:
             return 400, {"error": f"no card {bid} on the board"}
+
+        def mine(other: dict) -> bool:
+            return q.remote_lane is None or other.get("project", "facilitator") == q.remote_lane
 
         def row(other: dict, link: dict) -> dict:
             ts, kind = link.get("ts", 0), _link_kind(link)
@@ -17901,9 +17932,9 @@ def _get_links(q: Query, _):
         links = []
         for link in _card_links(card):
             other = _box(link["to"])
-            if other is not None:
+            if other is not None and mine(other):
                 links.append(row(other, link))
-        back = sorted((row(other, link) for other in _state["boxes"] if other is not card
+        back = sorted((row(other, link) for other in _state["boxes"] if other is not card and mine(other)
                        for link in _card_links(other) if link["to"] == bid),
                       key=lambda r: r["ts"])
         return 200, {"box": bid, "title": card.get("title", ""),
@@ -17916,11 +17947,14 @@ def _get_links_all(q: Query, _):
     ts, agent} and a kind (LINK_KINDS) where the link has one, and the cards in board order, each with its properties as
     /props reads them, all under the lock. A link with a card in the Bin at
     either end is in no reading, as on /links, and comes back with a restore.
-    now is the board's clock, for the page's today."""
+    now is the board's clock, for the page's today. A server's key reads the
+    links with both ends in its own project and those cards alone."""
     with _lock:
-        board = {card["id"] for card in _state["boxes"]}
+        mine = _state["boxes"] if q.remote_lane is None else [
+            card for card in _state["boxes"] if card.get("project", "facilitator") == q.remote_lane]
+        board = {card["id"] for card in mine}
         links, touched = [], set()
-        for card in _state["boxes"]:
+        for card in mine:
             for link in _card_links(card):
                 if link["to"] not in board:
                     continue
@@ -17931,7 +17965,7 @@ def _get_links_all(q: Query, _):
                               **({"kind": kind} if kind else {})})
                 touched.update((card["id"], link["to"]))
         cards = []
-        for card in _state["boxes"]:
+        for card in mine:
             if card["id"] not in touched:
                 continue
             made, changed = _card_times(card)
