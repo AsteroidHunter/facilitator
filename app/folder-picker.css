@@ -9,7 +9,13 @@
    and the colours, faces, --sq, --press, --chipoff, --bar-mark and --gentle are
    the board's own tokens. What the board keeps under another element is
    declared again on the picker, with where it comes from. Where the board's
-   file navigator turns a crumb to the accent, the picker uses ink */
+   file navigator turns a crumb to the accent, the picker uses ink.
+   The Text size (Settings, Appearance) is the board's --ts, written on the root
+   (textSizeApply in card-logic.js): every size of words here is its pixels times
+   var(--ts, 1), the lines that go with them and the columns that hold dates and
+   counts too, and nothing else reads it: no button, bar, icon or row height. At the
+   default size, 1, each is the pixel count it names. The wait sign's glyph is the
+   one size left alone, as it is a mark and no words */
 .fp{
   /* the magic box's bar and its cross's soft red seat (card-tokens.css, .magicbox) */
   --fp-x:17px; --fp-gap:6.5px; --fp-bar:calc(var(--fp-x) + 2 * var(--fp-gap)); --fp-pink:#FF7A72;
@@ -19,7 +25,7 @@
      separators' grey, the folder's brown and a chosen row's outline: the file
      navigator's (index.html, :is(#magic3, #magic4) .fnavrow) */
   --fp-faint:#B4AA99; --fp-chev:#C9BFAE; --fp-folder:#C69455; --fp-selline:#EADCC9;
-  box-sizing:border-box; font:14px/1.4 var(--sans); color:var(--ink);
+  box-sizing:border-box; font:calc(14px * var(--ts, 1))/1.4 var(--sans); color:var(--ink);
   -webkit-user-select:none; user-select:none; -webkit-touch-callout:none;
 }
 .fp *, .fp *::before, .fp *::after{box-sizing:border-box}
@@ -72,7 +78,7 @@
    cross in its soft red seat, as far in from the side as from the top */
 .fp-titlebar{flex:none; display:flex; align-items:center; gap:8px; height:var(--fp-bar); padding:0 14px 0 var(--fp-gap)}
 .fp-titlebar::after{content:""; position:absolute; left:0; right:0; bottom:0; height:0; border-top:var(--edge) solid var(--line); pointer-events:none}
-.fp-title{flex:1; min-width:0; font:625 13px/1 var(--inter); color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.fp-title{flex:1; min-width:0; font:625 calc(13px * var(--ts, 1))/1 var(--inter); color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 /* the cross: MAGIC_CROSS (card-logic.js) at the card bar's mark size in the
    box's round seat, shaded with the one press shade, its tap reaching past it.
    it is the first thing in each bar's markup, so the keyboard reaches it first,
@@ -88,7 +94,7 @@
    the chips' off fade when they cannot be used */
 .fp-ib{flex:none; display:flex; align-items:center; gap:6px; padding:6px; border:none; background:none;
   border-radius:var(--sq); color:var(--sub); cursor:pointer; transition:color .18s;
-  font:500 13px/15px var(--sans); white-space:nowrap}
+  font:500 calc(13px * var(--ts, 1))/calc(15px * var(--ts, 1)) var(--sans); white-space:nowrap}
 .fp-ib:hover{color:var(--ink)}
 .fp-ib:disabled{opacity:var(--chipoff); cursor:default}
 .fp-ib:disabled:hover{color:var(--sub)}
@@ -96,7 +102,7 @@
 /* buttons: the new tab's start button face (index.html, #npstart) at the
    settings button's padding and disabled fade (card-tokens.css, .sp-btn);
    Choose wears the ink the settings switch wears when on */
-.fp-btn{flex:none; font:500 14px/1.2 var(--inter); color:var(--ink); background:var(--card);
+.fp-btn{flex:none; font:500 calc(14px * var(--ts, 1))/1.2 var(--inter); color:var(--ink); background:var(--card);
   border:var(--edge) solid var(--line); border-radius:7px; padding:calc(9px - var(--edge-drawn)) calc(14px - var(--edge-drawn));
   cursor:pointer; transition:background-color .12s; white-space:nowrap}
 .fp-btn:hover, .fp-btn:active{background:var(--fp-hover)}
@@ -107,7 +113,7 @@
 /* a field: the settings field (card-tokens.css, .setfield), a path in the
    board's mono, the ink's edge while typed in and the warning red when the
    path it holds was refused */
-.fp-fld{min-width:0; margin:0; padding:7px 10px; font:12.5px/1.35 var(--mono); color:var(--ink);
+.fp-fld{min-width:0; margin:0; padding:7px 10px; font:calc(12.5px * var(--ts, 1))/1.35 var(--mono); color:var(--ink);
   background:var(--card); border:var(--edge) solid var(--line); border-radius:var(--sq); outline:none;
   transition:border-color .18s}
 .fp-fld:focus{border-color:var(--ink)}
@@ -117,25 +123,25 @@
    the project list's type */
 .fp-fr{display:flex; align-items:center; gap:7px; flex:none; width:100%; text-align:left; border:none;
   background:none; border-radius:5px; padding:6px 9px; cursor:pointer;
-  font:400 14px/17px var(--sans); color:var(--ink); overflow:hidden; white-space:nowrap;
+  font:400 calc(14px * var(--ts, 1))/calc(17px * var(--ts, 1)) var(--sans); color:var(--ink); overflow:hidden; white-space:nowrap;
   transition:background-color .12s ease-out}
 .fp-fr:hover, .fp-fr.fp-hot, .fp-fr.fp-sel{background:var(--fp-hover)}
 .fp-fr.fp-hot, .fp-fr.fp-sel{outline:1px solid var(--fp-selline)}
 .fp-fr:focus-visible{outline:1px solid var(--fp-selline)}
 .fp-fr .fp-fi, .fp-fi{color:var(--fp-folder)}
 .fp-fr .fp-nm{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis}
-.fp-fr .fp-dt{flex:none; width:118px; font:12.5px var(--sans); color:var(--sub); font-variant-numeric:tabular-nums}
-.fp-fr .fp-ct{flex:none; width:64px; text-align:right; font:12.5px var(--sans); color:var(--sub); font-variant-numeric:tabular-nums}
+.fp-fr .fp-dt{flex:none; width:calc(118px * var(--ts, 1)); font:calc(12.5px * var(--ts, 1)) var(--sans); color:var(--sub); font-variant-numeric:tabular-nums}
+.fp-fr .fp-ct{flex:none; width:calc(64px * var(--ts, 1)); text-align:right; font:calc(12.5px * var(--ts, 1)) var(--sans); color:var(--sub); font-variant-numeric:tabular-nums}
 .fp-fr svg.fp-cx{width:12px; height:12px; color:var(--fp-chev)}
 /* the name of a new folder, typed in its own row */
 .fp-rn{flex:1; min-width:0; margin:0; padding:1px 5px; font:inherit; color:var(--ink); background:#fff;
   border:var(--edge) solid var(--ink); border-radius:var(--sq); outline:none}
 /* a place or a machine in the sidebar or a pop-up: the pill list's row
    (index.html, #projmenu .projrow), headings from the outline's bucket labels */
-.fp-sbh{padding:10px 12px 4px; font:11px var(--mono); letter-spacing:.09em; text-transform:uppercase; color:var(--sub)}
+.fp-sbh{padding:10px 12px 4px; font:calc(11px * var(--ts, 1)) var(--mono); letter-spacing:.09em; text-transform:uppercase; color:var(--sub)}
 .fp-sbi, .fp-mr{position:relative; flex:none; display:flex; align-items:center; gap:10px;
   width:100%; min-height:32px; padding:0 12px; border:none; border-radius:9px; background:transparent;
-  font:400 14px/17px var(--sans); color:var(--ink); text-align:left; cursor:pointer;
+  font:400 calc(14px * var(--ts, 1))/calc(17px * var(--ts, 1)) var(--sans); color:var(--ink); text-align:left; cursor:pointer;
   transition:background-color .12s ease-out}
 .fp-sbi:hover, .fp-sbi.fp-on, .fp-mr:hover, .fp-mr.fp-on{background:color-mix(in srgb, var(--ink) 6%, transparent)}
 .fp-sbi svg.fp-i, .fp-mr svg.fp-i{color:var(--sub)}
@@ -159,15 +165,15 @@
    cannot open (index.html, .fnavunopen) */
 .fp-card{margin:auto; max-width:320px; text-align:center; display:flex; flex-direction:column; align-items:center; gap:6px; padding:16px}
 .fp-card svg.fp-i{width:22px; height:22px; color:var(--sub); margin-bottom:2px}
-.fp-cardt{font:500 13px var(--sans); color:var(--ink); overflow-wrap:anywhere}
-.fp-cardw{font:12px/1.5 var(--sans); color:var(--sub)}
+.fp-cardt{font:500 calc(13px * var(--ts, 1)) var(--sans); color:var(--ink); overflow-wrap:anywhere}
+.fp-cardw{font:calc(12px * var(--ts, 1))/1.5 var(--sans); color:var(--sub)}
 /* a listing on its way, once it takes a while: the card's working spinner */
-.fp-ld{margin:auto; display:flex; align-items:center; gap:8px; font:11.5px var(--mono); color:var(--sub)}
+.fp-ld{margin:auto; display:flex; align-items:center; gap:8px; font:calc(11.5px * var(--ts, 1)) var(--mono); color:var(--sub)}
 .fp-spin{display:block; width:11px; height:11px; font:600 11px/11px var(--mono); text-align:center; color:var(--ink)}
-.fp-empty{font:12.5px var(--sans); color:var(--fp-faint); padding:8px 12px}
+.fp-empty{font:calc(12.5px * var(--ts, 1)) var(--sans); color:var(--fp-faint); padding:8px 12px}
 /* what a machine has to say in place of folders: it is offline, or it refused */
-.fp-msg{padding:24px; text-align:center; font:400 14.5px/1.45 var(--sans); color:var(--sub); overflow-wrap:anywhere}
-.fp-note{flex:none; font:10.5px/1.35 var(--mono); color:var(--sub); padding:4px 9px 5px; border-top:var(--edge) solid var(--line)}
+.fp-msg{padding:24px; text-align:center; font:400 calc(14.5px * var(--ts, 1))/1.45 var(--sans); color:var(--sub); overflow-wrap:anywhere}
+.fp-note{flex:none; font:calc(10.5px * var(--ts, 1))/1.35 var(--mono); color:var(--sub); padding:4px 9px 5px; border-top:var(--edge) solid var(--line)}
 .fp-note.fp-bad{color:var(--must)}
 /* the trail of folders: the file navigator's crumbs (index.html, .fnavcrumb),
    the hover in ink where the navigator's turns to the accent */
@@ -202,8 +208,8 @@
    where it is long */
 .fp-trust{flex:1; min-height:0; display:flex; flex-direction:column}
 .fp-tw{flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:12px}
-.fp-tpath{flex:none; font:600 12.5px/1.45 var(--mono); color:var(--ink); overflow-wrap:anywhere; -webkit-user-select:text; user-select:text}
-.fp-tp{flex:none; margin:0; font:14px/1.5 var(--sans); color:var(--ink); -webkit-user-select:text; user-select:text}
+.fp-tpath{flex:none; font:600 calc(12.5px * var(--ts, 1))/1.45 var(--mono); color:var(--ink); overflow-wrap:anywhere; -webkit-user-select:text; user-select:text}
+.fp-tp{flex:none; margin:0; font:calc(14px * var(--ts, 1))/1.5 var(--sans); color:var(--ink); -webkit-user-select:text; user-select:text}
 .fp-ft .fp-sp{flex:1}
 /* on the panel the title bar stands as tall as the panel's own bar, so the
    frame does not move when the question comes */
@@ -258,7 +264,7 @@
 /* the location pop-up: the project pill's own glass pill */
 .fp-a .fp-locw{position:relative; margin-left:6px; min-width:0}
 .fp-a .fp-loc{display:flex; align-items:center; gap:7px; height:30px; max-width:300px; padding:0 12px 0 11px; border-radius:15px;
-  font:400 14px/17px var(--sans); color:var(--ink); cursor:pointer}
+  font:400 calc(14px * var(--ts, 1))/calc(17px * var(--ts, 1)) var(--sans); color:var(--ink); cursor:pointer}
 .fp-a .fp-loc.qn-glass{border-radius:15px; box-shadow:
     inset 0 -1px 0 rgba(255,255,255,calc(.45 * var(--qn-edge))),
     inset 0 0 0 1px var(--qn-ring),
@@ -283,10 +289,10 @@
   background:#FFFFFF; border-radius:4px; box-shadow:inset 0 1px 6px rgba(60,45,20,.14), inset 0 0 0 1px rgba(60,45,20,.08)}
 /* list view (mock A): Name, Modified, Items */
 .fp-a .fp-lh{flex:none; display:flex; align-items:center; gap:7px; padding:6px 13px 5px;
-  font:12px var(--sans); color:var(--sub); border-bottom:var(--edge) solid var(--line)}
+  font:calc(12px * var(--ts, 1)) var(--sans); color:var(--sub); border-bottom:var(--edge) solid var(--line)}
 .fp-a .fp-lh .fp-c-n{flex:1; padding-left:22px}
-.fp-a .fp-lh .fp-c-d{width:118px}
-.fp-a .fp-lh .fp-c-c{width:64px; text-align:right}
+.fp-a .fp-lh .fp-c-d{width:calc(118px * var(--ts, 1))}
+.fp-a .fp-lh .fp-c-c{width:calc(64px * var(--ts, 1)); text-align:right}
 .fp-a .fp-lh .fp-c-x{width:12px}
 .fp-a .fp-ls{flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:2px; padding:4px}
 .fp-a .fp-ls > .fp-card, .fp-a .fp-ls > .fp-ld, .fp-a .fp-ls > .fp-msg{margin:auto}
@@ -304,27 +310,29 @@
 .fp-a .fp-col > .fp-card, .fp-a .fp-col > .fp-ld, .fp-a .fp-col > .fp-msg{margin:auto}
 /* the path bar along the well's foot: the file navigator's crumbs in mono */
 .fp-a .fp-pathbar{flex:none; height:30px; display:flex; align-items:center; padding:0 8px;
-  border-top:var(--edge) solid var(--line); font:11.5px var(--mono); color:var(--sub)}
+  border-top:var(--edge) solid var(--line); font:calc(11.5px * var(--ts, 1)) var(--mono); color:var(--sub)}
 .fp-a .fp-pathbar .fp-crumbs{flex:1}
 /* the foot: the path field, Cancel and Choose */
 .fp-a .fp-ft{flex:none; height:58px; display:flex; align-items:center; gap:8px; padding:0 12px 0 14px}
-.fp-a .fp-ft label{flex:none; font:12px var(--sans); color:var(--sub)}
+.fp-a .fp-ft label{flex:none; font:calc(12px * var(--ts, 1)) var(--sans); color:var(--sub)}
 .fp-a .fp-ft .fp-fld{flex:1}
 .fp-btn .fp-gn{margin-left:.3em; display:inline-block; max-width:200px; overflow:hidden; white-space:nowrap; vertical-align:bottom}
 .fp-btn svg.fp-hm{display:inline-block; width:15px; height:15px; margin-left:.3em; vertical-align:-3px}
 
 /* ---- the drop: the phone's picker, from its approved mock ---------------- */
-/* centred over the page, in the room the notch and the home bar leave: 92 percent of the
-   width (no more than 504px) and 72 percent of the room's height, the same above and
+/* centred over the page, in the room the notch and the home bar leave: 86 percent of the
+   width (no more than 504px) and 75 percent of the room's height, the same above and
    below. the room is the viewport less the safe areas, and the box is held in it by its
    two insets with auto margins, so it is in the middle whatever the page's own height.
    the sizes are the mock's final settings: the corner 16, the rows 48 tall with their names
    at 16 and 16 in from the left, no gap between rows, a bar 56 tall and a foot 69 tall.
+   the sizes of its words are those pixels times the Text size (see the top of this sheet),
+   so a bar or a row keeps its height and only its words grow.
    it grows from 96 percent in place as it fades in (.23s) and shrinks to 97 as it fades out (.16s) */
-.fp-c{--fp-rad:16px; --fp-rowh:48px; --fp-fs:16px; --fp-pad:16px; --fp-toph:56px; --fp-footh:69px;
-  left:0; right:0; margin:auto; width:92%; max-width:504px;
+.fp-c{--fp-rad:16px; --fp-rowh:48px; --fp-fs:calc(16px * var(--ts, 1)); --fp-pad:16px; --fp-toph:56px; --fp-footh:69px;
+  left:0; right:0; margin:auto; width:86%; max-width:504px;
   top:env(safe-area-inset-top, 0px); bottom:env(safe-area-inset-bottom, 0px);
-  height:calc((100% - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) * .72);
+  height:calc((100% - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) * .75);
   border-radius:var(--fp-rad); background:rgba(250,249,246,.95);
   -webkit-backdrop-filter:blur(22px) saturate(1.2); backdrop-filter:blur(22px) saturate(1.2);
   box-shadow:inset 0 0 0 .8px rgba(60,45,20,.10), 0 1px 3px rgba(0,0,0,.08), 0 14px 36px rgba(0,0,0,.16);
@@ -350,7 +358,7 @@
   box-shadow:0 1px 2px rgba(60,45,20,.16), 0 0 0 .5px rgba(60,45,20,.08);
   transform:translateX(calc(var(--i, 0) * 100%)); transition:transform .22s cubic-bezier(.22,.8,.26,1); pointer-events:none}
 .fp-c .fp-sg{position:relative; z-index:1; min-width:0; display:flex; align-items:center; justify-content:center; padding:0 6px; border:0; background:none;
-  font:500 14.5px/1 var(--inter); color:var(--sub); white-space:nowrap; transition:color .15s}
+  font:500 calc(14.5px * var(--ts, 1))/1 var(--inter); color:var(--sub); white-space:nowrap; transition:color .15s}
 .fp-c .fp-sg.fp-on{color:var(--ink)}
 .fp-c .fp-sg.fp-off .fp-ml{opacity:.42}
 .fp-c .fp-ml{min-width:0; overflow:hidden; text-overflow:ellipsis}
@@ -362,7 +370,7 @@
 /* the trail: Up, the folders from home down to this one, the pencil. the first folders give way
    to "…" when it is too long (the page's fitCrumbs), and the last is cut in the middle */
 .fp-c .fp-pth{flex:none; height:44px; display:flex; align-items:center; padding:0 4px}
-.fp-c .fp-crumbs{flex:1 1 auto; min-width:0; gap:0; font:400 15px/1 var(--sans); color:var(--sub)}
+.fp-c .fp-crumbs{flex:1 1 auto; min-width:0; gap:0; font:400 calc(15px * var(--ts, 1))/1 var(--sans); color:var(--sub)}
 .fp-c .fp-crumb{flex:none; max-width:100%; padding:12px 3px; border-radius:0; font:inherit; color:inherit}
 .fp-c .fp-crumb:hover{background:none; color:inherit}
 .fp-c .fp-crumb.fp-last{flex:0 1 auto; min-width:0; color:var(--ink); font-weight:600}
@@ -372,7 +380,7 @@
 .fp-c .fp-crumb.fp-home{display:grid; place-items:center; padding:10px 4px 10px 3px; color:var(--sub)}
 .fp-c .fp-crumb.fp-home.fp-last{color:var(--ink)}
 .fp-c .fp-crumb svg.fp-hm{width:17px; height:17px}
-.fp-c .fp-pth .fp-fld{flex:1 1 auto; height:36px; margin:0 2px 0 6px; padding:0 10px; border-radius:8px; border-width:.8px; background:#fff; font:16px/1 var(--mono)}
+.fp-c .fp-pth .fp-fld{flex:1 1 auto; height:36px; margin:0 2px 0 6px; padding:0 10px; border-radius:8px; border-width:.8px; background:#fff; font:calc(16px * var(--ts, 1))/1 var(--mono)}
 /* the well: the folders' panes stand in the white sunken well of the other pickers; a pane is
    the whole of one folder, so a folder opened is a pane that comes in over the last */
 .fp-c .fp-well{position:relative; flex:1 1 auto; min-height:0; margin:0 10px; border-radius:10px; overflow:hidden; background:#fff}
@@ -391,20 +399,20 @@
 .fp-c .fp-row.fp-hot{box-shadow:inset 0 0 0 1px var(--fp-selline)}
 .fp-c .fp-row svg.fp-fi{width:20px; height:20px; color:var(--fp-folder)}
 .fp-c .fp-row .fp-nm{flex:1 1 auto; min-width:0; font:400 var(--fp-fs)/1.3 var(--sans); white-space:nowrap; overflow:hidden}
-.fp-c .fp-row .fp-dt{flex:none; font:400 13px/1 var(--sans); color:var(--sub); font-variant-numeric:tabular-nums}
+.fp-c .fp-row .fp-dt{flex:none; font:400 calc(13px * var(--ts, 1))/1 var(--sans); color:var(--sub); font-variant-numeric:tabular-nums}
 .fp-c .fp-row svg.fp-cv{width:15px; height:15px; color:var(--fp-chev)}
 .fp-c .fp-rn{flex:1 1 auto; min-width:0; height:34px; margin:0; padding:0 8px; border:1px solid var(--ink); border-radius:6px; background:#fff;
-  font:400 16px/1 var(--sans); color:var(--ink); outline:none; -webkit-user-select:text; user-select:text}
+  font:400 calc(16px * var(--ts, 1))/1 var(--sans); color:var(--ink); outline:none; -webkit-user-select:text; user-select:text}
 .fp-c .fp-pane > .fp-msg, .fp-c .fp-pane > .fp-ld, .fp-c .fp-pane > .fp-card{margin:auto}
 .fp-c .fp-ld{display:flex; align-items:center; justify-content:center}
 .fp-c .fp-spin{font:600 15px/1 var(--mono); color:var(--ink); width:auto; height:auto; opacity:0; animation:fp-appear 0s linear .15s forwards}
 @keyframes fp-appear{to{opacity:1}}
 .fp-c .fp-err{position:absolute; z-index:6; left:0; right:0; top:0; padding:9px 14px; background:#fff; border-bottom:.8px solid #EFE2DC;
-  font:400 13px/1.35 var(--sans); color:var(--must)}
+  font:400 calc(13px * var(--ts, 1))/1.35 var(--sans); color:var(--must)}
 /* the foot: one button across it, Open and the folder on show */
 .fp-c .fp-ft{flex:none; height:var(--fp-footh); display:flex; align-items:center; gap:8px; padding:0 12px; border-top:0}
 .fp-c .fp-open{flex:1 1 auto; min-width:0; height:48px; display:flex; align-items:center; justify-content:center; gap:.3em; padding:0 18px;
-  border:0; border-radius:11px; background:var(--ink); color:#fff; font:600 16px/1 var(--inter); white-space:nowrap}
+  border:0; border-radius:11px; background:var(--ink); color:#fff; font:600 calc(16px * var(--ts, 1))/1 var(--inter); white-space:nowrap}
 .fp-c .fp-open:active{background:color-mix(in srgb, #000 var(--press), var(--ink))}
 .fp-c .fp-open:disabled{opacity:.3; cursor:default}
 .fp-c .fp-open .fp-gn{min-width:0; overflow:hidden; white-space:nowrap}
