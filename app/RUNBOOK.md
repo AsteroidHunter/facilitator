@@ -382,7 +382,14 @@ A widget message is the person's words, but even "merge it" typed in a widget is
 
 ## Titles
 
-A card left unnamed gets a made-up name such as "Thistledown Pixie Waltz"; when you answer one, or one whose title only repeats the message, set a brief accurate title as part of answering it: `POST /title?box=ID`, raw text body. Keep titles short enough to sit on one line. Never set one longer than two lines: the card shrinks a title to keep it on two lines, and whatever still does not fit is cut off at the end of the second line and never seen.
+A card left unnamed gets a made-up name such as "Thistledown Pixie Waltz"; when you answer one, or one whose title only repeats the message, set a title as part of answering it: `POST /title?box=ID`, raw text body. A card made with `/create` takes the body's first line as its title, so write that line as a title too.
+
+A title names the card; the reply explains it.
+- Use the person's own words for the topic: "Card pollution", "Slow text reveal".
+- Fit one line, about four words. Past two lines the title shrinks, and the phone cuts it off past about 60 characters.
+- Put the telling word first. A short kind and a colon may lead: "Bug: card title edits".
+- A card that asks something is the question in a few words; a job is the change, verb first ("Wrap long lines in code blocks"); anything else is a noun phrase.
+- Keep causes, claims and plans out of the title; they go stale, and the reply carries them.
 
 Omni cards are the one exception: never rename an Omni card. An Omni card is the person's place for random or miscellaneous discussion about existing cards or the state of the project. It is recognised by its title alone, which is exactly `Omni Ticket #N` for a whole number N from 1 up (for example `Omni Ticket #4`); there is no separate flag, and the page shows the same card as "Omni Card #N".
 
