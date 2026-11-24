@@ -767,7 +767,9 @@ class Moves(unittest.TestCase):
         mine._worker_ended("toolu_1", info, "completed")
         self.assertEqual([(e["card"], e["state"], e["how"]) for e in owner.events], [("m2", "ended", "finished")])
         self.assertEqual([r.card for r in mine._results], ["m2"])
-        self.assertEqual(self.recorded[-1]["workers"], [])
+        # it is no longer running, but stays in the record, marked ended, until its result settles
+        self.assertEqual([(w["card"], w["name"], w["ended"]) for w in self.recorded[-1]["workers"]],
+                         [("m2", "beta", "completed")])
 
     def test_a_worker_moved_with_also_counts_for_both_cards_and_a_later_move_without_it_leaves_the_others(self):
         mine, owner = self.orchestrator()

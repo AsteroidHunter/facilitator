@@ -812,7 +812,11 @@ task, which is the agent ID SendMessage takes, and the Agent call that first
 started it, which the steps of a run resumed later still name; for Codex the
 subagent's thread and path), written as one starts or ends and not at all once the
 agent is being ended (Orchestrator.stopping), so the record holds exactly the
-workers a quit cut off. A Codex subagent (a call naming a thread with the activity
+workers a quit cut off. A Claude worker that ended stays in the same list, marked
+ended with how it ended (and the card's last reply as read then), until its result
+settles (posted, held, dropped or told to the agent); a restart does not carry
+it on, but tells the agent its end was not posted (_restore_ended, cards.late_text),
+and a result held because the person wrote first is kept as held_cards. A Codex subagent (a call naming a thread with the activity
 started or interacted, acp.py) is one too: it keeps the agent from going off and is
 wound down before a handoff, and its end posts nothing itself, since its result
 comes through late work, below. A run resumed in a new conversation of the client
@@ -1117,6 +1121,7 @@ STOPPED = ("stopped", "killed")     # how a worker someone stopped ends (acp.TAS
 HANDOFF_FINISH = 10 * 60        # seconds the workers a due conversation expects to end soon are given, before
                                 # each one still running is asked to stop (_wind_down)
 OWN_POSTS_KEPT = 500            # the operator's own posts with no claim kept for a result's check (_own_ref)
+ENDED_KEPT = 50                 # ended workers whose result waits to be posted that a lane's record keeps (_record_workers)
 BINDINGS_KEPT = 500             # subagents whose card the agent named are remembered, the newest (_bindings)
 PICK_UP_TRIES = 3               # programs started to pick a conversation up before the try is given up
 NETWORK_TRY = 5                 # seconds one try at connecting to an agent's own server may take (Lanes._network_back)
@@ -1503,7 +1508,9 @@ class _Result:
     "pending" (not written, or not posted yet), "posting", "posted", "answered"
     (the card had another reply first), "held" (words came on the card first),
     "woken" (the agent is told of it in a message, whose _Result takes its
-    place), or "dropped" (nothing is posted for it)."""
+    place), or "dropped" (nothing is posted for it). One made for a worker's
+    end (a key) is kept in the record's workers, marked ended, until it
+    settles."""
 
     def __init__(self, card, run=None, key=None, name=None, status=None):
         self.card, self.run, self.key, self.name, self.status = card, run, key, name, status
@@ -1515,6 +1522,10 @@ class _Result:
                                 # named for it: card is the card of its turn until _read_ref has the named one,
                                 # and stays so once a cycle answered the end first (_cycle_ended)
         self.told = None        # the card the agent is told of its end for, once it is (_settle_ends)
+        self.ident = None       # the worker's ID (a Claude worker's task) and the Agent call that first started it,
+        self.call = None        # which the record keeps for an ended worker whose result waits (_record_workers)
+        self.restarted = False  # brought back from the record at a restart (_restore_ended): the agent is told
+        self.cause = None       # so, with what stopped it (cards.late_text)
 
 
 class _Binding:
@@ -1888,9 +1899,12 @@ class Orchestrator:
         # with its ID (_take_up_again), but for the workers of the card a crash hands straight back, whose
         # message names them
         crashed = self._crash.get("card") if self._crash is not None else None
-        recorded = _merged_workers(entry.get("cut_off_workers"), entry.get("workers"))
-        self._cut_off_workers = [one for one in recorded if one["card"] != crashed]
-        self._tie_recorded(recorded)
+        named = _merged_workers(entry.get("cut_off_workers"), entry.get("workers"))
+        self._cut_off_workers = [one for one in named if one["card"] != crashed]
+        self._tie_recorded(named)
+        # a worker that had already ended, whose result was not posted, is not carried on: it stays in the record
+        # until its result settles, and the agent is told of it (_restore_ended)
+        ended = _ended_workers(entry.get("workers"))
         refused = self._come_back(table, entry, top)
         if refused is None and self.stopping.is_set():
             refused = Refusal("the operator ended first")
@@ -1901,10 +1915,11 @@ class Orchestrator:
                 self.owner.record.update(self.lane, state="failed", reason=str(refused), working=[])
             raise refused
         # the record keeps them as cut off until the turn that tells of them ends, and the workers running are none
-        self._record_own(cut_off_workers=[dict(one) for one in self._cut_off_workers], workers=[])
+        self._record_own(cut_off_workers=[dict(one) for one in self._cut_off_workers],
+                         workers=[dict(one) for one in ended])
         # a worker carried on in this conversation starts a run of its own, named by the call that carries it on,
         # while its steps still name the call that first started it, which the record kept
-        self.client.set_resumed_calls({one["id"]: one["call"] for one in recorded
+        self.client.set_resumed_calls({one["id"]: one["call"] for one in named
                                        if not one.get("gone") and isinstance(one.get("id"), str)
                                        and isinstance(one.get("call"), str)})
         self._name_old(entry)
@@ -1921,7 +1936,48 @@ class Orchestrator:
             told_of = None
         self._moved_from = told_of
         self.owner.record.update(self.lane, state="running", reason=None, folder=self.folder, moved_from=told_of)
+        restored = self._restore_ended(entry, ended)
         self._go()
+        self._start_restored(restored)
+
+    def _restore_ended(self, entry, ended):
+        """Put back, from the record, what a restart would lose of workers' results: a _Result for each worker that
+        ended before the restart whose result was not posted yet (ended: the record's workers marked ended), as
+        old as WORKER_SETTLE so the agent is told of it as soon as it is quiet (_settle_ends), with the card's last
+        reply as it was read then when the record has it (so an answer posted since is not posted again); and the
+        cards a result was held for, whose next hand-over says it was not posted (_take_held). The _Results made."""
+        self._held_cards.update(c for c in entry.get("held_cards") or [] if isinstance(c, str))
+        made = []
+        for one in ended:
+            result = _Result(one["card"], None, one.get("call") or one.get("id") or one["name"], one["name"],
+                             one["ended"])
+            result.ident, result.call = one.get("id"), one.get("call")
+            result.restarted, result.cause = True, self._cause
+            result.at = acp.clock() - WORKER_SETTLE
+            if isinstance(one.get("ref"), str):
+                result.ref = one["ref"]
+                result.ref_ready.set()
+            made.append(result)
+        with self._results_cv:
+            self._results.extend(made)
+        if made:
+            self.owner.note("brought back %d worker result(s) that ended before the restart and were not posted "
+                            "(lane %s)" % (len(made), self.lane))
+        return made
+
+    def _start_restored(self, made):
+        """Read the card's last reply for each restored result that has none, and start the telling of them
+        (_settle_ends), once the agent listens."""
+        if not made:
+            return
+        with self._results_cv:
+            start, self._settling_ends = not self._settling_ends, True
+        targets = [(self._read_ref, (r,)) for r in made if not r.ref_ready.is_set()] \
+            + ([(self._settle_ends, ())] if start else [])
+        for target, args in targets:
+            thread = threading.Thread(target=target, args=args, daemon=True)
+            thread.start()
+            self._threads = [t for t in self._threads if t.is_alive()] + [thread]
 
     def _writing_lost(self):
         """A conversation being picked up again whose record's handoff says
@@ -3798,7 +3854,7 @@ class Orchestrator:
             for card in waiting:
                 self._untell(card)
 
-    def _tell_late(self, card, works, ref=None):
+    def _tell_late(self, card, works, ref=None, restarted=None):
         """Tell the agent, in one message with no card attached (cards.late_text),
         that work it started for the card ended after the card's turn (works:
         (title, status) of each). ref is the card's last reply as read when
@@ -3806,7 +3862,9 @@ class Orchestrator:
         (_ref_of). What the agent writes in answer is posted on the card by
         _post_result's rules when its turn ends (_finish_told): never after a
         reply posted there since ref, the agent's own included, nor while words
-        wait on the card. False when the agent failed, or was stopped, first."""
+        wait on the card. restarted: (what stopped the agent, cards.cause_words, or None for a quit) when the work
+        ended before a restart and its result was not posted (_restore_ended), which the message then says, with
+        each worker's agent ID (works then hold it as a third item). False when the agent failed, or was stopped, first."""
         if ref is None:
             ref = self._ref_of(card)
         if self.stopping.is_set():
@@ -3819,7 +3877,7 @@ class Orchestrator:
             return True
         self.owner.note("told an agent that %d piece(s) of work it started ended after its turn (lane %s)"
                         % (len(works), self.lane))
-        hand = _Hand({"box": card}, None, cards.late_text(card, works))
+        hand = _Hand({"box": card}, None, cards.late_text(card, works, restarted is not None, restarted))
         hand.result = _Result(card)
         hand.result.ref = ref
         hand.result.ref_ready.set()
@@ -3830,6 +3888,7 @@ class Orchestrator:
             self._open_hands.add(hand)
         self._work_event("turn", "started", card)
         self.owner.record.start_turn(self.lane, card)
+        self._record_results()      # the told end leaves the record's workers: the turn is in its working list now
         try:
             turn = self._prompt(hand, hand.text)
         except acp.AcpError as problem:
@@ -4083,7 +4142,12 @@ class Orchestrator:
         self._live()
         self._report_workers()
 
-    def _record_workers(self):
+    def _record_results(self):
+        """The record's workers again, for a result that settled or whose card's last reply was read: it is kept
+        until then (_record_workers), and a restart in between must not lose it."""
+        self._record_workers(reconcile=False)
+
+    def _record_workers(self, reconcile=True):
         """The record's workers: each worker running now, with its card (the
         one the agent named for it, else its turn's: _card_for), name, ID and,
         for a Claude worker the Agent call that first started it, for a Codex
@@ -4095,8 +4159,12 @@ class Orchestrator:
         so the record holds exactly the workers that were running when the end
         began, which are the ones it cut off. What the agent program's own list
         says is compared first (_reconcile), so a worker it no longer holds is
-        not written."""
-        if not self.stopping.is_set():
+        not written. A worker that ended is kept too, marked ended with how it
+        ended, until its result settles (see _Result): the agent's cycle that
+        answers its end, or a message telling the agent of it, posts it, or it
+        is dropped or held; so a quit between the end and the post does not
+        lose it. At most ENDED_KEPT of those are kept, the newest."""
+        if reconcile and not self.stopping.is_set():
             self._reconcile()
         with self._record_workers_lock:
             if self.stopping.is_set():
@@ -4105,6 +4173,19 @@ class Orchestrator:
                 kept = [{"card": self._card_for(key, one.get("id"), one["tag"], wait=False), "name": one["name"], **{
                     name: one[name] for name in ("id", "call", "path") if one.get(name)}}
                     for key, one in self._workers.items()]
+                waiting = [r for r in self._results if r.key is not None and r.card is not None
+                           and r.state in ("pending", "posting")]
+            if len(waiting) > ENDED_KEPT:
+                self.owner.note("more than %d ended workers' results wait to be posted; the oldest are no longer "
+                                "kept in the record (lane %s)" % (ENDED_KEPT, self.lane))
+                waiting = waiting[-ENDED_KEPT:]
+            for r in waiting:
+                one = {"card": r.card, "name": r.name or "", "ended": r.status or "completed"}
+                one.update({name: value for name, value in (("id", r.ident), ("call", r.call), ("run", r.run))
+                            if value})
+                if r.ref_ready.is_set() and isinstance(r.ref, str):
+                    one["ref"] = r.ref
+                kept.append(one)
             self._record_own(workers=[one for one in kept if one["card"] is not None])
 
     def _worker_ended(self, key, info, status):
@@ -4130,6 +4211,31 @@ class Orchestrator:
         with self._ask_lock:
             gone = self._workers.pop(key, None)
         self._looked = False        # something ran outside the listen loop: a due handoff looks for its moment again
+        # whether its end has a result to post is settled before the record is written, and the result kept before,
+        # so the record lists the worker as ended until that result settles (_record_workers)
+        why, result = None, None
+        if gone is not None and gone.get("kind") == "thread":
+            why = ""    # a Codex subagent: its result comes through late work (_late), as for any step it started
+        elif status in STOPPED:
+            why = "a worker was stopped, so nothing is posted for it (lane %s)" % self.lane
+        else:
+            note = self._note_of(key)
+            if note is not None and os.path.isfile(note):
+                why = "a worker stopped for the handoff left its note, so nothing is posted for it (lane %s)" % self.lane
+        if why is None:
+            task = info.get("id") or info.get("task")
+            with self._bind_lock:
+                binding = self._bindings.get(key)
+            result = _Result(self._card_for(key, task, info["tag"], wait=False), info["run"], key, info["name"], status)
+            result.ident = (gone or {}).get("id") or info.get("id")
+            result.call = (gone or {}).get("call") or info.get("call")
+            if binding is not None and not binding.done.is_set():
+                # it ended within moments of starting, before the board said which card the agent named for it: the
+                # card of its turn holds until that is known (_read_ref), ahead of its card's last reply
+                result.later = (key, task)
+            with self._results_cv:
+                self._results.append(result)
+                start, self._settling_ends = not self._settling_ends, True
         self._record_workers()
         self._live()        # its card stays on the list while its result waits (below); one stopped leaves
         if gone is not None and not self.stopping.is_set() and gone.get("reported") != "cut off":
@@ -4139,27 +4245,10 @@ class Orchestrator:
             if not gone.get("reported"):
                 self._work_event("worker", "started", card, ident)
             self._work_event("worker", "ended", card, ident, "stopped" if status in STOPPED else "finished")
-        if gone is not None and gone.get("kind") == "thread":
-            return      # a Codex subagent: its result comes through late work (_late), as for any step it started
-        if status in STOPPED:
-            self.owner.note("a worker was stopped, so nothing is posted for it (lane %s)" % self.lane)
+        if result is None:
+            if why:
+                self.owner.note(why)
             return
-        note = self._note_of(key)
-        if note is not None and os.path.isfile(note):
-            self.owner.note("a worker stopped for the handoff left its note, so nothing is posted for it (lane %s)"
-                            % self.lane)
-            return
-        task = info.get("id") or info.get("task")
-        with self._bind_lock:
-            binding = self._bindings.get(key)
-        result = _Result(self._card_for(key, task, info["tag"], wait=False), info["run"], key, info["name"], status)
-        if binding is not None and not binding.done.is_set():
-            # it ended within moments of starting, before the board said which card the agent named for it: the
-            # card of its turn holds until that is known (_read_ref), ahead of its card's last reply
-            result.later = (key, task)
-        with self._results_cv:
-            self._results.append(result)
-            start, self._settling_ends = not self._settling_ends, True
         targets = [(self._read_ref, (result,))] + ([(self._settle_ends, ())] if start else [])
         for target, args in targets:
             thread = threading.Thread(target=target, args=args, daemon=True)
@@ -4186,6 +4275,8 @@ class Orchestrator:
                 result.ref = self._ref_of(result.card)
         finally:
             result.ref_ready.set()
+            if result.key is not None:
+                self._record_results()      # its ref, and the card it was named for, are kept with it
             self._live()        # the card of a worker that ended before its card was known is known now
 
     def _ref_of(self, card):
@@ -4401,7 +4492,23 @@ class Orchestrator:
             self._results_cv.notify_all()
         if moved:
             self._live()
+            if held is not None:
+                self._record_held()
+            if state != "woken" and any(r.key is not None for r in moved):
+                # no longer waiting: its entry leaves the record's workers. For a result the agent is told of
+                # (woken) that is _tell_late's to do once the message's turn is in the record, so a quit between
+                # still tells the agent
+                self._record_results()
         return moved
+
+    def _record_held(self):
+        """The cards a result was held for (the person wrote first), in the record, so a restart does not lose the
+        line their next hand-over says (_take_held)."""
+        if self.stopping.is_set():
+            return
+        with self._results_cv:
+            held = sorted(self._held_cards)
+        self._record_own(held_cards=held)
 
     def _take_held(self, card):
         """Whether a hand-over of the card says that a result for it was not
@@ -4419,6 +4526,8 @@ class Orchestrator:
             held = card in self._held_cards
             self._held_cards.discard(card)
             mine = [r for r in self._results if r.card == card]
+        if held:
+            self._record_held()
         if self._settle(mine, "held"):
             held = True
             self.owner.note("words came on a card before what an agent wrote about work for it was posted, so it is "
@@ -4463,12 +4572,16 @@ class Orchestrator:
                                     self._untell(card)
                                     return
                         ref = results[-1].ref if results[-1].card == card else None
-                        if not self._tell_late(card, [(r.name, r.status) for r in results], ref):
+                        restored = [r for r in results if r.restarted]
+                        works = [(r.name, r.status, r.ident) if r.restarted else (r.name, r.status) for r in results]
+                        if not self._tell_late(card, works, ref, (restored[0].cause or cards.QUIT) if restored else None):
                             return
                 finally:
                     for card in waiting:
                         self._untell(card)
         finally:
+            # whatever was told or let go leaves the record's workers, whichever way this ended
+            self._record_results()
             # an end that came as this thread was ending starts it again
             with self._ask_lock:
                 self._settling_ends = any(r.state == "pending" and r.key is not None for r in self._results) \
@@ -6108,15 +6221,23 @@ def _worker_id(one):
     return (one["card"], one["id"]) if one.get("id") else (one["card"], None, one.get("name"))
 
 
+def _ended_workers(kept):
+    """The workers in the record's workers list that had ended, whose result was not posted yet (marked ended with
+    how, _record_workers), each a dict with a card, a name and what it ended as, copied; the newest ENDED_KEPT."""
+    return [dict(one) for one in (kept if isinstance(kept, list) else ())
+            if isinstance(one, dict) and isinstance(one.get("card"), str) and isinstance(one.get("name"), str)
+            and isinstance(one.get("ended"), str) and one["ended"]][-ENDED_KEPT:]
+
+
 def _merged_workers(*lists):
     """The workers in the record lists given (workers, cut_off_workers), each a dict with a card and a name, copied
     and without doubles (a worker is the same by its ID, else by its card and name), in the order given; what is not
-    one is left out."""
+    one is left out, and so is a worker marked ended: its result waits, but it runs no more and is not carried on."""
     found, seen = [], set()
     for kept in lists:
         for one in kept if isinstance(kept, list) else ():
             if isinstance(one, dict) and isinstance(one.get("card"), str) and isinstance(one.get("name"), str) \
-                    and _worker_id(one) not in seen:
+                    and not one.get("ended") and _worker_id(one) not in seen:
                 seen.add(_worker_id(one))
                 found.append(dict(one))
     return found
