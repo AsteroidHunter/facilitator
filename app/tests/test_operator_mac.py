@@ -234,7 +234,9 @@ class MacOperator(unittest.TestCase):
         self.assertTrue(until(lambda: self.operator_pid(), 10))
         pid = self.operator_pid()
         self.assertTrue(until(lambda: self.this_mac()["operator"]["connected"], 20), "the operator did not connect")
-        self.assertEqual(self.this_mac()["operator"]["version"], "60")
+        # test 3's own poll, which said version 49, can still count as connected: wait for the real operator's poll
+        self.assertTrue(until(lambda: self.this_mac()["operator"]["version"] == "60", 20),
+                        self.this_mac()["operator"]["version"])
 
         # a second start finds the one that runs
         self.assertTrue(self.cli.start_operator(self.board.port))
