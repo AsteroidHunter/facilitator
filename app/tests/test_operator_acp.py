@@ -1043,6 +1043,49 @@ class PlanLimit(FakeAgent):
                 self.assertIs(acp.plan_used_up("claude", error), False)
                 self.assertIs(acp.plan_used_up("codex", error), False)
 
+    def test_the_network_words_were_last_checked_against_the_sdk_the_lockfile_pins(self):
+        lock = json.loads((HERE.parent / "agent_operator" / "agents" / "claude" / "package-lock.json").read_text())
+        pinned = lock["packages"]["node_modules/@anthropic-ai/claude-agent-sdk"]["version"]
+        self.assertEqual(pinned, acp.CLAUDE_NETWORK_WORDS_CHECKED_SDK, (
+            "The pinned @anthropic-ai/claude-agent-sdk is now %s, but the dropped-network words were last checked "
+            "against %s. Read Claude Code's list of errors (code.claude.com/docs/en/errors), update "
+            "CLAUDE_NETWORK_WORDS in app/agent_operator/acp.py, and set CLAUDE_NETWORK_WORDS_CHECKED_SDK to %s."
+            % (pinned, acp.CLAUDE_NETWORK_WORDS_CHECKED_SDK, pinned)))
+
+    def test_a_claude_error_with_a_connection_phrase_is_a_dropped_network(self):
+        for words in acp.CLAUDE_NETWORK_WORDS:
+            with self.subTest(words=words):
+                self.assertIs(acp.network_lost("claude", refused(INTERNAL + "API Error: " + words + " (ENOTFOUND)")), True)
+        real = INTERNAL + "API Error: Can't reach the API server \u2014 check your internet or DNS (ENOTFOUND)"
+        self.assertIs(acp.network_lost("claude", refused(real)), True)
+
+    def test_a_usage_limit_and_every_other_error_are_not_a_dropped_network(self):
+        for said, code in ((INTERNAL + "You've hit your limit \u00b7 resets 3pm", -32603),
+                           (INTERNAL + "You've hit your limit. Connection lost", -32603),     # the limit comes first
+                           (INTERNAL + "API Error: 529 Overloaded", -32603),
+                           (INTERNAL + "SSL certificate verification failed", -32603),
+                           (INTERNAL + "something broke", -32603),
+                           ("API Error: Connection lost", -32603),                            # no "Internal error: "
+                           (INTERNAL + "Connection lost", -32602)):                            # another code
+            with self.subTest(said=said):
+                self.assertIs(acp.network_lost("claude", refused(said, code=code)), False)
+        for error in (None, "Connection lost", acp.AcpClosed("Connection lost"), acp.AcpError("Connection lost")):
+            self.assertIs(acp.network_lost("claude", error), False)
+        self.assertIs(acp.network_lost(None, refused(INTERNAL + "Connection lost")), False)
+        self.assertIs(acp.network_lost("fake", refused(INTERNAL + "Connection lost")), False)
+
+    def test_a_codex_connection_error_is_a_dropped_network_and_its_usage_limit_is_not(self):
+        for name in ("httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected"):
+            with self.subTest(name=name):
+                self.assertIs(acp.network_lost("codex", refused("Internal error", data={"codexErrorInfo": name})), True)
+                self.assertIs(acp.network_lost("codex", refused("Internal error", data={"codexErrorInfo": {name: {}}})), True)
+                self.assertIs(acp.network_lost("claude", refused("Internal error", data={"codexErrorInfo": name})), False)
+        for data in ({"codexErrorInfo": "usageLimitExceeded"}, {"codexErrorInfo": "other"},
+                     {"codexErrorInfo": "responseTooManyFailedAttempts"}, {}, None):
+            self.assertIs(acp.network_lost("codex", refused("Internal error", data=data)), False)
+        self.assertIs(acp.network_lost("codex", refused("Internal error", code=-32602,
+                                                        data={"codexErrorInfo": "httpConnectionFailed"})), False)
+
     def test_the_claude_stand_ins_usage_limit_answer_is_a_used_up_plan_and_its_near_miss_is_not(self):
         error = self.handoff_error(self.client(FAKE_ACP_HANDOFF="out"))
         self.assertIs(acp.plan_used_up("claude", error), True)

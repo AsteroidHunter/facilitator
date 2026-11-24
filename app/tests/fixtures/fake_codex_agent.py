@@ -72,6 +72,12 @@ What it does besides is asked for with environment variables:
                            Rationale); with FAKE_CODEX_LIMIT "1" and three or more of them, the
                            turn then ends "cancelled" with no message, as Auto review's denial
                            limit ends it
+  FAKE_CODEX_TURN_ERROR    a file holding {"left": N, "kind": K}: while N is above zero, a prompt that holds the
+                           words "fail here" takes one off and is answered with an error, the program going on.
+                           K "network" is the adapter's error for a dropped connection (code -32603, "Internal
+                           error", data codexErrorInfo "responseStreamDisconnected"), "other" any other (data
+                           codexErrorInfo "other"), "limit" the usage limit ("usageLimitExceeded"). Then the
+                           same words are answered as usual
   FAKE_CODEX_HANDOFF       how it answers the operator's handoff turn (a prompt holding the words
                            "Run your handoff skill"), the program going on: "out" is the error the
                            adapter gives when the plan's usage limit stopped the turn, as it comes to
@@ -433,6 +439,17 @@ def prompt(ident, text, session):
         "FAKE_ACP_PROMPTS")
     learn_identity(text)
     last = text.splitlines()[-1] if text.splitlines() else ""
+    trouble = os.environ.get("FAKE_CODEX_TURN_ERROR")
+    if trouble and "fail here" in text:
+        with open(trouble) as f:
+            left = json.load(f)
+        if left.get("left", 0) > 0:
+            left["left"] -= 1
+            with open(trouble, "w") as f:
+                json.dump(left, f)
+            info = {"network": "responseStreamDisconnected", "limit": "usageLimitExceeded"}.get(left.get("kind"), "other")
+            error(ident, -32603, "Internal error", {"message": "the turn failed", "codexErrorInfo": info})
+            return
     COUNT[0] += 1
     n = COUNT[0]
     if HANDOFF_ASKED in text and os.environ.get("FAKE_CODEX_HANDOFF"):

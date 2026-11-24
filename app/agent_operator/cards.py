@@ -193,6 +193,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
+import acp
 from board import (BOARD_NONCE_HEADER, BOARD_PROOF_HEADER, NONCE_HEADER, SEAL_HEADER, board_proof, new_nonce,
                    read_secret, sealed)
 
@@ -254,12 +255,51 @@ AGAIN_NOTE = ("The operator restarted while you were working on this card, so yo
 # Workers): in a message with no card attached, or inside the hand-over of the card, or inside a crash message.
 # Agent-facing. {words} below are the words a worker itself is sent (CARRY_ON), and what a new worker's brief gets
 # added (NEW_WORKER)
-CARRY_ON = ("Facilitator quit while you were working, which stopped you part-way. Your last step may have run partly "
-            "or not at all, so check what it did before you run it again. Then carry on with your task.")
-NEW_WORKER = ("A worker on this job was stopped part-way when Facilitator quit. Check what it left (its branch, files "
-              "and commits) and carry on from there instead of starting over.")
-CUT_OFF_OPEN = ("This message is from Facilitator's operator, not from a card. Facilitator quit while workers you "
-                "started for card %s were running, which stopped them part-way. Facilitator is open again:")
+# What stopped the agent, in the words these messages use. Facilitator quit is the one real quit; any other cause is
+# the clause cause_words gives for a failure the record kept (state "failed" and its reason), so the agent is never
+# told Facilitator quit when its program broke or the connection dropped. The templates below hold {Cause} (the
+# clause starting a sentence), {cause} (inside one), {back} (what is open again) and {stop} (what the refusal of a
+# stopped worker comes from); _say fills them.
+QUIT = "Facilitator quit"
+NETWORK_WORDS = acp.CLAUDE_NETWORK_WORDS
+
+
+def cause_words(reason, agent="claude"):
+    """The clause that says what stopped an agent, from the reason the record kept for its failure (lanes.py
+    _fail: the agent's program ended, or the agent refused a turn). A dropped connection says so; None or an empty
+    reason is QUIT, the one real quit."""
+    reason = " ".join(str(reason or "").split())
+    if not reason:
+        return QUIT
+    if any(words in reason for words in NETWORK_WORDS):
+        server = "OpenAI's" if agent == "codex" else "Anthropic's"
+        return "the agent stopped because the connection to %s server was lost" % server
+    found = re.match(r"the agent's program ended(?: \((exit [^)]*)\))?(?:: (.*))?$", reason, re.S)
+    if found:
+        why = ": ".join(part for part in found.groups() if part) or "its connection closed with no exit status"
+        return "the agent's program stopped (%s)" % why
+    return "the agent failed (%s)" % reason
+
+
+def _say(template, cause=None):
+    cause = cause or QUIT
+    quit_ = cause == QUIT
+    return (template.replace("{Cause}", cause[:1].upper() + cause[1:]).replace("{cause}", cause)
+            .replace("{back}", "Facilitator is open again" if quit_ else "Your agent is running again")
+            .replace("{stop}", "the quit" if quit_ else "that stop"))
+
+
+CARRY_ON_FOR = ("{Cause} while you were working, which stopped you part-way. Your last step may have run partly "
+                "or not at all, so check what it did before you run it again. Then carry on with your task.")
+NEW_WORKER_FOR = ("A worker on this job was stopped part-way when {cause}. Check what it left (its branch, files "
+                  "and commits) and carry on from there instead of starting over.")
+CUT_OFF_OPEN_FOR = ("This message is from Facilitator's operator, not from a card. {Cause} while workers you "
+                    "started for card %s were running, which stopped them part-way. {back}:")
+CUT_OFF_CARD_FOR = ("Also, {cause} while workers you started for this card were running, which stopped them "
+                    "part-way:")
+CARRY_ON = _say(CARRY_ON_FOR)
+NEW_WORKER = _say(NEW_WORKER_FOR)
+CUT_OFF_OPEN = _say(CUT_OFF_OPEN_FOR)
 CUT_OFF_CARD = ("Facilitator also quit while workers you started for this card were running, which stopped them "
                 "part-way:")
 CUT_OFF_CRASH = "These workers were running when it stopped, and stopped with it:"
@@ -271,14 +311,14 @@ CUT_OFF_UNNAMED = {"claude": "the workers you started for it (each one's agent I
                              "started it)",
                    "codex": "the workers you started for it (each one's path is in the result of the call that "
                             "started it)"}
-CUT_OFF_RULES = {
+CUT_OFF_RULES_FOR = {
     "claude": ("For each worker in the list:\n"
                "- If you stopped it yourself, or the person asked for it to be stopped, leave it stopped.\n"
                "- Otherwise send it this message with the SendMessage tool, with to set to its agent ID: \"%s\" "
                "It goes on in the background with its whole conversation.\n"
                "- If the message is refused, for example because the worker \"was stopped and won't be resumed\" or "
                "part of its transcript is missing, start a new worker in the background on the same job, with the "
-               "brief you gave the old one and this added: \"%s\" That refusal comes from the quit, not from a stop "
+               "brief you gave the old one and this added: \"%s\" That refusal comes from {stop}, not from a stop "
                "by the person, so do start the new worker."),
     "codex": ("For each worker in the list:\n"
               "- If you stopped it yourself, or the person asked for it to be stopped, leave it stopped.\n"
@@ -286,6 +326,7 @@ CUT_OFF_RULES = {
               "thread.\n"
               "- If that fails, start a new subagent with spawn_agent on the same job, with the task you gave the old "
               "one and this added: \"%s\"")}
+CUT_OFF_RULES = {kind: _say(text) for kind, text in CUT_OFF_RULES_FOR.items()}
 CUT_OFF_END = ("End your turn once each worker is on its way. Nothing you write in answer to this message is posted, "
                "and nothing needs posting now: when a worker ends, what you write is posted on its card, as for any "
                "worker. Only if a job cannot go on at all, post on card %s yourself what happened and what is left, "
@@ -294,12 +335,13 @@ CUT_OFF_CARD_END = "When a worker ends, what you write is posted on this card, a
 # added for a card with a turn of the agent's still open at the quit, which the lane did not hold (the agent had
 # answered the card itself and went on, or was writing what a message with no card attached asked, a worker's
 # result say, which the operator would have posted)
-CUT_OFF_OWN_TURN = ("A turn of yours on card %s was still open when Facilitator quit, so it was cut off too. If in that "
-                    "turn you were doing something for the card yourself, not only through a worker (writing up a "
-                    "worker's result, say), finish it now as well, and post on the card what the person needs, with "
-                    "the two calls the runbook gives for a reply.")
+CUT_OFF_OWN_TURN_FOR = ("A turn of yours on card %s was still open when {cause}, so it was cut off too. If in that "
+                        "turn you were doing something for the card yourself, not only through a worker (writing up a "
+                        "worker's result, say), finish it now as well, and post on the card what the person needs, with "
+                        "the two calls the runbook gives for a reply.")
+CUT_OFF_OWN_TURN = _say(CUT_OFF_OWN_TURN_FOR)
 # the same, for a new conversation that cannot reach them: the one before could not be picked up again
-CUT_OFF_GONE = ("This message is from Facilitator's operator, not from a card. Facilitator quit while workers that "
+CUT_OFF_GONE_FOR = ("This message is from Facilitator's operator, not from a card. {Cause} while workers that "
                 "this project's earlier conversation started for card %s%s were running, which stopped them "
                 "part-way. That conversation could not be picked up again, so you cannot reach those workers and do "
                 "not have their briefs:\n\n%s\n\nCheck what each worker left (its branch, files and commits). If the "
@@ -308,6 +350,7 @@ CUT_OFF_GONE = ("This message is from Facilitator's operator, not from a card. F
                 "worker left. Otherwise, or if you cannot tell what the job was, post on card %s what you found and "
                 "ask the person what is left, with the two calls the runbook gives for a reply. Nothing you write in "
                 "answer to this message is posted.")
+CUT_OFF_GONE = _say(CUT_OFF_GONE_FOR)
 
 # the line above the first message an agent gets after its project's folder was renamed (lanes.py: the
 # record's moved_from, the folder it was last told of): where the project is now, and that the old path is
@@ -319,6 +362,13 @@ MOVED_FOLDER = ("This project's folder was renamed: it is now %s. %s no longer e
 # worked on it (lanes.py, a crash), and the workers that stopped with it, by name and ID
 CRASH_NOTE = ("Your last turn on this card ended because the agent's program stopped (%s). Check what you "
               "already did, such as files, branches and posts, before redoing anything, then carry on.")
+# the same for a turn the agent failed on with its program still there (a refused turn), and for one a network
+# drop cut off, which is sent again when the connection is back (lanes.py, Lanes._wait_turn)
+FAILED_NOTE = ("Your last turn on this card ended because {cause}. Check what you already did, such as files, "
+               "branches and posts, before redoing anything, then carry on.")
+NETWORK_NOTE = ("Your last turn on this card was cut off because the network dropped, and the connection is back. "
+                "Check what you already did, such as files, branches and posts, before redoing anything, then "
+                "carry on.")
 
 # the line the first reply posted carries when the agent runs in Manual mode
 MANUAL_LINE = "Auto mode is not available to this agent, so it asks before any step that needs an OK."
@@ -971,12 +1021,13 @@ def _worker_lines(workers, agent):
     return lines
 
 
-def _worker_rules(agent):
-    """What the agent does for each worker in a list: carry it on, or start a new one on the same job."""
-    return CUT_OFF_RULES[_kind(agent)] % (CARRY_ON, NEW_WORKER)
+def _worker_rules(agent, cause=None):
+    """What the agent does for each worker in a list: carry it on, or start a new one on the same job. cause: what
+    stopped the agent (cause_words), None for a real quit."""
+    return _say(CUT_OFF_RULES_FOR[_kind(agent)], cause) % (_say(CARRY_ON_FOR, cause), _say(NEW_WORKER_FOR, cause))
 
 
-def workers_cut_off_text(card, workers, agent, title=None, gone=False, held_open=False):
+def workers_cut_off_text(card, workers, agent, title=None, gone=False, held_open=False, cause=None):
     """The message, with no card attached, telling the agent that Facilitator quit
     while workers it started for the card were running, which stopped them
     (workers: {name, id, call, path} of each, as the record keeps them; none
@@ -990,40 +1041,57 @@ def workers_cut_off_text(card, workers, agent, title=None, gone=False, held_open
     finish whatever it was doing for the card there itself (CUT_OFF_OWN_TURN).
     gone: the conversation that started them could not be picked up again, so
     the agent cannot reach them: it is told only their names and the card's
-    title (when the board shows it), to check what each left."""
+    title (when the board shows it), to check what each left. cause: what stopped the agent
+    (cause_words), None for a real quit, which is the only time the words say Facilitator quit."""
     if gone:
         names = [str(one.get("name") if isinstance(one, dict) else one).strip() for one in workers or ()]
         listed = "\n".join(CUT_OFF_GONE_ITEM % name for name in names if name) or CUT_OFF_UNNAMED[_kind(agent)]
         named = ' ("%s")' % " ".join(str(title).split())[:200] if title else ""
-        return CUT_OFF_GONE % (card, named, listed, card)
+        return _say(CUT_OFF_GONE_FOR, cause) % (card, named, listed, card)
     lines = _worker_lines(workers, agent)
     listed = "\n".join(lines) if lines else CUT_OFF_UNNAMED[_kind(agent)]
-    parts = [CUT_OFF_OPEN % card, listed, _worker_rules(agent), CUT_OFF_END % card]
+    parts = [_say(CUT_OFF_OPEN_FOR, cause) % card, listed, _worker_rules(agent, cause), CUT_OFF_END % card]
     if held_open:
-        parts.append(CUT_OFF_OWN_TURN % card)
+        parts.append(_say(CUT_OFF_OWN_TURN_FOR, cause) % card)
     return "\n\n".join(parts)
 
 
-def workers_paragraph(workers, agent):
+def workers_paragraph(workers, agent, cause=None):
     """The paragraph that goes inside the hand-over of a card the lane still
     holds, when workers the agent started for it were cut off too (the rest
     is again_text's): the list and the same rules as workers_cut_off_text."""
     listed = "\n".join(_worker_lines(workers, agent))
-    return "\n\n".join([CUT_OFF_CARD, listed, _worker_rules(agent), CUT_OFF_CARD_END])
+    first = CUT_OFF_CARD if not cause or cause == QUIT else _say(CUT_OFF_CARD_FOR, cause)
+    return "\n\n".join([first, listed, _worker_rules(agent, cause), CUT_OFF_CARD_END])
 
 
-def crash_text(claim, reason, subagents=(), agent="claude"):
+def crash_text(claim, reason, subagents=(), agent="claude", cause=None):
     """The prompt for a card handed straight back after the agent's program
     stopped while it worked on it: the card as prompt_text gives it, then
     CRASH_NOTE with why it stopped, and the workers that stopped with it, each on
     a line of its own with its ID, and the rules for carrying each on
     (workers_cut_off_text), when there were any. subagents: {name, id, path} of
     each, or a name alone, as a record an earlier operator left has them."""
-    text = prompt_text(claim) + "\n\n" + CRASH_NOTE % reason
+    note = CRASH_NOTE % reason if not cause or cause == QUIT else _say(FAILED_NOTE, cause)
+    text = prompt_text(claim) + "\n\n" + note
     lines = _worker_lines(subagents, agent)
     if lines:
-        text += "\n\n" + "\n\n".join([CUT_OFF_CRASH, "\n".join(lines), _worker_rules(agent)])
+        text += "\n\n" + "\n\n".join([CUT_OFF_CRASH, "\n".join(lines), _worker_rules(agent, cause)])
     return text
+
+
+GIVE_UP_NOTE = ("The agent stopped on this card %d times in a row, so Facilitator stopped handing it over. The last "
+                "time, %s. Write on the card to try again.")
+
+
+def give_up_text(reason, count):
+    """What a card is answered with when the agent failed on it count times running and wrote nothing."""
+    return GIVE_UP_NOTE % (count, cause_words(reason))
+
+
+def network_text(text):
+    """text, a turn's message, sent again once a dropped network is back: with NETWORK_NOTE after it."""
+    return text + "\n\n" + NETWORK_NOTE
 
 
 def moved_text(old, new):

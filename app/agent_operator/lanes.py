@@ -1046,6 +1046,7 @@ import json
 import os
 import queue
 import re
+import socket
 import secrets
 import stat
 import threading
@@ -1115,6 +1116,7 @@ HANDOFF_FINISH = 10 * 60        # seconds the workers a due conversation expects
 OWN_POSTS_KEPT = 500            # the operator's own posts with no claim kept for a result's check (_own_ref)
 BINDINGS_KEPT = 500             # subagents whose card the agent named are remembered, the newest (_bindings)
 PICK_UP_TRIES = 3               # programs started to pick a conversation up before the try is given up
+NETWORK_TRY = 5                 # seconds one try at connecting to an agent's own server may take (Lanes._network_back)
 FAILS_PER_CARD = 2              # times an agent may fail on one card before the operator answers it and lets it go
 GIVE_UP_TRIES = 6               # tries at answering such a card while the board cannot be reached
 MARK_ENV = "FACILITATOR_OPERATOR_AGENT"     # set to 1 for the agents the operator starts (see the top of this file)
@@ -1576,6 +1578,7 @@ class Orchestrator:
         self._intro = None              # (the previous conversation's handoff text or None, its code name or None)
                                         # while the agent is to be told what it is, on the first card it is handed
         self._cut_off = []              # cards whose turns a restart cut off, to hand over again
+        self._cause = None              # what stopped the agent before this start (cards.cause_words); None: a quit
         self._crash = None              # the record's crash: the card the program stopped on, why, its lost subagents
         self._threads = []
         self._last_use = None
@@ -1848,6 +1851,10 @@ class Orchestrator:
         # the turn that waited for an answer on that card is lost: the answer, when it comes, is
         # handed over with a line saying so, and the card is not taken for one cut off
         self._cut_off = [c for c in entry.get("working") or [] if isinstance(c, str) and c != held]
+        # what stopped the agent, for the words it is told: the record's failure and its reason, read here before
+        # the start clears them; a record that says running is a real quit, the only time the words say so
+        self._cause = (cards.cause_words(entry.get("reason"), self.agent)
+                       if entry.get("state") == "failed" and entry.get("reason") else None)
         if held is not None:
             self._ended.add(held)
             self.owner.record.update(self.lane, working=list(self._cut_off))
@@ -2270,6 +2277,7 @@ class Orchestrator:
             (gone if one.get("gone") else by_card).setdefault(one["card"], []).append(one)
         self._cut_off, self._cut_off_workers = [], []
         crash, self._crash = self._crash, None
+        cause = self._cause
         # the hand-over below marks its own turn, and so does each message telling of a worker
         self.owner.record.update(self.lane, working=[], crash=None)
         if claim is None and not told and not by_card and not gone:
@@ -2278,21 +2286,21 @@ class Orchestrator:
             # after a crash: what happened, and the workers that stopped with it
             self.owner.note("handed the card the agent's program stopped on straight back to it (lane %s)" % self.lane)
             self._hand_over(claim, cards.crash_text(claim, crash.get("reason") or "", crash.get("subagents") or (),
-                                                    self.agent))
+                                                    self.agent, crash.get("cause") or self._cause))
         elif claim is not None:
             held = by_card.pop(claim["box"], [])
             text = cards.again_text(claim)
             if held:
-                text += "\n\n" + cards.workers_paragraph(held, self.agent)
+                text += "\n\n" + cards.workers_paragraph(held, self.agent, cause)
             with self._handed_lock:
                 self._carried[claim["box"]] = held
             self._hand_over(claim, text)
         for card in told + [c for c in by_card if c not in told]:
-            self._tell_workers_cut_off(card, by_card.get(card, []), titles.get(card), False, card in told)
+            self._tell_workers_cut_off(card, by_card.get(card, []), titles.get(card), False, card in told, cause)
         for card, workers in gone.items():
-            self._tell_workers_cut_off(card, workers, titles.get(card), True)
+            self._tell_workers_cut_off(card, workers, titles.get(card), True, cause=cause)
 
-    def _tell_workers_cut_off(self, card, workers, title, gone, held_open=False):
+    def _tell_workers_cut_off(self, card, workers, title, gone, held_open=False, cause=None):
         """Tell the agent, with no card attached, that Facilitator quit while
         workers it started for this card were running (cards.workers_cut_off_text;
         workers is none for a card the agent answered itself and held its turn
@@ -2306,7 +2314,7 @@ class Orchestrator:
         again; it is tied to the card, so a worker it continues or starts there
         is the card's. A conversation that is not told what it is yet gets that
         on top of the first message, as on its first card."""
-        text = cards.workers_cut_off_text(card, workers, self.agent, title, gone, held_open)
+        text = cards.workers_cut_off_text(card, workers, self.agent, title, gone, held_open, cause)
         intro = self._intro
         lead, told_names = self._lead(intro) if intro else (None, None)
         moved = self._take_move()       # the first message of a conversation picked up in another folder says so
@@ -2381,9 +2389,9 @@ class Orchestrator:
         the card (_post_result), and then the lines for the steps auto mode
         blocked in it."""
         try:
-            turn = turn.wait()
+            turn = self._wait_turn(hand, turn)
             while turn.stop_reason == "cancelled" and hand.take_resend():
-                turn = self._prompt(hand, hand.text).wait()
+                turn = self._wait_turn(hand, self._prompt(hand, hand.text))
             turn = self._unfold(hand, turn)
             if not self.stopping.is_set():
                 if hand.result is not None:
@@ -2668,6 +2676,46 @@ class Orchestrator:
                 others.append(tag.card)
         return cards.bundle_text(others, hand.card) if others else None
 
+    def _wait_turn(self, hand, turn):
+        """turn, once it ended (acp.Turn.wait). A turn that failed because the network dropped (acp.network_lost,
+        an agent's own error) is not a failed agent: once a connection to the agent's own server works again
+        (_network_back) the same message is sent again for hand, under the same claim, with what happened
+        (cards.network_text), as often as the network drops. Any other error, and a drop that was over by the
+        first look, is raised as it is, for the ordinary failure path."""
+        while True:
+            try:
+                return turn.wait()
+            except acp.AcpError as problem:
+                if self.stopping.is_set() or not self._network_dropped(problem) or not self._network_back():
+                    raise
+                self.owner.note("an agent's turn on %s was cut off by a network drop and the connection is back, "
+                                "so it was sent again (lane %s)" % (hand.card, self.lane))
+                turn = self._prompt(hand, cards.network_text(hand.text))
+
+    def _plan_used_up(self, error):
+        return acp.plan_used_up((self.table.get(self.agent) or {}).get("limit_error"), error)
+
+    def _network_dropped(self, error):
+        """Whether error says a turn failed because the network dropped, in this agent's own words."""
+        kind = (self.table.get(self.agent) or {}).get("limit_error")
+        return acp.network_lost(kind, error)
+
+    def _network_back(self):
+        """After a turn failed on a dropped network: False when a first try at connecting to the agent's own
+        server (its entry's server) works at once, or when it names none, so the failure is an ordinary one;
+        else waits, on BACKOFF's steps and with no end but the operator's own, until a try works and returns
+        True; False when the operator ends first."""
+        server = (self.table.get(self.agent) or {}).get("server")
+        if not server or reachable(server):
+            return False
+        self.owner.note("the network to %s is down, so an agent's turn waits for it (lane %s)" % (server[0], self.lane))
+        step = 0
+        while not self.stopping.wait(BACKOFF[min(step, len(BACKOFF) - 1)]):
+            if reachable(server):
+                return True
+            step += 1
+        return False
+
     def _alone(self, hand, text):
         """Send text for hand in a turn of its own, the card's or the message's
         again: once no turn of the agent's is open and no cycle of its own
@@ -2684,7 +2732,7 @@ class Orchestrator:
                 self.stopping.wait(0.2)
             if self.stopping.is_set():
                 raise acp.AcpError("the operator is ending")
-            return self._prompt(hand, text).wait()
+            return self._wait_turn(hand, self._prompt(hand, text))
 
     def _folded_before(self, hand):
         """Whether a message sent before hand's last one, a card's or one about
@@ -2821,7 +2869,7 @@ class Orchestrator:
             the claim of that answer, which its reply is posted on."""
             turns.append(turn)
             if turn.stop_reason == "cancelled" and hand.take_resend():
-                return settle(self._prompt(hand, hand.text).wait())
+                return settle(self._wait_turn(hand, self._prompt(hand, hand.text)))
             # it ended as the next message was taken into its model turn: the agent may answer the card itself in
             # the turns that went on, so they end before the card is checked (cards.finish_card)
             if not self._wait_turns(getattr(turn, "folded_into", None) or ()):
@@ -2838,7 +2886,7 @@ class Orchestrator:
             hand.text = text
             if turns and getattr(turns[-1], "folded_into", None):
                 return settle(self._alone(hand, text))      # what follows a folded turn goes in a turn of its own
-            return settle(self._prompt(hand, text).wait())
+            return settle(self._wait_turn(hand, self._prompt(hand, text)))
 
         def newest():
             with self._handed_lock:
@@ -2847,13 +2895,15 @@ class Orchestrator:
         unreached = None
         try:
             try:
-                done = cards.finish_card(self.api, self.lane, hand.claim, lambda: settle(first.wait()), ask, newest,
+                done = cards.finish_card(self.api, self.lane, hand.claim, lambda: settle(self._wait_turn(hand, first)), ask, newest,
                                          self.notice, owed=lambda: hand.take(self._take_owed(card)),
                                          released=lambda: hand.asked)
             except acp.AcpError as problem:
                 if not self.stopping.is_set():
-                    # only the program ending, or its pipe closing, is a crash: never a slow turn
-                    self._fail(str(problem), hand, crash=isinstance(problem, acp.AcpClosed))
+                    # the program ending, or its pipe closing, is a crash; so is any other failure but a used-up
+                    # plan (it is no use starting again), told to nobody (acp.AcpClosed says which was which)
+                    self._fail(str(problem), hand, crash=not self._plan_used_up(problem),
+                               quiet=not isinstance(problem, acp.AcpClosed))
                 return
             except cards.BoardError as problem:
                 unreached = problem
@@ -5332,7 +5382,7 @@ class Orchestrator:
             self.client.close_session()
 
     # -- the end
-    def _fail(self, reason, hand=None, crash=False):
+    def _fail(self, reason, hand=None, crash=False, quiet=False):
         """The agent's program ended or broke on its own: recorded as failed,
         with the reason, and the listening stops. hand is the hand-over the
         failure came in, when known. The card it failed on (_failing) is
@@ -5354,7 +5404,12 @@ class Orchestrator:
         the card then waits as it did before, and the record keeps the crash
         until the lane's agent is next brought back on its conversation. The
         second crash on the same card gives up on it as before, with a pop-up
-        that says so."""
+        that says so.
+
+        quiet marks a crash that was no crash of the program: the agent refused the turn with an error of its own
+        (not a used-up plan, and not a dropped network, which waits instead: Lanes._wait_turn). It goes down the
+        same restart, at once and under the same claim, but the board is told nothing and no pop-up shows, and
+        a give-up on the second one posts why on the card (Orchestrator.give_up)."""
         with self._fail_lock:
             if self.stopping.is_set():
                 return
@@ -5382,13 +5437,14 @@ class Orchestrator:
                         for one in self.client.subagents()
                         if recorded.get(one["id"], self._card_of(one["tag"])) in (None, failing.card)]
                 crashed = {"card": failing.card, "reason": self.failed, "count": count,
-                           "subagents": lost, "lines": self.client.stderr_tail()}
+                           "subagents": lost, "lines": self.client.stderr_tail(), "quiet": quiet}
                 if count < FAILS_PER_CARD:
                     fields["working"] = [failing.card]
                     fields["crash"] = {"card": failing.card, "reason": _crash_reason(self.failed),
+                                       "cause": cards.cause_words(self.failed, self.agent),
                                        "subagents": crashed["subagents"]}
         self.owner.record.update(self.lane, **fields)
-        self.owner.note("an agent failed: %s" % self.failed)
+        self.owner.note("an agent failed (lane %s): %s" % (self.lane, self.failed))
         if self._pending is not None:
             # a conversation started from a handoff that failed before it answered: a try of the handoff
             self.owner.fresh_failed(self.lane, "the new conversation failed before it answered (%s)" % self.failed)
@@ -5397,7 +5453,7 @@ class Orchestrator:
         if crashed is not None:
             self.owner.crashed(self, failing, crashed)
         elif failing is not None and fields["failures"]["count"] >= FAILS_PER_CARD:
-            self.owner.give_up(self.lane, failing, fields["failures"]["count"])
+            self.owner.give_up(self.lane, failing, fields["failures"]["count"], self.failed)
 
     def _failing(self, hand):
         """The hand-over of the card the agent failed on: the one whose claim the
@@ -5674,7 +5730,7 @@ class _Helper(Orchestrator):
         return acp.Client(argv, self.folder, env, on_permission=self._refuse,
                           limits_file=self.owner.limits_file if self.agent == "claude" else None)
 
-    def _fail(self, reason, hand=None, crash=False):
+    def _fail(self, reason, hand=None, crash=False, quiet=False):
         """The program ended or broke: it counts as failed and ends. The lane's record is never written."""
         with self._fail_lock:
             if self.stopping.is_set():
@@ -5863,6 +5919,16 @@ class _Helper(Orchestrator):
         if why is not None:
             return "failed", why
         return "kept", path, text
+
+
+def reachable(server):
+    """Whether a connection to server, (host, port) of an agent's own server, can be made now: its name is found
+    and it answers. A test points it at a port of its own."""
+    try:
+        socket.create_connection(tuple(server), timeout=NETWORK_TRY).close()
+        return True
+    except OSError:
+        return False
 
 
 def _crash_reason(reason):
@@ -7865,7 +7931,7 @@ class Lanes:
             self.note("could not answer a card with why the agent did not start (lane %s): %s" % (lane, problem))
 
     # -- a card the agent kept failing on
-    def give_up(self, lane, hand, count):
+    def give_up(self, lane, hand, count, reason=None):
         """The lane's agent failed count times running on hand's card
         (FAILS_PER_CARD or more): the card is answered with what the agent
         wrote on it, or its claim let go when it wrote nothing (_give_up), and
@@ -7875,11 +7941,11 @@ class Lanes:
             self._held_off[lane] = now()
         self.note("an agent failed %d times on the same card (lane %s), so the card is answered with what it wrote "
                   "and not handed to it again" % (count, lane))
-        thread = threading.Thread(target=self._give_up, args=(lane, hand), daemon=True)
+        thread = threading.Thread(target=self._give_up, args=(lane, hand, reason), daemon=True)
         thread.start()
         return thread
 
-    def _give_up(self, lane, hand):
+    def _give_up(self, lane, hand, reason=None):
         """Post what the agent last wrote on the card, with the steps auto mode
         blocked (the words alone when the board turns the reply with them down,
         and the steps then go under it, or as a reply of their lines on a board
@@ -7893,6 +7959,9 @@ class Lanes:
         reply = hand.turns[-1].last_message() if hand.turns else ""
         found = list(hand.taken) + cards.steps_of(hand.turns)
         texts = _answer_texts(reply, found)
+        if not texts and reason:
+            # nothing the agent wrote: the card gets why it was let go, not a silent release
+            texts = [(cards.give_up_text(reason, FAILS_PER_CARD), False, False)]
         api = self.board_for(lane)
         stage, dropped, fails = secrets.token_hex(8), False, 0
         while fails < GIVE_UP_TRIES and not self._closing.is_set():
@@ -7985,11 +8054,13 @@ class Lanes:
         try:
             if not restart:
                 if info["count"] >= FAILS_PER_CARD:
-                    self._tell_crash(lane, hand.card, False, "again", mine.agent, info)
-                    self.give_up(lane, hand, info["count"])
+                    if not info.get("quiet"):
+                        self._tell_crash(lane, hand.card, False, "again", mine.agent, info)
+                    self.give_up(lane, hand, info["count"], info["reason"])
                 return
-            if later:
+            if later and not info.get("quiet"):
                 self._tell_crash(lane, hand.card, True, "", mine.agent, info)      # a start may take a while
+            if later:
                 marked = self._after_start(mine)
                 if not marked:
                     return
@@ -7998,11 +8069,11 @@ class Lanes:
                 self.note("the agent's program stopped while its plan's usage limit is reached, so it is not started "
                           "again (lane %s)" % lane)
                 self._tell_crash(lane, hand.card, False, "limit", mine.agent, info)
-                self.give_up(lane, hand, info["count"])
+                self.give_up(lane, hand, info["count"], info["reason"])
                 return
             self.note("the agent's program stopped while it worked on a card (lane %s): %s; starting it again on the "
                       "same conversation" % (lane, info["reason"]))
-            if not later:
+            if not later and not info.get("quiet"):
                 self._tell_crash(lane, hand.card, True, "", mine.agent, info)
             with self._lock:
                 old = self._running.pop(lane, None)

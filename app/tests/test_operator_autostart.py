@@ -87,6 +87,7 @@ import json
 import os
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -903,7 +904,10 @@ class Autostart(unittest.TestCase):
                       "fake agent broke). Check what you already did", told)
         self.assertIn("These workers were running when it stopped, and stopped with it:\n\n"
                       "- Check the docs (agent ID asub1)\n\n", told)
-        self.assertTrue(told.endswith(cards.CUT_OFF_RULES["claude"] % (cards.CARRY_ON, cards.NEW_WORKER)), told)
+        # the workers' words name what stopped them, the program, never "Facilitator quit"
+        self.assertTrue(told.endswith(cards._worker_rules("claude", "the agent's program stopped (exit 1: Error: the "
+                                                                   "fake agent broke)")), told)
+        self.assertNotIn("Facilitator quit", told)
         self.assertEqual([p["sessionId"] for p in self.picked_up()], [session], "not picked up again once")
         # the pop-up, the moment it was confirmed
         [notice] = self.crashes(card)
@@ -1019,6 +1023,121 @@ class Autostart(unittest.TestCase):
         self.assertTrue([n for n in self.notes if "no longer knows its conversation" in n and lane in n])
         entry = self.entry(lane)
         self.assertEqual((entry["state"], entry["failures"]), ("failed", {"card": card, "count": 2}))
+
+    # -- a turn that failed because the network dropped, and any other failure the agent answers a turn with
+    def failing_turn(self, kind, left, server=None):
+        """The agent's next `left` prompts that hold "fail here" are answered with this kind of error (the
+        fake agent's FAKE_ACP_TURN_ERROR); its entry says it is a Claude agent and names server, a local
+        (host, port), as its own server."""
+        trouble = self.root / ("turn-error-%s.json" % secrets.token_hex(3))
+        trouble.write_text(json.dumps({"left": left, "kind": kind}))
+        self.use_env(FAKE_ACP_WAY="resume", FAKE_ACP_TURN_ERROR=str(trouble))
+        self.table["fake"]["limit_error"] = "claude"
+        self.addCleanup(self.table["fake"].pop, "limit_error", None)
+        if server is not None:
+            self.table["fake"]["server"] = server
+            self.addCleanup(self.table["fake"].pop, "server", None)
+        quick = mock.patch.object(lanes, "BACKOFF", (0.2,))
+        quick.start()
+        self.addCleanup(quick.stop)
+
+    def local_port(self, listening):
+        """A port of this machine, with something listening on it when listening, else one nothing listens on."""
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        if listening:
+            sock.listen(5)
+            self.addCleanup(sock.close)
+        else:
+            sock.close()
+        return port
+
+    def test_a_turn_cut_off_by_a_network_drop_is_sent_again_when_the_connection_is_back(self):
+        port = self.local_port(False)
+        self.failing_turn("network", 1, ("127.0.0.1", port))
+        lane = self.lane("net-drop")
+        fine = self.say(lane, "Fine", "hello")
+        self.assertEqual(self.reply_of(fine), "ECHO: hello")
+        card = self.say(lane, "Cut off", "please fail here")
+        self.assertTrue(until(lambda: len(self.prompts_seen()) == 2, 20), self.prompts_seen())
+        time.sleep(1.5)     # the network is still down: the turn waits, the agent is not ended, nothing is sent
+        self.assertEqual(len(self.prompts_seen()), 2)
+        self.assertEqual(self.entry(lane)["state"], "running")
+        self.assertTrue(self.board.holds_claim(lane), "the claim was let go while the network was down")
+        up = socket.socket()
+        up.bind(("127.0.0.1", port))
+        up.listen(5)
+        self.addCleanup(up.close)       # the network is back
+        reply = self.reply_of(card, 30)
+        self.assertTrue(reply and reply.startswith("ECHO: "), reply)
+        sent = self.prompts_seen()
+        self.assertEqual(len(sent), 3)
+        self.assertEqual(sent[2], cards.network_text(sent[1]))
+        self.assertIn("cut off because the network dropped, and the connection is back", sent[2])
+        entry = self.entry(lane)
+        self.assertEqual((entry["state"], entry.get("failures")), ("running", None), "it counted as a failure")
+        self.assertEqual(self.crashes(card), [])
+        self.assertTrue([n for n in self.notes if "cut off by a network drop" in n])
+
+    def test_a_network_failure_with_the_connection_already_back_is_an_ordinary_failure(self):
+        self.failing_turn("network", 1, ("127.0.0.1", self.local_port(True)))
+        lane = self.lane("net-back")
+        fine = self.say(lane, "Fine", "hello")
+        self.assertEqual(self.reply_of(fine), "ECHO: hello")
+        card = self.say(lane, "Failed", "please fail here")
+        reply = self.reply_of(card, 40)
+        self.assertTrue(reply and reply.startswith("ECHO: "), reply)
+        told = self.prompts_seen()[-1]
+        self.assertIn("Your last turn on this card ended because the agent stopped because the connection to "
+                      "Anthropic's server was lost. Check what you already did", told)
+        self.assertEqual(self.crashes(card), [], "a pop-up for a failure that is no crash")
+        self.assertEqual(self.entry(lane)["state"], "running")
+
+    def test_any_other_failure_starts_the_agent_again_at_once_with_no_pop_up_and_keeps_the_card(self):
+        self.failing_turn("other", 1)
+        lane = self.lane("other-fail")
+        fine = self.say(lane, "Fine", "hello")
+        self.assertEqual(self.reply_of(fine), "ECHO: hello")
+        session = self.entry(lane)["session"]
+        card = self.say(lane, "Failed", "please fail here")
+        began = time.monotonic()
+        reply = self.reply_of(card, 40)
+        self.assertTrue(reply and reply.startswith("ECHO: "), reply)
+        self.assertLess(time.monotonic() - began, 60, "it waited for the board's 15 minutes")
+        told = self.prompts_seen()[-1]
+        self.assertTrue(told.startswith("Card %s: Failed" % card), told)
+        self.assertIn("ended because the agent failed (the agent refused: Internal error: something broke)", told)
+        self.assertNotIn("Facilitator quit", told)
+        self.assertEqual(self.crashes(card), [], "a pop-up for a failure that is no crash")
+        entry = self.entry(lane)
+        self.assertEqual((entry["state"], entry["session"], entry.get("failures")), ("running", session, None))
+        self.assertTrue([n for n in self.notes if "an agent failed (lane %s)" % lane in n])
+
+    def test_a_second_failure_on_the_card_posts_why_on_it_instead_of_letting_it_go_silently(self):
+        self.failing_turn("other", 5)
+        lane = self.lane("other-fail-twice")
+        fine = self.say(lane, "Fine", "hello")
+        self.assertEqual(self.reply_of(fine), "ECHO: hello")
+        card = self.say(lane, "Failed", "please fail here")
+        reply = self.reply_of(card, 40)
+        self.assertEqual(reply, "The agent stopped on this card 2 times in a row, so Facilitator stopped handing it "
+                                "over. The last time, the agent failed (the agent refused: Internal error: something "
+                                "broke). Write on the card to try again.")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        self.assertEqual(self.crashes(card), [])
+
+    def test_a_used_up_plan_is_not_started_again_and_the_card_stays_held(self):
+        self.failing_turn("limit", 1)
+        lane = self.lane("limit-fail")
+        fine = self.say(lane, "Fine", "hello")
+        self.assertEqual(self.reply_of(fine), "ECHO: hello")
+        card = self.say(lane, "Failed", "please fail here")
+        self.assertTrue(until(lambda: self.entry(lane)["state"] == "failed", 20), self.entry(lane))
+        time.sleep(2)
+        self.assertEqual(len(self.prompts_seen()), 2, "the agent was started again after a used-up plan")
+        self.assertTrue(self.board.holds_claim(lane))
+        self.assertEqual(self.crashes(card), [])
 
     # -- picking a conversation up again
     def test_a_pick_up_that_fails_for_a_moment_is_tried_again_on_the_same_conversation(self):

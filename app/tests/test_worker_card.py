@@ -1324,9 +1324,13 @@ class Operator(unittest.TestCase):
         self.assertEqual(len(back), 1, self.prompts_seen()[-3:])
         self.assertNotIn(cards.CUT_OFF_CRASH, back[0])
         self.assertNotIn("Check the docs", back[0])
-        self.assertTrue(until(lambda: [p for p in self.prompts_seen() if p.startswith(cards.CUT_OFF_OPEN % other)
+        # the other card's workers are told what stopped the agent, its program, not that Facilitator quit
+        cause = "the agent's program stopped (exit 1: Error: the fake agent broke)"
+        opening = cards._say(cards.CUT_OFF_OPEN_FOR, cause)
+        self.assertTrue(until(lambda: [p for p in self.prompts_seen() if p.startswith(opening % other)
                                        and "- Check the docs (agent ID asub1)" in p], 30), self.prompts_seen()[-3:])
-        self.assertFalse([p for p in self.prompts_seen() if p.startswith(cards.CUT_OFF_OPEN % card)])
+        self.assertFalse([p for p in self.prompts_seen() if p.startswith(opening % card)])
+        self.assertFalse([p for p in self.prompts_seen() if "Facilitator quit" in p])
 
     # -- which call a start takes
     def test_the_newest_call_before_a_start_wins(self):

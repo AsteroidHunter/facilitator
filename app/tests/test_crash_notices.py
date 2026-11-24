@@ -300,5 +300,59 @@ class Operator(unittest.TestCase):
         self.assertEqual(lanes._crash_reason("something else"), "something else")
 
 
+class Cause(unittest.TestCase):
+    """The words the agent is told after a stop name what stopped it, and say Facilitator quit only for a real quit."""
+
+    def test_a_real_quit_keeps_the_words_facilitator_quit(self):
+        self.assertEqual(cards.cause_words(None), "Facilitator quit")
+        self.assertEqual(cards.cause_words(""), "Facilitator quit")
+        text = cards.workers_cut_off_text("c1", [{"name": "alpha", "id": "x1"}], "claude", held_open=True)
+        self.assertIn("Facilitator quit while workers you started for card c1 were running", text)
+        self.assertIn("Facilitator is open again:", text)
+        self.assertIn(cards.CARRY_ON, text)
+        self.assertEqual(text, cards.workers_cut_off_text("c1", [{"name": "alpha", "id": "x1"}], "claude",
+                                                          held_open=True, cause=cards.QUIT))
+
+    def test_a_dropped_connection_is_named_for_the_agents_own_server(self):
+        said = "the agent refused: Internal error: API Error: Can't reach the API server \u2014 check your internet or DNS (ENOTFOUND)"
+        cause = cards.cause_words(said, "claude")
+        self.assertEqual(cause, "the agent stopped because the connection to Anthropic's server was lost")
+        self.assertEqual(cards.cause_words(said, "codex"), "the agent stopped because the connection to OpenAI's server was lost")
+        for text in (cards.workers_cut_off_text("c1", [{"name": "alpha", "id": "x1"}], "claude", held_open=True, cause=cause),
+                     cards.workers_cut_off_text("c1", [{"name": "alpha"}], "claude", gone=True, cause=cause),
+                     cards.workers_paragraph([{"name": "alpha", "id": "x1"}], "claude", cause),
+                     cards.workers_paragraph([{"name": "alpha", "id": "x1"}], "codex", cause)):
+            self.assertNotIn("Facilitator quit", text)
+            self.assertNotIn("the quit", text)
+            self.assertIn("the connection to", text)
+        self.assertIn("Your agent is running again:", cards.workers_cut_off_text("c1", [], "claude", cause=cause))
+
+    def test_a_program_that_stopped_and_any_other_failure_are_named(self):
+        self.assertEqual(cards.cause_words("the agent's program ended (exit 1): Error: broke"),
+                         "the agent's program stopped (exit 1: Error: broke)")
+        self.assertEqual(cards.cause_words("the agent refused: Internal error: something broke"),
+                         "the agent failed (the agent refused: Internal error: something broke)")
+        claim = {"box": "c1", "title": "T", "messages": ["hi"]}
+        crash = cards.crash_text(claim, "exit 1: Error: broke", [], "claude", cards.cause_words(
+            "the agent's program ended (exit 1): Error: broke"))
+        self.assertIn("Your last turn on this card ended because the agent's program stopped (exit 1: Error: broke). "
+                      "Check what you already did", crash)
+        self.assertEqual(crash, cards.crash_text(claim, "exit 1: Error: broke", [], "claude"))
+        failed = cards.crash_text(claim, "x", [{"name": "alpha", "id": "x1"}], "claude", cards.cause_words("boom"))
+        self.assertIn("ended because the agent failed (boom). Check what you already did", failed)
+        self.assertNotIn("Facilitator quit", failed)
+        self.assertIn("The agent failed (boom) while you were working", failed)
+
+    def test_a_card_given_up_on_is_answered_with_the_reason(self):
+        text = cards.give_up_text("the agent refused: Internal error: something broke", 2)
+        self.assertEqual(text, "The agent stopped on this card 2 times in a row, so Facilitator stopped handing it "
+                               "over. The last time, the agent failed (the agent refused: Internal error: something "
+                               "broke). Write on the card to try again.")
+
+    def test_the_note_for_a_turn_sent_again_after_a_network_drop(self):
+        self.assertEqual(cards.network_text("Card c1: T"), "Card c1: T\n\n" + cards.NETWORK_NOTE)
+        self.assertIn("Check what you already did", cards.NETWORK_NOTE)
+
+
 if __name__ == "__main__":
     unittest.main()

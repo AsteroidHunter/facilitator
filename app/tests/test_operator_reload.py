@@ -593,6 +593,37 @@ class Reload(unittest.TestCase):
         card2 = self.say(lane, "Next", "a plain question")
         self.assertEqual(self.reply_of(card2), "ECHO: a plain question")
 
+    def test_workers_cut_off_by_a_failure_are_told_what_stopped_the_agent_not_that_facilitator_quit(self):
+        lane, folder = self.lane("worker-failed")
+        first = self.generation(FAKE_ACP_WAY="resume", FAKE_ACP_HOLD="1", FAKE_ACP_BOARD=self.board.base,
+                                FAKE_ACP_KEY_FILE=str(self.board.key_file))
+        first.start(lane, "fake", "helper", "haiku", str(folder), "Worker")
+        card = self.say(lane, "Long job", "please start a worker for me")
+        self.assertEqual(self.reply_of(card), "Dispatched. The worker is running.")
+        self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
+        self.ended(first, lane)
+        seen = len(self.prompts_seen())
+        # the record as a failed turn leaves it (lanes.py _fail): state failed, with the reason
+        path = self.folder / "agents.json"
+        record = json.loads(path.read_text())
+        for item in record["agents"]:
+            if item["lane"] == lane:
+                item["state"] = "failed"
+                item["reason"] = ("the agent refused: Internal error: API Error: Can't reach the API server "
+                                  "\u2014 check your internet or DNS (ENOTFOUND)")
+        path.write_text(json.dumps(record))
+        second = self.generation(FAKE_ACP_WAY="resume")
+        self.assertIsNone(second._reload_one(self.entry(lane)), second.notes)
+        self.assertTrue(until(lambda: len(self.prompts_seen()) > seen, 20), second.notes)
+        told = self.prompts_seen()[seen]
+        cause = "the agent stopped because the connection to Anthropic's server was lost"
+        self.assertEqual(told, cards.workers_cut_off_text(card, [], "fake", held_open=True, cause=cause))
+        self.assertTrue(told.startswith("This message is from Facilitator's operator, not from a card. The agent "
+                                        "stopped because the connection to Anthropic's server was lost while workers "
+                                        "you started for card %s were running" % card), told)
+        self.assertNotIn("Facilitator quit", told)
+        self.assertEqual(self.entry(lane)["state"], "running")
+
     # -- a folder renamed
     def renamed(self, folder, name):
         """folder renamed to name beside it: its real path now."""

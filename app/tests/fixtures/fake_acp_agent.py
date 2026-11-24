@@ -188,6 +188,13 @@ A prompt that holds the words "say nothing" ends its turn at once, with no messa
   FAKE_ACP_RESUME_TROUBLE  a file holding {"left": N, "how": "error" or "stall"}: while N is above
                            zero, each session/resume or session/load takes one off and is
                            answered with JSON-RPC's Internal error (-32603), or never answered
+  FAKE_ACP_TURN_ERROR      a file holding {"left": N, "kind": K}: while N is above zero, a prompt that holds the
+                           words "fail here" takes one off and is answered with an error, the program going on.
+                           K "network" is Claude Code's error for a dropped network (code -32603, "Internal
+                           error: API Error: Can't reach the API server \u2014 check your internet or DNS
+                           (ENOTFOUND)"), "other" any other failure (-32603, "Internal error: something
+                           broke"), "limit" the plan's usage limit (-32603, "Internal error: You've hit your
+                           limit \u00b7 resets 3pm"). Then the same words are answered as usual
   FAKE_ACP_CRASH           a prompt that holds the words "crash here" streams "Partial words.",
                            writes "Error: the fake agent broke" to standard error and the
                            program ends (exit 1) before the turn does
@@ -1584,6 +1591,20 @@ def main():
                 warn = False
             if os.environ.get("FAKE_ACP_STALL") and "stall here" in text:
                 continue
+            trouble = os.environ.get("FAKE_ACP_TURN_ERROR")
+            if trouble and "fail here" in text:
+                with open(trouble) as f:
+                    left = json.load(f)
+                if left.get("left", 0) > 0:
+                    left["left"] -= 1
+                    with open(trouble, "w") as f:
+                        json.dump(left, f)
+                    said = {"network": "Internal error: API Error: Can't reach the API server \u2014 check your "
+                                       "internet or DNS (ENOTFOUND)",
+                            "limit": "Internal error: You've hit your limit \u00b7 resets 3pm"}.get(
+                        left.get("kind"), "Internal error: something broke")
+                    send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32603, "message": said}})
+                    continue
             once = os.environ.get("FAKE_ACP_CRASH_ONCE")
             if os.environ.get("FAKE_ACP_CRASH") and "crash here" in text and not (once and os.path.exists(once)):
                 if once:

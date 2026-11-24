@@ -423,6 +423,58 @@ def plan_used_up(kind, error):
     return False
 
 
+# What tells that a turn failed because the network dropped, from Claude Code's own list of errors
+# (code.claude.com/docs/en/errors, read 2026-11-24) and what the operator's log recorded on Nov 19 and Nov 23
+# ("API Error: Can't reach the API server \u2014 check your internet or DNS (ENOTFOUND)"). Claude Code retries
+# 10 times over about 3 minutes and then answers the prompt with code -32603 and "Internal error: " followed by
+# its own words, so the words are matched after that start, anywhere in the message, once a usage limit's have
+# been ruled out. Only connection words are here: a certificate, a malformed answer and a passing 429 are not a
+# dropped network. Codex's (codex-acp 2.10.0, dist/index.js 38407): in the error's data, codexErrorInfo
+# "httpConnectionFailed", "responseStreamConnectionFailed" or "responseStreamDisconnected". A pin change that
+# alters Claude Code's words is a one-line update here, and test_operator_acp.py fails whenever the pinned SDK is
+# not the one named in CLAUDE_NETWORK_WORDS_CHECKED_SDK.
+CLAUDE_NETWORK_WORDS_CHECKED_SDK = "0.3.330"
+CLAUDE_NETWORK_WORDS = (
+    "Unable to connect to API",
+    "Connection refused",
+    "Can't reach the API server",
+    "No internet route",
+    "Couldn't connect through your proxy",
+    "Connection dropped",
+    "Socket is closed",
+    "Request timed out",
+    "No response from API",
+    "Stream idle timeout",
+    "Connection lost",
+    "Connection closed",
+    "Response stalled mid-stream",
+    "The response stopped arriving",
+    "The response stream stopped arriving",
+    "ENOTFOUND",
+)
+CODEX_NETWORK_ERRORS = ("httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected")
+
+
+def network_lost(kind, error):
+    """Whether error, a refused request of an agent of this kind ("claude" or "codex"), says the turn failed
+    because the network dropped. A usage limit is checked first and is never one (plan_used_up); a closed
+    program, any other error, another kind and None are not."""
+    if not isinstance(error, AcpError) or isinstance(error, AcpClosed) or error.code != INTERNAL_ERROR:
+        return False
+    if plan_used_up(kind, error):
+        return False
+    if kind == "claude":
+        said = error.said
+        return (isinstance(said, str) and said.startswith(INTERNAL_ERROR_WORDS)
+                and any(words in said[len(INTERNAL_ERROR_WORDS):] for words in CLAUDE_NETWORK_WORDS))
+    if kind == "codex":
+        found = error.data.get("codexErrorInfo") if isinstance(error.data, dict) else None
+        if isinstance(found, dict):
+            return any(name in found for name in CODEX_NETWORK_ERRORS)
+        return found in CODEX_NETWORK_ERRORS
+    return False
+
+
 def clock():
     """Seconds on a clock that only goes forward; one function, so a test can move it."""
     return time.monotonic()

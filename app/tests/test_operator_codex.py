@@ -41,8 +41,10 @@ Codex entry, with the scripted agent as its program.
 import json
 import os
 import shutil
+import socket
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -183,6 +185,44 @@ class Codex(unittest.TestCase):
 
     def free(self, lane):
         return until(lambda: not self.board.holds_claim(lane), 15)
+
+    # -- a turn that failed because the connection dropped
+    def test_a_codex_turn_cut_off_by_a_dropped_connection_is_sent_again_once_its_server_answers(self):
+        trouble = self.root / ("turn-error-%d.json" % self.n)
+        trouble.write_text(json.dumps({"left": 1, "kind": "network"}))
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()        # nothing listens: the network is down
+        lane, mine = self.running("net-drop", FAKE_CODEX_TURN_ERROR=str(trouble))
+        mine.table["codex"]["server"] = ("127.0.0.1", port)
+        quick = mock.patch.object(lanes, "BACKOFF", (0.2,))
+        quick.start()
+        self.addCleanup(quick.stop)
+        card = self.say(lane, "Cut off", "please fail here")
+        self.assertTrue(until(lambda: len(self.prompts_seen()) == 1, 20), self.prompts_seen())
+        time.sleep(1.5)
+        self.assertEqual(len(self.prompts_seen()), 1)
+        self.assertEqual(self.entry(lane)["state"], "running")
+        up = socket.socket()
+        up.bind(("127.0.0.1", port))
+        up.listen(5)
+        self.addCleanup(up.close)
+        self.assertTrue(until(lambda: self.board.card(card).get("reply"), 30), mine.notes)
+        sent = self.prompts_seen()
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[1], cards.network_text(sent[0]))
+        self.assertIsNone(self.entry(lane).get("failures"))
+
+    def test_a_codex_failure_that_is_no_drop_starts_the_agent_again_at_once_and_keeps_the_card(self):
+        trouble = self.root / ("turn-error-%d.json" % self.n)
+        trouble.write_text(json.dumps({"left": 1, "kind": "other"}))
+        lane, mine = self.running("other-fail", FAKE_CODEX_TURN_ERROR=str(trouble))
+        card = self.say(lane, "Failed", "please fail here")
+        self.assertTrue(until(lambda: self.board.card(card).get("reply"), 40), mine.notes)
+        told = self.prompts_seen()[-1]
+        self.assertIn("ended because the agent failed (the agent refused: Internal error)", told)
+        self.assertEqual(self.board.state().get("crashes") or [], [])
 
     # -- set up
     def test_a_session_is_put_on_astra_then_auto_review_by_its_option_then_xhigh(self):
