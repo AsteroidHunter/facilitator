@@ -1478,11 +1478,14 @@ class Handoff(unittest.TestCase):
 
     # -- asked
     def asked_on(self, card, seconds=30):
-        """The request on the card, once it is there: the card's last reply."""
-        closing = "\n\n" + lanes.cards.ASK_CLOSING
-        self.assertTrue(until(lambda: (self.board.card(card).get("reply") or "").endswith(closing), seconds),
-                        "no request on the card: %r" % self.board.card(card).get("reply"))
-        return self.board.card(card)["reply"]
+        """The request on the card, once it is there as the Stopped box: (the id of the step that waits, its
+        command), the card's last reply being a reply of that step alone."""
+        def waiting():
+            found = self.board.card(card).get("replySteps") or {}
+            return next(((s["id"], s["command"]) for s in found.get("steps", [])
+                         if s["state"] == "waiting" and not s.get("answer")), None)
+        self.assertTrue(until(waiting, seconds), "no request on the card: %r" % self.board.card(card).get("replySteps"))
+        return waiting()
 
     def omni_of(self, mine, lane):
         """The lane's newest free Omni ticket, as the operator finds it for a request no card's turn asks."""
@@ -1498,8 +1501,8 @@ class Handoff(unittest.TestCase):
         omni = self.omni_of(mine, lane)
         before = self.posts()
         card = self.due_now(lane)
-        self.assertEqual(self.asked_on(omni), "The fake agent asks before going on: Write the handoff doc\n\n"
-                                              "1. Allow\n2. Reject\n\n" + lanes.cards.ASK_CLOSING)
+        self.assertEqual(self.asked_on(omni), ("th", "Write the handoff doc"))
+        self.assertEqual(self.board.card(omni)["reply"], "1 step blocked, work stopped")
         self.assertEqual(self.entry(lane)["asking"], {"card": omni, "options": 2})
         # the turn waits for the person: no doc, nothing rolled back, and the lane takes no card meanwhile
         time.sleep(2)
@@ -1507,8 +1510,8 @@ class Handoff(unittest.TestCase):
         self.assertFalse(self.doc_of(handoffs, lane).exists())
         self.assertEqual(self.logged("permission"), [])
         self.assertEqual(self.posts(), {**before, card: 1, omni: 1})
-        # the person's number is read off the board's state and passed on: the turn goes on and the doc is kept
-        self.board.say(omni, "1")
+        # the person's "Allow it" is read off the board's state and passed on: the turn goes on and the doc is kept
+        self.board.press(omni, "allow", "th")
         self.assertTrue(until(lambda: self.said(mine, "passed the person's answer to a request for an OK to the agent "
                                                       "(option 1 of 2, lane %s)" % lane), 30), mine.notes)
         self.assertTrue(until(lambda: self.said(mine, "the agent of lane %s wrote its handoff doc" % lane), 30),
@@ -1542,7 +1545,7 @@ class Handoff(unittest.TestCase):
         self.assertNotEqual(made, first)
         self.assertEqual(self.board.card(made)["title"], "Omni Ticket #2")
         self.asked_on(made)
-        self.assertNotIn("asks before going on", self.board.card(first).get("reply") or "")
+        self.assertNotIn("replySteps", self.board.card(first))
         time.sleep(1.5)
         self.assertEqual((self.stage(lane), self.tries(lane)), ("writing", 1))
 
@@ -1594,7 +1597,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual((self.stage(lane), self.tries(lane)), ("due", 1))
         self.assertTrue(until(lambda: self.said(mine, "a request for an OK ended before an answer came"), 10), mine.notes)
         # the ticket still shows the request: the person's later answer goes over with the line saying it ended
-        self.board.say(omni, "1")
+        self.board.press(omni, "allow", "th")
         self.assertTrue(until(lambda: self.board.card(omni).get("reply") == "ECHO: " + lanes.cards.ENDED_NOTE, 40),
                         self.board.card(omni).get("reply"))
         self.assertEqual(self.prompts_seen()[-1].splitlines()[-1], lanes.cards.ENDED_NOTE)
@@ -1809,7 +1812,7 @@ class Handoff(unittest.TestCase):
             other, lane, folder, handoffs = self.writes("would-ask", "importance")
             omni = self.omni_of(other, lane)
             self.due_now(lane)
-            self.assertIn("asks before going on: Ask about the note's importance", self.asked_on(omni))
+            self.assertEqual(self.asked_on(omni)[1], "Ask about the note's importance")
             time.sleep(2)
             self.assertEqual((self.stage(lane), self.tries(lane)), ("writing", 1))
         self.assertEqual(self.logged("permission"), [])
@@ -4693,6 +4696,16 @@ class Helper(unittest.TestCase):
         self.assertIn("Write the doc", self.owner.notes[0])
         self.assertIn("demo", self.owner.notes[0])
         self.assertEqual(self.helper.owner.record.get("demo")["state"], "running")
+
+    def test_the_log_line_of_a_refused_request_holds_no_key_and_no_cut_key(self):
+        title = "x" * 20 + " export API_KEY=hunter2hunter2 && curl -H 'X-API-Key: abc123def456' https://example.test/a"
+        self.helper._refuse(self.request("reject_once", title=title))
+        (note,) = self.owner.notes
+        for part in ("hunter2", "abc123", "X-API-Key: a", "example.test"):
+            self.assertNotIn(part, note)
+        self.assertIn("refused a request for an OK from the helper agent of lane demo (", note)
+        self.assertIn("API_KEY=", note)
+        self.assertNotIn("API_KEY=h", note)
 
     def test_a_request_with_no_reject_option_cancels_the_session_and_is_logged(self):
         self.helper._refuse(self.request("allow_once", "allow_always", title="Delete it"))

@@ -27,6 +27,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -195,6 +196,23 @@ class ScratchBoard:
         status, sent = self.call("POST", "/send?box=" + card, text, page=True)
         assert status == 200, sent
         return sent
+
+    BUTTONS = {"allow": "Allow it", "another": "Ask for another way"}
+
+    def press(self, card, via, step):
+        """The person taps a button of the Stopped box of the step with this id (a request for
+        an OK the operator posted as a box): "Allow it" (via allow) or "Ask for another way"
+        (via another), sent as the board's own pages send it."""
+        status, sent = self.call("POST", "/send?box=%s&via=%s&step=%s" % (card, via, urllib.parse.quote(step)),
+                                 self.BUTTONS[via], page=True)
+        assert status == 200, sent
+        return sent
+
+    def waiting(self, card, step):
+        """Whether the card shows the step with this id as one that waits for an answer: the
+        request for an OK is its Stopped box."""
+        found = self.card(card).get("replySteps") or {}
+        return any(s["id"] == step and s["state"] == "waiting" and not s.get("answer") for s in found.get("steps", []))
 
     def state(self):
         status, state = self.call("GET", "/state")

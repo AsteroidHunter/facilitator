@@ -130,12 +130,13 @@ OPERATOR_DIR = "app/agent_operator/"
 # lanes.py also reads the board's own rule for a model's class from agent_names.py, which the
 # setup program puts beside the operator's files on a server (AGENT_NAMES)
 AGENT_NAMES = "app/agent_names.py"
-# with them, every module lanes.py imports, and what the agent copies are installed from: the
-# pinned Node release, and each agent's pinned package.json and package-lock.json (never an
-# .npmrc, which only a builder's own npm reads when a lockfile is made again)
+# with them, every module lanes.py imports, the prompt explain.py reads, and what the agent copies
+# are installed from: the pinned Node release, and each agent's pinned package.json and
+# package-lock.json (never an .npmrc, which only a builder's own npm reads when a lockfile is made again)
 OPERATOR_FILES = tuple(OPERATOR_DIR + name for name in (
     "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "lanes.py", "fetch.py",
-    "door.py", "node.json", "agents/claude/package.json", "agents/claude/package-lock.json",
+    "door.py", "steps.py", "explain.py", "explain-prompt.txt", "node.json", "agents/claude/package.json",
+    "agents/claude/package-lock.json",
     "agents/codex/package.json", "agents/codex/package-lock.json")) + (AGENT_NAMES, SETUP, UPDATER)
 BUNDLE = (".agents/skills/facilitator/SKILL.md", ".agents/skills/facilitator/scripts/onboard.py",
           ".agents/skills/facilitator/scripts/onboard", ".agents/skills/facilitator/scripts/magic.py",
@@ -200,7 +201,7 @@ PAIR_TARGET = "/remote/pair"
 # an agent makes is. Its list of the lane's cards with work running (/live-work) is
 # sealed too: an answer it could not check as the board's is one it sends again
 SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST", "/ack"),
-                           ("GET", "/fresh"), ("POST", "/reply"), ("POST", "/release"),
+                           ("GET", "/fresh"), ("POST", "/reply"), ("POST", "/steps"), ("POST", "/release"),
                            ("POST", "/agent-typing"), ("GET", "/state"), ("GET", "/unread"), ("POST", "/crash"),
                            ("POST", "/worker-card/take"), ("POST", "/live-work")})
 
@@ -265,7 +266,7 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 AGENT_ROUTES = {
     ("GET", "/wait"): "project", ("POST", "/ack"): "project", ("GET", "/fresh"): "project",
     ("GET", "/unread"): "project", ("POST", "/create"): "project",
-    ("POST", "/reply"): "box", ("POST", "/note"): "box", ("POST", "/working"): "box",
+    ("POST", "/reply"): "box", ("POST", "/steps"): "box", ("POST", "/note"): "box", ("POST", "/working"): "box",
     ("POST", "/ping"): "box", ("POST", "/title"): "box", ("POST", "/testing"): "box",
     ("POST", "/park"): "box", ("POST", "/doing"): "box", ("POST", "/progress"): "box", ("POST", "/context"): "box",
     ("POST", "/magic"): "box", ("POST", "/magic/close"): "box", ("POST", "/magic/reopen"): "box",

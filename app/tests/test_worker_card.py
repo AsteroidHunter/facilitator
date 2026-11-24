@@ -1126,6 +1126,12 @@ class Operator(unittest.TestCase):
         self.assertEqual(status, 200, thread)
         return [m["text"] for m in thread["messages"] if m["kind"] == "agent"]
 
+    def shown(self, card):
+        """The steps the board shows under the card's current reply: (head, alone, [(command, reason, state)]), or None."""
+        found = self.board.card(card).get("replySteps")
+        return None if found is None else (found["head"], found["alone"], [
+            (s["command"], s["reason"], s["state"]) for s in found["steps"]])
+
     def rows_are(self, card, rows, seconds=30):
         self.assertTrue(until(lambda: self.rows(card) == rows, seconds), self.rows(card))
 
@@ -1239,12 +1245,12 @@ class Operator(unittest.TestCase):
         other = self.answered(lane, "Other")
         turn = self.worker_for(lane, "beta", other)
         self.end("beta", blocked="rm -rf build", text="Beta's result.")
-        line = "Auto mode blocked a step: rm -rf build"
-        self.assertTrue(until(lambda: len(self.rows(other)) == 3, 30), self.rows(other))
-        rows = self.rows(other)
-        self.assertEqual(rows[0], "ECHO: a plain question")
-        self.assertEqual(len([r for r in rows if r.startswith(line)]), 1, rows)
-        self.assertIn("Beta's result.", rows)
+        # the step goes under the card's current reply, whichever of the result and the step came first: no reply of
+        # its own, so no new colour and no notification
+        self.assertTrue(until(lambda: self.shown(other) is not None, 30), self.rows(other))
+        self.rows_are(other, ["ECHO: a plain question", "Beta's result."])
+        head, alone, steps = self.shown(other)
+        self.assertEqual((head, alone, [s[0] for s in steps]), ("1 step blocked, work carried on", False, ["rm -rf build"]))
         self.assertEqual(self.rows(turn), ["ECHO: please start a background worker called beta for card " + other])
 
     def test_a_named_workers_request_is_asked_on_its_card(self):
@@ -1253,12 +1259,13 @@ class Operator(unittest.TestCase):
         turn = self.worker_for(lane, "beta", other)
         # a later turn on the card the agent answers lets the worker ask: its request is asked on the card it is for
         self.board.say(turn, "please let the worker ask")
-        self.assertTrue(until(lambda: "Worker step" in (self.board.card(other).get("reply") or ""), 30),
-                        (self.board.card(other).get("reply"), mine.notes[-5:]))
+        self.assertTrue(until(lambda: self.board.waiting(other, "wt2"), 30),
+                        (self.board.card(other).get("replySteps"), mine.notes[-5:]))
+        self.assertEqual(self.board.card(other)["replySteps"]["steps"][0]["command"], "Worker step")
         self.assertTrue(until(lambda: "ECHO: please let the worker ask" in self.rows(turn), 30), self.rows(turn))
-        self.assertFalse([r for r in self.rows(turn) if "Worker step" in r], self.rows(turn))
-        # the person's number answers it there, and reaches the agent as an answer passed on
-        self.board.say(other, "1")
+        self.assertNotIn("replySteps", self.board.card(turn))
+        # the person's "Allow it" answers it there, and reaches the agent as an answer passed on
+        self.board.press(other, "allow", "wt2")
         answered = 'ECHO: This message answers your request for permission for the step "Worker step"'
         self.assertTrue(until(lambda: (self.board.card(other).get("reply") or "").startswith(answered), 30),
                         self.rows(other))
@@ -1451,12 +1458,13 @@ class Operator(unittest.TestCase):
         self.assertEqual(self.reply_of(self.say(lane, "Move", said)), "ECHO: " + said)
         self.assertTrue(until(lambda: self.state_of(new) == "working", 10), self.state_of(new))
         self.end("beta", blocked="rm -rf build", text="Beta's result.")
-        line = "Auto mode blocked a step: rm -rf build"
-        self.assertTrue(until(lambda: len(self.rows(new)) == 3, 30), self.rows(new))
-        rows = self.rows(new)
-        self.assertEqual(len([r for r in rows if r.startswith(line)]), 1, rows)
-        self.assertIn("Beta's result.", rows)
+        # the step goes under the new card's current reply, with no reply of its own
+        self.assertTrue(until(lambda: self.shown(new) is not None, 30), self.rows(new))
+        self.rows_are(new, ["ECHO: a plain question", "Beta's result."])
+        head, alone, steps = self.shown(new)
+        self.assertEqual((head, alone, [s[0] for s in steps]), ("1 step blocked, work carried on", False, ["rm -rf build"]))
         self.assertEqual(self.rows(old), ["ECHO: please start a background worker called beta"])
+        self.assertIsNone(self.shown(old))
 
     def test_a_moved_workers_request_for_an_ok_is_asked_on_the_new_card(self):
         mine, lane, _ = self.started("moved-asks", FAKE_ACP_PERMISSION="both", FAKE_ACP_WORKER_ASKS="beta")
@@ -1469,9 +1477,10 @@ class Operator(unittest.TestCase):
         self.assertTrue(until(lambda: self.state_of(new) == "working", 10), self.state_of(new))
         # a later turn lets the worker ask: its request is asked on the card it is for now, not on the old one
         self.board.say(turn, "please let the worker ask")
-        self.assertTrue(until(lambda: "Worker step" in (self.board.card(new).get("reply") or ""), 30),
-                        (self.board.card(new).get("reply"), mine.notes[-5:]))
-        self.assertNotIn("Worker step", self.board.card(old).get("reply") or "")
+        self.assertTrue(until(lambda: self.board.waiting(new, "wt2"), 30),
+                        (self.board.card(new).get("replySteps"), mine.notes[-5:]))
+        self.assertEqual(self.board.card(new)["replySteps"]["steps"][-1]["command"], "Worker step")
+        self.assertFalse(self.board.waiting(old, "wt2"))
         self.assertTrue(until(lambda: self.state_of(new) == "yours", 10), "the question is the person's turn")
 
     def test_what_is_not_a_worker_that_runs_now_is_refused_in_the_operators_words_and_nothing_moves(self):

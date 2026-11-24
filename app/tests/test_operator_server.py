@@ -64,8 +64,8 @@ failing node first on PATH:
   inspect   onboard.py's inspect, for an agent the operator started, names the
             operator's own key file for the lane and joins nothing
   drop      the relay drops: what is sent meanwhile is answered once it is back
-  request   a step that needs the person's OK is asked on the card as numbered
-            text, and the number picks it
+  request   a step that needs the person's OK is asked on the card as the Stopped
+            box, and "Allow it" picks it
   trust     a card on a project whose folder the board does not trust starts no
             agent and gets nothing posted
   keys      neither the server's key nor its operator key is in any byte the
@@ -1233,10 +1233,13 @@ class EndToEnd(unittest.TestCase):
     def test_a_request_for_the_persons_ok_goes_round_the_card(self):
         lane = self.project("asks")
         card = self.card(lane, "Asks", "please run something")
+        # the request is the box a step to take gets, posted through the door's /steps and /reply
         asked = self.reply_of(card)
-        self.assertEqual(asked, "Claude Code asks before going on: Run a command\n\n1. Allow\n2. Reject\n\n"
-                                "Reply with a number, or write what to do instead.", self.log())
-        self.say(card, "1")
+        self.assertEqual(asked, "1 step blocked, work stopped", self.log())
+        self.assertEqual([(s["command"], s["state"]) for s in self.box(card)["replySteps"]["steps"]],
+                         [("Run a command", "waiting")], self.log())
+        status, said = self.call("POST", "/send?box=%s&via=allow&step=t2" % card, "Allow it", page=True)
+        self.assertEqual(status, 200, said)
         self.assertTrue(self.reply_of(card, 60, other_than=asked).startswith("Picked allow. "), self.log())
 
     def test_the_servers_keys_never_go_out_with_its_operators_calls(self):

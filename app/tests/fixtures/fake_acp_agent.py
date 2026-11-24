@@ -36,13 +36,19 @@ gives in the program's table entry:
                            meanwhile: "both" offers an allow and a reject option, "allow-only"
                            offers no reject option, "claude" offers the Claude agent's three for a
                            command (Yes, Yes and don't ask again for npm commands, No), and
-                           "reject-first" offers No first, then Yes. The tool call's title is
+                           "reject-first" offers No first, then Yes, and "always-only" offers no
+                           option that allows once (Yes, and don't ask again; No). The tool call's title is
                            FAKE_ACP_PERMISSION_TITLE, or "Run a command". The final message then
                            starts "Picked <optionId>. ". A session/cancel while it waits withdraws
                            the request ($/cancel_request), ends the turn "cancelled", and ends
                            every prompt that came while it waited "cancelled" too, as the Claude
                            agent does; the log gets {"permission": "withdrawn"}. A prompt that
                            comes while it waits is worked after the turn
+  FAKE_ACP_PERMISSION_TOOL the tool the request's call names (_meta.claudeCode.toolName), for the
+                           request FAKE_ACP_PERMISSION makes in a prompt that holds "run something"
+                           (for instance ExitPlanMode); none by default
+  FAKE_ACP_BLOCKED_AFTER   TITLE: once the request is answered (and not withdrawn), the turn reports one
+                           more step auto mode blocked, with that title, before its final message
   FAKE_ACP_WITHDRAW        "1": the request is withdrawn by the agent itself ($/cancel_request) a
                            moment after it is sent, and the turn goes on with "Withdrawn. " before
                            its final message
@@ -451,6 +457,8 @@ PERMISSIONS = {
                {"optionId": "reject", "name": "No", "kind": "reject_once"}],
     "reject-first": [{"optionId": "reject", "name": "No", "kind": "reject_once"},
                      {"optionId": "allow", "name": "Yes", "kind": "allow_once"}],
+    "always-only": [{"optionId": "allow_always", "name": "Yes, and don't ask again", "kind": "allow_always"},
+                    {"optionId": "reject", "name": "No", "kind": "reject_once"}],
 }
 
 MODELS = [{"value": "haiku", "name": "Haiku"}, {"value": "opus", "name": "Opus"}]
@@ -756,9 +764,12 @@ def wait_for_prompt():
 
 
 def permission(ident, title, tool):
+    call = {"toolCallId": tool, "title": title}
+    if os.environ.get("FAKE_ACP_PERMISSION_TOOL"):
+        call["_meta"] = {"claudeCode": {"toolName": os.environ["FAKE_ACP_PERMISSION_TOOL"]}}
     return (ident, "session/request_permission", {
         "sessionId": CURRENT[0], "options": PERMISSIONS[os.environ["FAKE_ACP_PERMISSION"]],
-        "toolCall": {"toolCallId": tool, "title": title}})
+        "toolCall": call})
 
 
 def cancel_queued():
@@ -1723,6 +1734,8 @@ def main():
                     log({"permission": (answers[asked_id].get("result") or {}).get("outcome")})
                 if asked:
                     prefix = "Picked %s. " % " and ".join(str(picked_of(answers[i])) for i, _, _ in asked)
+                    if os.environ.get("FAKE_ACP_BLOCKED_AFTER"):
+                        blocked(8, os.environ["FAKE_ACP_BLOCKED_AFTER"], "both")     # a step blocked once the answer came
             if os.environ.get("FAKE_ACP_UNKNOWN_METHOD"):
                 answer = ask_client(9002, "terminal/create", {"sessionId": CURRENT[0], "command": "ls"})
                 log({"unknown_method": answer.get("error")})

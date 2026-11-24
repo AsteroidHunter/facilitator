@@ -145,6 +145,15 @@ interface SentItem {
   // the message, so the draft keeps nothing of it
   pend?: OutboxSend | null;
   durable?: boolean;
+  // a send that is a tap on a button of the Stopped box ("Allow it", "Ask for another way"): the
+  // card and the step it answers. its words are the button's, so a send taken back gives none to the
+  // typing row and the draft keeps none, and a refusal lets the buttons go live again
+  pick?: { card: string; step: string };
+}
+// how a page sends the tap on a button of the Stopped box (stepAnswerBox): the card, the step the
+// board has waiting, which button, and the words on it, which are the message
+interface StepAnswerPage {
+  send(card: string, step: string, via: "allow" | "another", text: string): void;
 }
 
 // the page's global scope as attach reads the composer off it (globalThis.ComposeFormat):
@@ -343,7 +352,7 @@ type PanelMessage = { text: string; badge?: string } & Partial<Omit<AnsweredMess
 // first, and as far as the board says it, what each was given (ReplyMeta). the
 // onboarding's own pages carry their messages' words alone, or nothing
 type HistoryList = readonly string[] & { meta?: HistoryMeta[] };
-interface HistoryMeta {
+interface HistoryMeta extends Partial<ReplySteps> {
   id?: string | null;
   ts?: number;
   answered?: PanelMessage[] | null;
