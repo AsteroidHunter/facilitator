@@ -225,7 +225,7 @@ test("the lines are the chosen ones, and the measures are as stated", () => {
   assert.equal(p.PAGE_RELOAD_MARK, "facilitator-page-reload");
 });
 
-test("the cover's words are in the board's mono, the update's in the plain face, and none of them ends in dots", () => {
+test("the cover's words are in the board's mono, the update's too, and none of them ends in dots", () => {
   const { page, p, answered, codeSeen } = pageParts();
   answered("E1");
   p.boardAway(null); p.boardAway(null);
@@ -243,7 +243,7 @@ test("the cover's words are in the board's mono, the update's in the plain face,
   codeSeen("A"); codeSeen("B");
   page.clock.advance(0);
   assert.deepEqual(page.lines(), UPDATED);
-  assert.equal(page.cover().classList.contains("mono"), false, "the update's words are in the mono");
+  assert.equal(page.cover().classList.contains("mono"), true, "the update's words are not in the mono");
   // a spinner turns beside the second line of every one of them, so no line ends in dots
   for (const words of [AWAY, OFFLINE, RESTART, UPDATED]) assert.doesNotMatch(words.join(" "), /…|\.\.\./);
   assert.match(between(SHEET, "\n#restarting.mono{", "}"), /font-family:var\(--mono\)/);

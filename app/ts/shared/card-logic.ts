@@ -16590,9 +16590,8 @@ function appMoveView(host: HTMLElement, opts: AppMoveViewOptions): AppMoveViewAp
 // left of the second, directly under it. The spinner turns on its own frames and
 // step (SPIN_FRAMES, SPIN_STEP_MS) from when the cover comes up until it has faded,
 // COVER_FADE_MS after it goes; it stands on no card, so the cards' own ticker does
-// not turn it. Every one of these words but the update's is set in the board's mono
-// (the cover wears .mono, CSS #restarting.mono): the update's stay in the board's plain
-// face, since the person reads them as an update. The cover wears .on while it is up and .said while its words stand,
+// not turn it. Every one of these words, the update's too, is set in the board's mono
+// (the cover wears .mono, CSS #restarting.mono). The cover wears .on while it is up and .said while its words stand,
 // from when it comes up until it has faded, and the sheet moves both.
 //
 // One screen at a time: while a screen of the page's own stands for the restart
@@ -16652,7 +16651,7 @@ function restartCover(o: RestartCoverOptions): RestartCoverApi{
     first.prepend(icon);
     second.prepend(spin);
     say.replaceChildren(first, second);
-    cover.classList.toggle("mono", words !== UPDATED_WORDS);
+    cover.classList.add("mono");
   }
   // the spinner turns from when the cover comes up until it has faded
   function turning(on: boolean){

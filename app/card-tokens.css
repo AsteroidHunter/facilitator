@@ -2017,7 +2017,7 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 #restarting .ic, #restarting .cardspin{position:absolute; right:100%; top:.225em; width:1em; height:1em; margin-right:.4em}
 #restarting .ic svg{display:block; width:100%; height:100%}
 #restarting .cardspin{--cardspin-s:1em; transition:none}
-/* the words of every one of its screens but the update's are in the board's mono: only the face
+/* the words of every one of its screens, the update's too, are in the board's mono: only the face
    changes, the size, ink and place stay (restartCover puts .mono on for them) */
 #restarting.mono{font-family:var(--mono)}
 @media (prefers-reduced-motion: reduce){
