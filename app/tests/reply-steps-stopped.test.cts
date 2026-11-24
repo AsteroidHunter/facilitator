@@ -565,6 +565,11 @@ test("the box and the buttons have the saved settings: radius 12, padding 14, a 
   assert.equal(rule(".blk .ax")!.font, "400 1em/1.45 var(--inter)");
 });
 
+test("a box with the explanation alone (a history page) has the same space under it as above it", () => {
+  assert.equal(rule(".blk .ax")!.margin, "0 0 calc(12 * var(--u))", "above the buttons, the explanation keeps its gap");
+  assert.equal(rule(".blk .ax:last-child")!["margin-bottom"], "0", "with no buttons under it, only the box's padding is under it");
+});
+
 test("red is on the blocked step only: its mark and its word; the chevron and the other rows stay as they were", () => {
   assert.equal(rule(".blk .mk.stop")!.color, "var(--must)");
   assert.equal(rule(".blk .mk.stop circle")!.fill, "var(--must)");

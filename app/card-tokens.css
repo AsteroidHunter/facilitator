@@ -2485,6 +2485,9 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .blk .ans{margin-top:calc(12 * var(--u)); padding:var(--ab-pad); background:#fff; border:var(--edge) solid var(--line);
   border-radius:var(--ab-rad); box-shadow:0 1px 2px rgba(60,45,20,.06), 0 6px 18px -6px rgba(60,45,20,.16)}
 .blk .ax{margin:0 0 calc(12 * var(--u)); font:400 1em/1.45 var(--inter); color:var(--ink)}
+/* a history page's box holds the explanation alone: no space under it beyond the box's own padding
+   (the phone has no rule of its own that takes a last paragraph's margin away, the Mac's .reply does) */
+.blk .ax:last-child{margin-bottom:0}
 .blk .abar{display:grid; grid-template-columns:repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap:calc(8 * var(--u))}
 .blk .abtn{min-height:44px; padding:4px 10px; border:var(--edge) solid var(--line); border-radius:max(4px, calc(var(--ab-rad) - 5px));
   background:#fff; font:600 .95em/1.2 var(--inter); color:var(--ink); text-align:center}
