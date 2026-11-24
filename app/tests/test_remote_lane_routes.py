@@ -19,8 +19,9 @@ test_remote_gate.py has the gate alone, in front of stand-in routes.
            shows on neither of demo's readings, and stays on the Mac's
   search   /search runs on demo's cards alone: with lane= naming demo or none
            it is handed demo, with one that names another lane, even beside
-           demo, it is 403, and a real index finds no word of another lane's
-           card by any mode; the Mac's own search is handed lane= as it sent it
+           demo, or with section=bin, it is 403, and a real index finds no
+           word of another lane's card or of a card in the Bin by any mode;
+           the Mac's own search is handed lane= and section= as it sent them
   lanes    each of those on a Mac card, on a card of another project on the
            same server, on a card of another server's project, on a card in
            the Bin or on none is 403, and the board is left as it was; so is
@@ -586,7 +587,7 @@ class Search(Lane):
 
     def test_a_search_through_the_door_runs_on_the_lane_alone(self):
         for query in ("q=wiring", "q=wiring&lane=demo", "q=wiring&lane=demo,demo", "q=wiring&lane=demo&lane=demo",
-                      "q=wiring&lane=+demo+", "q=wiring&lane=", "q=wiring&lane=demo,", "q=wiring&section=bin&mode=keyword"):
+                      "q=wiring&lane=+demo+", "q=wiring&lane=", "q=wiring&lane=demo,", "q=wiring&section=done&mode=keyword"):
             with self.subTest(query=query):
                 self.stub.asked.clear()
                 status, said = self.door("GET", "/search", query)
@@ -596,7 +597,7 @@ class Search(Lane):
                 self.assertEqual(asked["lane"], ["demo"])
                 self.assertEqual(asked["q"], ["wiring"])
                 self.assertEqual({k: v for k, v in asked.items() if k not in ("lane", "q")},
-                                 {k: v for k, v in zip(("section", "mode"), (["bin"], ["keyword"]))} if "bin" in query else {})
+                                 {"section": ["done"], "mode": ["keyword"]} if "section" in query else {})
 
     def test_a_lane_that_is_not_the_keys_is_refused_and_nothing_is_searched(self):
         for query in ("q=wiring&lane=facilitator", "q=wiring&lane=demo,facilitator", "q=wiring&lane=facilitator,demo",
@@ -605,6 +606,15 @@ class Search(Lane):
             with self.subTest(query=query):
                 status, said = self.door("GET", "/search", query)
                 self.assertEqual((status, said), (403, {"error": "this key is for another project"}))
+        self.assertEqual(self.stub.asked, [])
+
+    def test_the_bin_is_refused_and_nothing_is_searched(self):
+        for query in ("q=wiring&section=bin", "q=wiring&section=doing,bin", "q=wiring&section=done&section=+bin+",
+                      "section=bin", "q=wiring&lane=demo&section=bin"):
+            with self.subTest(query=query):
+                status, said = self.door("GET", "/search", query)
+                self.assertEqual((status, said), (403, {"error": "the Bin is searched on the Mac alone"}))
+                self.assertEqual(self.behind("GET", "/search", query)[0], 403)
         self.assertEqual(self.stub.asked, [])
 
     def test_the_search_status_stays_refused(self):
@@ -627,8 +637,9 @@ class Search(Lane):
     def test_the_macs_own_search_is_handed_lane_as_it_sent_it(self):
         self.mac("GET", "/search", "q=wiring&lane=facilitator&lane=notes,demo&section=done")
         self.page("GET", "/search", "q=wiring")
+        self.mac("GET", "/search", "q=wiring&section=bin")
         self.assertEqual(self.stub.asked, [{"q": ["wiring"], "lane": ["facilitator", "notes,demo"], "section": ["done"]},
-                                           {"q": ["wiring"]}])
+                                           {"q": ["wiring"]}, {"q": ["wiring"], "section": ["bin"]}])
         self.assertEqual(self.mac("GET", "/search", "q=x&lane=crops")[0], 200)
 
 
@@ -671,15 +682,17 @@ class SearchIndex(Lane):
                       "q=calibration&prefix=1", "q=calibration&lane=demo", "q=calibration&lane=",
                       "q=calibration+secret", "q=calibration+of+the", "q=calibration&sort=changed",
                       "q=calibration&date=message&from=2000-01-01", "q=calibration&date=changed&from=2000-01-01",
-                      "q=calibration&section=doing", "q=calibration&section=doing,docked,deferred,done,bin"):
+                      "q=calibration&section=doing", "q=calibration&section=doing,docked,deferred,done"):
             with self.subTest(query=query):
                 found, said = self.found(self.door, query)
-                self.assertTrue(set(found) <= {"m105", "m110"}, (found, said))
-                self.assertIn("m105", found)
+                self.assertEqual(found, ["m105"], said)
                 self.assertEqual({r["lane"] for r in said["results"]}, {"demo"})
                 self.assertNotIn("of the mac", json.dumps(said))
-        # the Bin is the lane's own: its card, and no other lane's
-        self.assertEqual(self.found(self.door, "q=calibration&section=bin")[0], ["m110"])
+                self.assertNotIn("went to the bin", json.dumps(said))
+        # the Bin, even the lane's own card there, is the Mac's to search
+        for query in ("q=calibration&section=bin", "q=calibration&section=doing,docked,deferred,done,bin", "section=bin"):
+            self.assertEqual(self.door("GET", "/search", query)[0], 403)
+        self.assertIn("m110", self.found(self.mac, "q=calibration&section=bin")[0])
 
     def test_a_search_with_no_words_lists_the_lanes_cards_alone(self):
         found, said = self.found(self.door, "")

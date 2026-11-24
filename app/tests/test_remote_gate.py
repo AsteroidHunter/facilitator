@@ -335,6 +335,30 @@ class Gate(unittest.TestCase):
         self.assertEqual(len(self.routes.scopes), before)
         self.assertEqual(self.outer.scopes, [])
 
+    def test_links_and_the_search_open_nothing_for_another_servers_key_or_a_forgotten_one(self):
+        crops = server._remote.mint("crops", "farm")
+        # another server's lane: its own card answers, demo's do not, and its readings are handed crops
+        self.assertTrue(self.reached("GET", "/links", "box=m5", key=crops))
+        for method, path, query in (("POST", "/link", "from=m1&to=m6"), ("POST", "/unlink", "from=m1&to=m6"),
+                                    ("POST", "/link", "from=m5&to=m1"), ("POST", "/unlink", "from=m1&to=m5"),
+                                    ("GET", "/links", "box=m1")):
+            with self.subTest(route=path, query=query):
+                self.assertEqual(call(self.gate, method, path, query, key=crops)[0], 403)
+        for path in ("/links/all", "/search"):
+            with self.subTest(route=path):
+                self.assertTrue(self.reached("GET", path, "q=mic&lane=demo", key=crops))
+                self.assertEqual(self.routes.scopes[-1]["facilitator.remote"],
+                                 {"lane": "crops", "server": "farm", "operator": True})
+        # lab forgotten: its lanes' keys open none of them
+        before = len(self.routes.scopes)
+        self.assertTrue(server._remote.forget_server("lab"))
+        for method, path, query in (("POST", "/link", "from=m1&to=m6"), ("POST", "/unlink", "from=m1&to=m6"),
+                                    ("GET", "/links", "box=m1"), ("GET", "/links/all", ""), ("GET", "/search", "q=mic")):
+            with self.subTest(route=path, forgotten=True):
+                self.assertEqual(call(self.gate, method, path, query, key=self.demo)[0], 401)
+        self.assertEqual(len(self.routes.scopes), before)
+        self.assertEqual(self.outer.scopes, [])
+
     def test_the_title_search_reaches_its_route_with_the_keys_own_lane(self):
         # the route answers the lane it is handed and nothing else, whatever
         # lane the request names (test_checked_links.py)

@@ -236,7 +236,7 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # and links two of its lane's cards and takes a link away (/link and /unlink, "link": from= and to=
 # each one card of the lane), reads one card's links (/links, by the card) and all its lane's
 # (/links/all, handed the lane), and searches its lane's cards (/search, handed the lane: the route
-# answers that lane's cards alone and refuses a lane= that names another),
+# answers that lane's cards alone and refuses a lane= that names another, and section=bin),
 # and reads its own lane's cards (/remote/cards, "cards", which the door answers itself)
 # where this Mac's reads the board's whole state, which stays refused here
 AGENT_ROUTES = {

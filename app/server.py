@@ -10298,11 +10298,16 @@ def _get_search(q: Query, _):
     if _card_search is None:
         return 503, {"error": "search is not running on this board"}
     if q.remote_lane is not None:
-        # a server's key searches its own project's cards: a lane= that names another is refused,
-        # and the search runs on that lane alone, as lane= is read (repeated or comma separated)
-        asked = [part.strip() for value in q.get("lane") or [] for part in value.split(",") if part.strip()]
-        if any(lane != q.remote_lane for lane in asked):
+        # a server's key searches its own project's cards on the board: a lane= that names another
+        # is refused, and so is section=bin, as a card in the Bin is everywhere else through the
+        # door; the search runs on that lane alone. lane= and section= are read as card_search
+        # reads them (repeated or comma separated)
+        def asked(name: str) -> list:
+            return [part.strip() for value in q.get(name) or [] for part in value.split(",") if part.strip()]
+        if any(lane != q.remote_lane for lane in asked("lane")):
             return 403, {"error": "this key is for another project"}
+        if "bin" in asked("section"):
+            return 403, {"error": "the Bin is searched on the Mac alone"}
         return _card_search.search({**q, "lane": [q.remote_lane]})
     return _card_search.search(q)
 
