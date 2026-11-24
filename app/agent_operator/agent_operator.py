@@ -884,7 +884,13 @@ def start(rec, quiet=False):
     replaced, so the board's restart, which starts the operator, brings in this
     one: at once when none of its agents is in the middle of a turn, and
     otherwise left running, with a process of its own (succeed) waiting to
-    replace it once none is, since replacing it ends its agents' turns."""
+    replace it once none is, since replacing it ends its agents' turns. A replacement
+    already waiting is ended first, so the one started now has the code on disk, not
+    the code the waiting one loaded when an earlier restart started it."""
+    waiting = holder(rec, "successor")
+    if rec.get("mac") and waiting and waiting > 0:
+        note(rec, "ending a waiting replacement (pid %d) so a fresh one starts on the current code" % waiting)
+        end(rec, waiting, "successor")
     pid = holder(rec)
     if pid and pid > 0 and rec.get("mac") and outdated(rec, pid):
         busy = [] if before_own_node(rec, pid) else at_work(rec, pid)

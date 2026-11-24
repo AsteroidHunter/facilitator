@@ -1724,6 +1724,7 @@ cli.server_process = lambda port: ((4242, "server"), None)
 cli.board_elsewhere = lambda port: None
 cli.stop_server = lambda owner, port: calls.append("restart")
 cli.port_free = lambda port: True
+cli.start_operator = lambda port: True
 cli.start_and_confirm = lambda port: (None, None)
 out = io.StringIO()
 with contextlib.redirect_stdout(out):
