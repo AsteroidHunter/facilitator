@@ -3806,7 +3806,7 @@ class Moment(unittest.TestCase):
         exact.write_text("y" * (200 * 1024))
         self.assertEqual(lanes._handoff_doc(str(exact))[1], None)
 
-    def test_no_handoff_starts_near_the_claude_plans_limit_on_the_mac(self):
+    def test_no_handoff_starts_near_the_claude_plans_limit(self):
         limits = self.root / "claude-limits.json"
         self.owner.limits_file = str(limits)
         claude = lanes.Orchestrator(self.owner, "demo", "claude", "demo-opus-20261110_000000Z", "",
@@ -3824,7 +3824,7 @@ class Moment(unittest.TestCase):
                 self.assertEqual(claude._limit_near(), near, windows)
             limits.write_text(json.dumps({"five_hour": {"used_percentage": 99, "resets_at": later}}))
             self.assertIsNone(self.mine._limit_near())      # another agent: the file is Claude's plan
-            self.owner.limits_file = None                   # a paired server writes none
+            self.owner.limits_file = None                   # an operator that names no limits file: no limit is read
             self.assertIsNone(claude._limit_near())
 
     def test_the_weekly_fable_window_counts_for_a_conversation_on_fable_alone(self):
@@ -3865,7 +3865,7 @@ class Moment(unittest.TestCase):
                                               "seven_day": {"used_percentage": 39, "resets_at": later},
                                               fable: {"used_percentage": 33, "resets_at": later}}))
                 self.assertIsNone(claude._limit_near(), word)
-            # another agent, or a paired server, reads no file
+            # another agent reads no file, and neither does a lane whose operator names none
             claude.word = "fable"
             limits.write_text(json.dumps({fable: {"used_percentage": 99, "resets_at": later}}))
             self.assertIsNone(self.mine._limit_near())

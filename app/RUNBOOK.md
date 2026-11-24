@@ -83,6 +83,7 @@ A project can live on one of the person's own servers, paired with the board by 
 - The `facilitator` command is not on the server. For the magic box, write `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py` in place of `facilitator magic` and the same words after it, for example `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py m12 image --file plot.png`. It sends them to the board with your lane's key, and the box keeps the same rules as on the Mac.
 - Never update, stop or start the server's operator yourself (`agent_operator.py update`, `stop` or `start`, or the line `facilitator remote update` prints): an update restarts the operator, which ends you and what you run, and it waits for your own turn to end. The person runs it; when they ask how, answer from `docs/servers.md`.
 - When the connection is down a call fails to connect. The card waits and so do the person's messages, which queue on the Mac: keep working, and try the call again a minute later.
+- `/limits` is the Mac's and is refused here. The operator keeps your Claude plan's numbers on this server in `~/.facilitator/operator/claude-limits.json`, from what Claude Code reports here: each window's `used_percentage`, and `resets_at` in seconds since 1970, after which the window counts as none. Read it where Delegation says to check `/limits`. Read only that file there: the folder also holds your lane's key.
 
 ## Who can reach the board
 

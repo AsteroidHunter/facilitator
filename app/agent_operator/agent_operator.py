@@ -121,7 +121,10 @@ own key (door.py, keys in lanes/ here), every answer sealed, and starts each
 agent's program itself, on the
 Node it downloaded (below) and no other. Its record is agents.json here. While
 its downloads still run no agent starts, with nothing posted; a start refused
-for want of Node starts them again. It writes no limits file.
+for want of Node starts them again. It keeps the plan limits that the Claude Code
+there reports (the account signed in on that server, which its agents spend) in
+claude-limits.json here, for this account alone, which the stops at 98 and 99
+percent of the plan read as on the Mac; pairing again starts that record afresh.
 
 On a server, the first start after pairing also downloads, in the background and
 without holding up the poll, the pinned Node 22 (fetch.install_node: only from
@@ -398,10 +401,13 @@ def server_lanes(rec):
     door = door_module.Door(rec["board"], rec["server"], files(rec)["secret"], HERE,
                             note=lambda words: note(rec, words))
     fetch_again = None if os.environ.get("FACILITATOR_TEST_NO_DOWNLOADS") else (lambda: start_downloads(rec))
-    # the operator starts the programs itself, on the downloaded Node
+    # the operator starts the programs itself, on the downloaded Node; and keeps the plan limits that the server's
+    # own Claude Code reports in claude-limits.json here (acp.write_limit), so the stops at 98 and 99 percent run
+    # here as on the Mac
     return lanes_module.Lanes(str(HERE), rec["board"], None, note=lambda words: note(rec, words), door=door,
                               node_from=str(HERE), machine=rec.get("name"), waiting=downloading,
-                              node_failed=node_failed, fetch=fetch_again)
+                              node_failed=node_failed, fetch=fetch_again,
+                              limits_file=str(HERE / "claude-limits.json"))
 
 
 def mac_lanes(rec):
