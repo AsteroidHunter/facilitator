@@ -669,8 +669,9 @@ Endpoints:
                                data/uploads/, falling back to data/uploads-old/ for
                                images saved in the repo before attachments moved out.
                                A server's agent asks with box=ID and gets the file
-                               only when that card of its own project has it in a
-                               message of the person's; any other name is 404
+                               only when a message sent on that card of its own
+                               project names it (never a reply, a note or a
+                               reminder); any other name is 404
   GET  /laneimg/<lane>/<file> -> a picture out of that lane's OWN internal folder,
                                <lane dir>/<lane id>-internal, the same rule for
                                every lane, the built-in one included. The
@@ -10919,11 +10920,13 @@ def _post_mkdir(q: Query, _text: str):
 
 
 def _card_names_upload(bid: str, fn: str) -> bool:
-    """Whether the person's own words on this card name the attachment fn, as
-    the line /uploads/NAME the pages put ahead of their words (NAME URL-quoted):
-    in a message still waiting or in a user row of the transcript, which is read
-    outside the lock as _get_thread reads it. An agent's reply, a note or a
-    reminder names none, so a file name an agent only wrote down opens nothing."""
+    """Whether a message sent on this card names the attachment fn, as the line
+    /uploads/NAME the pages put ahead of the person's words (NAME URL-quoted):
+    one still waiting or a user row of the transcript, which is read outside
+    the lock as _get_thread reads it. Those rows are the person's messages and
+    any an agent on this Mac sent there with /send, which a server's key cannot
+    call. An agent's reply, a note or a reminder names none, so a file name a
+    server's agent only wrote down opens nothing."""
     def names(text) -> bool:
         return isinstance(text, str) and any(
             word.startswith("/uploads/") and unquote(word[len("/uploads/"):]) == fn for word in text.split())
