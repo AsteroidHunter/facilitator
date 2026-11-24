@@ -15524,8 +15524,6 @@ const SETUP_MAY_CLOSE = true;
 // the failed run the person closed last (setupRun), kept in this browser's
 // localStorage for every page of the board, which hear it at once
 const SETUP_CLOSED_KEY = "setupclosed";
-// a product's name is never split over two lines: its words are held by a no-break space
-const SETUP_LABELS = { claude: "Claude\u00a0Code", codex: "Codex" };
 const SETUP_READY_MS = 1200;     // the full bar and the ready line, shown before the cover goes
 const SETUP_AGAIN_MS = 30000;    // trying again with no new run heard: the board's word as it stands then
 const SETUP_LIGHT_FROM = 0.1;    // the share from which the fill shows, wide enough for its light to be seen moving
@@ -15534,17 +15532,15 @@ const SETUP_TITLE = "The download failed";
 const SETUP_TRYING = "Trying again";
 const SETUP_WORKING = "Setting up Facilitator";
 const SETUP_READY = "Facilitator is ready";
-// why a run failed, in the person's words, {copy} being the copy that failed
+// why a run failed, in the person's words. like the line over the bar, they name
+// Facilitator and never the agent whose copy failed
 const SETUP_WHY = {
-  network: "{copy} could not be downloaded. Check that the Mac is connected to the internet, then try again.",
-  server: "{copy} could not be downloaded, because the download site did not answer properly. Try again in a few minutes.",
-  checksum: "The download of {copy} did not match its fingerprint, so none of it was kept. Try again.",
-  disk: "There is not enough free space on the Mac for {copy}. Free up some space, then try again.",
-  other: "{copy} could not be set up. Try again.",
+  network: "Part of Facilitator could not be downloaded. Check that the Mac is connected to the internet, then try again.",
+  server: "Part of Facilitator could not be downloaded, because the download site did not answer properly. Try again in a few minutes.",
+  checksum: "A download for Facilitator did not match its fingerprint, so none of it was kept. Try again.",
+  disk: "There is not enough free space on the Mac to set up Facilitator. Free up some space, then try again.",
+  other: "Facilitator could not be set up. Try again.",
 };
-
-// how a failure's box names the copy that failed, as setup's lines name it (agents.copy_of)
-function setupCopy(agent){ return "Facilitator's copy of " + (SETUP_LABELS[agent] || agent); }
 
 // which run a reading's setup is of: its number and the mark of the operator that
 // runs it, since an operator that replaced another numbers its runs from 1 again
@@ -15558,7 +15554,7 @@ function setupLive(setup){
 
 // the one line over the bar: that Facilitator is being set up, or, once all the
 // copies are there, that it is ready. it names no agent: the person has no use for the
-// name of a copy while it downloads (setupCopy names one only in a failure's box)
+// name of a copy while it downloads, nor when one fails (SETUP_WHY)
 function setupLine(setup){
   return setup.state === "ready" ? SETUP_READY : SETUP_WORKING;
 }
@@ -15575,8 +15571,7 @@ function setupFill(setup){
 
 // why a failed run stopped, in plain words
 function setupFailure(setup){
-  const words = SETUP_WHY[setup.why || "other"] || SETUP_WHY.other;
-  return words.replace("{copy}", setupCopy(setup.failed || setup.items[0].agent));
+  return SETUP_WHY[setup.why || "other"] || SETUP_WHY.other;
 }
 
 // the cover, built once into host. opts.again() asks for a failed run once more

@@ -134,7 +134,7 @@ const running = (fields: object = {}) => ({ run: 4, state: "running", now: "clau
 const ready = (run: number) => ({ run, state: "ready", now: null, items: [{ agent: "claude", state: "ready" }],
                                   done: 1000, total: 1000 });
 const failed = (fields: object = {}) => ({ ...running({ state: "failed", now: null }), failed: "claude", why: "network", ...fields });
-const NETWORK = "Facilitator's copy of Claude Code could not be downloaded. Check that the Mac is connected to the internet, then try again.";
+const NETWORK = "Part of Facilitator could not be downloaded. Check that the Mac is connected to the internet, then try again.";
 
 test("the line says Facilitator is being set up, and that it is ready, and names no agent", () => {
   const { context } = harness();
@@ -149,18 +149,20 @@ test("the line says Facilitator is being set up, and that it is ready, and names
   for (const words of [line(running()), line(ready(4))]) assert.doesNotMatch(words, /\.|…|Claude|Codex/);
 });
 
-test("a failed run says why in plain words, naming the copy that stopped", () => {
+test("a failed run says why in plain words, naming Facilitator and never the agent", () => {
   const { context } = harness();
   const failure = (why: string, agent = "claude") => plain(vm.runInContext("setupFailure", context)(failed({ failed: agent, why })));
   assert.equal(failure("network"), NETWORK);
   assert.equal(failure("server", "codex"),
-    "Facilitator's copy of Codex could not be downloaded, because the download site did not answer properly. Try again in a few minutes.");
+    "Part of Facilitator could not be downloaded, because the download site did not answer properly. Try again in a few minutes.");
   assert.equal(failure("checksum"),
-    "The download of Facilitator's copy of Claude Code did not match its fingerprint, so none of it was kept. Try again.");
+    "A download for Facilitator did not match its fingerprint, so none of it was kept. Try again.");
   assert.equal(failure("disk"),
-    "There is not enough free space on the Mac for Facilitator's copy of Claude Code. Free up some space, then try again.");
-  assert.equal(failure("other"), "Facilitator's copy of Claude Code could not be set up. Try again.");
+    "There is not enough free space on the Mac to set up Facilitator. Free up some space, then try again.");
+  assert.equal(failure("other"), "Facilitator could not be set up. Try again.");
   assert.equal(failure("anything else"), failure("other"));
+  for (const why of ["network", "server", "checksum", "disk", "other"])
+    for (const agent of ["claude", "codex"]) assert.doesNotMatch(failure(why, agent), /Claude|Codex/);
 });
 
 test("the bar fills by the bytes of every copy, and has no share while no size or no byte is known", () => {
