@@ -817,9 +817,12 @@ started or interacted, acp.py) is one too: it keeps the agent from going off and
 wound down before a handoff, and its end posts nothing itself, since its result
 comes through late work, below. A run resumed in a new conversation of the client
 (SendMessage) is told by a new call, which the client matches to the first one
-(acp.Client.set_resumed_calls, from the record), so it is tied to the card of the
-turn that carried it on, and its requests are asked there and its result posted
-there. Claude Code reports each worker a quit cut off as stopped when the
+(acp.Client.set_resumed_calls, from the record), so it keeps the card it had: a
+bring-back ties every worker the record names back to its card by its ID
+(_tie_recorded, filled into _task_cards), a card the board no longer shows
+excepted, so a worker carried on in any card's turn reports on its own card, its
+requests are asked there and its result posted there, unless the agent makes a
+call or a move first. Claude Code reports each worker a quit cut off as stopped when the
 conversation is picked up, which names a worker this client never started and
 changes nothing. When a worker ends,
 Claude Code runs a model cycle of the agent's own with no prompt open, whose
@@ -1561,6 +1564,7 @@ class Orchestrator:
         self.stopping = threading.Event()
         self._bindings = {}             # subagent key -> its _Binding: the card the agent named for it, the newest
                                         # BINDINGS_KEPT
+        self._tied_back = set()         # the IDs _tie_recorded filled into _task_cards from the record, until checked
         self._task_cards = {}           # a subagent's ID (Claude Code's task, Codex's thread) -> the card a call
                                         # tied it to, so a later run of the same subagent keeps it
         self._task_also = {}            # a subagent's ID -> the other cards it counts for besides its own, when the
@@ -1774,6 +1778,23 @@ class Orchestrator:
                 return dict(self._pending)
         return self.owner.record.get(self.lane) or {}
 
+    def _tie_recorded(self, recorded):
+        """Tie each worker the record names (not one marked gone: that conversation
+        could not be picked up) back to the card it had, by its ID, so a later run
+        of it carried on in any turn keeps that card (_named_card), as before the
+        restart. A call or a move the agent makes first still wins. The IDs
+        filled in are kept (_tied_back), so _take_up_again can drop one whose
+        card the board no longer shows."""
+        tied = {one["id"]: one["card"] for one in recorded if one.get("id") and not one.get("gone")}
+        with self._bind_lock:
+            self._task_cards.update(tied)
+            self._tied_back = set(tied)
+            while len(self._task_cards) > BINDINGS_KEPT:
+                self._task_cards.pop(next(iter(self._task_cards)))
+        if tied:
+            self.owner.note("tied %d worker(s) back to the cards the record names for them (lane %s)"
+                            % (len(tied), self.lane))
+
     def _record_own(self, **fields):
         """Record fields of this conversation's own, kept for it alone while it
         has not answered after a start from a handoff (_keep_back), with their
@@ -1867,8 +1888,9 @@ class Orchestrator:
         # with its ID (_take_up_again), but for the workers of the card a crash hands straight back, whose
         # message names them
         crashed = self._crash.get("card") if self._crash is not None else None
-        self._cut_off_workers = [one for one in _merged_workers(entry.get("cut_off_workers"), entry.get("workers"))
-                                 if one["card"] != crashed]
+        recorded = _merged_workers(entry.get("cut_off_workers"), entry.get("workers"))
+        self._cut_off_workers = [one for one in recorded if one["card"] != crashed]
+        self._tie_recorded(recorded)
         refused = self._come_back(table, entry, top)
         if refused is None and self.stopping.is_set():
             refused = Refusal("the operator ended first")
@@ -1882,8 +1904,9 @@ class Orchestrator:
         self._record_own(cut_off_workers=[dict(one) for one in self._cut_off_workers], workers=[])
         # a worker carried on in this conversation starts a run of its own, named by the call that carries it on,
         # while its steps still name the call that first started it, which the record kept
-        self.client.set_resumed_calls({one["id"]: one["call"] for one in self._cut_off_workers
-                                       if isinstance(one.get("id"), str) and isinstance(one.get("call"), str)})
+        self.client.set_resumed_calls({one["id"]: one["call"] for one in recorded
+                                       if not one.get("gone") and isinstance(one.get("id"), str)
+                                       and isinstance(one.get("call"), str)})
         self._name_old(entry)
         if entry.get("introduced") is False:
             # the conversation never got as far as its first card: what the agent is goes with it
@@ -2272,6 +2295,11 @@ class Orchestrator:
                 fails += 1
         else:
             return
+        # a card the board no longer shows takes no worker back: it falls to the card of the turn it is carried on in
+        with self._bind_lock:
+            for task in [t for t in self._tied_back if self._task_cards.get(t) not in titles]:
+                self._task_cards.pop(task, None)
+            self._tied_back = set()
         by_card, gone = {}, {}
         for one in self._cut_off_workers:
             (gone if one.get("gone") else by_card).setdefault(one["card"], []).append(one)

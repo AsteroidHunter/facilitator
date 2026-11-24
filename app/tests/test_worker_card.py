@@ -1308,6 +1308,85 @@ class Operator(unittest.TestCase):
         self.assertTrue(until(lambda: (self.entry(lane) or {}).get("workers") == [], 10), self.entry(lane))
         self.assertFalse([n for n in again.notes if "could not ask the board" in n], again.notes)
 
+    def carried_elsewhere(self, name, two=False):
+        """A lane with workers beta (and gamma, when two) started for other cards, then the operator restarted so
+        the message that tells of them carries none on. (Lanes, lane, the cards they are for, their record entries)"""
+        mine, lane, folder = self.started(name)
+        other = self.answered(lane, "Other")
+        self.worker_for(lane, "beta", other)
+        entries = [{"card": other, "name": "beta", "id": "a1", "call": "toolu_w1"}]
+        cards_for = [other]
+        if two:
+            third = self.answered(lane, "Third")
+            self.worker_for(lane, "gamma", third)
+            entries.append({"card": third, "name": "gamma", "id": "a2", "call": "toolu_w2"})
+            cards_for.append(third)
+        self.assertTrue(until(lambda: len((self.entry(lane) or {}).get("workers") or []) == len(entries), 10),
+                        self.entry(lane))
+        again = self.restarted(mine, FAKE_ACP_CARRY_ONLY_CARDS="1")
+        for card, entry in zip(cards_for, entries):
+            self.assertTrue(until(lambda: cards.workers_cut_off_text(card, [entry], "fake") in self.prompts_seen(), 30),
+                            self.prompts_seen()[-3:])
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("working") == [], 30), self.entry(lane))
+        return again, lane, cards_for, entries
+
+    def test_a_worker_carried_on_in_another_cards_turn_after_a_restart_keeps_its_recorded_card(self):
+        # the record names the card of each worker, and the restart ties it back, so a worker the agent carries on in
+        # the turn of some other card (not the message that told of it) still reports on its own card
+        again, lane, [other], [beta] = self.carried_elsewhere("elsewhere")
+        asked = self.say(lane, "Elsewhere", "carry this on\n- beta (agent ID a1)")
+        self.assertTrue(self.reply_of(asked, 60))
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [(other, "beta")], 20), self.workers_kept(lane))
+        self.end("beta", text="Beta finished after the quit.")
+        self.rows_are(other, ["ECHO: a plain question", "Beta finished after the quit."], 40)
+        self.assertNotIn("Beta finished after the quit.", self.rows(asked))
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("workers") == [], 10), self.entry(lane))
+        self.assertTrue([n for n in again.notes if "tied 1 worker(s) back to the cards the record names" in n],
+                        again.notes)
+
+    def test_workers_carried_on_in_one_turn_after_a_restart_each_keep_their_own_card(self):
+        # two workers for two cards carried on by the one message (a folded turn takes one card): each keeps its own
+        again, lane, [one, two], [beta, gamma] = self.carried_elsewhere("together", two=True)
+        asked = self.say(lane, "Together", "carry both on\n- beta (agent ID a1)\n- gamma (agent ID a2)")
+        self.assertTrue(self.reply_of(asked, 60))
+        self.assertTrue(until(lambda: sorted(self.workers_kept(lane)) == sorted([(one, "beta"), (two, "gamma")]), 20),
+                        self.workers_kept(lane))
+        self.end("beta", text="Beta is done.")
+        self.end("gamma", text="Gamma is done.")
+        self.rows_are(one, ["ECHO: a plain question", "Beta is done."], 40)
+        self.rows_are(two, ["ECHO: a plain question", "Gamma is done."], 40)
+
+    def test_a_recorded_card_the_board_no_longer_shows_falls_back_to_the_turn_it_is_carried_on_in(self):
+        mine, lane, folder = self.started("binned")
+        other = self.answered(lane, "Other")
+        self.worker_for(lane, "beta", other)
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [(other, "beta")], 10), self.workers_kept(lane))
+        self.assertEqual(self.board.call("POST", "/bin?box=" + other, "", page=True)[0], 200)
+        again = self.restarted(mine, FAKE_ACP_CARRY_ONLY_CARDS="1")
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("working") == [], 30), self.entry(lane))
+        asked = self.say(lane, "Fallback", "carry this on\n- beta (agent ID a1)")
+        self.assertTrue(self.reply_of(asked, 60))
+        self.assertTrue(until(lambda: self.workers_kept(lane) == [(asked, "beta")], 20), self.workers_kept(lane))
+
+    def test_a_crashed_cards_worker_is_matched_to_its_first_call_after_the_crash(self):
+        # the record names the crashed card's workers too: a run of one carried on after the crash hand-over, whose
+        # steps still name the call that first started it, is found by that call (acp.Client.set_resumed_calls)
+        once = self.root / ("crashed-%d" % Operator.count)
+        calls = []
+        real = acp.Client.set_resumed_calls
+
+        def seen(client, found):
+            calls.append(dict(found or {}))
+            return real(client, found)
+        with mock.patch.object(acp.Client, "set_resumed_calls", seen):
+            mine, lane, _ = self.started("crashcalls", FAKE_ACP_CRASH="1", FAKE_ACP_CRASH_ONCE=str(once),
+                                         FAKE_ACP_CRASH_SUBAGENT="1")
+            card = self.board.new_card(lane, "Breaks once")
+            self.board.say(card, "please crash here for card " + card)
+            self.assertTrue(until(lambda: [p for p in self.prompts_seen() if p.startswith("Card %s: Breaks once" % card)
+                                           and "because the agent's program stopped" in p], 60), self.prompts_seen()[-3:])
+            self.assertTrue(until(lambda: {"asub1": "sub1"} in calls, 20), calls)
+
     def test_a_crash_names_only_the_subagents_of_its_own_card(self):
         # the agent's program stops on a card while a worker it tied to another card runs: the card handed straight
         # back does not name that worker, which is told of on its own card once the agent is back

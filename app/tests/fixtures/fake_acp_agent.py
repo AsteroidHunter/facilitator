@@ -1639,8 +1639,19 @@ def main():
                 wind_down(ident, text)
                 continue
             if os.environ.get("FAKE_ACP_WORKERS") and "(agent ID " in text:
-                carried = carry_on(text)
-                if text.startswith("This message is from Facilitator's operator"):
+                only_cards = os.environ.get("FAKE_ACP_CARRY_ONLY_CARDS") == "1"
+                restart_message = text.startswith("This message is from Facilitator's operator")
+                # FAKE_ACP_CARRY_ONLY_CARDS: the message that tells of the cut-off workers carries none on; a card's
+                # text that lists "- NAME (agent ID aN)" does, so a worker is carried on in another card's turn
+                carried = [] if only_cards and restart_message else carry_on(text)
+                if only_cards and restart_message:
+                    update({"sessionUpdate": "agent_message_chunk", "messageId": "co%d" % COUNT_TASKS[0],
+                            "content": {"type": "text", "text": "Not carrying on yet."}})
+                    update(usage(1234))
+                    turn_result()
+                    reply(ident, {"stopReason": "end_turn"})
+                    continue
+                if restart_message:
                     # the message with no card attached: the turn ends here, after FAKE_ACP_CARRY_SECONDS
                     time.sleep(float(os.environ.get("FAKE_ACP_CARRY_SECONDS") or 0))
                     update({"sessionUpdate": "agent_message_chunk", "messageId": "co%d" % COUNT_TASKS[0],
