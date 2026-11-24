@@ -1,11 +1,12 @@
-"""A settled question card (server.py: _post_settle) waits on nobody, so the board's
-other readers of "waiting on the person" agree without being taught about it:
+"""A settled card (server.py: _post_settle) waits on nobody, so the board's other
+readers of "waiting on the person" agree without being taught about it:
 
-  push       a phone is not woken for a card settled before the push went out, and still
+  push       a phone is not woken for a card settled after its turn went out, and still
              is for any other card that turned to the person
-  turn       the card is at rest with the ball on the agent's side, so the sound a rule
-             asks for at the person's turn is not rung at once on it (_sound_turn_now)
-             and the ready-to-test flag is refused on it (_await_reader_test)
+  turn       the card is at rest with the ball on the agent's side, so the
+             ready-to-test flag is refused on it (_await_reader_test); a settled card
+             whose answer is in still counts for the sound a rule asks for at the
+             person's turn (_sound_turn_now, _answer_in), one that rested before does not
   ends       the person's message, a reply and Done pop the mark where each sets the state
              itself, and /unsettle restores the card as it stood
 
@@ -106,7 +107,8 @@ class Settled(unittest.TestCase):
         card = self.card("m2")
         self.assertEqual((card["state"], card["ball"]), ("rest", "me"))
         self.assertEqual(S._shown(card), "queued", "grey on every page")
-        self.assertFalse(S._sound_turn_now(card), "a sound waiting for the person's turn does not ring at once")
+        self.assertTrue(S._sound_turn_now(card), "the answer is in: a sound a rule left rings at once")
+        self.assertTrue(S._answer_in(card))
         self.assertFalse(S._await_reader_test(card))
         self.assertEqual(S._settled_reading(card), {"settled": card["settled"]["ts"]})
         self.assertEqual(S._settled_reading(self.card("m3")), {})
@@ -126,7 +128,7 @@ class Settled(unittest.TestCase):
             self.assertEqual(len(checks), 1, "an ordinary card is pushed as it was")
             self.call("POST", "/settle", "box=m2&agent=claude")
             S._push_turn("m2")
-            self.assertEqual(len(checks), 1, "a settled card sends nothing")
+            self.assertEqual(len(checks), 1, "a card settled after its turn sends nothing")
             self.call("POST", "/unsettle", "box=m2&agent=claude")
             S._push_turn("m2")
             self.assertEqual(len(checks), 2, "a card the person has to answer again is pushed")
@@ -145,6 +147,10 @@ class Settled(unittest.TestCase):
         self.call("POST", "/unsettle", "box=m2&agent=claude")
         card = self.card("m2")
         self.assertEqual((card["state"], card["ball"]), ("rest", "me"), "it was not the person's turn before")
+        # one that rested before it was settled has no answer in: nothing rings at once on it
+        self.call("POST", "/settle", "box=m2&agent=claude")
+        self.assertFalse(S._sound_turn_now(self.card("m2")))
+        self.assertFalse(S._answer_in(self.card("m2")))
 
     def test_the_marks_end_where_the_state_is_set(self):
         for how in ("send", "reply", "done"):

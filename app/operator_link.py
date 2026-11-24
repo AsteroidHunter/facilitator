@@ -194,7 +194,8 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
                            ("POST", "/worker-card/take"), ("POST", "/live-work")})
 
 # what an agent on a server may ask with its lane's key, and how the lane it
-# names is read: from project=, from the card box= names, or the key's own lane
+# names is read: from project=, from the card box= names, from the two cards a
+# link joins ("link", from= and to=), or the key's own lane
 # ("own", which the route is handed with the lane and answers for that lane
 # alone: /titles, the lane's titles).
 # /note and /progress only answer that they were removed and change nothing;
@@ -234,8 +235,20 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # is what keeps them green (/live-work, by project=),
 # and tags its lane's cards and reads the tags in use there (/tag and /untag, by the card;
 # /tags and /tags/cards, by project=),
-# and marks one of its lane's question cards settled once the person has answered it
-# (/settle and /unsettle, by the card),
+# and marks one of its lane's cards settled once its last reply leaves the person
+# nothing to do there (/settle and /unsettle, by the card; a reply it posts itself
+# carries settle=1, which /reply's query passes through whole),
+# and puts one of its lane's cards in Done, Docked or Closed as on this Mac, where
+# a green card holds the move until its green ends (/done, /dock and /close, by the card),
+# and sets and reads a card's branch and status (/props, by the card) and reads its
+# earlier messages (/thread, by the card),
+# and links two of its lane's cards and takes a link away (/link and /unlink, "link": from= and to=
+# each one card of the lane), reads one card's links (/links, by the card) and all its lane's
+# (/links/all, handed the lane), and searches its lane's cards (/search, handed the lane: the route
+# answers that lane's cards alone and refuses a lane= that names another, and section=bin),
+# and opens a file the person attached to one of its lane's cards (GET /uploads/NAME, by the
+# card: the address names the file and no card, so the door takes the prefix and the board
+# serves the file only when that card's own messages name it),
 # and reads its own lane's cards (/remote/cards, "cards", which the door answers itself)
 # where this Mac's reads the board's whole state, which stays refused here
 AGENT_ROUTES = {
@@ -263,6 +276,10 @@ AGENT_ROUTES = {
     ("POST", "/rule/pause"): "box", ("POST", "/rule/resume"): "box", ("POST", "/rule/edit"): "box",
     ("POST", "/rule/snooze"): "box", ("GET", "/rules/all"): "project", ("GET", "/rules/history"): "own",
     ("GET", "/rules/events"): "own",
+    ("POST", "/done"): "box", ("POST", "/dock"): "box", ("POST", "/close"): "box",
+    ("GET", "/props"): "box", ("POST", "/props"): "box", ("GET", "/thread"): "box",
+    ("POST", "/link"): "link", ("POST", "/unlink"): "link", ("GET", "/links"): "box",
+    ("GET", "/links/all"): "own", ("GET", "/search"): "own",
     ("GET", "/titles"): "own", ("GET", "/remote/cards"): "cards",
 }
 # the door's own routes, which the gate answers itself
@@ -1782,6 +1799,9 @@ def _json(raw):
 
 
 REFUSAL_WINDOW = 5.0     # seconds: one refusal line per reason and route per window
+# a file served by its name, GET /uploads/NAME, which AGENT_ROUTES cannot list (its keys are
+# exact paths): it takes the box rule, and a line names it by this prefix alone
+FILE_ROUTE = "/uploads/"
 
 
 async def serve_poll(scope, receive, send, poll, unknown: str, proven=None, extra=None, screen=None,
@@ -1858,8 +1878,8 @@ class RemoteGate:
         try:
             now = time.monotonic()
             # a route outside the door's own is named as other, so nothing the
-            # request made up reaches the file
-            route = route if route in KNOWN_ROUTES else "other"
+            # request made up reaches the file, and a file's name never does
+            route = FILE_ROUTE if route.startswith(FILE_ROUTE) else route if route in KNOWN_ROUTES else "other"
             name = reason + " " + route
             window = self._noted.get(name)
             if window is not None and now - window[0] < REFUSAL_WINDOW:
@@ -1948,6 +1968,8 @@ class RemoteGate:
             return
         lane, sid = held
         rule = AGENT_ROUTES.get((method, path))
+        if rule is None and method == "GET" and path.startswith(FILE_ROUTE):
+            rule = "box"   # an attachment, by the card whose messages name it
         if rule is None:
             self._refuse_note(path, "route")
             await _reply(send, 403, {"error": "an agent on a server may not use this"})
@@ -1966,6 +1988,12 @@ class RemoteGate:
             ok = True   # the route reads the lane it is handed and nothing else
         elif rule == "project":
             ok = query.get("project") == [lane]
+        elif rule == "link":
+            # a link joins two cards: from= and to= each once, each a card of the key's lane
+            ends = [query.get(name) or [] for name in ("from", "to")]
+            ok = all(len(end) == 1 for end in ends)
+            if ok:
+                ok = [await self._in_thread(self.board.box_lane, end[0]) for end in ends] == [lane, lane]
         else:
             boxes = query.get("box") or []
             ok = len(boxes) == 1 and await self._in_thread(self.board.box_lane, boxes[0]) == lane
