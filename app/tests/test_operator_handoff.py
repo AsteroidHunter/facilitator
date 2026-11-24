@@ -1935,6 +1935,8 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.posts(), posts)
         self.assertTrue(any("started the conversation of lane %s right after its handoff" % lane in n
                             for n in mine.notes), mine.notes)
+        self.assertTrue(any("not from a card" in p and str(note) in p and "/worker-card" in p
+                            for p in self.prompts_sent()), self.prompts_sent()[-3:])
 
     @staticmethod
     def gone(pgid):
