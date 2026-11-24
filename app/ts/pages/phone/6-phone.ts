@@ -4904,13 +4904,15 @@ function downRetry(line: Element, ask: () => Promise<boolean>): DownRetry{
    answered with a 403, which no route of the board gives a reading: what refused
    it is not known, and nothing the person can do is known to help, so it says
    only that, and goes on trying). A screen that waits on the person or the
-   connection, and not on a count, has no count and no spinner (.still). Lines that
-   wait end with "…" and no full stop. */
+   connection, and not on a count, has no count and no spinner (.still). A line
+   that waits with nothing moving beside it ends with a space and "..." (the one line
+   of "phone"), and one with a count or a spinner beside it ends with no dots, and
+   none ends with a full stop. */
 function downWords(screen: Element, mode: string){
   const again = "Trying again";
   const words: Record<string, string[]> = {
     board: ["Your board isn't answering", again],
-    phone: ["Your phone is offline", "Waiting for a connection …"],
+    phone: ["Your phone is offline", "Waiting for a connection ..."],
     page: ["This page didn't start", again],
     signin: ["This phone needs to sign in again", "Close the app and open it again"],
     refused: ["This phone's request was refused", again],

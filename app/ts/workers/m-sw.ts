@@ -68,12 +68,12 @@ const LOOPBACK_HOST = /^(localhost|127\.[\d.]+|\[::1\])$/;
    bundle arrives with the cache name above. */
 const VENDORED = "/cm-markdown.js";
 /* The web fonts the white screen below is set in: the board's font sheet and the
-   two files of it the screen draws its words and its spinner from (IBM Plex Sans
-   400 and IBM Plex Mono 500, latin). They are kept on the same terms as the
+   two files of it the screen draws its words and its spinner from (IBM Plex Mono 400
+   and 500, latin). They are kept on the same terms as the
    editor, because that screen is shown exactly when the Mac cannot be reached,
    and a sheet asked of the Mac then would leave the words in the fallback face.
    A changed font arrives with the cache name above. */
-const FONTS = ["/fonts/board.css", "/fonts/ibm-plex-sans-latin.woff2", "/fonts/ibm-plex-mono-500-latin.woff2"];
+const FONTS = ["/fonts/board.css", "/fonts/ibm-plex-mono-400-latin.woff2", "/fonts/ibm-plex-mono-500-latin.woff2"];
 
 /* A record of each push, and of each tap on a notification, kept in the
    worker's own database because the board may be out of reach when one happens
@@ -139,7 +139,7 @@ const DOWN_PAGE = `<!doctype html>
   #serverdown{
     display:none; position:fixed; left:0; right:0; top:0; height:var(--screen-h, var(--root-h)); z-index:50;
     align-items:center; justify-content:center; padding:0 24px;
-    background:#FFFFFF; color:var(--ink); font:400 17px/1.4 var(--sans); text-align:center;
+    background:#FFFFFF; color:var(--ink); font:400 17px/1.4 var(--mono); text-align:center;
     -webkit-user-select:none; user-select:none;
   }
   body.down #serverdown{display:flex}
@@ -452,13 +452,15 @@ function downRetry(line: DownRetryLine, ask: () => Promise<boolean>){
    answered with a 403, which no route of the board gives a reading: what refused
    it is not known, and nothing the person can do is known to help, so it says
    only that, and goes on trying). A screen that waits on the person or the
-   connection, and not on a count, has no count and no spinner (.still). Lines that
-   wait end with "…" and no full stop. */
+   connection, and not on a count, has no count and no spinner (.still). A line
+   that waits with nothing moving beside it ends with a space and "..." (the one line
+   of "phone"), and one with a count or a spinner beside it ends with no dots, and
+   none ends with a full stop. */
 function downWords(screen: DownScreen, mode: string){
   const again = "Trying again";
   const words: Record<string, string[]> = {
     board: ["Your board isn't answering", again],
-    phone: ["Your phone is offline", "Waiting for a connection …"],
+    phone: ["Your phone is offline", "Waiting for a connection ..."],
     page: ["This page didn't start", again],
     signin: ["This phone needs to sign in again", "Close the app and open it again"],
     refused: ["This phone's request was refused", again],

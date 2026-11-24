@@ -449,7 +449,7 @@ async function open(opts?: LinkGraphOptions){
   S.ui!.page.focus({ preventScroll: true });
   paintControls();
   size();
-  say("Reading the links…", "");
+  say("Reading the links ...", "");
   let answer: AllLinksAnswer | null = null;
   try {
     const r = await (S.opts.fetch || fetch)("/links/all", { cache: "no-store" });

@@ -19,9 +19,9 @@ const vm: typeof import("node:vm") = require("node:vm");
 const ROOT = path.resolve(__dirname, "..");
 const BOARD = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const LOGIC = fs.readFileSync(path.join(ROOT, "card-logic.js"), "utf8");
-const AWAY = ["Your board isn't answering", "Trying again …"];
-const RESTART = ["Your board is restarting …", "Back in a moment"];
-const UPDATED = ["Facilitator was updated.", "Reloading …"];
+const AWAY = ["Your board isn't answering", "Trying again"];
+const RESTART = ["Your board is restarting", "Back in a moment"];
+const UPDATED = ["Facilitator was updated.", "Reloading"];
 
 function between(text: string, from: string, to: string){
   const a = text.indexOf(from), b = text.indexOf(to, a + from.length);

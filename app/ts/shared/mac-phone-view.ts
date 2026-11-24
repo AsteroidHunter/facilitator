@@ -96,7 +96,7 @@
       // the view turned off while its page reloaded itself: the Mac, which holds the words, comes back
       if (target === active) { if (reloading && !target) show(false); note(""); return; }
       if (!child) {
-        note(failed ? "Phone view could not load. Reload to try again." : reloading ? "" : "Loading phone view…");
+        note(failed ? "Phone view could not load. Reload to try again." : reloading ? "" : "Loading phone view ...");
         if (!failed) schedule();
         return;
       }
@@ -106,7 +106,7 @@
         schedule(); return;
       }
       const snapshot = from.capture();
-      if (!into.ready(snapshot)) { note(reloading ? "" : "Waiting for the board before switching views…"); schedule(); return; }
+      if (!into.ready(snapshot)) { note(reloading ? "" : "Waiting for the board before switching views ..."); schedule(); return; }
       transferring = true;
       try {
         from.prepare?.();

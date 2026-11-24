@@ -1909,6 +1909,9 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 .su-veil .su-work{align-items:center; gap:18px; width:min(480px, calc(100vw - 120px))}
 .su-veil .su-work .up-bar{width:100%}
 .su-words{display:block; max-width:100%; text-align:center; text-wrap:balance; overflow-wrap:break-word}
+/* the line of the first setup is in the board's mono, as a screen that shows while the board loads;
+   the move into the app (.am-veil) has the same class and keeps the board's plain face */
+#setupcover .su-words{font-family:var(--mono)}
 .su-veil.full .up-fill{transition:none}
 /* the bar is never still while the work goes on (fillTo in setupView). with a share
    to show it is filled to it, and a light runs along what is filled for as long as
@@ -2012,6 +2015,9 @@ html.app-link-policy .cardmd video, html.app-link-policy .cardmd audio{-webkit-t
 #restarting .ic, #restarting .cardspin{position:absolute; right:100%; top:.225em; width:1em; height:1em; margin-right:.4em}
 #restarting .ic svg{display:block; width:100%; height:100%}
 #restarting .cardspin{--cardspin-s:1em; transition:none}
+/* the words of every one of its screens but the update's are in the board's mono: only the face
+   changes, the size, ink and place stay (restartCover puts .mono on for them) */
+#restarting.mono{font-family:var(--mono)}
 @media (prefers-reduced-motion: reduce){
   #restarting, #restarting.on, #restarting .say, #restarting.said .say{transition:none !important}
 }

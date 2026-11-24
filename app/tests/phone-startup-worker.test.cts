@@ -112,7 +112,7 @@ before(async () => {
   }
   // the font files the worker keeps for its white screen
   await mkdir(path.join(fixtureDir, "fonts"));
-  for (const name of ["board.css", "ibm-plex-sans-latin.woff2", "ibm-plex-mono-500-latin.woff2"]) {
+  for (const name of ["board.css", "ibm-plex-mono-400-latin.woff2", "ibm-plex-mono-500-latin.woff2"]) {
     await copyFile(path.join(ROOT, "fonts", name), path.join(fixtureDir, "fonts", name));
   }
   await writeFile(path.join(dataOf(fixtureDir), "seed.json"), JSON.stringify({
@@ -221,7 +221,7 @@ test("the worker keeps static assets but no page or reading of the board", async
                         // the editor the composer's typed formatting is drawn with
                         "/cm-markdown.js",
                         // the web fonts the white screen is set in
-                        "/fonts/board.css", "/fonts/ibm-plex-sans-latin.woff2", "/fonts/ibm-plex-mono-500-latin.woff2"]) {
+                        "/fonts/board.css", "/fonts/ibm-plex-mono-400-latin.woff2", "/fonts/ibm-plex-mono-500-latin.woff2"]) {
       assert.ok(paths.includes(want), "the worker did not keep " + want + ": " + paths);
     }
     // THE PAGE'S CODE IS NEVER KEPT. No copy of it exists to be served in place
