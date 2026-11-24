@@ -650,49 +650,56 @@ const WORDS_TODAY: [string, string, string][] = [
   [".fp-c .fp-rn", "16px", "1"], [".fp-c .fp-spin", "15px", "1"], [".fp-c .fp-err", "13px", "1.35"], [".fp-c .fp-open", "16px", "1"],
 ];
 // the sheet's words as the browser would work them out with the Text size at ts: --ts is the number on the root, 1 when
-// the page has none. the wait sign's glyph is the one size the Text size does not move
-function sheetWords(ts: number){
+// the page has none. the phone's drop writes --ts again on its frame (.fp-c), so a rule that is the drop's own, or, with
+// drop set, any rule that reaches an element inside it, is worked out with that number and not the root's. with drop set
+// the Mac panel's own rules (.fp-a) are left out. the wait sign's glyph is the one size the Text size does not move
+const DROP_OWN = /^\.fp-c(?![\w-])/, PANEL_OWN = /^\.fp-a(?![\w-])/;
+function sheetWords(ts: number, drop = false){
   const rules = SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
   const round = (n: number) => Math.round(n * 1000) / 1000;
   const named = /\.fp-c\{[^}]*--fp-fs:([^;]+);/.exec(rules)![1];
-  const len = (v: string): string => {
-    if (v === "var(--fp-fs)") return len(named);
+  const pinned = Number(/\.fp-c\{[^}]*--ts:([\d.]+);/.exec(rules)![1]);
+  const len = (v: string, k: number): string => {
+    if (v === "var(--fp-fs)") return len(named, k);
     const t = /^calc\(([\d.]+)px \* var\(--ts, 1\)\)$/.exec(v);
-    if (t) return round(Number(t[1]) * ts) + "px";
+    if (t) return round(Number(t[1]) * k) + "px";
     assert.match(v, /^[\d.]+(px)?$/, "a length the test cannot work out: " + v);
     return v;
   };
   const words: [string, string, string][] = [];
   for (const m of rules.matchAll(/([^{}]+)\{([^}]*)\}/g)){
     const sel = m[1].trim().replace(/\s+/g, " ");
+    if (drop && PANEL_OWN.test(sel)) continue;
+    const k = DROP_OWN.test(sel) || drop ? pinned : ts;
     for (const f of m[2].matchAll(/(?:^|[;{\s])font:\s*([^;]+)/g)){
       if (f[1].trim() === "inherit") continue;
       const r = /^(?:\d{3}\s+)?(calc\([^)]*\)\)?|[\d.]+px|var\(--fp-fs\))(?:\/(calc\([^)]*\)\)?|[\d.]+px|[\d.]+))?\s+var\(--(?:sans|inter|mono)\)$/.exec(f[1].trim());
       assert.ok(r, sel + ": a font the test cannot read: " + f[1]);
-      words.push([sel, len(r[1]), r[2] ? len(r[2]) : ""]);
+      words.push([sel, len(r[1], k), r[2] ? len(r[2], k) : ""]);
     }
     if (/\.fp-(dt|ct|c-d|c-c)$/.test(sel)){
       const w = /(?:^|[;{\s])width:(calc\([^)]*\)\)?|\d+px)/.exec(m[2]);
-      if (w) words.push([sel, "width", len(w[1])]);
+      if (w) words.push([sel, "width", len(w[1], k)]);
     }
   }
   return words;
 }
+// today's words grown by k, the wait sign's glyph left alone (it is a mark, no words)
+const grown = (words: [string, string, string][], k: (sel: string) => number) => words.map(([sel, size, line]): [string, string, string] => {
+  const grow = (v: string) => /px$/.test(v) ? Math.round(parseFloat(v) * k(sel) * 1000) / 1000 + "px" : v;
+  return /spin$/.test(sel) ? [sel, size, line] : [sel, grow(size), grow(line)];
+});
 
 // the board's Text size (Settings, Appearance) is --ts on the root, 0.85 to 1.3 and 1 by default. every size of the
-// picker's words is its pixels times it: at 1 the picker is as it was, and at a larger size every word, its line and the
-// columns that hold dates and counts grow by that much and nothing else does
-test("the picker's words follow the Text size: today's at the default, and in step with it at the smallest and the largest", () => {
-  const same = sheetWords(1);
-  assert.deepEqual(same, WORDS_TODAY, "at the default Text size nothing is different from what the picker had");
-  for (const ts of [0.85, 0.9, 0.95, 1.1, 1.2, 1.3]){
+// picker's words is its pixels times it: at 1 the Mac panel is as it was, and at another size every word, its line and the
+// columns that hold dates and counts grow by that much and nothing else does. the phone's drop is the exception, and the
+// next test holds it
+test("the picker's words follow the Text size: today's at the default, and in step with it at the smallest and the largest, but on the phone's drop", () => {
+  const dropK = Number(/\.fp-c\{[^}]*--ts:([\d.]+);/.exec(SHEET.replace(/\/\*[\s\S]*?\*\//g, ""))![1]);
+  for (const ts of [0.85, 0.9, 0.95, 1, 1.1, 1.2, 1.3]){
     const got = sheetWords(ts);
-    const want = WORDS_TODAY.map(([sel, size, line]): [string, string, string] => {
-      const grow = (v: string) => /px$/.test(v) ? Math.round(parseFloat(v) * ts * 1000) / 1000 + "px" : v;
-      if (/spin$/.test(sel)) return [sel, size, line];       // the wait sign's glyph is a mark, no words
-      return [sel, grow(size), grow(line)];
-    });
-    assert.deepEqual(got, want, "at " + ts + " every size of words is today's times " + ts);
+    const want = grown(WORDS_TODAY, sel => DROP_OWN.test(sel) ? dropK : ts);
+    assert.deepEqual(got, want, "at " + ts + " every size of words but the drop's is today's times " + ts);
   }
   // nothing but words and the columns that hold them reads --ts: no height, padding, icon or bar
   const rules = SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -704,6 +711,31 @@ test("the picker's words follow the Text size: today's at the default, and in st
   // the script sets no size of words of its own, and a cut name is measured in the size it is drawn in
   assert.doesNotMatch(CODE, /style\.fontSize|style\.font\b|setProperty\("font/);
   assert.match(CODE, /s\.fontSize/);
+});
+
+// the phone's drop holds its words at the size the Text size's second stop gives, whatever the setting is: its frame
+// writes --ts again, once, as that stop's scale, and the words in it, which read --ts, take it from there. the one
+// frame of the Mac panel and the one of the drop are told apart by the script by the kind the page opens it with
+test("the phone's drop holds every word at the Text size's second stop, whatever the Text size is; the Mac panel follows it", () => {
+  const rules = SHEET.replace(/\/\*[\s\S]*?\*\//g, "");
+  const logic = readFileSync(path.join(root, "card-logic.js"), "utf8");
+  const stops: number[] = JSON.parse(/const TEXT_SIZE_STOPS = (\[[^\]]*\]);/.exec(logic)![1]);
+  assert.deepEqual(stops.slice(0, 3), [0.85, 0.9, 0.95]);
+  // --ts is written once in the sheet, on the drop's frame, as the second stop's scale, and not on the Mac panel's
+  const writes = [...rules.matchAll(/([^{}]+)\{([^}]*)\}/g)].flatMap(m => [...(";" + m[2]).matchAll(/[;\s]--ts:\s*([^;}]+)/g)].map(w => [m[1].trim(), Number(w[1])]));
+  assert.deepEqual(writes, [[".fp-c", stops[1]]], "the one place the sheet writes --ts");
+  assert.doesNotMatch(rules.replace(/\.fp-c\{[^}]*\}/, ""), /--ts:/, "no other rule writes --ts");
+  assert.match(CODE, /picker\.kind === "drop" \? "fp-c" : "qn-glass fp-a"/, "the frame's class follows the kind, the phone's drop alone is .fp-c");
+  assert.equal((CODE.match(/"fp-c"/g) || []).length, 1, "nothing else puts the drop's class on an element");
+  // so at each of the seven stops, every size of words the drop reaches is today's times the second stop's scale
+  const dropToday = WORDS_TODAY.filter(([sel]) => !PANEL_OWN.test(sel));
+  const held = grown(dropToday, () => stops[1]);
+  for (const ts of stops) assert.deepEqual(sheetWords(ts, true), held, "at the Text size " + ts + " the drop's words are today's times " + stops[1]);
+  // and the drop's frame, rows, bars and foot keep the sizes they had: the pin reads nowhere but in words
+  assert.match(rules, /\.fp-c\{--ts:\.9; --fp-rad:16px; --fp-rowh:48px; --fp-fs:calc\(16px \* var\(--ts, 1\)\); --fp-pad:16px; --fp-toph:56px; --fp-footh:69px;/);
+  // the Mac panel (.fp-a) is not the drop's: its words go on following the Text size at the largest
+  assert.deepEqual(sheetWords(1.3).filter(([sel]) => PANEL_OWN.test(sel)).map(w => w[1]),
+    grown(WORDS_TODAY.filter(([sel]) => PANEL_OWN.test(sel)), () => 1.3).map(w => w[1]));
 });
 
 test("the drop draws none of what the mock took out: no title, Cancel, Opens line, places row, dot or bare count", async () => {
