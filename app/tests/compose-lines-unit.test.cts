@@ -212,10 +212,11 @@ test("the card typing boxes show it and take a new one on a send, the onboarding
   assert.equal(index.match(/placeholder: \(\) => composeLine\(b\.id\)/g)!.length, 2);
   assert.equal(phone.match(/ta\.placeholder = composeLine\(b\.id\);/g)!.length, 1);
   assert.equal(phone.match(/placeholder: \(\) => composeLine\(b\.id\)/g)!.length, 1);
-  // a send takes the next line: the large card, the small card, the phone. each has two sends, the one
-  // that goes at the press and the one that waits for the last spoken words (d874008b)
-  assert.equal(index.match(/composeTurn\(/g)!.length, 4);
-  assert.equal(phone.match(/composeTurn\(/g)!.length, 2);
+  // a send takes the next line: the large card, the small card, the phone. each has three sends, the one
+  // that goes at the press, the one that waits for the last spoken words (d874008b) and the one that
+  // waits behind a send still uploading its files (59fd4840, e684f972)
+  assert.equal(index.match(/composeTurn\(/g)!.length, 6);
+  assert.equal(phone.match(/composeTurn\(/g)!.length, 3);
   // a reading of the board drops the entries of cards that are gone
   assert.equal(index.match(/composeKeep\(onBoard\)/g)!.length, 1);
   assert.equal(phone.match(/composeKeep\(onBoard\)/g)!.length, 1);

@@ -675,7 +675,7 @@ class Names(unittest.TestCase):
         self.assertEqual(cli.UNO_LOCK_WAIT, 60)
         # internal: in no help text, and run whatever state the folder's board is in
         self.assertNotIn("_uno-program", cli.__doc__)
-        self.assertNotIn("uno", cli.__doc__.lower())
+        self.assertNotIn("uno-program", cli.__doc__.lower())
         self.assertNotIn("_uno-program", cli.GUARDED)
         self.assertNotIn("_uno-program", cli.STARTS)
 

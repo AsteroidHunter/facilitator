@@ -52,12 +52,12 @@ before(async () => {
       // these cases are about lean reads, not the typing hold
       // (typing-hold.test.cjs), so a message sent here is free to go out at once
       ["TYPING_HOLD = 3.5", "TYPING_HOLD = 0.0"],
-      [`            box["title"] = _entered_title(box.get("project", "facilitator"), text)\n        _log("title", bid, box["title"])`,
+      [`            box["title"] = _entered_title(box.get("project", "facilitator"), text)\n        _op_here()\n`,
        `            box["title"] = _entered_title(box.get("project", "facilitator"), text)\n` +
        `        if box["title"] == "Moved to the end":\n` +
        `            _state["boxes"].remove(box)\n` +
        `            _state["boxes"].append(box)\n` +
-       `        _log("title", bid, box["title"])`],
+       `        _op_here()\n`],
       // the last field of a card as the phone reads it (_phone_box), and the closing of its dict
       [`        "testing": bool(b.get("testing", False)),\n    }\n`,
        `        "testing": bool(b.get("testing", False)),\n` +
@@ -213,6 +213,7 @@ function page({ legacy = false, patches = [], idb }: { legacy?: boolean; patches
     location: { origin: "http://phone.test" }, ...(idb ? { indexedDB: idb.indexedDB } : {}),
     tracePhone: () => ({}), endPhoneTrace(){}, noteDoing(){}, askIds: () => [], reconcileOps(){},
     validateProjects(){}, holdFlags: state => state, apply(){ applied++; }, renderTickets(){ drawn++; }, syncSelectedHistory(){},
+    withStands: (boxes: unknown[]) => boxes,   // no new card waits for the board here, so a reading's cards are drawn as they come (new-card-instant.test.cts)
     startupTrouble(){}, startupAnswered(){}, startupRendered: async () => {}, pageMended(){}, wakeOps(){},
     cardsMoving: () => false, stampText: () => "",
     remoteFaded: () => false, showRemoteFade(){},   // a server's projects fade while its link is down; none is here
@@ -532,7 +533,7 @@ test("a reading that keeps arriving is waited for, and one that stops is given u
 });
 
 // where a sent message stands with the agent (pendingStates) moves on its own:
-// the ack changes nothing else on the card, and /fresh folds a message into a
+// the ack also turns the card green (its state, greenTs and writing), and /fresh folds a message into a
 // confirmed claim the same way. Each is a save, so the revision moves, and the
 // card's fingerprint is of everything the phone is sent, those states included,
 // so the lean reading brings the card. Walked here through a whole claim with
@@ -565,7 +566,8 @@ test("a message's delivery state alone reaches the phone in a lean reading", asy
     token = got.ack;
   }, ["sent"]);
   const acked = await step("the claim confirmed", () => post(`/ack?project=facilitator&token=${token}`), ["delivered"]);
-  assert.deepEqual(acked, ["pendingStates"], "the ack moved more than the message's state, so this is not the state alone");
+  // the claim paints the card green only at the ack, in the same save as its message turns delivered (_claim_paints, server.py)
+  assert.deepEqual([...acked].sort(), ["greenTs", "pendingStates", "state", "writing"], "the ack moved more than the message's state and the card's green");
   // a page that last read before the hand-over takes the hand-over and the ack in one reading
   const caught = await late.read();
   assert.equal(caught.lean, true);

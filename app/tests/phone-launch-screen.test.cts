@@ -340,9 +340,11 @@ test("the board page loads the same painter, keeps no copy of its own and still 
     assert.equal(new RegExp(`function ${name}\\(`).test(page), false, `the board page keeps its own ${name}`);
   }
   assert.doesNotMatch(page, /const SPLASH_/);
-  const boot = page.indexOf("loadOps();\ndrawCreatePending();\npoll();\n");
+  // the kept operations are read back, then the first reading is asked for (other start-up lines sit between)
+  const loaded = page.indexOf("\nloadOps();\n");
+  const boot = page.indexOf("\ndrawCreatePending();\npoll();\n", loaded);
   const call = page.indexOf('if (typeof installStartupImage === "function") installStartupImage(SPLASH_LOGO);');
-  assert.ok(boot > 0 && call > boot, "the picture is no longer painted after the first reading is asked for");
+  assert.ok(loaded > 0 && boot > loaded && call > boot, "the picture is no longer painted after the first reading is asked for");
   // the numbers the startup suite pins for the board page, from the shared file
   const painter = await painterIn({ ua: IPHONE });
   const g = painter.run("splashLayout({ screenW: 390, screenH: 844, dpr: 3, logoAspect: 60 / 90 })");

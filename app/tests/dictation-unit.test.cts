@@ -4164,6 +4164,7 @@ function phoneSender(box: any, page: any, compose: any, over: any = {}) {
     wholeFunction(LOGIC, "function wordsHeldMessage(") + wholeFunction(LOGIC, "function sectionShown(") +
     wholeFunction(PHONE_PAGE, "function speechHeard(") + wholeFunction(PHONE_PAGE, "function saveOps(") +
     wholeFunction(PHONE_PAGE, "function loadOps(") + wholeFunction(PHONE_PAGE, "function mintOp(") +
+    wholeFunction(PHONE_PAGE, "function stepPick(") +
     // the page's sending loop, called for the lane as the page does, and written down
     wholeFunction(PHONE_PAGE, "function runOps(").replace("function runOps(", "function loopOps(") +
     "function runOps(lane){ note('run ' + lane); loopOps(lane); }\n" +
@@ -5950,7 +5951,7 @@ async function phoneTry(sent: any) {
     drawOpState() {}, tracePhone: () => null, endPhoneTrace() {}, macHost: false, OP_TRY_MS: 1000,
     AbortSignal, fetch: async (url: string) => { posted.push(url); return { ok: false, status: 500 }; },
   });
-  vm.runInContext(wholeFunction(PHONE_PAGE, "async function tryOp("), ctx);
+  vm.runInContext(wholeFunction(PHONE_PAGE, "function stepPick(") + wholeFunction(PHONE_PAGE, "async function tryOp("), ctx);
   op.state = "pending";
   op.tries = 0;
   assert.equal(await ctx.tryOp(op), "retry");

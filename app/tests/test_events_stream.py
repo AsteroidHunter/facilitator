@@ -90,7 +90,7 @@ DESK_CARD = {
               "ball", "docked", "parked", "dockedTs", "parkedTs", "doneTs", "ts", "context", "project", "pending",
               "pendingTexts", "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingStates", "notedTexts", "ws",
               "task", "worktree", "agentTs", "agent", "agentShown", "replyKind", "replyId", "replyTs", "answered", "seen", "turnTs",
-              "engine", "writing", "state", "greenTs", "testing", "queuePos", "magic", "asks", "replyRefs"},
+              "engine", "writing", "state", "greenTs", "testing", "pinnedTs", "queuePos", "magic", "asks", "replyRefs"},
     "swept": {"bg"},
 }
 PHONE_READING = {
@@ -98,7 +98,7 @@ PHONE_READING = {
     "marked": {"version", "page", "live", "speech"},
     "clock": {"now"},
     "run": {"incidentSchema"},
-    "frame": {"changed", "epoch", "delta", "count", "gone", "after", "ids"},
+    "frame": {"changed", "epoch", "delta", "count", "gone", "after", "ids", "orderMark"},
 }
 # the downloads the agents wait on, as a reading carries them while the Mac's operator has some
 SETUP = {"by": "a1b2c3d4", "run": 1, "state": "running", "now": "claude",
@@ -109,7 +109,7 @@ PHONE_CARD = {
               "dockedTs", "parked", "ts", "project", "parkedTs", "doneTs", "pending", "pendingTexts",
               "pendingStamps", "pendingOps", "pendingBy", "pendingVia", "pendingStates", "notedTexts", "agentTs", "agent",
               "agentShown", "seen", "turnTs", "replyKind", "replyId", "replyTs", "answered", "writing", "state", "greenTs", "magic",
-              "testing", "queuePos", "asks", "replyRefs"},
+              "testing", "pinnedTs", "queuePos", "asks", "replyRefs"},
     "swept": {"bg"},
 }
 

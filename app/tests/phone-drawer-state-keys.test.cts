@@ -53,7 +53,7 @@ function phone({ menu = 'tickets', section = 'todo', bucket = 'meta' }: { menu?:
   const state = { menu };
   const ctx = vm.createContext({
     Date, console, setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
-    document: { body, querySelector: (): { querySelectorAll: (s: string) => object[] } => ({ querySelectorAll: s => (s === '.trow' ? rows : []) }) },
+    document: { body, getElementById: () => null, querySelector: (): { querySelectorAll: (s: string) => object[] } => ({ querySelectorAll: s => (s === '.trow' ? rows : []) }) },
     localStorage: { getItem: () => null, setItem() {} },
     window: {}, matchMedia: () => ({ matches: false }),
     tickets: 'tickets', homeOpen: false, phoneDeveloperMode: false,

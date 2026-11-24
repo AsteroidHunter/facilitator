@@ -71,7 +71,7 @@ function fixture() {
     closeProjects: () => calls.push("close-projects"),
     dropResponseScroll: () => calls.push("stop-scroll"),
     unselectShown: () => calls.push("unselect"),
-    homeShow: () => calls.push("home-show"), renderTabs() {}, brandStart() {}, homeMake() {}, homeWarm() {}, homePause() {}, squidHome() {},
+    homeShow: () => calls.push("home-show"), renderTabs() {}, brandStart() {}, homeMake() {}, homeWarm() {}, homePause() {}, squidHome() {}, squidAway() {},
     paintViewTabs() {}, poolOf: () => [], viewFilterFor: () => true, syncSentView: () => null, releaseHeldOrder() {},
     paintPhonePane: () => { calls.push("paint-tickets"); return false; }, syncSpinner() {},
     tikTravelIntent: null, tikShownView: "todo", curView: () => "todo", moveTicketSheet() {},
@@ -126,7 +126,8 @@ test("the plus is switched off on Home with the ticket and makes no card there",
   f.run(between("function createCard(e){", "// older replies:"));
   Object.assign(f.context, { validProjects: new Set(["project"]),
     mintOp: () => { f.calls.push("mint"); return { id: "op" }; }, catchTitle: () => f.calls.push("catch-title"),
-    createDiagnostics: { clear() {}, set() {} }, drawCreatePending() {}, runOps() {} });
+    createDiagnostics: { clear() {}, set() {} }, drawCreatePending() {}, runOps() {},
+    standBox: (op: { id: string }) => ({ id: "p~" + op.id }), handMadeNote() {}, laneOf: () => "create:op", closeDrawer: () => f.calls.push("close-list") });
   f.home(); f.calls.length = 0;
   assert.equal(f.nodes.tikadd.attributes["aria-disabled"], "true");
   f.run("createCard()");
@@ -136,7 +137,7 @@ test("the plus is switched off on Home with the ticket and makes no card there",
   f.run("setHome(false)");
   assert.equal(f.nodes.tikadd.attributes["aria-disabled"], "false");
   f.run("createCard()");
-  assert.deepEqual(f.calls, ["mint", "catch-title"], "a project's plus still makes a card");
+  assert.deepEqual(f.calls, ["mint", "catch-title", "close-list"], "a project's plus still makes a card, opened with the list put away");
 });
 
 test("a load straight onto Home draws the two buttons off with no fade, and a switch eases them", () => {

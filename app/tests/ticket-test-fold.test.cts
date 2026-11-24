@@ -278,9 +278,9 @@ const PAINT: Record<string, (pool: Partial<BoardBox>[]) => FakeElement[]> = {
   "the desktop board": pool => {
     const paint = new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "clockText", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt", "questionRows", "questionNode",
-      "agentShown", `${functionSource(SURFACES["the desktop board"].html, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
+      "agentShown", "settledShown", `${functionSource(SURFACES["the desktop board"].html, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
     )(DateStub, queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], CLOCK_TEXT, () => "todo", "none", null, testReady, appendOmniRowArt,
-      sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
+      sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown);
     const pane = new FakeElement("div");
     paint(pane, pool, "todo", { agents: {} }, "lane");
     return pane.children;
@@ -288,9 +288,9 @@ const PAINT: Record<string, (pool: Partial<BoardBox>[]) => FakeElement[]> = {
   "the phone": pool => {
     const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "clockText", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace", "questionRows", "questionNode",
-      "agentShown", `${functionSource(SURFACES["the phone"].html, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
+      "agentShown", "settledShown", `${functionSource(SURFACES["the phone"].html, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
     )(queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], CLOCK_TEXT, "none", testReady, appendOmniRowArt, sandbox.omniRowFace,
-      sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
+      sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown);
     const pane = new FakeElement("div");
     paint(pane, pool, "todo", { agents: {} }, noop);
     return pane.children;

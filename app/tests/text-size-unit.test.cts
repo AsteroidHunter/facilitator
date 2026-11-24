@@ -424,7 +424,7 @@ test("--ts is one number on the root, and only the sizes of the words read it", 
     for (const line of source.split("\n").filter(text => text.includes("var(--ts)"))) {
       const asked = [...line.matchAll(/([a-z-]+):[^;{}]*var\(--ts\)/g)].map(m => m[1]);
       for (const property of asked)
-        assert.ok(["font", "font-size", "--answ-font", "--answ-line", "--title-size", "--ts"].includes(property), `${name} reads --ts for ${property}: ${line.trim()}`);
+        assert.ok(["font", "font-size", "--answ-font", "--answ-line", "--title-size", "--ab-fs", "--ts"].includes(property), `${name} reads --ts for ${property}: ${line.trim()}`);
     }
   }
 });

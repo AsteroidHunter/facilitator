@@ -792,6 +792,9 @@ class Operator(unittest.TestCase):
             def follow_folders(self, folders):
                 pass
 
+            def live_resend(self):   # once connected, the loop has every lane's work list told again (818a59ad)
+                pass
+
             def want(self, lanes_):
                 self.wanted.append(lanes_)
 

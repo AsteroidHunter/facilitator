@@ -418,7 +418,8 @@ test("the rail's rules add no accent, no purple and no text", () => {
   const tokens = read("card-tokens.css");
   const from = tokens.indexOf("/* ---- the files picked for the next message");
   assert.ok(from > 0, "the rail's rules stand under their own heading");
-  const rules = tokens.slice(from);
+  const to = tokens.indexOf("/* ---- ", from + 1);   // the next section's heading, or the file's end
+  const rules = tokens.slice(from, to > 0 ? to : undefined);
   assert.ok(!/--accent/.test(rules), "no --accent");
   // every literal colour is a warm grey, white or the dark of the card's ink: none has green below both red and blue
   const colours = [...rules.matchAll(/#([0-9a-f]{6}|[0-9a-f]{3})\b/gi)].map(m => {

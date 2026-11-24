@@ -58,6 +58,9 @@ function fixture(mode: string, extra: DockedReplyKeysCard[] = []) {
     paintPinStrip: () => null, paintPhoneStrip: () => ({ held: new Set<string>(), spin: false, glide: null }),
     // the far rows' marks (6-phone.ts) are the page's own and are not under test here: none are made
     farStride: 0, markAllFarRows() {}, measureFarRowsLater() {},
+    // the phone list's frame (6-phone.ts, const tickets): never drawer-settled here, so a pass reads no
+    // row places and plays no glide (paneMoves, paneTops, paneGlide are painting and are not run)
+    tickets: node(),
     // The page's real renderTickets supplies each section's ordered pool.
     // Only row painting is doubled; drawerRows reads these through the DOM.
     paintPhonePane(pane: DockedReplyKeysNode, pool: DockedReplyKeysCard[]) {
