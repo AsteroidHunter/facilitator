@@ -128,9 +128,9 @@ function desktop() {
   const paint = new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
     "spinGlyph", "clockText", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
     "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
-    "agentShown", `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
+    "agentShown", "settledShown", `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
   )(Date, queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, () => "todo", "none", null, testReady,
-    appendOmniRowArt, noop, noop, noop, questionRows, questionNode, sandbox.agentShown);
+    appendOmniRowArt, noop, noop, noop, questionRows, questionNode, sandbox.agentShown, sandbox.settledShown);
   const pane = new Node("div");
   return { pane, paint: (pool: Pool, view = "todo") => paint(pane, pool, view, { agents: {} }, "lane") };
 }
@@ -138,9 +138,9 @@ function phone() {
   const paint = new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
     "spinGlyph", "clockText", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
     "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen", "questionRows", "questionNode",
-    "agentShown", `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
+    "agentShown", "settledShown", `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
   )(queueState, cardState, h, {}, shortAge, ticketTs, () => SPIN[0], CLOCK_TEXT, "none", testReady, appendOmniRowArt, omniRowFace,
-    noop, noop, noop, noop, false, noop, () => false, questionRows, questionNode, sandbox.agentShown);
+    noop, noop, noop, noop, false, noop, () => false, questionRows, questionNode, sandbox.agentShown, sandbox.settledShown);
   const pane = new Node("div");
   return { pane, paint: (pool: Pool, view = "todo") => paint(pane, pool, view, { agents: {} }, noop) };
 }

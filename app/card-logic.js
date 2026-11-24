@@ -2062,6 +2062,11 @@ function cardState(b){
 // nulled in the copy so cardState recomputes from the flags instead of handing
 // back the server's "parked" when we peel the park off
 function queueState(b){ return b.parked ? cardState({ ...b, parked: false, state: null }) : cardState(b); }
+// a card its agent has marked settled (its last reply leaves the reader nothing to do there, server.py
+// "settled cards"): the board ships the mark as settled on a card that reads grey. every page
+// reads it through here: the ticket is white and short, the card sorts in its own run of Doing
+// (legacyDoingOrder), and its unread mark follows the reply as any card's does
+function settledShown(b){ return !!b && !!b.settled && queueState(b) === "queued"; }
 // The visible number a row shows before its title. Cards keep their internal
 // ids for routing and never renumber from list position: an m-prefixed id (a
 // card made on the board) shows its digits, an already-numeric seeded id shows
@@ -3352,8 +3357,11 @@ function poolOf(state, real = false){
 // Doing below and the order of the question cards under a card (sortedPool) read it
 function legacyDoingOrder(a, b, newest){
   // an untouched new card stays on top; the first send drops it into the
-  // waiting group; anything green (in progress) sinks below all of that
-  const g = x => ({ "new": 0, yours: 1, queued: 2, working: 3, done: 4 })[queueState(x)];
+  // waiting group; the grey cards come next, then the settled ones together as
+  // one run (their agent has marked that they need nothing of the reader), and
+  // anything green (in progress) sinks below all of that
+  const g = x => settledShown(x) ? 3 :
+    ({ "new": 0, yours: 1, queued: 2, working: 4, done: 5 })[queueState(x)];
   if (g(a) !== g(b)) return g(a) - g(b);
   if (g(a) === 0) return (b.ts || 0) - (a.ts || 0);   // newest created on top
   // the waiting group is a queue: oldest turn first, so old turns do not go
@@ -3363,15 +3371,16 @@ function legacyDoingOrder(a, b, newest){
   // turns only this comparison over: the jump does not read it, and the other
   // sections reach here with newest false, so they keep their fallback order
   if (g(a) === 1) return newest ? waitingSince(b) - waitingSince(a) : waitingSince(a) - waitingSince(b);
-  return (b.ts || 0) - (a.ts || 0);                    // queued and working: newest first
+  return (b.ts || 0) - (a.ts || 0);                    // queued, settled and working: newest first
 }
 // the order the board's record gives, narrowed to the page's own scope (poolScope),
 // which leaves the order of the cards it keeps as it was: Doing runs new cards, then
 // each card with a question card waiting on the reader, its question cards under it, then the
-// waiting group and the rest as they stood, a card whose questions are all answered or
-// settled (its agent has marked them as needing nothing of the reader, so they read as at rest,
-// grey, and wait on nobody) standing among them with its question cards under it, and a
-// green one at the foot of Doing as any green card is. held: the
+// waiting group, the grey cards, the settled cards together as one run (their agent has
+// marked that they need nothing of the reader, so they read as at rest and wait on nobody) and the
+// green ones at the foot as any green card is. A card whose questions are all answered or
+// settled stands where it sorts with its question cards under it; a settled card with a
+// green question card under it, work still going on there, stands with the green cards. held: the
 // cards that sort in Doing as they stood when they were sent on, each by its
 // copy from that moment, while the rest sort as they are
 function sortedPool(state, held = null){
@@ -3413,7 +3422,17 @@ function sortedPool(state, held = null){
   const groups = doing.filter(b => !kids.has(b.id)).map(b => [b, ...(under.get(b.id) || [])]);
   const rising = groups.filter(g => g.slice(1).some(waits))
     .sort((x, y) => legacyDoingOrder(sortAs(x[1]), sortAs(y[1]), newest));
-  const stay = groups.filter(g => !rising.includes(g));
+  // a settled card with a green question card under it stands as a green card does: work is still
+  // going on under it. the groups that stay stand in their order again by their card, that one read
+  // as green; every other group keeps the place it had
+  const working = (g) => settledShown(sortAs(g[0])) && g.slice(1).some(k => queueState(sortAs(k)) === "working");
+  const stood = (g) => {
+    if (!working(g)) return sortAs(g[0]);
+    const green = { ...sortAs(g[0]), state: "working" };
+    delete green.settled;
+    return green;
+  };
+  const stay = groups.filter(g => !rising.includes(g)).sort((x, y) => legacyDoingOrder(stood(x), stood(y), newest));
   const fresh = (g) => queueState(sortAs(g[0])) === "new";
   return [...stay.filter(fresh).flat(), ...rising.flat(), ...stay.filter(g => !fresh(g)).flat(), ...sorted.slice(end)];
 }
@@ -3747,12 +3766,13 @@ function readOnArrival(el, b, inUse){
 // does this lane still hold a reply the reader has not opened? this is the left
 // list's own seen test, card by card, so the tab and the row can never
 // disagree about what unread means: the agent has answered, the ball is with
-// the reader, nothing of the reader's is still queued behind it, and the reader has not opened the
-// card since that answer landed. cardState keeps done and deferred cards out,
-// so a lane the reader has finished with never asks again
+// the reader (or the card is settled: its agent has marked the reply as needing nothing of the reader,
+// but it is as new to the reader as any reply), nothing of the reader's is still queued behind it, and
+// the reader has not opened the card since that answer landed. cardState keeps done and deferred
+// cards out, so a lane the reader has finished with never asks again
 function laneUnread(state, project){
   return !!state && state.boxes.some(b =>
-    b.project === project && b.id !== "q" && cardState(b) === "yours" &&
+    b.project === project && b.id !== "q" && (cardState(b) === "yours" || (!!b.settled && cardState(b) === "queued")) &&
     (seenReplies[b.id] || 0) < (b.replies || 0));
 }
 
@@ -10133,7 +10153,7 @@ function holdSendsPass(state, asked){
     if (hold.grey){
       b.state = "queued";
       b.ball = "me";
-      delete b.settled;   // the reader's words end a question card's settled mark, as the board's send does
+      delete b.settled;   // the reader's words end a settled mark, as the board's send does
       if (!(b.pending > 0)) b.pending = 1;   // the board counts the message it is holding for the agent
       b.ts = Math.max(b.ts || 0, hold.stamp);   // and stamps the card with the moment of the send
     }

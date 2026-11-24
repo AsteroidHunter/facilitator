@@ -105,8 +105,8 @@ interface BoardBox {
   replyRefs?: CardRefs;
   // the open question the card asks about another card, only on a card that has one
   asks?: CardAsks;
-  // when the lane's agent marked the question card settled (the person's answer is in and
-  // nothing is left for them to do), only on a card that is (_settled_reading)
+  // when the lane's agent marked the card settled (its last reply leaves the person nothing to
+  // do there), only on a card that is (_settled_reading)
   settled?: number;
   // where a reply that says a failure failed, and the raw error (_reply_report_reading)
   replyReport?: { step: string; error: string };
@@ -406,8 +406,8 @@ interface PhoneBox {
   replyRefs?: CardRefs;
   // the open question the card asks about another card, only on a card that has one
   asks?: CardAsks;
-  // when the lane's agent marked the question card settled (the person's answer is in and
-  // nothing is left for them to do), only on a card that is (_settled_reading)
+  // when the lane's agent marked the card settled (its last reply leaves the person nothing to
+  // do there), only on a card that is (_settled_reading)
   settled?: number;
   // where a reply that says a failure failed, and the raw error (_reply_report_reading)
   replyReport?: { step: string; error: string };

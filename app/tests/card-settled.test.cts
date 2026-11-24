@@ -1,11 +1,13 @@
-// Settled question cards, over real HTTP on a copied board: the lane's agent marks a question card
-// (one an agent's reply made with "asks for:: [[W]]") settled once the person's answer is in, wherever
-// they gave it. A settled card is at rest, so the board's own state (grey, the ball with the agent)
+// Settled cards, over real HTTP on a copied board: the lane's agent marks a card settled when its last
+// reply leaves the person nothing to do there (a question card, once the person's answer is in, wherever
+// they gave it). A settled card is at rest, so the board's own state (grey, the ball with the agent)
 // says it is nobody's turn, and both readings and /props carry settled on it. Only the lane's agent
-// settles, only a question card that waits on the person; the person's next words, any reply on the card
-// and Done end the mark; /unsettle gives the card back as it was; an operation id replays.
+// settles, and any card it has answered that waits on the person, in Doing, Docked or Deferred; the
+// person's next words, any reply without its own mark and Done end the mark; /unsettle gives the card
+// back as it was; an operation id replays. A call made while the card is held by the agent's turn is held
+// on the card and lands with the reply (settle_after); settle=1 on a reply settles it as it lands.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
-const { readFile }: typeof import("node:fs/promises") = require("node:fs/promises");
+const { readFile, writeFile }: typeof import("node:fs/promises") = require("node:fs/promises");
 const { after, before, test }: typeof import("node:test") = require("node:test");
 const path: typeof import("node:path") = require("node:path");
 const { startBoard }: import("./board-fixture.cts").Api = require("./board-fixture.cts");
@@ -22,8 +24,17 @@ const SEED = { title: "settled question cards", items: [
 const WIDGET_PAGE = "<!doctype html><p>a widget</p><script>facilitator.ready()</script>";
 const NAME = "claude-opus-5-5-xhigh-irm-22-2";
 
+// a message sent here is free to go out at once: these cases are about the mark, not the typing hold
+async function noTypingHold({ app }: BoardFixtureFolders) {
+  const file = path.join(app, "server.py");
+  const source = await readFile(file, "utf8");
+  const patched = source.replace("TYPING_HOLD = 3.5", "TYPING_HOLD = 0.0");
+  assert.notEqual(patched, source, "test server typing hold was not patched");
+  await writeFile(file, patched);
+}
+
 let board: BoardFixture;
-before(async () => { board = await startBoard({ seed: SEED }); });
+before(async () => { board = await startBoard({ seed: SEED, prepare: noTypingHold }); });
 after(async () => { if (board) await board.stop(); });
 
 // the person's own page, as Chrome sends its requests
@@ -128,7 +139,7 @@ test("a question card already settled is left as it stands, and /unsettle gives 
   assert.equal((await rows("unsettle")).filter(x => x.box === q).length, 1);
 });
 
-test("only the lane's agent settles, and only a question card that waits on the person", async () => {
+test("only the lane's agent settles, and only a card that waits on the person", async () => {
   const { w, q } = await pair("c");
   // a page, or the person, is not an agent
   const byPage = await page("POST", `/settle?box=${q}`);
@@ -137,12 +148,14 @@ test("only the lane's agent settles, and only a question card that waits on the 
   // no card, an unknown card
   assert.equal((await agent("POST", "/settle")).status, 400);
   assert.equal((await agent("POST", "/settle?box=nope")).status, 400);
-  // the working card is no question card
+  // the working card is green: the mark is held on it until its work ends, and a card nobody has answered is refused
   const plain = await settle(w);
-  assert.equal(plain.status, 409, JSON.stringify(plain.body));
-  assert.match(plain.body.error, /not a question card/);
+  assert.equal(plain.status, 200, JSON.stringify(plain.body));
+  assert.equal(plain.body.settled, "held");
+  assert.match(plain.body.note, /when its work ends/);
+  assert.equal((await agent("POST", `/unsettle?box=${w}&agent=${NAME}`)).body.settled, false, "taken back");
   const idle = await make("Settle: an ordinary card");
-  assert.match((await settle(idle)).body.error, /not a question card/);
+  assert.match((await settle(idle)).body.error, /nobody has answered/);
   // a card of another project, named by project= and by the agent that is not its lane's
   const other = await pair("other", "pastureland");
   const wrongProject = await settle(other.q, "&project=facilitator");
@@ -161,15 +174,16 @@ test("only the lane's agent settles, and only a question card that waits on the 
   const waiting = await settle(typed.q);
   assert.equal(waiting.status, 409, JSON.stringify(waiting.body));
   assert.match(waiting.body.error, /does not wait on the person/);
-  // a question card the agent is working on
+  // a question card the agent is working on: held, not refused
   const busy = await pair("busy");
   await mustAgent(`/working?box=${busy.q}&v=1`);
-  assert.equal((await settle(busy.q)).status, 409);
+  assert.equal((await settle(busy.q)).body.settled, "held");
+  await agent("POST", `/unsettle?box=${busy.q}&agent=${NAME}`);
   // a card in Done
   const closed = await pair("closed");
   await mustPage(`/done?box=${closed.q}`);
   assert.equal((await settle(closed.q)).status, 409);
-  assert.equal((await rows("settle")).filter(x => [w, idle, typed.q, busy.q, closed.q].includes(x.box)).length, 0, "no row for a refusal");
+  assert.equal((await rows("settle")).filter(x => [idle, typed.q, closed.q].includes(x.box)).length, 0, "no row for a refusal");
 });
 
 test("the person's next message, a reply on the card and Done each end the mark", async () => {
@@ -270,4 +284,192 @@ test("a settled card outlasts a restart, and a mark left on a card that has move
   assert.equal(left!.state, "yours", "yellow, as the board has it");
   assert.ok(!("settled" in left!), "a mark does not count while the card is not at rest");
   assert.equal((await props(stale.q)).settled, null);
+});
+
+// ---- a card of any kind, and the mark held for the reply that ends the turn ------------------------------
+// these run on the other lane, whose agent no other test here leaves a message waiting for
+const LANE = "pastureland";
+// the person writes on the card and the lane's agent takes it, confirmed: the claim is held
+async function claim(id: string) {
+  await mustPage(`/send?box=${id}`, "Invented message for the agent.");
+  const got = (await agent("GET", `/wait?project=${LANE}&timeout=3&agent=${NAME}`)).body;
+  assert.equal(got.box, id, JSON.stringify(got));
+  await mustAgent(`/ack?project=${LANE}&token=${got.ack}`);
+  return got;
+}
+// the agent takes whatever waits on the lane and answers it, so no test leaves words for the next one's claim
+async function drain() {
+  for (let i = 0; i < 4; i++) {
+    const got = (await agent("GET", `/wait?project=${LANE}&timeout=0.3&agent=${NAME}`)).body;
+    if (!got.box) return;
+    await mustAgent(`/ack?project=${LANE}&token=${got.ack}`);
+    assert.equal((await replyOn(got.box)).status, 200);
+  }
+}
+const replyOn = (id: string, extra = "", words = "Invented answer.") => agent("POST", `/reply?box=${id}&agent=${NAME}${extra}`, words);
+// an ordinary card the agent has answered: yellow, and waiting on the person
+async function answered(title: string) {
+  const id = await make(title, LANE);
+  await claim(id);
+  assert.equal((await replyOn(id)).status, 200);
+  assert.equal((await cardOf(id))!.state, "yours");
+  return id;
+}
+
+test("any card the agent has answered is settled, in Doing, Docked and Deferred, and an unanswered one is refused", async () => {
+  const doing = await answered("Settle any: doing");
+  const first = await settle(doing, `&project=${LANE}`);
+  assert.deepEqual([first.status, first.body.settled], [200, true], JSON.stringify(first.body));
+  for (const route of ["/state", "/m/state"]) {
+    const card = await cardOf(doing, route);
+    assert.equal(card!.settled, first.body.ts, `${route}: settled`);
+    assert.equal(card!.state, "queued");
+    assert.equal(card!.ball, "me");
+  }
+  assert.deepEqual((await props(doing)).settled, { ts: first.body.ts, agent: NAME });
+  assert.equal((await storedCard(doing)).settled?.was, "yours");
+  // the person's next words end it, as they end a question card's
+  await mustPage(`/send?box=${doing}`, "and the date?");
+  assert.ok(!("settled" in (await cardOf(doing))!));
+  await drain();
+  // docked and deferred
+  for (const [move, what] of [["/dock", "docked"], ["/park", "deferred"]] as const) {
+    const id = await answered(`Settle any: ${what}`);
+    assert.equal((await page("POST", `${move}?box=${id}`)).status, 200);
+    const got = await settle(id, `&project=${LANE}`);
+    assert.deepEqual([got.status, got.body.settled], [200, true], `${what}: ${JSON.stringify(got.body)}`);
+    assert.ok((await cardOf(id))!.settled, `${what}: the reading carries it`);
+  }
+  // a card nobody has answered, one with its ready-to-test corner up, one with words waiting, one in Done
+  const fresh = await make("Settle any: nobody answered", LANE);
+  assert.match((await settle(fresh, `&project=${LANE}`)).body.error, /nobody has answered/);
+  const testing = await answered("Settle any: test corner");
+  assert.equal((await agent("POST", `/testing?box=${testing}&v=1`)).status, 200);
+  const corner = await settle(testing, `&project=${LANE}`);
+  assert.equal(corner.status, 409, JSON.stringify(corner.body));
+  assert.match(corner.body.error, /ready-to-test corner is up/);
+  await mustAgent(`/testing?box=${testing}&v=0`);
+  assert.equal((await settle(testing, `&project=${LANE}`)).status, 200, "settled once the corner is down");
+  const words = await answered("Settle any: words waiting");
+  await mustPage(`/send?box=${words}`, "one more thing");
+  assert.match((await settle(words, `&project=${LANE}`)).body.error, /does not wait on the person/);
+  await drain();
+  const closed = await answered("Settle any: done");
+  await mustPage(`/done?box=${closed}`);
+  assert.match((await settle(closed, `&project=${LANE}`)).body.error, /is done/);
+});
+
+test("a mark held during the turn lands with the reply the claim answers, and the person's words or a reply that needs the reader end it", async () => {
+  const held = await make("Held: lands", LANE);
+  await claim(held);
+  const hold = await settle(held, `&project=${LANE}`);
+  assert.deepEqual([hold.status, hold.body.settled], [200, "held"], JSON.stringify(hold.body));
+  assert.match(hold.body.note, /when your answer is posted/);
+  assert.ok(!("settled" in (await cardOf(held))!), "nothing shows before the reply");
+  assert.equal((await storedCard(held) as { settle_after?: { agent: string } }).settle_after?.agent, NAME, "saved with the card");
+  assert.equal((await settle(held, `&project=${LANE}`)).body.unchanged, true, "asking again changes nothing");
+  const landed = await replyOn(held);
+  assert.deepEqual([landed.status, landed.body.settled], [200, true], JSON.stringify(landed.body));
+  let card = await cardOf(held);
+  assert.deepEqual([card!.state, card!.ball], ["queued", "me"]);
+  assert.ok(card!.settled, "the reply landed settled");
+  const stored = await storedCard(held) as { settle_after?: unknown; settled?: { was: string } };
+  assert.ok(!("settle_after" in stored), "the hold is spent");
+  assert.equal(stored.settled?.was, "yours");
+  assert.ok((await rows("settle")).filter(x => x.box === held).length >= 2, "a row for the hold and one for the landing");
+
+  // the reader's words end a held mark: the reply lands yellow as ever
+  const talked = await make("Held: the reader's words", LANE);
+  await claim(talked);
+  await settle(talked, `&project=${LANE}`);
+  await mustPage(`/send?box=${talked}`, "wait, one more thing");
+  assert.ok(!("settle_after" in (await storedCard(talked))), "the reader's message ended the hold");
+  await replyOn(talked);
+  await drain();
+  assert.ok(!("settled" in (await cardOf(talked))!), "and the reply lands yellow as it always did");
+  // a reply that needs the reader, doing=1, ends it and lands yellow
+  const needs = await make("Held: needs the reader", LANE);
+  await claim(needs);
+  await settle(needs, `&project=${LANE}`);
+  const asked = await replyOn(needs, "&doing=1");
+  assert.equal(asked.status, 200);
+  assert.ok(!("settled" in asked.body), "it needs the reader: nothing settled");
+  card = await cardOf(needs);
+  assert.deepEqual([card!.state, card!.ball], ["yours", "you"]);
+  assert.ok(!("settle_after" in (await storedCard(needs))));
+  // words typed in the card's widget end it too
+  const widget = await make("Held: widget", LANE);
+  assert.equal((await agent("POST", `/magic?box=${widget}&kind=html&widget=issues`, WIDGET_PAGE)).status, 200);
+  await claim(widget);
+  await settle(widget, `&project=${LANE}`);
+  const rev = (await cardOf(widget))!.magic!.rev;
+  const sent = await page("POST", `/magic/send?box=${widget}&rev=${rev}&op=heldop00001`, JSON.stringify({ text: "the first one", about: "" }));
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.ok(!("settle_after" in (await storedCard(widget))), "words in the widget ended the hold");
+  await replyOn(widget);
+  await drain();
+  // /unsettle takes a held mark back, and so does Done
+  const back = await make("Held: taken back", LANE);
+  await claim(back);
+  await settle(back, `&project=${LANE}`);
+  assert.deepEqual((await agent("POST", `/unsettle?box=${back}&agent=${NAME}`)).body.settled, false);
+  assert.ok(!("settle_after" in (await storedCard(back))));
+  await replyOn(back);
+  assert.equal((await cardOf(back))!.state, "yours", "the reply then lands yellow as it always did");
+  const closed = await make("Held: done", LANE);
+  await claim(closed);
+  await settle(closed, `&project=${LANE}`);
+  await mustPage(`/done?box=${closed}`);
+  assert.ok(!("settle_after" in (await storedCard(closed))));
+  await replyOn(closed);
+  assert.ok(!("settled" in (await cardOf(closed))!), "a card in Done lands nothing settled");
+});
+
+test("a held mark waits while a working flag keeps the card green, and lands when that work ends", async () => {
+  const id = await make("Held: flag", LANE);
+  await claim(id);
+  await mustAgent(`/working?box=${id}&v=1`);
+  const hold = await settle(id, `&project=${LANE}`);
+  assert.match(hold.body.note, /when its work ends/);
+  const reply = await replyOn(id);
+  assert.equal(reply.body.settled, "held", "under a live flag the reply is deferred and so is the mark");
+  assert.equal((await cardOf(id))!.state, "working");
+  await mustAgent(`/working?box=${id}&v=0`);
+  const card = await cardOf(id);
+  assert.ok(card!.settled, "handed over with the work's end");
+  assert.deepEqual([card!.state, card!.ball], ["queued", "me"]);
+  assert.ok(!("settle_after" in (await storedCard(id))));
+});
+
+test("settle=1 on a reply lands it settled, and anything else is refused with nothing stored", async () => {
+  const id = await make("Reply mark", LANE);
+  await claim(id);
+  for (const extra of ["&settle=2", "&settle=yes", "&settle=1&doing=1", "&settle=1&report=start&error=boom"]) {
+    const got = await replyOn(id, extra);
+    assert.equal(got.status, 400, `${extra}: ${JSON.stringify(got.body)}`);
+  }
+  assert.equal((await cardOf(id))!.replies, 0, "nothing was stored");
+  const ok = await agent("POST", `/reply?box=${id}&agent=${NAME}&settle=1&op=replymarkop01`, "Invented answer.");
+  assert.deepEqual([ok.status, ok.body.settled], [200, true], JSON.stringify(ok.body));
+  assert.ok((await cardOf(id))!.settled);
+  const again = await agent("POST", `/reply?box=${id}&agent=${NAME}&settle=1&op=replymarkop01`, "Invented answer.");
+  assert.deepEqual([again.body.replayed, again.body.settled], [true, true], "an operation id replays the answer");
+  assert.equal((await cardOf(id))!.replies, 1);
+  // the card's ready-to-test corner up, or the card in Done: the reply is refused before anything is stored
+  const test = await answered("Reply mark: corner");
+  await mustAgent(`/testing?box=${test}&v=1`);
+  const corner = await replyOn(test, "&settle=1");
+  assert.equal(corner.status, 409, JSON.stringify(corner.body));
+  assert.equal((await cardOf(test))!.replies, 1);
+  const done = await answered("Reply mark: done");
+  await mustPage(`/done?box=${done}`);
+  assert.equal((await replyOn(done, "&settle=1")).status, 409);
+  // words waiting that came after the claim: the reply says it could not land settled
+  const waiting = await make("Reply mark: words", LANE);
+  await claim(waiting);
+  await mustPage(`/send?box=${waiting}`, "late words");
+  const late = await replyOn(waiting, "&settle=1");
+  assert.deepEqual([late.status, late.body.settled], [200, false], JSON.stringify(late.body));
+  assert.ok(!("settled" in (await cardOf(waiting))!));
+  await drain();
 });
