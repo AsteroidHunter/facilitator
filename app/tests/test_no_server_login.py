@@ -83,6 +83,10 @@ SSH_SETUP = re.compile(r"BatchMode|ControlMaster|ControlPath|ControlPersist|Prox
 # holds it to that.
 SIGNATURE_CHECKER = ("app/facilitator", 'keygen = "/usr/bin/ssh-keygen" if os.access("/usr/bin/ssh-keygen", os.X_OK) '
                      'else shutil.which("ssh-keygen")')
+# a word, not a program: the operator's list of the fronts a secret's name may have (ssh in sshkey), which it
+# masks in a blocked step's command (44ce81de)
+KEY_WORDS = ("app/agent_operator/steps.py", '_KEY_FRONTS = ("api", "access", "private", "secret", "auth", "license", '
+             '"ssh", "signing", "encryption", "master",')
 
 
 class NoLogin(unittest.TestCase):
@@ -100,7 +104,7 @@ class NoLogin(unittest.TestCase):
             self.assertIn(name, names)
 
     def test_no_login_program_is_started(self):
-        self.assert_none(PROGRAM, sources(), "a login program named in a command line", allowed={SIGNATURE_CHECKER})
+        self.assert_none(PROGRAM, sources(), "a login program named in a command line", allowed={SIGNATURE_CHECKER, KEY_WORDS})
         shells = [p for p in sources() if p.suffix == ".sh"]
         self.assert_none(SHELL_PROGRAM, shells, "a login program run by a shell script")
 

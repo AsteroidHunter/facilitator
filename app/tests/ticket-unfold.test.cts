@@ -149,10 +149,10 @@ function pageHelpers() {
 const phonePainter = () => new Function("queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
   "spinGlyph", "clockText", "selectedId", "testReady", "appendOmniRowArt", "omniRowFace",
   "select", "closeDrawer", "onFold", "unfoldTicket", "homeOpen", "setHome", "drawerOpen", "questionRows", "questionNode",
-  "agentShown", `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
+  "agentShown", "settledShown", `${functionSource(HTML.phone, "paintPhonePane", "renderTickets")}; return paintPhonePane;`,
 )(queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], CLOCK_TEXT, "none", testReady, appendOmniRowArt, sandbox.omniRowFace,
   record("select"), record("closeDrawer"), logic("onFold"), logic("unfoldTicket"), false, record("setHome"), () => false,
-  sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
+  sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown);
 
 // each surface's painter, handed one pool and the view it is drawing, answers
 // with the rows it drew
@@ -161,9 +161,9 @@ const PAINT = {
     const paint = new Function("Date", "queueState", "cardState", "h", "seenReplies", "shortAge", "ticketTs",
       "spinGlyph", "clockText", "curView", "selectedId", "selectedTask", "testReady", "appendOmniRowArt",
       "select", "onFold", "unfoldTicket", "questionRows", "questionNode",
-      "agentShown", `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
+      "agentShown", "settledShown", `${functionSource(HTML.desktop, "paintTicketPane", "renderCarousel")}; return paintTicketPane;`,
     )(DateStub, queueState, cardState, h, {}, () => "5m", (b: Partial<BoardBox>) => b.agentTs || 0, () => SPIN[0], CLOCK_TEXT, () => view, "none", null, testReady,
-      appendOmniRowArt, record("select"), logic("onFold"), logic("unfoldTicket"), sandbox.questionRows, sandbox.questionNode, sandbox.agentShown);
+      appendOmniRowArt, record("select"), logic("onFold"), logic("unfoldTicket"), sandbox.questionRows, sandbox.questionNode, sandbox.agentShown, sandbox.settledShown);
     const pane = new FakeElement("div");
     paint(pane, pool, view, { agents: {} }, "lane");
     return pane.children;

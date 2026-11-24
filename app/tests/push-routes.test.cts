@@ -574,7 +574,10 @@ test("the tap address opens the phone page on the bridge", async () => {
   assert.equal((await post(`/reply?box=${id}`, "an answer")).status, 200);
   await pushesAfter(before + 1);
   const tap = new URL(decryptPush(pushes[before]).notification.navigate);
-  const page = await fetch(bridgeOrigin + tap.pathname + tap.search, { headers: { Cookie: bridgeCookie } });
+  // plain bytes: Node's own fetch (undici) trips its internal assert(!this.paused) when the board
+  // closes the connection (Connection: close) while it still unzips a page this big
+  const page = await fetch(bridgeOrigin + tap.pathname + tap.search,
+    { headers: { Cookie: bridgeCookie, "Accept-Encoding": "identity" } });
   assert.equal(page.status, 200);
   assert.match(await page.text(), /<aside id="settings"/, "the tap address did not serve the signed-in phone page");
 });

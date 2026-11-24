@@ -463,7 +463,7 @@ test("the test packages are one exact version, locked with a fingerprint on ever
     if (!place) continue;
     assert.match(entry.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/, `${place} has no sha512 fingerprint`);
     assert.match(entry.resolved, /^https:\/\/registry\.npmjs\.org\/[^?#]+\.tgz$/, `${place} does not come from the npm registry by name`);
-    assert.match(entry.version, /^\d+\.\d+\.\d+$/, `${place} is not one exact version`);
+    assert.match(entry.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/, `${place} is not one exact version`);
     assert.ok(!entry.hasInstallScript, `${place} runs a script when installed`);
   }
   for (const [name, version] of wanted) assert.equal(lock.packages[`node_modules/${name}`].version, version);

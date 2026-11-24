@@ -367,6 +367,8 @@ test("a typing report through the phone's door is a write of its own page, as a 
   assert.equal(after.rev, was.rev + 1, "the mark was not one save");
   delete marked.typed;
   after.rev = was.rev;
+  delete after.rows_due;   // each save's history rows ride in its own state file (0df0654c)
+  delete was.rows_due;
   assert.deepEqual(after, was, "a typing report changed more than the card's typed mark");
 });
 

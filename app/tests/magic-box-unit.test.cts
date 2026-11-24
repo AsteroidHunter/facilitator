@@ -2179,7 +2179,7 @@ test("people and agents know it as the magic box: the pages' labels, the command
     "a website box takes one web address on one line", "this card's box holds no picture"])
     assert.ok(server.includes(`"${words}"`), words);
   // the routes and the stored folder keep their names
-  assert.match(server, /Route\("\/magic", _endpoint\(_post_magic/);
+  assert.match(server, /Route\("\/magic", _endpoint\(_with_op\(_post_magic, "magic"\)/);
   assert.match(server, /MAGIC_DIR = DATA \/ "magic-boxes"/);
 });
 

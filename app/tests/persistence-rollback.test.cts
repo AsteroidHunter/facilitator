@@ -141,7 +141,7 @@ before(async () => {
     '            raise RuntimeError("synthetic mutation fault")\n' +
     '        _save()');
   source = patch(source,
-    '    global _last_durable, _committed_rev\n    _state["rev"] = int(_state.get("rev", 0)) + 1',
+    '    global _last_durable, _committed_rev\n    _rules_match()',
     '    global _last_durable, _committed_rev\n' +
     '    fixture_countdown = HERE / ".fixture-save-countdown"\n' +
     '    if fixture_countdown.is_file():\n' +
@@ -151,7 +151,7 @@ before(async () => {
     '            _restore_last_durable()\n' +
     '            raise SaveFailed("injected")\n' +
     '        fixture_countdown.write_text(str(remaining - 1))\n' +
-    '    _state["rev"] = int(_state.get("rev", 0)) + 1');
+    '    _rules_match()');
   source = patch(source,
     '        try:\n            threading.Thread(target=_push_turn, args=(bid,), daemon=True).start()',
     '        try:\n' +

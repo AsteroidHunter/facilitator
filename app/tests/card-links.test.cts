@@ -60,7 +60,7 @@ test("a link is kept on the card it starts from and read back both ways, across 
   assert.equal(fromA.box, a);
   assert.equal(fromA.title, "Continues the graph work");
   assert.deepEqual(fromA.links, [{ id: b, title: "The graph work", project: "facilitator",
-    section: "doing", ts: made.ts, agent: "claude" }]);
+    section: "doing", ts: made.ts, agent: "claude", agentShown: "claude" }]);
   assert.equal(fromA.backlinks.length, 1);
   assert.equal(fromA.backlinks[0].id, lane);
   assert.equal(fromA.backlinks[0].project, "pastureland", "a link may join cards of different lanes");
@@ -250,7 +250,7 @@ test("links survive a restart exactly as they were made", async () => {
   await board.restart();
   assert.deepEqual(await links(a), before);
   assert.deepEqual((await links(b)).backlinks, [{ id: a, title: "Linked before the restart",
-    project: "facilitator", section: "doing", ts: made.ts, agent: "claude" }]);
+    project: "facilitator", section: "doing", ts: made.ts, agent: "claude", agentShown: "claude" }]);
   assert.deepEqual((await card(a)).links, [{ to: b, ts: made.ts, agent: "claude" }]);
 });
 
