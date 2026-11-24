@@ -431,6 +431,38 @@ Endpoints:
                                key. Counts as the lane in touch, and is sealed
                                for this Mac's operator
                                (operator_link.SEALED_ROUTES)
+  POST /worker-card/move?project=LANE&box=ID&agent=NAME&worker=WORKER[&also=1]
+                               -> the lane's agent says that a worker running
+                               now (worker: the agent ID of a Claude Code
+                               worker, the path of a Codex subagent) belongs
+                               to the card box from here on, or, with also=1,
+                               to box and to every card it counted for until
+                               now: its results, requests for an OK and
+                               blocked steps go on box from then, and the
+                               operator keeps box green while it runs, the
+                               other cards only with also=1. A card it left
+                               goes yellow and is the person's turn, when no
+                               other work of its own runs. The agent only says
+                               which card the work belongs to: the operator,
+                               which keeps that record, is asked (a question
+                               on its poll) and alone decides which cards are
+                               green from it, as for a worker tied when it
+                               started. The card and the agent's name are
+                               checked as /worker-card checks them; the
+                               operator refuses, in its own words, a worker it
+                               does not know, one that ended, one of another
+                               project or agent, and an operator too old to
+                               move one (operator_link.WORKER_MOVE_VERSION)
+                               is told of in words, none asked. Nothing is
+                               saved or posted on the board, and the board's
+                               lock is not held while the operator is asked.
+                               Answers {"ok": true, "box": ID, "worker":
+                               WORKER, "also": bool, "from": the card the
+                               worker counted for, or null, "unchanged": true
+                               when it already was so}. Agents only; the agent
+                               door lets it through by project=. A route of
+                               its own, so a board older than this answers it
+                               as no route and ties nothing by mistake
   POST /live-work?project=LANE -> the lane's operator tells the board, whole,
                                which cards of the lane have work running (a
                                subagent tied to the card, a finished
@@ -3946,6 +3978,7 @@ LANE_ROUTES = {
     "/schedule": "box", "/schedules": "box", "/schedule/cancel": "box",
     "/schedule/pause": "box", "/schedule/resume": "box", "/schedule/snooze": "box", "/schedule/edit": "box", "/schedules/all": "project",
     "/work-done": "box", "/crash": "box", "/worker-card": "project", "/worker-card/take": "project",
+    "/worker-card/move": "project",
     "/live-work": "project", "/sound": "box",
     "/rule": "box", "/rules": "box", "/rule/cancel": "box", "/rule/pause": "box", "/rule/resume": "box",
     "/rule/snooze": "box", "/rule/edit": "box", "/rules/all": "project",
@@ -17422,6 +17455,46 @@ def _post_live_work(q: Query, text: str):
         return 200, {"ok": True, "cards": sorted(taken)}
 
 
+def _worker_card_fields(q: Query):
+    """What the agent's calls to /worker-card and /worker-card/move both name,
+    read the same way: (a refusal, None) or (None, (project, card id, agent's
+    name)). Only the lane's agent asks; a page is refused."""
+    if not q.agent:
+        return (403, {"error": AGENT_ONLY}), None
+    project = q.one("project")
+    if not project:
+        return (400, {"error": "name your project with project=YOURLANE"}), None
+    if project not in LANES:
+        return (400, {"error": f"there is no project {project} on this board"}), None
+    bid = q.one("box")
+    if not bid:
+        return (400, {"error": "name the card the subagent is for with box=ID"}), None
+    name = _agent_cut(q.one("agent"))
+    if not name:
+        return (400, {"error": "name yourself with agent=, the code name the operator gave you"}), None
+    return None, (project, bid, name)
+
+
+def _worker_card_refused(project: str, bid: str, name: str):
+    """A refusal, in plain words, of the card a subagent is to be tied to or a
+    worker moved to, or None when it may be: the card is on the board and not
+    in the Bin, is of the named project, and the name is the lane's agent's
+    (when its listen call has named one). Callers hold _lock."""
+    box = _box(bid)
+    if box is None:
+        return 400, {"error": f"there is no card {bid} on the board: name a card of your own project that is "
+                              "not in the Bin"}
+    of = box.get("project", "facilitator")
+    if of != project:
+        return 403, {"error": f"card {bid} belongs to project {of}, not {project}: a subagent can be tied only "
+                              "to a card of your own project"}
+    known = _lane_agent(project)
+    if known and known != name:
+        return 403, {"error": f"{name} is not this project's agent, which is {known}: name yourself with the "
+                              "code name the operator gave you. A worker does not make this call."}
+    return None
+
+
 def _post_worker_card(q: Query, text: str):
     """The lane's agent names the card the next subagent it starts is for (the
     runbook's call, made in the agent's own turn right before it starts one):
@@ -17434,34 +17507,60 @@ def _post_worker_card(q: Query, text: str):
     card of another project than the one named; a name other than the lane's
     agent's, when its listen call has named one (a worker's own call, an old
     conversation's)."""
-    if not q.agent:
-        return 403, {"error": AGENT_ONLY}
-    project = q.one("project")
-    if not project:
-        return 400, {"error": "name your project with project=YOURLANE"}
-    if project not in LANES:
-        return 400, {"error": f"there is no project {project} on this board"}
-    bid = q.one("box")
-    if not bid:
-        return 400, {"error": "name the card the subagent is for with box=ID"}
-    name = _agent_cut(q.one("agent"))
-    if not name:
-        return 400, {"error": "name yourself with agent=, the code name the operator gave you"}
+    bad, fields = _worker_card_fields(q)
+    if bad:
+        return bad
+    project, bid, name = fields
     with _lock:
-        box = _box(bid)
-        if box is None:
-            return 400, {"error": f"there is no card {bid} on the board: name a card of your own project that is "
-                                  "not in the Bin"}
-        of = box.get("project", "facilitator")
-        if of != project:
-            return 403, {"error": f"card {bid} belongs to project {of}, not {project}: a subagent can be tied only "
-                                  "to a card of your own project"}
-        known = _lane_agent(project)
-        if known and known != name:
-            return 403, {"error": f"{name} is not this project's agent, which is {known}: name yourself with the "
-                                  "code name the operator gave you. A worker does not make this call."}
+        bad = _worker_card_refused(project, bid, name)
+        if bad:
+            return bad
         _worker_cards[(project, name)] = bid
         return 200, {"ok": True, "box": bid}
+
+
+WORKER_ID_MAX = 300     # the characters of a running worker's ID or path a call may name
+
+
+def _post_worker_card_move(q: Query, text: str):
+    """The lane's agent moves a worker that runs now to another card, or makes
+    it count for both its cards: the agent only says which card the work
+    belongs to, and the lane's operator, which keeps the record of that, is
+    asked (operator_link.Remote.move_worker, the board's question to the
+    operator of the lane's machine) and answers whether it did: it alone
+    decides from its record which cards are green. The card is checked as
+    /worker-card checks it (the same refusals); the operator's own refusals
+    come on in its words: a worker it does not know, one that ended, one of
+    another agent, an operator older than this question, or none connected.
+    Nothing is kept on the board, saved or posted, and no card changes here:
+    the green follows from the operator's next list of cards with work
+    running. Not a state endpoint: the board's lock is not held while the
+    operator is asked, a few seconds at most. Answers {"ok": true, "box": ID,
+    "worker": WORKER, "also": bool, "from": the card it was on or null,
+    "unchanged": true only when nothing needed to move}."""
+    bad, fields = _worker_card_fields(q)
+    if bad:
+        return bad
+    project, bid, name = fields
+    worker = q.one("worker").strip()
+    if not worker or len(worker) > WORKER_ID_MAX:
+        return 400, {"error": "name the running worker with worker=ID: the agent ID of a Claude Code worker, the "
+                              "path of a Codex subagent"}
+    also = q.one("also", "0")
+    if also not in ("0", "1"):
+        return 400, {"error": "also is 1 to make the worker count for both its cards, and left out otherwise"}
+    with _lock:
+        bad = _worker_card_refused(project, bid, name)
+        if bad:
+            return bad
+        server = _lane_server(project)
+    remote = _remote
+    if remote is None:
+        return 400, {"error": "this board keeps no operator, so no worker can be moved"}
+    status, said = remote.move_worker(server, project, name, worker, bid, also == "1")
+    if status != 200:
+        return status, said
+    return 200, {"ok": True, "box": bid, "worker": worker, "also": also == "1", **said}
 
 
 def _post_worker_card_take(q: Query, text: str):
@@ -23325,6 +23424,8 @@ ROUTES = [
     Route("/working", _state_endpoint(_with_op(_post_working, "working"), "text"), methods=["POST"]),
     Route("/worker-card", _state_endpoint(_with_op(_post_worker_card, "worker-card"), "text"), methods=["POST"]),
     Route("/worker-card/take", _state_endpoint(_with_op(_post_worker_card_take, "worker-card/take"), "text"), methods=["POST"]),
+    # not a state endpoint: it asks the lane's operator and waits, which no hold of the board's lock may
+    Route("/worker-card/move", _endpoint(_with_op(_post_worker_card_move, "worker-card/move"), "text"), methods=["POST"]),
     Route("/live-work", _state_endpoint(_with_op(_post_live_work, "live-work"), "text"), methods=["POST"]),
     Route("/ping", _state_endpoint(_with_op(_post_ping, "ping"), "text"), methods=["POST"]),
     Route("/testing", _state_endpoint(_with_op(_post_testing, "testing"), "text"), methods=["POST"]),

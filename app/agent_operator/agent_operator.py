@@ -170,11 +170,13 @@ DOWNLOADS = {}                 # what a server is downloading: {"node"|"claude"|
 STATE_LOCK = threading.Lock()  # one writer of operator.state at a time, the poll's and the download's
 DOWNLOADER = {"thread": None}  # on a server: the thread downloading now, if any
 DOWNLOADER_LOCK = threading.Lock()
-VERSION = "58"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
-                                # to a server's operator from operator_link.PROJECT_VERSION on
+VERSION = "59"                  # sent in each poll; the board keeps it with the server, and sends wanted lanes
+                                # to a server's operator from operator_link.PROJECT_VERSION on, and asks it to move a
+                                # worker from operator_link.WORKER_MOVE_VERSION on
 FIRST_OWN_NODE = 37            # the first version whose Mac operator starts its agents' programs itself, on the Node
                                 # the app puts in its folder; one before it kept them in the app's agent host
 ASKS_MAX = 8                   # questions one poll may bring
+WORKER_OP = "worker-card"      # the board's question to move a running worker to another card (operator_link.WORKER_OP)
 SETUP_HOLD = 1                 # on the Mac: seconds the board holds a poll while copies are downloaded ahead
 SUCCEED_POLL = 3               # seconds between a waiting replacement's looks at the agents of the operator it will replace
 LOG_MAX = 256 * 1024           # bytes of operator.log before it is started afresh
@@ -667,7 +669,7 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
         asks = said.get("asks") if isinstance(said.get("asks"), list) else []
         answers = []
         for ask in asks[:ASKS_MAX]:
-            found = answer(ask)
+            found = answer_ask(ask, lanes)
             if found is not None:
                 answers.append(found)
         if lanes is not None:
@@ -685,6 +687,26 @@ def poll_loop(rec, mac, lanes, stopping, forgotten=None):
             # the projects whose agent is to start by itself, in an answer the board sealed alone
             lanes.want(said.get("wanted"))
     return 0
+
+
+def answer_ask(ask, lanes):
+    """One question from the board, answered ({id, answer} or {id, error}, None for one with no id): a worker's
+    move (an agent's call to /worker-card/move, which the board puts to the operator of the lane's machine) goes
+    to the lanes, which hold the record of which card each worker is for, and any other question is the
+    folders'."""
+    if not (isinstance(ask, dict) and ask.get("op") == WORKER_OP):
+        return answer(ask)
+    qid, args = ask.get("id"), ask.get("args")
+    if not isinstance(qid, str):
+        return None
+    if lanes is None or not isinstance(args, list) or len(args) != 5 or not all(isinstance(a, str) for a in args):
+        return {"id": qid, "error": "the operator does not answer that"}
+    lane, agent, worker, card, also = args
+    try:
+        done, said = lanes.move_worker(lane, agent, worker, card, also == "1")
+    except Exception:
+        return {"id": qid, "error": "the operator could not move the worker"}
+    return {"id": qid, "answer": said} if done else {"id": qid, "error": str(said)[:200]}
 
 
 def outdated(rec, pid):
