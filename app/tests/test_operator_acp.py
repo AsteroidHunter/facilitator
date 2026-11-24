@@ -102,6 +102,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))     # limits.py, the home page's reader of the limits file
 sys.path.insert(0, str(HERE.parent / "agent_operator"))
 
 import acp  # noqa: E402
@@ -1075,6 +1076,8 @@ class PlanLimit(FakeAgent):
         self.assertIs(acp.network_lost("fake", refused(INTERNAL + "Connection lost")), False)
 
     def test_a_codex_connection_error_is_a_dropped_network_and_its_usage_limit_is_not(self):
+        # the object form is what Turn.cut_off gives (the retry notice's codexErrorInfo); the adapter sends no
+        # JSON-RPC error with the string form for these, which is kept as harmless
         for name in ("httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected"):
             with self.subTest(name=name):
                 self.assertIs(acp.network_lost("codex", refused("Internal error", data={"codexErrorInfo": name})), True)
@@ -1102,6 +1105,79 @@ class PlanLimit(FakeAgent):
         self.assertEqual(doc.read_text(), "PARTIAL")
         # the program goes on after the error, as it does at a plan's limit
         self.assertEqual(client.prompt("still here").last_message(), "ECHO: still here")
+
+    # -- a Codex turn cut off after Codex's own retries (Turn.cut_off)
+    def notice(self, n=1):
+        return {"sessionUpdate": "session_info_update", "_meta": {"codex": {"error": {
+            "message": "Reconnecting... %d/5" % n, "willRetry": True,
+            "codexErrorInfo": {"responseStreamDisconnected": {"httpStatusCode": None}}}}}}
+
+    def chunk(self, text, mid=None):
+        update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}
+        if mid:
+            update["messageId"] = mid
+        return update
+
+    def turn(self, updates, stop="end_turn"):
+        turn = acp.Turn()
+        for update in updates:
+            turn.add(update)
+        turn.stop_reason = stop
+        return turn
+
+    def test_retry_notices_then_id_less_error_text_is_a_cut_off_turn_and_the_text_is_not_kept(self):
+        client = self.codex_client(FAKE_CODEX_TURN_ERROR=str(self.dir / "te.json"))
+        (self.dir / "te.json").write_text(json.dumps({"left": 1, "kind": "network"}))
+        turn = client.start_prompt("please fail here")
+        with self.assertRaises(acp.AcpError) as raised:
+            turn.wait(30)
+        self.assertEqual([m for m in turn.messages if "stream disconnected" in m["text"]], [])
+        self.assertEqual(turn.last_message(), "")
+        error = raised.exception
+        self.assertEqual(error.code, -32603)
+        self.assertIn("responseStreamDisconnected", error.data["codexErrorInfo"])
+        self.assertIs(acp.network_lost("codex", error), True)
+        self.assertIs(acp.plan_used_up("codex", error), False)
+        self.assertIn("stream disconnected", error.said)
+        self.assertEqual(client.prompt("please fail here").last_message(), "ECHO: please fail here")
+
+    def test_a_reply_with_an_id_after_a_retry_notice_is_no_error_whatever_it_says(self):
+        client = self.codex_client(FAKE_CODEX_TURN_ERROR=str(self.dir / "te.json"))
+        (self.dir / "te.json").write_text(json.dumps({"left": 1, "kind": "recovered"}))
+        done = client.prompt("please fail here")
+        self.assertIn("A network error came up", done.last_message())
+        self.assertIsNone(done.error)
+        turn = self.turn([self.notice(), self.chunk("the stream disconnected", "m1")])
+        self.assertIsNone(turn.cut_off())
+
+    def test_a_tool_call_after_a_retry_notice_means_the_turn_got_going_again(self):
+        turn = self.turn([self.notice(), {"sessionUpdate": "tool_call", "toolCallId": "c1", "title": "x"},
+                          self.chunk("stream disconnected\n\n")])
+        self.assertIsNone(turn.cut_off())
+        turn = self.turn([self.notice(), {"sessionUpdate": "agent_thought_chunk",
+                                          "content": {"type": "text", "text": "hm"}}, self.chunk("x\n\n")])
+        self.assertIsNone(turn.cut_off())
+
+    def test_id_less_text_with_no_retry_notice_is_no_error(self):
+        self.assertIsNone(self.turn([self.chunk("stream disconnected before completion\n\n")]).cut_off())
+
+    def test_a_notice_with_nothing_after_it_and_a_cancelled_turn_are_no_error(self):
+        self.assertIsNone(self.turn([self.notice()]).cut_off())
+        self.assertIsNone(self.turn([self.notice(), self.chunk("stream disconnected\n\n")], "cancelled").cut_off())
+        self.assertIsNone(self.turn([self.notice(), self.chunk("   \n")]).cut_off())
+
+    def test_a_turn_with_no_codex_notice_is_unchanged(self):
+        turn = self.turn([self.chunk("hello", "m1"), {"sessionUpdate": "session_info_update", "title": "x"}])
+        self.assertIsNone(turn.cut_off())
+        self.assertEqual(turn.last_message(), "hello")
+
+    def test_the_cut_off_signs_were_last_checked_against_the_codex_acp_the_lockfile_pins(self):
+        lock = json.loads((HERE.parent / "agent_operator" / "agents" / "codex" / "package-lock.json").read_text())
+        pinned = lock["packages"]["node_modules/@agentclientprotocol/codex-acp"]["version"]
+        self.assertEqual(pinned, acp.CODEX_CUT_OFF_CHECKED_ACP, (
+            "The pinned @agentclientprotocol/codex-acp is now %s, but the retry notice and the id-less error text "
+            "were last checked against %s. Re-read createErrorEvent in its dist/index.js, update Turn.cut_off if "
+            "needed, and set CODEX_CUT_OFF_CHECKED_ACP to %s." % (pinned, acp.CODEX_CUT_OFF_CHECKED_ACP, pinned)))
 
     def test_the_codex_stand_ins_usage_limit_answer_is_a_used_up_plan_and_its_rate_limit_is_not(self):
         client = self.codex_client(FAKE_CODEX_HANDOFF="out")

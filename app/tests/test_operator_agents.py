@@ -1884,6 +1884,49 @@ class OwnServers(unittest.TestCase):
     def servers(self, entry=None):
         return agents.own_servers(agents.KNOWN["claude"] if entry is None else entry, self.env, self.project)
 
+    def codex(self, text=None, home=None):
+        folder = Path(home) if home else self.home / ".codex"
+        if text is not None:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "config.toml").write_text(text)
+        return agents.own_servers(agents.KNOWN["codex"], self.env, self.project)
+
+    def test_codex_with_no_config_uses_chatgpt(self):
+        self.assertEqual(self.codex(), (("chatgpt.com", 443),))
+        self.assertEqual(self.codex('model = "gpt-6"\n[tui]\nmodel_provider = "x"\n'), (("chatgpt.com", 443),))
+
+    def test_codex_openai_base_url_gives_that_host_only(self):
+        self.assertEqual(self.codex('openai_base_url = "https://gw.example:8443/v1"  # mine\n'),
+                         (("gw.example", 8443),))
+        self.assertEqual(self.codex('model_provider = "openai"\nopenai_base_url = \'http://localhost\'\n'),
+                         (("localhost", 80),))
+        self.assertEqual(self.codex('openai_base_url = "not an address"\n'), ())
+        # Codex treats an empty openai_base_url as unset
+        self.assertEqual(self.codex('openai_base_url = ""\n'), (("chatgpt.com", 443),))
+
+    def test_codex_another_provider_or_a_profile_leaves_it_unknown(self):
+        gateway = 'model_provider = "proxy"\n\n[model_providers.proxy]\nname = "Gateway"\nbase_url = "https://gw.example/v1"\n'
+        for text in ('model_provider = "amazon-bedrock"\n', 'model_provider = "proxy"\n', 'profile = "work"\n', gateway):
+            with self.subTest(text=text):
+                self.assertEqual(self.codex(text), ())
+        # a provider table's base_url is never taken for openai's own address
+        self.assertEqual(self.codex('[model_providers.openai]\nbase_url = "https://gw.example/v1"\n'),
+                         (("chatgpt.com", 443),))
+
+    def test_codex_ignores_a_projects_config_and_honours_codex_home(self):
+        (self.project / ".codex").mkdir()
+        (self.project / ".codex" / "config.toml").write_text('model_provider = "proxy"\n')
+        self.assertEqual(self.codex(), (("chatgpt.com", 443),))
+        elsewhere = self.dir / "elsewhere"
+        self.env["CODEX_HOME"] = str(elsewhere)
+        self.assertEqual(self.codex('openai_base_url = "https://other.example/v1"\n', elsewhere),
+                         (("other.example", 443),))
+
+    def test_codex_config_that_cannot_be_read_gives_the_default(self):
+        folder = self.home / ".codex"
+        (folder / "config.toml").mkdir(parents=True)
+        self.assertEqual(self.codex(), (("chatgpt.com", 443),))
+
     def test_claude_code_with_no_settings_of_its_own_uses_anthropics_server(self):
         self.assertEqual(self.servers(), (("api.anthropic.com", 443),))
         self.settings(self.home / ".claude" / "settings.json", {"ANTHROPIC_MODEL": "x", "NO_PROXY": "localhost",
