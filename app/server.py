@@ -1912,6 +1912,14 @@ Endpoints:
                                no name, 503 when the setup program cannot be
                                read. Local only; the code is kept as its hash
                                and never written to the log
+  POST /remote/update/new?name=N -> {name, port, addresses, updater}: for
+                               `facilitator remote update --name N`, where the
+                               door listens and updater, the SHA-256 of the
+                               update program the door hands out
+                               (GET /remote/update), for the line to check it
+                               by. 400 for a name no server has, 503 when the
+                               update program cannot be read. Local only; no
+                               key or code is in it
   POST /remote/forget?server=S -> the server off this board, its lanes' keys
                                with it, its operator key kept in
                                data/remote/forgotten.json to seal the answer
@@ -1941,6 +1949,11 @@ Endpoints:
   operator gives it its lane's key, marked its own, and the first word of the
   profile's name (none for no name), in a sealed answer; a join with the
   server's key is refused (403), since only the operator works a lane. GET
+  /remote/update is the update program, with the SHA-256 of the files an update
+  hands out written in (operator_link.updater_program), and POST /remote/update,
+  proven by the server's operator as its join is, is answered those files again,
+  sealed with its operator key (operator_link, Remote.update_answer): the update
+  that brings a server paired already up to date with no new pairing. GET
   /remote/cards answers that lane's cards as the operator reads them, and the
   agent routes answer for that lane alone
   GET  /fresh?project=P[&held=1] -> while P's agent holds a card: any messages that
@@ -19832,6 +19845,28 @@ def _post_remote_pair_new(q: Query, _text: str):
                  "port": _door.port, "addresses": _door.wait_open(DOOR_OPEN_WAIT), "setup": setup}
 
 
+def _post_remote_update_new(q: Query, _text: str):
+    """What `facilitator remote update --name NAME` prints for the person to run on
+    the server: where the door listens and the SHA-256 of the update program the
+    door hands out, for the line to check it by. No code: the server's operator
+    proves itself with the key it holds. 400 for a name no server has. The answer
+    goes to this Mac alone and holds no key."""
+    if not q.local:
+        return 404, {"error": "not found"}
+    if _remote is None or _door is None:
+        return 400, {"error": "this board has no agent door"}
+    server = _remote.server_named(q.one("name") or "")
+    if server is None:
+        return 400, {"error": "no server is named that: facilitator remote list shows the servers"}
+    try:
+        updater = hashlib.sha256(_remote.updater_program()).hexdigest()
+    except OSError:
+        return 503, {"error": "the update program is missing from the board"}
+    _door.poke()
+    return 200, {"name": server["name"], "port": _door.port, "addresses": _door.wait_open(DOOR_OPEN_WAIT),
+                 "updater": updater}
+
+
 def _post_remote_forget(q: Query, _text: str):
     if not q.local:
         return 404, {"error": "not found"}
@@ -23736,6 +23771,7 @@ ROUTES = [
     Route("/operator/poll", OperatorPollRoute(), methods=["POST"]),
     Route("/remote/servers", _endpoint(_get_remote_servers), methods=["GET"]),
     Route("/remote/pair/new", _endpoint(_post_remote_pair_new, "text"), methods=["POST"]),
+    Route("/remote/update/new", _endpoint(_post_remote_update_new, "text"), methods=["POST"]),
     Route("/remote/forget", _endpoint(_post_remote_forget, "text"), methods=["POST"]),
     Route("/close", _state_endpoint(_post_close, "text"), methods=["POST"]),
     Route("/delete", _state_endpoint(_post_delete, "text"), methods=["POST"]),

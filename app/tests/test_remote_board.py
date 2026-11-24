@@ -32,6 +32,19 @@ anywhere: the server side connects out to the door, as on a real server.
   drop      the relay drops everything: the server shows offline, and when the
             relay is back the link reconnects by itself and the operator's
             listen gets the message sent meanwhile
+  update    `facilitator remote update --name lab` prints one line, with no
+            code, and the line, run on the server, fetches the update program
+            from the door with no key and runs it only as the SHA-256 the
+            line carries; with every file as the board has it, it says so and
+            touches nothing; with the board's files changed (the operator's
+            version, the runbook and a doc) it proves itself with the
+            server's operator key, checks the files, builds the new copy
+            beside the running one, stops the operator, swaps and starts the
+            new one, which connects by itself: both keys, the lane's key and
+            the operator's other state stay, no new pairing happens; while an
+            agent's record in the operator's folder says it is in a turn it
+            waits and names the project, goes on when the terminal and the
+            person's hang-up end, and switches once the turn is over
   remove    the server forgotten, its lane's key is refused and its link stops
   logs      no key and no code in the board's log
 
@@ -317,6 +330,41 @@ class ServerEndToEnd(unittest.TestCase):
                 os.waitpid(pid, 0)
         return status, seen.decode("utf-8", "replace").replace("\r\n", "\n")
 
+    def server_files(self, top):
+        """Everything of the server's ~/.facilitator by path and what it holds, but what the running operator and
+        the update write as they go (the state and the logs)."""
+        found = {}
+        for path in sorted(top.rglob("*")):
+            rel = str(path.relative_to(top))
+            if path.is_file() and rel not in ("operator.state", "operator.log", "operator.log.1", "update.log", "update.lock",
+                                              "operator.lock", "agents.json") and "__pycache__" not in rel \
+                    and not rel.startswith("operator/lanes"):
+                found[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+        return found
+
+    def change_board_files(self, new_version):
+        """The board's files change: the operator's version, a line in the runbook and one in a doc, in the
+        board's own scratch copy of the checkout."""
+        code = self.outer / "app" / "agent_operator" / "agent_operator.py"
+        text = code.read_text()
+        code.write_text(re.sub(r'^VERSION = "\d+"', f'VERSION = "{new_version}"', text, count=1, flags=re.M))
+        for rel in ("app/RUNBOOK.md", "docs/servers.md"):
+            path = self.outer / rel
+            path.write_text(path.read_text() + "\na line the board added\n")
+
+    def update_line(self, door):
+        """The line `facilitator remote update --name lab` prints, with the door as the server reaches it."""
+        said = self.cli("remote", "update", "--name", "lab")
+        self.assertEqual(said.returncode, 0, said.stdout + said.stderr)
+        line = re.search(r"curl -fsS --noproxy '\*' (http://\S+)/remote/update \| python3 -c \"[^\"]+\" "
+                         r"(http://\S+) ([0-9a-f]{64})$", said.stdout, re.M)
+        return line.group(0).replace(line.group(1), door)
+
+    def record_turn(self, top, working):
+        """The operator's own record of its agents, in its own folder, as it keeps it: one agent, in a turn or not."""
+        (top / "operator" / "agents.json").write_text(json.dumps({"version": 1, "agents": [
+            {"lane": "demo", "state": "stopped" if not working else "running", "working": ["c1"] if working else []}]}) + "\n")
+
     def helper(self, *words, operator_lane=None):
         """The skill's helper on the server, as an agent started by hand runs it, or with
         operator_lane, as an agent the server's operator started on that lane does."""
@@ -431,6 +479,7 @@ class ServerEndToEnd(unittest.TestCase):
         self.assertEqual(json.loads(saved)["servers"][0]["id"], "lab")
         self.assertEqual(self.mode(self.data / "remote" / "servers.json"), 0o600)
         self.assertTrue(self.online(True, 10))
+        paired_stamp = self.get("/remote/servers")[1]["servers"][0]["paired"]
         # the code worked once
         status, shown = self.in_terminal(printed, code)
         self.assertEqual(status, 1, shown)
@@ -517,6 +566,94 @@ class ServerEndToEnd(unittest.TestCase):
         self.assertEqual(got["messages"], ["sent while it was down"])
         self.assertEqual(self.curl(config, "POST", f"/reply?box={box}", "got it"), 200)
 
+        # update: the line for a server that is paired already, no code, no new key
+        self.assertEqual(self.cli("remote", "update", "--name", "nothing").returncode, 1)
+        keys = {name: (top / name).read_bytes() for name in ("server.key", "operator.key")}
+        line_of = re.compile(r"curl -fsS --noproxy '\*' (http://\S+)/remote/update \| python3 -c \"[^\"]+\" "
+                             r"(http://\S+) ([0-9a-f]{64})$", re.M)
+        updated = self.cli("remote", "update", "--name", "lab")
+        self.assertEqual(updated.returncode, 0, updated.stdout + updated.stderr + self.board_log())
+        line = line_of.search(updated.stdout)
+        self.assertEqual((line.group(1), line.group(1)), (f"http://127.0.0.1:{self.door}", line.group(2)))
+        self.assertNotIn("Pairing code", updated.stdout)
+        with NO_PROXY.open(door + "/remote/update", timeout=10) as r:
+            program = r.read()
+        self.assertEqual(hashlib.sha256(program).hexdigest(), line.group(3))
+        self.assertEqual(program.replace(re.search(rb'\nFILES_SHA256 = "[0-9a-f]{64}"\n', program).group(0),
+                                         b'\nFILES_SHA256 = ""\n'),
+                         (CLONE / "app/agent_operator/update.py").read_bytes())
+        printed = line.group(0).replace(line.group(1), door)
+        link_before, before = self.link_pid(), self.server_files(top)
+        # another SHA-256 in the line: it runs nothing
+        status, shown = self.in_terminal(printed.replace(line.group(3), "0" * 64), "")
+        self.assertEqual((status, shown.strip()),
+                         (1, "The update program did not match the one on your Mac, so nothing was run."))
+        self.assertEqual(self.server_files(top), before)
+        # every file as the board has it: up to date, nothing touched, the operator left running
+        status, shown = self.in_terminal(printed, "")
+        self.assertEqual(status, 0, shown)
+        self.assertRegex(shown, r"Checking your board for updates\n✓ Up to date \(operator \d+\)\.\n$")
+        self.assertEqual(self.server_files(top), before)
+        self.assertEqual(self.link_pid(), link_before)
+        # the board's files change: the operator's version, the runbook and a doc
+        new_version = str(int(re.search(r'^VERSION = "(\d+)"', (CLONE / "app/agent_operator/agent_operator.py").read_text(),
+                                        re.M).group(1)) + 1)
+        self.change_board_files(new_version)
+        # the line printed before the change is for files the board no longer has: it runs nothing
+        status, shown = self.in_terminal(printed, "")
+        self.assertEqual((status, shown.strip()),
+                         (1, "The update program did not match the one on your Mac, so nothing was run."))
+        printed = self.update_line(door)
+        self.record_turn(top, working=True)
+        proc = subprocess.Popen(["/bin/sh", "-c", printed], cwd=self.home / "demo", stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
+                                env={**self.env, "HOME": str(self.home)})
+        try:
+            said = []
+            while True:
+                said.append(proc.stdout.readline().rstrip("\n"))
+                if said[-1] == "" or said[-1].startswith("You can log out"):
+                    break
+            self.assertEqual(said[:2], ["Checking your board for updates",
+                                        "✓ The files came from your board and match its fingerprint."], said)
+            self.assertIn("Waiting for the agent of demo to finish its turn", said)
+            self.assertTrue(said[-1].startswith("You can log out"), said)
+            # the person logs out: the hang-up reaches it, and what it said to goes nowhere
+            update_pid = int((top / "update.lock").read_text().strip())
+            proc.stdout.close()
+            os.kill(update_pid, signal.SIGHUP)
+            time.sleep(4)
+            self.assertIsNone(proc.poll(), "the update ended with the terminal")
+            self.assertEqual(self.link_pid(), link_before, "the operator was stopped in the middle of a turn")
+            self.assertEqual((top / "operator" / "agent_operator.py").read_text().count(f'VERSION = "{new_version}"'), 0)
+            self.record_turn(top, working=False)
+            self.assertEqual(proc.wait(timeout=120), 0, (top / "update.log").read_text())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        log = (top / "update.log").read_text()
+        self.assertIn("✓ Updated from operator", log)
+        self.assertRegex(log.splitlines()[-1], r"✓ Updated from operator \d+ to %s \(3 files changed\)\.$" % new_version)
+        self.assertIn("✓ The operator is back and connected to your board.", log)
+        self.assertNotEqual(self.link_pid(), link_before)
+        self.assertEqual({name: (top / name).read_bytes() for name in keys}, keys)
+        self.assertIn(f'VERSION = "{new_version}"', (top / "operator" / "agent_operator.py").read_text())
+        self.assertIn("a line the board added", (top / "skill" / "docs" / "servers.md").read_text())
+        self.assertIn("a line the board added", (top / "skill" / "app" / "RUNBOOK.md").read_text())
+        self.assertEqual(json.loads((top / "operator" / "remote.json").read_text())["server"], "lab")
+        self.assertTrue(key_file.is_file() and config.is_file(), "the lane's key went with the update")
+        for link in (self.home / ".agents" / "skills" / "facilitator", self.home / ".claude" / "skills" / "facilitator"):
+            self.assertTrue((link / "scripts" / "onboard.py").is_file(), "the skill's link no longer leads to the skill")
+        self.assertEqual(self.mode(top / "operator"), 0o700)
+        self.assertFalse(any((top / name).exists() for name in ("operator.new", "operator.old", "skill.new", "skill.old")))
+        self.assertTrue(self.online(True, 40), "the new operator did not connect")
+        self.assertEqual(self.get("/remote/servers")[1]["servers"][0]["id"], "lab", "the update paired the server again")
+        # the lane's key from before still opens its lane, and the new operator joins no new one
+        self.assertEqual(self.curl(config, "POST", f"/reply?box={box}", "still the same key"), 200)
+        _, board_text = self.get("/remote/servers")
+        self.assertEqual(board_text["servers"][0]["paired"], paired_stamp, "the update paired the server again")
+
         # remove
         removed = self.cli("remote", "remove", "lab")
         self.assertEqual(removed.returncode, 0, removed.stdout + removed.stderr)
@@ -536,6 +673,10 @@ class ServerEndToEnd(unittest.TestCase):
         link_log = (top / "operator.log").read_text()
         for secret in (server_key, operator_key, agent_key, str(self.relay.port)):
             self.assertNotIn(secret, link_log)
+        update_log = (top / "update.log").read_text()
+        for secret in (server_key, operator_key, agent_key):
+            self.assertNotIn(secret, update_log)
+        self.assertIn("remoteupdate", text)
 
 
 if __name__ == "__main__":

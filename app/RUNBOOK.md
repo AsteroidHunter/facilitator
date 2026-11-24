@@ -87,6 +87,7 @@ A project can live on one of the person's own servers, paired with the board by 
 - `GET /search` answers your lane's cards alone, never the Bin's: `lane=` may name only your lane, and `section=bin` is refused; `docs/search.md` has its fields.
 - A message's attachments come as `/uploads/NAME` lines. Fetch one with `curl -sSf -K "$KEY" -o NAME "http://board/uploads/NAME?box=ID"`, ID being the card whose message names it; a file that card's messages do not name answers 404.
 - The `facilitator` command is not on the server. For the magic box, write `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py` in place of `facilitator magic` and the same words after it, for example `python3 ~/.facilitator/skill/.agents/skills/facilitator/scripts/magic.py m12 image --file plot.png`. It sends them to the board with your lane's key, and the box keeps the same rules as on the Mac.
+- Never update, stop or start the server's operator yourself (`agent_operator.py update`, `stop` or `start`, or the line `facilitator remote update` prints): an update restarts the operator, which ends you and what you run, and it waits for your own turn to end. The person runs it; when they ask how, answer from `docs/servers.md`.
 - When the connection is down a call fails to connect. The card waits and so do the person's messages, which queue on the Mac: keep working, and try the call again a minute later.
 
 ## Who can reach the board

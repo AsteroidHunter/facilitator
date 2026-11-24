@@ -8189,9 +8189,10 @@ class Lanes:
         self._await_copies(agent)
         if not agent:
             _, pick = self.wanted()
+            harness = self.harness_of() if pick is None else None    # no walrus: servers run python3 3.7
             if pick is not None:
                 agent = pick[1]     # the agent model setting picks it: no other is tried
-            elif (harness := self.harness_of()) is not None:
+            elif harness is not None:
                 agent = harness     # so does a harness it picks, on that agent's own model
             else:
                 try:
