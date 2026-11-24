@@ -1565,6 +1565,20 @@ class Failed(unittest.TestCase):
         lanes.Lanes._give_up(self.owner(board), "lane", hand)
         self.assertEqual((board.posted, board.taken, board.alone), ([""], [["ls"]], [True]))
 
+    def test_why_an_agent_kept_failing_goes_under_what_it_wrote_unless_a_pop_up_told_it(self):
+        why = cards.give_up_text("the agent refused: Internal error: boom", 3)
+        self.assertIn("3 times in a row", why)
+        wrote = mock.Mock(card="m1", claim={"box": "m1", "ack": "t1"}, turns=[Turn("Partial words.", "max_tokens")],
+                          taken=[])
+        silent = mock.Mock(card="m1", claim={"box": "m1", "ack": "t1"}, turns=[Turn("", "max_tokens")], taken=[])
+        for hand, told, posted in ((wrote, False, "Partial words.\n\n" + why), (wrote, True, "Partial words."),
+                                   (silent, False, why), (silent, True, why)):
+            with self.subTest(wrote=hand is wrote, told=told):
+                board = Scripted()
+                lanes.Lanes._give_up(self.owner(board), "lane", hand, "the agent refused: Internal error: boom", 3,
+                                     told)
+                self.assertEqual(board.posted, [posted])
+
 
 if __name__ == "__main__":
     unittest.main()

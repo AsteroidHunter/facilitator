@@ -55,6 +55,9 @@ would.
   kept      only a yes is kept for a minute: a refusal of any kind is asked again at the next call
   limit     each agent's entry names how its own plan-limit error is read (limit_error,
             for acp.plan_used_up) and the plan's name in words (plan)
+  servers   the servers a network check after a dropped turn connects to: Claude Code's
+            from its own settings files (a base URL adds one; a proxy or another
+            provider leaves them unknown), any other entry's server as it is
   operator  a start the board wants and a reload both download into the
             operator's folder, and a refusal goes to the operator's log; nothing
             newer having come, the lane is not tried again
@@ -68,6 +71,7 @@ import hashlib
 import io
 import json
 import os
+import plistlib
 import shutil
 import stat
 import sys
@@ -1852,6 +1856,78 @@ class PlanWords(unittest.TestCase):
         source = (HERE.parent / "server.py").read_text()
         for name in agents.KNOWN:
             self.assertIn("your %s plan's usage limit is reached" % agents.KNOWN[name]["plan"], source)
+
+
+
+class OwnServers(unittest.TestCase):
+    """The servers the check that the network is back connects to (own_servers): Claude Code's is taken from its
+    own settings files, and a proxy or another provider in any of them leaves it unknown, so a turn that failed on
+    a dropped network never waits on a server the agent does not use."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="operator-servers-")).resolve()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.home, self.project, self.managed = self.dir / "home", self.dir / "repo" / "project", self.dir / "managed"
+        for folder in (self.home, self.project, self.managed):
+            folder.mkdir(parents=True)
+        (self.dir / "repo" / ".git").mkdir()
+        for name, value in (("CLAUDE_MANAGED", (str(self.managed),)), ("CLAUDE_PROFILES", str(self.dir / "profiles"))):
+            patch = mock.patch.object(agents, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.env = {"HOME": str(self.home), "USER": "someone"}
+
+    def settings(self, path, env):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"model": "opus", "env": env}))
+
+    def servers(self, entry=None):
+        return agents.own_servers(agents.KNOWN["claude"] if entry is None else entry, self.env, self.project)
+
+    def test_claude_code_with_no_settings_of_its_own_uses_anthropics_server(self):
+        self.assertEqual(self.servers(), (("api.anthropic.com", 443),))
+        self.settings(self.home / ".claude" / "settings.json", {"ANTHROPIC_MODEL": "x", "NO_PROXY": "localhost",
+                                                                "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"})
+        (self.project / ".claude").mkdir()
+        (self.project / ".claude" / "settings.local.json").write_text("{not json")
+        self.assertEqual(self.servers(), (("api.anthropic.com", 443),))
+
+    def test_a_base_url_in_any_settings_file_is_a_server_too(self):
+        self.settings(self.project / ".claude" / "settings.json", {"ANTHROPIC_BASE_URL": "https://gw.example:8443/v1"})
+        self.settings(self.dir / "repo" / ".claude" / "settings.local.json",
+                      {"ANTHROPIC_BASE_URL": "http://localhost"})
+        self.assertEqual(self.servers(), (("api.anthropic.com", 443), ("gw.example", 8443), ("localhost", 80)))
+
+    def test_a_proxy_another_provider_or_an_address_with_no_server_leaves_it_unknown(self):
+        for where, env in ((self.home / ".claude" / "settings.json", {"HTTPS_PROXY": "http://proxy:3128"}),
+                           (self.project / ".claude" / "settings.local.json", {"https_proxy": "http://proxy:3128"}),
+                           (self.managed / "managed-settings.json", {"CLAUDE_CODE_USE_BEDROCK": "1"}),
+                           (self.managed / "managed-settings.d" / "10-route.json", {"CLAUDE_CODE_USE_VERTEX": True}),
+                           (self.project / ".claude" / "settings.json", {"ANTHROPIC_BASE_URL": "not an address"})):
+            with self.subTest(where=where.name, env=env):
+                self.settings(where, env)
+                self.assertEqual(self.servers(), ())
+                where.unlink()
+        self.assertEqual(self.servers(), (("api.anthropic.com", 443),))
+
+    def test_a_macs_configuration_profile_counts_as_managed_settings(self):
+        profile = self.dir / "profiles" / "someone" / agents.CLAUDE_PROFILE
+        profile.parent.mkdir(parents=True)
+        profile.write_bytes(plistlib.dumps({"env": {"HTTPS_PROXY": "http://proxy:3128"}}))
+        self.assertEqual(self.servers(), ())
+
+    def test_a_worktree_reads_the_local_settings_of_its_main_checkout(self):
+        main, tree = self.dir / "main", self.dir / "tree"
+        (main / ".git" / "worktrees" / "tree").mkdir(parents=True)
+        tree.mkdir()
+        (tree / ".git").write_text("gitdir: %s\n" % (main / ".git" / "worktrees" / "tree"))
+        self.settings(main / ".claude" / "settings.local.json", {"HTTP_PROXY": "http://proxy:3128"})
+        self.assertEqual(agents.own_servers(agents.KNOWN["claude"], self.env, tree), ())
+
+    def test_an_entry_that_reads_no_settings_keeps_its_server_and_one_with_none_has_none(self):
+        self.settings(self.home / ".claude" / "settings.json", {"HTTPS_PROXY": "http://proxy:3128"})
+        self.assertEqual(self.servers({"server": ("chatgpt.com", 443)}), (("chatgpt.com", 443),))
+        self.assertEqual(self.servers({"label": "no server"}), ())
 
 
 if __name__ == "__main__":

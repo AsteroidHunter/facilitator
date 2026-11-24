@@ -2702,16 +2702,18 @@ class Orchestrator:
 
     def _network_back(self):
         """After a turn failed on a dropped network: False when a first try at connecting to the agent's own
-        server (its entry's server) works at once, or when it names none, so the failure is an ordinary one;
-        else waits, on BACKOFF's steps and with no end but the operator's own, until a try works and returns
-        True; False when the operator ends first."""
-        server = (self.table.get(self.agent) or {}).get("server")
-        if not server or reachable(server):
+        servers (agents.own_servers: its entry's, or those its own settings name) works at once, or when they
+        cannot be known, so the failure is an ordinary one; else waits, on BACKOFF's steps and with no end but
+        the operator's own, until a try works and returns True; False when the operator ends first."""
+        servers = agents.own_servers(self.table.get(self.agent) or {}, getattr(self.owner, "environ", None),
+                                     self.folder)
+        if not servers or any(reachable(one) for one in servers):
             return False
-        self.owner.note("the network to %s is down, so an agent's turn waits for it (lane %s)" % (server[0], self.lane))
+        self.owner.note("the network to the agent's server is down, so an agent's turn waits for it (lane %s)"
+                        % self.lane)
         step = 0
         while not self.stopping.wait(BACKOFF[min(step, len(BACKOFF) - 1)]):
-            if reachable(server):
+            if any(reachable(one) for one in servers):
                 return True
             step += 1
         return False
@@ -7931,37 +7933,42 @@ class Lanes:
             self.note("could not answer a card with why the agent did not start (lane %s): %s" % (lane, problem))
 
     # -- a card the agent kept failing on
-    def give_up(self, lane, hand, count, reason=None):
+    def give_up(self, lane, hand, count, reason=None, told=False):
         """The lane's agent failed count times running on hand's card
         (FAILS_PER_CARD or more): the card is answered with what the agent
         wrote on it, or its claim let go when it wrote nothing (_give_up), and
         the lane is not started again until something newer than now comes, as
-        after a start that failed. On a thread of its own."""
+        after a start that failed. reason, why it failed the last time, is
+        posted too (cards.give_up_text), under what the agent wrote; when a
+        pop-up told the person why already (told), only in place of nothing.
+        On a thread of its own."""
         with self._lock:
             self._held_off[lane] = now()
         self.note("an agent failed %d times on the same card (lane %s), so the card is answered with what it wrote "
                   "and not handed to it again" % (count, lane))
-        thread = threading.Thread(target=self._give_up, args=(lane, hand, reason), daemon=True)
+        thread = threading.Thread(target=self._give_up, args=(lane, hand, reason, count, told), daemon=True)
         thread.start()
         return thread
 
-    def _give_up(self, lane, hand, reason=None):
+    def _give_up(self, lane, hand, reason=None, count=FAILS_PER_CARD, told=False):
         """Post what the agent last wrote on the card, with the steps auto mode
         blocked (the words alone when the board turns the reply with them down,
         and the steps then go under it, or as a reply of their lines on a board
         that does not take steps; the steps alone for a turn that wrote
         nothing), naming the claim's receipt, so
         nothing lands on a newer claim; with nothing to post, or when the board
-        turns each text down, the claim is let go (POST /release). No line of
-        the operator's own is added. Tries until the board answers, at most
-        GIVE_UP_TRIES times, or until the operator ends."""
+        turns each text down, the claim is let go (POST /release). The one line
+        of the operator's own is why the agent failed (give_up's reason and
+        told), under what it wrote, so the card is never let go with no word of
+        why. Tries until the board answers, at most GIVE_UP_TRIES times, or
+        until the operator ends."""
         card, receipt = hand.card, hand.claim.get("ack")
         reply = hand.turns[-1].last_message() if hand.turns else ""
+        if reason and not (told and reply.strip()):
+            why = cards.give_up_text(reason, count)
+            reply = reply.rstrip() + "\n\n" + why if reply.strip() else why
         found = list(hand.taken) + cards.steps_of(hand.turns)
         texts = _answer_texts(reply, found)
-        if not texts and reason:
-            # nothing the agent wrote: the card gets why it was let go, not a silent release
-            texts = [(cards.give_up_text(reason, FAILS_PER_CARD), False, False)]
         api = self.board_for(lane)
         stage, dropped, fails = secrets.token_hex(8), False, 0
         while fails < GIVE_UP_TRIES and not self._closing.is_set():
@@ -8056,7 +8063,7 @@ class Lanes:
                 if info["count"] >= FAILS_PER_CARD:
                     if not info.get("quiet"):
                         self._tell_crash(lane, hand.card, False, "again", mine.agent, info)
-                    self.give_up(lane, hand, info["count"], info["reason"])
+                    self.give_up(lane, hand, info["count"], info["reason"], told=not info.get("quiet"))
                 return
             if later and not info.get("quiet"):
                 self._tell_crash(lane, hand.card, True, "", mine.agent, info)      # a start may take a while
@@ -8069,7 +8076,7 @@ class Lanes:
                 self.note("the agent's program stopped while its plan's usage limit is reached, so it is not started "
                           "again (lane %s)" % lane)
                 self._tell_crash(lane, hand.card, False, "limit", mine.agent, info)
-                self.give_up(lane, hand, info["count"], info["reason"])
+                self.give_up(lane, hand, info["count"])
                 return
             self.note("the agent's program stopped while it worked on a card (lane %s): %s; starting it again on the "
                       "same conversation" % (lane, info["reason"]))

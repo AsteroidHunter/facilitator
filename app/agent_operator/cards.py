@@ -266,18 +266,19 @@ NETWORK_WORDS = acp.CLAUDE_NETWORK_WORDS
 
 def cause_words(reason, agent="claude"):
     """The clause that says what stopped an agent, from the reason the record kept for its failure (lanes.py
-    _fail: the agent's program ended, or the agent refused a turn). A dropped connection says so; None or an empty
-    reason is QUIT, the one real quit."""
+    _fail: the agent's program ended, or the agent refused a turn). A program that ended says so first, whatever
+    its last words; a refused turn in words of a dropped connection says that; None or an empty reason is QUIT,
+    the one real quit."""
     reason = " ".join(str(reason or "").split())
     if not reason:
         return QUIT
-    if any(words in reason for words in NETWORK_WORDS):
-        server = "OpenAI's" if agent == "codex" else "Anthropic's"
-        return "the agent stopped because the connection to %s server was lost" % server
     found = re.match(r"the agent's program ended(?: \((exit [^)]*)\))?(?:: (.*))?$", reason, re.S)
     if found:
         why = ": ".join(part for part in found.groups() if part) or "its connection closed with no exit status"
         return "the agent's program stopped (%s)" % why
+    if any(words in reason for words in NETWORK_WORDS):
+        server = "OpenAI's" if agent == "codex" else "Anthropic's"
+        return "the agent stopped because the connection to %s server was lost" % server
     return "the agent failed (%s)" % reason
 
 

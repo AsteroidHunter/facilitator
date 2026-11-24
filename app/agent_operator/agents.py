@@ -58,6 +58,9 @@ An entry says:
   server       (host, port) of the agent's own server: when a turn fails because the network dropped, the operator
                waits until a connection to it works and sends the turn again (lanes.py, Lanes._wait_turn); an
                agent with none treats such a failure as any other
+  server_settings  "claude" for Claude Code, whose own settings files can send its requests to another server,
+               through a proxy or to another provider (own_servers); the server is then taken from them, or is
+               not known and the failure is an ordinary one (optional)
   plan         the plan's name in words ("Claude", "ChatGPT"), as in "your Claude plan"
   mode         the mode every session is put in (MODE when left out)
   manual_mode  the mode a session is put in when the agent will not take mode,
@@ -193,6 +196,7 @@ import fcntl
 import hashlib
 import json
 import os
+import plistlib
 import re
 import secrets
 import shlex
@@ -201,6 +205,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 import acp
@@ -213,6 +218,7 @@ KNOWN = {
         "label": "Claude Code",
         "limit_error": "claude",
         "server": ("api.anthropic.com", 443),
+        "server_settings": "claude",
         "plan": "Claude",
         "node": 22,
         "package": "agents/claude",
@@ -830,6 +836,130 @@ def _keep_yes(key, why):
             _signed_in[key] = (time.monotonic(), None)
         else:
             _signed_in.pop(key, None)
+
+
+# What sends Claude Code's requests somewhere other than its entry's server, from its docs (code.claude.com/docs/en/
+# env-vars, settings and managed-settings, read 2026-11-24). The operator passes the agent's program none of these
+# (acp.KEEP), so only an env block in Claude Code's own settings files sets them (claude_settings_envs):
+# ANTHROPIC_BASE_URL names another server; a proxy, or another provider (CLAUDE_CODE_USE_BEDROCK, _VERTEX, _FOUNDRY,
+# _MANTLE, _ANTHROPIC_AWS, _ANTHROPIC_GOOGLE_CLOUD and any later one), leaves the server unknown
+CLAUDE_BASE_URL = "ANTHROPIC_BASE_URL"
+CLAUDE_PROXIES = ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY")     # in capitals or not
+CLAUDE_PROVIDER = "CLAUDE_CODE_USE_"
+CLAUDE_NO_PROVIDER = ("CLAUDE_CODE_USE_POWERSHELL_TOOL",)       # the one such name that picks no provider
+# the system folders of the managed settings file and its managed-settings.d drop-ins (a Mac's, then Linux's), and
+# the Mac's folder of managed preferences, where a configuration profile for the domain com.anthropic.claudecode is
+CLAUDE_MANAGED = ("/Library/Application Support/ClaudeCode", "/etc/claude-code")
+CLAUDE_PROFILES = "/Library/Managed Preferences"
+CLAUDE_PROFILE = "com.anthropic.claudecode.plist"
+
+
+def own_servers(entry, environ=None, folder=None):
+    """The servers, each (host, port), an agent's requests may go to, for the check that the network is back after
+    a turn failed on a dropped one (lanes.py, Orchestrator._network_back): the entry's server, and for Claude Code
+    (server_settings "claude") each one an ANTHROPIC_BASE_URL in its settings files names, since which file it
+    takes the address from is not told; the network is back once any of them answers. () when they cannot be
+    known: an entry with no server, or settings that send the requests through a proxy, to another provider, or
+    to an address that names no server. The failure is then an ordinary one, never a wait on a server the agent
+    does not use. environ is the operator's environment (its HOME is the agent's), folder the project's."""
+    server = entry.get("server")
+    if not server:
+        return ()
+    found = [tuple(server)]
+    if entry.get("server_settings") != "claude":
+        return tuple(found)
+    for env in claude_settings_envs(environ, folder):
+        for name, value in env.items():
+            name, value = str(name).upper(), "" if value is None else str(value).strip()
+            if not value:
+                continue
+            if name in CLAUDE_PROXIES or (name.startswith(CLAUDE_PROVIDER) and name not in CLAUDE_NO_PROVIDER):
+                return ()
+            if name == CLAUDE_BASE_URL:
+                named = _server_of(value)
+                if named is None:
+                    return ()
+                if named not in found:
+                    found.append(named)
+    return tuple(found)
+
+
+def _server_of(address):
+    """(host, port) of a URL, the scheme's port when it names none; None when it names no host, or a scheme
+    other than http and https."""
+    try:
+        parts = urllib.parse.urlsplit(address)
+        port = parts.port or {"https": 443, "http": 80}.get(parts.scheme.lower())
+    except ValueError:
+        return None
+    return (parts.hostname, port) if parts.hostname and port else None
+
+
+def claude_settings_envs(environ=None, folder=None):
+    """The env blocks of Claude Code's own settings files that are there and can be read, as its docs give them
+    (code.claude.com/docs/en/settings and managed-settings): the user's ~/.claude/settings.json, under the HOME
+    the agent is started with; the project folder's .claude/settings.json and .claude/settings.local.json, and
+    the local one at the root of the git repository the folder is in (of the main checkout, for a worktree);
+    the managed settings file and its managed-settings.d drop-ins; and, on a Mac, a configuration profile's.
+    A file that is not there, cannot be read, or holds no env object is left out."""
+    source = os.environ if environ is None else environ
+    home = source.get("HOME") or os.path.expanduser("~")
+    files = [Path(home) / ".claude" / "settings.json"]
+    if folder is not None:
+        project = Path(folder)
+        files += [project / ".claude" / "settings.json", project / ".claude" / "settings.local.json"]
+        root = _repository_root(project)
+        if root is not None and root != project:
+            files.append(root / ".claude" / "settings.local.json")
+    for managed in CLAUDE_MANAGED:
+        files.append(Path(managed) / "managed-settings.json")
+        try:
+            files += sorted(one for one in Path(managed, "managed-settings.d").glob("*.json")
+                            if not one.name.startswith("."))
+        except OSError:
+            pass
+    envs = []
+    for path in files:
+        try:
+            with open(str(path), encoding="utf-8") as f:
+                said = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(said, dict) and isinstance(said.get("env"), dict):
+            envs.append(said["env"])
+    user = source.get("USER")
+    for path in [Path(CLAUDE_PROFILES) / CLAUDE_PROFILE] + ([Path(CLAUDE_PROFILES) / user / CLAUDE_PROFILE] if user
+                                                             else []):
+        try:
+            with open(str(path), "rb") as f:
+                said = plistlib.load(f)
+        except Exception:       # not there, or not a plist: plistlib's errors are of several kinds
+            continue
+        if isinstance(said, dict) and isinstance(said.get("env"), dict):
+            envs.append(said["env"])
+    return envs
+
+
+def _repository_root(folder):
+    """The root of the git repository folder is in, the main checkout's for a worktree (whose .git file names
+    <main>/.git/worktrees/<name>); None outside one."""
+    for place in [folder] + list(folder.parents):
+        mark = place / ".git"
+        if mark.is_dir():
+            return place
+        if mark.is_file():
+            try:
+                with open(str(mark), encoding="utf-8") as f:
+                    line = f.readline().strip()
+            except (OSError, ValueError):
+                return place
+            if line.startswith("gitdir:"):
+                gitdir = Path(line[len("gitdir:"):].strip())
+                gitdir = gitdir if gitdir.is_absolute() else place / gitdir
+                if gitdir.parent.name == "worktrees" and gitdir.parent.parent.name == ".git":
+                    return gitdir.parent.parent.parent
+            return place
+    return None
 
 
 def read_sign_in(program, environ=None, seconds=SIGN_IN_SECONDS):

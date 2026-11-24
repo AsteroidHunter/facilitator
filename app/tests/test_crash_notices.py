@@ -343,6 +343,10 @@ class Cause(unittest.TestCase):
         self.assertNotIn("Facilitator quit", failed)
         self.assertIn("The agent failed (boom) while you were working", failed)
 
+    def test_a_program_that_ended_is_named_so_whatever_its_last_words_say(self):
+        said = "the agent's program ended (exit 1): Error: Connection closed"
+        self.assertEqual(cards.cause_words(said), "the agent's program stopped (exit 1: Error: Connection closed)")
+
     def test_a_card_given_up_on_is_answered_with_the_reason(self):
         text = cards.give_up_text("the agent refused: Internal error: something broke", 2)
         self.assertEqual(text, "The agent stopped on this card 2 times in a row, so Facilitator stopped handing it "
