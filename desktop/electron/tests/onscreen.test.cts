@@ -68,6 +68,16 @@ test("6.4: at the floor the board shows as 5.3 read it", { timeout: 180000 }, as
       out.floor = floor;
       out.content = facts.content;
       assert.deepEqual(facts.content, [floor.floor_w, floor.floor_h], "the window went below the floor");
+      // a window more than 1.26 times as tall as it is wide shows the board's narrow phone view
+      if (facts.content[1] > facts.content[0] * 1.26) {
+        const phone = await h.waitFor(() => board.evaluate(() =>
+          [...document.querySelectorAll("iframe")].some(f => /\/m\?mac=1/.test(f.getAttribute("src") || ""))),
+          on => on, 10000).catch(() => false);
+        out.phoneView = phone;
+        await h.capture(app, path.join(shots, "6.4-at-floor.png"));
+        assert.equal(phone, true, "the narrow phone view did not open at the floor");
+        return;
+      }
       out.fit = await settledFit(board, facts.content);
       // in wide mode the scaled content stays within the frame the page leaves it, as
       // 6.3 reads the foot; the two-pane mode lays the board out otherwise

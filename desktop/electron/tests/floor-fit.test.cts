@@ -54,7 +54,7 @@ test("the floor the engine sets, and floor and fit at the floor and at the large
     assert.deepEqual(minContent, [floor.floor_w, floor.floor_h], "the minimum content size is not the logged floor");
     assert.equal(floor.work_w, facts.workArea.width);
     assert.equal(floor.work_h, facts.workArea.height);
-    assert.equal(floor.floor_w, Math.min(1000, facts.workArea.width - frame[0]));
+    assert.equal(floor.floor_w, Math.min(500, facts.workArea.width - frame[0]));
     assert.equal(floor.floor_h, Math.min(964, facts.workArea.height - frame[1]));
 
     // (a) a content size below the floor reads back as the floor
@@ -110,7 +110,7 @@ test("the floor the engine sets, and floor and fit at the floor and at the large
     if (tallest > needs) {
       const area = displays.find(a => a.height - frame[1] === tallest);
       await h.within(app.evaluate((electron, a) => {
-        globalThis.facilitatorTest.boardWindow().setBounds({ x: a.x, y: a.y, width: 1000, height: a.height });
+        globalThis.facilitatorTest.boardWindow().setBounds({ x: a.x, y: a.y, width: floor.floor_w, height: a.height });
       }, area), 5000);
       await h.sleep(300);
       await settledFit(board, (await h.windowFacts(app)).content);

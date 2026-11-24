@@ -86,7 +86,7 @@ test("as Finder starts it: today's board, the chart's picture, Find, the magic b
       // the floor: the window's least content size is the board's, capped to the display
       const floor = h.logLines(info).filter(l => l.kind === "floor").pop();
       out.floor = { line: floor, min: out.window.min };
-      assert.equal(floor.floor_w, Math.min(1000, floor.work_w));
+      assert.equal(floor.floor_w, Math.min(500, floor.work_w));
       await hooked.command(info, { do: "capture", path: path.join(shots, "board.png") });
 
       // the phone bridge answers on the second port of the pair

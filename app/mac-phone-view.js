@@ -5,7 +5,7 @@
   "use strict";
   function portrait(width, height, leftRight, wasPortrait) {
     return height > width * (1.2 + (wasPortrait ? -.06 : .06)) ||
-      width < leftRight * (.5 + (wasPortrait ? -.04 : .04));
+      width < leftRight * (.5 + (wasPortrait ? .04 : -.04));
   }
   function readDrafts(els, shelf = {}) {
     const drafts = {};

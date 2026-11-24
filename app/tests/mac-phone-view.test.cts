@@ -57,16 +57,18 @@ function fixture(state: MacPhoneViewState = { project: 'one', id: 'a', drafts: {
   };
 }
 
-test('portrait entry and exit keep both existing hysteresis thresholds', () => {
+test('portrait entry and exit keep their hysteresis thresholds, width and aspect', () => {
   const { portrait } = api();
   assert.equal(portrait(1000, 1260, 1000, false), false);
   assert.equal(portrait(1000, 1261, 1000, false), true);
   assert.equal(portrait(1000, 1141, 1000, true), true);
   assert.equal(portrait(1000, 1140, 1000, true), false);
-  assert.equal(portrait(539, 300, 1000, false), true);
-  assert.equal(portrait(540, 300, 1000, false), false);
-  assert.equal(portrait(459, 300, 1000, true), true);
-  assert.equal(portrait(460, 300, 1000, true), false);
+  assert.equal(portrait(459, 300, 1000, false), true);
+  assert.equal(portrait(460, 300, 1000, false), false);
+  assert.equal(portrait(539, 300, 1000, true), true);
+  assert.equal(portrait(540, 300, 1000, true), false);
+  const first = portrait(500, 300, 1000, false);
+  assert.equal(portrait(500, 300, 1000, first), first);
   assert.equal(portrait(1440, 900, 1000, false), false);
 });
 
