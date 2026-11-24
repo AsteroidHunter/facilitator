@@ -429,10 +429,20 @@ def plan_used_up(kind, error):
 # 10 times over about 3 minutes and then answers the prompt with code -32603 and "Internal error: " followed by
 # its own words, so the words are matched after that start, anywhere in the message, once a usage limit's have
 # been ruled out. Only connection words are here: a certificate, a malformed answer and a passing 429 are not a
-# dropped network. Codex's (codex-acp 2.11.0, dist/index.js 38407): in the error's data, codexErrorInfo
-# "httpConnectionFailed", "responseStreamConnectionFailed" or "responseStreamDisconnected". A pin change that
-# alters Claude Code's words is a one-line update here, and test_operator_acp.py fails whenever the pinned SDK is
+# dropped network. Codex (codex-acp 2.10.0 and 2.11.0, same code; @openai/codex 0.171.0) mostly never fails a
+# turn on a dead network: a connection it cannot make is retried with no end (feature
+# unbounded_connection_retries, on by default). A retryable error that outlasts its five retries ends the turn
+# differently: the adapter sends a retry notice per retry (session_info_update, _meta.codex.error.willRetry,
+# createErrorEvent), and at the end the error's words as plain agent text with no messageId, then answers
+# end_turn. It never sends a JSON-RPC error for these, since the operator declares no sessionFailure
+# capability. Turn.cut_off recognises that shape (a notice, then only id-less text) and Client._finish turns it
+# into the AcpError below, whose data holds the notice's codexErrorInfo, always {"responseStreamDisconnected":
+# ...}; that name tells only that Codex was retrying, and lanes._network_back decides whether the network is
+# down. Nothing is matched in the text. A pin change must re-check the two signs: test_operator_acp.py fails
+# whenever the pinned codex-acp is not the one named in CODEX_CUT_OFF_CHECKED_ACP. A pin change that alters
+# Claude Code's words is a one-line update here, and test_operator_acp.py fails whenever the pinned SDK is
 # not the one named in CLAUDE_NETWORK_WORDS_CHECKED_SDK.
+CODEX_CUT_OFF_CHECKED_ACP = "2.11.0"
 CLAUDE_NETWORK_WORDS_CHECKED_SDK = "0.3.331"
 CLAUDE_NETWORK_WORDS = (
     "Unable to connect to API",
@@ -980,6 +990,15 @@ def is_command(update):
     return update.get("kind") == "execute" or claude.get("toolName") in COMMAND_TOOLS
 
 
+def codex_retry_notice(update):
+    """The error object of Codex's retry notice (a session_info_update with _meta.codex.error.willRetry
+    true, which only the codex-acp adapter sends), or None."""
+    meta = update.get("_meta") if isinstance(update.get("_meta"), dict) else {}
+    codex = meta.get("codex") if isinstance(meta.get("codex"), dict) else {}
+    error = codex.get("error")
+    return error if isinstance(error, dict) and error.get("willRetry") is True else None
+
+
 def parent_stamp(update):
     """The call of the subagent an update is from (_meta.claudeCode.parentToolUseId), or None."""
     meta = update.get("_meta") if isinstance(update, dict) and isinstance(update.get("_meta"), dict) else {}
@@ -1256,6 +1275,8 @@ class Turn:
         self.folded_into = []   # the turns open when it ended end_turn with no result of its own: Claude Code took
                                 # the next prompt into its model turn, so what answers it comes in those (Client)
         self._last_chunk = False
+        self.retrying = None    # the error object of Codex's last retry notice the turn has not got past (cut_off)
+        self._retry_at = None   # len(messages) when that notice came
 
     def wait(self, timeout=None):
         """This turn once it has ended. AcpError when the agent's program ended
@@ -1276,6 +1297,18 @@ class Turn:
         kind = update.get("sessionUpdate")
         if kind == "usage_update":
             self.usage = update
+        if parent_stamp(update) is None:
+            if kind == "session_info_update":
+                notice = codex_retry_notice(update)
+                if notice is not None:
+                    self.retrying, self._retry_at = notice, len(self.messages)
+                    self._last_chunk = False
+                    return False
+            elif kind in ("agent_thought_chunk", "tool_call") or (
+                    kind == "agent_message_chunk" and isinstance(update.get("messageId"), str)
+                    and update.get("messageId")):
+                # the turn got going again after a retry: the adapter's own sign that it recovered
+                self.retrying = None
         if kind != "agent_message_chunk" or parent_stamp(update) is not None:
             self._last_chunk = False
             return False
@@ -1301,6 +1334,24 @@ class Turn:
         target["text"] += text
         self._last_chunk = True
         return bool(text)
+
+    def cut_off(self):
+        """The AcpError a Codex turn cut off after Codex's own retries stands for, or None. The turn ended
+        end_turn; the adapter's retry notice (willRetry) came while it was open; nothing showed the turn
+        getting going again after it (a message with an id, thinking, a tool call); and everything written
+        after it is in messages with no id, the last saying something: the adapter's error text, which it
+        sends as plain agent text. No words are matched. See the comment above network_lost."""
+        if self.retrying is None or self._retry_at is None or self.stop_reason != "end_turn":
+            return None
+        after = self.messages[self._retry_at:]
+        if not after or any(m["id"] is not None for m in after):
+            return None
+        words = next((m["text"].strip() for m in reversed(after) if m["text"].strip()), "")
+        if not words:
+            return None
+        return AcpError("the agent refused: " + words, code=INTERNAL_ERROR,
+                        data={"codexErrorInfo": self.retrying.get("codexErrorInfo"), "message": words},
+                        said=words)
 
     def last_message(self):
         """The text of the last message that says anything, or ''."""
@@ -1574,6 +1625,10 @@ class Client:
         else:
             turn.response = waiter.result
             turn.stop_reason = waiter.result.get("stopReason")
+            cut = turn.cut_off()
+            if cut is not None:
+                del turn.messages[turn._retry_at:]
+                turn.error = cut
         turn.done.set()
 
     def _dispatch(self, message):

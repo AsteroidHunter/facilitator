@@ -213,6 +213,37 @@ class Codex(unittest.TestCase):
         self.assertEqual(len(sent), 2)
         self.assertEqual(sent[1], cards.network_text(sent[0]))
         self.assertIsNone(self.entry(lane).get("failures"))
+        said = self.board.card(card)["reply"]
+        self.assertIn("ECHO: ", said)
+        self.assertNotIn("stream disconnected", said)
+        self.assertFalse([r for r in self.rows(card) if "stream disconnected" in r], self.rows(card))
+
+    def test_a_codex_turn_cut_off_while_its_server_answers_takes_the_ordinary_failure_path(self):
+        trouble = self.root / ("turn-error-%d.json" % self.n)
+        trouble.write_text(json.dumps({"left": 1, "kind": "network"}))
+        up = socket.socket()
+        up.bind(("127.0.0.1", 0))
+        up.listen(5)
+        self.addCleanup(up.close)
+        lane, mine = self.running("net-up", FAKE_CODEX_TURN_ERROR=str(trouble))
+        mine.table["codex"]["server"] = ("127.0.0.1", up.getsockname()[1])
+        card = self.say(lane, "Cut off", "please fail here")
+        self.assertTrue(until(lambda: self.board.card(card).get("reply"), 40), mine.notes)
+        told = self.prompts_seen()[-1]
+        self.assertIn("ended because the agent failed", told)
+        self.assertEqual(len(self.prompts_seen()), 2)
+        self.assertEqual(self.board.state().get("crashes") or [], [])
+        self.assertFalse([r for r in self.rows(card) if r.startswith("stream disconnected")], self.rows(card))
+        self.assertTrue(self.board.card(card)["reply"].startswith("ECHO: Your last turn"))
+
+    def test_a_codex_reply_that_talks_about_a_network_error_after_retries_is_posted_as_it_is(self):
+        trouble = self.root / ("turn-error-%d.json" % self.n)
+        trouble.write_text(json.dumps({"left": 1, "kind": "recovered"}))
+        lane, mine = self.running("recovered", FAKE_CODEX_TURN_ERROR=str(trouble))
+        card = self.say(lane, "Recovered", "please fail here")
+        self.assertTrue(until(lambda: self.board.card(card).get("reply"), 30), mine.notes)
+        self.assertEqual(len(self.prompts_seen()), 1)
+        self.assertIn("A network error came up", self.board.card(card)["reply"])
 
     def test_a_codex_failure_that_is_no_drop_starts_the_agent_again_at_once_and_keeps_the_card(self):
         trouble = self.root / ("turn-error-%d.json" % self.n)

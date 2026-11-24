@@ -250,6 +250,7 @@ KNOWN = {
         "label": "Codex",
         "limit_error": "codex",
         "server": ("chatgpt.com", 443),
+        "server_settings": "codex",
         "plan": "ChatGPT",
         "node": 22,
         "package": "agents/codex",
@@ -866,6 +867,8 @@ def own_servers(entry, environ=None, folder=None):
     if not server:
         return ()
     found = [tuple(server)]
+    if entry.get("server_settings") == "codex":
+        return codex_servers(found, environ)
     if entry.get("server_settings") != "claude":
         return tuple(found)
     for env in claude_settings_envs(environ, folder):
@@ -881,6 +884,44 @@ def own_servers(entry, environ=None, folder=None):
                     return ()
                 if named not in found:
                     found.append(named)
+    return tuple(found)
+
+
+def codex_servers(found, environ=None):
+    """The servers for Codex signed in with ChatGPT: found (the entry's, chatgpt.com), unless Codex's own user
+    config, $CODEX_HOME/config.toml (default ~/.codex, under the operator's environment), changes the address
+    (Codex ignores these keys in a project's .codex/config.toml): openai_base_url names that server only, a
+    model_provider other than "openai" or any profile means a gateway or another provider whose address is
+    not known here, so (). Only the top-level keys before the first [table] are read, one line each; a file
+    that is not there or cannot be read gives found."""
+    source = os.environ if environ is None else environ
+    home = source.get("CODEX_HOME") or str(Path(source.get("HOME") or os.path.expanduser("~")) / ".codex")
+    try:
+        with open(str(Path(home) / "config.toml"), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except (OSError, ValueError):
+        return tuple(found)
+    keys = {}
+    for line in lines:
+        line = line.strip()
+        if line.startswith("["):
+            break
+        name, equals, value = line.partition("=")
+        name = name.strip().strip("\"'")
+        if not equals or name not in ("openai_base_url", "model_provider", "profile"):
+            continue
+        value = value.strip()
+        if value[:1] in ("\"", "'"):
+            end = value.find(value[0], 1)
+            value = value[1:end] if end > 0 else ""
+        else:
+            value = value.split("#")[0].strip()
+        keys[name] = value
+    if "profile" in keys or keys.get("model_provider", "openai") != "openai":
+        return ()
+    if "openai_base_url" in keys:
+        named = _server_of(keys["openai_base_url"])
+        return (named,) if named is not None else ()
     return tuple(found)
 
 
