@@ -234,7 +234,9 @@ class MacOperator(unittest.TestCase):
         self.assertTrue(until(lambda: self.operator_pid(), 10))
         pid = self.operator_pid()
         self.assertTrue(until(lambda: self.this_mac()["operator"]["connected"], 20), "the operator did not connect")
-        self.assertEqual(self.this_mac()["operator"]["version"], "59")
+        # test 3's own poll, which said version 49, can still count as connected: wait for the real operator's poll
+        self.assertTrue(until(lambda: self.this_mac()["operator"]["version"] == "60", 20),
+                        self.this_mac()["operator"]["version"])
 
         # a second start finds the one that runs
         self.assertTrue(self.cli.start_operator(self.board.port))
@@ -357,7 +359,7 @@ class MacOperator(unittest.TestCase):
         pid = until(lambda: (lambda p: p if p and p != old.pid and _alive(p) else 0)(self.operator_pid()), 10)
         self.assertTrue(pid, "no new operator took over")
         self.assertTrue(until(lambda: self.this_mac()["operator"]["connected"], 30), "the new operator did not connect")
-        self.assertEqual(self.state().get("version"), "59")
+        self.assertEqual(self.state().get("version"), "60")
         self.assertEqual(stat.S_IMODE((self.folder / "operator.key").stat().st_mode), 0o600)
         self.assertTrue(wire.KEY_SHAPE.fullmatch(self.secret()))
         self.assertIn("an operator of an earlier version was running; it is replaced",

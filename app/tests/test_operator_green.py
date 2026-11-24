@@ -11,7 +11,10 @@ for the person's OK comes off it, so it is the person's turn.
              lost message is mended by the next, a late or repeated one is stale; a listed card
              in Deferred comes to Doing and a claimed one stays; /working changes nothing on a
              lane with a list and works as before on any other; the agent's move of a listed
-             green card is held and made when it leaves the list; a list lapses LANE_QUIET after
+             green card is held and made when it leaves the list, and so are its park, dock,
+             done and close when the agent moves its worker to another card, which is a list that
+             swaps the two cards (the old one yellow with its waiting turn handed over, both green
+             while the worker counts for both); a list lapses LANE_QUIET after
              the last one; a restart keeps the saved flags until the first list; a server's list
              comes through its door, for its own lane
   acp        the tags of the tool calls still open, which say which card a command that runs on
@@ -112,7 +115,7 @@ class Routes(unittest.TestCase):
         self.assertIn("/live-work", operator_link.KNOWN_ROUTES)
 
     def test_the_operator_is_of_a_later_version(self):
-        self.assertEqual(agent_operator.VERSION, "59")
+        self.assertEqual(agent_operator.VERSION, "60")
 
 
 class BoardSide(unittest.TestCase):
@@ -370,6 +373,53 @@ class BoardSide(unittest.TestCase):
         self.assertTrue(self.card("m1")["parked"], "the held move was not made when the card left the list")
         self.assertNotIn("move_after", S._box("m1"))
 
+    def test_a_worker_moved_to_another_card_is_a_list_that_swaps_the_cards_and_leaves_the_old_one_the_persons_turn(self):
+        # the agent moves its worker from m1 to m2: the operator's next list names m2 and not m1. The board follows
+        # the list alone: m2 is green, m1 is yellow with the reply that waited under its green handed over
+        self.live(["m1"])
+        self.reply("m1", b"On it, a worker runs")
+        self.assertEqual(self.colour("m1"), ("working", True))
+        self.assertFalse(S._box("m1").get("turn_ts"), "the turn was handed over under the work")
+        self.assertEqual(self.live(["m2"]), (200, {"ok": True, "cards": ["m2"]}))
+        self.assertEqual(self.colour("m2"), ("working", True))
+        old = self.card("m1")
+        self.assertEqual((old["state"], old["bg"], old["ball"]), ("yours", False, "you"))
+        self.assertGreater(old["turnTs"], 0)
+        self.assertEqual(self.pushes(), ["m1"])
+        # with also, both stay green until the worker ends, and then both are the person's turn
+        self.live(["m1", "m2"])
+        self.assertEqual((self.colour("m1"), self.colour("m2")), (("working", True), ("working", True)))
+        self.reply("m2", b"Still on it")
+        self.live([])
+        self.assertEqual((self.card("m1")["state"], self.card("m2")["state"]), ("yours", "yours"))
+
+    def test_the_agents_held_moves_of_the_card_a_worker_leaves_are_made_when_it_leaves_the_list(self):
+        for route, flag in (("/park", "parked"), ("/dock", "docked"), ("/done", "done")):
+            with self.subTest(route=route):
+                self.live(["m1"])
+                status, said = self.agent("POST", route, "box=m1&v=1")
+                self.assertEqual(status, 200, said)
+                self.assertIn("pending", said)
+                self.assertFalse(S._box("m1").get(flag), "the card moved while its work ran")
+                # the worker is moved to m2 with also: m1 stays listed, so its move waits on
+                self.live(["m1", "m2"])
+                self.assertFalse(S._box("m1").get(flag))
+                # and when it is moved to m2 alone, m1 leaves the list and the held move is made
+                self.live(["m2"])
+                self.assertTrue(S._box("m1").get(flag), "the held move was not made when the card left the list")
+                self.assertNotIn("move_after", S._box("m1"))
+                self.assertEqual(self.colour("m2"), ("working", True))
+                self.assertEqual(self.agent("POST", "/doing", "box=m1")[0], 200)
+                self.assertFalse(S._box("m1").get(flag))
+        # and a close, which takes the card out of its list altogether
+        self.live(["m1"])
+        status, said = self.agent("POST", "/close", "box=m1")
+        self.assertEqual((status, said["pending"]), (200, "done"))
+        self.assertIsNotNone(S._box("m1"), "the card was closed while its work ran")
+        self.live(["m2"])
+        self.assertIsNone(S._box("m1"), "the held close was not made when the card left the list")
+        self.assertEqual(self.colour("m2"), ("working", True))
+
     def test_the_agents_park_of_a_green_card_on_a_lane_with_no_list_is_still_refused(self):
         self.old_flag("m4")
         status, said = self.agent("POST", "/park", "box=m4&v=1")
@@ -439,6 +489,25 @@ class BoardSide(unittest.TestCase):
         self.live([], project="demo", headers=L.CURL, remote=door)
         self.assertFalse(self.flag("m3"))
         self.assertTrue(self.flag("m4"))
+
+    def test_a_server_lanes_agent_moves_a_worker_through_the_door_and_the_board_asks_that_servers_operator(self):
+        door = {"lane": "demo", "server": "lab", "operator": True}
+        asked = []
+        stub = SimpleNamespace(move_worker=lambda *fields: asked.append(fields) or (200, {"from": "m3"}))
+        query = "project=demo&box=m3&agent=opus-irm-15-1&worker=%2Froot%2Fbeta&also=1"
+        with mock.patch.object(S, "_remote", stub):
+            status, said = self.agent("POST", "/worker-card/move", query, b"", L.CURL, door)
+            self.assertEqual((status, said), (200, {"ok": True, "box": "m3", "worker": "/root/beta", "also": True,
+                                                    "from": "m3"}))
+            self.assertEqual(asked, [("lab", "demo", "opus-irm-15-1", "/root/beta", "m3", True)])
+            # a card of another project is refused in words, as the call that ties a subagent refuses it, and is not
+            # put to the operator (the door's own check of the key's lane is the gate's: test_remote_gate.py)
+            status, said = self.agent("POST", "/worker-card/move", query.replace("box=m3", "box=m1"), b"", L.CURL, door)
+            self.assertEqual(status, 403, said)
+            self.assertIn("belongs to project facilitator, not demo", said["error"])
+            self.assertEqual(len(asked), 1)
+        # the colour of a card is the operator's alone to say: the call changed no card
+        self.assertFalse(self.flag("m3"))
 
     def test_a_call_on_the_boards_own_port_naming_a_server_project_is_refused(self):
         status, said = self.live(["m3"], project="demo")

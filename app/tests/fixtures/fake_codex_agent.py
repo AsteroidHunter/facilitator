@@ -111,6 +111,9 @@ words `board lane "X"` and `Your code name is NAME:`), and a "subagent" prompt w
 also holds "for card ID" first ties the subagent to that card with the runbook's call, POST
 /worker-card?project=LANE&box=ID&agent=NAME, with the key in FAKE_ACP_KEY_FILE on the board at
 FAKE_ACP_BOARD, waits for the answer and writes {"worker_card": {"status", "answer"}} to the log.
+A prompt whose last line holds "move subagent NAME to card ID" (and "also" after the card) makes the runbook's call that
+moves a subagent that runs now, POST /worker-card/move?project=LANE&box=ID&agent=NAME&worker=/root/NAME[&also=1], the
+same way, writes {"worker_move": {"status", "answer"}} to the log, and ends its turn with the ECHO of its last line.
 """
 
 import json
@@ -401,6 +404,30 @@ def name_card(card):
     log({"worker_card": {"status": status, "answer": said}})
 
 
+def move_worker(path, card, also):
+    """The runbook's call that moves a subagent that runs now to a card, or makes it count for both, made as an
+    agent makes it with curl, and its answer written to the log."""
+    if "lane" not in IDENTITY or "name" not in IDENTITY:
+        return
+    key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
+    fields = {"project": IDENTITY["lane"], "box": card, "agent": IDENTITY["name"], "worker": path}
+    if also:
+        fields["also"] = "1"
+    request = urllib.request.Request(os.environ["FAKE_ACP_BOARD"] + "/worker-card/move?" + urllib.parse.urlencode(fields),
+                                     data=b"", method="POST", headers={"Authorization": "Bearer " + key})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=30) as answered:
+            status, raw = answered.status, answered.read()
+    except urllib.error.HTTPError as refused:
+        with refused:
+            status, raw = refused.code, refused.read()
+    try:
+        said = json.loads(raw)
+    except ValueError:
+        said = None
+    log({"worker_move": {"status": status, "answer": said}})
+
+
 def prompt(ident, text, session):
     log({"prompt": text, "model": session["model"], "mode": session["mode"], "effort": session["effort"]},
         "FAKE_ACP_PROMPTS")
@@ -488,6 +515,13 @@ def prompt(ident, text, session):
                     "content": [{"type": "content", "content": {"type": "text", "text": "12 passed"}}]})
             update({"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed"})
         later(ended)
+        return
+    moving = re.search(r"\bmove subagent (\S+) to card ([A-Za-z0-9_-]+)( also)?", last)
+    if moving:
+        move_worker("/root/" + moving.group(1), moving.group(2), bool(moving.group(3)))
+        update({"sessionUpdate": "agent_message_chunk", "messageId": "m%d" % n,
+                "content": {"type": "text", "text": "ECHO: " + last}})
+        reply(ident, {"stopReason": "end_turn"})
         return
     carried = [line.split("(path ", 1)[1].split(")", 1)[0] for line in text.splitlines() if "(path /root/" in line]
     if carried:

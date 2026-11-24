@@ -152,14 +152,20 @@ PROJECT_VERSION = 36
 # the first version of this Mac's operator whose poll says how the copies it downloads
 # ahead for its agents stand (setup): what an earlier one sends there is never read
 SETUP_VERSION = 30
+# the first version of an operator (this Mac's or a server's) that answers the board's question to move a
+# worker it runs to another card (WORKER_OP); an earlier one is told so in plain words and never asked
+WORKER_MOVE_VERSION = 60
 SETUP_AGENTS = ("claude", "codex")      # the copies a poll's setup can name
 SETUP_STATES = ("running", "ready", "failed")
 SETUP_ITEM_STATES = ("waiting", "downloading", "ready", "failed")
 SETUP_WHYS = ("network", "server", "checksum", "disk", "other")
 SETUP_BYTES_MAX = 1 << 40               # bytes a poll's setup may name
 SETUP_BY = re.compile(r"[0-9a-f]{8,32}")   # the mark of the operator a run is of (agents.Downloads)
-# the three questions a server's operator answers
+# the three questions a server's operator answers about its folders
 OPS = frozenset({"dirs", "mkdir", "describe"})
+# the board's question to the operator of a lane's machine, this Mac's or a server's, to move a worker that runs
+# now to another card (Remote.move_worker): asked and answered over the same poll, but about a lane, not a folder
+WORKER_OP = "worker-card"
 # this Mac's operator and the board prove themselves to each other with a key the
 # two share and neither ever sends (see "this Mac's operator: proofs" below)
 MAC_KEY_FILE = "operator.key"  # in data/operator, for this account alone
@@ -233,7 +239,9 @@ SEALED_ROUTES = frozenset({("POST", "/operator/poll"), ("GET", "/wait"), ("POST"
 # and, as a subagent of its agent starts, asks which card the agent named for it
 # (/worker-card/take, by project=); the agent makes that naming call itself
 # (/worker-card, by project=, so a card of another project or a missing card
-# reaches the route and gets its plain refusal there, not this door's),
+# reaches the route and gets its plain refusal there, not this door's), and
+# moves a worker that runs now to another card, or has it count for two
+# (/worker-card/move, the same way, which the board puts to the lane's operator),
 # and tells the board, whole, which of the lane's cards have work running, which
 # is what keeps them green (/live-work, by project=),
 # and tags its lane's cards and reads the tags in use there (/tag and /untag, by the card;
@@ -268,6 +276,7 @@ AGENT_ROUTES = {
     ("POST", "/schedule/snooze"): "box", ("POST", "/work-done"): "box", ("POST", "/release"): "box",
     ("POST", "/agent-typing"): "box", ("POST", "/crash"): "box",
     ("POST", "/worker-card"): "project", ("POST", "/worker-card/take"): "project",
+    ("POST", "/worker-card/move"): "project",
     ("POST", "/live-work"): "project",
     ("POST", "/sound"): "box",
     ("POST", "/tag"): "box", ("POST", "/untag"): "box",
@@ -319,6 +328,12 @@ def tells_setup(version) -> bool:
     """Whether this Mac's operator of this version, as its poll said it, says
     how the copies it downloads ahead stand (SETUP_VERSION or later)."""
     return isinstance(version, str) and version.isdigit() and int(version) >= SETUP_VERSION
+
+
+def moves_workers(version) -> bool:
+    """Whether an operator of this version, as its poll said it, answers the board's question to move a
+    worker to another card (WORKER_MOVE_VERSION or later)."""
+    return isinstance(version, str) and version.isdigit() and int(version) >= WORKER_MOVE_VERSION
 
 
 def _bytes(value, none=False) -> bool:
@@ -1006,6 +1021,17 @@ def clean_described(answer):
     return {"path": answer["path"], "name": answer["name"], "git": git}
 
 
+def clean_moved(answer):
+    """An operator's answer to a worker's move, in exactly the shape the agent is told, or None: the card the
+    worker counted for before (None when it counted for none), and whether nothing needed to change."""
+    if not isinstance(answer, dict) or answer.get("ok") is not True:
+        return None
+    was = answer.get("from")
+    if was is not None and not _text(was, 200):
+        return None
+    return {"from": was, **({"unchanged": True} if answer.get("unchanged") is True else {})}
+
+
 # ---- one server, as the board sees it ---------------------------------------------------
 
 class Channel:
@@ -1649,6 +1675,30 @@ class Remote:
             return status, answer
         kept = clean_described(answer)
         return (200, kept) if kept is not None else (400, {"error": "the server's answer could not be read"})
+
+    def move_worker(self, sid, lane: str, agent: str, worker: str, card: str, also: bool) -> tuple:
+        """The agent's call to move a worker that runs now to a card, or to make it count for both its cards,
+        put to the operator of the lane's machine (sid is the server the lane's folder is on, None for this
+        Mac) and answered by it: (200, {from, unchanged?}) when it did, or (status, {error}) in plain words
+        when it could not or would not, with nothing changed. An operator older than WORKER_MOVE_VERSION, or
+        none connected, is told of in words and never asked. The operator alone keeps the record of which card a
+        worker is for, and so alone decides what is green from it."""
+        with self._lock:
+            ch = self.channels.get(sid) if sid else self.mac
+            if ch is None:
+                return 400, {"error": "no such machine"}
+            name, version = ch.rec["name"], ch.version
+        if version is None:
+            return 400, {"error": name + "'s operator is not connected, so no worker can be moved now: try again "
+                                         "in a moment"}
+        if not moves_workers(version):
+            return 400, {"error": name + "'s operator is older than this board and cannot move a worker: it keeps "
+                                         "the card the worker was started for until it ends"}
+        status, answer = self._ask(ch, WORKER_OP, (lane, agent, worker, card, "1" if also else ""), ASK_TIMEOUT)
+        if status != 200:
+            return status, answer
+        kept = clean_moved(answer)
+        return (200, kept) if kept is not None else (400, {"error": "the operator's answer could not be read"})
 
     # -- the agents' keys
     def mint(self, lane: str, sid: str) -> str:

@@ -869,7 +869,19 @@ the board answered keeps the card of its turn until it did, and takes the
 named card then, unless a cycle of the agent's own answered its end first,
 which is posted where it was before any call (_Result.later). A Codex
 subagent's end comes as late work (_late), whose message names the card the
-agent tied it to, else the card of its turn, as before.
+agent tied it to, else the card of its turn, as before. A subagent that runs now
+can be moved to another card, or made to count for both (POST /worker-card/move,
+which the board puts to this operator as a question of its poll,
+agent_operator.answer_ask, Lanes.move_worker, Orchestrator.move_worker): the call
+changes this record of which card the subagent is for and nothing else, as the
+take does as one starts, so the same lookups follow it (_card_for: the result,
+the requests, the blocked steps, the record), for all its runs (_task_cards), and
+the board's rules hear it started on the new card; with also it keeps counting
+for the cards it counted for (_task_also), which the lane's list names beside the
+new one (live_cards). Which cards are green follows from that list alone: the
+old card drops off it after LIVE_SETTLE seconds, and the call answers once the
+board was told the new one (Lanes.live_flush). Refused, with nothing changed, for
+a worker that does not run here and an agent that is not this lane's.
 
 Which cards are green. The operator, not the agent, says which cards have work
 running, since it knows (the board's colour is its record): each lane's
@@ -1482,6 +1494,7 @@ class _Binding:
     def __init__(self):
         self.card = None
         self.done = threading.Event()
+        self.moved = False      # the agent moved the subagent to a card since (Orchestrator.move_worker): that one stays
 
 
 class _HandoffTurn:
@@ -1521,6 +1534,8 @@ class Orchestrator:
                                         # BINDINGS_KEPT
         self._task_cards = {}           # a subagent's ID (Claude Code's task, Codex's thread) -> the card a call
                                         # tied it to, so a later run of the same subagent keeps it
+        self._task_also = {}            # a subagent's ID -> the other cards it counts for besides its own, when the
+                                        # agent moved it with also (move_worker), so a later run keeps them
         self._bind_lock = threading.Lock()      # guards the two tables above and nothing else (taken after _ask_lock)
         self._record_workers_lock = threading.Lock()    # one write of the record's workers at a time
         self._binds = queue.Queue()     # jobs for the binder, in order: ("take" or "let go", key, task, _Binding)
@@ -3446,6 +3461,7 @@ class Orchestrator:
                 card = self._card_for(key, one.get("id"), one["tag"], wait=False)
                 if card is not None:
                     live.add(card)
+                    live.update(self._also_cards(key, one))
             live.update(r.card for r in self._results
                         if r.state in ("pending", "posting") and r.card is not None and r.later is None)
             live.update(card for card, count in self._telling.items() if count > 0)
@@ -3687,12 +3703,15 @@ class Orchestrator:
                 self.owner.note("let go of a card the agent named for a subagent it did not start (lane %s)" % self.lane)
             return
         with self._bind_lock:
-            binding.card = card
-            if card is not None and task:
-                self._task_cards[task] = card
-                while len(self._task_cards) > BINDINGS_KEPT:
-                    self._task_cards.pop(next(iter(self._task_cards)))
-        if card is not None:
+            tied = card is not None and not binding.moved   # a subagent the agent moved meanwhile keeps that card
+            if tied:
+                binding.card = card
+                if task:
+                    self._task_cards[task] = card
+                    self._task_also.pop(task, None)
+                    while len(self._task_cards) > BINDINGS_KEPT:
+                        self._task_cards.pop(next(iter(self._task_cards)))
+        if tied:
             self.owner.note("tied a subagent to the card the agent named for it (lane %s)" % self.lane)
             self._record_workers()
 
@@ -3746,6 +3765,79 @@ class Orchestrator:
         if one is None:
             return None
         return self._card_for(key, one.get("id"), one["tag"], wait=True)
+
+    def _also_cards(self, key, one):
+        """The cards a worker counts for besides its own, as the agent moved it with also (move_worker); empty
+        for any other."""
+        with self._bind_lock:
+            return set(self._task_also.get(one.get("id") or key, ()))
+
+    def move_worker(self, agent, worker, card, also):
+        """The agent's call to say a worker that runs now (a Claude Code worker's agent ID, a Codex subagent's path
+        or thread, a paused one included) belongs to another card from here: the board asked (POST
+        /worker-card/move, Lanes.move_worker) and this is the operator's own record of which card a worker is for,
+        which is all the call changes; which cards are green follows from it (live_cards), as for a worker tied as
+        it started. The worker is tied to card for all its runs, so its result, its requests for an OK and its
+        blocked steps go there from now (one already being asked stays where the person sees it), the board's
+        rules hear it started there, and the record keeps it. With also it counts as well for each card it
+        counted for until now, whose green stays; without, those cards are left. (True, {"ok", "from": the card it
+        counted for, None for none, "unchanged": True when it already was so}), or (False, words), all checked
+        before anything changes: not this project's agent, no such worker running (unknown, ended, another agent's
+        or project's), the agent ending."""
+        if agent != self.name:
+            return False, ("%s is not this project's agent, which is %s: name yourself with the code name the "
+                           "operator gave you. A worker does not make this call." % (agent, self.name))
+        if self.stopping.is_set():
+            return False, "this project's agent is ending, so no worker can be moved now: try again once it is back"
+        self._reconcile()
+        told = None
+        with self._ask_lock:
+            found = next(((k, one) for k, one in self._workers.items()
+                          if worker and worker in (one.get("id"), one.get("path"))), None)
+            if found is None:
+                return False, ("no worker of this project's agent runs under that ID: it may have ended, or belong "
+                               "to another agent or project. Name a running worker by its agent ID (for Codex, the "
+                               "subagent's path)")
+            key, one = found
+            task = one.get("id")
+            with self._bind_lock:
+                binding = self._bindings.get(key)
+                waiting = binding is not None and not binding.done.is_set()    # counts for no card until it is known
+                named = binding.card if binding is not None and binding.card is not None else \
+                    self._task_cards.get(task) if task else None        # (_named_card, whose lock this holds)
+                before = None if waiting else (named if named is not None else self._card_of(one["tag"]))
+                kept = set(self._task_also.get(task or key, ()))
+                keep = (({before} if before is not None else set()) | kept) - {card} if also else set()
+                if before == card and keep == kept:
+                    return True, {"ok": True, "from": before, "unchanged": True}
+                if binding is None:
+                    binding = self._bindings[key] = _Binding()
+                    binding.done.set()
+                    while len(self._bindings) > BINDINGS_KEPT:
+                        self._bindings.pop(next(iter(self._bindings)))
+                binding.card, binding.moved = card, True
+                if task:
+                    self._task_cards[task] = card
+                    while len(self._task_cards) > BINDINGS_KEPT:
+                        self._task_cards.pop(next(iter(self._task_cards)))
+                if keep:
+                    self._task_also[task or key] = keep
+                else:
+                    self._task_also.pop(task or key, None)
+                while len(self._task_also) > BINDINGS_KEPT:
+                    self._task_also.pop(next(iter(self._task_also)))
+            reported = one.get("reported")
+            if reported not in (None, "cut off") and reported != card:
+                one["reported"] = card      # the board's rules hear it started on the card it is for now
+                told = one.get("id") or one.get("name") or str(key)
+        if told is not None:
+            self._work_event("worker", "started", card, told)
+        self._record_workers()
+        self._live()
+        self._report_workers()
+        self.owner.note("moved a worker to the card the agent named for it%s (lane %s)"
+                        % (", which it also keeps counting for its other cards" if keep else "", self.lane))
+        return True, {"ok": True, "from": before}
 
     def _worker_started(self, key, info):
         """A subagent runs in the background (on the client's reader thread):
@@ -7835,6 +7927,19 @@ class Lanes:
             self._live_old.clear()
             self._live_gone.clear()
             self._live_cv.notify_all()
+
+    def move_worker(self, lane, agent, worker, card, also):
+        """The board's question, from an agent's call, to move a worker of the lane's agent that runs now to a card
+        (Orchestrator.move_worker): (True, answer) or (False, plain words). Returns once the board has been told
+        the card the worker is for now (live_flush), so the agent's call answers after that card is green."""
+        with self._lock:
+            mine = self._running.get(lane)
+        if mine is None or mine.stopping.is_set():
+            return False, "no agent of this project runs now, so no worker can be moved"
+        done, said = mine.move_worker(agent, worker, card, also)
+        if done:
+            self.live_flush(lane)
+        return done, said
 
     def live_flush(self, lane, timeout=LIVE_FLUSH):
         """Return once the board has been told of every card that joined the lane's list before this call, or

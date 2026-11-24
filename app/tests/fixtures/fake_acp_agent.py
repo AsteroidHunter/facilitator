@@ -338,6 +338,13 @@ FAKE_ACP_KEY_FILE as post_own_reply uses them:
                            took (status 200) keeps the card of the last such call in this prompt
                            as its card in TASKS (so "post": true posts there); a refused call
                            leaves the card the prompt names
+  move worker NAME to card ID  when a prompt's last line holds these words (and "also" after the card, to
+                           make the worker count for both cards), it makes the call POST
+                           /worker-card/move?project=LANE&box=ID&agent=NAME&worker=WORKER[&also=1], the runbook's
+                           call to move a worker that runs now, WORKER being the task of the worker called NAME
+                           that it started (the path /root/NAME for a thread worker), or NAME itself when it
+                           started none by that name, waits for the answer, and writes {"worker_move": {"status",
+                           "answer"}} to the log, after any worker the same line starts
   start, for, run, blocked in a NAME.end file: "start": "OTHER" starts a background worker OTHER inside
                            that end's model cycle, after its thinking (a worker started with no
                            card's turn open), making the call first when "for": "ID" is given, and
@@ -1094,6 +1101,31 @@ def calls_of(last_line, starting):
     return taken
 
 
+def move_worker(worker, card, also):
+    """The call that moves a worker that runs now to a card, or makes it count for both, as an agent makes it with
+    curl: POST /worker-card/move with its lane, the card, its code name, the worker and its key. Waits for the
+    answer, and writes {"worker_move": {"status", "answer"}} to the log. Does nothing without a lane or name yet."""
+    if "lane" not in IDENTITY or "name" not in IDENTITY:
+        return
+    key = open(os.environ["FAKE_ACP_KEY_FILE"]).read().strip()
+    fields = {"project": IDENTITY["lane"], "box": card, "agent": IDENTITY["name"], "worker": worker}
+    if also:
+        fields["also"] = "1"
+    request = urllib.request.Request(os.environ["FAKE_ACP_BOARD"] + "/worker-card/move?" + urllib.parse.urlencode(fields),
+                                     data=b"", method="POST", headers={"Authorization": "Bearer " + key})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=30) as answered:
+            status, raw = answered.status, answered.read()
+    except urllib.error.HTTPError as refused:
+        with refused:
+            status, raw = refused.code, refused.read()
+    try:
+        said = json.loads(raw)
+    except ValueError:
+        said = None
+    log({"worker_move": {"status": status, "answer": said}})
+
+
 def tasks_file():
     folder = os.environ.get("FAKE_ACP_WORKERS")
     return os.path.join(folder, "tasks.json") if folder else None
@@ -1643,6 +1675,11 @@ def main():
                 finished = named_after(last_line, "finish")
                 if finished and finished in TASKS and "meanwhile" in last_line:
                     end_task(finished)
+                moving = re.search(r"\bmove worker (\S+) to card ([A-Za-z0-9_-]+)( also)?", last_line)
+                if moving:
+                    one = TASKS.get(moving.group(1))
+                    move_worker(((one["task"] if one["kind"] != "thread" else "/root/" + moving.group(1))
+                                 if one else moving.group(1)), moving.group(2), bool(moving.group(3)))
                 asker = TASKS.get(os.environ.get("FAKE_ACP_WORKER_ASKS") or "")
                 if asker is not None and "let the worker ask" in last_line:
                     # the worker asks while this turn runs, and the turn does not wait for the answer

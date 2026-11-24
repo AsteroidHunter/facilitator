@@ -21,7 +21,9 @@ Codex entry, with the scripted agent as its program.
   late      a background command or a subagent that ends after its turn closed
             wakes Codex with one message naming the card the turn was for (for
             a subagent the agent tied to another card with POST /worker-card,
-            that card) and the work that ended, and what Codex writes in answer
+            that card, or moved to another card while it ran, by its path, with
+            POST /worker-card/move, which also turns that card green) and the work
+            that ended, and what Codex writes in answer
             is posted on that card; when the person wrote on the card before that answer
             could be posted, it is not posted, the card's next hand-over says
             so, and the reply to the person's words is the only new one
@@ -50,7 +52,7 @@ import agent_operator  # noqa: E402
 import agents  # noqa: E402
 import cards  # noqa: E402
 import lanes  # noqa: E402
-from scratch_board import WindowBoard, until, untimed  # noqa: E402
+from scratch_board import WindowBoard, poll_as_operator, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_codex_agent.py")
 CLOSING = "\n\nReply with a number, or write what to do instead."
@@ -350,6 +352,35 @@ class Codex(unittest.TestCase):
         answer = "ECHO: " + told.splitlines()[-1]
         self.assertTrue(until(lambda: self.rows(other) == ["ECHO: another card", answer], 20), self.rows(other))
         self.assertEqual(self.rows(card), ["A subagent checks the docs."])
+
+    def test_a_codex_subagent_moved_to_another_card_while_it_runs_is_green_and_reports_there(self):
+        # the subagent runs for the card its turn was on; the agent then moves it, by its path, to another card with
+        # the runbook's call: the operator's record follows, that card is green, and the end is told with that card
+        lane, mine = self.running("subagent-moved", FAKE_CODEX_LATE_DELAY="14", FAKE_ACP_BOARD=self.board.base,
+                                  FAKE_ACP_KEY_FILE=str(self.board.key_file))
+        self.addCleanup(poll_as_operator(self.board, self.folder, mine))
+        other = self.say(lane, "Other", "another card")
+        self.reply_is(other, "ECHO: another card")
+        card = self.say(lane, "Docs", "start a subagent")
+        self.reply_is(card, "A subagent checks the docs.")
+        self.assertTrue(until(lambda: self.board.card(card)["state"] == "working", 10), self.board.card(card)["state"])
+        said = "move subagent worker to card " + other
+        turn = self.say(lane, "Move", said)
+        self.reply_is(turn, "ECHO: " + said)
+        self.assertEqual(self.logged("worker_move"), [{"status": 200, "answer": {
+            "ok": True, "box": other, "worker": "/root/worker", "also": False, "from": card}}])
+        self.assertTrue(until(lambda: self.board.card(other)["state"] == "working", 10), self.board.card(other)["state"])
+        self.assertTrue(until(lambda: self.board.card(card)["state"] == "yours", 10), self.board.card(card)["state"])
+        self.assertTrue(until(lambda: [(one["card"], one["id"]) for one in self.entry(lane).get("workers") or []]
+                              == [(other, "child-thread-worker")], 10), self.entry(lane).get("workers"))
+        # its end wakes Codex with the card it was moved to, and what Codex writes is posted there
+        told = cards.late_text(other, [("Complete subagent worker", "completed")])
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 40), self.prompts_seen()[-3:])
+        self.assertFalse([p for p in self.prompts_seen() if "for card %s ended" % card in p])
+        answer = "ECHO: " + told.splitlines()[-1]
+        self.assertTrue(until(lambda: self.rows(other) == ["ECHO: another card", answer], 20), self.rows(other))
+        self.assertEqual(self.rows(card), ["A subagent checks the docs."])
+        self.assertTrue(until(lambda: self.board.card(other)["state"] == "yours", 15), self.board.card(other)["state"])
 
     def test_a_subagent_the_adapter_reports_is_recorded_with_thread_and_path_and_keeps_the_agent_from_going_off(self):
         lane, mine = self.running("subagent-record", FAKE_CODEX_LATE_DELAY="4")
