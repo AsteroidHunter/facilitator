@@ -5,35 +5,49 @@ pair of ports in a /tmp folder, never 8877, and a scripted agent that needs no
 model and no network (fixtures/fake_acp_agent.py). The operator is a Lanes of
 this test's own on the board's operator folder.
 
-  text      a request reaches its card as plain text: a header naming the agent
-            and the step, the agent's own options numbered in the order it sent
-            them (reject first included), and a closing line; the step's marks
-            show as typed and name no card
-  number    the person's "2" goes back as the second option, matched by its id;
-            the reply of the turn that waited is posted on the claim of that
-            answer, and the "2" never reaches the agent as words
-  words     an agent's "1", words, and a number not listed each count as No: the
-            agent's turn is stopped (its request withdrawn), and the whole
-            message reaches it next, in the usual card form
+  box       a request for a step to take (an option that allows once, not plan
+            approval) is the Stopped box: a reply of steps alone holding the step
+            that waits, with the explanation a stand-in explainer gave, and the
+            turn's blocked steps not shown yet; "Allow it" goes back as the option
+            that allows once (never always), and the turn's own reply then lists
+            only the steps blocked after the box; "Ask for another way" stops the
+            turn and the message reaches the agent with the line saying so
+  explain   the explanation is waited for before the box is posted: one that is
+            late (a short limit) or failed posts the box without text, and a
+            request that ends meanwhile posts nothing
+  text      plan approval, a request with no option that allows once, and a board
+            that does not take steps or turns the box down are asked as plain
+            text: a header naming the agent and the step, the agent's own options
+            numbered in the order it sent them (reject first included), and a
+            closing line; the step's marks show as typed and name no card
+  number    for text, the person's "2" goes back as the second option, matched by
+            its id; the reply of the turn that waited is posted on the claim of
+            that answer, and the "2" never reaches the agent as words
+  words     words, a typed number on a box, an agent's "1" and, for text, a number
+            not listed each count as No: the agent's turn is stopped (its request
+            withdrawn), and the whole message reaches it next, in the usual card
+            form
   omni      a request with no turn open goes to the project's newest free Omni
             ticket, or to a new one when none is free; the person's number there
             is passed on, and the agent's answer lands on that ticket
   second    a second request waits until the first is answered, then is asked on
             the same card
   other     while a request waits, a card handed over meanwhile holds the lane's
-            claim: the person's number is read off the board's state and passed
-            on, both cards are answered, and the answer's claim gets the reply;
-            words read that way stop the turn, the card queued behind it is sent
-            again, and the words reach the agent as the card again; two requests
-            on the card answered that way each take their own number, in order,
-            and the turn's reply is posted on the claim of both; a number beside a
-            reminder the state does not show counts as No (cards.beside)
+            claim: the person's button (or number, for text) is read off the
+            board's state and passed on, both cards are answered, and the answer's
+            claim gets the reply; words read that way stop the turn, the card
+            queued behind it is sent again, and the words reach the agent as the
+            card again, with the line saying so for "Ask for another way"; two
+            requests on the card answered that way each take their own answer, in
+            order, and the turn's reply is posted on the claim of both; a button
+            beside a reminder the state does not show counts as No (cards.beside)
   refused   a request the board turns down is answered with the agent's
             first option that rejects once, never one that rejects always, and
             the turn is stopped when it offers none
   withdrawn a request the agent withdraws leaves its turn's reply posted all the
             same, and the next message on the card goes to the agent with a line
-            saying the request had ended
+            saying the request had ended; so does the button of a box still on the
+            card when the operator restarted
   blocked   both shapes of a blocked step are counted once per tool call, with
             the reason when the first update came, without it when it went
             missing, and a failed step auto mode did not block is not one; past
@@ -51,7 +65,8 @@ this test's own on the board's operator folder.
   client    the ACP client holds a request until it is answered, cancel() sends
             session/cancel and answers what is still open, the agent's
             $/cancel_request drops it, and a request that offers no option is
-            answered cancelled; the person's answer is read by cards.picked
+            answered cancelled; the person's answer is read by cards.picked and
+            cards.pressed, and the turn marks the steps a post showed
 
     python3 -B -m unittest tests/test_operator_permissions.py -v
 """
@@ -61,6 +76,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -75,11 +91,32 @@ import acp  # noqa: E402
 import agent_operator  # noqa: E402
 import agents  # noqa: E402
 import cards  # noqa: E402
+import explain  # noqa: E402
 import lanes  # noqa: E402
 from scratch_board import WindowBoard, until, untimed  # noqa: E402
 
 FAKE = str(HERE / "fixtures" / "fake_acp_agent.py")
 CLOSING = "\n\nReply with a number, or write what to do instead."
+EXPLAINED = "Deletes the build folder for good."
+
+
+class StandIn:
+    """The explainer a Lanes of these tests is given (Lanes(explainer=...)): start(step, folder)
+    gives an explain.Job that holds text after delay seconds, or ends with none when fails.
+    started has each (step, folder) it was asked for."""
+
+    def __init__(self, text=EXPLAINED, delay=0.0, fails=False):
+        self.text, self.delay, self.fails, self.started = text, delay, fails, []
+
+    def start(self, step, folder):
+        self.started.append((dict(step), folder))
+        job = explain.Job()
+
+        def run():
+            time.sleep(self.delay)
+            job.finish(None if self.fails else self.text)
+        threading.Thread(target=run, daemon=True).start()
+        return job
 
 
 class Permissions(unittest.TestCase):
@@ -117,6 +154,7 @@ class Permissions(unittest.TestCase):
         self.prompts = self.root / ("prompts-%d.log" % self.n)
         self.log = self.root / ("fake-%d.log" % self.n)
         self.env = {"FAKE_ACP_PROMPTS": str(self.prompts), "FAKE_ACP_LOG": str(self.log)}
+        self.explainer = StandIn()
 
     def generation(self, **env):
         """A Lanes on the shared record, with the scripted agent started with env
@@ -125,7 +163,7 @@ class Permissions(unittest.TestCase):
                           "env": {**self.env, **env}}}
         notes = []
         mine = lanes.Lanes(self.folder, self.board.base, self.board.key_file, table=table, home=str(self.allowed),
-                           note=notes.append)
+                           note=notes.append, explainer=self.explainer)
         mine.notes = notes
         self.addCleanup(mine.close_all)
         return mine
@@ -155,6 +193,20 @@ class Permissions(unittest.TestCase):
                         "no request on the card: %r" % self.board.card(card).get("reply"))
         return self.board.card(card)["reply"]
 
+    def stopped(self, card, step="t2", seconds=30):
+        """The board's replySteps for the card once its request is the Stopped box: the step
+        waits with no answer. (The lane has let the claim go by then.)"""
+        def waiting():
+            found = self.board.card(card).get("replySteps") or {}
+            return found if any(s["id"] == step and s["state"] == "waiting" and not s.get("answer")
+                                for s in found.get("steps", [])) else None
+        self.assertTrue(until(waiting, seconds), "no box on the card: %r" % self.board.card(card).get("replySteps"))
+        return waiting()
+
+    def press(self, card, via, step="t2"):
+        """The person taps "Allow it" or "Ask for another way" on the box of step."""
+        return self.board.press(card, via, step)
+
     def rows(self, card):
         status, thread = self.board.call("GET", "/thread?box=" + card + "&n=50", page=True)
         self.assertEqual(status, 200)
@@ -181,26 +233,144 @@ class Permissions(unittest.TestCase):
         return until(lambda: not self.board.holds_claim(lane), 15)
 
     # -- the text, and a number
-    def test_the_options_are_numbered_in_the_agents_order_and_a_number_picks_one(self):
-        lane, _ = self.running("numbered", FAKE_ACP_PERMISSION="claude", FAKE_ACP_PERMISSION_TITLE="npm install")
+    # -- the box
+    def test_a_step_to_take_is_a_box_with_its_explanation_and_allow_it_picks_the_option_that_allows_once(self):
+        self.explainer.delay = 0.5
+        lane, _ = self.running("box", FAKE_ACP_PERMISSION="claude", FAKE_ACP_PERMISSION_TITLE="npm install")
         card = self.say(lane, "Install", "run something please")
-        self.assertEqual(self.asked(card), "The fake agent asks before going on: npm install\n\n1. Yes\n"
-                                           "2. Yes, and don't ask again for npm commands\n3. No" + CLOSING)
+        found = self.stopped(card)
+        self.assertEqual((found["head"], found["alone"]), ("1 step blocked, work stopped", True))
+        (step,) = found["steps"]
+        self.assertEqual((step["id"], step["command"], step["state"], step["explain"], step["tool"], step["reason"]),
+                         ("t2", "npm install", "waiting", EXPLAINED, None, None))
+        self.assertEqual(self.board.card(card)["reply"], "1 step blocked, work stopped")     # no numbered text
         self.assertTrue(self.free(lane))
         self.assertRegex(self.board.card(card)["agent"], r"^haiku-default-[0-9a-z]{3}-\d{2}-[1-9]$")
-        self.board.say(card, " 2 ")
-        self.reply_is(card, "Picked allow_always. ECHO: run something please")
+        (asked,) = self.explainer.started
+        self.assertEqual((asked[0]["command"], asked[0]["state"], Path(asked[1]).resolve()),
+                         ("npm install", "waiting", (self.allowed / "box").resolve()))
+        self.assertTrue(until(lambda: self.entry(lane)["asking"] == {"card": card, "options": 3}, 10))
+        self.press(card, "allow")
+        self.reply_is(card, "Picked allow. ECHO: run something please")       # never allow_always
         self.assertTrue(self.free(lane))
-        self.assertEqual(self.logged(), [{"outcome": "selected", "optionId": "allow_always"}])
+        self.assertEqual(self.logged(), [{"outcome": "selected", "optionId": "allow"}])
         self.assertEqual(len(self.rows(card)), 2)
-        # the number went to the request, never to the agent as words
+        self.assertNotIn("replySteps", self.board.card(card))       # its own reply lists no step: none came after
+        # the button went to the request, never to the agent as words
         self.assertEqual([p for p in self.prompts_seen() if p.startswith("Card ")], ["Card %s: Install\n\nMessage from "
                                                                                     "the person:\nrun something please" % card])
         self.assertIsNone(self.entry(lane)["asking"])
         self.assertEqual(self.entry(lane)["working"], [])
 
+    def test_ask_for_another_way_stops_the_turn_and_the_agent_is_told_so(self):
+        lane, _ = self.running("another", FAKE_ACP_PERMISSION="claude", FAKE_ACP_PERMISSION_TITLE="npm install")
+        card = self.say(lane, "Install", "run something please")
+        self.stopped(card)
+        self.assertTrue(self.free(lane))
+        self.press(card, "another")
+        note = cards.ANOTHER_WAY_NOTE % "npm install"
+        self.reply_is(card, "ECHO: " + note)
+        self.assertTrue(self.free(lane))
+        self.assertEqual(self.logged(), ["withdrawn"])
+        self.assertEqual(self.prompts_seen()[-1], "Card %s: Install\n\nMessage from the person:\nAsk for another way\n\n%s"
+                         % (card, note))
+        self.assertEqual(len(self.rows(card)), 2)
+        self.assertIsNone(self.entry(lane)["asking"])
+
+    def test_the_boxs_earlier_blocked_steps_ride_in_it_and_the_turns_reply_lists_only_those_after(self):
+        lane, _ = self.running("earlier", FAKE_ACP_PERMISSION="both", FAKE_ACP_BLOCKED="both", FAKE_ACP_BLOCKED_COUNT="2",
+                               FAKE_ACP_BLOCKED_AFTER="rm -rf later")
+        card = self.say(lane, "Both", "blocked, and run something please")
+        found = self.stopped(card)
+        self.assertEqual((found["head"], found["alone"]), ("3 steps blocked, work stopped", True))
+        self.assertEqual([(s["command"], s["state"], s.get("explain")) for s in found["steps"]],
+                         [("Step 1", "carried", None), ("Step 2", "carried", None),
+                          ("Run a command", "waiting", EXPLAINED)])
+        self.press(card, "allow")
+        self.reply_is(card, "Picked allow. ECHO: blocked, and run something please")
+        self.assertTrue(until(lambda: self.shown(card) is not None, 20), self.board.card(card))
+        self.assertEqual(self.shown(card), ("1 step blocked, work carried on", False, [
+            ("rm -rf later", "Data Exfiltration", "Bash", "carried")]))       # not the two before the box
+        self.assertTrue(self.free(lane))
+
+    # -- the explanation
+    def test_an_explanation_that_is_late_or_failed_leaves_the_box_with_its_buttons_alone(self):
+        for case, explainer, wait in (("late", StandIn(delay=6), 1), ("failed", StandIn(fails=True), 20)):
+            with self.subTest(case), mock.patch.object(lanes, "EXPLAIN_WAIT", wait):
+                self.explainer = explainer
+                lane, mine = self.running("explain-" + case, FAKE_ACP_PERMISSION="both")
+                began = time.monotonic()
+                card = self.say(lane, "Needs an OK", "run something please")
+                if case == "late":
+                    # the request is not posted yet: the card shows nothing new and the lane still holds it
+                    self.assertTrue(until(lambda: explainer.started, 20))
+                    self.assertNotIn("replySteps", self.board.card(card))
+                    self.assertTrue(self.board.holds_claim(lane))
+                found = self.stopped(card)
+                posted_after = time.monotonic() - began
+                (step,) = found["steps"]
+                self.assertEqual((step["explain"], step["command"]), (None, "Run a command"))
+                if case == "late":
+                    self.assertGreater(posted_after, 1)     # it waited the short limit
+                else:
+                    self.assertLess(posted_after, 15)       # a failure is not waited out to the 20 seconds
+                self.assertTrue(self.free(lane))
+                self.assertEqual(any("without its explanation" in note for note in mine.notes), case == "late")
+                self.assertFalse(any("Run a command" in note for note in mine.notes))
+                self.press(card, "allow")
+                self.reply_is(card, "Picked allow. ECHO: run something please")
+
+    def test_a_request_that_ends_while_its_explanation_is_waited_for_posts_nothing(self):
+        self.explainer.delay = 6
+        lane, _ = self.running("ends-meanwhile", FAKE_ACP_PERMISSION="both", FAKE_ACP_WITHDRAW="1")
+        card = self.say(lane, "Asks and takes it back", "run something please")
+        self.reply_is(card, "Withdrawn. ECHO: run something please")
+        self.assertEqual(len(self.rows(card)), 1)       # no box was posted for it
+        self.assertNotIn("replySteps", self.board.card(card))
+        self.assertTrue(self.free(lane))
+        self.board.say(card, "just words")
+        self.reply_is(card, "ECHO: just words")        # not marked as answering a request that ended
+        self.assertNotIn("Your earlier request", self.prompts_seen()[-1])
+
+    # -- numbered text, for what is not a step to take
+    def test_plan_approval_and_a_request_with_no_option_that_allows_once_are_numbered_text(self):
+        for case, env, listed, number, picked in (
+                ("plan approval", {"FAKE_ACP_PERMISSION": "both", "FAKE_ACP_PERMISSION_TOOL": "ExitPlanMode"},
+                 "1. Allow\n2. Reject", "2", "reject"),
+                ("entering plan mode", {"FAKE_ACP_PERMISSION": "claude", "FAKE_ACP_PERMISSION_TOOL": "EnterPlanMode"},
+                 "1. Yes\n2. Yes, and don't ask again for npm commands\n3. No", " 2 ", "allow_always"),
+                ("no option that allows once", {"FAKE_ACP_PERMISSION": "always-only"},
+                 "1. Yes, and don't ask again\n2. No", "2", "reject")):
+            with self.subTest(case):
+                lane, _ = self.running("text-" + case.replace(" ", "-"), **env)
+                card = self.say(lane, "Text", "run something please")
+                self.assertEqual(self.asked(card), "The fake agent asks before going on: Run a command\n\n" + listed + CLOSING)
+                self.assertNotIn("replySteps", self.board.card(card))
+                self.assertTrue(self.free(lane))
+                self.board.say(card, number)
+                self.reply_is(card, "Picked %s. ECHO: run something please" % picked)
+                self.assertEqual(self.logged()[-1], {"outcome": "selected", "optionId": picked})
+        self.assertEqual(self.explainer.started, [])        # nothing is explained for text
+
+    def test_a_board_that_does_not_take_steps_or_turns_the_box_down_is_asked_with_text(self):
+        for case, fake in (("an older board", mock.patch.object(cards, "post_stopped", return_value=None)),
+                           ("a board that turns it down", mock.patch.object(cards, "post_stopped",
+                                                                           side_effect=cards.Refused("no stage")))):
+            with self.subTest(case), fake as box:
+                lane, mine = self.running("text-" + case.replace(" ", "-"), FAKE_ACP_PERMISSION="both")
+                card = self.say(lane, "Older", "run something please")
+                self.assertEqual(self.asked(card), "The fake agent asks before going on: Run a command\n\n1. Allow\n2. Reject"
+                                                   + CLOSING)
+                self.assertNotIn("replySteps", self.board.card(card))
+                self.assertTrue(self.free(lane))
+                self.board.say(card, "1")       # a number picks, since it was asked as text
+                self.reply_is(card, "Picked allow. ECHO: run something please")
+                self.assertTrue(box.called)
+                self.assertEqual(any("turned down a request for an OK as a box" in note for note in mine.notes),
+                                 case == "a board that turns it down")
+
     def test_reject_first_is_numbered_first_and_marks_show_as_typed(self):
-        lane, _ = self.running("reject-first", FAKE_ACP_PERMISSION="reject-first",
+        lane, _ = self.running("reject-first", FAKE_ACP_PERMISSION="reject-first", FAKE_ACP_PERMISSION_TOOL="ExitPlanMode",
                                FAKE_ACP_PERMISSION_TITLE="echo *done* > [[Quarterly]] | tee `x`")
         card = self.say(lane, "Marks", "run something please")
         self.assertEqual(self.asked(card), "The fake agent asks before going on: echo \\*done\\* > \\[\\[Quarterly\\]\\] "
@@ -210,15 +380,16 @@ class Permissions(unittest.TestCase):
         self.reply_is(card, "Picked reject. ECHO: run something please")
 
     # -- anything else counts as No
-    def test_words_an_agents_number_and_a_number_not_listed_stop_the_turn_and_arrive_next(self):
+    # -- anything else counts as No
+    def test_words_a_typed_number_and_an_agents_message_stop_the_turn_and_arrive_next(self):
         lane, _ = self.running("words", FAKE_ACP_PERMISSION="both")
         for title, send, seen in (("Words", "no, reply with only the word plum",
                                    "Message from the person:\nno, reply with only the word plum"),
-                                  ("Not listed", "7", "Message from the person:\n7"),
-                                  ("An agent's number", None, "Message from an agent (voice) sending for the person:\n1")):
+                                  ("A typed number", "1", "Message from the person:\n1"),
+                                  ("An agent's message", None, "Message from an agent (voice) sending for the person:\n1")):
             with self.subTest(title):
                 card = self.say(lane, title, "run something please")
-                self.asked(card)
+                self.stopped(card)
                 self.assertTrue(self.free(lane))
                 if send is None:
                     status, sent = self.board.call("POST", "/send?box=%s&agent=voice" % card, "1")
@@ -241,9 +412,10 @@ class Permissions(unittest.TestCase):
                     and b["title"] == "Omni Ticket #1")
         card = self.say(lane, "Later", "please ask later")
         self.reply_is(card, "ECHO: please ask later")
-        self.assertEqual(self.asked(omni), "The fake agent asks before going on: Clean up the build\n\n1. Allow\n"
-                                           "2. Reject" + CLOSING)
-        self.board.say(omni, "1")
+        found = self.stopped(omni, "t5")
+        self.assertEqual([(s["command"], s["state"], s["explain"]) for s in found["steps"]],
+                         [("Clean up the build", "waiting", EXPLAINED)])
+        self.press(omni, "allow", "t5")
         note = cards.ANSWERED_NOTE % ("Clean up the build", 1, "Allow")
         self.reply_is(omni, "ECHO: " + note)
         self.assertEqual(self.logged(), [{"outcome": "selected", "optionId": "allow"}])
@@ -255,7 +427,7 @@ class Permissions(unittest.TestCase):
         made = until(lambda: next((b for b in self.board.state()["boxes"] if b.get("project") == lane
                                    and b["title"] == "Omni Ticket #2"), None), 20)
         self.assertTrue(made, "no new Omni ticket")
-        self.asked(made["id"])
+        self.stopped(made["id"], "t5")
         self.board.say(made["id"], "the word plum please")
         self.reply_is(made["id"], "ECHO: the word plum please")
         self.assertEqual(self.logged()[-1], "withdrawn")
@@ -264,27 +436,26 @@ class Permissions(unittest.TestCase):
     def test_a_second_request_waits_for_the_first(self):
         lane, _ = self.running("twice", FAKE_ACP_PERMISSION="both", FAKE_ACP_PERMISSION_TWICE="1")
         card = self.say(lane, "Two steps", "run something please")
-        self.assertEqual(self.asked(card), "The fake agent asks before going on: Step one\n\n1. Allow\n2. Reject" + CLOSING)
+        self.assertEqual([s["command"] for s in self.stopped(card)["steps"]], ["Step one"])
         time.sleep(1)
         self.assertEqual(len(self.rows(card)), 1)       # the second is not asked yet
-        self.board.say(card, "1")
-        self.assertTrue(until(lambda: self.board.card(card).get("reply", "").startswith(
-            "The fake agent asks before going on: Step two"), 20), self.board.card(card).get("reply"))
-        self.board.say(card, "2")
-        self.reply_is(card, "Picked allow and reject. ECHO: run something please")
+        self.press(card, "allow")
+        self.assertEqual([s["command"] for s in self.stopped(card, "t3")["steps"]], ["Step two"])
+        self.press(card, "allow", "t3")
+        self.reply_is(card, "Picked allow and allow. ECHO: run something please")
         self.assertEqual(len(self.rows(card)), 3)
         self.assertTrue(self.free(lane))
 
     # -- the answer while the lane holds another card
-    def test_a_number_is_read_off_the_board_while_the_lane_holds_another_card(self):
+    def test_a_button_is_read_off_the_board_while_the_lane_holds_another_card(self):
         with mock.patch.object(lanes, "WATCH_SECONDS", 0.5):
             lane, _ = self.running("other-number", FAKE_ACP_PERMISSION="both")
             asking = self.say(lane, "Needs an OK", "run something please")
-            self.asked(asking)
+            self.stopped(asking)
             other = self.say(lane, "Meanwhile", "a plain question")
             # the other card is handed over, and waits behind the request in the agent
             self.assertTrue(until(lambda: self.board.state()["busy"].get(lane) == other, 20))
-            self.board.say(asking, "1")
+            self.press(asking, "allow")
             self.reply_is(asking, "Picked allow. ECHO: run something please", 40)
             self.reply_is(other, "ECHO: a plain question")
             self.assertTrue(self.free(lane))
@@ -293,11 +464,24 @@ class Permissions(unittest.TestCase):
         self.assertEqual(len([p for p in self.prompts_seen() if p.startswith("Card ")]), 2)
         self.assertEqual(self.entry(lane)["working"], [])
 
+    def test_a_number_for_a_request_asked_as_text_is_read_off_the_board_while_the_lane_holds_another_card(self):
+        with mock.patch.object(lanes, "WATCH_SECONDS", 0.5):
+            lane, _ = self.running("other-text", FAKE_ACP_PERMISSION="always-only")
+            asking = self.say(lane, "Needs an OK", "run something please")
+            self.asked(asking)
+            other = self.say(lane, "Meanwhile", "a plain question")
+            self.assertTrue(until(lambda: self.board.state()["busy"].get(lane) == other, 20))
+            self.board.say(asking, "2")
+            self.reply_is(asking, "Picked reject. ECHO: run something please", 40)
+            self.reply_is(other, "ECHO: a plain question")
+            self.assertTrue(self.free(lane))
+        self.assertEqual(self.logged(), [{"outcome": "selected", "optionId": "reject"}])
+
     def test_words_read_off_the_board_stop_the_turn_and_the_queued_card_is_sent_again(self):
         with mock.patch.object(lanes, "WATCH_SECONDS", 0.5):
             lane, _ = self.running("other-words", FAKE_ACP_PERMISSION="both")
             asking = self.say(lane, "Needs an OK", "run something please")
-            self.asked(asking)
+            self.stopped(asking)
             other = self.say(lane, "Meanwhile", "a plain question")
             self.assertTrue(until(lambda: self.board.state()["busy"].get(lane) == other, 20))
             self.board.say(asking, "do it another way")
@@ -310,34 +494,49 @@ class Permissions(unittest.TestCase):
         meanwhile = [p for p in self.prompts_seen() if p.startswith("Card %s:" % other)]
         self.assertEqual(len(meanwhile), 2)         # sent again after the cancel ended it unstarted
 
-    def test_two_requests_read_off_the_board_each_take_their_own_number(self):
+    def test_ask_for_another_way_read_off_the_board_reaches_the_agent_with_the_line_saying_so(self):
+        with mock.patch.object(lanes, "WATCH_SECONDS", 0.5):
+            lane, _ = self.running("other-another", FAKE_ACP_PERMISSION="both")
+            asking = self.say(lane, "Needs an OK", "run something please")
+            self.stopped(asking)
+            other = self.say(lane, "Meanwhile", "a plain question")
+            self.assertTrue(until(lambda: self.board.state()["busy"].get(lane) == other, 20))
+            self.press(asking, "another")
+            self.reply_is(other, "ECHO: a plain question", 40)
+            note = cards.ANOTHER_WAY_NOTE % "Run a command"
+            self.reply_is(asking, "ECHO: " + note, 40)
+            self.assertTrue(self.free(lane))
+        self.assertEqual(self.logged(), ["withdrawn"])
+        self.assertEqual(self.prompts_seen()[-1], "Card %s: Needs an OK\n\nMessage from the person:\nAsk for another way\n\n%s"
+                         % (asking, note))
+
+    def test_two_requests_read_off_the_board_each_take_their_own_answer(self):
         with mock.patch.object(lanes, "WATCH_SECONDS", 0.5):
             lane, _ = self.running("other-twice", FAKE_ACP_PERMISSION="both", FAKE_ACP_PERMISSION_TWICE="1")
             asking = self.say(lane, "Two steps", "run something please")
-            self.assertTrue(self.asked(asking).startswith("The fake agent asks before going on: Step one"))
+            self.assertEqual([s["command"] for s in self.stopped(asking)["steps"]], ["Step one"])
             other = self.say(lane, "Meanwhile", "a plain question")
             self.assertTrue(until(lambda: self.board.state()["busy"].get(lane) == other, 20))
-            self.board.say(asking, "1")
-            self.assertTrue(until(lambda: self.board.card(asking).get("reply", "").startswith(
-                "The fake agent asks before going on: Step two"), 40), self.board.card(asking).get("reply"))
-            self.board.say(asking, "2")
-            self.reply_is(asking, "Picked allow and reject. ECHO: run something please", 40)
+            self.press(asking, "allow")
+            self.assertEqual([s["command"] for s in self.stopped(asking, "t3", 40)["steps"]], ["Step two"])
+            self.press(asking, "allow", "t3")
+            self.reply_is(asking, "Picked allow and allow. ECHO: run something please", 40)
             self.reply_is(other, "ECHO: a plain question")
             self.assertTrue(self.free(lane))
         self.assertEqual(self.logged(), [{"outcome": "selected", "optionId": "allow"},
-                                         {"outcome": "selected", "optionId": "reject"}])
+                                         {"outcome": "selected", "optionId": "allow"}])
         self.assertEqual(len(self.rows(asking)), 3)
-        # neither number reached the agent as words
+        # neither button reached the agent as words
         self.assertEqual([p.split(":")[0] for p in self.prompts_seen() if p.startswith("Card ")],
                          ["Card " + asking, "Card " + other])
         self.assertIsNone(self.entry(lane)["asking"])
         self.assertEqual(self.entry(lane)["working"], [])
 
-    def test_a_number_read_off_the_board_beside_a_reminder_counts_as_no(self):
+    def test_a_button_read_off_the_board_beside_a_reminder_counts_as_no(self):
         with mock.patch.object(lanes, "WATCH_SECONDS", 0.5):
             lane, _ = self.running("other-beside", FAKE_ACP_PERMISSION="both")
             asking = self.say(lane, "Needs an OK", "run something please")
-            self.asked(asking)
+            self.stopped(asking)
             other = self.say(lane, "Meanwhile", "a plain question")
             self.assertTrue(until(lambda: self.board.state()["busy"].get(lane) == other, 20))
             # a follow-up goes off on the card, which the board's state does not show
@@ -348,13 +547,13 @@ class Permissions(unittest.TestCase):
             self.assertEqual(status, 200, made)
             status, pressed = self.board.call("POST", "/done?box=%s&v=1" % work, "", page=True)
             self.assertEqual(status, 200, pressed)
-            self.board.say(asking, "1")
+            self.press(asking, "allow")
             self.reply_is(other, "ECHO: a plain question", 40)
             self.assertTrue(until(lambda: len(self.rows(asking)) == 2, 40), self.rows(asking))
             self.assertTrue(self.free(lane))
         self.assertEqual(self.logged(), ["withdrawn"])
         prompt = [p for p in self.prompts_seen() if p.startswith("Card %s:" % asking)][-1]
-        self.assertTrue(prompt.startswith("Card %s: Needs an OK\n\nMessage from the person:\n1\n\nFollow-up from "
+        self.assertTrue(prompt.startswith("Card %s: Needs an OK\n\nMessage from the person:\nAllow it\n\nFollow-up from "
                                           "the board" % asking), prompt)
 
     # -- withdrawn by the agent
@@ -362,12 +561,13 @@ class Permissions(unittest.TestCase):
         lane, _ = self.running("withdrawn", FAKE_ACP_PERMISSION="both", FAKE_ACP_WITHDRAW="1")
         card = self.say(lane, "Asks and takes it back", "run something please")
         self.reply_is(card, "Withdrawn. ECHO: run something please")
-        self.assertEqual(len(self.rows(card)), 2)
+        self.assertEqual(len(self.rows(card)), 2)       # the box, then the turn's reply
         self.assertTrue(self.free(lane))
         self.board.say(card, "1")
         self.reply_is(card, "ECHO: " + cards.ENDED_NOTE)
         self.assertTrue(self.prompts_seen()[-1].startswith("Card %s: Asks and takes it back\n\nMessage from the "
                                                            "person:\n1\n\nYour earlier request" % card))
+        self.assertIn("\"Ask for another way\" means", self.prompts_seen()[-1])
         self.assertIsNone(self.entry(lane)["asking"])
 
     # -- blocked steps
@@ -414,17 +614,18 @@ class Permissions(unittest.TestCase):
     def test_the_record_keeps_the_card_and_the_count_and_no_words(self):
         lane, mine = self.running("record", FAKE_ACP_PERMISSION="claude", FAKE_ACP_PERMISSION_TITLE="npm install secret-pkg")
         card = self.say(lane, "A private title", "run something private")
-        self.asked(card)
+        self.stopped(card)
         self.assertTrue(until(lambda: self.entry(lane)["asking"] == {"card": card, "options": 3}, 10))
         raw = (self.folder / "agents.json").read_text()
-        for words in ("secret-pkg", "npm", "Yes, and", "A private title", "run something", "Reply with"):
+        for words in ("secret-pkg", "npm", "Yes, and", "A private title", "run something", "Reply with", "build folder",
+                      "Allow it"):
             self.assertNotIn(words, raw)
-        self.board.say(card, "3")
-        self.reply_is(card, "Picked reject. ECHO: run something private")
+        self.press(card, "allow")
+        self.reply_is(card, "Picked allow. ECHO: run something private")
         self.assertIsNone(self.entry(lane)["asking"])
         log = (self.folder / "operator.log")
         notes = "\n".join(mine.notes)
-        for words in ("secret-pkg", "private", self.board.key(), self.board.base):
+        for words in ("secret-pkg", "private", "build folder", self.board.key(), self.board.base):
             self.assertNotIn(words, notes)
         self.assertFalse(log.exists() and "secret-pkg" in log.read_text())
 
@@ -432,18 +633,18 @@ class Permissions(unittest.TestCase):
     def test_a_request_lost_to_a_restart_hands_the_answer_over_with_a_line(self):
         lane, first = self.running("reload", FAKE_ACP_PERMISSION="both", FAKE_ACP_WAY="resume")
         card = self.say(lane, "Lost", "run something please")
-        self.asked(card)
+        self.stopped(card)
         self.assertTrue(until(lambda: self.entry(lane)["asking"] == {"card": card, "options": 2}, 10))
         self.assertEqual(self.entry(lane)["working"], [card])
         first.close_all()
-        self.board.say(card, "1")
+        self.press(card, "allow")       # the box is still on the card, and its button works
         again = self.generation(FAKE_ACP_PERMISSION="both", FAKE_ACP_WAY="resume")
         for thread in again.reload():
             thread.join(60)
         self.assertEqual(again.running(), [lane])
         self.reply_is(card, "ECHO: " + cards.ENDED_NOTE)
         self.assertTrue(self.free(lane))
-        self.assertTrue(self.prompts_seen()[-1].startswith("Card %s: Lost\n\nMessage from the person:\n1\n\n"
+        self.assertTrue(self.prompts_seen()[-1].startswith("Card %s: Lost\n\nMessage from the person:\nAllow it\n\n"
                                                            "Your earlier request" % card))
         self.assertFalse([p for p in self.prompts_seen() if "any worker you started" in p])
         self.assertIsNone(self.entry(lane)["asking"])
@@ -597,6 +798,133 @@ class Picked(unittest.TestCase):
                             (claim("1", reminder_messages=[{"text": "x"}]), "a reminder beside it")):
             with self.subTest(case):
                 self.assertIsNone(cards.picked(words, 3))
+
+
+class Pressed(unittest.TestCase):
+    def test_only_the_persons_one_message_with_a_buttons_via_presses_it(self):
+        def claim(*texts, by=None, via=None, **more):
+            return {"messages": list(texts), "message_by": [by] * len(texts), "message_via": [via] * len(texts), **more}
+
+        self.assertEqual(cards.pressed(claim("Allow it", via="allow")), "allow")
+        self.assertEqual(cards.pressed(claim("Ask for another way", via="another")), "another")
+        for words, case in ((claim("1"), "a typed number"), (claim("Allow it"), "typed like the button"),
+                            (claim("Allow it", via="dictation"), "another via"),
+                            (claim("Allow it", "more", via="allow"), "several"), (claim(), "none"),
+                            (claim("Allow it", by="agent", via="allow"), "an agent's"),
+                            (claim("Allow it", via="allow", widget_messages=[{"text": "x"}]), "a widget message beside it"),
+                            (claim("Allow it", via="allow", reminder_messages=[{"text": "x"}]), "a reminder beside it"),
+                            ({"messages": ["Allow it"], "message_by": [None]}, "a claim with no via")):
+            with self.subTest(case):
+                self.assertIsNone(cards.pressed(words))
+
+
+class Boxed(unittest.TestCase):
+    def request(self, kinds, tool=None):
+        params = {"options": [{"optionId": kind, "name": kind, "kind": kind} for kind in kinds],
+                  "toolCall": {"toolCallId": "t1", "title": "npm install",
+                               **({"_meta": {"claudeCode": {"toolName": tool}}} if tool else {})}}
+        return acp.Request(3, params, None)
+
+    def test_a_step_to_take_with_an_option_that_allows_once_is_a_box_and_nothing_else_is(self):
+        self.assertTrue(cards.boxed(self.request(["allow_once", "reject_once"])))
+        self.assertTrue(cards.boxed(self.request(["allow_always", "allow_once", "reject_once"], "Bash")))
+        for kinds, tool, case in ((["allow_once", "reject_once"], "ExitPlanMode", "plan approval"),
+                                  (["allow_once"], "EnterPlanMode", "entering plan mode"),
+                                  (["allow_always", "reject_once"], None, "no option that allows once"),
+                                  (["reject_once"], "Bash", "only a reject")):
+            with self.subTest(case):
+                self.assertFalse(cards.boxed(self.request(kinds, tool)))
+
+    def test_allow_once_is_the_first_option_of_that_kind_never_always(self):
+        request = self.request(["allow_always", "allow_once", "allow_once", "reject_once"])
+        self.assertEqual(cards.allow_once(request)["optionId"], "allow_once")
+        self.assertEqual(request.options.index(cards.allow_once(request)), 1)
+        self.assertIsNone(cards.allow_once(self.request(["allow_always", "reject_once"])))
+
+
+class StepsRecords(unittest.TestCase):
+    def test_a_waiting_steps_explanation_goes_to_the_board_and_a_carried_steps_never_does(self):
+        waiting = {"id": "a", "command": "rm -rf x", "state": "waiting", "explain": "Deletes the x folder."}
+        carried = {"id": "b", "command": "ls", "state": "carried", "explain": "Lists files."}
+        records = cards.step_records([carried, waiting])
+        self.assertEqual([(r["id"], r.get("explain")) for r in records], [("b", None), ("a", "Deletes the x folder.")])
+        for said in ("", "   ", None, 7, "x" * (cards.EXPLAIN_MOST + 1)):
+            with self.subTest(repr(said)[:20]):
+                self.assertNotIn("explain", cards.step_records([dict(waiting, explain=said)])[0])
+        self.assertEqual(cards.step_records([dict(waiting, explain="x" * cards.EXPLAIN_MOST)])[0]["explain"],
+                         "x" * cards.EXPLAIN_MOST)
+
+
+class Shown(unittest.TestCase):
+    def test_a_turn_lists_only_the_steps_no_post_showed(self):
+        turn = acp.Turn()
+        turn.blocked = [{"id": "a"}, {"id": "b"}, {"id": "c"}]
+        self.assertEqual([s["id"] for s in cards.steps_of([turn])], ["a", "b", "c"])
+        turn.show(turn.unshown()[:2])
+        turn.blocked.append({"id": "d"})
+        self.assertEqual([s["id"] for s in turn.unshown()], ["c", "d"])
+        other = acp.Turn()
+        other.blocked = [{"id": "e"}]
+        self.assertEqual([s["id"] for s in cards.steps_of([turn, other])], ["c", "d", "e"])
+        self.assertEqual(cards.steps_of([SimpleNamespace(blocked=[{"id": "z"}])]), [{"id": "z"}])    # a stand-in turn
+
+
+class Explainers(unittest.TestCase):
+    """Lanes.explain_step makes the Explainer of Facilitator's own installed Claude Code, once for
+    each program and board address, and starts nothing where that is not installed."""
+
+    def lanes(self, **kw):
+        root = Path(tempfile.mkdtemp(prefix="operator-explainers-")).resolve()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        mine = lanes.Lanes(root, kw.pop("base", "http://127.0.0.1:9123"), "/nowhere",
+                           table=kw.pop("table", {"claude": {"claude_code": "bin/{platform}/claude"}}), home="/home/x",
+                           note=lambda words: None, **kw)
+        self.addCleanup(mine.close_all)
+        return mine, root
+
+    def test_the_explainer_is_made_from_the_installed_program_and_the_boards_address_and_kept(self):
+        mine, root = self.lanes()
+        step = {"id": "t", "command": "ls", "state": "waiting"}
+        with mock.patch.object(agents, "installed", return_value=root / "agents" / "claude") as where, \
+                mock.patch.object(agents, "claude_code", return_value=Path("/pinned/claude")), \
+                mock.patch.object(explain.Explainer, "start", return_value="the job") as start:
+            self.assertEqual(mine.explain_step("lane", step, "/work"), "the job")
+            self.assertEqual(mine.explain_step("other", step, "/elsewhere"), "the job")
+            (one,) = mine._explainers.values()
+            self.assertEqual((one.program, one.board, one.home, one.folder), ("/pinned/claude", "127.0.0.1:9123", "/home/x",
+                                                                           root / "explain"))
+            self.assertEqual(start.call_args_list[1].args, (step, "/elsewhere"))
+            self.assertEqual(where.call_args.args[0], "claude")
+            self.assertTrue(where.call_args.kwargs["older"])        # an older copy that is whole will do meanwhile
+        # a server's lanes call the board by the door's address
+        mine, root = self.lanes()
+        mine.door = SimpleNamespace(base="https://box.example:8443")
+        with mock.patch.object(agents, "installed", return_value=root), \
+                mock.patch.object(agents, "claude_code", return_value=Path("/pinned/claude")), \
+                mock.patch.object(explain.Explainer, "start", return_value="the job"):
+            mine.explain_step("lane", step, "/work")
+            (one,) = mine._explainers.values()
+            self.assertEqual(one.board, "box.example:8443")
+
+    def test_nothing_starts_where_claude_code_is_not_installed_or_the_table_has_none(self):
+        step = {"id": "t", "command": "ls", "state": "waiting"}
+        mine, _ = self.lanes()
+        with mock.patch.object(agents, "installed", return_value=None):
+            self.assertIsNone(mine.explain_step("lane", step, "/work"))
+        mine, root = self.lanes()
+        with mock.patch.object(agents, "installed", return_value=root), mock.patch.object(agents, "claude_code",
+                                                                                          return_value=None):
+            self.assertIsNone(mine.explain_step("lane", step, "/work"))
+        mine, _ = self.lanes(table={"fake": {"program": "x"}})
+        self.assertIsNone(mine.explain_step("lane", step, "/work"))
+        self.assertEqual(mine._explainers, {})
+
+    def test_a_stand_in_given_to_the_lanes_is_used_in_place_of_the_real_one(self):
+        stand_in = StandIn()
+        mine, _ = self.lanes(explainer=stand_in)
+        step = {"id": "t", "command": "ls", "state": "waiting"}
+        self.assertEqual(mine.explain_step("lane", step, "/work").wait(5), EXPLAINED)
+        self.assertEqual([(one["id"], folder) for one, folder in stand_in.started], [("t", "/work")])
 
 
 if __name__ == "__main__":

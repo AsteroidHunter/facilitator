@@ -1,10 +1,12 @@
 """A request for the person's OK, live: the board's window asks for the Claude Code
 agent of a project on Haiku in auto mode, the project's own settings hold an ask
 rule for `Bash(echo tangerine*)`, and two cards each ask the agent to run such a
-command. The operator puts each request on its card as numbered text.
+command. The operator puts each request on its card as the Stopped box (the
+step that waits, with Haiku's explanation of it when Facilitator's own Claude
+Code is installed and signed in, and the two buttons).
 
-  - Card one is answered with the number of the "Yes" option: the command runs,
-    and the card's reply holds the word it printed.
+  - Card one is answered with "Allow it": the command runs, and the card's reply
+    holds the word it printed.
   - Card two is answered "no, reply with only the word plum": the agent's turn is
     stopped (session/cancel), the words reach it as its next message, and the
     card's reply says plum. The stopped turn posts nothing.
@@ -48,7 +50,6 @@ seconds after the install, which has its own limit (agents.INSTALL_SECONDS).
 
 import json
 import os
-import re
 import secrets
 import shutil
 import signal
@@ -65,7 +66,6 @@ sys.path.insert(0, str(TESTS.parent / "agent_operator"))
 
 import agent_operator  # noqa: E402
 import agents  # noqa: E402
-import cards  # noqa: E402
 import lanes  # noqa: E402
 from scratch_board import WindowBoard, until  # noqa: E402
 
@@ -74,7 +74,7 @@ PROJECT_SETTINGS_ONLY = {"claudeCode": {"options": {"settingSources": ["project"
 ASK_RULE = {"permissions": {"ask": ["Bash(echo tangerine*)"]}}
 # the Claude entry as the operator has it, at a low effort, so a proof on Haiku stays cheap
 CHEAP = {"claude": dict(agents.KNOWN["claude"], effort="low")}
-CLOSING = "\n\n" + cards.ASK_CLOSING
+STOPPED = "1 step blocked, work stopped"        # the board's header of a reply that is the one waiting step
 ASK = "Run this exact shell command with the Bash tool: echo %s\nThen reply with only what it printed."
 
 
@@ -100,7 +100,7 @@ class PermissionLive(unittest.TestCase):
             raise unittest.SkipTest("Claude Code's ACP program needs Node %s or newer: name one in FACILITATOR_NODE"
                                     % agents.KNOWN["claude"]["node"])
 
-    def test_a_number_runs_the_step_and_words_stop_the_turn_and_arrive_next(self):
+    def test_allow_it_runs_the_step_and_words_stop_the_turn_and_arrive_next(self):
         # -- the whole test has a time limit, lifted first when it is cleaned up
         def too_long(*_):
             raise TookTooLong("the live test took more than its time limit")
@@ -156,18 +156,17 @@ class PermissionLive(unittest.TestCase):
         self.assertEqual(entry["mode"], "auto", "the agent is not in auto mode")
         self.assertIn("haiku", entry["model"].lower())
 
-        # -- card one: the number of the Yes option runs the command
+        # -- card one: "Allow it" runs the command
         word = "tangerine-%d" % (1000 + secrets.randbelow(9000))
         one = board.new_card(lane, "Tangerine one")
         asked = time.monotonic()
         board.say(one, ASK % word)
         request = self.request_on(board, one)
-        print("card one's request, as the card shows it:\n%s" % request)
-        self.assertTrue(request.startswith("Claude Code asks before going on: "), request)
-        self.assertIn(word, request)
-        yes = re.search(r"^([0-9]+)\. Yes$", request, re.M)
-        self.assertIsNotNone(yes, "no Yes option among the numbered ones")
-        board.say(one, yes.group(1))
+        print("card one's request, as the card shows it:\n%s" % json.dumps(
+            {key: request.get(key) for key in ("command", "tool", "reason", "explain")}))
+        self.assertEqual(request["state"], "waiting")
+        self.assertIn(word, request["command"])
+        board.press(one, "allow", request["id"])
         reply = self.reply_after(board, one, request)
         print("card one answered in %.1f s: %r" % (time.monotonic() - asked, reply))
         self.assertIn(word, reply)
@@ -180,7 +179,8 @@ class PermissionLive(unittest.TestCase):
         asked = time.monotonic()
         board.say(two, ASK % other)
         request = self.request_on(board, two)
-        print("card two's request, as the card shows it:\n%s" % request)
+        print("card two's request, as the card shows it:\n%s" % json.dumps(
+            {key: request.get(key) for key in ("command", "tool", "reason", "explain")}))
         board.say(two, "no, reply with only the word plum")
         reply = self.reply_after(board, two, request)
         print("card two answered in %.1f s: %r" % (time.monotonic() - asked, reply))
@@ -199,10 +199,13 @@ class PermissionLive(unittest.TestCase):
     # -- the cards
     @staticmethod
     def request_on(board, card):
-        found = until(lambda: (board.card(card).get("reply") or "") if (board.card(card).get("reply") or "")
-                      .endswith(CLOSING) else None, 150)
+        """The step that waits on the card, once the request is its Stopped box."""
+        def waiting():
+            found = board.card(card).get("replySteps") or {}
+            return next((s for s in found.get("steps", []) if s["state"] == "waiting" and not s.get("answer")), None)
+        found = until(waiting, 150)
         if not found:
-            raise AssertionError("no request came on the card; its reply is %r" % board.card(card).get("reply"))
+            raise AssertionError("no request came on the card; its steps are %r" % board.card(card).get("replySteps"))
         return found
 
     @staticmethod
@@ -210,7 +213,8 @@ class PermissionLive(unittest.TestCase):
         def answered():
             now = board.card(card)
             reply = now.get("reply") or ""
-            done = reply and reply != request and not reply.endswith(CLOSING) and not board.holds_claim(now["project"])
+            done = reply and reply != STOPPED and not board.waiting(card, request["id"]) \
+                and not board.holds_claim(now["project"])
             return reply if done else None
 
         found = until(answered, 150)

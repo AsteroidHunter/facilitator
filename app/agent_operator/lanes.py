@@ -731,26 +731,40 @@ turn. Any other request is asked on the card whose turn was the oldest open
 when the request came; with no turn open (the Claude agent can start work of
 its own after a background task ends) on the project's newest free Omni
 ticket (nothing waiting on it, no claim on it, not in Done, Docked or
-Deferred), or a new one. The request is posted there as a
-reply (cards.ask_text), which turns the card to the person and pushes to the
-phone like any reply, and lets go of the lane's claim on it. The record keeps
-asking: that card and the number of options, never the step's words.
+Deferred), or a new one. A request for a step to take (one that offers an
+option that allows once, and is not plan approval or entering plan mode:
+cards.boxed) is posted there as the Stopped box, a reply of steps alone
+(cards.post_stopped) with the step that waits, the turn's blocked steps not
+shown yet, and the short explanation of the step from Claude Haiku 5.5
+(explain.py): started the moment the request comes (_permission), waited for
+up to EXPLAIN_WAIT seconds before the request is posted (_explanation), and left
+out when it failed or is late, so the box shows its two buttons alone. Any other
+request, and every request a board that does not take steps turns down, is
+posted as text (cards.ask_text). The post turns the card to the person and
+pushes to the phone like any reply, and lets go of the lane's claim on it. The
+record keeps asking: that card and the number of options, never the step's
+words.
 
-The person's answer is the next claim the lane gets on that card. One message
-of the person's own whose text is a listed number (cards.picked) goes back to
-the agent as that option, matched by its optionId; the claim then becomes the
-open turn's claim, so the turn's end posts the reply on it (with no turn open,
-the card is handed to the agent with a line saying which option was passed
-on). Anything else counts as No: words, a number not listed, several messages,
-a widget message, a reminder, or a message an agent sent. The agent's turn is
-stopped first, the way the agents table says the agent takes words: for the
-Claude agent with session/cancel, which also answers the request (a plain No
-does not end its turn); for Codex by answering the request with its option
-"No, and tell Codex what to do differently", which ends the turn itself. Then
-the whole claim goes to the agent as its next message, in the usual card form.
-Prompts the Claude agent had queued behind a turn stopped with session/cancel
-end with it, and are sent again; Codex starts each prompt only once the turn
-before it has ended, and they go on.
+The person's answer is the next claim the lane gets on that card. For a box, a
+single message of the person's own that is the "Allow it" button (its via,
+cards.pressed) goes back to the agent as the request's option that allows once,
+never one that allows always, matched by its optionId; the claim then becomes
+the open turn's claim, so the turn's end posts the reply on it (listing only the
+steps blocked after the box), and with no turn open the card is handed to the
+agent with a line saying which option was passed on. For text, one message of
+the person's own whose text is a listed number (cards.picked) goes back as that
+option. Anything else counts as No: words (for a box a typed number is words
+too), several messages, a widget message, a reminder, or a message an agent
+sent, and for text a number not listed. The button "Ask for another way" counts
+as No and goes to the agent with a line saying so (cards.ANOTHER_WAY_NOTE). The
+agent's turn is stopped first, the way the agents table says the agent takes
+words: for the Claude agent with session/cancel, which also answers the request
+(a plain No does not end its turn); for Codex by answering the request with its
+option "No, and tell Codex what to do differently", which ends the turn itself.
+Then the whole claim goes to the agent as its next message, in the usual card
+form. Prompts the Claude agent had queued behind a turn stopped with
+session/cancel end with it, and are sent again; Codex starts each prompt only
+once the turn before it has ended, and they go on.
 While the lane holds a claim on another card (a card handed over while the
 request waited, which the agent works only after the waiting turn), the
 person's answer cannot be handed over, so the operator reads it off the
@@ -1021,11 +1035,13 @@ import secrets
 import stat
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
 import acp
 import agents
 import cards
+import explain
 import fetch
 import folders
 from board import BACKOFF, KEY_FILE
@@ -1063,6 +1079,7 @@ CARDS_KEPT = 100                # cards a record names, the newest
 STOP_JOIN = 6.0                 # seconds a stop waits for the listen to end
 WATCH_SECONDS = 5               # how often a waiting request's card is read while the lane holds another card
 GATHER_SECONDS = 60             # blocked steps that come with no turn open are gathered this long, then posted
+EXPLAIN_WAIT = explain.EXPLAIN_WAIT     # seconds a request waits for its explanation before it is posted without one
 LATE_SECONDS = 3                # work that ends with no turn open is gathered this long, then the agent is told
 WORKER_SETTLE = 60              # seconds the agent is quiet, with no turn and no cycle of its own open, before a
                                 # worker's end that no cycle answered is told to it in a message (_settle_ends)
@@ -1433,10 +1450,15 @@ class _Hand:
 
 class _Asking:
     """A permission request asked on a card: the request, the card, and the
-    hand-over whose turn was the oldest open when it came (None when none was)."""
+    hand-over whose turn was the oldest open when it came (None when none was).
+    steps are the steps its box shows (the turn's blocked steps not shown yet, in
+    earlier, then the step that waits, with its explanation), None for a request
+    asked as text; box says it was posted as the box, which its answer is read
+    as (cards.pressed), not as a number."""
 
     def __init__(self, request, card, hand):
         self.request, self.card, self.hand = request, card, hand
+        self.steps, self.earlier, self.box = None, [], False
 
 
 class _Early:
@@ -1551,6 +1573,8 @@ class Orchestrator:
         self._asking = None             # the request asked on a card now (_Asking)
         self._ended = set()             # cards showing a request that ended unanswered (withdrawn, or lost to a restart)
         self._early = {}                # card -> [_Early]: the answers read off the board's state, owed their claim
+        self._another = {}              # card -> the title of a step whose request the person's "Ask for another way"
+                                        # answered off the board's state: the card's next claim says so
         self._owed = {}                 # card -> blocked steps no post carried yet, for its next reply
         self._stray = []                # blocked steps with no turn open, being gathered
         self._gathering = False
@@ -2901,14 +2925,57 @@ class Orchestrator:
 
     # -- requests for the person's OK
     def _permission(self, request):
-        """The agent asks for the person's OK (on the client's thread for it): it
-        waits its turn to be asked on a card (_asker). One that comes in a
-        handoff turn has no card's turn, so it is asked on the project's newest
+        """The agent asks for the person's OK (on the client's thread for it): the
+        explanation of a step to take is started at once (_explaining), and the
+        request waits its turn to be asked on a card (_asker). One that comes in
+        a handoff turn has no card's turn, so it is asked on the project's newest
         free Omni ticket and the turn waits for the answer; a worker's is asked
         on its card."""
+        if cards.boxed(request):
+            request.explaining = self._explaining(request)
         with self._ask_ready:
             self._requests.append(request)
             self._ask_ready.notify_all()
+
+    def _explaining(self, request):
+        """Start the explanation of the step a request asks for (explain.py), which runs on
+        threads of its own: its Job, or None when this operator explains nothing (the
+        Facilitator's own Claude Code is not here)."""
+        start = getattr(self.owner, "explain_step", None)
+        if start is None:
+            return None
+        try:
+            return start(self.lane, request.step, self.folder)
+        except Exception:
+            return None
+
+    def _explanation(self, request):
+        """The explanation of a request's step, waited for up to EXPLAIN_WAIT seconds, or
+        None: it failed, it is late (the request is then posted without it, and the log says
+        so), or the request ended, or the agent is stopped, first (the caller posts nothing
+        then)."""
+        job = request.explaining
+        if job is None:
+            return None
+        deadline = time.monotonic() + EXPLAIN_WAIT
+        while not (request.done.is_set() or self.stopping.is_set() or job.finished()):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                self.owner.note("a request for an OK was posted without its explanation, which took more than "
+                                "%g seconds (lane %s)" % (EXPLAIN_WAIT, self.lane))
+                return None
+            job.wait(min(left, 0.25))
+        said = job.wait(0) if job.finished() else None
+        return said if isinstance(said, str) and said.strip() else None
+
+    def _unshown(self, request, hand):
+        """The turn's blocked steps no post showed yet, which the box of its request lists
+        before the step that waits: none for a request with no turn of a card, or a worker's,
+        whose turn is another's."""
+        turn = request.turn
+        if hand is None or getattr(request, "worker", None) is not None or not hasattr(turn, "unshown"):
+            return []
+        return turn.unshown()
 
     def _asker(self):
         """Ask the agent's requests on cards, one at a time, in the order they came."""
@@ -2933,7 +3000,14 @@ class Orchestrator:
         request is asked at once on the card the worker was started for: as
         the request of that card's turn when the lane holds the card for an
         open turn, else on its own; it never waits for a card to be free, so
-        no request waits on another card's."""
+        no request waits on another card's. A step to take (cards.boxed) is posted as
+        the Stopped box once its explanation is back or EXPLAIN_WAIT seconds
+        passed; the card stays as it is meanwhile, and a request that ends in
+        that time posts nothing."""
+        boxed = cards.boxed(request)
+        explanation = self._explanation(request) if boxed else None
+        if request.done.is_set() or self.stopping.is_set():
+            return
         card = self._worker_card(getattr(request, "worker", None))
         if card is not None:
             with self._handed_lock:
@@ -2947,20 +3021,26 @@ class Orchestrator:
             return
         # asked before it is posted, so an answer that comes the moment it lands finds it
         asking = _Asking(request, card, hand)
+        if boxed:
+            asking.earlier = self._unshown(request, hand)
+            asking.steps = asking.earlier + [dict(request.step, explain=explanation) if explanation else request.step]
         with self._ask_lock:
             self._asking = asking
             self._ended.discard(card)
         self._live()        # a card showing a request for the person's OK is the person's turn: off the list
-        if not self._post_ask(card, request):
+        if not self._post_ask(card, request, asking):
             with self._ask_lock:
                 if self._asking is asking:
                     self._asking = None
             self._live()
             return
+        if asking.box and asking.earlier:
+            request.turn.show(asking.earlier)       # the turn's own reply lists only the steps blocked after the box
         if hand is not None:
             hand.asked = True
         self.owner.record.update(self.lane, asking={"card": card, "options": len(request.options)})
-        self.owner.note("asked the person for an OK on a card (lane %s, %d options)" % (self.lane, len(request.options)))
+        self.owner.note("asked the person for an OK on a card (lane %s, %d options%s)"
+                        % (self.lane, len(request.options), ", as a box" if asking.box else ""))
         while not request.done.wait(WATCH_SECONDS):
             if self.stopping.is_set():
                 return
@@ -2985,7 +3065,7 @@ class Orchestrator:
         if asking is None or asking.hand is not hand or getattr(asking.request, "worker", None) is None \
                 or asking.request.done.is_set():
             return
-        if self._post_ask(asking.card, asking.request):
+        if self._post_ask(asking.card, asking.request, asking):
             self.owner.note("asked a worker's request for an OK on its card again, after the reply posted there "
                             "(lane %s)" % self.lane)
 
@@ -3005,25 +3085,47 @@ class Orchestrator:
                 fails += 1
         return None
 
-    def _post_ask(self, card, request):
-        """Post the request on the card; True once it is there. A board that turns
-        it down gets a shorter one; one that turns that down too leaves the agent
-        answered with its first option that rejects once (or its turn stopped,
-        when it offers none), since nobody can be asked: never with an option
-        that rejects or allows always. Each text goes under an operation id of
-        its own, so the post is kept as the operator's own (_mark_own)."""
+    def _post_ask(self, card, request, asking=None):
+        """Post the request on the card; True once it is there. With asking, whose
+        steps say it is a box, it is posted as the Stopped box (cards.post_stopped)
+        and asking.box says so, set before the post, so an answer the moment it
+        lands is read as a button's; a board that does not take steps, or turns
+        the box down, gets the text instead. A board that turns the text down gets
+        a shorter one; one that turns that down too leaves the agent answered with
+        its first option that rejects once (or its turn stopped, when it offers
+        none), since nobody can be asked: never with an option that rejects or
+        allows always. Each post goes under an operation id of its own, so it is
+        kept as the operator's own (_mark_own)."""
         label = self._label(self.table)
         texts = [cards.ask_text(label, request)]
         short = cards.ask_text(label, request, short=True)
         if short != texts[0]:
             texts.append(short)
+        boxed = asking is not None and asking.steps is not None
+        stage = secrets.token_hex(8)        # the same name at each try, so no stage is left behind
         fails, op = 0, secrets.token_hex(16)
         while not self.stopping.is_set() and not request.done.is_set():
             try:
                 with self._card_lock(card):
-                    self._mark_own(card, cards.post_ask(self.api, card, texts[0], op=op))
+                    posted = None
+                    if boxed:
+                        asking.box = True
+                        posted = cards.post_stopped(self.api, card, asking.steps, op=op, stage=stage)
+                    if posted is None:
+                        boxed = False       # a board that does not take steps: asked as text
+                        if asking is not None:
+                            asking.box = False
+                        posted = cards.post_ask(self.api, card, texts[0], op=op)
+                    self._mark_own(card, posted)
                 return True
             except cards.Refused as problem:
+                if boxed:
+                    boxed = False
+                    asking.box = False
+                    op = secrets.token_hex(16)
+                    self.owner.note("the board turned down a request for an OK as a box (%s), so it is asked as text "
+                                    "(lane %s)" % (problem, self.lane))
+                    continue
                 texts.pop(0)
                 if texts:
                     op = secrets.token_hex(16)
@@ -3074,17 +3176,19 @@ class Orchestrator:
             return
         box = next((b for b in state.get("boxes") or [] if isinstance(b, dict) and b.get("id") == asking.card), None)
         texts, bys = list((box or {}).get("pendingTexts") or []), list((box or {}).get("pendingBy") or [])
+        vias = list((box or {}).get("pendingVia") or [])
+        vias += [None] * (len(texts) - len(vias))               # a board before pendingVia names none
         with self._ask_lock:
             used = [early.text for early in self._early.get(asking.card) or []]
         if used and texts[:len(used)] == used:
-            texts, bys = texts[len(used):], bys[len(used):]     # the answers before, still waiting for their claim
+            texts, bys, vias = texts[len(used):], bys[len(used):], vias[len(used):]   # the answers before, still waiting
         if texts:
             try:
                 status, unread = self.api.call("GET", "/unread", {"project": self.lane}, timeout=60)
             except cards.BoardError:
                 status = unread = None      # not read, or not sealed by an older board: unsure, so No
-            self._answer(asking, {"box": asking.card, "messages": texts, "message_by": bys}, early=True,
-                         beside=cards.beside(state, unread if status == 200 else None, self.lane, asking.card))
+            self._answer(asking, {"box": asking.card, "messages": texts, "message_by": bys, "message_via": vias},
+                         early=True, beside=cards.beside(state, unread if status == 200 else None, self.lane, asking.card))
 
     def _answer(self, asking, claim, early=False, beside=False):
         """The person answered the request asked on a card: claim is the claim the
@@ -3097,19 +3201,35 @@ class Orchestrator:
                 return False
             self._asking = None
         self._live()        # the card is green again while work for it runs
-        number = None if beside else cards.picked(claim, len(request.options))
+        button = None
+        if asking.box:
+            # the Stopped box: its two buttons answer it; a typed number is words, as the box shows no numbers
+            button = None if beside else cards.pressed(claim)
+            allow = cards.allow_once(request) if button == "allow" else None
+            number = request.options.index(allow) + 1 if allow is not None else None
+        else:
+            number = None if beside else cards.picked(claim, len(request.options))
         if not (early and number is not None):
             # an answer read off the board's state is kept in the record until its claim comes, so
             # one cut off by a restart in between still reaches the agent with the line saying so
             self.owner.record.update(self.lane, asking=None)
         if number is None:
-            self.owner.note("the person answered a request for an OK with words, which count as No (lane %s)" % self.lane)
+            another = button == "another"
+            if another:
+                self.owner.note("the person answered a request for an OK with \"Ask for another way\", which counts as "
+                                "No (lane %s)" % self.lane)
+            else:
+                self.owner.note("the person answered a request for an OK with words, which count as No (lane %s)"
+                                % self.lane)
             self._words(asking)
             if early:
                 if hand is not None:
                     hand.superseded = True      # the words wait on the card, and come over as the card again
+                if another:
+                    with self._ask_lock:
+                        self._another[card] = request.title or ""
                 return True
-            self._hand_over(claim)
+            self._hand_over(claim, cards.another_text(claim, request.title) if another else None)
             return True
         option = request.options[number - 1]
         try:
@@ -3240,6 +3360,15 @@ class Orchestrator:
             was_ended = card in self._ended
             ended = not early and asking is None and was_ended
             self._ended.discard(card)
+            said = self._another.pop(card, None)    # the step an "Ask for another way" read off the board's state was for
+
+        def to_agent(one):
+            """What goes to the agent for a claim no request takes: the card, or the card with the line saying
+            the person asked for another way when that is what it holds (said), or that the request had ended."""
+            if was_ended:
+                return cards.ended_text(one)
+            return cards.another_text(one, said) if said is not None and "another" in (one.get("message_via") or []) \
+                else None
         if early:
             if asking is None:
                 self.owner.record.update(self.lane, asking=None)
@@ -3265,13 +3394,16 @@ class Orchestrator:
                 return done
             _go_on(hands, None)     # more came with the answers: the card goes over again, and that answers it
             if head:
-                self._hand_over(rest, cards.ended_text(rest) if was_ended else None)
+                self._hand_over(rest, to_agent(rest))
                 return True
         if asking is not None:
             return self._answer(asking, claim)
         if ended:
             self.owner.record.update(self.lane, asking=None)
             self._hand_over(claim, cards.ended_text(claim))
+            return True
+        if said is not None and "another" in (claim.get("message_via") or []):
+            self._hand_over(claim, cards.another_text(claim, said))
             return True
         return False
 
@@ -6129,12 +6261,16 @@ class Lanes:
     for a start that failed name it by (agents.server_words); node_failed a
     function giving why the last download of Node failed, or None; and fetch a
     function that starts the downloads again, which a start refused for want of
-    Node calls, so the next message tries with what it brings."""
+    Node calls, so the next message tries with what it brings.
+
+    explainer is for a test alone: the object that explains the steps waiting for
+    an OK (its start(step, folder) gives an explain.Job) in place of the
+    Explainer made from Facilitator's own Claude Code (explain_step)."""
 
     def __init__(self, folder, base, key_file, table=None, home=None, session_meta=None, environ=None, note=None,
                  seal_file=None, agent=None, model=None, limits_file=None,
                  door=None, node_from=None, machine=None, waiting=None, node_failed=None, fetch=None,
-                 waiting_words=None):
+                 waiting_words=None, explainer=None):
         self.folder = Path(folder)
         self.record = Record(folder)
         self.base, self.key_file = base, key_file
@@ -6145,6 +6281,9 @@ class Lanes:
         self.environ = environ
         self.agent, self.model = agent, model
         self._note = note
+        self._explainer = explainer     # a test's own; None: the Explainers made in _explainer_of
+        self._explainers = {}           # (Claude Code's program, the board's address) -> its explain.Explainer
+        self._explain_lock = threading.Lock()
         self._lock = threading.Lock()
         self._running = {}              # lane -> Orchestrator
         self._loading = {}              # lane -> Orchestrator being started or brought back, ended with the others
@@ -6210,6 +6349,39 @@ class Lanes:
     # -- the board
     def board_for(self, lane):
         return board_of(self, lane)
+
+    # -- the explanation of a step that waits for the person's OK
+    def explain_step(self, lane, step, folder):
+        """Start the explanation of a step (a masked steps.record) that waits for the OK of a
+        request on the lane, for the agent working in folder: its explain.Job, which gives
+        the text or None, or None at once when this operator has no Claude Code of
+        Facilitator's own to explain with (explain.py)."""
+        maker = self._explainer if self._explainer is not None else self._explainer_of()
+        return None if maker is None else maker.start(step, folder)
+
+    def _explainer_of(self):
+        """The Explainer for the board these lanes call: it runs Facilitator's installed Claude
+        Code (the pinned copy, or an older one that is whole while the new one downloads),
+        or None when that is not installed. One for each program and board address, kept,
+        so what it remembered and the calls running at once count across lanes."""
+        entry = self.table.get("claude")
+        if not isinstance(entry, dict) or not entry.get("claude_code"):
+            return None
+        where = agents.installed("claude", entry, self.environ, folder=self.folder, older=True)
+        program = agents.claude_code(entry, where) if where is not None else None
+        if program is None:
+            return None
+        if self.door is not None:
+            base = self.door.base
+        else:
+            base = self.base() if callable(self.base) else self.base
+        address = urllib.parse.urlsplit(str(base)).netloc or "127.0.0.1:8877"
+        with self._explain_lock:
+            one = self._explainers.get((str(program), address))
+            if one is None:
+                one = self._explainers[(str(program), address)] = explain.Explainer(
+                    program, self.folder, board=address, home=self.home, note=self.note, environ=self.environ)
+            return one
 
     def lane_env(self, lane):
         return lane_env(self, lane)

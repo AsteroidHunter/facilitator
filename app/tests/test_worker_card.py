@@ -734,12 +734,13 @@ class Operator(unittest.TestCase):
         turn = self.worker_for(lane, "beta", other)
         # a later turn on the card the agent answers lets the worker ask: its request is asked on the card it is for
         self.board.say(turn, "please let the worker ask")
-        self.assertTrue(until(lambda: "Worker step" in (self.board.card(other).get("reply") or ""), 30),
-                        (self.board.card(other).get("reply"), mine.notes[-5:]))
+        self.assertTrue(until(lambda: self.board.waiting(other, "wt2"), 30),
+                        (self.board.card(other).get("replySteps"), mine.notes[-5:]))
+        self.assertEqual(self.board.card(other)["replySteps"]["steps"][0]["command"], "Worker step")
         self.assertTrue(until(lambda: "ECHO: please let the worker ask" in self.rows(turn), 30), self.rows(turn))
-        self.assertFalse([r for r in self.rows(turn) if "Worker step" in r], self.rows(turn))
-        # the person's number answers it there, and reaches the agent as an answer passed on
-        self.board.say(other, "1")
+        self.assertNotIn("replySteps", self.board.card(turn))
+        # the person's "Allow it" answers it there, and reaches the agent as an answer passed on
+        self.board.press(other, "allow", "wt2")
         answered = 'ECHO: This message answers your request for permission for the step "Worker step"'
         self.assertTrue(until(lambda: (self.board.card(other).get("reply") or "").startswith(answered), 30),
                         self.rows(other))

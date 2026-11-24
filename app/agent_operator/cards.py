@@ -87,14 +87,24 @@ could not be picked up again has none of the briefs and cannot reach the workers
 so the new conversation is told, with the card's title, only to check what each
 one left and start a new worker or ask the person (gone).
 
-A request the agent makes for the person's OK is asked on a card as a reply
-(ask_text): a header naming the agent and the step, the agent's own options
-numbered in the order it sent them, and a closing line. The person answers on
-that card: one message of theirs that is a listed number picks that option
-(picked), and anything else counts as No (lanes.py does both). Each step auto
-mode blocked go to the board whole (POST /steps, stage_steps): the board keeps
-them under a stage name, and the reply that is posted names it (steps=), so the
-card shows them under the reply and the board words their header. A turn whose
+A request the agent makes for the person's OK to take a step is asked on a card
+as a reply of steps alone, the Stopped box (post_stopped): the step that waits,
+with the short explanation of it when there is one, and the turn's blocked steps
+not shown yet, and the board draws the two buttons, "Allow it" and "Ask for
+another way". The person answers with a button: a message of theirs whose via is
+allow or another (pressed), which lanes.py passes on as the request's allow-once
+option, or as No with ANOTHER_WAY_NOTE. A request that is not a step to take
+(plan approval, entering plan mode), one with no allow-once option, and any
+request a board that does not take steps (or turned the box down) is asked on,
+is asked as text (ask_text): a header naming the agent and the step, the agent's
+own options numbered in the order it sent them, and a closing line. The person
+answers that on the card: one message of theirs that is a listed number picks
+that option (picked), and anything else counts as No (lanes.py does both).
+Anything else of theirs counts as No for a box too, a typed number included.
+
+Each step auto mode blocked go to the board whole (POST /steps, stage_steps): the
+board keeps them under a stage name, and the reply that is posted names it
+(steps=), so the card shows them under the reply and the board words their header. A turn whose
 card gets no post from it (handed over again, or answered by the agent itself)
 leaves its steps in the result's unposted, for the operator to hand the board
 as steps the card's current reply shows (attach_steps) or to keep for the
@@ -216,6 +226,7 @@ REMINDER_SHOWN = ("from", "text", "line", "ts")
 BLOCKED_SHOWN = 5       # blocked steps one post names a line each; the rest are counted in one line (an older board)
 STEPS_ROUTE = "/steps"  # the board's route for blocked steps kept as data (stage_steps, attach_steps)
 STEPS_MOST = 100        # steps one call to STEPS_ROUTE takes; the newest are sent
+EXPLAIN_MOST = 2000     # characters of a waiting step's explanation the board takes (a longer one is left out, never cut)
 STEP_SHORT = 60         # characters of a step's title in the shorter request, for a board that turned the first down
 # what the agent is told with a message when the person put the card away after writing to it
 # (filed, in the claim and in what comes after it), and in a message of its own when its reply or
@@ -466,13 +477,22 @@ BLOCKED_BARE = "Auto mode blocked a step: %s."
 BLOCKED_MORE = "Auto mode blocked %d more steps."
 BLOCKED_ONE_MORE = "Auto mode blocked 1 more step."
 
+# the tools whose requests are asked as text, not as the Stopped box: plan approval and entering plan mode
+# (the Claude agent's names, and the kind its calls for them carry)
+PLAN_TOOLS = ("ExitPlanMode", "EnterPlanMode", "switch_mode")
+BOX_BUTTONS = ("allow", "another")      # the via of the two buttons of the Stopped box ("Allow it", "Ask for another way")
+
 # what the agent is told with a card whose message answers a request of its own
 ANSWERED_NOTE = ("This message answers your request for permission for the step \"%s\": the person picked option %d, "
                  "\"%s\", and that answer was passed to you. Your reply to this message is posted on this card.")
+ANOTHER_WAY_NOTE = ("This message answers your request for permission for the step \"%s\": the person chose \"Ask "
+                    "for another way\", so the step did not run. Do what it was for another way, or say why there "
+                    "is none.")
 ENDED_NOTE = ("Your earlier request for permission on this card had ended before this message came (the operator "
               "restarted, or the request was withdrawn), so the step it asked about did not run. The message above "
-              "was sent in answer to it: a number names one of the options in the order you offered them. Run the "
-              "step again if the person allowed it.")
+              "was sent in answer to it: \"Allow it\" means the person allowed the step, \"Ask for another way\" "
+              "means they want it done another way, and a number names one of the options in the order you offered "
+              "them. Run the step again if the person allowed it.")
 
 # the reply a card gets when its project's agent cannot start (lanes.py): the
 # folder refused, the program that did not get as far as listening, and the line
@@ -1049,6 +1069,46 @@ def picked(claim, count):
     return int(said)
 
 
+def allow_once(request):
+    """The option of a request that allows the step once (kind allow_once), the first
+    one, or None. Never an option that allows always."""
+    return next((o for o in request.options if o.get("kind") == "allow_once"), None)
+
+
+def boxed(request):
+    """Whether a request is asked as the Stopped box, a step to take with the two
+    buttons "Allow it" and "Ask for another way": it offers an option that allows
+    once, and is not plan approval or entering plan mode (PLAN_TOOLS), which keep
+    the numbered text (ask_text)."""
+    step = getattr(request, "step", None)
+    tool = step.get("tool") if isinstance(step, dict) else None
+    return tool not in PLAN_TOOLS and allow_once(request) is not None
+
+
+def pressed(claim):
+    """The button a claim presses ("allow" or "another"): exactly one message, the
+    person's own, whose via is that of a button, with nothing typed in the card's
+    widget and no reminder beside it. None for anything else, which counts as No:
+    words (a typed number included), several messages, a widget message, a
+    reminder, or a message an agent sent."""
+    texts = claim.get("messages") or []
+    if len(texts) != 1 or claim.get("widget_messages") or claim.get("reminder_messages"):
+        return None
+    bys = claim.get("message_by") or []
+    if (bys[0] if bys else None) == "agent":
+        return None
+    vias = claim.get("message_via") or []
+    via = vias[0] if vias else None
+    return via if via in BOX_BUTTONS else None
+
+
+def another_text(claim, title):
+    """The prompt for a card whose message is the person's "Ask for another way" to
+    a request of the agent's: the card as prompt_text gives it, and a line saying
+    which step it was and that it did not run."""
+    return prompt_text(claim) + "\n\n" + ANOTHER_WAY_NOTE % (title or NO_TITLE)
+
+
 def answered_text(claim, picks):
     """The prompt for a card whose messages picked options of requests that no
     open turn waits on: the card as prompt_text gives it, and for each pick
@@ -1103,8 +1163,11 @@ def blocked_lines(steps):
 
 
 def steps_of(turns):
-    """Every blocked step of the turns, in order."""
-    return [step for turn in turns for step in getattr(turn, "blocked", None) or []]
+    """Every blocked step of the turns that no post showed yet, in order (a stopped
+    reply lists the steps blocked before it, and the turn's own reply does not
+    repeat them: acp.Turn.show)."""
+    return [step for turn in turns
+            for step in (turn.unshown() if hasattr(turn, "unshown") else getattr(turn, "blocked", None) or [])]
 
 
 def _text_or_none(value):
@@ -1113,8 +1176,9 @@ def _text_or_none(value):
 
 def step_records(steps):
     """The blocked steps as the board's /steps takes them: only the fields it
-    knows (id, name, command, tool, reason, state, and cut when the command went
-    on), none of the operator's own (title, worker, cycle). A step with no
+    knows (id, name, command, tool, reason, state, cut when the command went on,
+    and explain, the explanation of a waiting step, when it has one), none of
+    the operator's own (title, worker, cycle). A step with no
     command gives its title in its place, and one with no id a number's. A step
     of an id seen already replaces it where it stands, as the board does, and
     only the newest STEPS_MOST are kept, so the board never turns a call down
@@ -1131,6 +1195,9 @@ def step_records(steps):
                "state": step.get("state") if step.get("state") in ("carried", "waiting") else "carried"}
         if step.get("cut") is True:
             one["cut"] = True
+        said = step.get("explain")
+        if one["state"] == "waiting" and isinstance(said, str) and said.strip() and len(said) <= EXPLAIN_MOST:
+            one["explain"] = said
         kept[ident] = one
     return list(kept.values())[-STEPS_MOST:]
 
@@ -1209,6 +1276,21 @@ def post_ask(board, card, text, op=None):
     Refused when the board turns it down and BoardError when it cannot be
     reached."""
     return _line(board, card, text, op, doing=True)
+
+
+def post_stopped(board, card, steps, op=None, stage=None):
+    """Post a request for the person's OK as the Stopped box: a reply of steps alone
+    (alone=1) that takes the steps staged under stage (a name made here when none
+    is given; staged again under the same name on a retry), the last of which
+    is the step that waits, with its explanation, if any. It brings the card back
+    to Doing (doing=1), as post_ask does. The board's answer when posted, or None
+    when the board does not take steps (an older one: ask with text). Raises
+    Refused when the board turns the reply down (a stage it no longer holds,
+    say) and BoardError when it cannot be reached."""
+    named = stage_steps(board, card, steps, stage)
+    if named is None:
+        return None
+    return _line(board, card, "", op, doing=True, steps=named, alone=True)
 
 
 def free_omni(board, lane):

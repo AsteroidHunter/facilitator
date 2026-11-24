@@ -45,9 +45,9 @@ starts.
             listen calls name its claim; a reply that reached the board with its
             answer lost is not posted again, even on a newer claim
   itself    an agent that answered the card itself is not answered for: one reply
-  asks      a request that needs the person's OK is asked on its card, and the
-            person's number goes back as that option (test_operator_permissions.py
-            has the rest); blocked steps go to the board as data and the reply
+  asks      a request that needs the person's OK is asked on its card as the
+            Stopped box, and "Allow it" goes back as the option that allows once
+            (test_operator_permissions.py has the rest); blocked steps go to the board as data and the reply
             takes them (Lines has the cases), and for a board that has no
             steps their lines name one step each, and past five the rest are
             counted in one line
@@ -503,14 +503,16 @@ class Lanes(unittest.TestCase):
         self.assertEqual(self.board.card(card)["reply"], "Posted by the agent itself.")
         self.assertFalse(self.board.holds_claim(lane))
 
-    def test_a_request_for_an_ok_is_asked_on_the_card_and_the_number_goes_back(self):
+    def test_a_request_for_an_ok_is_asked_on_the_card_as_a_box_and_allow_it_goes_back(self):
         lane = self.lane("asks-ok")
         self.use_env(FAKE_ACP_PERMISSION="both")
         card = self.running(lane, "Needs an OK", "run something please")
-        self.assertEqual(self.reply_of(card), "The fake agent asks before going on: Run a command\n\n1. Allow\n2. Reject"
-                                              "\n\nReply with a number, or write what to do instead.")
+        self.assertEqual(self.reply_of(card), "1 step blocked, work stopped")
+        self.assertTrue(until(lambda: self.board.waiting(card, "t2"), 10), self.board.card(card).get("replySteps"))
+        self.assertEqual([(s["command"], s["state"]) for s in self.board.card(card)["replySteps"]["steps"]],
+                         [("Run a command", "waiting")])
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
-        self.board.say(card, "1")
+        self.board.press(card, "allow", "t2")
         self.assertTrue(until(lambda: self.board.card(card).get("reply") == "Picked allow. ECHO: run something please",
                               20), self.board.card(card).get("reply"))
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
@@ -1070,6 +1072,26 @@ class Lines(unittest.TestCase):
         board = Scripted(held=None)
         cards.post_lines(board, "lane", "m1", "A line", op="b" * 16)
         self.assertEqual(board.queries, [{"box": "m1", "op": "b" * 16}])
+
+    def test_a_request_asked_as_a_box_stages_its_steps_and_posts_them_alone_back_in_doing(self):
+        board = Scripted(held=None)
+        waiting = {"id": "t2", "name": None, "command": "rm -rf build", "tool": "Bash", "reason": None, "state": "waiting",
+                   "explain": "Deletes the build folder for good."}
+        carried = {"id": "t1", "command": "ls", "state": "carried", "title": "ls", "explain": "never sent"}
+        cards.post_stopped(board, "m1", [carried, waiting], op="a" * 16, stage="s1")
+        (sent,) = board.sent
+        self.assertEqual([(one["id"], one["state"], one.get("explain")) for one in sent],
+                         [("t1", "carried", None), ("t2", "waiting", "Deletes the build folder for good.")])
+        self.assertEqual(board.queries, [{"box": "m1", "op": "a" * 16, "doing": "1", "steps": "s1", "alone": "1"}])
+        self.assertEqual((board.posted, board.alone), ([""], [True]))
+        for steps in ("unsealed", "door", "404", "400"):
+            with self.subTest(steps):       # a board that does not take steps: the caller asks with text
+                board = Scripted(held=None, steps=steps)
+                self.assertIsNone(cards.post_stopped(board, "m1", [waiting]))
+                self.assertEqual(board.posted, [])
+        board = Scripted(held=None, stage_lost=True)
+        with self.assertRaises(cards.Refused):          # a stage the board no longer holds
+            cards.post_stopped(board, "m1", [waiting], stage="s2")
 
     def test_a_reply_is_posted_with_no_wish_to_bring_the_card_back_to_doing(self):
         board = Scripted(filed="done")
