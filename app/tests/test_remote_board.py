@@ -462,7 +462,7 @@ class ServerEndToEnd(unittest.TestCase):
                     "skill/.agents/skills/facilitator/scripts/onboard",
                     "operator/agent_operator.py", "operator/board.py", "operator/folders.py", "operator/remote.json",
                     "operator/acp.py", "operator/agents.py", "operator/cards.py", "operator/lanes.py", "operator/fetch.py",
-                    "operator/node.json", "operator/agent_names.py", "operator/agents/claude/package.json",
+                    "operator/steps.py", "operator/explain.py", "operator/explain-prompt.txt", "operator/node.json", "operator/agent_names.py", "operator/agents/claude/package.json",
                     "operator/agents/claude/package-lock.json", "operator/agents/codex/package.json",
                     "operator/agents/codex/package-lock.json",
                     "skill/.agents/skills/facilitator/scripts/magic.py", "skill/app/RUNBOOK.md",
