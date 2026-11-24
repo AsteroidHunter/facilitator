@@ -59,8 +59,9 @@ An entry says:
                waits until a connection to it works and sends the turn again (lanes.py, Lanes._wait_turn); an
                agent with none treats such a failure as any other
   server_settings  "claude" for Claude Code, whose own settings files can send its requests to another server,
-               through a proxy or to another provider (own_servers); the server is then taken from them, or is
-               not known and the failure is an ordinary one (optional)
+               through a proxy or to another provider (own_servers); "codex" for Codex, whose own config.toml
+               can do the same (codex_servers); the server is then taken from them, or is not known and the
+               failure is an ordinary one (optional)
   plan         the plan's name in words ("Claude", "ChatGPT"), as in "your Claude plan"
   mode         the mode every session is put in (MODE when left out)
   manual_mode  the mode a session is put in when the agent will not take mode,
@@ -890,10 +891,12 @@ def own_servers(entry, environ=None, folder=None):
 def codex_servers(found, environ=None):
     """The servers for Codex signed in with ChatGPT: found (the entry's, chatgpt.com), unless Codex's own user
     config, $CODEX_HOME/config.toml (default ~/.codex, under the operator's environment), changes the address
-    (Codex ignores these keys in a project's .codex/config.toml): openai_base_url names that server only, a
-    model_provider other than "openai" or any profile means a gateway or another provider whose address is
-    not known here, so (). Only the top-level keys before the first [table] are read, one line each; a file
-    that is not there or cannot be read gives found."""
+    (Codex ignores these keys in a project's .codex/config.toml): openai_base_url names that server only (an
+    empty one is unset, as Codex reads it), a model_provider other than "openai" or any profile means a gateway
+    or another provider whose address is not known here, so (); a [model_providers.<id>] table's base_url is
+    not read, since Codex's built-in providers each take it differently. Only the top-level keys before the
+    first [table] are read, one line each; a file that is not there or cannot be read gives found. Nothing
+    else of Codex's is read: never its sign-in file."""
     source = os.environ if environ is None else environ
     home = source.get("CODEX_HOME") or str(Path(source.get("HOME") or os.path.expanduser("~")) / ".codex")
     try:
@@ -919,7 +922,7 @@ def codex_servers(found, environ=None):
         keys[name] = value
     if "profile" in keys or keys.get("model_provider", "openai") != "openai":
         return ()
-    if "openai_base_url" in keys:
+    if keys.get("openai_base_url"):
         named = _server_of(keys["openai_base_url"])
         return (named,) if named is not None else ()
     return tuple(found)

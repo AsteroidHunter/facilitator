@@ -102,6 +102,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))     # limits.py, the home page's reader of the limits file
 sys.path.insert(0, str(HERE.parent / "agent_operator"))
 
 import acp  # noqa: E402
@@ -1127,8 +1128,11 @@ class PlanLimit(FakeAgent):
     def test_retry_notices_then_id_less_error_text_is_a_cut_off_turn_and_the_text_is_not_kept(self):
         client = self.codex_client(FAKE_CODEX_TURN_ERROR=str(self.dir / "te.json"))
         (self.dir / "te.json").write_text(json.dumps({"left": 1, "kind": "network"}))
+        turn = client.start_prompt("please fail here")
         with self.assertRaises(acp.AcpError) as raised:
-            client.prompt("please fail here")
+            turn.wait(30)
+        self.assertEqual([m for m in turn.messages if "stream disconnected" in m["text"]], [])
+        self.assertEqual(turn.last_message(), "")
         error = raised.exception
         self.assertEqual(error.code, -32603)
         self.assertIn("responseStreamDisconnected", error.data["codexErrorInfo"])

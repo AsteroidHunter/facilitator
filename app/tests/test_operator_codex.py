@@ -105,6 +105,11 @@ class Codex(unittest.TestCase):
 
     # -- helpers
     def setUp(self):
+        # the operator takes Codex's server from Codex's own config.toml (agents.codex_servers): here from an
+        # empty CODEX_HOME of the test's, never the person's ~/.codex
+        home = mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root / "codex-home")})
+        home.start()
+        self.addCleanup(home.stop)
         record = self.folder / "agents.json"
         if record.exists():
             record.unlink()

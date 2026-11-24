@@ -1901,11 +1901,17 @@ class OwnServers(unittest.TestCase):
         self.assertEqual(self.codex('model_provider = "openai"\nopenai_base_url = \'http://localhost\'\n'),
                          (("localhost", 80),))
         self.assertEqual(self.codex('openai_base_url = "not an address"\n'), ())
+        # Codex treats an empty openai_base_url as unset
+        self.assertEqual(self.codex('openai_base_url = ""\n'), (("chatgpt.com", 443),))
 
     def test_codex_another_provider_or_a_profile_leaves_it_unknown(self):
-        for text in ('model_provider = "amazon-bedrock"\n', 'model_provider = "proxy"\n', 'profile = "work"\n'):
+        gateway = 'model_provider = "proxy"\n\n[model_providers.proxy]\nname = "Gateway"\nbase_url = "https://gw.example/v1"\n'
+        for text in ('model_provider = "amazon-bedrock"\n', 'model_provider = "proxy"\n', 'profile = "work"\n', gateway):
             with self.subTest(text=text):
                 self.assertEqual(self.codex(text), ())
+        # a provider table's base_url is never taken for openai's own address
+        self.assertEqual(self.codex('[model_providers.openai]\nbase_url = "https://gw.example/v1"\n'),
+                         (("chatgpt.com", 443),))
 
     def test_codex_ignores_a_projects_config_and_honours_codex_home(self):
         (self.project / ".codex").mkdir()
