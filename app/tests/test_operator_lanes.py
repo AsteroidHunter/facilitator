@@ -47,8 +47,10 @@ starts.
   itself    an agent that answered the card itself is not answered for: one reply
   asks      a request that needs the person's OK is asked on its card, and the
             person's number goes back as that option (test_operator_permissions.py
-            has the rest); the lines for blocked steps name one step each, and
-            past five the rest are counted in one line
+            has the rest); blocked steps go to the board as data and the reply
+            takes them (Lines has the cases), and for a board that has no
+            steps their lines name one step each, and past five the rest are
+            counted in one line
   held      a turn held open for a worker does not stop the next card, which is
             handed over at once and answered; the worker's late result is posted
             nowhere
@@ -513,7 +515,7 @@ class Lanes(unittest.TestCase):
                               20), self.board.card(card).get("reply"))
         self.assertTrue(until(lambda: not self.board.holds_claim(lane), 10))
 
-    def test_blocked_steps_are_one_line_each_and_counted_past_five(self):
+    def test_blocked_steps_are_one_line_each_and_counted_past_five_for_a_board_with_no_steps(self):
         class Turn:
             def __init__(self, *titles):
                 self.blocked = [{"id": t, "title": t, "reason": None} for t in titles]
@@ -825,12 +827,23 @@ class Scripted:
     """A board answering finish_card from a script: the card the lane holds, what
     each /fresh hands over, and whether a reply is taken. take is True, False
     (none is), or the posts to turn down. A release lets the claim go while the
-    lane holds the card, as on the board."""
+    lane holds the card, as on the board. It keeps blocked steps as the board does
+    (/steps): staged under a name for the reply that names it (steps=), or
+    attached; staged and attached are the ids of each call's steps, taken and
+    alone what each reply took (the ids, and whether it is the steps alone).
+    steps says what /steps answers: "board" (it keeps them), "unsealed" (an
+    older Mac board: a 404 with no seal, cards.Unsealed), "door" (the sealed 403
+    of a server's door that does not know it), "404" (a plain 404), "400" (a
+    body turned down), and stage_lost that a reply naming a stage is refused
+    as the board does for one it does not hold (409, steps false)."""
 
-    def __init__(self, held="m1", fresh=(), take=True, down=0, filed=None, fresh_filed=None):
+    def __init__(self, held="m1", fresh=(), take=True, down=0, filed=None, fresh_filed=None, steps="board",
+                 stage_lost=False):
         self.held, self.fresh, self.take, self.down = held, list(fresh), take, down
         self.filed, self.fresh_filed = filed, fresh_filed   # the section the board names in /reply's answer, in /fresh
         self.asked, self.posted, self.released, self.queries = [], [], [], []
+        self.steps, self.stage_lost = steps, stage_lost
+        self.staged, self.attached, self.taken, self.alone, self.sent = {}, [], [], [], []
 
     def call(self, method, route, query=None, body=None, timeout=30):
         self.asked.append(route)
@@ -844,11 +857,29 @@ class Scripted:
             if self.fresh_filed is not None:
                 said["filed"] = self.fresh_filed
             return 200, said
+        if route == "/steps":
+            if self.steps == "unsealed":
+                raise cards.Unsealed("an answer to /steps could not be checked as your board's", 404)
+            if self.steps in ("door", "404", "400"):
+                return {"door": (403, {"error": "an agent on a server may not use this"}),
+                        "404": (404, {"error": "not found"}), "400": (400, {"error": "step 0 is not an object"})}[self.steps]
+            self.sent.append(json.loads(body)["steps"])
+            ids = [one["id"] for one in self.sent[-1]]
+            if "stage" in query:
+                self.staged[query["stage"]] = ids
+            else:
+                self.attached.append(ids)
+            return 200, {"ok": True, "steps": len(ids)}
         if route == "/reply":
             self.queries.append(dict(query or {}))
+            stage = (query or {}).get("steps")
+            if stage and (self.stage_lost or stage not in self.staged):
+                return 409, {"error": "no steps are staged under that name", "steps": False}
             if not self.take or (self.take is not True and body.decode() in self.take):
                 return 400, {"error": "small card reply over 100 words: 140 words"}
             self.posted.append(body.decode())
+            self.taken.append(self.staged.pop(stage) if stage else [])
+            self.alone.append((query or {}).get("alone") == "1")
             self.held = None
             return 200, {"ok": True} if self.filed is None else {"ok": True, "filed": self.filed}
         if route == "/release":
@@ -920,12 +951,23 @@ class Lines(unittest.TestCase):
                 self.assertEqual(board.asked, ["/state", "/reply"])      # no /fresh, which would hand words over
                 self.assertEqual((done["reply"], done["released"], done["why"]),
                                  ("half an ans", False, "the turn stopped with %r, not at its end" % stop))
-        # with the lines for its blocked steps after it, or alone when the board turns those down
+        # with its blocked steps, staged on the board for the reply to take (no line of its own in the words)
         board = Scripted()
         done = self.finish(board, [Turn("half an ans", "max_tokens", blocked=["rm -rf build"])])
-        self.assertEqual(board.posted, ["half an ans\n\nAuto mode blocked a step: rm -rf build."])
+        self.assertEqual((board.posted, board.taken, board.alone), (["half an ans"], [["rm -rf build"]], [False]))
+        self.assertEqual(board.asked, ["/steps", "/state", "/reply"])      # staged, then posted
         self.assertEqual(done["unposted"], [])
-        board = Scripted(take=["half an ans\n\nAuto mode blocked a step: rm -rf build."])
+        # a board that refuses the reply with its steps gets the reply alone, and the steps are still to be posted
+        board = Scripted(stage_lost=True)
+        done = self.finish(board, [Turn("half an ans", "max_tokens", blocked=["rm -rf build"])])
+        self.assertEqual((board.posted, board.taken, [s["title"] for s in done["unposted"]]),
+                         (["half an ans"], [[]], ["rm -rf build"]))
+        # an older board, which has no steps, is given the lines after the reply, or the reply alone when it turns those down
+        board = Scripted(steps="unsealed")
+        done = self.finish(board, [Turn("half an ans", "max_tokens", blocked=["rm -rf build"])])
+        self.assertEqual((board.posted, board.taken, done["unposted"]),
+                         (["half an ans\n\nAuto mode blocked a step: rm -rf build."], [[]], []))
+        board = Scripted(steps="door", take=["half an ans\n\nAuto mode blocked a step: rm -rf build."])
         done = self.finish(board, [Turn("half an ans", "max_tokens", blocked=["rm -rf build"])])
         self.assertEqual((board.posted, [s["title"] for s in done["unposted"]]), (["half an ans"], ["rm -rf build"]))
 
@@ -945,13 +987,24 @@ class Lines(unittest.TestCase):
         done = cards.finish_card(board, "lane", {"box": "m1", "title": "A card", "ack": "t1"},
                                  lambda: Turn("", "cancelled"), None)
         self.assertEqual((board.asked, board.posted, done["released"]), ([("/release", "t1")], [], True))
-        # a turn whose blocked steps are all it gave posts their lines alone
+        # a turn whose blocked steps are all it gave posts them alone: a reply that is only its steps (the board words
+        # it), so nothing is posted of the operator's own
         for turn in (Turn("", "cancelled", blocked=["Step 1", "Step 2"]), Turn("", blocked=["Step 1", "Step 2"])):
             with self.subTest(turn.stop_reason):
                 board = Scripted()
                 done = self.finish(board, [turn])
-                lines = "Auto mode blocked a step: Step 1.\nAuto mode blocked a step: Step 2."
-                self.assertEqual((board.posted, board.released, done["reply"]), ([lines], [], lines))
+                self.assertEqual((board.posted, board.taken, board.alone, board.released, done["reply"]),
+                                 ([""], [["Step 1", "Step 2"]], [True], [], ""))
+        # an older board is given their lines alone (an unsealed 404 on a Mac, the door's 403 on a server, any other
+        # refusal of the route)
+        for old in ("unsealed", "door", "404", "400"):
+            for turn in (Turn("", "cancelled", blocked=["Step 1", "Step 2"]), Turn("", blocked=["Step 1", "Step 2"])):
+                with self.subTest("%s %s" % (old, turn.stop_reason)):
+                    board = Scripted(steps=old)
+                    done = self.finish(board, [turn])
+                    lines = "Auto mode blocked a step: Step 1.\nAuto mode blocked a step: Step 2."
+                    self.assertEqual((board.posted, board.taken, board.alone, board.released, done["reply"]),
+                                     ([lines], [[]], [False], [], lines))
         # a request on the card let the claim go already: nothing is posted, and nothing let go
         board = Scripted(held=None)
         done = cards.finish_card(board, "lane", {"box": "m1", "title": "A card"}, lambda: Turn("", "max_tokens"),
@@ -1044,7 +1097,7 @@ class Lines(unittest.TestCase):
         board = Scripted(take=False)
         turns = [Turn("a long answer", blocked=["Step 1"])] + [Turn("a long answer")] * cards.MORE_ROUNDS
         done = self.finish(board, turns)
-        # each round tries the reply with its blocked steps' line, then alone; then the claim goes, steps and all
+        # each round tries the reply with its blocked steps, then alone; then the claim goes, steps and all
         self.assertEqual(board.asked.count("/reply"), 2 * (cards.MORE_ROUNDS + 1))
         self.assertEqual(board.asked[-1], "/release")
         self.assertEqual((board.posted, board.released), ([], ["m1"]))
@@ -1058,14 +1111,159 @@ class Lines(unittest.TestCase):
         self.assertEqual(notice.line(), cards.MANUAL_LINE)       # nothing was posted to carry it
         board = Scripted()
         self.finish(board, [Turn("", blocked=["Step 1"])], notice=notice)
-        self.assertEqual(board.posted, ["Auto mode blocked a step: Step 1."])
-        self.assertEqual(notice.line(), cards.MANUAL_LINE)       # nor by the lines of blocked steps alone
+        self.assertEqual((board.posted, board.taken, board.alone), ([""], [["Step 1"]], [True]))
+        self.assertEqual(notice.line(), cards.MANUAL_LINE)       # nor by blocked steps alone
         board = Scripted()
         self.finish(board, [Turn("the answer")], notice=notice)
         self.assertEqual(board.posted, ["the answer\n\n" + cards.MANUAL_LINE])
         board = Scripted()
         self.finish(board, [Turn("the next answer")], notice=notice)
         self.assertEqual(board.posted, ["the next answer"])
+
+    def test_a_reply_takes_its_turns_blocked_steps_and_the_words_stay_the_agents_own(self):
+        board = Scripted()
+        notice = cards.Notice(cards.MANUAL_LINE)
+        done = self.finish(board, [Turn("the answer", blocked=["Step 1", "Step 2"])], notice=notice)
+        # two steps in one stage, named by the reply; the Notice's line is the only thing after the words
+        self.assertEqual((board.posted, board.taken, board.alone, done["reply"], done["unposted"]),
+                         (["the answer\n\n" + cards.MANUAL_LINE], [["Step 1", "Step 2"]], [False],
+                          "the answer\n\n" + cards.MANUAL_LINE, []))
+        self.assertEqual(sorted(board.queries[-1]), ["box", "steps"])
+        self.assertRegex(board.queries[-1]["steps"], r"^[0-9a-f]{16}$")
+        self.assertEqual(board.asked, ["/fresh", "/steps", "/reply"])
+        self.assertEqual(notice.line(), "")
+        # the steps go as the board's own fields: the operator's title, worker and cycle stay behind
+        board = Scripted()
+        turn = Turn("the answer")
+        turn.blocked = [{"id": "a", "title": "ls -la", "reason": "Too risky", "name": "List files", "command": "ls -la /x",
+                         "tool": "Bash", "state": "carried", "cut": True, "worker": "w", "cycle": 3}]
+        self.finish(board, [turn])
+        self.assertEqual(board.sent, [[{"id": "a", "name": "List files", "command": "ls -la /x", "tool": "Bash",
+                                        "reason": "Too risky", "state": "carried", "cut": True}]])
+        # no step, no call to /steps: a reply with none reads as it always did
+        board = Scripted()
+        self.finish(board, [Turn("the answer")])
+        self.assertEqual((board.asked, board.queries), (["/fresh", "/reply"], [{"box": "m1"}]))
+
+    def test_the_steps_earlier_turns_left_for_the_card_are_staged_first_with_the_turns_own_and_asked_for_once(self):
+        board, asked = Scripted(), []
+        owed = {"id": "old", "title": "Old step", "reason": None}
+
+        def left():
+            asked.append(1)
+            return [owed]
+        cards.finish_card(board, "lane", {"box": "m1", "title": "A card"}, lambda: Turn("answer", blocked=["Step 1"]),
+                          None, owed=left)
+        self.assertEqual((board.taken, asked), ([["old", "Step 1"]], [1]))
+
+    def test_a_reply_the_board_turned_down_with_its_steps_is_posted_without_them_and_they_are_attached(self):
+        # finish_card gives the steps back (unposted) and the operator attaches them under the reply that landed
+        board = Scripted(stage_lost=True)
+        done = self.finish(board, [Turn("the answer", blocked=["Step 1", "Step 2"])])
+        self.assertEqual((board.posted, board.taken, [s["id"] for s in done["unposted"]], done["reply"]),
+                         (["the answer"], [[]], ["Step 1", "Step 2"], "the answer"))
+        mine = lanes.Orchestrator(mock.Mock(note=lambda words: None, record=None), "lane", "fake",
+                                  "lane-haiku-20261106_221351Z", "haiku", "/tmp", "Lane")
+        mine.api = board
+        mine._post_steps("m1", done["unposted"])
+        self.assertEqual((board.attached, board.posted), ([["Step 1", "Step 2"]], ["the answer"]))     # no new reply
+
+    def test_steps_that_came_after_a_reply_are_attached_to_the_card_with_no_reply_of_their_own(self):
+        class Owner:
+            base, key_file, seal_file = "http://127.0.0.1:9", "/nowhere", None
+            record = None
+
+            def __init__(self):
+                self.notes = []
+
+            def note(self, words):
+                self.notes.append(words)
+
+        owner = Owner()
+        mine = lanes.Orchestrator(owner, "lane", "fake", "lane-haiku-20261106_221351Z", "haiku", "/tmp", "Lane")
+        steps = [{"id": "s1", "title": "ls", "reason": None}, {"id": "s2", "title": "pwd", "reason": None}]
+        # the lane holds the card, and still nothing is checked or posted: an attach touches no claim
+        board = Scripted()
+        mine.api = board
+        mine._post_steps("m1", steps)
+        self.assertEqual((board.asked, board.attached, board.posted, mine._owed), (["/steps"], [["s1", "s2"]], [], {}))
+        self.assertEqual(board.queries, [])
+        # an older board: the lines, as a reply of their own, only when the lane does not hold the card
+        for old in ("unsealed", "door", "404"):
+            with self.subTest(old):
+                board = Scripted(steps=old, held=None)
+                mine.api = board
+                mine._post_steps("m1", steps)
+                self.assertEqual((board.attached, board.posted, mine._owed),
+                                 ([], ["Auto mode blocked a step: ls.\nAuto mode blocked a step: pwd."], {}))
+        board = Scripted(steps="unsealed", held="m1")
+        mine.api = board
+        mine._post_steps("m1", steps)
+        self.assertEqual((board.posted, mine._owed), ([], {"m1": steps}))      # kept for the card's next reply
+        mine._owed.clear()
+        # a board that cannot be reached keeps them for the card's next reply, and says so
+        board = Scripted(down=1)
+        mine.api = board
+        mine._post_steps("m1", steps)
+        self.assertEqual((board.attached, mine._owed), ([], {"m1": steps}))
+        self.assertTrue([n for n in owner.notes if "could not post the steps auto mode blocked" in n], owner.notes)
+
+    def test_an_older_board_is_given_the_old_lines_after_the_reply_whatever_way_it_refuses_the_route(self):
+        for old in ("unsealed", "door", "404", "400"):
+            with self.subTest(old):
+                board = Scripted(steps=old)
+                done = self.finish(board, [Turn("the answer", blocked=["Step 1", "Step 2"])])
+                self.assertEqual((board.posted, board.taken, done["unposted"]),
+                                 (["the answer\n\nAuto mode blocked a step: Step 1.\nAuto mode blocked a step: Step 2."],
+                                  [[]], []))
+                self.assertEqual(done["reply"], board.posted[0])
+        # a board that answers /steps with something else cannot be told apart from one that is down: the post is tried again
+        class Odd(Scripted):
+            def call(self, method, route, query=None, body=None, timeout=30):
+                return (500, {"error": "oops"}) if route == "/steps" else super().call(method, route, query, body, timeout)
+        with self.assertRaises(cards.BoardError):
+            self.finish(Odd(), [Turn("the answer", blocked=["Step 1"])])
+
+    def test_only_a_board_that_does_not_know_the_route_or_turned_the_body_down_is_given_lines_instead(self):
+        class Answers:
+            def __init__(self, status=200, said=None, raises=None):
+                self.status, self.said, self.raises = status, {"ok": True} if said is None else said, raises
+
+            def call(self, method, route, query=None, body=None, timeout=30):
+                if self.raises is not None:
+                    raise self.raises
+                return self.status, self.said
+
+        for refused in (Answers(404), Answers(403), Answers(400, {"error": "step 0 is not an object"}),
+                        Answers(raises=cards.Unsealed("unchecked", 404)), Answers(raises=cards.Unsealed("unchecked", 403))):
+            with self.subTest(refused.status):
+                self.assertIsNone(cards.stage_steps(refused, "m1", [{"id": "a", "title": "ls"}]))
+                self.assertFalse(cards.attach_steps(refused, "m1", [{"id": "a", "title": "ls"}]))
+        self.assertRegex(cards.stage_steps(Answers(), "m1", [{"id": "a", "title": "ls"}]), r"^[0-9a-f]{16}$")
+        self.assertEqual(cards.stage_steps(Answers(), "m1", [{"id": "a", "title": "ls"}], "again"), "again")
+        self.assertTrue(cards.attach_steps(Answers(), "m1", [{"id": "a", "title": "ls"}]))
+        # anything else is a board that is down, or one that cannot be told from it: never lines, a post tried again
+        for odd in (Answers(500), Answers(200, {"ok": False}), Answers(401), Answers(raises=cards.Unsealed("unchecked", 200)),
+                    Answers(raises=cards.BoardError("the board did not answer /steps"))):
+            with self.subTest("odd %s" % odd.status):
+                with self.assertRaises(cards.BoardError):
+                    cards.stage_steps(odd, "m1", [{"id": "a", "title": "ls"}])
+                with self.assertRaises(cards.BoardError):
+                    cards.attach_steps(odd, "m1", [{"id": "a", "title": "ls"}])
+
+    def test_the_steps_a_call_carries_are_the_boards_fields_each_id_once_and_only_the_newest_hundred(self):
+        records = cards.step_records([
+            {"id": "a", "title": "only a title", "reason": "why"},
+            {"id": "b", "name": "N", "command": "c", "tool": None, "reason": None, "state": "carried", "extra": 1},
+            {"id": "a", "title": "same id again", "reason": None},
+            {"title": "no id"}, "not a step"])
+        self.assertEqual(records, [
+            {"id": "a", "name": None, "command": "same id again", "tool": None, "reason": None, "state": "carried"},
+            {"id": "b", "name": "N", "command": "c", "tool": None, "reason": None, "state": "carried"},
+            {"id": "step-3", "name": None, "command": "no id", "tool": None, "reason": None, "state": "carried"},
+            {"id": "step-4", "name": None, "command": "", "tool": None, "reason": None, "state": "carried"}])
+        many = cards.step_records([{"id": "s%d" % n, "title": "x"} for n in range(130)])
+        self.assertEqual((len(many), many[0]["id"], many[-1]["id"]), (100, "s30", "s129"))
 
     def test_a_reply_the_board_could_not_be_reached_for_is_posted_once_it_answers(self):
         class Owner:
@@ -1100,6 +1298,40 @@ class Lines(unittest.TestCase):
         mine._handed["m1"] = 8
         mine._post_later({"box": "m1"}, 7, [Turn("the answer")])
         self.assertEqual(board.asked, [])
+
+    def test_a_reply_posted_later_takes_its_steps_and_one_turned_down_with_them_goes_bare_and_attaches_them(self):
+        class Owner:
+            base, key_file, seal_file = "http://127.0.0.1:9", "/nowhere", None
+            record = None
+
+            def note(self, words):
+                pass
+
+        mine = lanes.Orchestrator(Owner(), "lane", "fake", "lane-haiku-20261106_221351Z", "haiku", "/tmp", "Lane")
+        step = [{"id": "s1", "title": "ls", "reason": None}]
+        # the board comes back: the reply names the steps staged under one name, however many tries it took
+        board = Scripted(down=2)
+        mine.api = board
+        with mock.patch.object(lanes, "BACKOFF", (0.01,)):
+            mine._post_later({"box": "m1"}, 7, [Turn("the answer")], step)
+        self.assertEqual((board.posted, board.taken, board.alone, board.attached),
+                         (["the answer"], [["s1"]], [False], []))
+        self.assertEqual(board.staged, {})      # every try staged under the one name: none is left behind
+        # turned down with its steps: the reply alone, and the steps go under it
+        board = Scripted(stage_lost=True)
+        mine.api = board
+        mine._post_later({"box": "m1"}, 7, [Turn("the answer", "max_tokens")], step)
+        self.assertEqual((board.posted, board.taken, board.attached), (["the answer"], [[]], [["s1"]]))
+        # a turn that wrote nothing gives its steps alone, a reply that is only them
+        board = Scripted()
+        mine.api = board
+        mine._post_later({"box": "m1"}, 7, [Turn("", "max_tokens")], step)
+        self.assertEqual((board.posted, board.taken, board.alone, board.released), ([""], [["s1"]], [True], []))
+        # an older board is given the lines after the reply
+        board = Scripted(steps="unsealed")
+        mine.api = board
+        mine._post_later({"box": "m1"}, 7, [Turn("the answer")], step)
+        self.assertEqual((board.posted, board.taken), (["the answer\n\nAuto mode blocked a step: ls."], [[]]))
 
     def orchestrator(self):
         """An orchestrator with a record of its own, in a folder of its own, whose
@@ -1287,6 +1519,26 @@ class Failed(unittest.TestCase):
         lanes.Lanes._give_up(self.owner(board), "lane", hand)
         self.assertEqual(board.posted, ["Partial words."])
         self.assertEqual(board.queries[-1].get("doing"), "1", board.queries)
+
+
+    def test_what_a_failing_agent_wrote_takes_its_steps_and_one_turned_down_with_them_goes_bare_and_attaches_them(self):
+        step = {"id": "s1", "title": "ls", "reason": None}
+        board = Scripted()
+        hand = mock.Mock(card="m1", claim={"box": "m1", "ack": "t1"}, turns=[Turn("Partial words.", "max_tokens")],
+                         taken=[step])
+        lanes.Lanes._give_up(self.owner(board), "lane", hand)
+        self.assertEqual((board.posted, board.taken, board.attached), (["Partial words."], [["s1"]], []))
+        self.assertEqual(board.queries[-1].get("doing"), "1", board.queries)
+        # turned down with its steps: the words alone, and the steps go under them
+        board = Scripted(stage_lost=True)
+        lanes.Lanes._give_up(self.owner(board), "lane", hand)
+        self.assertEqual((board.posted, board.taken, board.attached), (["Partial words."], [[]], [["s1"]]))
+        # nothing written: the steps are the reply
+        board = Scripted()
+        hand = mock.Mock(card="m1", claim={"box": "m1", "ack": "t1"}, turns=[Turn("", "max_tokens", blocked=["ls"])],
+                         taken=[])
+        lanes.Lanes._give_up(self.owner(board), "lane", hand)
+        self.assertEqual((board.posted, board.taken, board.alone), ([""], [["ls"]], [True]))
 
 
 if __name__ == "__main__":

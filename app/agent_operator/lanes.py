@@ -765,16 +765,21 @@ withdraws, or one lost to a restart (the record's asking survives it), leaves
 its card showing it: the next message there is handed to the agent with a
 line saying the request had ended, and what came.
 
-Each step auto mode blocked adds one line to the reply posted on its turn's
-card (cards.blocked_lines). A turn that wrote nothing posts those lines alone,
-and a reply the board kept refusing takes them with it. Steps from a turn whose
-card got no post from it (the agent answered the card itself) go out on their
-own on the same card when the turn ends, or with the card's next reply when
-the card was handed over again. Steps that come with no turn open, and a
-worker's steps whatever turn is open, are gathered for GATHER_SECONDS and
-posted on the worker's card, or the card of the cycle of the agent's own they
-came in (below), each found once the gather is over, as the worker's result
-finds it, else on the agent's most recent card.
+The steps auto mode blocked go to the board whole (cards.stage_steps) and the
+reply posted on their turn's card takes them, so the card shows them under the
+reply. A turn that wrote nothing posts them alone (a reply of steps and no
+words), and a reply the board kept refusing takes them with it. Steps from a
+turn whose card got no post from it (the agent answered the card itself) are
+handed to the board as steps the card's current reply shows
+(cards.attach_steps), with no new reply, when the turn ends, or kept for the
+card's next reply when the card was handed over again. Steps that come with
+no turn open, and a worker's steps whatever turn is open, are gathered for
+GATHER_SECONDS and handed over the same way on the worker's card, or the card of
+the cycle of the agent's own they came in (below), each found once the gather
+is over, as the worker's result finds it, else on the agent's most recent card;
+kept for the reply of the turn open on the card instead, when one is. A board
+that does not take steps (an older one, cards.blocked_lines) is given the old
+lines after the reply, and as a reply of their own when no reply is posted.
 
 Workers. The Claude agent's entry takes background subagents (agents.py,
 background_subagents): its turns end when the model is done writing, while a
@@ -2856,9 +2861,10 @@ class Orchestrator:
         """The board could not be reached, or refused a post, while a card was
         finished: once it answers, and while the lane still holds the card
         under the same claim and it was not handed over again, what the last
-        turn wrote, cut short or not, is posted with the lines for steps auto
-        mode blocked (alone when the board turns those down), or those lines
-        alone for a turn that wrote nothing (cards.finish_card). With nothing to
+        turn wrote, cut short or not, is posted with the steps auto mode
+        blocked (alone when the board turns the reply with them down, and the
+        steps then go under it), or those steps alone for a turn that wrote
+        nothing (cards.finish_card). With nothing to
         post, or when the board turns what the turn wrote down again, nothing is
         posted and the claim is let go. The post and the release name the
         claim's receipt, so a reply that reached the board with its answer lost
@@ -2867,15 +2873,17 @@ class Orchestrator:
         the lane. Tries until then or until the agent is stopped."""
         card, receipt = claim["box"], claim.get("ack")
         texts = _answer_texts(turns[-1].last_message(), steps)
-        fails = 0
+        stage, dropped, fails = secrets.token_hex(8), False, 0
         while not self.stopping.is_set():
             with self._handed_lock:
                 if self._handed.get(card) not in (None, mine):
                     return          # handed over again: the newer turn answers it
             try:
                 if texts:
-                    if cards.let_go(self.api, self.lane, card, texts[0], receipt):
+                    if cards.let_go_answer(self.api, self.lane, card, texts[0], steps, stage, receipt):
                         self.owner.note("posted on a card once the board answered again")
+                        if dropped:
+                            self._post_steps(card, list(steps))     # the reply went without them: they go under it
                 elif cards.release(self.api, card, receipt):
                     self.owner.note("let a card's claim go with nothing posted once the board answered again")
                 return
@@ -2883,6 +2891,7 @@ class Orchestrator:
                 if not texts:
                     self.owner.note("the board did not let a card's claim go (%s)" % problem)
                     return
+                dropped = dropped or texts[0][1]
                 texts.pop(0)
                 continue
             except cards.BoardError:
@@ -3341,10 +3350,16 @@ class Orchestrator:
                 self._post_steps(card, steps)
 
     def _post_steps(self, card, steps):
-        """Post the lines for blocked steps on the card on their own, or keep them
-        for its next reply when the lane holds the card now or the board cannot
-        take them. A post is kept as the operator's own (_mark_own)."""
+        """Hand the board blocked steps that came after a card's reply: it shows
+        them under the card's current reply and gives them to its next one, with
+        no new reply, colour or notification, and no claim is touched (an attach,
+        cards.attach_steps). A board that does not take steps (an older one) is
+        given their lines as a reply of their own, kept as the operator's own
+        (_mark_own), unless the lane holds the card now. The steps are kept for
+        the card's next reply when the board cannot take them."""
         try:
+            if cards.attach_steps(self.api, card, steps):
+                return
             with self._card_lock(card):
                 posted = cards.post_lines(self.api, self.lane, card, cards.blocked_lines(steps), op=secrets.token_hex(16))
                 self._mark_own(card, posted)
@@ -3970,8 +3985,9 @@ class Orchestrator:
 
     def _card_lock(self, card):
         """The lock the operator's own posts on the card with no claim (a
-        worker's result, a request for an OK, lines for blocked steps) go
-        under, one at a time, so each is kept (_mark_own) before the next."""
+        worker's result, a request for an OK, the lines for blocked steps an
+        older board is given) go under, one at a time, so each is kept
+        (_mark_own) before the next."""
         with self._own_lock:
             return self._post_locks.setdefault(card, threading.Lock())
 
@@ -6045,13 +6061,13 @@ def _handoff_doc(path):
 
 def _answer_texts(reply, steps):
     """What is posted for a turn's answer outside finish_card, in the order
-    tried: what the agent wrote with the lines for the steps auto mode blocked,
-    then what it wrote alone; the lines alone for a turn that wrote nothing;
-    nothing when there is neither."""
-    lines = cards.blocked_lines(steps)
+    tried, each (the words, whether the steps auto mode blocked go with them,
+    whether they are all it is; cards.let_go_answer posts it): what the agent
+    wrote with the steps, then what it wrote alone; the steps alone for a turn
+    that wrote nothing; nothing when there is neither."""
     if reply.strip():
-        return ([reply + "\n\n" + lines] if lines else []) + [reply]
-    return [lines] if lines else []
+        return ([(reply, True, False)] if steps else []) + [(reply, False, False)]
+    return [("", True, True)] if steps else []
 
 
 def _after(claim, count):
@@ -7514,25 +7530,32 @@ class Lanes:
         return thread
 
     def _give_up(self, lane, hand):
-        """Post what the agent last wrote on the card, with the lines for the
-        steps auto mode blocked (alone when the board turns those down, or
-        alone for a turn that wrote nothing), naming the claim's receipt, so
+        """Post what the agent last wrote on the card, with the steps auto mode
+        blocked (the words alone when the board turns the reply with them down,
+        and the steps then go under it; the steps alone for a turn that wrote
+        nothing), naming the claim's receipt, so
         nothing lands on a newer claim; with nothing to post, or when the board
         turns each text down, the claim is let go (POST /release). No line of
         the operator's own is added. Tries until the board answers, at most
         GIVE_UP_TRIES times, or until the operator ends."""
         card, receipt = hand.card, hand.claim.get("ack")
         reply = hand.turns[-1].last_message() if hand.turns else ""
-        texts = _answer_texts(reply, list(hand.taken) + cards.steps_of(hand.turns))
+        found = list(hand.taken) + cards.steps_of(hand.turns)
+        texts = _answer_texts(reply, found)
         api = self.board_for(lane)
-        fails = 0
+        stage, dropped, fails = secrets.token_hex(8), False, 0
         while fails < GIVE_UP_TRIES and not self._closing.is_set():
             try:
                 if texts:
                     # the agent failed on the card and is not handed it again, so it cannot judge
                     # what was posted: the card comes back to Doing (doing=1), as on any failure
-                    if cards.let_go(api, lane, card, texts[0], receipt, doing=True):
+                    if cards.let_go_answer(api, lane, card, texts[0], found, stage, receipt, doing=True):
                         self.note("answered a card the agent kept failing on with what it wrote (lane %s)" % lane)
+                        if dropped:
+                            try:
+                                cards.attach_steps(api, card, found)    # the reply went without them: they go under it
+                            except cards.BoardError:
+                                pass
                     else:
                         self.note("a card the agent kept failing on was answered or taken back already (lane %s)"
                                   % lane)
@@ -7543,6 +7566,7 @@ class Lanes:
                 return
             except cards.Refused as problem:
                 if texts:
+                    dropped = dropped or texts[0][1]
                     texts.pop(0)
                     continue
                 self.note("the board did not let a card's claim go (%s, lane %s)" % (problem, lane))
