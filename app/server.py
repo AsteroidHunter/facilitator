@@ -667,7 +667,10 @@ Endpoints:
                                run has no record of it
   GET  /uploads/<file>      -> a previously uploaded attachment: served from
                                data/uploads/, falling back to data/uploads-old/ for
-                               images saved in the repo before attachments moved out
+                               images saved in the repo before attachments moved out.
+                               A server's agent asks with box=ID and gets the file
+                               only when that card of its own project has it in a
+                               message of the person's; any other name is 404
   GET  /laneimg/<lane>/<file> -> a picture out of that lane's OWN internal folder,
                                <lane dir>/<lane id>-internal, the same rule for
                                every lane, the built-in one included. The
@@ -2275,7 +2278,7 @@ import urllib.request
 import zoneinfo
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import parse_qs, urljoin, urlparse, quote
+from urllib.parse import parse_qs, urljoin, urlparse, quote, unquote
 
 # the person's servers and their links. A copy of the board without the file,
 # as the tests' fixtures make, has no links, no socket for them and no gate
@@ -10915,10 +10918,51 @@ def _post_mkdir(q: Query, _text: str):
     return 200, {"ok": True, "name": name, "path": str(made)}
 
 
+def _card_names_upload(bid: str, fn: str) -> bool:
+    """Whether the person's own words on this card name the attachment fn, as
+    the line /uploads/NAME the pages put ahead of their words (NAME URL-quoted):
+    in a message still waiting or in a user row of the transcript, which is read
+    outside the lock as _get_thread reads it. An agent's reply, a note or a
+    reminder names none, so a file name an agent only wrote down opens nothing."""
+    def names(text) -> bool:
+        return isinstance(text, str) and any(
+            word.startswith("/uploads/") and unquote(word[len("/uploads/"):]) == fn for word in text.split())
+    with _lock:
+        card = _box(bid)
+        if card is None:
+            return False
+        if any(names(m.get("text")) for m in card.get("pending") or []):
+            return True
+    try:
+        with TRANSCRIPT_PATH.open() as f:
+            for line in f:
+                if "/uploads/" not in line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and e.get("box") == bid and e.get("kind") == "user" and names(e.get("text")):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def _get_upload(q: Query, _):
     fn = q.path[len("/uploads/"):]
     if not fn or "/" in fn or "\\" in fn or fn in (".", ".."):
         return 404, {"error": "not found"}
+    if q.remote_lane is not None:
+        # a server's key opens a file only through a card of its own project whose messages name it
+        # (the gate asked the card's lane before this; this is the second wall). Any other name is
+        # answered as a file that is not there, so the server learns nothing of the board's other files
+        bid = q.one("box")
+        with _lock:
+            if _off_lane(q, bid):
+                return 403, {"error": "this key is for another project"}
+        if not _card_names_upload(bid, fn):
+            return 404, {"error": "not found"}
     for base in (UPLOADS, OLD_UPLOADS):
         p = base / fn
         if p.is_file() and p.resolve().parent == base.resolve() and p.suffix.lower() in UPLOAD_TYPES:

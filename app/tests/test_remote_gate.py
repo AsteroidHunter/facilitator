@@ -12,12 +12,14 @@ answered by the gate, or refused.
             the key's own lane's cards alone, and the body reaches the route
             whole, past the box's largest picture, for the route to refuse
   routes    anything outside the agent's routes is 403, the board's reading,
-            the files, the page's reading of a magic box, the folder routes
-            and the Mac's own remote routes among them; a card's Done, Dock,
-            Close, branch and status, earlier messages and links are the
+            the Mac's files, the page's reading of a magic box, the folder
+            routes and the Mac's own remote routes among them; a card's Done,
+            Dock, Close, branch and status, earlier messages and links are the
             lane's own cards' alone, by box=; a link joins two cards of the
             lane, from= and to= each once; the lane's links and a search are
-            handed the lane and answer it alone
+            handed the lane and answer it alone; an attachment, GET
+            /uploads/NAME, is let through by box= alone, a card of the lane,
+            and a refusal names it /uploads/, never the file
   door      the setup program needs no key and is the skill's own; a pairing
             code, proven over a challenge it asks for first and never sent,
             trades for a server key once, in an answer sealed with it, and a
@@ -370,6 +372,46 @@ class Gate(unittest.TestCase):
         self.assertEqual(call(self.gate, "GET", "/titles", "q=mic")[0], 401)
         self.assertEqual(call(self.gate, "POST", "/titles", "q=mic", key=self.demo)[0], 403)
 
+    def test_an_attachment_is_opened_by_the_card_of_the_keys_own_lane(self):
+        # the address names the file and no card, so the card comes in box=; the route serves the file only
+        # when that card's messages name it (test_remote_lane_routes.py)
+        for name in ("x.png", "1761600000000-plan.pdf", "1761600000000-my plan.png", "1761600000000-\u2026.png"):
+            with self.subTest(name=name):
+                self.assertTrue(self.reached("GET", "/uploads/" + name, "box=m1", key=self.demo))
+                self.assertEqual(self.routes.scopes[-1]["facilitator.remote"],
+                                 {"lane": "demo", "server": "lab", "operator": True})
+                self.assertTrue(self.reached("GET", "/uploads/" + name, "box=m6&download=1", key=self.demo))
+        # a card of another project of the same server, of another server, the Mac's, the facilitator lane's,
+        # one that is not on the board, none, or two
+        before = len(self.routes.scopes)
+        for query in ("box=m2", "box=m3", "box=m4", "box=m5", "box=nope", "box=", "", "project=demo", "box=m1&box=m6",
+                      "box=m1&box=m2", "box=m2&box=m1", "project=demo&box=m2"):
+            with self.subTest(query=query):
+                self.assertEqual(call(self.gate, "GET", "/uploads/x.png", query, key=self.demo)[0], 403, query)
+        self.assertEqual(call(self.gate, "GET", "/uploads/x.png", "box=m1")[0], 401)
+        self.assertEqual(call(self.gate, "GET", "/uploads/x.png", "box=m1", key="wrong")[0], 401)
+        self.assertEqual(call(self.gate, "GET", "/uploads/x.png", "box=m1", key=self.server_key)[0], 401)
+        # a lane's own card is the only one that opens it, whichever lane's key asks
+        self.assertTrue(self.reached("GET", "/uploads/x.png", "box=m2", key=self.notes))
+        self.assertEqual(call(self.gate, "GET", "/uploads/x.png", "box=m1", key=self.notes)[0], 403)
+        crops = server._remote.mint("crops", "farm")
+        self.assertTrue(self.reached("GET", "/uploads/x.png", "box=m5", key=crops))
+        self.assertEqual(call(self.gate, "GET", "/uploads/x.png", "box=m1", key=crops)[0], 403)
+        # only a GET of a name under /uploads/, and no other path that starts alike
+        for method, path in (("POST", "/uploads/x.png"), ("PUT", "/uploads/x.png"), ("DELETE", "/uploads/x.png"),
+                             ("HEAD", "/uploads/x.png"), ("GET", "/uploads"), ("GET", "/uploadsx/x.png"),
+                             ("GET", "/upload"), ("POST", "/upload"), ("GET", "/Uploads/x.png"),
+                             ("GET", "/x/uploads/x.png"), ("GET", "/laneimg/demo/x.png"), ("GET", "/navimg/x.png")):
+            with self.subTest(route=path, method=method):
+                self.assertEqual(call(self.gate, method, path, "box=m1", key=self.demo)[0], 403)
+        self.assertEqual(len(self.routes.scopes), before + 2)
+        # lab forgotten: its lanes' keys open no file
+        self.assertTrue(server._remote.forget_server("lab"))
+        before = len(self.routes.scopes)
+        self.assertEqual(call(self.gate, "GET", "/uploads/x.png", "box=m1", key=self.demo)[0], 401)
+        self.assertEqual(len(self.routes.scopes), before)
+        self.assertEqual(self.outer.scopes, [])
+
     def test_what_reaches_the_routes_names_the_lane(self):
         self.assertTrue(self.reached("GET", "/wait", "project=demo", key=self.demo))
         self.assertEqual(self.routes.scopes[-1]["facilitator.remote"], {"lane": "demo", "server": "lab", "operator": True})
@@ -598,7 +640,6 @@ class Gate(unittest.TestCase):
                              ("POST", "/remote/pair/new"), ("POST", "/remote/forget"), ("GET", "/remote/servers"),
                              ("POST", "/send"), ("POST", "/typing"), ("POST", "/delete"), ("POST", "/discard"),
                              ("GET", "/history"), ("GET", "/limits"), ("GET", "/search/status"),
-                             ("GET", "/uploads/x.png"),
                              ("GET", "/"), ("GET", "/m"), ("POST", "/settings"), ("GET", "/log"),
                              ("GET", "/remote/pair"), ("POST", "/remote/setup"),
                              ("GET", "/profile"), ("POST", "/profile")):
@@ -911,6 +952,35 @@ class Gate(unittest.TestCase):
                        self.farm_secret, paired["operator_key"]):
             self.assertNotIn(secret, text)
             self.assertNotIn(operator_link.digest(secret), text)
+
+    def test_a_refused_attachment_is_named_by_its_prefix_and_never_by_its_file(self):
+        import io
+        caught = io.StringIO()
+        handler = logging.StreamHandler(caught)
+        handler.setFormatter(server.JsonLineFormatter())
+        log = logging.getLogger("facilitator")
+        was = log.level
+        log.addHandler(handler)
+        log.setLevel(logging.DEBUG)
+        name = "1761600000000-plantedscan-of-the-clinic.pdf"
+        try:
+            for method, key, query in (("GET", self.demo, "box=m2"), ("GET", self.demo, ""), ("GET", self.demo, "box=nope"),
+                                       ("GET", self.demo, "box=m1&box=m2"), ("POST", self.demo, "box=m1"),
+                                       ("GET", None, "box=m1"), ("GET", "wrong", "box=m1"),
+                                       ("GET", self.server_key, "box=m1")):
+                call(self.gate, method, "/uploads/" + name, query, key=key)
+        finally:
+            log.removeHandler(handler)
+            log.setLevel(was)
+        for handler in logging.getLogger("facilitator").handlers:
+            handler.flush()
+        text = caught.getvalue() + "".join(p.read_text() for p in Path(_logs).glob("*") if p.is_file())
+        lines = [json.loads(line) for line in caught.getvalue().splitlines() if "remoterefused" in line]
+        # a refusal of the lane, of the route (POST) and of the key, each once in its window, all named /uploads/
+        self.assertEqual(sorted((line["reason"], line["route"]) for line in lines),
+                         [("key", "/uploads/"), ("lane", "/uploads/"), ("route", "/uploads/")])
+        for part in (name, "plantedscan", "clinic", "1761600000000"):
+            self.assertNotIn(part, text)
 
 
 class FakeTransport:
