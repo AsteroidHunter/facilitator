@@ -1652,14 +1652,15 @@ test("a terminal update that finds a run left going or opened by a job that is g
     const world = await worldWithRealMove();
     await writeFile(moveState(world), JSON.stringify({ version: 1, run: 4, done: 0, total: null, why: null, detail: "",
       bundle: null, release: "v0.2.2", ...left }));
-    // a stand-in with no requirement: the job here stops at its first check, with nothing downloaded or opened
+    // a stand-in at a closed port: the release feed names the Team ID (bd68b073), so the job goes on to the
+    // download, which the closed port refuses, with nothing downloaded or opened
     const done = await world.update({ FACILITATOR_APP_SOURCE: "http://127.0.0.1:9" });
     assert.equal(done.code, 0, done.stdout + done.stderr);
     assert.deepEqual(sectionTitles(done.stdout), ["1. Checkout", "2. Update steps", "3. Board", "4. The Facilitator app"], left.state);
-    assert.match(done.stderr, /⚠ The Facilitator app could not be set up\. Try again\./, left.state);
+    assert.match(done.stderr, /⚠ The Facilitator app could not be downloaded\. Check that the Mac is connected to the internet, then try again\./, left.state);
     assert.match(done.stderr, /^  Facilitator tries again the next time the board starts\. To try again now, run: facilitator app install$/m);
     const state = await readMove(world);
-    assert.deepEqual([state.state, state.why, state.run], ["failed", "other", 5], left.state);
+    assert.deepEqual([state.state, state.why, state.run], ["failed", "network", 5], left.state);
   }
 });
 

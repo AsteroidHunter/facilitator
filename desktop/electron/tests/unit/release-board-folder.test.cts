@@ -257,7 +257,9 @@ test("a second launch with the same program copies nothing and keeps the environ
   fs.utimesSync(path.join(s.folder, "app", "server.py"), old, old);
   const { result, lines } = await prepare(s, { probe: async () => { throw new Error("a board was looked for"); } });
   assert.deepEqual(result, { ok: true, copied: false, pythonCopied: false, stopped: false, venvMade: false, setupNeeded: false });
-  assert.equal(fs.statSync(path.join(s.folder, "app", "server.py")).mtimeMs, old.getTime(), "a file was written");
+  // the time set comes back through whole seconds and nanoseconds, so to the nearest millisecond
+  // (it read 1795542936519.999 for 1795542936520 once)
+  assert.equal(Math.round(fs.statSync(path.join(s.folder, "app", "server.py")).mtimeMs), old.getTime(), "a file was written");
   assert.equal(read(path.join(s.folder, "data", ".venv", "kept")), "same environment");
   assert.equal(fs.existsSync(path.join(s.folder, ".program-new")), false);
   assert.equal(fs.existsSync(path.join(s.folder, ".program-old")), false);
@@ -431,7 +433,8 @@ test("the same Python list copies nothing again; a new one stops the board, repl
   fs.writeFileSync(path.join(s.folder, "data", ".venv", "kept"), "same environment");
   const same = await prepare(s, { probe: async () => { throw new Error("a board was looked for"); } });
   assert.deepEqual(same.result, { ok: true, copied: false, pythonCopied: false, stopped: false, venvMade: false, setupNeeded: true });
-  assert.equal(fs.statSync(path.join(s.python, "lib", "python3.14", "os.py")).mtimeMs, old.getTime(), "a file of the copy was written");
+  assert.equal(Math.round(fs.statSync(path.join(s.python, "lib", "python3.14", "os.py")).mtimeMs), old.getTime(),   // to the millisecond, as above
+               "a file of the copy was written");
   assert.equal(read(path.join(s.folder, "data", ".venv", "kept")), "same environment");
   // the next app carries a newer Python in the same place: same program, a changed and a new file
   const newer = { ...PYTHON, "lib/python3.14/os.py": "# os, newer\n", "lib/python3.14/new.py": "# new\n" };

@@ -382,6 +382,10 @@ MOVES = {("app/data_folder.py", "project_named"), ("app/data_folder.py", "move_p
 OLD = [re.compile(p) for p in (r"""["']owner["']""", r"""[?&"'`]owner=""", r"\bdata-owner\b", r"\bowner-refused\b",
                               r"\bactiveOwner\b", r"\bOWNERS\b", r"\bow\b")]
 OLD_TS = re.compile(r"\.owner\b")
+# the outbox's upload pump (card-logic.ts, 59fd4840) keeps the tray or card that owns
+# each upload as .owner, a word of its own and not the card's project
+PUMP_OWNER = {"trayKeep", "upAsk", "upPost", "upAnswered", "upLanded", "trayLanded", "upAgain", "upRetry",
+              "trayRetry", "upWake", "outboxNew", "outboxStart", "outboxLoad"}
 
 
 def _product_files():
@@ -404,7 +408,11 @@ def _sweep(repo, paths):
         patterns = OLD + ([OLD_TS] if path.suffix == ".ts" else [])
         for number, line in enumerate(text.splitlines(), 1):
             if any(p.search(line) for p in patterns):
-                if (rel, _enclosing(path, text, number)) in MOVES:
+                where = _enclosing(path, text, number)
+                if (rel, where) in MOVES:
+                    continue
+                if (rel == "app/ts/shared/card-logic.ts" and where in PUMP_OWNER
+                        and not any(p.search(line) for p in OLD)):
                     continue
                 found.append(f"{rel}:{number}: {line.strip()[:100]}")
     return found

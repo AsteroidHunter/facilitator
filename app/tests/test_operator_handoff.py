@@ -1011,9 +1011,11 @@ class Handoff(unittest.TestCase):
         card = self.say(lane, "Second", "words of the second card")
         self.assertEqual(self.reply_of(card), "ECHO: words of the second card")
         self.assertTrue(until(lambda: self.entry(lane)["handoff"] is None, 10))
-        self.assertEqual(self.said(mine, "a handoff is no longer due for lane %s: its agent compacted the conversation "
-                                         "to 10%% of its context window, under the auto-handoff threshold of 67%%"
-                                   % lane), 1)
+        # the note is written after the record is cleared and the code name forgotten (lanes.py), so wait for it
+        cleared = ("a handoff is no longer due for lane %s: its agent compacted the conversation to 10%% of its "
+                   "context window, under the auto-handoff threshold of 67%%" % lane)
+        self.assertTrue(until(lambda: self.said(mine, cleared), 10), mine.notes)
+        self.assertEqual(self.said(mine, cleared), 1)
         # what it was told of its name is forgotten with the compaction, so its next card says it again
         self.assertIsNone(self.entry(lane)["told"])
         # due again once it fills again

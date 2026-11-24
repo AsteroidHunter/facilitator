@@ -212,6 +212,7 @@ test("a board answered before the count existed is counted once, from its transc
     delete box.reply_kind;
   }
   delete before.history_counts_version;
+  delete (before as { rows_due?: unknown }).rows_due;   // nor the rows a newer board's save carries in its own file
   await writeFile(statePath(), JSON.stringify(before, null, 1));
   // what the counting must not touch: the discussion itself
   const transcriptBefore = await readFile(transcriptPath(), "utf8");

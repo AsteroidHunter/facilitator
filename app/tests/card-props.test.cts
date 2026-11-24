@@ -158,7 +158,9 @@ for (const [name, first, second, word] of [["branch", "v0/card-properties", "v0/
     assert.deepEqual(read[name], set[name], "/props reads it as set");
     assert.equal(read.made, before.made);
     assert.ok(read.changed! > before.changed!, `setting ${word} is a change`);
-    assert.deepEqual((await card(a))[name], set[name], "kept on the card");
+    const { agentShown, ...kept } = set[name];
+    assert.equal(agentShown, "claude", "the answer carries the name the person sees beside the real one");
+    assert.deepEqual((await card(a))[name], kept, "kept on the card, with the real name alone");
     const row = (await propRows(name)).find(r => r.box === a)!;
     assert.equal(row[name], first);
     assert.equal(row.agent, "claude");
@@ -265,7 +267,8 @@ test("a card in the Bin keeps its properties out of sight and back on a restore;
   assert.equal((await call("GET", `/props?box=${binned}`)).status, 400, "no reading shows a card in the Bin");
   assert.equal((await call("POST", `/props?box=${binned}&branch=other`)).status, 400, "and none sets one");
   const inBin = (await saved()).bin.find(e => e.card.id === binned)!.card;
-  assert.deepEqual([inBin.branch, inBin.status], [set.branch, set.status], "they wait with the card");
+  const asKept = ({ agentShown: _shown, ...prop }: CardProp) => prop;   // the board stores the real name alone
+  assert.deepEqual([inBin.branch, inBin.status], [asKept(set.branch), asKept(set.status)], "they wait with the card");
   assert.deepEqual([inBin.made, inBin.changed], [made, await newest(binned)],
     "its times wait with it too, going in the Bin its newest change");
   await board.restart();

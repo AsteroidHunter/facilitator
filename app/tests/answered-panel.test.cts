@@ -1463,7 +1463,7 @@ test("the small card draws the same panel and tells nobody when it opens", () =>
   // and the page hands it the very same pass, with nobody to tell, and seats
   // the sent panel between its reply and its row
   assert.match(DESKTOP, /syncAnswered\(el, liveAnswered\(b\), null\);/);
-  assert.match(DESKTOP, /box\.append\(sun, dock, arc, x, title, answwrap, reply, sentwrap, compose\);/);
+  assert.match(DESKTOP, /box\.append\(x, arc, dock, sun, title, answwrap, reply, sentwrap, compose\);/);
 });
 
 test("nothing opens by itself: the clock, the stored word and the visit guard are gone", () => {
@@ -2568,7 +2568,7 @@ test("the panel's list is the board's reading: a note's messages first, read, th
   assert.match(PHONE, /el\.sentItems = sentFrom\(b\);\s*drawSent\(el, b\.id\);/);
   assert.match(PHONE, /el\.sentItems = \[\.\.\.el\.sentItems, \{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\),\s*op: op\.id, stage: "sent", \.\.\.\(op\.refs \? \{ refs: op\.refs \} : \{\}\), \.\.\.\(op\.via === "dictation" \? \{ via: op\.via \} : \{\}\) \}\];/,
     "the phone's landed send does not keep the id the reading finds it by, or the saved words worked out at its press");
-  assert.match(PHONE, /batch\.push\(\{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\), op: op\.id, state: op\.state,\s*badge: opBadge\(op\), stage: "local", \.\.\.\(op\.refs \? \{ refs: op\.refs \} : \{\}\),\s*\.\.\.\(op\.via === "dictation" \? \{ via: op\.via \} : \{\}\) \}\);/,
+  assert.match(PHONE, /batch\.push\(\{ text: op\.text, \.\.\.\(typeof op\.saved === "string" \? \{ saved: op\.saved \} : \{\}\), op: op\.id, state: op\.state,\s*badge: opBadge\(op\), stage: "local", \.\.\.\(op\.refs \? \{ refs: op\.refs \} : \{\}\),\s*\.\.\.\(op\.via === "dictation" \? \{ via: op\.via \} : \{\}\), \.\.\.\(pend \? \{ pend \} : \{\}\) \}\);/,
     "the phone's own messages are not marked as not yet on the board");
   // and the sheet draws the stages: faded words and grey, the one quiet mark in its room
   assert.match(rule(TOKENS, ".answered.undelivered"), /--answ-fill:color-mix\(in srgb, var\(--bubble-fill\) 50%, var\(--card, #fff\)\)/);

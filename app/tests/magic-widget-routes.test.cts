@@ -138,8 +138,8 @@ test("the person's message reaches the agent beside the card's messages, marked,
   assert.deepEqual(rec.thread.map(({ ts, ...m }) => m), [
     { id: 1, by: "you", about: "t12-login", text: "Is this still needed?" },
     { id: 2, by: "you", about: "t12-login", text: "And on the phone?" },
-    { id: 3, by: "agent", about: "t13-other", text: "Not this one.", agent: "opus" },
-    { id: 4, by: "agent", about: "t12-login", text: "Yes, and the phone too.", agent: "opus" },
+    { id: 3, by: "agent", about: "t13-other", text: "Not this one.", agent: "opus", agentShown: "opus" },
+    { id: 4, by: "agent", about: "t12-login", text: "Yes, and the phone too.", agent: "opus", agentShown: "opus" },
   ]);
   assert.deepEqual((await rows("widget_answer")).map(e => [e.about, e.text, e.answered]),
     [["t13-other", "Not this one.", 0], ["t12-login", "Yes, and the phone too.", 2]]);
