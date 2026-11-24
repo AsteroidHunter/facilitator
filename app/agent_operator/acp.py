@@ -1085,8 +1085,9 @@ def limit_window(update):
 
 
 def write_limit(path, update):
-    """Keep the limit windows a usage_update carries in the limits file (the board's
-    data/claude-limits.json, which app/limits.py reads): only those windows are
+    """Keep the limit windows a usage_update carries in the limits file (on the Mac the board's
+    data/claude-limits.json, which app/limits.py reads; on a paired server the operator folder's
+    own claude-limits.json, which only the stops at 98 and 99 percent read): only those windows are
     replaced, the others stay, and the file is written whole, mode 600, and moved
     into place. When the update carries the weekly window, each other window kept
     whose reset time has passed and that the update does not carry (left out, or

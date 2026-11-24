@@ -468,8 +468,9 @@ says (cards.handoff_text), and only that file counts. No handoff starts, with a
 line in the log once each time
 the conversation becomes due, when the agent was not given the folder (one that
 offers no added folders, or a folder that could not be made), or with the
-skill's file missing (such a lane listens as any does), nor, for Claude Code on
-the Mac, while the limits file shows the plan's five-hour or weekly window at
+skill's file missing (such a lane listens as any does), nor, for Claude Code,
+while the limits file (the Mac's, or on a paired server the server's own) shows
+the plan's five-hour or weekly window at
 or above HANDOFF_LIMIT_MARK percent (a window whose reset time has passed
 counts as none), or the plan's weekly Fable window, which a conversation on
 Fable alone reads: the conversation goes on as before. Before the turn goes,
@@ -1003,7 +1004,9 @@ again; the replies for a start that failed name the server where the Mac's
 say this machine, and a sign-in's fix says to log in there
 (agents.server_words); each agent is started with the lane as well
 (door.LANE_ENV), by which onboard.py's inspect names the key file the operator
-keeps for it; and no limits file is written.
+keeps for it; and the limits file is the server's own, in the operator's folder,
+written from the plan limits the Claude Code there reports (the account signed in
+on that server), so the stops at 98 and 99 percent run there as on the Mac.
 
 Runs on python3 3.7 and newer, standard library only."""
 
@@ -1109,7 +1112,8 @@ HANDOFF_DOC_MOST = 200 * 1024   # bytes of the largest handoff doc that is kept
 REGISTER_WAIT = 10              # seconds a switch waits for a pick-up to register its agent as the lane's (switch_off)
 HANDOFF_LIMIT_MARK = 98         # percent of the Claude plan's five-hour or weekly window, or of its weekly Fable window
                                 # for a conversation on Fable, at or above which no handoff starts for Claude Code
-                                # (Mac only: only its operator writes the limits file). The mark is the person's own
+                                # (each operator writes its own limits file, the Mac's and a paired server's alike).
+                                # The mark is the person's own
                                 # standing rule for their plan: start nothing new at 98
 HANDOFF_LIMIT_STOP = 99         # percent, and stop work at 99: a handoff turn under way is stopped at this percent
 HANDOFF_SKILL = (".claude", "skills", "handoff", "SKILL.md")    # the person's handoff skill, in the home folder
@@ -4732,9 +4736,9 @@ class Orchestrator:
         model never touches the Fable limit, and one switched in place counts
         it from the switch on), at or above mark (HANDOFF_LIMIT_MARK), as the
         limits file the operator writes from Claude Code's reports says
-        (acp.write_limit), or None. Only for Claude Code on the Mac, whose
-        operator alone writes the file; a window whose reset time has passed
-        counts as none."""
+        (acp.write_limit), or None. Only for Claude Code, and only where the
+        operator names a file (the Mac's and a paired server's do); a window
+        whose reset time has passed counts as none."""
         path = getattr(self.owner, "limits_file", None) if self.agent == "claude" else None
         if not path:
             return None
@@ -6142,7 +6146,7 @@ class Lanes:
                                         # name its folder: "gone" until the first answer, "question" until a later one
         self._fresh_texts = {}          # lane -> the handoff text its next start opens a new conversation with
         self._closing = threading.Event()   # the operator is ending: nothing more is started or answered
-        self.limits_file = limits_file  # the board's claude-limits.json, or None: only the Mac's operator names one
+        self.limits_file = limits_file  # this operator's claude-limits.json (Mac or server), or None
         self._away = False              # the Node was not ready, so agents left running in the record wait to be brought back
         self.door = door                # on a paired server: the lanes' keys at the agent door (door.py)
         self.node_from = node_from      # on a paired server: the operator folder whose Node alone is used
