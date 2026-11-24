@@ -321,7 +321,7 @@ SUBAGENT_STARTS = ("started", "interacted")
 # what the client tells of a worker (on_worker, on_worker_end): its name, the tag of the turn it belongs to, its
 # task and run (a Claude worker's), the Agent call that first started it (call), its ID (a Claude worker's task, a
 # Codex one's thread), its path (Codex) and its kind: "task" (Claude Code's) or "thread" (Codex's)
-WORKER_INFO = ("name", "tag", "task", "run", "call", "id", "path", "kind")
+WORKER_INFO = ("name", "tag", "task", "run", "call", "id", "path", "kind", "prompt")
 # what a client that takes background subagents declares at initialize, in clientCapabilities' _meta: the
 # Claude agent then answers a prompt when the model is done writing, while a background subagent it started
 # goes on (its air-extension.js, clientSupportsAirCapability, which reads version and capabilities here;
@@ -1035,7 +1035,7 @@ def call_facts(update):
     """What one tool call update tells of the call: {raw (the command in
     rawInput.command), title (the call's title, as sent), name (the agent's
     description, rawInput.description, else _meta.jetbrains.air.commandTitle),
-    tool (_meta.claudeCode.toolName, else the kind)}, each None when the update
+    tool (_meta.claudeCode.toolName, else the kind), prompt (rawInput.prompt, an Agent call's brief)}, each None when the update
     has none."""
     raw = update.get("rawInput") if isinstance(update.get("rawInput"), dict) else {}
     meta = update.get("_meta") if isinstance(update.get("_meta"), dict) else {}
@@ -1045,7 +1045,8 @@ def call_facts(update):
     def text(value):
         return value if isinstance(value, str) and value.strip() else None
     return {"raw": text(raw.get("command")), "title": text(update.get("title")),
-            "name": text(raw.get("description")) or text(air.get("commandTitle")), "tool": call_tool(update) or None}
+            "name": text(raw.get("description")) or text(air.get("commandTitle")), "tool": call_tool(update) or None,
+            "prompt": text(raw.get("prompt"))}
 
 
 def _remember(calls, ident, facts):
@@ -1054,7 +1055,7 @@ def _remember(calls, ident, facts):
     never loses the first's."""
     seen = calls.get(ident)
     if seen is None:
-        seen = calls[ident] = {"raw": None, "title": None, "name": None, "tool": None}
+        seen = calls[ident] = {"raw": None, "title": None, "name": None, "tool": None, "prompt": None}
     for key, value in facts.items():
         if value:
             seen[key] = value
@@ -1794,7 +1795,8 @@ class Client:
                 continue
             prompt = raw.get("prompt") if isinstance(raw.get("prompt"), str) else update.get("title")
             one = self._subagents[key] = self._thread_subagent(
-                one_line(prompt or "a subagent", TITLE_SHOWN), self._tags.get(ident), thread, None)
+                one_line(prompt or "a subagent", TITLE_SHOWN), self._tags.get(ident), thread, None,
+                raw.get("prompt") if isinstance(raw.get("prompt"), str) else None)
             self._over.pop(thread, None)
             began.append((key, one))
         thread, kind = raw.get("agentThreadId"), raw.get("activityKind")
@@ -1817,10 +1819,11 @@ class Client:
         return began, over
 
     @staticmethod
-    def _thread_subagent(name, tag, thread, path):
-        """A Codex subagent's entry: kind thread, its ID the thread."""
+    def _thread_subagent(name, tag, thread, path, prompt=None):
+        """A Codex subagent's entry: kind thread, its ID the thread, prompt its brief when the call that
+        spawned it holds it."""
         return {"name": name, "tag": tag, "task": None, "run": None, "background": True, "id": thread, "call": None,
-                "path": path, "kind": "thread"}
+                "path": path, "kind": "thread", "prompt": prompt}
 
     def _tell_workers(self, started, ended):
         """The operator told of Codex's subagents that started (on_subagent,
@@ -2008,7 +2011,7 @@ class Client:
                         tag = self._tags.get(call, done["tag"]) if call else done["tag"]
                         ended = (done["key"], {"name": done["name"], "tag": tag, "task": task, "run": run,
                                                "background": True, "id": task, "call": done.get("call"),
-                                               "path": None, "kind": "task"})
+                                               "path": None, "kind": "task", "prompt": None})
                 if ended is None:
                     return
             elif kind == "task_updated":
@@ -2067,7 +2070,9 @@ class Client:
         one = self._subagents[key] = {
             "name": one_line(description or "a subagent", TITLE_SHOWN), "tag": tag,
             "task": task, "run": run, "background": background, "seq": self._live_seq,
-            "id": task, "call": origin, "path": None, "kind": "task"}
+            "id": task, "call": origin, "path": None, "kind": "task",
+            # the brief of the Agent call that started this run (None for a run a SendMessage call carried on)
+            "prompt": ((self._calls.get(call) or {}).get("prompt") if call else None)}
         self._tasks[task] = key
         kept = {o["task"] for o in self._subagents.values()} | set(self._waiting)
         _trim_but(self._tasks, CALLS_KEPT, kept)

@@ -1518,8 +1518,9 @@ WOKEN = ("This message is from Facilitator's operator, not from a card. This con
          "the next card. Nothing you write in this turn is posted on any card, so a question for the person goes on "
          "its card with your own reply call.")
 WOKEN_NOTES = ("\n\nWorkers the previous conversation stopped for the handoff left these notes:\n%s\n\n"
-               "For each one whose card is still open, call /worker-card for that card first, then start a fresh worker "
-               "from the note, as the handoff doc says. Where a note and the card or the board differ, the card and "
+               "For each one whose card is still open, start a fresh worker from the note, as the handoff doc says, and put "
+               "the note's file name in its brief: Facilitator ties that worker to the note's card by itself. A "
+               "/worker-card call made first still wins. Where a note and the card or the board differ, the card and "
                "the board are right. Leave alone a worker whose card is done or whose work the person stopped.")
 
 
