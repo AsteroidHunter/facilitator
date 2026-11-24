@@ -623,6 +623,18 @@ test("the drop is 86 percent of the width and 75 percent of the room's height, i
   assert.doesNotMatch(c, /margin-top|translateY/, "nothing moves it up or down");
 });
 
+// at the largest Text size the drop's two options for a chosen folder are wider than its 86 percent frame on a 390 wide
+// phone: the foot lets the second go under the first, both to the right, as the picker size mock's foot does, and keeps
+// the foot's own height while they fit, so the default size draws it as before
+test("the drop's question foot puts its options on two lines when they no longer fit, at the foot's height when they do", () => {
+  const rule = (sel: string) => (SHEET.match(new RegExp("(?:^|\\n)" + sel.replace(/[.]/g, "\\.") + "\\{([^}]*)\\}")) || [, ""])[1];
+  const ft = rule(".fp-c.fp-ask .fp-ft");
+  assert.match(ft, /flex-wrap:wrap; justify-content:flex-end; height:auto; min-height:var\(--fp-footh\); padding:8px 12px/);
+  // at the foot's 69px the options, 34.5 tall, stand where they stood with no padding: (69 - 16 - 34.5) / 2 + 8 = (69 - 34.5) / 2
+  assert.equal((69 - 16 - 34.5) / 2 + 8, (69 - 34.5) / 2);
+  assert.match(rule(".fp-c .fp-ft"), /height:var\(--fp-footh\); display:flex; align-items:center; gap:8px; padding:0 12px/, "the folders' foot is as it was");
+});
+
 // today's words, as the sheet had them before the picker followed the Text size: the rule, the size of its words, their
 // line height (a ratio or pixels) and the date and count columns' widths
 const WORDS_TODAY: [string, string, string][] = [

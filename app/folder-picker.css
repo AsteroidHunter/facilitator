@@ -231,6 +231,9 @@
 /* on the drop: centred like the folders' frame, but as tall as its words, never past the room */
 .fp-c.fp-ask{height:fit-content; max-height:calc(100% - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 24px)}
 .fp-c.fp-ask .fp-tw{padding:16px 16px 14px}
+/* its two options stand side by side at the foot's height while they fit; where the Text size makes them wider than
+   the frame, the second goes under the first, both to the right, as in the picker size mock's foot */
+.fp-c.fp-ask .fp-ft{flex-wrap:wrap; justify-content:flex-end; height:auto; min-height:var(--fp-footh); padding:8px 12px}
 
 /* ---- the panel: mocks A and B in one -------------------------------------------- */
 /* 792 by 468 on the 1440 by 900 board, the one width that suits both views,
