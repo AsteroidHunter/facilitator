@@ -10,9 +10,11 @@ this process with the network stood in for, and a scratch home for the server's
             the running operator left alone
   waits     the operator differs: it waits while agents.json in the OPERATOR's
             folder says an agent is in a turn, runs a worker or holds a turn
-            open for the person's OK, says which project it waits on once,
-            and then stops the operator, swaps and starts the new one; a
-            record in the wrong folder is not read
+            open for the person's OK, or while the running operator's own
+            fresh word (quiet.json) says a background command or a request
+            runs, says what it waits on once, and then stops the operator,
+            swaps and starts the new one; a record in the wrong folder, and a
+            stale word or another operator's, are not read
   keeps     both keys, lanes/, handoffs/, agents.json, Node and the agent copy
             of the pin the new files name stay; a copy of an old pin goes
   refuses   a board that does not answer, an answer with no seal or another
@@ -26,8 +28,10 @@ this process with the network stood in for, and a scratch home for the server's
   one       a second update while one runs says so and does nothing
   gone      the terminal ending in the middle does not end the update
   rules     the mid-turn rule is the operator's own (lanes.mid_turn), the
-            server's check reads its own folder (agent_operator.in_a_turn), the
-            proof and the seal are the operator's own (board.py), and every
+            server's check reads its own folder (agent_operator.in_a_turn), a
+            server's operator writes the word (publish_quiet) and the update
+            reads it by the Mac's rule (agent_operator.not_quiet), the proof
+            and the seal are the operator's own (board.py), and every
             file the operator and the skill hold parses as python 3.7
 
 The line, the door and the whole run against a real board are in
@@ -376,6 +380,37 @@ class OperatorChange(Server):
         self.assertIn("Waiting for the agents of a and b to finish their turns", lines)
         self.assertNotIn("idle", " ".join(lines))
 
+    def word(self, quiet, pid=RUNNING, age=0):
+        """The running operator's word in ~/.facilitator, as agent_operator.write_quiet makes it."""
+        (self.top / "quiet.json").write_text(json.dumps({"t": time.time() - age, "quiet": quiet, "pid": pid}) + "\n")
+
+    def test_a_background_command_the_operators_word_names_holds_it(self):
+        # no turn in the record, but the running operator says something of its agents runs
+        self.record([{"lane": "app", "state": "running", "working": []}])
+        self.word(False)
+
+        def later(n):
+            self.assertNotIn("stop", self.events, "the operator was stopped while a background command ran")
+            if n == 2:
+                self.word(True)
+        self.on_sleep = later
+        code, lines = self.run_update(expect=0)
+        self.assertEqual(lines.count("Waiting for a background command or a request for your OK on this server to finish"), 1)
+        self.assertEqual(len(self.sleeps), 2)
+        self.assertEqual(self.events, ["stop", "start"])
+
+    def test_a_stale_word_or_another_operators_is_no_reason_to_wait(self):
+        for pid, age in ((RUNNING, update.QUIET_FRESH + 5), (RUNNING + 1, 0)):
+            with self.subTest(pid=pid, age=age):
+                self.events, self.sleeps, self.running = [], [], True
+                self.install({"app/agent_operator/agent_operator.py": self.old_version()})
+                self.give_copies()
+                self.record([])
+                self.word(False, pid=pid, age=age)
+                self.run_update(expect=0)
+                self.assertEqual(self.sleeps, [])
+                self.assertEqual(self.events, ["stop", "start"])
+
     def test_a_record_in_the_wrong_folder_is_not_what_it_reads(self):
         # the record of the Mac's place (the record's home), where a server keeps none
         self.record([{"lane": "app", "state": "running", "working": ["c1"]}], folder=self.top)
@@ -689,6 +724,63 @@ class Rules(unittest.TestCase):
                 {"agents": [{"lane": "mac", "state": "running", "working": ["c1"]}]}))
             with mock.patch.object(agent_operator, "HERE", operator):
                 self.assertEqual(agent_operator.in_a_turn({**server, "mac": True}), ["mac"])
+        finally:
+            shutil.rmtree(str(root), ignore_errors=True)
+
+    def test_the_update_reads_the_word_by_the_macs_own_rule(self):
+        root = Path(tempfile.mkdtemp(prefix="su-word-")).resolve()
+        try:
+            rec = {"server": "lab", "name": "lab", "board": "http://100.101.102.103:8870", "home": str(root)}
+            words = [None, "not json", {"t": time.time(), "quiet": False, "pid": 7},
+                     {"t": time.time(), "quiet": True, "pid": 7}, {"t": time.time(), "quiet": False, "pid": 8},
+                     {"t": time.time() - 60, "quiet": False, "pid": 7}, {"t": True, "quiet": False, "pid": 7},
+                     {"t": time.time(), "quiet": 0, "pid": 7}]
+            for said in words:
+                with self.subTest(said=said):
+                    path = root / update.QUIET_FILE
+                    if said is None:
+                        path.unlink() if path.exists() else None
+                    else:
+                        path.write_text(said if isinstance(said, str) else json.dumps(said))
+                    self.assertEqual(update.not_quiet(root, 7), agent_operator.not_quiet(rec, 7))
+            self.assertEqual(update.QUIET_FRESH, agent_operator.QUIET_FRESH)
+            self.assertEqual(agent_operator.files(rec)["quiet"], root / update.QUIET_FILE)
+        finally:
+            shutil.rmtree(str(root), ignore_errors=True)
+
+    def test_a_servers_operator_writes_its_word_while_it_runs_and_removes_it_as_it_ends(self):
+        root = Path(tempfile.mkdtemp(prefix="su-run-")).resolve()
+        try:
+            (root / "operator.key").write_text(secrets.token_hex(32) + "\n")
+            rec = {"server": "lab", "name": "lab", "board": "http://100.101.102.103:8870", "home": str(root)}
+            word = root / update.QUIET_FILE
+            seen = []
+
+            class Agents:
+                def reload(self):
+                    return []
+
+                def nothing_running(self):
+                    return False     # an agent runs a background command
+
+                def close_all(self):
+                    pass
+
+            def poll_loop(rec, mac, lanes, stopping, forgotten=None):
+                ends = time.monotonic() + 5
+                while not word.exists() and time.monotonic() < ends:
+                    time.sleep(0.02)
+                seen.append(json.loads(word.read_text()) if word.exists() else None)
+                return 0
+            with mock.patch.object(agent_operator, "poll_loop", poll_loop), \
+                    mock.patch.dict(agent_operator.LIVE, clear=False):
+                agent_operator.run(rec, lanes=Agents())
+            self.assertIsNotNone(seen[0], "a server's operator wrote no word")
+            self.assertEqual((seen[0]["quiet"], seen[0]["pid"]), (False, os.getpid()))
+            ends = time.monotonic() + 3      # the word's own thread removes it once the operator ends
+            while word.exists() and time.monotonic() < ends:
+                time.sleep(0.02)
+            self.assertFalse(word.exists(), "the word outlived the operator")
         finally:
             shutil.rmtree(str(root), ignore_errors=True)
 

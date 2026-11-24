@@ -39,8 +39,12 @@ What it does, in order, and what it prints for each:
 
   It switches once no agent is in the middle of a turn, running a worker or
   waiting for the person's OK, read from agents.json in the operator's folder
-  (the operator keeps it there on a server, not in the Mac's place). Until
-  then it says which projects it waits on. It stops the operator (which ends
+  (the operator keeps it there on a server, not in the Mac's place), and once
+  the operator's own fresh word (quiet.json in ~/.facilitator) does not say a
+  background command, a request for the OK or anything else of its agents
+  runs. An operator from before version 59 writes no word on a server, so for
+  the update that replaces it only the record counts. Until then it says what
+  it waits on. It stops the operator (which ends
   its agents between turns), swaps the folders, and starts the new operator,
   which brings the agents back on their conversations. Only the skill, when
   only the skill, runbook or docs changed: it is swapped at once and the
@@ -97,6 +101,10 @@ WAIT_POLL = 3                          # seconds between looks at the agents whi
 STOP_SECONDS = 90                      # for the operator's own stop, which waits for its agents to end
 CONNECT_WAIT = 15                      # seconds the new operator is given to reach the board before this says so
 LOG_MAX = 256 * 1024
+QUIET_FILE = "quiet.json"              # in ~/.facilitator: the operator's word that nothing of its agents runs
+QUIET_FRESH = 20                       # seconds the word counts as the running operator's current one
+# what at_work names when only the operator's word says something of its agents runs
+BACKGROUND = "a background command or a request for your OK"
 # the files without which what is built is not an operator
 REQUIRED = tuple(OPERATOR_DIR + name for name in (
     "agent_operator.py", "board.py", "folders.py", "acp.py", "agents.py", "cards.py", "lanes.py", "fetch.py",
@@ -315,6 +323,21 @@ def mid_turn(folder):
     return found
 
 
+def not_quiet(top, pid):
+    """Whether the operator that runs now, as pid, says in its own fresh word (quiet.json, written every few seconds
+    from what its agents run, as agent_operator.write_quiet makes it) that something of them runs: a background
+    command, a request for the person's OK, a turn's last steps. A word that is missing, stale or another
+    operator's says nothing, and the record alone is gone by then (agent_operator.not_quiet's rule)."""
+    try:
+        said = json.loads((Path(top) / QUIET_FILE).read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(said, dict) or said.get("pid") != pid or said.get("quiet") is not False:
+        return False
+    when = said.get("t")
+    return isinstance(when, (int, float)) and not isinstance(when, bool) and 0 <= time.time() - when <= QUIET_FRESH
+
+
 def holder(top):
     """The pid of the operator that runs now, or None, read off its lock as the operator reads it."""
     try:
@@ -437,6 +460,8 @@ def copies(old, new=None):
 # ---- the update ---------------------------------------------------------------------------
 
 def waiting_words(lanes):
+    if list(lanes) == [BACKGROUND]:
+        return "Waiting for %s on this server to finish" % BACKGROUND
     names = sorted(set(lanes))
     if len(names) == 1:
         return "Waiting for the agent of %s to finish its turn" % names[0]
@@ -626,10 +651,15 @@ class Update:
                 "  It was not working here before either, and the operator tries again by itself.")
 
     def at_work(self):
-        """The lanes of the agents at work, and none when no operator runs here (it holds no agents then)."""
-        if not holder(self.top):
+        """The lanes of the agents at work, else [BACKGROUND] when the operator's own word says something of its
+        agents runs; none when no operator runs here (it holds no agents then)."""
+        pid = holder(self.top)
+        if not pid:
             return []
-        return mid_turn(self.operator)
+        busy = mid_turn(self.operator)
+        if not busy and pid > 0 and not_quiet(self.top, pid):
+            busy = [BACKGROUND]
+        return busy
 
     def wait_for_quiet(self):
         shown, told = None, False
