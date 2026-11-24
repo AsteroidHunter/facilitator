@@ -13,7 +13,9 @@ answered by the gate, or refused.
             whole, past the box's largest picture, for the route to refuse
   routes    anything outside the agent's routes is 403, the board's reading,
             the files, the page's reading of a magic box, the folder routes
-            and the Mac's own remote routes among them
+            and the Mac's own remote routes among them; a card's Done, Dock,
+            Close, branch and status and earlier messages are the lane's own
+            cards' alone, by box=
   door      the setup program needs no key and is the skill's own; a pairing
             code, proven over a challenge it asks for first and never sent,
             trades for a server key once, in an answer sealed with it, and a
@@ -251,15 +253,34 @@ class Gate(unittest.TestCase):
     def test_a_key_works_its_own_lanes_cards_by_box(self):
         # /note and /progress go through only so the board itself can refuse
         # them in words that say to send progress as a normal /reply under /working
-        # /doing keeps a card of the lane in Doing that the person put away; /done and /dock stay behind
-        for path in ("/reply", "/note", "/working", "/ping", "/title", "/testing", "/park",
-                     "/progress", "/context", "/doing", "/tag", "/untag"):
-            with self.subTest(route=path):
-                self.assertTrue(self.reached("POST", path, "box=m1", key=self.demo))
+        # /doing keeps a card of the lane in Doing that the person put away; /done, /dock and /close
+        # file it away as on the Mac, /props sets its branch and status, and /thread, /props read
+        for method, path in (("POST", "/reply"), ("POST", "/note"), ("POST", "/working"), ("POST", "/ping"),
+                             ("POST", "/title"), ("POST", "/testing"), ("POST", "/park"), ("POST", "/progress"),
+                             ("POST", "/context"), ("POST", "/doing"), ("POST", "/tag"), ("POST", "/untag"),
+                             ("POST", "/done"), ("POST", "/dock"), ("POST", "/close"),
+                             ("POST", "/props"), ("GET", "/props"), ("GET", "/thread")):
+            with self.subTest(route=path, method=method):
+                self.assertTrue(self.reached(method, path, "box=m1", key=self.demo))
                 for box in ("m2", "m3", "m4", "nope"):
-                    self.assertEqual(call(self.gate, "POST", path, "box=" + box, key=self.demo)[0], 403)
-                self.assertEqual(call(self.gate, "POST", path, "box=m1&box=m2", key=self.demo)[0], 403)
+                    self.assertEqual(call(self.gate, method, path, "box=" + box, key=self.demo)[0], 403)
+                self.assertEqual(call(self.gate, method, path, "box=m1&box=m2", key=self.demo)[0], 403)
+                self.assertEqual(call(self.gate, method, path, "", key=self.demo)[0], 403)
+                self.assertEqual(call(self.gate, method, path, "box=m1")[0], 401)
         self.assertTrue(self.reached("POST", "/reply", "box=m2", key=self.notes))
+        # a card's own lane is the only one that answers, whichever lane's key asks
+        for method, path in (("POST", "/done"), ("POST", "/dock"), ("POST", "/close"), ("GET", "/props"),
+                             ("POST", "/props"), ("GET", "/thread")):
+            with self.subTest(route=path, method=method, key="notes"):
+                self.assertTrue(self.reached(method, path, "box=m2", key=self.notes))
+                self.assertEqual(call(self.gate, method, path, "box=m1", key=self.notes)[0], 403)
+
+    def test_a_route_is_let_through_by_its_own_method_alone(self):
+        for method, path in (("GET", "/done"), ("GET", "/dock"), ("GET", "/close"),
+                             ("POST", "/thread"), ("PUT", "/props"), ("DELETE", "/props")):
+            with self.subTest(route=path, method=method):
+                self.assertEqual(call(self.gate, method, path, "box=m1", key=self.demo)[0], 403)
+        self.nothing_behind()
 
     def test_the_title_search_reaches_its_route_with_the_keys_own_lane(self):
         # the route answers the lane it is handed and nothing else, whatever
@@ -498,10 +519,11 @@ class Gate(unittest.TestCase):
                              ("GET", "/magic/img"), ("POST", "/magic/body"),
                              ("GET", "/dirs"), ("GET", "/machines"), ("POST", "/mkdir"), ("POST", "/project"),
                              ("POST", "/remote/pair/new"), ("POST", "/remote/forget"), ("GET", "/remote/servers"),
-                             ("POST", "/send"), ("POST", "/typing"), ("POST", "/done"), ("POST", "/close"),
+                             ("POST", "/send"), ("POST", "/typing"), ("POST", "/delete"), ("POST", "/discard"),
+                             ("GET", "/history"), ("GET", "/limits"), ("GET", "/search/status"),
                              ("GET", "/uploads/x.png"),
                              ("GET", "/"), ("GET", "/m"), ("POST", "/settings"), ("GET", "/log"),
-                             ("GET", "/thread"), ("GET", "/remote/pair"), ("POST", "/remote/setup"),
+                             ("GET", "/remote/pair"), ("POST", "/remote/setup"),
                              ("GET", "/profile"), ("POST", "/profile")):
             with self.subTest(route=path):
                 self.assertEqual(call(self.gate, method, path, "project=demo&box=m1", key=self.demo)[0], 403)
