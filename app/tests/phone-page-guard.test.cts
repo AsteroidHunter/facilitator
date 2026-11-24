@@ -246,7 +246,7 @@ test("the white screen says what the page knows: the board, the page, or a phone
   // the phone with no connection comes first, whatever else is guessed, and goes when the connection is back
   threw.navigator.onLine = false;
   threw.fire("offline", {});
-  assert.deepEqual(threw.screen.said(), ["Your phone is offline", "Waiting for a connection ..."]);
+  assert.deepEqual(threw.screen.said(), ["Your phone is offline", "Waiting for a connection\u00a0..."]);
   assert.equal(threw.screen.classes.has("still"), true, "a screen that waits for a connection kept its count");
   threw.navigator.onLine = true;
   threw.fire("online", {});
@@ -255,7 +255,7 @@ test("the white screen says what the page knows: the board, the page, or a phone
   const files = await startPage({ loaded: { CardMarkdown: {}, ComposeFormat: {} } });
   files.navigator.onLine = false;
   files.fire("offline", {});
-  assert.deepEqual(files.screen.said(), ["Your phone is offline", "Waiting for a connection ..."]);
+  assert.deepEqual(files.screen.said(), ["Your phone is offline", "Waiting for a connection\u00a0..."]);
   files.navigator.onLine = true;
   files.fire("online", {});
   assert.deepEqual(files.screen.said(), ["Your board isn't answering", "Trying again"]);
@@ -279,7 +279,7 @@ test("a page offline when its script throws says so at once", async () => {
   page.navigator.onLine = false;
   page.fire("error", { message: "Uncaught TypeError: early" });
   assert.equal(page.down(), true);
-  assert.deepEqual(page.screen.said(), ["Your phone is offline", "Waiting for a connection ..."]);
+  assert.deepEqual(page.screen.said(), ["Your phone is offline", "Waiting for a connection\u00a0..."]);
 });
 
 test("routine browser noise and failed loads are not the page breaking", async () => {

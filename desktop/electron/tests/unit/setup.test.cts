@@ -657,9 +657,9 @@ test("a step that failed without saying why shows its plain reason, and its raw 
 
 test("the starting line ends with a space and three dots and is set in the board's mono, a refusal's words are as they came", () => {
   const starting = statusPage({ state: "starting", text: "Starting the board" });
-  assert.equal(starting.words.textContent, "Starting the board ...");
+  assert.equal(starting.words.textContent, "Starting the board\u00a0...");
   assert.equal(starting.words.classList.contains("starting"), true);
-  assert.equal(statusPage({ state: "starting" }).words.textContent, "Starting the board ...", "no words asked for");
+  assert.equal(statusPage({ state: "starting" }).words.textContent, "Starting the board\u00a0...", "no words asked for");
   const refused = statusPage({ state: "error", text: "The board that was running could not be stopped." });
   assert.equal(refused.words.textContent, "The board that was running could not be stopped.");
   assert.equal(refused.words.classList.contains("starting"), false);

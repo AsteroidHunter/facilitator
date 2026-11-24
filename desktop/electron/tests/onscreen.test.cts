@@ -39,7 +39,7 @@ test("the status view says Starting the board before the board is up", { timeout
     if (view.state === "starting")
       await h.capture(app, path.join(h.evidenceDir("onscreen"), "starting-the-board.png"), true);
     assert.equal(view.state, "starting");
-    assert.equal(view.text, "Starting the board ...");
+    assert.equal(view.text, "Starting the board\u00a0...");
   } finally {
     await h.closeApp(app, info);
     removeFixture(info);

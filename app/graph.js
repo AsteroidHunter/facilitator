@@ -449,7 +449,7 @@ async function open(opts){
   S.ui.page.focus({ preventScroll: true });
   paintControls();
   size();
-  say("Reading the links ...", "");
+  say("Reading the links\u00a0...", "");
   let answer = null;
   try {
     const r = await (S.opts.fetch || fetch)("/links/all", { cache: "no-store" });
