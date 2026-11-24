@@ -1,5 +1,5 @@
 """Codex through ACP, live: the operator installs the pinned Codex adapter
-(@agentclientprotocol/codex-acp 2.10.0, which runs its own Codex 0.171.0) into a
+(@agentclientprotocol/codex-acp 2.11.0, which runs its own Codex 0.171.0) into a
 scratch operator folder, reads Codex's sign-in from that Codex, starts one real
 Codex agent on gpt-6-luna at the lowest effort it offers, hands it one message
 from a card on a scratch board, and the agent's answer lands on that card. Then

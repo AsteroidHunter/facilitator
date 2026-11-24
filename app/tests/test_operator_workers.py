@@ -1005,16 +1005,14 @@ class Workers(unittest.TestCase):
         self.assertIn("- beta, for card %s: %s" % (beta, note), asked)
         doc = self.entry(lane)["handoff"]["doc"]
         self.assertIn(note, Path(doc).read_text())
-        # the next conversation starts from the doc, which names the note
-        self.assertTrue(until(lambda: lane not in mine.running(), 20), mine.notes[-5:])
+        # the new conversation starts at once, with no card, from the doc: its first message names the note
+        self.assertTrue(until(lambda: any("not from a card" in p and note in p for p in self.prompts_seen()), 40),
+                        mine.notes[-5:])
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 40), mine.notes[-5:])
+        self.assertEqual(self.rows(beta), ["ECHO: please start a background worker called beta"])
         card = self.say(lane, "Next", "words after the handoff")
-        wanted = [{"lane": lane, "folder": str(folder), "project": folder.name, "since": time.time(), "trusted": True}]
-        with mock.patch.object(lanes, "now", lambda: LATER):
-            threads = mine.want(wanted)
-            for thread in threads:
-                thread.join(60)
-        self.assertEqual(self.reply_of(card), "ECHO: words after the handoff", (len(threads), wanted, mine._ready()))
-        self.assertIn(note, [p for p in self.prompts_seen() if "words after the handoff" in p][-1])
+        self.assertEqual(self.reply_of(card), "ECHO: words after the handoff")
+        self.assertEqual(self.logged("new_session"), ["fake-session-1", "fake-session-2"])
 
     # -- quit order
     def order_after_end(self, name, entry, end=None):
