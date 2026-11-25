@@ -103,7 +103,7 @@ class CallTest(Setup):
         (run,) = self.ran()
         argv = run["argv"]
         self.assertEqual(argv[:-2], ["-p", "--model", "claude-haiku-5-5", "--tools", "", "--strict-mcp-config",
-                                     "--setting-sources", "project", "--disable-slash-commands", "--safe-mode",
+                                     "--setting-sources", "user,project", "--disable-slash-commands", "--safe-mode",
                                      "--no-session-persistence", "--output-format", "json"])
         self.assertEqual(argv[-2], "--system-prompt")
         self.assertEqual(run["prompt"], explain.prompt_text("127.0.0.1:9123"))
