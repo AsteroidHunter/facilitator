@@ -1,13 +1,15 @@
 // The ball on the startup globe the board and the phone draw. The Mac board's curtain
-// (index.html) and the phone's (m.html) are the same globe: a circle looking at a strip
-// of the world, and over it a face drawn as a ball, on a canvas a worker draws every
-// frame of: the coastline put on a sphere and seen straight on, the far half hidden,
+// (index.html) and the phone's (m.html) are the same globe: a circle with a face drawn in
+// it as a ball: the coastline put on a sphere and seen straight on, the far half hidden,
 // turning on an axis tilted 17.12 degrees and leaning 59 degrees of the way from
 // sideways toward the viewer, the rim shaded from the upper left, the coastline thinner
-// toward the rim in five bands, and the circle as thick as the band nearest the rim.
-// This pins what the pages carry, with no browser: the face's rules, the strip still
-// turned by the sheet under it, the same script after both curtains, and the face's
-// own drawing, run here on a pen that keeps every line it is given.
+// toward the rim in five bands, and the circle as thick as the band nearest the rim. The
+// page draws the ball itself the moment the curtain's script runs, and a worker draws it
+// over that every frame from then on; a worker that is refused or fails leaves the page
+// drawing it, and there is no flat map. This pins what the pages carry, with no browser:
+// the face's rules, the coastline kept as data, the same script after both curtains, the
+// face's own drawing, run here on a pen that keeps every line it is given, and the
+// script's own part, the page's drawing and the worker's, run on a stand-in document.
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs: typeof import("node:fs") = require("node:fs");
 const path: typeof import("node:path") = require("node:path");
@@ -37,35 +39,39 @@ function curtainOf(page: string): { curtain: string; after: string } {
   const text = fs.readFileSync(path.join(ROOT, page), "utf8");
   const from = text.indexOf('<div id="loading"');
   assert.ok(from > 0, page + " has no curtain");
-  const end = "      </div>\n    </div>\n  </div>\n</div>\n";
+  const end = "      </svg>\n    </div>\n  </div>\n</div>\n";
   const to = text.indexOf(end, from) + end.length;
-  assert.ok(to > from + end.length, page + "'s curtain does not close where the strip does");
+  assert.ok(to > from + end.length, page + "'s curtain does not close where the coastline does");
   const tag = "<script>";
   assert.ok(text.startsWith(tag, to), page + ": no script right after the curtain");
   return { curtain: text.slice(from, to), after: text.slice(to + tag.length, text.indexOf("</script>", to)) };
 }
 
 for (const page of PAGES) {
-  test(page + ": the face's rules, the strip under it and nothing left of the filter", () => {
+  test(page + ": the face's rules, the coastline kept as data, and no strip, filter or fade left", () => {
     const text = fs.readFileSync(path.join(ROOT, page), "utf8");
     for (const rule of ["#loading .face{position:absolute; left:0; top:0; width:100%; height:100%}",
-      "#loading .globe.round{border-width:0}", "#loading .globe.round .earth{visibility:hidden}"])
+      "#loading .globe.round{border-width:0}"])
       assert.equal(text.split(rule).length, 2, page + " does not carry " + rule + " once");
     const { curtain } = curtainOf(page);
-    // the strip is the globe's own child, the shape it is drawn from inside it
-    assert.ok(curtain.includes('<div class="globe">\n      <div class="earth">\n        <svg class="coast" viewBox="0 0 1600 400">\n'),
-      page + ": the strip is not the globe's own child");
-    assert.ok(/<path id="land" vector-effect="non-scaling-stroke" d="[^"]+"/.test(curtain), page + ": no coastline in the strip");
-    // the old curve is gone: no filter, no map, no box to hang it on
-    for (const gone of ["ld-sphere", 'class="sphere"', "#loading .sphere"])
+    // the coastline is the globe's own child and is data only: its shape, and never drawn itself
+    assert.ok(curtain.includes('<div class="globe">\n      <svg class="coast" viewBox="0 0 1600 400">\n        <defs><path id="land"'),
+      page + ": the coastline is not the globe's own child");
+    assert.ok(/<path id="land" vector-effect="non-scaling-stroke" d="[^"]+"/.test(curtain), page + ": no coastline");
+    assert.equal(/#loading \.coast\{display:none; fill:none; stroke:#000000; stroke-width:[\d.]+vmin\}/.test(text), true,
+      page + ": the coastline is drawn as it stands, not kept as the ball's data");
+    // the flat map is gone: no strip, no copy of the coastline drawn beside itself, no turn in the sheet
+    for (const gone of ["ld-sphere", 'class="sphere"', "#loading .sphere", "ld-spin", "ld-appear", 'class="earth"', "#loading .earth"])
       assert.equal(text.includes(gone), false, page + " still carries " + gone);
-    for (const gone of ["<filter", "feDisplacementMap", "feImage", "data:image"])
+    for (const gone of ["<use", "<filter", "feDisplacementMap", "feImage", "data:image"])
       assert.equal(curtain.includes(gone), false, page + "'s curtain still carries " + gone);
-    // the turn, the size and the red are left where they were
-    for (const kept of ["animation:ld-spin 5200ms linear infinite", "#loading.down .globe{border-color:#A8442A}",
-      "#loading.down .coast{stroke:#A8442A}", "#loading.down .earth{animation-play-state:paused}",
-      "@keyframes ld-spin{from{transform:translateX(-50%)} to{transform:translateX(0)}}"])
+    // the size and the red are left where they were
+    for (const kept of ["#loading.down .globe{border-color:#A8442A}", "#loading.down .coast{stroke:#A8442A}"])
       assert.ok(text.includes(kept), page + " lost " + kept);
+    // the turn is the script's: one revolution in 5200ms, stopped while the curtain is down
+    const script = curtainOf(page).after;
+    assert.ok(script.includes("const TURN_MS = 5200;"), page + ": the script does not keep the turn");
+    assert.equal(/getAnimations|CSSAnimation/.test(script), false, page + ": the script still reads the sheet's turn");
   });
 
   test(page + ": the circle is as thick as the coastline in its band nearest the rim", () => {
@@ -83,10 +89,10 @@ test("the board's curtain and the phone's are followed by the same face script",
   const board = fs.readFileSync(path.join(ROOT, "index.html"), "utf8"), phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
   const mac = curtainOf("index.html").after, own = curtainOf("m.html").after;
   // the phone's script after the curtain sets the screen's height first, then the face
-  assert.ok(mac.includes("function faceWorker(){"), "the board's curtain script draws no face");
+  assert.ok(mac.includes("function faceWorker(here){"), "the board's curtain script draws no face");
   assert.ok(own.endsWith(mac), "the phone's curtain script does not end with the board's");
-  assert.equal(inlineScripts(board).filter(s => s.includes("function faceWorker(){")).length, 1);
-  assert.equal(inlineScripts(phone).filter(s => s.includes("function faceWorker(){")).length, 1);
+  assert.equal(inlineScripts(board).filter(s => s.includes("function faceWorker(here){")).length, 1);
+  assert.equal(inlineScripts(phone).filter(s => s.includes("function faceWorker(here){")).length, 1);
   for (const script of [mac, own]) {
     // what the worker runs is handed over as text: the curtain still asks for no file
     assert.equal(/\bsrc\s*=|href="|import\(|importScripts|fetch\(/.test(script), false, "the face script asks for a file");
@@ -94,9 +100,9 @@ test("the board's curtain and the phone's are followed by the same face script",
     // the strip's 77 percent face is gone
     assert.equal(/CURVE|0\.77|Math\.asin/.test(script), false, "the face script still carries the strip's curve");
     // the sheet's circle comes off before the face is measured, so the face is the whole globe
-    const start = script.slice(script.indexOf("const start = () => {"), script.indexOf("const stop = () => {"));
-    assert.ok(start.indexOf('globe.classList.add("round")') >= 0 &&
-      start.indexOf('globe.classList.add("round")') < start.indexOf("look(face)"), "the face is measured inside the sheet's circle");
+    const paint = script.slice(script.indexOf("const paint = () => {"), script.indexOf("const unpaint = () => {"));
+    assert.ok(paint.indexOf('globe.classList.add("round")') >= 0 &&
+      paint.indexOf('globe.classList.add("round")') < paint.indexOf("look(page)"), "the face is measured inside the sheet's circle");
   }
 });
 
@@ -105,7 +111,7 @@ test("the board's curtain and the phone's are followed by the same face script",
 // the worker's code as the phone page carries it
 function workerSource(): string {
   const script = curtainOf("m.html").after;
-  const from = script.indexOf("    function faceWorker(){");
+  const from = script.indexOf("    function faceWorker(here){");
   assert.ok(from > 0, "no worker in the curtain's script");
   const to = script.indexOf("\n    }\n", from) + "\n    }".length;
   return script.slice(from, to);
@@ -117,11 +123,14 @@ function realLand(): string {
 }
 
 type Point = [number, number];
-type Op = { op: string; args: unknown[]; lineWidth: number; strokeStyle: string; lineCap: string; lineJoin: string };
+type Op = { op: string; args: unknown[]; lineWidth: number; strokeStyle: string; fillStyle: string; lineCap: string; lineJoin: string };
 
-// a thread like the worker's, whose pen keeps everything it is told to draw, in frames
-function fakeThread() {
+// a thread like the worker's, whose pen keeps everything it is told to draw, in frames. with
+// page set it is the page's own drawing instead: no worker scope, so no OffscreenCanvas and no
+// postMessage, and the function it hands back is what takes the messages
+function fakeThread(page = false) {
   const log: Op[] = [];
+  const posted: unknown[] = [];
   let clock = 0;
   class Path {
     ops: { op: "move" | "line"; at: Point }[] = [];
@@ -133,17 +142,19 @@ function fakeThread() {
     constructor(width: number, height: number) { this.width = width; this.height = height; this.data = new Uint8ClampedArray(width * height * 4); }
   }
   class Canvas {
-    width: number; height: number; picture: Picture | null = null;
+    width: number; height: number; picture: Picture | null = null; blind = false;
     constructor(width: number, height: number) { this.width = width; this.height = height; }
-    getContext() { return new Pen(this); }
+    getContext() { return this.blind ? null : new Pen(this); }
   }
   class Pen {
     canvas: Canvas;
-    lineWidth = 1; strokeStyle = "#000000"; lineCap = "butt"; lineJoin = "miter";
+    lineWidth = 1; strokeStyle = "#000000"; fillStyle = "#000000"; lineCap = "butt"; lineJoin = "miter";
     constructor(canvas: Canvas) { this.canvas = canvas; }
     keep(op: string, args: unknown[]) {
-      log.push({ op, args, lineWidth: this.lineWidth, strokeStyle: this.strokeStyle, lineCap: this.lineCap, lineJoin: this.lineJoin });
+      log.push({ op, args, lineWidth: this.lineWidth, strokeStyle: this.strokeStyle, fillStyle: this.fillStyle,
+                 lineCap: this.lineCap, lineJoin: this.lineJoin });
     }
+    fillRect(...args: unknown[]) { this.keep("fillRect", args); }
     clearRect(...args: unknown[]) { this.keep("clearRect", args); }
     save() { this.keep("save", []); }
     restore() { this.keep("restore", []); }
@@ -156,15 +167,17 @@ function fakeThread() {
     putImageData(picture: Picture) { this.canvas.picture = picture; }
   }
   const sandbox: Record<string, unknown> = {
-    OffscreenCanvas: Canvas, Path2D: Path, requestAnimationFrame: () => 0,
+    Path2D: Path, requestAnimationFrame: () => 0,
     performance: { timeOrigin: 0, now: () => clock },
   };
+  if (page) sandbox.document = { createElement: () => new Canvas(0, 0) };
+  else Object.assign(sandbox, { OffscreenCanvas: Canvas, postMessage: (data: unknown) => { posted.push(data); } });
   vm.createContext(sandbox);
-  vm.runInContext("(" + workerSource() + ")()", sandbox);
-  const say = (data: unknown) => (sandbox.onmessage as (event: { data: unknown }) => void)({ data });
+  const hear = vm.runInContext("(" + workerSource() + ")(" + page + ")", sandbox) as ((said: unknown) => void) | undefined;
+  const say = page ? hear! : (data: unknown) => (sandbox.onmessage as (event: { data: unknown }) => void)({ data });
   // the last frame drawn: everything from its clearing on
   const last = () => log.slice(log.map(o => o.op).lastIndexOf("clearRect"));
-  return { log, say, last, Canvas, at: (ms: number) => { clock = ms; } };
+  return { log, say, last, posted, sandbox, hear, Canvas, at: (ms: number) => { clock = ms; } };
 }
 
 // a frame's coastline: each band's pieces, as the points drawn from and to, in band order
@@ -208,9 +221,12 @@ function drawn(land: string, turned: number, side = 300, stroke = 4, colour = "#
 
 test("the face is the circle, the grey and the coastline inside it, and the circle as thick as the rim's band", () => {
   const side = 300, stroke = 4, { frame, c, r, ring } = drawn(realLand(), 0.3, side, stroke);
-  assert.deepEqual(frame.map(o => o.op), ["clearRect", "save", "beginPath", "arc", "clip", "drawImage",
+  assert.deepEqual(frame.map(o => o.op), ["clearRect", "save", "beginPath", "arc", "clip", "fillRect", "drawImage",
     "stroke", "stroke", "stroke", "stroke", "stroke", "restore", "beginPath", "arc", "stroke"]);
   assert.deepEqual(frame[0].args, [0, 0, side, side], "the face is not cleared whole");
+  // inside the circle the face is opaque white, before the grey, so a face drawn over another hides it
+  assert.deepEqual(frame[5].args, [0, 0, side, side], "the face is not filled whole inside the circle");
+  assert.equal(frame[5].fillStyle, "#ffffff", "the face is not filled white");
   // inside the circle: the grey, then the coastline in five bands, rim first, each its share of the line
   near(frame[3].args, [c, c, r], "the face is not clipped to the inside of the circle");
   const bands = shoresOf(frame);
@@ -359,4 +375,236 @@ test("the face turns with the sheet's clock, stops where it stands and takes the
   thread.say({ look: { side, stroke, colour: "rgb(0, 0, 0)" } });
   assert.notDeepEqual(firstPoint(), held, "the face did not turn again");
   assert.ok(thread.last().filter(o => o.op === "stroke").every(o => o.strokeStyle === "rgb(0, 0, 0)"));
+});
+
+test("the thread says once that it has drawn, and a canvas with no pen is an error, not a silent blank", () => {
+  const thread = fakeThread(), side = 120, stroke = 2;
+  assert.deepEqual(thread.posted, [], "the thread spoke before it had a canvas");
+  thread.say({ canvas: new thread.Canvas(300, 150), land: realLand(),
+    look: { side, stroke, colour: "rgb(0, 0, 0)" }, turn: { progress: 0, duration: 5200, running: true, at: 0 } });
+  assert.deepEqual(thread.posted, ["drawn"], "the thread did not say it had drawn, once");
+  thread.at(100);
+  thread.say({ look: { side, stroke, colour: "rgb(0, 0, 0)" } });
+  assert.deepEqual(thread.posted, ["drawn"], "the thread said it again");
+  const blind = fakeThread(), canvas = new blind.Canvas(300, 150);
+  canvas.blind = true;
+  assert.throws(() => blind.say({ canvas, land: realLand(), look: { side, stroke, colour: "#000000" },
+    turn: { progress: 0, duration: 5200, running: true, at: 0 } }), /no canvas to draw on/);
+});
+
+test("the page's own drawing is the same face, drawn here and now on a plain canvas, and speaks to no one", () => {
+  const thread = fakeThread(true), side = 120, stroke = 2;
+  assert.equal(typeof thread.hear, "function", "the page's drawing hands back no function to send messages to");
+  assert.equal(thread.sandbox.onmessage, undefined, "the page's drawing took the page's own onmessage");
+  thread.say({ canvas: new thread.Canvas(300, 150), land: realLand(),
+    look: { side, stroke, colour: "rgb(0, 0, 0)" }, turn: { progress: 0.25, duration: 5200, running: false, at: 0 } });
+  // the first frame is drawn before the call returns, with the rim's grey from a plain canvas
+  const frame = thread.last();
+  assert.deepEqual(frame.map(o => o.op), ["clearRect", "save", "beginPath", "arc", "clip", "fillRect", "drawImage",
+    "stroke", "stroke", "stroke", "stroke", "stroke", "restore", "beginPath", "arc", "stroke"]);
+  const direct = drawn(realLand(), 0.25, side, stroke).frame;
+  assert.deepEqual(shoresOf(frame).map(b => b.pieces), shoresOf(direct).map(b => b.pieces), "the page draws a different ball");
+  // a canvas that cannot be drawn on is the caller's to handle
+  const blind = fakeThread(true), canvas = new blind.Canvas(300, 150);
+  canvas.blind = true;
+  assert.throws(() => blind.say({ canvas, land: realLand(), look: { side, stroke, colour: "#000000" },
+    turn: { progress: 0, duration: 5200, running: true, at: 0 } }), /no canvas to draw on/);
+});
+
+// ---- the script's own part, on a stand-in document -----------------------------------------
+
+type Stand = ReturnType<typeof standIn>;
+interface Message { canvas?: { transferred: unknown }; land?: string; look?: { side: number; stroke: number; colour: string };
+  turn?: { progress?: number; duration?: number; running: boolean; at: number } }
+
+// a document, a worker and the observers just real enough for the script after the curtain
+// to run on, with everything it does kept: the canvases it makes, the thread it starts, the
+// frames it asks for and what it tells the thread
+function standIn(options: { offscreen?: boolean; workers?: boolean; handOver?: boolean; blind?: boolean } = {}) {
+  const { offscreen = true, workers = true, handOver = true, blind = false } = options;
+  let clock = 0;
+  const asked: (() => void)[] = [];
+  const watchers: { kind: string; call: () => void; target: unknown }[] = [];
+  class Pen2D {
+    frames = 0; strokes: string[] = []; strokeStyle = "#000000"; fillStyle = "#000000";
+    lineWidth = 1; lineCap = ""; lineJoin = "";
+    clearRect() { this.frames++; }
+    save() {} restore() {} beginPath() {} arc() {} clip() {} fillRect() {} drawImage() {}
+    stroke() { this.strokes.push(this.strokeStyle); }
+    createImageData(width: number, height: number) { return { data: new Uint8ClampedArray(width * height * 4) }; }
+    putImageData() {}
+  }
+  class Box {
+    className = ""; kids: Box[] = []; parent: Box | null = null; classes = new Set<string>();
+    width = 56; pen: Pen2D | null = null; handedOver = false; attached = false;
+    classList = { add: (c: string) => { this.classes.add(c); }, remove: (c: string) => { this.classes.delete(c); },
+                  contains: (c: string) => this.classes.has(c) };
+    get isConnected(): boolean { return this.parent === null ? this.attached : this.parent.isConnected; }
+    append(kid: Box) { kid.parent = this; this.kids.push(kid); }
+    remove() {
+      if (this.parent) this.parent.kids = this.parent.kids.filter(k => k !== this);
+      this.parent = null;
+      this.attached = false;
+    }
+    getBoundingClientRect() { return { width: this.isConnected ? this.width : 0 }; }
+    getContext() { return blind ? null : (this.pen ||= new Pen2D()); }
+    transferControlToOffscreen() {
+      if (!handOver) throw new Error("refused");
+      this.handedOver = true;
+      return { transferred: this };
+    }
+    querySelector(selector: string) { return selector === ".globe" ? globe : selector === ".coast" ? coast : null; }
+  }
+  const body = new Box(), curtain = new Box(), globe = new Box(), coast = new Box();
+  body.attached = true;
+  body.append(curtain);
+  curtain.append(globe);
+  const made: FakeWorker[] = [];
+  class FakeWorker {
+    sent: Message[] = []; ended = false;
+    onerror: (() => void) | null = null; onmessage: ((event: { data: unknown }) => void) | null = null;
+    constructor() { made.push(this); }
+    postMessage(message: Message) { this.sent.push(message); }
+    terminate() { this.ended = true; }
+  }
+  class Watcher {
+    call: () => void;
+    constructor(call: () => void) { this.call = call; }
+    observe(target: unknown) { watchers.push({ kind: "watch", call: this.call, target }); }
+  }
+  class Path { moveTo() {} lineTo() {} }
+  const sandbox: Record<string, unknown> = {
+    document: {
+      getElementById: (id: string) => id === "loading" ? curtain : id === "land" ? { getAttribute: () => "M100 100 L300 100 L300 200 L100 200 Z" } : null,
+      createElement: () => new Box(), body,
+    },
+    performance: { timeOrigin: 0, now: () => clock }, devicePixelRatio: 3,
+    getComputedStyle: () => ({ strokeWidth: "2px", stroke: curtain.classList.contains("down") ? "rgb(168, 68, 42)" : "rgb(0, 0, 0)" }),
+    MutationObserver: Watcher, ResizeObserver: Watcher, Path2D: Path,
+    URL: { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }, Blob: class {},
+    requestAnimationFrame: (call: () => void) => asked.push(call),
+  };
+  if (offscreen) sandbox.OffscreenCanvas = Box;
+  if (workers) sandbox.Worker = FakeWorker;
+  vm.createContext(sandbox);
+  vm.runInContext(curtainOf("index.html").after, sandbox);
+  // the watchers fire for their targets, as the browser would
+  const fire = (target: unknown) => { for (const w of watchers.filter(w => w.target === target)) w.call(); };
+  // the frames the page has asked for, run
+  const frames = () => { const now = asked.splice(0); for (const call of now) call(); return now.length; };
+  return {
+    body, curtain, globe, made, asked, fire, frames, at: (ms: number) => { clock = ms; },
+    // the page's own canvas, under the thread's
+    canvas: () => globe.kids.find(k => !k.handedOver),
+    // what the thread was told
+    told: (k = 0) => made[0].sent[k],
+  };
+}
+
+test("the page draws the ball in the first frame, before any thread has said a word", () => {
+  const page = standIn(), canvas = page.canvas()!;
+  assert.ok(canvas, "the page made no canvas of its own");
+  assert.equal(canvas.className, "face");
+  assert.ok(page.globe.classList.contains("round"), "the sheet's circle was left on under the face");
+  assert.ok(canvas.pen!.frames >= 1, "the page did not draw the first frame itself, there and then");
+  assert.ok(canvas.pen!.strokes.length > 0 && canvas.pen!.strokes.every(c => c === "rgb(0, 0, 0)"));
+  // and a thread of its own was started, over the page's canvas, with the same coastline, look and turn
+  assert.equal(page.made.length, 1, "no thread was started");
+  const first = page.told() as Message;
+  assert.ok(first.canvas && first.land && first.look && first.turn, "the thread's first message lacks a part");
+  assert.deepEqual({ ...first.look }, { side: 168, stroke: 6, colour: "rgb(0, 0, 0)" });
+  assert.equal(first.turn!.duration, 5200);
+  assert.equal(first.turn!.running, true);
+  assert.equal(page.globe.kids.length, 2, "the thread's canvas is not over the page's");
+  assert.equal(page.globe.kids[1].handedOver, true);
+});
+
+test("the page goes on drawing frame by frame until the thread says it has drawn, then rests", () => {
+  const page = standIn(), pen = page.canvas()!.pen!, thread = page.made[0];
+  const first = pen.frames;
+  assert.ok(page.frames() >= 1, "the page asked for no frame");
+  assert.ok(pen.frames > first, "the page did not draw a frame");
+  // the thread has drawn: the page stops asking
+  thread.onmessage!({ data: "drawn" });
+  page.frames();
+  assert.equal(page.asked.length, 0, "the page goes on drawing under a thread that has drawn");
+  const rested = pen.frames;
+  // a reading fails and then gets through: only the thread is told, the page stays at rest
+  page.curtain.classList.add("down");
+  page.fire(page.curtain);
+  page.curtain.classList.remove("down");
+  page.fire(page.curtain);
+  assert.equal(pen.frames, rested, "the page drew while the thread had it");
+  assert.equal(page.asked.length, 0);
+  assert.ok(thread.sent.length >= 3, "the thread was not told of the red and the turn");
+});
+
+test("a thread that fails is dropped, its canvas goes, and the page goes on turning the ball itself", () => {
+  const page = standIn(), pen = page.canvas()!.pen!, thread = page.made[0];
+  thread.onmessage!({ data: "drawn" });
+  page.frames();
+  assert.equal(page.asked.length, 0);
+  page.at(700);
+  thread.onerror!();
+  assert.equal(thread.ended, true, "the failed thread was not ended");
+  assert.equal(page.globe.kids.length, 1, "the failed thread's canvas is still there");
+  assert.ok(page.globe.classList.contains("round"), "the ball's circle went with the thread");
+  const before = pen.frames;
+  assert.ok(page.frames() >= 1 && pen.frames > before, "the page did not take the drawing back");
+  assert.ok(page.asked.length >= 1, "the page does not go on asking for frames");
+  // the thread is not tried again, whatever the page does
+  page.fire(page.globe);
+  assert.equal(page.made.length, 1, "a thread that failed was started again");
+});
+
+test("a phone with no thread to start, or one that refuses the canvas, still draws the ball, never a flat map", () => {
+  for (const options of [{ workers: false }, { offscreen: false }, { handOver: false }]) {
+    const page = standIn(options), canvas = page.canvas()!;
+    assert.ok(canvas && canvas.pen!.frames >= 1, JSON.stringify(options) + ": the page drew no ball");
+    assert.ok(page.globe.classList.contains("round"), JSON.stringify(options) + ": the ball is under the sheet's circle");
+    assert.equal(page.globe.kids.length, 1, JSON.stringify(options) + ": a canvas is left over");
+    assert.ok(page.frames() >= 1, JSON.stringify(options) + ": the page does not go on drawing");
+    for (const w of page.made) assert.equal(w.ended, true, JSON.stringify(options) + ": the refused thread is still running");
+  }
+});
+
+test("a phone that can draw on no canvas keeps the sheet's ring: no canvas, no thread, and the circle still on", () => {
+  const page = standIn({ blind: true });
+  assert.equal(page.globe.kids.length, 0, "a canvas is left on the globe");
+  assert.equal(page.globe.classList.contains("round"), false, "the ring went with a ball that was never drawn");
+  assert.equal(page.made.length, 0, "a thread was started with no canvas to draw on");
+  assert.equal(page.asked.length, 0);
+});
+
+test("the ball turns on the script's clock: in black while the board answers, still and red while it does not", () => {
+  const page = standIn(), pen = page.canvas()!.pen!;
+  page.at(1000);
+  page.curtain.classList.add("down");
+  page.fire(page.curtain);
+  const stopped = pen.strokes.at(-1);
+  assert.equal(stopped, "rgb(168, 68, 42)", "the stopped ball is not red");
+  const told = page.made[0].sent.at(-1) as Message;
+  assert.equal(told.turn!.running, false, "the thread was not told to stop");
+  assert.equal(told.look!.colour, "rgb(168, 68, 42)");
+  page.frames();
+  assert.equal(page.asked.length, 0, "the page goes on turning a ball that has stopped");
+  page.at(1600);
+  page.curtain.classList.remove("down");
+  page.fire(page.curtain);
+  assert.ok(page.asked.length >= 1, "the page did not turn the ball again");
+  assert.equal(pen.strokes.at(-1), "rgb(0, 0, 0)");
+  assert.equal((page.made[0].sent.at(-1) as Message).turn!.running, true);
+});
+
+test("it ends with the curtain: the thread, the canvases and the circle's change are all taken away", () => {
+  const page = standIn(), thread = page.made[0];
+  page.curtain.remove();
+  page.fire(page.body);
+  assert.equal(thread.ended, true, "the thread outlived the curtain");
+  assert.equal(page.globe.kids.length, 0, "a canvas outlived the curtain");
+  assert.equal(page.globe.classList.contains("round"), false);
+  // and the curtain coming back draws it again
+  page.body.append(page.curtain);
+  page.fire(page.body);
+  assert.ok(page.canvas() && page.canvas()!.pen!.frames >= 1, "the ball was not drawn again when the curtain came back");
 });

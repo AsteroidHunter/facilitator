@@ -13,55 +13,93 @@
     document.documentElement.style.setProperty("--screen-h", screen.height + "px");
   }
 
-  // THE GLOBE'S FACE. The strip in the curtain is the world as a flat map; the
-  // face is the same world as a ball, drawn on a canvas over the strip. Every
-  // point of the coastline is put on a sphere and the sphere is seen straight on
-  // (an orthographic projection), so only the half facing out shows, the far
-  // half is hidden, and a line going round the back is cut where it meets the
-  // rim. The ball turns on an axis tilted as the Earth's is in its orbit: 17.12
+  // THE GLOBE'S FACE. The face is the world as a ball, drawn on a canvas in the
+  // globe. Every point of the coastline is put on a sphere and the sphere is seen
+  // straight on (an orthographic projection), so only the half facing out shows,
+  // the far half is hidden, and a line going round the back is cut where it meets
+  // the rim. The ball turns on an axis tilted as the Earth's is in its orbit: 17.12
   // degrees from upright, leaning 59 degrees of the way from sideways toward the
   // viewer. It is lit from the upper left, so its rim greys, to 32 of 100 where
   // it is turned furthest from the light, and the coastline thins toward the rim
   // in five steps by depth, to 0.44 of its width in the step nearest the rim.
-  // The circle round it is as thick as that nearest step. The strip stays, laid
-  // out and turned by the sheet as before, as the face's coastline, colour and
-  // clock, and is hidden while the face is drawn, so a browser this cannot run
-  // in still shows a globe, flat. This script is the same on the phone (m.html)
-  // and the Mac board (index.html).
+  // The circle round it is as thick as that nearest step. The coastline is read
+  // from the curtain's markup, which holds it as data and never draws it, and its
+  // stroke gives the face its line width and colour. This script is the same on the
+  // phone (m.html) and the Mac board (index.html).
   //
-  // The face is drawn on a thread of its own, a worker that holds the canvas, so
-  // the globe keeps turning while the page's own thread is busy, as the sheet's
-  // turn did. The worker's code is written here and handed to it as text, so the
+  // The face is drawn twice over, by one drawing. The page draws it itself the
+  // moment this script runs, which puts the ball in the first paint that has the
+  // curtain, and goes on drawing it a frame at a time. Then a thread of its own, a
+  // worker that holds a second canvas over the first, draws the same face, so the
+  // globe keeps turning while the page's own thread is busy. When the worker says
+  // it has drawn, the page stops drawing; the worker's face is opaque inside the
+  // circle and hides the page's. A worker that is refused or fails is dropped, and
+  // the page goes on drawing the ball itself, so the ball is never a flat map. A
+  // phone that can draw on no canvas at all keeps the ring the sheet gives the
+  // globe. The worker's code is written here and handed to it as text, so the
   // curtain still fetches nothing.
   //
-  // It is drawn rather than filtered. A displacement filter over the strip was
-  // tried first, and WebKit, the iPhone's engine, applies such a filter only to
-  // what is painted in the filtered box itself. The turning strip is drawn apart
-  // from that box, so on the iPhone it showed flat.
+  // It is drawn rather than filtered. A displacement filter over a strip of the
+  // map was tried first, and WebKit, the iPhone's engine, applies such a filter
+  // only to what is painted in the filtered box itself. The turning strip was
+  // drawn apart from that box, so on the iPhone it showed flat.
   (() => {
     const curtain = document.getElementById("loading");
     const globe = curtain?.querySelector(".globe");
-    const earth = curtain?.querySelector(".earth");
     const coast = curtain?.querySelector(".coast");
     const land = document.getElementById("land")?.getAttribute("d");
-    if (!curtain || !globe || !earth || !coast || !land ||
-        typeof OffscreenCanvas !== "function" || typeof Worker !== "function") return;
-    let face: HTMLCanvasElement | null = null, worker: Worker | null = null, address = "", broken = false;
+    if (!curtain || !globe || !coast || !land) return;
+    // the page's own drawing, and the thread's: each with its canvas
+    let page: HTMLCanvasElement | null = null, hear: ((said: GlobeMessage) => void) | null = null;
+    let face: HTMLCanvasElement | null = null, worker: Worker | null = null, address = "";
+    // a thread that has drawn its first frame, one that was refused or failed (and is
+    // not asked again), and a phone with no canvas to draw on
+    let drawn = false, refused = false, blind = false;
     const now = () => performance.timeOrigin + performance.now();
-    // the sheet's turn: ld-spin on the strip, which a failed reading pauses (.down)
-    const spin = () => earth.getAnimations().find(a => a instanceof CSSAnimation && a.animationName === "ld-spin");
-    const turning = () => spin()?.playState === "running";
-    const turn = (): GlobeTurn => {
-      const timing = spin()?.effect?.getComputedTiming();
-      return { progress: Number(timing?.progress) || 0, duration: Number(timing?.duration) || 5200,
-               running: turning(), at: now() };
-    };
+    // the turn: one revolution in TURN_MS, going on from where it was, and stopped while
+    // a reading has failed (.down). its clock is kept here and handed on to the drawing
+    const TURN_MS = 5200;
+    let spun = 0, since = now(), going = !curtain.classList.contains("down");
+    const turned = () => going ? (spun + (now() - since) / TURN_MS) % 1 : spun;
+    const turn = (): GlobeTurn => ({ progress: turned(), duration: TURN_MS, running: going, at: now() });
     const look = (canvas: HTMLCanvasElement): GlobeLook => {
       const ratio = devicePixelRatio || 1, style = getComputedStyle(coast);
       return { side: Math.round(canvas.getBoundingClientRect().width * ratio),
                stroke: (parseFloat(style.strokeWidth) || 1) * ratio, colour: style.stroke };
     };
-    const start = () => {
+    // a message to whoever is drawing: the thread, and the page while it has not been
+    // told the thread has drawn
+    const tell = (said: GlobeMessage) => {
+      worker?.postMessage(said);
+      if (hear && !drawn) hear(said);
+    };
+    // the page draws the ball now, on a canvas of its own: the first frame is drawn here
+    // and then, so the first paint that holds the curtain holds the ball
+    const paint = () => {
+      page = document.createElement("canvas");
+      page.className = "face";
+      globe.append(page);
+      // the face draws its own circle, so the sheet's comes off (.round) before the
+      // face is measured, and the face is the whole globe
+      globe.classList.add("round");
+      try {
+        hear = faceWorker(true)!;
+        hear({ canvas: page, land, look: look(page), turn: turn() });
+      } catch {
+        // nothing to draw on: the ring stays
+        blind = true;
+        unpaint();
+      }
+    };
+    const unpaint = () => {
+      hear = null;
+      page?.remove();
+      page = null;
+      globe.classList.remove("round");
+    };
+    // the thread takes over: a canvas of its own over the page's, handed to it with the
+    // coastline, how the face looks and where the turn is
+    const hand = () => {
       face = document.createElement("canvas");
       face.className = "face";
       globe.append(face);
@@ -70,37 +108,47 @@
         address = URL.createObjectURL(new Blob(["(" + String(faceWorker) + ")()"], { type: "text/javascript" }));
         worker = new Worker(address);
         worker.onerror = fail;
-        // the face draws its own circle, so the sheet's comes off (.round) before the
-        // face is measured, and the face is the whole globe
-        globe.classList.add("round");
+        // it says so once it has drawn a frame, and the page's own drawing rests
+        worker.onmessage = () => {
+          drawn = true;
+          hear?.({ turn: { running: false, at: now() } });
+        };
         const first: GlobeMessage = { canvas: offscreen, land, look: look(face), turn: turn() };
         worker.postMessage(first, [offscreen]);
       } catch {
         fail();
       }
     };
-    const stop = () => {
+    const unhand = () => {
       worker?.terminate();
       worker = null;
       if (address) URL.revokeObjectURL(address);
       address = "";
       face?.remove();
       face = null;
-      globe.classList.remove("round");
+      drawn = false;
     };
-    // a face that could not be drawn leaves the flat strip for good
+    // a thread that could not be drawn on is dropped for good, and the page goes on
+    // drawing the ball from where the turn is
     const fail = () => {
-      broken = true;
-      stop();
+      refused = true;
+      unhand();
+      if (page && hear) hear({ look: look(page), turn: turn() });
+    };
+    const stop = () => {
+      unhand();
+      unpaint();
     };
     // the face is drawn while the globe is on screen: from here, again each time
     // the curtain comes back (the board puts it up once more as the onboarding
     // ends), at its new size when the window changes, and it ends with the curtain
     const check = () => {
-      if (broken) return;
-      if (!curtain.isConnected || !globe.getBoundingClientRect().width) stop();
-      else if (!worker || !face) start();
-      else worker.postMessage({ look: look(face) } satisfies GlobeMessage);
+      if (blind) return;
+      if (!curtain.isConnected || !globe.getBoundingClientRect().width) return stop();
+      if (!page) paint();
+      if (!page) return;
+      if (!worker && !refused && typeof OffscreenCanvas === "function" && typeof Worker === "function") hand();
+      else tell({ look: look(face || page) });
     };
     let connected = curtain.isConnected;
     new MutationObserver(() => {
@@ -111,13 +159,19 @@
     new ResizeObserver(check).observe(globe);
     // the stop and the red of a failed reading, and the turn again after it
     new MutationObserver(() => {
-      if (worker && face) worker.postMessage({ look: look(face), turn: { running: turning(), at: now() } } satisfies GlobeMessage);
+      const was = turned();
+      spun = was;
+      since = now();
+      going = !curtain.classList.contains("down");
+      if (page || face) tell({ look: look(face || page!), turn: { running: going, at: since } });
     }).observe(curtain, { attributes: true, attributeFilter: ["class"] });
     check();
 
-    // the face's own thread. it is handed the canvas, the coastline, how the face
-    // looks and where the turn is, and draws every frame itself from then on
-    function faceWorker(){
+    // the face's drawing: the thread's own, handed the canvas, the coastline, how the
+    // face looks and where the turn is, and drawing every frame itself from then on;
+    // and, called with here, the page's, which gets back the function that takes the
+    // same messages and draws on the page's own thread
+    function faceWorker(here?: boolean){
       const RAD = Math.PI / 180;
       // the axis: TILT from upright, leaning LEAN of the way from sideways (to the
       // right in the picture) toward the viewer
@@ -131,8 +185,9 @@
       const BANDS = 5;
       const thinned = (band: number) => 0.3 + 0.7 * (band + 1) / BANDS;
       const RIM = thinned(0);
-      let canvas: OffscreenCanvas | null = null, pen: OffscreenCanvasRenderingContext2D | null = null;
-      let shade: OffscreenCanvas | null = null;
+      let canvas: GlobeSurface | null = null, pen: GlobePen | null = null;
+      let shade: GlobeSurface | null = null;
+      let told = false;
       let side = 0, stroke = 0, colour = "#000000";
       // the coastline as rings of points on a ball of radius 1: x to the right, y up
       // to the North Pole and z toward the viewer, where longitude 0 faces out
@@ -242,10 +297,12 @@
       // the rim's grey: each spot of the ball as grey as it is turned away from the
       // light, the lit middle left white so the coastline reads on white. drawn once
       // for each size of the face and laid under the coastline every frame
-      function shaded(r: number): OffscreenCanvas | null {
+      function shaded(r: number): GlobeSurface | null {
         if (!(r > 0)) return null;
         const wide = Math.ceil(r * 2) + 2, o = wide / 2;
-        const sheet = new OffscreenCanvas(wide, wide), ink = sheet.getContext("2d");
+        const sheet: GlobeSurface = typeof OffscreenCanvas === "function" ? new OffscreenCanvas(wide, wide)
+          : Object.assign(document.createElement("canvas"), { width: wide, height: wide });
+        const ink = sheet.getContext("2d") as GlobePen | null;
         if (!ink) return null;
         const picture = ink.createImageData(wide, wide), data = picture.data;
         for (let j = 0; j < wide; j++) for (let i = 0; i < wide; i++){
@@ -278,6 +335,9 @@
         pen.beginPath();
         pen.arc(c, c, r, 0, Math.PI * 2);
         pen.clip();
+        // inside the circle the face is opaque white, so a face drawn over another hides it
+        pen.fillStyle = "#ffffff";
+        pen.fillRect(0, 0, side, side);
         if (shade) pen.drawImage(shade, c - shade.width / 2, c - shade.height / 2);
         pen.strokeStyle = colour;
         pen.lineCap = "round";
@@ -304,11 +364,13 @@
         asked = true;
         requestAnimationFrame(frame);
       }
-      onmessage = (event: MessageEvent<GlobeMessage>) => {
-        const said = event.data;
+      function hear(said: GlobeMessage){
         if (said.canvas && said.land){
           canvas = said.canvas;
-          pen = canvas.getContext("2d");
+          pen = canvas.getContext("2d") as GlobePen | null;
+          // a canvas that cannot be drawn on: the page's drawing says so to the page, and
+          // the thread's as an error, which the page hears as the thread failing
+          if (!pen) throw new Error("the globe has no canvas to draw on");
           rings = onBall(said.land);
         }
         if (said.turn){
@@ -321,7 +383,14 @@
         }
         if (said.look) lay(said.look);
         draw();
+        // the thread says once that it has drawn a frame, so the page can leave it to it
+        if (!here && !told && pen && side > 0){
+          told = true;
+          postMessage("drawn");
+        }
         if (running) ask();
-      };
+      }
+      if (here) return hear;
+      onmessage = (event: MessageEvent<GlobeMessage>) => hear(event.data);
     }
   })();
