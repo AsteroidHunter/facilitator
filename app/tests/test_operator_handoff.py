@@ -2156,6 +2156,41 @@ class Handoff(unittest.TestCase):
         self.assertIn(str(note), first)
         self.assertEqual(self.posts(), posts)
 
+    def test_a_winding_handoff_whose_workers_all_ended_in_their_time_is_written_at_once_at_the_operators_start(self):
+        # the record an operator leaves when it is replaced seconds after the last worker stopped for the handoff
+        # left its note, well within the workers' time (not late), one worker having ended with its result
+        # posted and no note: the new operator brings the agent back, the doc is asked with no card, and the new
+        # conversation is woken with the note that is there
+        mine, lane, folder, handoffs = self.writes("ended-in-time")
+        card = self.say(lane, "Worker's card", "words of the worker's card")
+        self.assertEqual(self.reply_of(card), "ECHO: words of the worker's card")
+        mine.close_all()
+        handoffs.mkdir(parents=True, exist_ok=True)
+        note = handoffs / "worker-20261106-demo-1.md"
+        note.write_text("A worker's note: the icon is half done.\n")
+        note.chmod(0o600)
+        posted = handoffs / "worker-20261106-demo-2.md"     # ended with its result posted: no note was written
+        self.rewrite(lane, state="running", usage={"used": 150000, "size": 200000},
+                     handoff={"stage": "winding", "since": FIXED, "doc": None, "tries": 0, "late": False,
+                              "wound": LATER - 347,
+                              "notes": [{"key": "worker-1", "card": card, "name": "worker-demo-1", "path": str(note)},
+                                        {"key": "worker-2", "card": card, "name": "worker-demo-2",
+                                         "path": str(posted)}]})
+        self.use(150000)
+        posts = self.posts()
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            again = self.again(FAKE_ACP_HANDOFF="write")
+            self.assertTrue(until(lambda: self.logged("new_session") == ["fake-session-1", "fake-session-2"], 40),
+                            (self.entry(lane), again.notes))
+            self.assertTrue(until(lambda: any("not from a card" in p for p in self.prompts_sent()), 20), again.notes)
+        self.assertFalse(any("nothing open is not brought back" in n for n in again.notes), again.notes)
+        self.assertEqual(self.picked_up(), [("resume", "fake-session-1")])      # the bring-back, no card
+        self.assertEqual(len(self.handoff_prompts()), 1)
+        first = next(p for p in self.prompts_sent() if "not from a card" in p)
+        self.assertIn(str(note), first)
+        self.assertNotIn(str(posted), first)
+        self.assertEqual(self.posts(), posts)
+
     def test_a_half_written_handoff_goes_back_to_due_and_is_tried_at_once_at_the_operators_start(self):
         lane, folder, handoffs = self.left_running("killed", stage="writing", since=FIXED,
                                                    doc=None, tries=1)
