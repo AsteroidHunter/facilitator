@@ -1521,8 +1521,8 @@
    words straight under the field's, with the ink's press shade under a pointer and
    held on the chosen one */
 .sp-pane .setrow .setpick{flex:none; display:flex; align-items:center; gap:8px; text-align:left; cursor:pointer}
-.setpicknames{display:grid}
-.setpickname{grid-area:1 / 1; visibility:hidden; white-space:nowrap}
+.setpicknames{display:grid; align-items:center}
+.setpickname{grid-area:1 / 1; visibility:hidden; white-space:normal; overflow-wrap:break-word}
 .setpickname.on{visibility:visible}
 .setpickchev{flex:none; display:flex; color:var(--sub); transform:rotate(90deg)}
 .setpickchev svg{display:block}
@@ -1547,8 +1547,13 @@
 /* wide, the picks of one box share one width, the longest name of any of them, so
    their fields stand as one column: the box lays its
    rows on two columns, the words and the fields, and a pick row takes both as its own,
-   its field filling the column with its chevron at the right */
-.sp-page:not([data-narrow]) .sp-box:has(> .setpickrow){display:grid; grid-template-columns:minmax(0, 1fr) auto;
+   its field filling the column with its chevron at the right. the words keep 140px, so a field
+   of long names (the speech models' are up to 33 characters) takes what is left and wraps
+   its name inside it, after a hyphen, and shows it whole, where a name cut short would lose
+   the word that tells one model from the next. a name wraps wherever its field is held to
+   a width, here and in the narrow layout below, and the names stand in the middle of the
+   field as it grows */
+.sp-page:not([data-narrow]) .sp-box:has(> .setpickrow){display:grid; grid-template-columns:minmax(140px, 1fr) auto;
   column-gap:20px}
 .sp-page:not([data-narrow]) .sp-box:has(> .setpickrow) > *{grid-column:1 / -1}
 .sp-page:not([data-narrow]) .sp-box > .setrow.setpickrow{display:grid; grid-template-columns:subgrid; align-items:center}

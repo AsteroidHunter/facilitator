@@ -61,6 +61,15 @@ real services, and each key is an obviously fake one made for the run.
              turn in progress an update and a formatted final a final; a
              release sending ForceEndpoint and then Terminate, with the last
              words a final; each of its failure codes answered as its kind
+  model      each provider lists its own live models (the first is the one used
+             until a pick) and GET /speech carries the list and the pick; a pick
+             (POST /speech/model, no key needed) is kept per provider beside the
+             keys and reaches the provider's connection address for every model
+             listed, and never the other provider's; a pick the list lacks, an
+             unknown provider or any other body is refused and saves nothing; a
+             saved model a provider no longer lists, or none saved (an older
+             install), reads and connects as the first; a file with no pick has
+             no models field; a bad entry costs the keys nothing
 
     python3 -B -m unittest tests/test_speech_to_text.py -v
 
@@ -80,6 +89,7 @@ import time
 import unittest
 import importlib.util
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from unittest import mock
@@ -101,8 +111,38 @@ from scratch_board import NO_PROXY, ScratchBoard, until  # noqa: E402
 KEY = "fake-cartesia-key-for-tests-" + secrets.token_hex(8)
 ASSEMBLY_KEY = "fake-assemblyai-key-for-tests-" + secrets.token_hex(8)
 PIECE = 3200            # bytes: 100 ms of 16 kHz 16-bit mono
-ROUTES = (("GET", "/speech"), ("POST", "/speech/key"), ("POST", "/speech/provider"), ("POST", "/speech/start"),
-          ("POST", "/speech/audio"), ("POST", "/speech/end"))
+ROUTES = (("GET", "/speech"), ("POST", "/speech/key"), ("POST", "/speech/provider"), ("POST", "/speech/model"),
+          ("POST", "/speech/start"), ("POST", "/speech/audio"), ("POST", "/speech/end"))
+# each provider's live models as its own documentation names them (value, the name a page shows), the first the
+# one used until a person picks another. Written out here and not read from the board, so a change to a list
+# is a change to this test too (the stand-ins in fixtures/ keep the same lists, to refuse any other value)
+CARTESIA_MODELS = [("ink-2", "Ink 2"), ("ink-preview", "Ink Preview")]
+ASSEMBLY_MODELS = [("universal-3-6-pro", "Universal-3.6 Pro Realtime"),
+                   ("assemblyai-stt-3-7-realtime-agent", "AssemblyAI-STT-3.7-Realtime-Agent"),
+                   ("assemblyai-stt-3-7-realtime", "AssemblyAI-STT-3.7-Realtime")]
+
+
+def speech_answer(provider, keys=(), picks=None):
+    """What GET /speech answers (status, body): the provider in use, and for each provider whether a key is
+    kept, that it was not refused, its models and the one picked (the first with no pick)."""
+    picks = picks or {}
+    rows = [{"value": value, "title": title, "key": value in keys, "refused": False,
+             "model": picks.get(value, models[0][0]),
+             "models": [{"value": v, "name": n} for v, n in models]}
+            for value, title, models in (("cartesia", "Cartesia", CARTESIA_MODELS),
+                                         ("assemblyai", "AssemblyAI", ASSEMBLY_MODELS))]
+    return 200, {"provider": provider, "providers": rows}
+
+
+def cartesia_query(model):
+    """The query a Cartesia connection is made with, as the stand-in records it."""
+    return {"model": [model], "encoding": ["pcm_s16le"], "sample_rate": ["16000"],
+            "cartesia_version": ["2026-08-14"], "turn_end_timeout_ms": ["2000"]}
+
+
+def assembly_query(model):
+    """The query an AssemblyAI connection is made with, as the stand-in records it."""
+    return {"speech_model": [model], "encoding": ["pcm_s16le"], "sample_rate": ["16000"]}
 
 
 def tone(n, size=PIECE):
@@ -281,9 +321,7 @@ class OnTheBoard(Helpers, unittest.TestCase):
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertEqual(self.b.settings()["speech"], {"provider": "cartesia", "keys": {"cartesia": KEY},
                                                        "refused": {}})
-        self.assertEqual(self.b.call("GET", "/speech"), (200, {"provider": "cartesia", "providers": [
-            {"value": "cartesia", "title": "Cartesia", "key": True, "refused": False},
-            {"value": "assemblyai", "title": "AssemblyAI", "key": False, "refused": False}]}))
+        self.assertEqual(self.b.call("GET", "/speech"), speech_answer("cartesia", keys=("cartesia",)))
         self.assertEqual(self.b.call("GET", "/state")[1]["speech"], {"provider": "cartesia"})
         self.assertEqual(self.b.call("GET", "/m/state")[1]["speech"], {"provider": "cartesia"})
         self.assertEqual(self.b.lines("speechkey")[-1]["change"], "added")
@@ -370,8 +408,8 @@ class OnTheBoard(Helpers, unittest.TestCase):
     def test_an_agents_request_is_refused_on_every_route(self):
         self.b.add_key()
         piece = "?session=" + "0" * 32 + "&seq=0"
-        asks = {"/speech": "", "/speech/key": "", "/speech/provider": "", "/speech/start": "?box=m1",
-                "/speech/audio": piece, "/speech/end": piece}
+        asks = {"/speech": "", "/speech/key": "", "/speech/provider": "", "/speech/model": "",
+                "/speech/start": "?box=m1", "/speech/audio": piece, "/speech/end": piece}
         for method, route in ROUTES:
             with self.subTest(route=route):
                 body = json.dumps({"provider": "cartesia", "key": None}) if route == "/speech/key" else b""
@@ -738,18 +776,14 @@ class AssemblyAIOnTheBoard(Helpers, unittest.TestCase):
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertEqual(self.b.settings()["speech"], {"provider": "assemblyai", "refused": {},
                                                        "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY}})
-        self.assertEqual(self.b.call("GET", "/speech"), (200, {"provider": "assemblyai", "providers": [
-            {"value": "cartesia", "title": "Cartesia", "key": True, "refused": False},
-            {"value": "assemblyai", "title": "AssemblyAI", "key": True, "refused": False}]}))
+        self.assertEqual(self.b.call("GET", "/speech"), speech_answer("assemblyai", keys=("cartesia", "assemblyai")))
         self.assertEqual(self.b.call("GET", "/state")[1]["speech"], {"provider": "assemblyai"})
         self.assertEqual(self.b.call("GET", "/m/state")[1]["speech"], {"provider": "assemblyai"})
         line = self.b.lines("speechkey")[-1]
         self.assertEqual((line["provider"], line["change"]), ("assemblyai", "added"))
 
     def test_cartesia_is_the_provider_when_none_is_kept_and_the_key_alone_is_still_the_first_of_a_kind(self):
-        self.assertEqual(self.b.call("GET", "/speech"), (200, {"provider": "cartesia", "providers": [
-            {"value": "cartesia", "title": "Cartesia", "key": False, "refused": False},
-            {"value": "assemblyai", "title": "AssemblyAI", "key": False, "refused": False}]}))
+        self.assertEqual(self.b.call("GET", "/speech"), speech_answer("cartesia"))
         self.assertNotIn("speech", self.b.call("GET", "/state")[1])
         # a Cartesia key alone, as an older board kept it, is the provider in use and starts a Cartesia session
         self.b.add_key()
@@ -1516,6 +1550,22 @@ class StandIn:
         return self.streams[-1]
 
 
+class Listed(StandIn):
+    """A provider that lists models (a new one needs only its list and open) and notes the model
+    it is opened on."""
+    name = "listed"
+    title = "Listed"
+    models = (("slow", "Slow"), ("quick", "Quick"))
+
+    def __init__(self):
+        super().__init__()
+        self.opened = []
+
+    def open(self, key, model=None):
+        self.opened.append(model)
+        return super().open(key, model)
+
+
 class Stalls(unittest.TestCase):
     """Audio that stops reaching the board: after IDLE_END the session is ended
     as a release ends it, and the words the provider had finished and not sent
@@ -2274,6 +2324,405 @@ class SettingsFile(unittest.TestCase):
         self.assertTrue(self.S._speech_forget("cartesia"))
         self.assertNotIn("speech", json.loads(self.path.read_text()))
         self.assertFalse(self.S._speech_forget("cartesia"))
+
+    # -- the model pick ----------------------------------------------------------
+
+    def test_a_pick_is_kept_beside_the_keys_owner_only_and_a_file_with_no_pick_has_no_models_field(self):
+        old = {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}}
+        self.assertEqual(self.read(old)["speech"], old)
+        self.assertEqual(self.S._speech_store()["models"], {})
+        self.S._speech_keep("assemblyai", ASSEMBLY_KEY)         # nothing picked: nothing added to the file
+        self.assertNotIn("models", json.loads(self.path.read_text())["speech"])
+        self.assertTrue(self.S._speech_pick_model("cartesia", "ink-preview"))
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        kept = json.loads(self.path.read_text())
+        self.assertEqual(kept["speech"], {"provider": "assemblyai", "refused": {}, "models": {"cartesia": "ink-preview"},
+                                          "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY}})
+        self.assertEqual((kept["values"], kept["spotify"]), ({"bgcolor": "#202020"}, {"access": "a", "refresh": "r"}))
+        self.assertFalse(self.S._speech_pick_model("cartesia", "ink-preview"))      # already the pick
+        self.assertTrue(self.S._speech_pick_model("assemblyai", "assemblyai-stt-3-7-realtime"))
+        self.assertEqual(json.loads(self.path.read_text())["speech"]["models"],
+                         {"cartesia": "ink-preview", "assemblyai": "assemblyai-stt-3-7-realtime"})
+        # a pick is no key: the answers pages get never hold the section, and the reading names the provider only
+        self.assertEqual(self.S._settings_answer(self.S._settings_file()), {"rev": 4, "values": {"bgcolor": "#202020"}})
+        self.assertEqual(self.S._speech_reading(), {"provider": "assemblyai"})
+
+    def test_a_pick_made_with_no_key_is_kept_and_the_keys_added_or_forgotten_later_leave_it(self):
+        self.read(None, with_section=False)
+        self.assertTrue(self.S._speech_pick_model("assemblyai", "assemblyai-stt-3-7-realtime-agent"))
+        self.assertEqual(json.loads(self.path.read_text())["speech"],
+                         {"provider": "", "keys": {}, "refused": {},
+                          "models": {"assemblyai": "assemblyai-stt-3-7-realtime-agent"}})
+        self.assertIsNone(self.S._speech_reading())                 # no key: speech to text is not on
+        self.S._settings = None                                     # and it reads back the same from the file
+        with self.S._settings_lock:
+            self.assertEqual(self.S._settings_file()["speech"]["models"],
+                             {"assemblyai": "assemblyai-stt-3-7-realtime-agent"})
+        self.S._speech_keep("cartesia", KEY)
+        self.assertEqual(json.loads(self.path.read_text())["speech"],
+                         {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {},
+                          "models": {"assemblyai": "assemblyai-stt-3-7-realtime-agent"}})
+        self.assertTrue(self.S._speech_forget("cartesia"))          # the last key goes, the pick stays
+        self.assertEqual(json.loads(self.path.read_text())["speech"],
+                         {"provider": "", "keys": {}, "refused": {},
+                          "models": {"assemblyai": "assemblyai-stt-3-7-realtime-agent"}})
+        self.assertFalse(self.S._speech_use("cartesia"))
+
+    def test_a_malformed_models_entry_costs_the_section_and_its_keys_nothing(self):
+        good = {"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}}
+        for models in ("text", [], 5, None, {}, {"nobody": "ink-2"}, {"cartesia": 5}, {"cartesia": None},
+                       {"cartesia": "has space"}, {"cartesia": ""}, {"cartesia": "x" * 65}, {"cartesia": "ink/2"}):
+            with self.subTest(models=models):
+                self.assertEqual(self.read({**good, "models": models})["speech"], good)
+                self.assertTrue(self.path.exists())
+        # an entry that is fine is kept beside one that is not
+        self.assertEqual(self.read({**good, "models": {"cartesia": "ink-preview", "nobody": "x", "assemblyai": 7}}
+                                   )["speech"], {**good, "models": {"cartesia": "ink-preview"}})
+        # and a value the provider no longer lists is kept as it is, in case a later release lists it again
+        kept = self.read({**good, "models": {"cartesia": "ink-retired"}})["speech"]
+        self.assertEqual(kept["models"], {"cartesia": "ink-retired"})
+        self.assertEqual(speech_to_text.model_of(speech_to_text.PROVIDERS["cartesia"], "ink-retired"), "ink-2")
+
+    def test_a_section_of_picks_alone_is_kept_with_no_provider_and_nothing_else_is_kept_without_a_key(self):
+        only = {"provider": "", "keys": {}, "refused": {}, "models": {"cartesia": "ink-preview"}}
+        self.assertEqual(self.read(only)["speech"], only)
+        self.assertIsNone(self.S._speech_reading())
+        for speech in ({"provider": "", "keys": {}, "refused": {}},
+                       {"provider": "", "keys": {}, "refused": {}, "models": {"cartesia": 5}},
+                       {"provider": "", "keys": {}, "refused": {}, "models": "ink-2"},
+                       {"provider": "", "keys": {"cartesia": KEY}, "refused": {}, "models": {"cartesia": "ink-2"}},
+                       {"provider": "nobody", "keys": {}, "refused": {}, "models": {"cartesia": "ink-2"}}):
+            with self.subTest(speech=speech):
+                self.assertNotIn("speech", self.read(speech))
+
+    def test_every_listed_value_is_a_word_the_route_takes(self):
+        for name, provider in speech_to_text.PROVIDERS.items():
+            for value, label in provider.models:
+                with self.subTest(provider=name, model=value):
+                    self.assertTrue(self.S.SPEECH_MODEL.fullmatch(value))
+                    self.assertTrue(label.strip())
+
+
+class ModelLists(unittest.TestCase):
+    """What each provider lists and the connection address it makes, with no board."""
+
+    def setUp(self):
+        patched = mock.patch.dict(os.environ)
+        patched.start()
+        self.addCleanup(patched.stop)
+        for name in ("FACILITATOR_SPEECH_CARTESIA_URL", "FACILITATOR_SPEECH_ASSEMBLYAI_URL"):
+            os.environ.pop(name, None)
+        self.cartesia = speech_to_text.PROVIDERS["cartesia"]
+        self.assembly = speech_to_text.PROVIDERS["assemblyai"]
+
+    @staticmethod
+    def query(url):
+        return urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+
+    def test_each_provider_lists_its_live_models_and_the_first_is_the_one_used_until_a_pick(self):
+        self.assertEqual(list(self.cartesia.models), CARTESIA_MODELS)
+        self.assertEqual(list(self.assembly.models), ASSEMBLY_MODELS)
+        self.assertEqual(speech_to_text.default_model(self.cartesia), "ink-2")
+        self.assertEqual(speech_to_text.default_model(self.assembly), "universal-3-6-pro")
+        # the models of another endpoint, and the older ones a provider replaced, are not listed
+        self.assertTrue({"ink-whisper", "ink-whisper-2025-06-04"}.isdisjoint(v for v, _ in self.cartesia.models))
+        self.assertTrue({"universal-streaming-english", "universal-streaming-multilingual"}.isdisjoint(
+            v for v, _ in self.assembly.models))
+
+    def test_the_connection_address_carries_the_model_for_every_model_listed(self):
+        for value, _ in CARTESIA_MODELS:
+            with self.subTest(provider="cartesia", model=value):
+                self.assertEqual(self.query(self.cartesia.socket_url(value)),
+                                 cartesia_query(value))
+                self.assertTrue(self.cartesia.socket_url(value).startswith(
+                    "wss://api.cartesia.ai/stt/turns/websocket?model=" + value + "&"))
+        for value, _ in ASSEMBLY_MODELS:
+            with self.subTest(provider="assemblyai", model=value):
+                self.assertEqual(self.query(self.assembly.socket_url(value)), assembly_query(value))
+                self.assertTrue(self.assembly.socket_url(value).startswith(
+                    "wss://streaming.assemblyai.com/v3/ws?speech_model=" + value + "&"))
+
+    def test_no_model_a_retired_one_and_another_providers_give_the_first(self):
+        for value in (None, "", "ink-retired", "INK-2", 5, "universal-3-6-pro", "ink-whisper"):
+            with self.subTest(provider="cartesia", saved=value):
+                self.assertEqual(speech_to_text.model_of(self.cartesia, value), "ink-2")
+                self.assertEqual(self.query(self.cartesia.socket_url(value)), cartesia_query("ink-2"))
+        for value in (None, "", "universal-retired", 5, "ink-2", "universal-streaming-english"):
+            with self.subTest(provider="assemblyai", saved=value):
+                self.assertEqual(speech_to_text.model_of(self.assembly, value), "universal-3-6-pro")
+                self.assertEqual(self.query(self.assembly.socket_url(value)), assembly_query("universal-3-6-pro"))
+        self.assertEqual(self.query(self.cartesia.socket_url()), cartesia_query("ink-2"))
+        self.assertEqual(self.query(self.assembly.socket_url()), assembly_query("universal-3-6-pro"))
+        # a listed one is kept as it is
+        for value, _ in CARTESIA_MODELS:
+            self.assertEqual(speech_to_text.model_of(self.cartesia, value), value)
+        for value, _ in ASSEMBLY_MODELS:
+            self.assertEqual(speech_to_text.model_of(self.assembly, value), value)
+
+    def test_a_provider_that_lists_no_model_has_none_and_is_opened_as_before(self):
+        self.assertIsNone(speech_to_text.default_model(StandIn()))
+        self.assertIsNone(speech_to_text.model_of(StandIn(), "anything"))
+
+    def test_a_provider_with_only_its_models_and_open_is_run_on_the_model_a_session_names(self):
+        notes = Notes()
+        provider, plain = Listed(), StandIn()
+
+        async def go():
+            sessions = speech_to_text.Sessions(notes.note, notes.refused, most=4, idle=100, reap_every=0.1)
+            ids = [sessions.start(provider, KEY, "m1", model="quick")[0],
+                   sessions.start(provider, KEY, "m2")[0],                      # none named: the first listed
+                   sessions.start(provider, KEY, "m3", model="retired")[0],     # not listed: the first listed
+                   sessions.start(plain, KEY, "m1")[0]]                         # lists none: opened as before
+            await sessions.close_all()
+            return ids
+        ids = asyncio.run(asyncio.wait_for(go(), 20))
+        self.assertTrue(all(ids))
+        self.assertEqual(provider.opened, ["quick", "slow", "slow"])
+        self.assertEqual(len(plain.streams), 1)
+        starts = [(box, fields.get("model")) for _, kind, box, fields in notes.lines if kind == "speechstart"]
+        self.assertEqual(starts, [("m1", "quick"), ("m2", "slow"), ("m3", "slow"), ("m1", None)])
+
+
+class Models(Helpers):
+    """What the tests of a pick on the scratch board share."""
+
+    def listen_once(self, fake):
+        """A session that hears one piece and is released: the stand-in's record of its connection."""
+        sid = self.start()
+        self.assertEqual(self.piece(sid, 0, tone(0))[0], 200)
+        self.assertTrue(self.heard(PIECE, fake))
+        self.end(sid, 1)
+        return fake.sessions[-1]
+
+    def pick(self, provider, model):
+        return self.b.call("POST", "/speech/model", json.dumps({"provider": provider, "model": model}))
+
+
+class ModelPick(Models, unittest.TestCase):
+    """The model pick on the scratch board, with both stand-ins."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.b = Board({"FACILITATOR_SPEECH_IDLE_END": IDLE})
+        cls.b.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        said = cls.b.stop()
+        log = cls.b.log()
+        cls.b.remove()
+        for key in (KEY, ASSEMBLY_KEY):
+            assert key.encode() not in said, "the board wrote a key to stderr"
+            assert key not in log, "the board wrote a key to its log"
+
+    def setUp(self):
+        self.b.fake.reset()
+        self.b.fake.key = KEY
+        self.b.assembly.reset()
+        self.b.assembly.key = ASSEMBLY_KEY
+        for provider in ("cartesia", "assemblyai"):
+            self.assertEqual(self.b.remove_key(provider), (200, {"ok": True}))
+        # every test starts with each provider on its first model, as picked
+        self.assertEqual(self.pick("cartesia", "ink-2"), (200, {"ok": True}))
+        self.assertEqual(self.pick("assemblyai", "universal-3-6-pro"), (200, {"ok": True}))
+
+    def heard(self, count, fake=None):
+        return super().heard(count, fake or self.b.fake)
+
+    def test_the_listing_gives_each_providers_models_and_the_one_picked(self):
+        self.assertEqual(self.b.call("GET", "/speech"), speech_answer("cartesia"))
+        self.assertEqual(self.pick("cartesia", "ink-preview"), (200, {"ok": True}))
+        self.assertEqual(self.b.call("GET", "/speech"), speech_answer("cartesia", picks={"cartesia": "ink-preview"}))
+        for value, _ in ASSEMBLY_MODELS:
+            with self.subTest(model=value):
+                self.assertEqual(self.pick("assemblyai", value), (200, {"ok": True}))
+                self.assertEqual(self.b.call("GET", "/speech"),
+                                 speech_answer("cartesia", picks={"cartesia": "ink-preview", "assemblyai": value}))
+
+    def test_the_list_follows_the_provider_so_a_page_that_switches_provider_shows_the_other_list(self):
+        self.b.add_key()
+        self.b.add_key(ASSEMBLY_KEY, "assemblyai")
+        self.assertEqual(self.b.use("cartesia"), (200, {"ok": True}))
+        rows = {row["value"]: row for row in self.b.call("GET", "/speech")[1]["providers"]}
+        self.assertEqual([m["value"] for m in rows["cartesia"]["models"]], ["ink-2", "ink-preview"])
+        self.assertEqual([m["value"] for m in rows["assemblyai"]["models"]],
+                         ["universal-3-6-pro", "assemblyai-stt-3-7-realtime-agent", "assemblyai-stt-3-7-realtime"])
+        self.assertTrue(set(rows["cartesia"]["models"][0]) == {"value", "name"})
+
+    def test_a_pick_is_kept_per_provider_with_no_key_is_no_secret_and_leaves_speech_to_text_as_it_was(self):
+        self.assertEqual(self.pick("assemblyai", "assemblyai-stt-3-7-realtime-agent"), (200, {"ok": True}))
+        path = self.b.board.data / "settings.json"
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(self.b.settings()["speech"],
+                         {"provider": "", "keys": {}, "refused": {},
+                          "models": {"cartesia": "ink-2", "assemblyai": "assemblyai-stt-3-7-realtime-agent"}})
+        # no key kept, so speech to text is not on, and nothing starts
+        self.assertNotIn("speech", self.b.call("GET", "/state")[1])
+        self.assertNotIn("speech", self.b.call("GET", "/m/state")[1])
+        self.assertEqual(self.b.call("POST", "/speech/start?box=m1"), (409, {"kind": "no-key"}))
+        status, said = self.b.call("GET", "/speech")
+        self.assertEqual((status, said["provider"]), (200, "cartesia"))
+        self.assertEqual([(row["value"], row["key"], row["model"]) for row in said["providers"]],
+                         [("cartesia", False, "ink-2"), ("assemblyai", False, "assemblyai-stt-3-7-realtime-agent")])
+        # the keys added after it, and removed, leave it where it is
+        self.b.add_key(ASSEMBLY_KEY, "assemblyai")
+        self.assertEqual(self.b.settings()["speech"]["models"]["assemblyai"], "assemblyai-stt-3-7-realtime-agent")
+        self.assertEqual(self.b.remove_key("assemblyai"), (200, {"ok": True}))
+        self.assertEqual(self.b.settings()["speech"]["models"]["assemblyai"], "assemblyai-stt-3-7-realtime-agent")
+        self.assertEqual(self.b.call("GET", "/speech")[1]["providers"][1]["model"], "assemblyai-stt-3-7-realtime-agent")
+        # the log names the change and the model, and a pick already made logs nothing more
+        line = self.b.lines("speechkey")[-1]
+        self.assertEqual((line["provider"], line["change"]), ("assemblyai", "removed"))
+        lines = [l for l in self.b.lines("speechkey") if l["change"] == "model"]
+        self.assertEqual((lines[-1]["provider"], lines[-1]["model"]), ("assemblyai", "assemblyai-stt-3-7-realtime-agent"))
+        before = len(self.b.lines("speechkey"))
+        self.assertEqual(self.pick("assemblyai", "assemblyai-stt-3-7-realtime-agent"), (200, {"ok": True}))
+        self.assertEqual(len(self.b.lines("speechkey")), before)
+
+    def test_a_pick_the_list_lacks_an_unknown_provider_and_any_other_body_are_refused_and_save_nothing(self):
+        before = self.b.settings()
+        bodies = (b"", b"not json", b"[]", b"null", json.dumps({"provider": "cartesia"}).encode(),
+                  json.dumps({"model": "ink-2"}).encode(),
+                  json.dumps({"provider": "cartesia", "model": "ink-preview", "key": "x"}).encode(),
+                  json.dumps({"provider": "nobody", "model": "ink-2"}).encode(),
+                  json.dumps({"provider": 5, "model": "ink-2"}).encode(),
+                  json.dumps({"provider": None, "model": "ink-2"}).encode(),
+                  json.dumps({"provider": "cartesia", "model": 5}).encode(),
+                  json.dumps({"provider": "cartesia", "model": None}).encode(),
+                  json.dumps({"provider": "cartesia", "model": ""}).encode(),
+                  json.dumps({"provider": "cartesia", "model": "INK-2"}).encode(),
+                  json.dumps({"provider": "cartesia", "model": "universal-3-6-pro"}).encode(),     # the other's
+                  json.dumps({"provider": "assemblyai", "model": "ink-preview"}).encode(),
+                  json.dumps({"provider": "cartesia", "model": "ink-whisper"}).encode(),           # left out
+                  json.dumps({"provider": "assemblyai", "model": "universal-streaming-english"}).encode())
+        for body in bodies:
+            with self.subTest(body=body):
+                self.assertEqual(self.b.call("POST", "/speech/model", body)[0], 400)
+        self.assertEqual(self.b.call("POST", "/speech/model", b"x" * 4097), (413, {"error": "body too large"}))
+        self.assertEqual(self.b.settings(), before)
+        self.assertEqual(self.b.call("GET", "/speech"), speech_answer("cartesia"))
+
+    def test_the_picked_model_reaches_cartesias_connection_address(self):
+        self.b.add_key()
+        for value, _ in CARTESIA_MODELS:
+            with self.subTest(model=value):
+                self.assertEqual(self.pick("cartesia", value), (200, {"ok": True}))
+                record = self.listen_once(self.b.fake)
+                self.assertTrue(record["key_ok"])
+                self.assertEqual(record["query"], cartesia_query(value))
+                self.assertEqual(self.b.lines("speechstart")[-1]["model"], value)
+        self.assertEqual(self.b.assembly.sessions, [])
+
+    def test_the_picked_model_reaches_assemblyais_connection_address_for_each_of_its_three(self):
+        self.b.add_key(ASSEMBLY_KEY, "assemblyai")
+        for value, _ in ASSEMBLY_MODELS:
+            with self.subTest(model=value):
+                self.assertEqual(self.pick("assemblyai", value), (200, {"ok": True}))
+                record = self.listen_once(self.b.assembly)
+                self.assertTrue(record["key_ok"])
+                self.assertEqual(record["query"], assembly_query(value))
+                self.assertEqual(self.b.lines("speechstart")[-1]["model"], value)
+        self.assertEqual(self.b.fake.sessions, [])
+
+    def test_one_providers_pick_never_reaches_the_other(self):
+        self.b.add_key()
+        self.b.add_key(ASSEMBLY_KEY, "assemblyai")
+        self.pick("cartesia", "ink-preview")
+        self.pick("assemblyai", "assemblyai-stt-3-7-realtime")
+        self.assertEqual(self.b.use("cartesia"), (200, {"ok": True}))
+        self.assertEqual(self.listen_once(self.b.fake)["query"], cartesia_query("ink-preview"))
+        self.assertEqual(self.b.assembly.sessions, [])
+        self.assertEqual(self.b.use("assemblyai"), (200, {"ok": True}))
+        self.assertEqual(self.listen_once(self.b.assembly)["query"], assembly_query("assemblyai-stt-3-7-realtime"))
+        # a pick for the one not in use changes the one in use for nothing
+        self.pick("cartesia", "ink-2")
+        self.assertEqual(self.listen_once(self.b.assembly)["query"], assembly_query("assemblyai-stt-3-7-realtime"))
+        self.assertEqual(len(self.b.fake.sessions), 1)
+        self.assertEqual(self.b.settings()["speech"]["keys"], {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY})
+
+    def test_a_session_already_open_goes_on_with_the_model_it_began_with(self):
+        self.b.add_key()
+        sid = self.start()
+        self.piece(sid, 0, tone(0))
+        self.assertTrue(self.heard(PIECE))
+        self.assertEqual(self.pick("cartesia", "ink-preview"), (200, {"ok": True}))
+        self.assertEqual(self.piece(sid, 1, tone(1))[0], 200)
+        self.end(sid, 2)
+        self.assertEqual([s["query"]["model"] for s in self.b.fake.sessions], [["ink-2"]])
+        self.assertEqual(self.listen_once(self.b.fake)["query"], cartesia_query("ink-preview"))
+
+    def test_the_phones_signed_in_door_lists_and_saves_a_pick_and_the_door_without_a_sign_in_does_not(self):
+        cookie = self.b.sign_in_the_phone()
+        status, said = self.b.phone("GET", "/speech", cookie=cookie)
+        self.assertEqual((status, [m["value"] for m in said["providers"][0]["models"]]), (200, ["ink-2", "ink-preview"]))
+        body = json.dumps({"provider": "cartesia", "model": "ink-preview"})
+        self.assertEqual(self.b.phone("POST", "/speech/model", body, cookie=cookie), (200, {"ok": True}))
+        self.assertEqual(self.b.settings()["speech"]["models"]["cartesia"], "ink-preview")
+        self.assertEqual(self.b.phone("GET", "/speech", cookie=cookie)[1]["providers"][0]["model"], "ink-preview")
+        before = self.b.settings()
+        status, _ = self.b.phone("POST", "/speech/model", json.dumps({"provider": "cartesia", "model": "ink-2"}))
+        self.assertEqual(status, 401)
+        self.assertEqual(self.b.settings(), before)
+
+    def test_a_page_on_this_mac_names_its_own_origin_to_pick_a_model(self):
+        body = json.dumps({"provider": "cartesia", "model": "ink-preview"})
+        self.assertEqual(self.b.call("POST", "/speech/model", body, headers={"Sec-Fetch-Site": "same-origin"}),
+                         (403, {"error": "origin refused"}))
+        other = {"Origin": "http://127.0.0.1:9", "Sec-Fetch-Site": "same-site"}
+        self.assertEqual(self.b.call("POST", "/speech/model", body, headers=other)[0], 403)
+        self.assertEqual(self.b.settings()["speech"]["models"]["cartesia"], "ink-2")
+
+
+class OlderFiles(Models, unittest.TestCase):
+    """A board started on a settings.json that is already written: one an older release wrote (a key and
+    no model), and one naming a model its provider no longer lists. The file is written before the board starts."""
+
+    def board(self, speech):
+        b = Board({"FACILITATOR_SPEECH_IDLE_END": IDLE})
+        self.path = b.board.data / "settings.json"
+        self.path.write_text(json.dumps({"rev": 3, "values": {}, "spotify": {}, "speech": speech}, indent=1))
+        self.path.chmod(0o600)
+        b.start()
+        self.b = b
+        self.addCleanup(self.finish, b)
+        return b
+
+    def finish(self, b):
+        said = b.stop()
+        log = b.log()
+        b.remove()
+        for key in (KEY, ASSEMBLY_KEY):
+            assert key.encode() not in said, "the board wrote a key to stderr"
+            assert key not in log, "the board wrote a key to its log"
+
+    def test_an_older_install_with_a_cartesia_key_and_no_model_saved_listens_on_the_first_model(self):
+        b = self.board({"provider": "cartesia", "keys": {"cartesia": KEY}, "refused": {}})
+        before = self.path.read_bytes()
+        self.assertEqual(b.call("GET", "/speech"), speech_answer("cartesia", keys=("cartesia",)))
+        self.assertEqual(b.call("GET", "/state")[1]["speech"], {"provider": "cartesia"})
+        self.assertEqual(self.listen_once(b.fake)["query"], cartesia_query("ink-2"))
+        self.assertEqual(self.path.read_bytes(), before)      # the file is as it was: nothing added for a model
+
+    def test_an_older_install_with_an_assemblyai_key_and_no_model_saved_listens_on_the_first_model(self):
+        b = self.board({"provider": "assemblyai", "keys": {"assemblyai": ASSEMBLY_KEY}, "refused": {}})
+        before = self.path.read_bytes()
+        self.assertEqual(b.call("GET", "/speech"), speech_answer("assemblyai", keys=("assemblyai",)))
+        self.assertEqual(self.listen_once(b.assembly)["query"], assembly_query("universal-3-6-pro"))
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_a_saved_model_its_provider_no_longer_lists_reads_as_the_first_and_connects_with_it(self):
+        b = self.board({"provider": "cartesia", "keys": {"cartesia": KEY, "assemblyai": ASSEMBLY_KEY}, "refused": {},
+                        "models": {"cartesia": "ink-retired", "assemblyai": "universal-retired"}})
+        self.assertEqual(b.call("GET", "/speech"), speech_answer("cartesia", keys=("cartesia", "assemblyai")))
+        self.assertEqual(self.listen_once(b.fake)["query"], cartesia_query("ink-2"))
+        self.assertEqual(b.use("assemblyai"), (200, {"ok": True}))
+        self.assertEqual(self.listen_once(b.assembly)["query"], assembly_query("universal-3-6-pro"))
+        # the retired values are still in the file, and a pick made now replaces only its own provider's
+        self.assertEqual(b.settings()["speech"]["models"], {"cartesia": "ink-retired", "assemblyai": "universal-retired"})
+        self.assertEqual(self.pick("assemblyai", "assemblyai-stt-3-7-realtime"), (200, {"ok": True}))
+        self.assertEqual(b.settings()["speech"]["models"],
+                         {"cartesia": "ink-retired", "assemblyai": "assemblyai-stt-3-7-realtime"})
+        self.assertEqual(b.call("GET", "/speech")[1]["providers"][0]["model"], "ink-2")
 
 
 if __name__ == "__main__":

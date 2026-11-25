@@ -3820,7 +3820,12 @@ function pickingParts(helpText: string) {
   const shown: any[] = [];
   let choose: any = null;
   parts.pick = (fn: any) => { choose = fn; return { show: (entries: any, value: any) => shown.push([entries, value]), close() {} }; };
-  return { parts, shown, choose: (value: string) => choose(value) };
+  // the choice of the provider's model under it, the same stand-in, and its row
+  const shownModels: any[] = [];
+  let chooseModel: any = null;
+  parts.pickModel = (fn: any) => { chooseModel = fn; return { show: (entries: any, value: any) => shownModels.push([entries, value]), close() {} }; };
+  parts.modelRow = { hidden: false };
+  return { parts, shown, choose: (value: string) => choose(value), shownModels, chooseModel: (value: string) => chooseModel(value) };
 }
 
 test("the Settings item chooses the provider, keeps each provider's key apart and shows each its own words", async () => {
@@ -3906,6 +3911,135 @@ test("the Settings item chooses the provider, keeps each provider's key apart an
   assert.equal(kept.assemblyai, false);
 });
 
+// the choice of model under the provider's: each provider's own list, whatever the board answers
+const MODEL_LISTS: Record<string, { value: string; name: string }[]> = {
+  cartesia: [{ value: "ink-2", name: "Ink 2" }, { value: "ink-preview", name: "Ink Preview" }],
+  assemblyai: [{ value: "universal-3-6-pro", name: "Universal-3.6 Pro Realtime" },
+    { value: "assemblyai-stt-3-7-realtime-agent", name: "AssemblyAI-STT-3.7-Realtime-Agent" },
+    { value: "assemblyai-stt-3-7-realtime", name: "AssemblyAI-STT-3.7-Realtime" }],
+};
+
+function modelBoard(options: { models?: boolean } = {}) {
+  const board = {
+    using: "cartesia", picked: { cartesia: "ink-2", assemblyai: "universal-3-6-pro" } as Record<string, string>,
+    kept: { cartesia: true, assemblyai: false } as Record<string, boolean>,
+    refuse: false, down: false, reads: 0, asked: [] as { url: string; body: any }[],
+  };
+  const fetch = async (url: string, init?: any) => {
+    board.asked.push({ url, body: init && init.body && JSON.parse(init.body) });
+    if (url === "/speech") {
+      board.reads++;
+      return { ok: true, json: async () => ({ provider: board.using, providers: ["cartesia", "assemblyai"].map(value => ({
+        value, title: value === "cartesia" ? "Cartesia" : "AssemblyAI", key: board.kept[value], refused: false,
+        ...(options.models === false ? {} : { model: board.picked[value], models: MODEL_LISTS[value] }) })) }) } as any;
+    }
+    const body = JSON.parse(init.body);
+    if (board.down) throw new Error("offline");
+    if (url === "/speech/model" && !board.refuse) board.picked[body.provider] = body.model;
+    if (url === "/speech/provider") board.using = body.provider;
+    return { ok: !board.refuse, status: board.refuse ? 400 : 200, json: async () => ({ ok: !board.refuse }) } as any;
+  };
+  const posts = () => board.asked.filter(a => a.url !== "/speech").map(a => a.url + " " + JSON.stringify(a.body));
+  return { board, fetch, posts };
+}
+
+test("the Settings item lists the model choice from the board's own list for the provider shown, and the list changes with the provider", async () => {
+  const { board, fetch, posts } = modelBoard();
+  const { parts, shown, choose, shownModels } = pickingParts("Your voice goes through your Mac to Cartesia.");
+  const item = D.settings(parts, { fetch });
+  await item.read();
+  // Cartesia in use: its two models, the first picked, and the row there
+  assert.deepEqual(shownModels.at(-1), [MODEL_LISTS.cartesia, "ink-2"]);
+  assert.equal(parts.modelRow.hidden, false);
+  // AssemblyAI chosen in the provider's choice, with no key kept: its three, the first picked, and nothing posted
+  choose("assemblyai");
+  assert.deepEqual(shownModels.at(-1), [MODEL_LISTS.assemblyai, "universal-3-6-pro"]);
+  assert.deepEqual(posts(), []);
+  // and back (Cartesia has its key kept, so the board is told and read)
+  choose("cartesia");
+  assert.deepEqual(shownModels.at(-1), [MODEL_LISTS.cartesia, "ink-2"]);
+  await settle();
+  // a board that picked another model for the provider shows that one
+  board.picked.assemblyai = "assemblyai-stt-3-7-realtime";
+  await item.read();
+  choose("assemblyai");
+  assert.deepEqual(shownModels.at(-1), [MODEL_LISTS.assemblyai, "assemblyai-stt-3-7-realtime"]);
+});
+
+test("a model chosen is sent to the board for the provider shown, with or without a key, and each provider's pick is kept apart on the page", async () => {
+  const { board, fetch, posts } = modelBoard();
+  const { parts, shownModels, choose, chooseModel } = pickingParts("");
+  const item = D.settings(parts, { fetch });
+  await item.read();
+  const reads = board.reads;
+  // AssemblyAI shown with no key kept: the pick is posted and kept all the same, and the board is not read again
+  choose("assemblyai");
+  chooseModel("assemblyai-stt-3-7-realtime-agent");
+  await settle();
+  assert.deepEqual(posts(), ['/speech/model {"provider":"assemblyai","model":"assemblyai-stt-3-7-realtime-agent"}']);
+  assert.equal(board.picked.assemblyai, "assemblyai-stt-3-7-realtime-agent");
+  assert.equal(board.reads, reads, "a pick is not followed by a read, which would put back the provider in use over the one shown");
+  // Cartesia's pick is its own, and AssemblyAI's is still the one chosen when it is shown again
+  choose("cartesia");
+  assert.deepEqual(shownModels.at(-1), [MODEL_LISTS.cartesia, "ink-2"]);
+  chooseModel("ink-preview");
+  await settle();
+  assert.equal(posts().at(-1), '/speech/model {"provider":"cartesia","model":"ink-preview"}');
+  assert.deepEqual(board.picked, { cartesia: "ink-preview", assemblyai: "assemblyai-stt-3-7-realtime-agent" });
+  choose("assemblyai");
+  assert.deepEqual(shownModels.at(-1), [MODEL_LISTS.assemblyai, "assemblyai-stt-3-7-realtime-agent"]);
+  choose("cartesia");
+  assert.deepEqual(shownModels.at(-1), [MODEL_LISTS.cartesia, "ink-preview"]);
+  await settle();
+  // read again, the board's own pick is what is shown
+  await item.read();
+  assert.deepEqual(shownModels.at(-1), [MODEL_LISTS.cartesia, "ink-preview"]);
+});
+
+test("a model the board does not take, or that it cannot be asked about, is put back", async () => {
+  const { board, fetch } = modelBoard();
+  const { parts, shownModels, chooseModel } = pickingParts("");
+  const item = D.settings(parts, { fetch });
+  await item.read();
+  board.refuse = true;
+  chooseModel("ink-preview");
+  await settle();
+  assert.equal(board.picked.cartesia, "ink-2");
+  assert.deepEqual(shownModels.at(-1), [MODEL_LISTS.cartesia, "ink-2"], "the choice shows the model the board kept");
+  board.refuse = false;
+  board.down = true;
+  chooseModel("ink-preview");
+  await settle();
+  assert.deepEqual(shownModels.at(-1), [MODEL_LISTS.cartesia, "ink-2"], "and the same when the board could not be reached");
+  board.down = false;
+  chooseModel("ink-preview");
+  await settle();
+  assert.equal(board.picked.cartesia, "ink-preview");
+  await item.read();
+  assert.deepEqual(shownModels.at(-1), [MODEL_LISTS.cartesia, "ink-preview"]);
+});
+
+test("a board that lists no models for the provider shown has the model row put away, and shows it again when it does", async () => {
+  const old = modelBoard({ models: false });
+  const { parts, shownModels } = pickingParts("");
+  const item = D.settings(parts, { fetch: old.fetch });
+  await item.read();
+  assert.equal(parts.modelRow.hidden, true);
+  assert.deepEqual(shownModels.at(-1)![0], []);
+  // a board that lists them (the page on a newer board) shows the row
+  const current = modelBoard();
+  const again = pickingParts("");
+  await D.settings(again.parts, { fetch: current.fetch }).read();
+  assert.equal(again.parts.modelRow.hidden, false);
+  assert.deepEqual(again.shownModels.at(-1), [MODEL_LISTS.cartesia, "ink-2"]);
+  // a page laid out with no model row at all (an older page) works as it did
+  const bare = pickingParts("");
+  delete bare.parts.pickModel;
+  delete bare.parts.modelRow;
+  await D.settings(bare.parts, { fetch: current.fetch }).read();
+  assert.deepEqual(bare.shownModels, []);
+});
+
 // ---- the pages ------------------------------------------------------------------------
 
 test("both pages arm the holds from the board's reading alone, and lay out the same Settings item", () => {
@@ -3952,6 +4086,39 @@ test("both pages lay the choice of provider above the key's field and hand the r
     // the script hands Dictation.settings the item's help line and builds the choice with settingsPick
     assert.match(page, /help: document\.querySelector\("\.setspeech \.sethelp"\),\s*pick: choose => settingsPick\(document\.getElementById\("setspeechprov"\), \{ choose \}\),/, name);
   }
+});
+
+test("both pages lay the choice of model directly under the choice of provider, made the same way, and the board's hidden row stays away", () => {
+  const mac = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
+  const phone = fs.readFileSync(path.join(ROOT, "m.html"), "utf8");
+  const css = fs.readFileSync(path.join(ROOT, "card-tokens.css"), "utf8");
+  for (const [name, page] of [["mac", mac], ["phone", phone]] as const) {
+    const service = page.indexOf('<div class="setrow setpickrow">\n', page.indexOf('id="setcurses"'));
+    const model = page.indexOf('<div class="setrow setpickrow" id="setspeechmodelrow">');
+    const key = page.indexOf('<div class="setrow setspeech">');
+    assert.ok(service > 0 && service < model && model < key, name + ": the model row is between the service row and the key's");
+    // nothing sits between the two rows
+    assert.match(page.slice(service, model), /^<div class="setrow setpickrow">\n\s*<div class="setlabel" id="setspeechprovlabel"><span>Speech to text service<\/span><\/div>\n\s*<button [^>]*><\/button>\n\s*<\/div>\n\s*$/, name);
+    const row = page.slice(model, key);
+    assert.match(row, /^<div class="setrow setpickrow" id="setspeechmodelrow">\n\s*<div class="setlabel" id="setspeechmodellabel"><span>Speech to text model<\/span><\/div>\n\s*<button type="button" id="setspeechmodel" class="setfield setpick" aria-labelledby="setspeechmodellabel setspeechmodelname"><\/button>\n\s*<\/div>\n\s*$/, name);
+    // the same classes as the service's row and button, so the two are the same size, alignment and style
+    const classes = (html: string) => [...html.matchAll(/class="([^"]+)"/g)].map(m => m[1]).filter(c => /^set(row|field)/.test(c));
+    assert.deepEqual(classes(row), classes(page.slice(service, model)), name + ": the classes are the service row's");
+    // the editor section holds both
+    const editor = page.indexOf('data-section="editor"'), agents = page.indexOf('data-section="agents"');
+    assert.ok(editor < model && model < agents, name);
+    // the script builds it with settingsPick, as the service's, and hands its row to Dictation.settings
+    assert.match(page, /pick: choose => settingsPick\(document\.getElementById\("setspeechprov"\), \{ choose \}\),\s*pickModel: choose => settingsPick\(document\.getElementById\("setspeechmodel"\), \{ choose \}\),\s*modelRow: document\.getElementById\("setspeechmodelrow"\),/, name);
+    // no model is named on a page: the list is the board's
+    for (const word of ["ink-2", "ink-preview", "universal-3-6-pro", "stt-3-7-realtime"]) assert.ok(!page.includes(word), name + ": " + word);
+  }
+  assert.ok(css.includes(".sp-page .sp-box > .setrow.setpickrow[hidden]{display:none}"), "a row put away stays away");
+  // the models' names are long (up to 33 characters): the words keep room beside a field, and a name wraps inside
+  // its field, in the wide layout and in the narrow one, where a name cut short would lose the word that tells
+  // AssemblyAI-STT-3.7-Realtime-Agent from AssemblyAI-STT-3.7-Realtime
+  assert.ok(css.includes(".sp-page:not([data-narrow]) .sp-box:has(> .setpickrow){display:grid; grid-template-columns:minmax(140px, 1fr) auto;"), "the words keep their room");
+  assert.ok(css.includes(".setpickname{grid-area:1 / 1; visibility:hidden; white-space:normal; overflow-wrap:break-word}"), "a long name wraps");
+  assert.ok(css.includes(".setpicknames{display:grid; align-items:center}"), "and stands in the middle of its field");
 });
 
 test("the record button is the paperclip faded out and the microphone faded in at its place, on both pages, and nothing else moves", () => {
