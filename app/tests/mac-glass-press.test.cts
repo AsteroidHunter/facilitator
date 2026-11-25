@@ -21,7 +21,7 @@ function fixture(html: string, isPhone = false) {
       addEventListener(type, fn) { (events[type] ||= []).push(fn); },
       fire(type, e = {}) { for (const fn of events[type] || []) fn(e); } };
   };
-  // the pieces of glass the page's press script walks: the Mac's bar has the magnifier before the speaker
+  // the pieces of glass the page's press script walks: the Mac's bar has the search bar before the speaker
   // and the bug between the speaker and the squid
   const ids = isPhone ? ["homeico", "projpill", "chimebtn", "setbtn"]
     : ["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"];
@@ -134,6 +134,30 @@ test("the pill grows by the circles' few pixels, not by the same 6% of a wider b
   assert.equal(pill.values.transform, "scale(var(--press-x, 1.06), 1.06)");
   assert.equal(pill.values.transition, undefined, "the pill's rise and fall are the circles' own");
   assert.ok(pill.order > shared.order && specificity(pill.selector).join() === specificity(shared.selector).join());
+});
+
+test("the search bar presses as its own glass and grows by the circles' few pixels, at every width it is drawn", () => {
+  const circle = 32 * 0.06;
+  const f = fixture(mac), bar = f.buttons[2];   // the bar's order is house, pill, search bar
+  bar.fire("pointerdown", { button: 2 }); assert.equal(pressed(bar), false, "a secondary click presses it");
+  bar.fire("pointerdown", { button: 0 }); assert.equal(pressed(bar), true);
+  bar.fire("pointerup"); f.fire("pointerup"); f.tick(119); assert.equal(pressed(bar), true, "a quick click shows no press");
+  f.tick(1); assert.equal(pressed(bar), false);
+  // 227px is the bar's own width, 53px the least it narrows to, and the rest the widths between
+  for (const width of [53, 99, 143.5, 203.5, 227]) {
+    const g = fixture(mac), narrow = g.buttons[2];
+    narrow.offsetWidth = width;
+    narrow.fire("pointerdown", { button: 0 });
+    const across = Number(narrow.props["--press-x"]);
+    assert.ok(Math.abs(width * (across - 1) - circle) < 1e-9, width + "px wide grows " + width * (across - 1) + "px");
+  }
+  const all = rules(mac);
+  const shared = all.find(r => r.selector.includes("#searchbtn") && r.selector.includes("#homeico") && r.selector.includes(".pressed"));
+  const search = all.find(r => r.selector === "body.focus #searchbtn.pressed");
+  assert.ok(shared && search, "the search bar takes the circles' press rule and one rule for its grow");
+  assert.equal(search.values.transform, "scale(var(--press-x, 1.06), 1.06)");
+  assert.equal(search.values.transition, undefined, "the search bar's rise and fall are the circles' own");
+  assert.ok(search.order > shared.order && specificity(search.selector).join() === specificity(shared.selector).join());
 });
 
 test("PWA: the capsule grows by the round buttons' few pixels, with its own face and timing as they were", () => {

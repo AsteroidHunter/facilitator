@@ -232,9 +232,9 @@ test("the feature tour on today's board", { timeout: 600000 }, async () => {
       return { pageView: true, backToBoard: board.url() };
     });
 
-    // card search (v0.2.453): the magnifier opens the panel once the index is built,
+    // card search (v0.2.453): the search bar opens the panel once the index is built,
     // the words find the card, Enter opens it, and Escape puts the panel away
-    await item("card search: the magnifier, a card found, Enter and Escape", async () => {
+    await item("card search: the search bar, a card found, Enter and Escape", async () => {
       const ready = await h.waitFor(() => h.api(info, "GET", "/search/status"), s => s && s.ready === true, 20000);
       const alpha = (await h.api(info, "GET", "/state")).boxes.find(b => b.title === "Alpha standing card");
       await board.locator("#searchbtn").click();

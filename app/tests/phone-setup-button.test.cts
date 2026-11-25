@@ -134,7 +134,7 @@ test("the app's bridge gives the page the call, answered by the app for the boar
 
 test("the bar's button is the board's glass circle between the bug and the squid, hidden until the page finds the app", () => {
   const order = ["searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"].map(id => BAR.indexOf('id="' + id + '"'));
-  assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), "the bar's order is not magnifier, speaker, bug, phone, squid");
+  assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), "the bar's order is not search bar, speaker, bug, phone, squid");
   const tag = BAR.slice(order[3], BAR.indexOf("</button>", order[3]));
   assert.match(tag, /^id="phonebtn" class="qn-glass" type="button" hidden aria-label="Set up your phone" data-tip="Set Up Your Phone">/);
   // drawn as the bar draws its marks: 15px on the 24 unit box, 2 units of stroke, round ends; Lucide's phone
@@ -147,7 +147,7 @@ test("the bar's button is the board's glass circle between the bug and the squid
   assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn\) svg\{display:block; flex:none\}/);
   assert.match(SHEET, /body\.focus :is\(#homeico, #searchbtn, #chimebtn, #feedbackbtn, #phonebtn, #setbtn, #projpill\)\.pressed\{transform:scale\(1\.06\)/);
   assert.ok(BOARD.includes('for (const btn of ["homeico", "projpill", "searchbtn", "chimebtn", "feedbackbtn", "phonebtn", "setbtn"]'));
-  // the spacing: the bar's 8px and 3px more before it, as before the speaker, the bug and the squid; the magnifier alone starts the run
+  // the spacing: the bar's 8px and 3px more before it, as before the speaker, the bug and the squid; the search bar alone starts the run
   assert.match(SHEET, /body\.focus \.bar :is\(#chimebtn, #feedbackbtn, #phonebtn, #setbtn\)\{margin-left:3px\}/);
   assert.match(SHEET, /body\.focus \.bar #searchbtn\{margin-left:auto\}/);
   assert.doesNotMatch(SHEET, /#phonebtn\{[^}]*margin-left:auto/, "the phone button pushes the run");

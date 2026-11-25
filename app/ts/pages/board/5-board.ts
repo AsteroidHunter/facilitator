@@ -1001,7 +1001,7 @@ function glassPress(el: HTMLElement){
   const glass = {
     press(){
       clearTimeout(timer); since = performance.now();
-      el.style.setProperty("--press-x", String(1 + GLASS_GROW / el.offsetWidth));   // only the pill's rule reads it
+      el.style.setProperty("--press-x", String(1 + GLASS_GROW / el.offsetWidth));   // only the pill's and the search bar's rules read it
       el.classList.add("pressed");
     },
     release(){
@@ -11944,12 +11944,12 @@ if (graphBtn){
 }
 
 // ---- the search ------------------------------------------------------------------
-// the magnifier in the bar opens a search over every card, macOS Spotlight's
+// the search bar in the top bar opens a search over every card, macOS Spotlight's
 // panel in the board's glass. the field takes the keys at once, and the cards
 // that match come in under it as the words are typed (cardSearch in
 // card-logic.js), a group for each project, the first card picked. the arrows
 // move the pick, and Enter or a click opens that card the way a click on its
-// ticket does, in its own project. Escape, a press outside or the magnifier
+// ticket does, in its own project. Escape, a press outside or the search bar
 // again shuts it. while it is open the keys are its own and the board's wait,
 // as they do for the folder picker. what was typed stays, so opened again it
 // searches the same words, picked whole so that typing replaces them
@@ -11960,8 +11960,8 @@ const searchList = document.getElementById("searchlist")!;
 let searchOpen = false;
 let searchDrawn: Pick<CardSearchState, "rows" | "phase" | "note"> | null = null;   // the answer the list was last built from
 // what held the focus before the search opened, which Escape gives it back to,
-// as Spotlight goes back to where you were. a press on the magnifier is heard
-// before it moves the focus onto the magnifier, and counts for a moment
+// as Spotlight goes back to where you were. a press on the search bar is heard
+// before it moves the focus onto the search bar, and counts for a moment
 let searchBack: Element | null = null, searchPress: { el: Element; at: number } | null = null;
 document.addEventListener<"pointerdown", Targeted<PointerEvent, MaybeElement>>("pointerdown", e => {
   if (!searchOpen && searchBtn.contains(e.target)) searchPress = { el: document.activeElement!, at: Date.now() };
@@ -12041,7 +12041,7 @@ function openSearch(){
   boardSearch.type!(searchField.value);   // the same words, searched again on the board as it is now
 }
 // shut by Escape the focus goes back to what held it before: a card's typing
-// box, the magnifier when the keys reached it, or nothing. shut by a press
+// box, the search bar when the keys reached it, or nothing. shut by a press
 // outside or by a card opening it goes where that press or that card takes it
 function closeSearch(back = true){
   if (!searchOpen) return;

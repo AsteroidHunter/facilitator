@@ -1062,17 +1062,17 @@ test("unread names are Plex's 600 and the rest its 400, in the pill, the faint n
 });
 
 // ---- round 5 (20261010): the right-hand pair ------------------------------------
-test("the magnifier, the speaker, the bug and the squid stand the house's gap to the pill apart, and the squid the house's inset from its edge", () => {
+test("the search bar, the speaker, the bug and the squid stand the house's gap to the pill apart, and the squid the house's inset from its edge", () => {
   const houseToPill = parseFloat(decl(rule(sheet, "body.focus #tabrow"), "gap"));
   const barGap = parseFloat(decl(rule(sheet, "body.focus .bar"), "gap"));
   const squid = parseFloat(decl(rule(sheet, "body.focus .bar :is(#chimebtn, #feedbackbtn, #phonebtn, #setbtn)"), "margin-left"));
-  assert.equal(barGap + squid, houseToPill, "magnifier to speaker to bug to squid is not house to pill");
+  assert.equal(barGap + squid, houseToPill, "search bar to speaker to bug to squid is not house to pill");
   assert.equal(houseToPill, 11);
   // the bar is inset the same on both sides and has no side padding, so the squid is as far from the right
   // edge as the house is from the left
   assert.match(sheet, /body\.focus \.bar\{\s*margin:var\(--app-inset\) var\(--app-inset\) 0;/);
   assert.equal(decl(rule(sheet, "body.focus .bar"), "padding"), "1px 0 6px");
-  // the squid is the bar's last piece, and the magnifier, just before the speaker, holds the right end's
+  // the squid is the bar's last piece, and the search bar, just before the speaker, holds the right end's
   // run with an auto margin
   const bar = html.slice(html.indexOf('<div class="bar">'), html.indexOf("<!-- the pill's list"));
   assert.ok(bar.lastIndexOf('id="setbtn"') > bar.lastIndexOf('id="chimebtn"'));

@@ -3458,16 +3458,29 @@
   /* the phone button stands only where the Facilitator app can open its setup box (the page unhides it); the
      circles' flex would keep the hidden attribute from hiding it */
   body.focus #phonebtn[hidden]{display:none}
-  /* the magnifier holds the right edge's run, just left of the speaker */
+  /* the search bar holds the right edge's run, just left of the speaker */
   body.focus .bar #searchbtn{margin-left:auto}
+  /* the search bar: the magnifier's button drawn as a capsule of the project
+     pill's make, so the way into the search is on show and not a mark to find.
+     the board's glass at the bar's 32px height, 14px of room at each end, the
+     words in the board's face at 14px, and the board's own magnifier at the
+     right end, 10px after them. it is 227px wide, 15% of a 1512px window as
+     the mock drew it, and gives up room only when the window leaves none: it
+     narrows, the words are cut short with an ellipsis, and every other piece
+     of the bar keeps its place. the circles' rule above gives it the glass,
+     the height, the ink and the hover, and the press rules below the press */
+  body.focus #searchbtn{flex:0 1 227px; min-width:53px; gap:10px; padding:0 14px; border-radius:16px;
+    justify-content:flex-start; text-align:left; font:400 14px/17px var(--sans)}
+  body.focus #searchwords{flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    color:var(--sub); opacity:.6}
   /* the magnifier, the speaker, the bug, the phone (in the Facilitator app
      only, where it stands) and the squid stand the house's gap to the pill
      apart, 11px of box that draws as 10px (#tabrow's gap): the bar's own 8px
-     and 3px more before each after the magnifier, so they are evenly spaced,
+     and 3px more before each after the search bar, so they are evenly spaced,
      with or without the phone. the squid stays the bar's inset from the
      window's right edge, as the house is from its left (20261010) */
   body.focus .bar :is(#chimebtn, #feedbackbtn, #phonebtn, #setbtn){margin-left:3px}
-  /* the magnifier stays pressed while the search is open, as the house does
+  /* the search bar stays pressed while the search is open, as the house does
      while Home is up */
   body.focus.searchopen #searchbtn{color:var(--ink); --qn-tint:.95; --qn-edge:3}
   /* the glass's own press, the phone's: a little larger and a whiter face,
@@ -3483,6 +3496,8 @@
      scale across that gives the pill's width the circles' 1.92px, and the
      height grows by the same 1.92px at 1.06, as theirs does */
   body.focus #projpill.pressed{transform:scale(var(--press-x, 1.06), 1.06)}
+  /* and so does the search bar, as wide as the pill is */
+  body.focus #searchbtn.pressed{transform:scale(var(--press-x, 1.06), 1.06)}
   /* Home stays pressed while the home page is up: the press's whiter face and
      brighter edge, held, with the house in the full ink */
   body.focus.home #homeico{color:var(--ink); --qn-tint:.95; --qn-edge:3}
@@ -3640,7 +3655,7 @@
   #projmenu .projrow.tearing{opacity:.45}
   #projsep{flex:none; height:var(--edge); margin:4px 8px; background:var(--line)}
   /* ---- the search ---------------------------------------------------------- */
-  /* the magnifier in the bar opens a search over every card, drawn after
+  /* the search bar in the top bar opens a search over every card, drawn after
      macOS Spotlight: one floating panel centred near the window's top, a large
      field led by the magnifier, and under it, in the same panel, the cards
      that match as they come in, in a group for each project, the picked one
@@ -4630,7 +4645,7 @@
   </span>
   <span id="projnote"></span>
   <span class="name" id="boardname">facilitator</span>
-  <button id="searchbtn" class="qn-glass" type="button" aria-label="Search cards" data-tip="Search Cards" aria-haspopup="dialog" aria-expanded="false" aria-controls="searchpanel"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg></button>
+  <button id="searchbtn" class="qn-glass" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="searchpanel"><span id="searchwords">Search the board</span><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg></button>
   <button id="chimebtn" class="qn-glass" type="button" aria-label="Reply chime" data-tip="Mute Chime" aria-pressed="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><defs><mask id="chimegap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><rect width="24" height="24" fill="#fff" stroke="none"/><path class="chime-gap" d="M3 3 21 21" stroke="#000" stroke-width="5"/></mask></defs><g mask="url(#chimegap)"><path d="M12 3.5 6.5 8.5H2.5v7h4l5.5 5z"/><g class="chime-waves"><path d="M16 8.5a5 5 0 0 1 0 7"/><path d="M19.2 5.2a9.6 9.6 0 0 1 0 13.6"/></g></g><path class="chime-slash" d="M3 3 21 21"/></svg></button>
   <button id="feedbackbtn" class="qn-glass" type="button" aria-label="Share feedback" data-tip="Share Feedback" aria-haspopup="dialog" aria-expanded="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20v-9"/><path d="M14 7a4 4 0 0 1 4 4v3a6 6 0 0 1-12 0v-3a4 4 0 0 1 4-4z"/><path d="M14.12 3.88 16 2"/><path d="M21 21a4 4 0 0 0-3.81-4"/><path d="M21 5a4 4 0 0 1-3.55 3.97"/><path d="M22 13h-4"/><path d="M3 21a4 4 0 0 1 3.81-4"/><path d="M3 5a4 4 0 0 0 3.55 3.97"/><path d="M6 13H2"/><path d="m8 2 1.88 1.88"/><path d="M9 7.13V6a3 3 0 1 1 6 0v1.13"/></svg></button>
   <button id="phonebtn" class="qn-glass" type="button" hidden aria-label="Set up your phone" data-tip="Set Up Your Phone"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg></button>
@@ -4647,7 +4662,7 @@
   <div id="projsep"></div>
   <button id="projnew" class="projrow" type="button"><span class="pline"><span class="pnum" aria-hidden="true">+</span><span class="pname">Open a new folder</span></span></button>
 </div>
-<!-- the search the magnifier opens: the field, then the cards that match,
+<!-- the search the search bar opens: the field, then the cards that match,
      which drawSearch draws into #searchlist, over a shade of its own -->
 <div id="searchshade"></div>
 <div id="searchpanel" class="qn-glass" role="dialog" aria-label="Search cards">
@@ -4900,7 +4915,7 @@
      opens the board's folder picker. -->
 <div id="newproj">
   <div id="nphome">
-    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.146</span></span></div>
+    <div id="npbrand"><img id="npmark" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAADk0lEQVR42u3dQU6EQBCGUU7kiT2Et5slTkxmMTuD0l1V/1t8WyXd9RIEgeP8/Dik1CyCAJAAkACQAJAAkACQAJAAkABQ684FASAAABAAACho8NtCMCAAACAAABAAAMjwAyCDDIAAAEAAACAAABAAAAgAAAQAAAIAAAEAgAw/AEoabgAEAAACAAABAIAAAEAAACAAAFDYsAMgAAAQAAAIAAAEAAACAAABAIAAAEAGHwAAAAAAAAAAAAAAAAw/AAAYbgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMOyGHwAADDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAA3AUgdpEA2L63tx0fAAAAsGDTATDsu9YbAAAAAAAAAAAw7AAAAAAAALwtwnMZflPVAV1w7AAAcLQdfgAAAAAAAK4MfVUIi48fAAAAAGDQFQYARg15awAnALEATgAAAKA4gJEQ3gbi8fVTRwCvY/+H448afAAAAGDhE2EAAFByHgAAAAAAAAAAAAAAAAAAADr91Q9ADQBtrwpOuOwFwF4AJwBNFykRwA3rCED3m2ieB7i0fiNujAIAAADpADwUDwAAAAAAAAAABN4TAKAUgPHfBwAAgGgABhIoX4iBwPADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgGHwAAACgCgBfhDScnfYFAAAAAAAAADa+Hh0AAHbvBQAAAACAq0qp+wMAAAAAAAAAABj6wL0CAAAAdgGQSsMGQAAAIAAAuHpuPO3nAWABAQDAQgIQcFULAAAAgACA1Hsabjb9fRGrA0jai3LPBAMAAADDF7ULAHsFAAAAAAAAACO/EdblSzJVASTsFQAAALADwOSmAYjKIgAAgJaeFlT6XQBYhOXnxNV+HwACAABV+RC0N8MBAAAAAAAAAABB5/7+FgAAAAAA6Pr/69anIUAAAADA0AOQigEAAAAAAAAAAAAAAAAAAMDHJwCIWWMbA0D0OtsYAACwIa3PZ607AABY9xkAOg3RhCtondECsPHYU95QAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAjLmmDkDovQsAAAAgpIRXjHiNCgDR79jxLiEAAAAAgPSBAAEAAAAAIH0AAAAgfvOtAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAijN90aAAAAAB6IAcDwRwKQAJAAkACQABAAFkEASABIAEgASBl9A4OXgOQTi9xvAAAAAElFTkSuQmCC" alt=""><span id="npbrandcopy"><span id="npbrandname">Facilitator</span><span id="npversion">v0.5.147</span></span></div>
     <div id="nppanel">
       <div id="nphead">Active Folders</div>
       <div id="nprows"></div>
@@ -5966,7 +5981,7 @@ function glassPress(el){
   const glass = {
     press(){
       clearTimeout(timer); since = performance.now();
-      el.style.setProperty("--press-x", String(1 + GLASS_GROW / el.offsetWidth));   // only the pill's rule reads it
+      el.style.setProperty("--press-x", String(1 + GLASS_GROW / el.offsetWidth));   // only the pill's and the search bar's rules read it
       el.classList.add("pressed");
     },
     release(){
@@ -16909,12 +16924,12 @@ if (graphBtn){
 }
 
 // ---- the search ------------------------------------------------------------------
-// the magnifier in the bar opens a search over every card, macOS Spotlight's
+// the search bar in the top bar opens a search over every card, macOS Spotlight's
 // panel in the board's glass. the field takes the keys at once, and the cards
 // that match come in under it as the words are typed (cardSearch in
 // card-logic.js), a group for each project, the first card picked. the arrows
 // move the pick, and Enter or a click opens that card the way a click on its
-// ticket does, in its own project. Escape, a press outside or the magnifier
+// ticket does, in its own project. Escape, a press outside or the search bar
 // again shuts it. while it is open the keys are its own and the board's wait,
 // as they do for the folder picker. what was typed stays, so opened again it
 // searches the same words, picked whole so that typing replaces them
@@ -16925,8 +16940,8 @@ const searchList = document.getElementById("searchlist");
 let searchOpen = false;
 let searchDrawn = null;   // the answer the list was last built from
 // what held the focus before the search opened, which Escape gives it back to,
-// as Spotlight goes back to where you were. a press on the magnifier is heard
-// before it moves the focus onto the magnifier, and counts for a moment
+// as Spotlight goes back to where you were. a press on the search bar is heard
+// before it moves the focus onto the search bar, and counts for a moment
 let searchBack = null, searchPress = null;
 document.addEventListener("pointerdown", e => {
   if (!searchOpen && searchBtn.contains(e.target)) searchPress = { el: document.activeElement, at: Date.now() };
@@ -17006,7 +17021,7 @@ function openSearch(){
   boardSearch.type(searchField.value);   // the same words, searched again on the board as it is now
 }
 // shut by Escape the focus goes back to what held it before: a card's typing
-// box, the magnifier when the keys reached it, or nothing. shut by a press
+// box, the search bar when the keys reached it, or nothing. shut by a press
 // outside or by a card opening it goes where that press or that card takes it
 function closeSearch(back = true){
   if (!searchOpen) return;
