@@ -12,9 +12,13 @@ are for whoever edits the code.
 
 ## Setting up
 
-Node 22.18 or newer, which runs `.ts`, `.cts` and `.mts` files directly.
+The Node release pinned in `app/agent_operator/node.json`, which runs `.ts`, `.cts` and
+`.mts` files directly. You need no Node of your own: `./facilitator node`, `npm` and `npx`
+download that release into `data/build-node` the first time (nodejs.org only, its SHA-256
+checked) and run it, and nothing here uses a Node on your PATH. Run the commands below
+through them.
 
-    npm --prefix tools/typescript ci --ignore-scripts --no-audit --no-fund
+    ./facilitator npm --prefix tools/typescript ci --ignore-scripts --no-audit --no-fund
 
 The versions are pinned in `package.json` and its lockfile:
 
@@ -35,8 +39,8 @@ at 8.72.2. Drop the override when typescript-eslint next moves.
 ## Editing a file
 
 1. Edit the `.ts` source, never its JavaScript output.
-2. `node tools/typescript/build.mts` writes every output that changed.
-3. `node tools/typescript/check.mts` runs the gate (below). It must end `{"ok": true}`.
+2. `./facilitator node tools/typescript/build.mts` writes every output that changed.
+3. `./facilitator node tools/typescript/check.mts` runs the gate (below). It must end `{"ok": true}`.
 4. Commit the source and its output together.
 
 `app/tests/typescript-output.test.cts` runs the build's check with the board's own

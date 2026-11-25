@@ -599,7 +599,7 @@ test("the help text is short, and the script has no Claude limits step and no em
   await using({}, async f => {
     const { code, text } = await f.terminal([], ["--help"], { answers: "" });
     assert.equal(code, 0, text);
-    assert.equal(text, "usage: ./install.sh [--dev]\n\nInstalls Facilitator on this Mac.\n\n  --dev   also install what the test suite needs (needs node and npm)\n");
+    assert.equal(text, "usage: ./install.sh [--dev]\n\nInstalls Facilitator on this Mac.\n\n  --dev   also install what the test suite needs (downloads the Node the app is pinned to)\n");
     assert.doesNotMatch(text, /limits/i);
     assert.deepEqual(await f.calls(), []);
     await assertNothingChanged(f);
@@ -670,7 +670,7 @@ test("--dev without node stops with the reason before the environment is made", 
   await using({}, async f => {
     const { code, text } = await f.piped(["--dev"]);
     assert.equal(code, 1, text);
-    assert.ok(text.includes("⚠ --dev needs node and npm, and they were not found.\n  Install Node.js, then run ./install.sh --dev again.\n"), text);
+    assert.match(text, /⚠ --dev needs the pinned Node and its npm, and the pinned Node could not be had \([^\n]+\)\.\n  Check the network, then run \.\/install\.sh --dev again\.\n/, text);
     assert.equal(await f.has(path.join(f.data, ".venv")), false);
     assert.equal(await f.has(path.join(f.app, "tests", "node_modules")), false);
     assert.ok(!text.includes("Facilitator is ready"), text);

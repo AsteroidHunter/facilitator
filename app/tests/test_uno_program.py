@@ -8,9 +8,10 @@ fixture cloned folder, a git repository holding the board's program copied
 from this checkout, a tracked test file, a tracked TypeScript source, an
 untracked file and a data/ of its own; and stand-ins for claude, codex, node,
 npm and npx first on PATH, which only write down that they ran and fail. The
-copy runs on a node named by its absolute path (FACILITATOR_TEST_NODE, else
-the node on the test's own PATH), recorded in the fixture's
-data/desktop-app.json as an install records it. Bytecode goes to a scratch
+copy runs on the pinned Node, put in the fixture's data/build-node as
+install_node leaves it, with a node that hands over to the one named by its
+absolute path (FACILITATOR_TEST_NODE, else the node on the test's own PATH);
+nothing is downloaded, and a node on PATH never runs. Bytecode goes to a scratch
 folder of its own. Nothing outside the temporary folders is read or written.
 
   nothing    no Uno board, a board set up for another folder, a worktree of
@@ -63,6 +64,7 @@ APP = HERE.parent
 CHECKOUT = APP.parent
 sys.path.insert(0, str(APP))
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(APP / "agent_operator"))
 import scratch_board  # noqa: E402
 import uno  # noqa: E402
 
@@ -74,6 +76,21 @@ W4_FOLDER = "Facilitator Uno is set up for {}, so nothing was changed."
 TOP_FILES = ("facilitator", "facilitator-command", "install.sh", "uninstall.sh", "LICENSE.md", "THIRD-PARTY-NOTICES.md")
 STAND_INS = ("claude", "codex", "node", "npm", "npx")
 LABEL = re.search(r'id="npversion">v([0-9]+\.[0-9]+\.[0-9]+)<', (APP / "index.html").read_text()).group(1)
+
+
+def pin_node(folder):
+    """The pinned Node in a cloned folder's data/build-node, as install_node leaves it, with a
+    node that hands over to NODE and an npm that fails: nothing is downloaded, and a node on
+    PATH is never the one that runs."""
+    import fetch
+    version, sums = fetch.node_pin()
+    release = Path(folder) / "data" / "build-node" / version / "node" / ("v" + version)
+    (release / "bin").mkdir(parents=True, exist_ok=True)
+    (release / fetch.NODE_STAMP).write_text(sums["%s-%s" % fetch.this_machine()] + "\n")
+    (release / "bin" / "node").write_text('#!/bin/sh\nexec "%s" "$@"\n' % NODE)
+    (release / "bin" / "npm").write_text("#!/bin/sh\nexit 97\n")
+    for name in ("node", "npm"):
+        (release / "bin" / name).chmod(0o755)
 
 
 def test_node():
@@ -232,6 +249,7 @@ class UnoProgram(unittest.TestCase):
         self.data = self.clone / "data"
         self.data.mkdir(mode=0o700)
         self.record_node(NODE)
+        pin_node(self.clone)
         (self.data / "state.json").write_text('{"boxes": [{"id": "m1", "title": "the clone\'s own card"}]}')
         (self.clone / "app" / "untracked.py").write_text("never program\n")
         self.tmp = self.root / "tmp"
@@ -317,6 +335,7 @@ class UnoProgram(unittest.TestCase):
         for folder in (worktree, second):
             (folder / "data").mkdir(mode=0o700)
             (folder / "data" / "desktop-app.json").write_text(json.dumps({"node": NODE}))
+            pin_node(folder)
             with open(folder / "app" / "server.py", "a") as out:
                 out.write("\n# changed in %s\n" % folder.name)
             self.commit(folder)
@@ -511,17 +530,17 @@ class UnoProgram(unittest.TestCase):
             out.write("\n# changed\n")
         self.commit()
         board = tree(self.board)
-        # the recorded node is gone: PATH's is the stand-in, which fails
-        self.record_node(str(self.root / "no node here" / "node"))
+        # the pinned node fails: a node on PATH is not tried in its place
+        release = next((self.data / "build-node").glob("*/node/v*")) / "bin" / "node"
+        release.write_text('#!/bin/sh\nexit 97\n')
         self.assertEqual(self.said(self.uno()), (1, "", W3.format("node ended with status 97") + "\n"))
-        self.assertTrue(self.calls.read_text().startswith(str(self.stand_ins / "node") + " "), self.calls.read_text())
-        self.calls.unlink()
         self.assertEqual(tree(self.board), board)
-        # no node anywhere
-        (self.data / "desktop-app.json").unlink()
-        others = self.make_stand_ins(self.root / "stand-ins without node", [name for name in STAND_INS if name != "node"])
-        env = {**self.env, "PATH": "%s:/usr/bin:/bin" % others}
-        self.assertEqual(self.said(self.uno(env=env)), (1, "", W3.format("node was not found") + "\n"))
+        # no pinned node here and none to download: not PATH's either
+        shutil.rmtree(self.data / "build-node")
+        env = {**self.env, "FACILITATOR_NODE_BASE": "http://127.0.0.1:9/dist/"}
+        done = self.uno(env=env)
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertRegex(done.stderr, r"^Downloading Node [0-9.]+, the release this app is built on\nFacilitator Uno: the program was not copied \(the pinned Node could not be had \(.+\)\)\. facilitator restart tries again\.\n$")
         self.assertEqual(tree(self.board), board)
 
     def test_the_script_reports_and_refuses_overlapping_folders(self):
