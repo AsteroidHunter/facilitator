@@ -762,7 +762,8 @@ function drawerSwapFace(box: boolean, swap: number){
     if (listPlay !== playing || swap !== drawerSwap) return;
     // the leaving face is put away first, so it is never seen at rest again
     tickets.classList.remove("swapface");
-    for (const a of playing) a.cancel();
+    // cancelled and off the timeline, as every run is put away (letRunGo)
+    for (const a of playing){ a.cancel(); a.timeline = null; }
     listPlay = [];
     settleTicketDrawer();
   }, () => {});

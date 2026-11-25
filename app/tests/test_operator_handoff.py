@@ -725,6 +725,25 @@ class Handoff(unittest.TestCase):
             self.assertEqual(board._operator_session_ids(), ["fake-session-2", "fake-session-1"])
         self.assertTrue(any("the record moved to it" in n for n in mine.notes), mine.notes)
 
+    def test_the_cards_a_result_was_held_for_are_each_conversations_own(self):
+        # a result of the previous conversation's held for the person's words is not the new one's to say, and one
+        # the new conversation holds before its first answer is kept when the record moves to it
+        mine, lane, folder = self.started("held-own", FAKE_ACP_TAKES="3")
+        mine.record.update(lane, held_cards=["old-card"])
+        self.assertTrue(mine.start_fresh(lane, HANDOFF))
+        card = self.next_card(mine, lane, folder, "take your time")
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [card], 10))
+        fresh = mine._running[lane]
+        with fresh._results_cv:
+            fresh._held_cards.add("new-card")
+        fresh._record_held()
+        during = self.entry(lane)
+        self.assertEqual(during["held_cards"], ["old-card"])        # the record stays the previous conversation's
+        self.assertEqual(during["fresh"]["entry"]["held_cards"], ["new-card"])
+        self.assertEqual(self.reply_of(card), "ECHO: take your time")
+        self.assertTrue(until(lambda: self.entry(lane)["session"] == "fake-session-2", 10))
+        self.assertEqual(self.entry(lane)["held_cards"], ["new-card"])
+
     def test_the_board_counts_each_conversation_once(self):
         board = server()
         data = Path(tempfile.mkdtemp(prefix="operator-handoff-data-", dir="/tmp"))

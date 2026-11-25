@@ -1,7 +1,9 @@
-// the root's floor, in points, which are css pixels at 100% zoom (root S7); the
-// width is a chosen value (root Q2). each number is capped to what the window's
-// display can hold: the work area's width, and its height less the title bar
-const FLOOR_W = 1000;
+// the root's floor, in points, which are css pixels at 100% zoom (root S7). the
+// width is the Nov 24 choice, replacing the Sep 27 6:5 rule: 500 lets a small
+// window switch to the phone layout, and below 500 the first-open screen's logo
+// is cut off. each number is capped to what the window's display can hold: the
+// work area's width, and its height less the title bar
+const FLOOR_W = 500;
 const FLOOR_H = 964;
 
 // frame: the window's size less its content size, read while windowed

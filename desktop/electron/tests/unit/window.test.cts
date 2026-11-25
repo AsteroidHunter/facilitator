@@ -9,26 +9,27 @@ const { boardWindowOptions, popupOptions, PAPER }: import("../../ts/pure/window-
 
 const close = (a: number, b: number) => Math.abs(a - b) < 0.001;
 
-test("the floor is 1000 x 964, capped to the work area less the title bar", () => {
-  assert.equal(FLOOR_W, 1000);
+test("the floor is 500 x 964, capped to the work area less the title bar", () => {
+  assert.equal(FLOOR_W, 500);
   assert.equal(FLOOR_H, 964);
   const cases: [{ width: number; height: number }, number, Size][] = [
     // work area, title bar, content floor
-    [{ width: 1512, height: 945 }, 28, { w: 1000, h: 917 }],
-    [{ width: 1512, height: 945 }, 32, { w: 1000, h: 913 }],
-    [{ width: 2560, height: 1415 }, 28, { w: 1000, h: 964 }],
-    [{ width: 2560, height: 1415 }, 32, { w: 1000, h: 964 }],
-    [{ width: 1080, height: 1890 }, 28, { w: 1000, h: 964 }],
-    [{ width: 1080, height: 1890 }, 32, { w: 1000, h: 964 }],
-    [{ width: 1024, height: 700 }, 28, { w: 1000, h: 672 }],
-    [{ width: 1024, height: 700 }, 32, { w: 1000, h: 668 }],
-    [{ width: 900, height: 700 }, 28, { w: 900, h: 672 }],
+    [{ width: 1512, height: 945 }, 28, { w: 500, h: 917 }],
+    [{ width: 1512, height: 945 }, 32, { w: 500, h: 913 }],
+    [{ width: 2560, height: 1415 }, 28, { w: 500, h: 964 }],
+    [{ width: 2560, height: 1415 }, 32, { w: 500, h: 964 }],
+    [{ width: 1080, height: 1890 }, 28, { w: 500, h: 964 }],
+    [{ width: 1080, height: 1890 }, 32, { w: 500, h: 964 }],
+    [{ width: 1024, height: 700 }, 28, { w: 500, h: 672 }],
+    [{ width: 1024, height: 700 }, 32, { w: 500, h: 668 }],
+    [{ width: 900, height: 700 }, 28, { w: 500, h: 672 }],
+    [{ width: 480, height: 700 }, 28, { w: 480, h: 672 }],
   ];
   for (const [area, bar, want] of cases) {
     const f = floorFor(area as Rect, { w: 0, h: bar });
     assert.deepEqual(f.content, want, JSON.stringify(area) + " " + bar);
     assert.deepEqual(f.window, { w: want.w, h: want.h + bar });
-    assert.ok(f.content.w <= 1000);
+    assert.ok(f.content.w <= 500);
   }
 });
 

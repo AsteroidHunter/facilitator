@@ -5,7 +5,7 @@
   "use strict";
   function portrait(width: number, height: number, leftRight: number, wasPortrait?: boolean) {
     return height > width * (1.2 + (wasPortrait ? -.06 : .06)) ||
-      width < leftRight * (.5 + (wasPortrait ? -.04 : .04));
+      width < leftRight * (.5 + (wasPortrait ? .04 : -.04));
   }
   function readDrafts(els: Record<string, PhoneViewParts>, shelf: Record<string, PhoneViewDraft> = {}) {
     const drafts: Record<string, PhoneViewDraft> = {};

@@ -10587,7 +10587,7 @@ function contentBounds(ids: string[]){
   const stage = document.getElementById("stage")!;
   const sr = stage.getBoundingClientRect();
   const S = stageScale || 1;
-  let right = 1, bottom = 1, any = false;
+  let top = Infinity, right = 1, bottom = 1, any = false;
   for (const id of (ids || FIT_REGIONS)){
     const el = id === "main" ? document.querySelector("main") : document.getElementById(id);
     // region-off is the per-tab hide. Do NOT test computed visibility: the stage
@@ -10600,10 +10600,11 @@ function contentBounds(ids: string[]){
     const r = el.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) continue;
     any = true;
+    top = Math.min(top, (r.top - sr.y) / S);
     right = Math.max(right, (r.right - sr.x) / S);
     bottom = Math.max(bottom, (r.bottom - sr.y) / S);
   }
-  return { right, bottom, any };
+  return { top: any ? top : 0, right, bottom, any };
 }
 
 // the inner edges the board must stay within, in screen pixels: the rounded app
@@ -10662,6 +10663,7 @@ function fitStage(){
   const all = contentBounds(FIT_REGIONS);
   const leftMid = contentBounds(LEFT_MID_REGIONS);
   const rightGrp = contentBounds(RIGHT_REGIONS);
+  const cardBox = contentBounds(["main"]);
   if (card) card.style.maxHeight = savedMax;
   // a visible right region actually reaches past the left plus middle group; only
   // then is there something to pan to and an arrow to offer
@@ -10703,6 +10705,15 @@ function fitStage(){
     // horizontal position instead of shifting by the frame inset.
     tx = Math.max(0, Math.min((innerWidth - STAGE_W * scale) / 2, lim.right - all.right * scale));
     ty = Math.max(0, Math.min((availH - STAGE_H * scale) / 2, availH - all.bottom * scale));
+  }
+  // a window shorter than the board seats its foot on the frame, which leaves
+  // less space under the card than over it. Then the board rises until the
+  // two are equal, never so far that a region goes under the bar. A board
+  // that already has more space under the card, full screen among them,
+  // keeps its place. Both modes: the two-pane view only pans sideways.
+  if (cardBox.any){
+    const even = (innerHeight - STAGE_BAR - (cardBox.top + cardBox.bottom) * scale) / 2;
+    ty = Math.min(ty, Math.max(even, -all.top * scale));
   }
   stageScale = scale; stageTx = tx; stageTy = ty;
   stage.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;

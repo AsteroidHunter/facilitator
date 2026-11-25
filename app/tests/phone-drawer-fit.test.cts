@@ -384,6 +384,49 @@ test("reduced motion: the card goes to its new drop at once, with no keyframes",
   assert.equal(f.body.classList.contains("listkeys"), false, "and the stylesheet, which reduced motion stills, has it");
 });
 
+// ---- what a run leaves behind ---------------------------------------------------
+// Safari keeps an animation that still has its timeline for as long as the page is
+// open, cancelled or played out, with every keyframe it was handed: in the iPhone
+// Simulator each run out or back left about half a megabyte that WebKit never gave
+// back, even short of memory (Nov 24). So a run the list is done with is cancelled
+// and then taken off its timeline, in that order (one let go while it has played
+// out would read as still running), and the run on show keeps its own
+test("a run put away is cancelled, then taken off its timeline: after a refit and a close as after an open", async () => {
+  const f = fixture();
+  const steps = new Map<PhoneDrawerFitAnimation, string[]>();
+  const watch = (runs: PhoneDrawerFitAnimation[]) => {
+    for (const a of runs) {
+      const seen: string[] = [], cancel = a.cancel;
+      steps.set(a, seen);
+      a.cancel = () => { seen.push("cancel"); cancel(); };
+      Object.defineProperty(a, "timeline", { configurable: true, get: () => seen.includes("timeline null") ? null : f.timeline,
+        set: (v: unknown) => { seen.push("timeline " + v); } });
+    }
+  };
+  const gone = (runs: PhoneDrawerFitAnimation[]) => runs.every(a => steps.get(a)!.join() === "cancel,timeline null");
+  f.tap();
+  const opening = f.playing();
+  watch(opening);
+  f.frame(); f.frame(); f.land(); await f.settle();
+  assert.ok(opening.length > 0 && opening.every(a => steps.get(a)!.length === 0), "the run out keeps its timeline once it lands");
+  // a ticket comes with the list out: the card glides, with no stop before it
+  f.rows("todo", 3);
+  await f.settle();
+  const refit = f.playing();
+  watch(refit);
+  assert.ok(refit.length > 0, "a refit");
+  assert.ok(gone(opening), "the run out, played out, goes as the refit starts");
+  assert.ok(refit.every(a => steps.get(a)!.length === 0), "the refit keeps its own");
+  f.frame(); f.frame(); f.land(); await f.settle();
+  f.tap();
+  const closing = f.playing();
+  watch(closing);
+  assert.ok(gone(refit), "the refit goes as the close starts");
+  // and the close itself, stopped on its way by the next open
+  f.tap();
+  assert.ok(closing.length > 0 && gone(closing), "a run stopped on its way goes as the next starts");
+});
+
 test("a shut list does not move for a change; it opens onto the section's drop next time", async () => {
   const f = fixture();
   await f.open();

@@ -630,6 +630,146 @@ class Workers(unittest.TestCase):
         time.sleep(3)
         self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha", "Alpha's result."])
 
+    # -- an ended worker whose result is not posted yet stays in the record
+    def waiting_end(self, lane, name="alpha", **said):
+        """The worker name ends with no cycle answering it, so its result waits for the agent to be quiet
+        (WORKER_SETTLE); the record's workers entry for it, marked ended, once it is there."""
+        self.end(name, text="%s's result." % name.title(), no_run=True, **said)
+        found = until(lambda: [w for w in self.workers_recorded(lane) if w.get("ended")], 20)
+        self.assertTrue(found, self.workers_recorded(lane))
+        return found[0]
+
+    def test_an_ended_worker_whose_result_waits_is_in_the_record_marked_ended_until_it_is_posted(self):
+        mine, lane, _ = self.started("ended-kept")
+        card = self.worker(lane, "alpha")
+        with mock.patch.object(lanes, "WORKER_SETTLE", 6):
+            kept = self.waiting_end(lane)
+            self.assertEqual({k: v for k, v in kept.items() if k != "ref"},
+                             {"card": card, "name": "alpha", "id": "a1", "call": "toolu_w1", "run": "r1",
+                              "ended": "completed"})
+            self.assertTrue(until(lambda: "ref" in self.workers_recorded(lane)[0], 10), self.workers_recorded(lane))
+            self.assertEqual(lanes.mid_turn(self.folder), [lane])
+        # the agent is told of the end once quiet, and what it writes is posted: the entry leaves the record
+        told = cards.late_text(card, [("alpha", "completed")])
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 30), self.prompts_seen()[-3:])
+        self.rows_are(card, ["ECHO: please start a background worker called alpha", "ECHO: " + told.splitlines()[-1]])
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [], 10), self.workers_recorded(lane))
+
+    def test_every_way_a_result_settles_takes_its_entry_out_of_the_record(self):
+        mine, lane, _ = self.started("ended-settled")
+        orchestrator = mine._running[lane]
+        card = self.say(lane, "Some card", "a plain question")
+        self.assertEqual(self.reply_of(card), "ECHO: a plain question")
+        for state in ("posted", "answered", "held", "dropped"):
+            with self.subTest(state=state):
+                result = lanes._Result(card, "run-" + state, "call-" + state, "name-" + state, "completed")
+                result.ref_ready.set()
+                with orchestrator._results_cv:
+                    orchestrator._results.append(result)
+                orchestrator._record_results()
+                self.assertEqual([w["name"] for w in self.workers_recorded(lane)], ["name-" + state])
+                self.assertEqual(self.workers_recorded(lane)[0]["ended"], "completed")
+                orchestrator._settle([result], state, card if state == "held" else None)
+                self.assertEqual(self.workers_recorded(lane), [])
+                orchestrator._take_held(card)       # a card held for is the card's next hand-over's to say
+        self.assertEqual(lanes.mid_turn(self.folder), [])
+
+    def test_a_quit_between_a_workers_end_and_its_post_tells_the_agent_and_its_answer_is_posted_on_the_workers_card(self):
+        mine, lane, _ = self.started("ended-quit")
+        card = self.worker(lane, "alpha")
+        with mock.patch.object(lanes, "WORKER_SETTLE", 60):
+            kept = self.waiting_end(lane)
+            self.assertTrue(until(lambda: "ref" in self.workers_recorded(lane)[0], 10), self.workers_recorded(lane))
+            mine.close_all()        # the operator ends before the agent was told
+        self.assertEqual([w["name"] for w in self.workers_recorded(lane)], ["alpha"])      # the quit left it
+        again = self.generation()
+        for thread in again.reload():
+            thread.join(60)
+        self.assertEqual(again.running(), [lane], again.notes)
+        told = cards.late_text(card, [("alpha", "completed", "a1")], True)
+        self.assertIn("- alpha (finished; agent ID a1)", told)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 40), (self.prompts_seen()[-3:], again.notes[-5:]))
+        # it is not carried on: the agent is not told to send it a message
+        self.assertFalse([p for p in self.prompts_seen() if "(agent ID a1)" in p], self.prompts_seen())
+        self.rows_are(card, ["ECHO: please start a background worker called alpha", "ECHO: " + told.splitlines()[-1]])
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [], 10), self.workers_recorded(lane))
+        self.assertEqual(self.entry(lane)["cut_off_workers"], [])
+
+    def test_a_reply_posted_on_the_card_after_the_end_and_before_the_quit_keeps_the_told_answer_off(self):
+        mine, lane, _ = self.started("ended-replied")
+        card = self.worker(lane, "alpha")
+        with mock.patch.object(lanes, "WORKER_SETTLE", 60):
+            # the agent's own cycle posts on the card, though no run ties it to the end
+            self.waiting_end(lane, post=True)
+            self.assertTrue(until(lambda: "ref" in self.workers_recorded(lane)[0], 10), self.workers_recorded(lane))
+            self.rows_are(card, ["ECHO: please start a background worker called alpha",
+                                 "Posted by the agent itself."], 20)
+            mine.close_all()
+        again = self.generation()
+        for thread in again.reload():
+            thread.join(60)
+        told = cards.late_text(card, [("alpha", "completed", "a1")], True)
+        self.assertTrue(until(lambda: told in self.prompts_seen(), 40), (self.prompts_seen()[-3:], again.notes[-5:]))
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [], 20), self.workers_recorded(lane))
+        time.sleep(1)
+        self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha",
+                                           "Posted by the agent itself."])
+
+    def test_a_result_held_for_the_persons_words_survives_a_restart_and_the_next_hand_over_says_so(self):
+        mine, lane, _ = self.started("ended-held")
+        card = self.say(lane, "Some card", "a plain question")
+        self.assertEqual(self.reply_of(card), "ECHO: a plain question")
+        orchestrator = mine._running[lane]
+        result = lanes._Result(card, "run-x", "call-x", "alpha", "completed")
+        with orchestrator._results_cv:
+            orchestrator._results.append(result)
+        orchestrator._settle([result], "held", card)
+        self.assertEqual(self.entry(lane)["held_cards"], [card])
+        # the words that held it are being handed over when the operator ends: a turn on the card is open
+        mine.record.update(lane, working=[card])
+        again = self.restarted(mine)
+        self.assertEqual(again.running(), [lane], again.notes)
+        self.assertTrue(until(lambda: self.entry(lane)["working"] == [], 30), self.entry(lane))
+        self.assertEqual(self.entry(lane)["held_cards"], [card])
+        self.board.say(card, "thanks")
+        self.rows_are(card, ["ECHO: a plain question", "ECHO: thanks"], 40)
+        told = [p for p in self.prompts_seen() if "thanks" in p][-1]
+        self.assertTrue(told.startswith("Card %s: Some card\n\n%s\n\n" % (card, cards.RESULT_HELD)), told)
+        self.assertTrue(until(lambda: self.entry(lane).get("held_cards") == [], 10), self.entry(lane))
+
+    def test_a_crash_between_a_workers_end_and_its_post_tells_the_agent_after_the_crash_restart(self):
+        once = self.root / ("crashed-%d" % Workers.count)
+        mine, lane, _ = self.started("ended-crash", FAKE_ACP_CRASH="1", FAKE_ACP_CRASH_ONCE=str(once))
+        card = self.worker(lane, "alpha")
+        with mock.patch.object(lanes, "WORKER_SETTLE", 8):
+            self.waiting_end(lane)
+            boom = self.say(lane, "Boom", "please crash here")
+            self.assertTrue(until(lambda: [p for p in self.prompts_seen() if p.startswith("Card %s: Boom" % boom)
+                                           and "because the agent's program stopped" in p], 60),
+                            self.prompts_seen()[-3:])
+            self.assertTrue(until(lambda: [p for p in self.prompts_seen() if "- alpha (finished; agent ID a1)" in p], 60),
+                            (self.prompts_seen()[-3:], mine.notes[-5:]))
+        told = [p for p in self.prompts_seen() if "- alpha (finished; agent ID a1)" in p][0]
+        self.assertIn("ended and before what you wrote about it was posted", told)
+        self.assertNotIn("Facilitator quit", told)      # the agent's program stopped, not Facilitator
+        self.assertTrue(until(lambda: "ECHO: " + told.splitlines()[-1] in self.rows(card), 30), self.rows(card))
+        self.assertTrue(until(lambda: self.workers_recorded(lane) == [], 10), self.workers_recorded(lane))
+
+    def test_the_operator_brings_back_a_lane_whose_record_holds_only_an_ended_worker_and_it_counts_as_at_work(self):
+        mine, lane, _ = self.started("ended-only")
+        card = self.worker(lane, "alpha")
+        with mock.patch.object(lanes, "WORKER_SETTLE", 60):
+            self.waiting_end(lane)
+            mine.close_all()
+            self.assertEqual(self.entry(lane).get("cut_off_workers") or [], [])
+            self.assertEqual(lanes.mid_turn(self.folder), [lane])
+        again = self.generation()
+        for thread in again.reload():
+            thread.join(60)
+        self.assertEqual(again.running(), [lane], again.notes)
+        self.assertTrue(until(lambda: [p for p in self.prompts_seen() if "ended and before what you wrote" in p], 40),
+                        again.notes[-5:])
+
     # -- lists
     def test_a_worker_stopped_while_it_waits_stops_counting_and_its_card_leaves_the_cards_at_work(self):
         mine, lane, _ = self.started("stopped-waiting")
@@ -1195,6 +1335,39 @@ class Workers(unittest.TestCase):
         self.assertTrue(until(lambda: (self.entry(lane) or {}).get("introduced") is True, 20))
         self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
         self.assertEqual(self.rows(card), ["ECHO: please start a background worker called alpha"])
+
+    def test_a_new_conversation_started_because_the_old_one_is_gone_is_told_of_an_ended_worker_whose_result_waited(self):
+        mine, lane, folder = self.started("gone-ended")
+        card = self.worker(lane, "alpha", "Docs job")
+        with mock.patch.object(lanes, "WORKER_SETTLE", 60):
+            self.waiting_end(lane)
+            self.assertTrue(until(lambda: "ref" in self.workers_recorded(lane)[0], 10), self.workers_recorded(lane))
+            mine.close_all()        # the operator ends before the agent was told of the end
+        self.assertEqual([(w["name"], w["ended"]) for w in self.workers_recorded(lane)], [("alpha", "completed")])
+        # the agent no longer knows the conversation: a new one starts, which cannot reach the worker
+        path = self.folder / "agents.json"
+        record = json.loads(path.read_text())
+        for item in record["agents"]:
+            item["session"] = "another-session"
+        path.write_text(json.dumps(record))
+        again = self.generation()
+        again.agent, again.model = "fake", "haiku"
+        wanted = [{"lane": lane, "folder": str(folder), "project": folder.name, "since": time.time(), "trusted": True}]
+        with mock.patch.object(lanes, "now", lambda: LATER):
+            for thread in again.want(wanted):
+                thread.join(60)
+        self.assertEqual(again.running(), [lane], again.notes)
+        self.assertNotEqual(self.entry(lane)["session"], "another-session")
+        # the result is not dropped unsaid: the worker is named in the message about the earlier conversation's
+        # workers, on a line saying it had ended and what was written about it was not posted
+        told = cards.workers_cut_off_text(card, [{"name": "alpha", "ended_unposted": True}], "fake", "Docs job",
+                                          gone=True)
+        self.assertIn("- alpha (it had already ended, and what that conversation wrote about it was not posted)", told)
+        self.assertTrue(until(lambda: any(p.endswith(told) for p in self.prompts_seen()), 30), self.prompts_seen()[-2:])
+        self.assertFalse([p for p in self.prompts_seen() if "ended and before what you wrote" in p])
+        self.assertTrue(until(lambda: (self.entry(lane) or {}).get("cut_off_workers") == [], 20), self.entry(lane))
+        self.assertEqual(self.workers_recorded(lane), [])
+        self.assertEqual(lanes.mid_turn(self.folder), [])
 
 if __name__ == "__main__":
     unittest.main()

@@ -3559,8 +3559,21 @@ function stopList(){
   const run = listRun, at = listPlay[0]?.playState === "running" ? Math.max(0, Number(listPlay[0].currentTime) || 0) : null;
   if (run?.fit && at != null) dropList(run.fit[0] + (run.fit[1] - run.fit[0]) * run.at(at));
   tickets.classList.remove("swapface");
-  for (const a of listPlay) a.cancel();
+  for (const a of listPlay) letRunGo(a);
   listPlay = [];
+}
+// a run's keyframes put away for good: cancelled, and then taken off the page's
+// timeline. Safari keeps every animation that still has its timeline for as long
+// as the page is open, cancelled or played out, and with it every keyframe it was
+// handed: in the iPhone Simulator each run out or back left about half a megabyte
+// behind, so every card picked from the list and every box brought out added a
+// megabyte or more that WebKit never gave back, even when short of memory (Nov 24).
+// a cancelled run shows nothing and is never played again, so it goes with nothing
+// on the screen changed. the timeline is let go only after the cancel: one let go
+// while it has played out would read as still running
+function letRunGo(a: Animation){
+  a.cancel();
+  a.timeline = null;
 }
 // the list is under a finger or on a run (reduced motion runs none)
 function listMoving(){
@@ -3636,6 +3649,8 @@ function playList(){
   const px: (n: number) => string = n => +n.toFixed(3) + "px";
   const play = (el: HTMLElement, frame: ListFrame) => el.animate(run.points.map(([offset, at]) => ({ offset, ...frame(...place(at)) })),
     { duration: run.ms, easing: "linear", fill: "backwards", id: "list-run" });
+  // a refit comes after the run before it has played out, with no stop between: that run is let go here
+  for (const a of listPlay) if (a.playState !== "running") letRunGo(a);
   listPlay = [
     play(tickets, (v, drop, lift) => ({ transform: `translate3d(${px((v - 1) * travel)}, ${px(-(v * drop + lift))}, 0px)`,
       ...run.fit ? {} : { opacity: Math.min(v, LIST_FADE_TOP) } })),
