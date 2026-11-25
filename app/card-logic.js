@@ -10455,10 +10455,10 @@ function pinZone(row, x, y){
 // the same on both pages (TITLE_CARDS): a key that would start a third adds nothing,
 // and a paste puts in the words that fit. a title longer than that (typed before the
 // limit, set by an agent, or the name a first message gave) takes TITLE_MIN and is
-// cut at the foot of its second line, with nothing written after it, and the title
-// the board stores is left as it is, and ends in an ellipsis. renamed, every line of
-// it shows, and it takes typing again up to the length it had when the rename began
-// (titleHold). at rest it shows its first two lines again
+// cut at the foot of its second line, where the page draws an ellipsis, and the
+// title the board stores is left as it is, with nothing written into it. renamed,
+// every line of it shows, and it takes typing again up to the length it had as the
+// rename began (titleHeld). at rest it shows its first two lines again
 const TITLE_LINES = 2, TITLE_MIN = 20, TITLE_STEP = 0.05;
 
 // the size a title takes: the largest from base down to min at which linesAt (the
@@ -10522,13 +10522,13 @@ function titlePitch(t, tops = titleRowTops(t)){
 
 // fits a card's title to its two lines (above), from the sheet's own size each
 // time. a title not laid out, on a card not on show, keeps what it has and is
-// fitted as its card shows (watchTitle). the cut stays on while the size is
-// measured, since lines are counted off the words' own boxes, which a cut does not
-// move, so a title being renamed keeps the lines it is scrolled to
+// fitted as its card shows (watchTitle). the ellipsis comes off before the size is
+// measured, since it changes the second line; the cut's height can stay, since
+// lines are counted off the words' own boxes, which it does not move
 function fitTitle(t){
   if (!t || !t.style || typeof t.style.removeProperty !== "function" ||
       typeof getComputedStyle !== "function" || !t.isConnected || !t.getClientRects().length) return;
-  const s = t.style, top = t.scrollTop || 0;
+  const s = t.style;
   s.removeProperty("font-size");
   s.removeProperty("line-height");
   for (const p of TITLE_ELLIPSIS) s.removeProperty(p);
@@ -10560,42 +10560,9 @@ function fitTitle(t){
   s.setProperty("display", "-webkit-box");
   s.setProperty("-webkit-box-orient", "vertical");
   s.setProperty("-webkit-line-clamp", String(TITLE_LINES));
-  t.scrollTop = t.isContentEditable ? top : 0;
+  t.scrollTop = 0;
 }
 const TITLE_ELLIPSIS = ["display", "-webkit-box-orient", "-webkit-line-clamp"];
-
-// the line of a title the caret (the moving end of a selection) stands on, by the
-// line starts tops, or -1 when it is not in the title or has no box
-function titleCaretRow(t, tops){
-  const sel = getSelection();
-  if (!sel || !sel.rangeCount || !sel.focusNode || !t.contains(sel.focusNode)) return -1;
-  const r = document.createRange();
-  r.setStart(sel.focusNode, sel.focusOffset);
-  const q = r.getClientRects()[0] || r.getBoundingClientRect();
-  if (!q || !q.height) return -1;
-  const mid = (q.top + q.bottom) / 2;
-  let row = 0;
-  for (let i = 1; i < tops.length; i++) if (mid >= tops[i]) row = i;
-  return row;
-}
-
-// a cut title being renamed is scrolled by the browser to keep the caret in sight,
-// which can stop part way through a line, or nudge a pixel past one (WebKit does,
-// for a caret on the last line in view). it is set on the whole line nearest where
-// the browser left it that still shows the caret's own line, so the box always
-// shows two whole lines and moves only when the caret goes past them
-function titleScrolled(t){
-  if (!t.isContentEditable || !t.style.maxHeight) return;
-  const tops = titleRowTops(t);
-  if (tops.length <= TITLE_LINES) return;
-  const line = titlePitch(t, tops), now = t.scrollTop;
-  if (!(line > 0)) return;
-  let first = Math.round(now / line);
-  const caret = titleCaretRow(t, tops);
-  if (caret >= 0) first = Math.min(caret, Math.max(caret - TITLE_LINES + 1, first));
-  first = Math.max(0, Math.min(tops.length - TITLE_LINES, first));
-  if (Math.abs(first * line - now) > 0.5) t.scrollTop = first * line;
-}
 
 // a card's title is fitted again whenever the card changes size, and a card coming
 // on show changes from no size at all, so a title is fitted as its card shows and
@@ -10727,11 +10694,26 @@ function titleRoomAt(t, text, r){
   const taken = document.createRange();
   taken.setStart(r.startContainer, r.startOffset);
   taken.setEnd(r.endContainer, r.endOffset);
-  // a title longer than the limit takes typing again, up to the length it had
-  // when the rename began (titleHold)
-  const hold = (t).titleHold, rest = t.textContent.length - taken.toString().length;
-  return titleRoom(part => titleFitsCards(t, r, part) || (hold != null && rest + part.length <= hold),
+  const rest = t.textContent.length - taken.toString().length;
+  return titleRoom(part => titleFitsCards(t, r, part) || titleHeld(t, rest + part.length),
     text, taken.toString().length);
+}
+
+// whether a title being renamed may come back up to `length` past the limit: a
+// title already past it as the rename began (an agent's, or one from before the
+// limit) takes typing again up to the length it had then, so a letter taken out of
+// it can go back in. a title within the limit as the rename began keeps to the
+// limit alone. which of the two the name it began with is gets measured once a
+// rename, the first time the limit would hold a key back
+function titleHeld(t, length){
+  const began = t.titleBegan || "";
+  if (length > began.length) return false;
+  if (t.titleBeganOver === undefined){
+    const all = document.createRange();
+    all.selectNodeContents(t);
+    t.titleBeganOver = !titleFitsCards(t, all, began);
+  }
+  return t.titleBeganOver;
 }
 
 // the typing limit, on beforeinput in a title being renamed: what would put words
@@ -10779,14 +10761,15 @@ function editTitle(id, opts){
   // asks for none. the keyboard reads this as the focus arrives, so it comes first
   t.setAttribute("writingsuggestions", "false");
   if (old === "…") t.textContent = "";
-  t.titleHold = t.textContent.length;
-  // a title cut at its second line keeps its two line box while it is renamed and
-  // scrolls in it to the caret; what would be typed or pasted is held to two lines
+  t.titleBegan = t.textContent;
+  t.titleBeganOver = undefined;
+  // a title cut at its second line shows every line while it is renamed (fitTitle);
+  // what would be typed or pasted is held to two lines, or for a title already past
+  // them to the length it began with (titleHeld)
   fitTitle(t);
   if (!t.titleLimited && typeof t.addEventListener === "function"){
     t.titleLimited = true;
     t.addEventListener("beforeinput", e => titleLimit(e, t));
-    t.addEventListener("scroll", () => titleScrolled(t), { passive: true });
   }
   // a click edits in place with the caret where you click; other entries (new card, tab) focus and select all
   if (!opts.fromClick){

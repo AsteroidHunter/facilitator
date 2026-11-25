@@ -2,7 +2,8 @@
 // shrinks to the largest size that keeps two, down to 20px, and once two lines at
 // 20px are full on the Mac's card or the phone's, whichever fills first, a key adds
 // nothing and a paste puts in the words that fit, the same on both pages. A title
-// longer than that is cut at the foot of its second line, its words kept.
+// longer than that is cut at the foot of its second line with an ellipsis, its words
+// kept; renamed, every line of it shows and it takes typing up to its old length.
 // The shared fitTitle, the typing limit and editTitle run out of card-logic.js, and
 // the Mac's pasteIntoTitle out of index.html, over a small document whose lines
 // are broken by a fixed rule (a letter is 0.56em, a space 0.28em, words wrap
@@ -697,7 +698,7 @@ test("the two cards are stated once, the phone's narrower, and both pages draw t
   assert.match(between(logic, "function titleFitsCards(t, r, text){", "\n}\n"), /TITLE_CARDS\.every/);
 });
 
-test("the cut and the scroll go by the lines as laid out, where an engine rounds a line (WebKit: 25.38px at 25px)", () => {
+test("the cut goes by the lines as laid out, where an engine rounds a line (WebKit: 25.38px at 25px)", () => {
   const w = world({ ...SHEETS.phone, round: Math.floor });
   w.title.textContent = words(70);
   w.context.fitTitle(w.title);
@@ -842,7 +843,9 @@ test("both pages fit the title where its words or its card change, and the RUNBO
   const edit = between(logic, "function editTitle(id, opts){", "\n}\n");
   assert.equal((edit.match(/fitTitle\(t\)/g) || []).length, 4);
   assert.match(edit, /addEventListener\("beforeinput", e => titleLimit\(e, t\)\)/);
-  assert.match(edit, /addEventListener\("scroll", \(\) => titleScrolled\(t\), \{ passive: true \}\)/);
+  // every line of a renamed title shows, so no two line box scrolls it any more
+  assert.doesNotMatch(edit, /"scroll"/);
+  assert.equal(logic.indexOf("titleScrolled"), -1);
   // the floor and the two lines
   assert.match(logic, /const TITLE_LINES = 2, TITLE_MIN = 20, TITLE_STEP = 0\.05;/);
   const titles = between(runbook, "## Titles", "\n## ");
@@ -874,10 +877,37 @@ test("a title past two lines takes typing again in its rename, up to the length 
   }
 });
 
+test("a title within the limit as its rename begins keeps to the limit after a letter comes out, on the phone and the Mac", () => {
+  for (const [name, sheet] of Object.entries(SHEETS)) {
+    const w = world(sheet);
+    // a title that fits both cards at 20px, with a space in it that a letter in its
+    // place would carry past two lines on one of them
+    const long = words(60);
+    let found: { text: string; at: number } | null = null;
+    for (let len = long.length; len > 0 && !found; len--) {
+      const text = long.slice(0, len);
+      if (/\s$/.test(text) || !w.fitsBoth(text)) continue;
+      for (let at = text.lastIndexOf(" "); at > 0 && !found; at = text.lastIndexOf(" ", at - 1))
+        if (!w.fitsBoth(text.slice(0, at) + "m" + text.slice(at + 1))) found = { text, at };
+    }
+    assert.ok(found, `${name}: such a title`);
+    w.title.textContent = found.text;
+    w.context.fitTitle(w.title);
+    w.context.editTitle("7");
+    w.caretAt(found.at + 1);
+    w.input("deleteContentBackward");
+    assert.equal(w.title.textContent.length, found.text.length - 1);
+    assert.equal(w.type("m"), 0, `${name}: no longer than it was, but past the limit, so held back`);
+    assert.equal(w.type(" "), 1, "the space it lost goes back in");
+    assert.equal(w.title.textContent, found.text);
+  }
+});
+
 test("a title shows every line while it is renamed on the phone, and is cut again at rest, on the phone and the Mac", () => {
   for (const [name, sheet] of Object.entries(SHEETS)) {
     const w = world(sheet);
-    w.title.textContent = wordsFor(w, 4, 20);
+    const stored = wordsFor(w, 4, 20);
+    w.title.textContent = stored;
     w.context.fitTitle(w.title);
     const rest = w.shown();
     assert.notEqual(rest.cut, "", `${name}: cut at rest`);
@@ -890,10 +920,41 @@ test("a title shows every line while it is renamed on the phone, and is cut agai
     // typing does not bring the box back
     w.caretAtEnd();
     w.type("a");
+    w.input("deleteContentBackward");
     assert.equal(w.shown().cut, "");
-    // saving puts the cut back, as at rest
+    // Escape puts the stored title back, cut again with its ellipsis as at rest, and saves nothing
     w.key("Escape");
+    assert.equal(w.title.textContent, stored);
     assert.equal(w.shown().cut, rest.cut);
+    assert.equal(w.title.style.getPropertyValue("-webkit-line-clamp"), "2");
+    assert.equal(w.title.scrollTop, 0);
+    assert.equal(w.posts.length, 0);
+  }
+});
+
+test("renaming a cut title, words taken out let the rest come up until it fits two lines, saved uncut, on the phone and the Mac", () => {
+  for (const [name, sheet] of Object.entries(SHEETS)) {
+    const w = world(sheet);
+    w.title.textContent = words(70);
+    w.context.fitTitle(w.title);
+    w.context.editTitle("7");
+    w.caretAtEnd();
+    while (w.linesAt(w.title.textContent, 20) > 2) {
+      assert.equal(w.size(), 20, `${name}: 20px while it takes more than two lines at 20px`);
+      w.input("deleteContentBackward");
+    }
+    // the words left take two lines at 20px or more, all on show
+    const now = w.shown();
+    assert.equal(now.cut, "");
+    assert.equal(now.lines, 2);
+    assert.ok(now.size >= 20);
+    // Enter keeps the shorter name, which then stands uncut at rest, with no ellipsis
+    w.key("Enter");
+    assert.equal(w.posts.length, 1);
+    assert.equal(w.posts[0].body, w.title.textContent.trim());
+    assert.equal(w.shown().cut, "");
+    assert.equal(w.title.style.getPropertyValue("-webkit-line-clamp"), "");
+    assert.equal(w.title.style.getPropertyValue("display"), "");
   }
 });
 
@@ -904,6 +965,11 @@ test("a cut title ends with an ellipsis, on the phone and the Mac, drawn and nev
     w.title.textContent = long;
     w.context.fitTitle(w.title);
     const clamp = (p: string) => w.title.style.getPropertyValue(p);
+    // at 20px, cut at the foot of exactly its second line, as before the ellipsis
+    const s = w.shown();
+    assert.equal(s.size, 20, `${name}: at 20px`);
+    assert.ok(Math.abs(parseFloat(s.cut) - 2 * 20 * sheet.lineHeight / sheet.fontSize) < 1e-9, `cut after exactly two lines, ${s.cut}`);
+    assert.equal(s.overflow, "hidden");
     assert.equal(clamp("-webkit-line-clamp"), "2");
     assert.equal(clamp("display"), "-webkit-box");
     assert.equal(clamp("-webkit-box-orient"), "vertical");
