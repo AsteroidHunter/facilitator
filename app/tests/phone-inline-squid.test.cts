@@ -62,36 +62,52 @@ test('the settings squid is an embedded PNG of the new logo cut to its bounds', 
   assert.match(images[0][1], /^data:image\/png;base64,[A-Za-z0-9+/=]+$/);
   assert.doesNotMatch(button[1], /srcset=|\/m-splash-squid\.png/);
   const pixels = decodePNG(Buffer.from(images[0][1].split(',')[1], 'base64'), [123, 120]);
-  // assets/facilitator_logo_blank_v0.3.png cropped to the squid (15,29, 2103 by 2046) and
-  // cut to 123x120 by app/tools/squid-logo/build_logo.py: every pixel is whole ink or whole
-  // background in one of the squid's flat colours, never a blend. The crop is checked here
-  // against an area average of the source, which a whole-pixel cut follows to within a few
-  // levels on average (more than a smooth resize would, since edge pixels are not blended).
+  // assets/squid-logo-grid.txt (one character per block, the squid filling the grid) cut to
+  // 123x120 by app/tools/squid-logo/build_logo.py: every pixel is whole ink or whole
+  // background in one of the squid's flat colours, never a blend. The cut is checked here
+  // against the grid: each pixel must be the class most of its area covers there.
   const flat = new Set();
   for (let i = 0; i < pixels.length; i += 4) {
     assert.ok(pixels[i + 3] === 0 || pixels[i + 3] === 255, 'an edge pixel is a blend: alpha ' + pixels[i + 3]);
     if (pixels[i + 3]) flat.add(pixels.subarray(i, i + 3).join(','));
   }
   assert.deepEqual([...flat].sort(), ['0,0,0', '255,156,46', '255,247,176'], 'the squid has more than its two colours and the eye shine');
-  const source = decodePNG(readFileSync(path.join(__dirname, '..', 'assets', 'facilitator_logo_blank_v0.3.png')), [2139, 2096]);
-  const ink = inkBounds(source, 2139, 2096);
-  assert.deepEqual(ink, { x: 15, y: 29, w: 2103, h: 2046 }, 'the squid\'s bounds in the source moved');
-  let total = 0;
+  const rows = readFileSync(path.join(__dirname, '..', 'assets', 'squid-logo-grid.txt'), 'utf8').split('\n').filter(Boolean);
+  assert.deepEqual([rows[0].length, rows.length], [71, 69], 'the squid grid changed size');
+  assert.ok(rows.every(r => r.length === 71 && /^[.o#s]+$/.test(r)), 'the squid grid holds other characters or ragged rows');
+  const colour: Record<string, string> = { o: '255,156,46', '#': '0,0,0', s: '255,247,176' };
+  const SAMPLE = 8;
+  let wrong = 0;
   for (let y = 0; y < 120; y++) for (let x = 0; x < 123; x++) {
-    const sx0 = ink.x + Math.floor(x * ink.w / 123), sx1 = ink.x + Math.max(Math.floor((x + 1) * ink.w / 123), Math.floor(x * ink.w / 123) + 1);
-    const sy0 = ink.y + Math.floor(y * ink.h / 120), sy1 = ink.y + Math.max(Math.floor((y + 1) * ink.h / 120), Math.floor(y * ink.h / 120) + 1);
-    const sum = [0, 0, 0, 0]; let n = 0;
-    for (let yy = sy0; yy < sy1; yy++) for (let xx = sx0; xx < sx1; xx++) {
-      const o = (yy * 2139 + xx) * 4, a = source[o + 3] / 255;
-      sum[0] += source[o] * a; sum[1] += source[o + 1] * a; sum[2] += source[o + 2] * a; sum[3] += source[o + 3]; n++;
+    const votes: Record<string, number> = { '.': 0, o: 0, '#': 0, s: 0 };
+    for (let j = 0; j < SAMPLE; j++) for (let i = 0; i < SAMPLE; i++) {
+      const gx = Math.floor((x + (i + 0.5) / SAMPLE) * 71 / 123), gy = Math.floor((y + (j + 0.5) / SAMPLE) * 69 / 120);
+      votes[rows[gy][gx]]++;
     }
-    const o = (y * 123 + x) * 4, a = pixels[o + 3] / 255;
-    total += Math.abs(pixels[o] * a - sum[0] / n) + Math.abs(pixels[o + 1] * a - sum[1] / n) + Math.abs(pixels[o + 2] * a - sum[2] / n) + Math.abs(pixels[o + 3] - sum[3] / n);
+    const ink = ['o', '#', 's'].sort((p, q) => votes[q] - votes[p])[0];
+    const o = (y * 123 + x) * 4;
+    const expected = votes['.'] * 2 > SAMPLE * SAMPLE ? 'clear' : colour[ink];
+    const got = pixels[o + 3] === 0 ? 'clear' : pixels.subarray(o, o + 3).join(',');
+    if (got !== expected) wrong++;
   }
-  assert.ok(total / (123 * 120 * 4) < 5, 'the embedded squid is not the new logo: mean difference ' + total / (123 * 120 * 4));
+  assert.ok(wrong / (123 * 120) < 0.02, 'the embedded squid is not the new logo: ' + wrong + ' of ' + 123 * 120 + ' pixels differ from the grid');
   // and it is the squid cut to its bounds: ink touches all four edges
   const edge = inkBounds(pixels, 123, 120);
   assert.ok(edge.x <= 1 && edge.y <= 1 && edge.x + edge.w >= 122 && edge.y + edge.h >= 119, 'the cut leaves empty margin: ' + JSON.stringify(edge));
+});
+
+test('the lockup is the same picture on the board, the sign-in page and the setup screen', () => {
+  const root = path.join(__dirname, '..');
+  const uri = (file: string, pattern: RegExp) => {
+    const m = pattern.exec(readFileSync(path.join(root, file), 'utf8'));
+    assert.ok(m, file + ' has no lockup');
+    return Buffer.from(m[1], 'base64');
+  };
+  const board = uri('index.html', /<img id="npmark" src="data:image\/png;base64,([A-Za-z0-9+/=]+)"/);
+  const gate = uri('m-gate.html', /<img[^>]*src="data:image\/png;base64,([A-Za-z0-9+/=]+)"/);
+  const setup = readFileSync(path.join(root, '..', 'desktop', 'electron', 'src', 'setup', 'mark.png'));
+  assert.ok(board.equals(gate), 'the board and the sign-in page carry different lockups');
+  assert.ok(board.equals(setup), 'the setup screen\'s mark.png is not the board\'s lockup');
 });
 
 test('the settings squid keeps its size, accessible button and click action', () => {

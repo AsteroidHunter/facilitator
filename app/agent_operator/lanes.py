@@ -521,8 +521,11 @@ the lane marked starting meanwhile, so no second start is made and a card that
 comes then goes to that conversation after its first message), and the first
 message, which holds no card, is what
 the agent is, the doc, then the notes, each with its card, and that the agent
-calls /worker-card for each card still open before it starts a fresh worker
-from its note (cards.woken_text, Orchestrator._wake_up). That turn holds no
+starts a fresh worker from the note of each card still open, with the note's
+file name in its brief, which ties that worker to the note's card, a
+/worker-card call made first still winning (_note_card); Codex, whose adapter
+reports a spawned worker by its thread and path alone, is asked to call
+/worker-card first, as before (cards.woken_text, Orchestrator._wake_up). That turn holds no
 claim and is not recorded as a card's turn: nothing of it is posted (its
 blocked steps go to the log), it turns no card green, a request for the
 person's OK in it is asked on an Omni ticket as any request with no card's
@@ -908,7 +911,15 @@ followed is let go (the same ask, its answer ignored) when the agent has no
 turn open and no cycle open after a hand-over finishes or a cycle ends
 (_let_go_if_quiet), and once as the agent starts, so an old call is never
 taken. With no call, a call the board refused, a board that does not know the
-ask (asked no more by this agent), or one that cannot be reached, the subagent
+ask (asked no more by this agent), or one that cannot be reached, a subagent
+started in a conversation woken after its handoff whose brief (the Agent call's
+prompt, or the prompt of a Codex call that names the threads it hands work to,
+which acp.py passes and nothing records or logs; Codex's pinned adapter reports
+a spawn by its thread and path alone)
+holds the file name of a note that conversation was told of, the exact name the
+operator wrote, is tied to that note's card, the first listed when it names
+several (_note_card, _tie_to_note), unless it has a card of its own already (a
+later run's); any other
 keeps the card of its turn or cycle, as before, found as it ends, and for a
 blocked step of it once the gather is over. A subagent that ended before
 the board answered keeps the card of its turn until it did, and takes the
@@ -1560,6 +1571,7 @@ class _Binding:
         self.card = None
         self.done = threading.Event()
         self.moved = False      # the agent moved the subagent to a card since (Orchestrator.move_worker): that one stays
+        self.note = None        # the card of the handoff note whose file name the subagent's brief holds, or None
 
 
 class _HandoffTurn:
@@ -1616,6 +1628,8 @@ class Orchestrator:
                                         # while the agent is to be told what it is, on the first card it is handed
         self._woken = None               # a conversation started right after a handoff: the notes (name, card, path) of
                                         # the workers stopped for it, to be told in a message with no card (_wake_up)
+        self._notes_open = {}           # the file name of each handoff note this conversation was told of, to its card:
+                                        # a subagent whose brief holds one is tied to that card (_note_card)
         self._cut_off = []              # cards whose turns a restart cut off, to hand over again
         self._cause = None              # what stopped the agent before this start (cards.cause_words); None: a quit
         self._crash = None              # the record's crash: the card the program stopped on, why, its lost subagents
@@ -1756,6 +1770,8 @@ class Orchestrator:
         # previous conversation, whose name the first message says it continues, until this one answers
         self._intro = (previous, before.get("name") if previous is not None else None)
         self._woken = wake
+        # each note's file name to its card, which a worker started from a note is tied to (_note_card)
+        self._notes_open = self._open_notes(wake)
         self._go()
 
     def _keep_back(self, before, entry):
@@ -2460,10 +2476,12 @@ class Orchestrator:
         says so and lists the notes the workers stopped for the handoff left,
         so they carry on now. It goes on top of what the agent is and the
         handoff doc, as a first card's message would. Nothing of its turn is
-        posted: no card holds it, and the agent calls /worker-card for each
-        card before it starts a worker."""
+        posted: no card holds it, and a worker the agent starts from a note,
+        with the note's file name in its brief, is tied to the note's card
+        (_note_card), unless a /worker-card call named another first; Codex
+        is asked to make that call first (cards.WOKEN_CALL)."""
         left, self._woken = self._woken, None
-        text = cards.woken_text(left)
+        text = cards.woken_text(left, self.agent)
         intro = self._intro
         lead, told_names = self._lead(intro) if intro else (None, None)
         moved = self._take_move()
@@ -4004,11 +4022,18 @@ class Orchestrator:
             self._record_workers()
             self._live()
         binding = _Binding()
+        if self._notes_open:
+            brief = info.get("prompt")
+            binding.note = self._note_card(brief)
+            self.owner.note("a subagent started with %s (lane %s)" % (
+                "no brief the operator could read" if not isinstance(brief, str) else
+                ("a brief naming a handoff note" if binding.note else "a brief naming no handoff note"), self.lane))
         with self._bind_lock:
             self._bindings[key] = binding
             while len(self._bindings) > BINDINGS_KEPT:
                 self._bindings.pop(next(iter(self._bindings)))
         if not self._worker_card_known:
+            self._tie_to_note(info.get("id") or info.get("task"), binding)
             binding.done.set()
             return
         self._binds.put(("take", key, info.get("id") or info.get("task"), binding))
@@ -4044,8 +4069,45 @@ class Orchestrator:
                     self._live()        # the worker's card is known now (or is its turn's): it joins the list
                     self._report_workers()
 
+    @staticmethod
+    def _open_notes(wake):
+        """The notes of the workers stopped for a handoff, (name, card, path) each, as {file name: card}, in the
+        order listed; a note with no card is left out."""
+        return {os.path.basename(path): card for _, card, path in wake or () if isinstance(card, str) and card and path}
+
+    def _note_card(self, brief):
+        """The card of the handoff note whose file name (the notes this conversation was told of, _notes_open)
+        the brief of a subagent holds, the first one listed when it holds several, else None. The file name,
+        not the path: the handoffs folder is under a name with a space an agent may quote or escape."""
+        if not isinstance(brief, str) or not brief:
+            return None
+        return next((card for name, card in self._notes_open.items() if name in brief), None)
+
+    def _tie_to_note(self, task, binding):
+        """Tie a subagent to the card of the handoff note its brief names (binding.note), when the board named no
+        card for it (the agent made no call, the board could not be asked or did not know the ask), the agent
+        did not move it and it has no card of its own yet (a later run of a worker, a Codex followup_task whose
+        message names a note say, keeps the card its earlier run had, or the one a restart tied it back to):
+        as for a card the board gave. True when it was tied."""
+        if binding is None or binding.note is None:
+            return False
+        with self._bind_lock:
+            if binding.card is not None or binding.moved or (task and task in self._task_cards):
+                return False
+            binding.card = binding.note
+            if task:
+                self._task_cards[task] = binding.note
+                self._task_also.pop(task, None)
+                while len(self._task_cards) > BINDINGS_KEPT:
+                    self._task_cards.pop(next(iter(self._task_cards)))
+        self.owner.note("tied a subagent to the card of the handoff note its brief names (lane %s)" % self.lane)
+        self._record_workers()
+        return True
+
     def _bind_one(self, job, task, binding):
         if not self._worker_card_known:
+            if job == "take":
+                self._tie_to_note(task, binding)
             return
         try:
             card, known = cards.take_worker_card(self.api, self.lane, self.name)
@@ -4053,11 +4115,14 @@ class Orchestrator:
             if job == "take":
                 self.owner.note("could not ask the board which card a subagent is for (%s); it keeps the card of the "
                                 "turn it started in (lane %s)" % (problem, self.lane))
+                self._tie_to_note(task, binding)
             return
         if not known:
             self._worker_card_known = False
             self.owner.note("the board does not know the ask which card a subagent is for, so subagents keep the "
                             "card of the turn they start in (lane %s)" % self.lane)
+            if job == "take":
+                self._tie_to_note(task, binding)
             return
         if job != "take":
             if card is not None:
@@ -4075,6 +4140,8 @@ class Orchestrator:
         if tied:
             self.owner.note("tied a subagent to the card the agent named for it (lane %s)" % self.lane)
             self._record_workers()
+        elif card is None:
+            self._tie_to_note(task, binding)     # no call was made: the note its brief names, if any
 
     def _let_go_if_quiet(self):
         """When nothing of the agent's runs (no turn open, no cycle of its own),

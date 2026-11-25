@@ -2749,7 +2749,7 @@ window.addEventListener("pageshow", e => { if (e.persisted) reportZone(); });
 // day, once the page is idle; the word is written here, so until they come
 // the heading shows the word alone
 // A new keep drops the former terminal-framed mark, and the former squid, on the next load.
-const BRAND_KEY = "homebrand.squid07";
+const BRAND_KEY = "homebrand.squid08";
 const BRAND_EVERY = 24 * 60 * 60 * 1000;
 function brandPaint(b: HomeBrand | null){
   if (!b || !b.version || !b.mark) return;

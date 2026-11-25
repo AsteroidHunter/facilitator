@@ -1540,19 +1540,28 @@ WOKEN = ("This message is from Facilitator's operator, not from a card. This con
          "previous conversation's handoff, so that work stopped for the handoff carries on now and does not wait for "
          "the next card. Nothing you write in this turn is posted on any card, so a question for the person goes on "
          "its card with your own reply call.")
-WOKEN_NOTES = ("\n\nWorkers the previous conversation stopped for the handoff left these notes:\n%s\n\n"
-               "For each one whose card is still open, call /worker-card for that card first, then start a fresh worker "
-               "from the note, as the handoff doc says. Where a note and the card or the board differ, the card and "
-               "the board are right. Leave alone a worker whose card is done or whose work the person stopped.")
+WOKEN_NOTES = ("\n\nWorkers the previous conversation stopped for the handoff left these notes:\n%s\n\n%s Where a "
+               "note and the card or the board differ, the card and the board are right. Leave alone a worker whose card "
+               "is done or whose work the person stopped.")
+# what to do for each note: Claude Code's adapter passes each new worker's brief, so the operator ties a worker whose
+# brief names a note to the note's card (lanes.py, Orchestrator._note_card); Codex's reports a spawned worker by its
+# thread and path alone, so a Codex agent names the card with the call first, as before
+WOKEN_TIE = ("For each one whose card is still open, start a fresh worker from the note, as the handoff doc says, and "
+             "put the note's file name in its brief: Facilitator ties that worker to the note's card by itself. A "
+             "/worker-card call made first still wins.")
+WOKEN_CALL = ("For each one whose card is still open, call /worker-card for that card first, then start a fresh worker "
+              "from the note, as the handoff doc says.")
 
 
-def woken_text(notes=()):
+def woken_text(notes=(), agent="claude"):
     """The message, with no card attached, that a conversation started right
     after a handoff is first handed (WOKEN): it says so, and lists each note a
     worker stopped for the handoff left, as (name, card, path), with what to do
-    for each (WOKEN_NOTES). It is only made when there are notes."""
-    return WOKEN + WOKEN_NOTES % "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place)
-                                          for name, card, place in notes)
+    for each (WOKEN_NOTES): for Codex (agent "codex") the call first
+    (WOKEN_CALL), for Claude Code the note's file name in the brief (WOKEN_TIE).
+    It is only made when there are notes."""
+    listed = "\n".join(HANDOFF_NOTES_ITEM % (name, card or UNKNOWN_CARD, place) for name, card, place in notes)
+    return WOKEN + WOKEN_NOTES % (listed, WOKEN_CALL if agent == "codex" else WOKEN_TIE)
 
 
 def _notes_text(notes):
