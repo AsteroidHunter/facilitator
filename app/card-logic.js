@@ -10456,10 +10456,9 @@ function pinZone(row, x, y){
 // and a paste puts in the words that fit. a title longer than that (typed before the
 // limit, set by an agent, or the name a first message gave) takes TITLE_MIN and is
 // cut at the foot of its second line, with nothing written after it, and the title
-// the board stores is left as it is. renamed, it keeps that same two line box at the
-// same size: the words past the cut come into it as the caret goes to them, the box
-// scrolling inside itself a whole line at a time, and words taken out let the rest
-// come up. at rest it shows its first two lines again
+// the board stores is left as it is, and ends in an ellipsis. renamed, every line of
+// it shows, and it takes typing again up to the length it had when the rename began
+// (titleHold). at rest it shows its first two lines again
 const TITLE_LINES = 2, TITLE_MIN = 20, TITLE_STEP = 0.05;
 
 // the size a title takes: the largest from base down to min at which linesAt (the
@@ -10553,16 +10552,14 @@ function fitTitle(t){
   if (card && fit.size < base) card.style.setProperty("--title-size", fit.size + "px");
   else if (card) card.style.removeProperty("--title-size");
   if (!fit.over){ s.removeProperty("max-height"); s.removeProperty("overflow"); return; }
-  // the phone shows every line of a title while it is renamed, so no box holds it
-  // to two; at rest the cut ends in an ellipsis (the Mac keeps its own cut)
-  if (!keyboardTitle && t.isContentEditable){ s.removeProperty("max-height"); s.removeProperty("overflow"); return; }
+  // every line of a title shows while it is renamed, so no box holds it to two;
+  // at rest the cut ends in an ellipsis
+  if (t.isContentEditable){ s.removeProperty("max-height"); s.removeProperty("overflow"); return; }
   s.setProperty("max-height", TITLE_LINES * titlePitch(t) + "px");
   s.setProperty("overflow", "hidden");
-  if (!keyboardTitle){
-    s.setProperty("display", "-webkit-box");
-    s.setProperty("-webkit-box-orient", "vertical");
-    s.setProperty("-webkit-line-clamp", String(TITLE_LINES));
-  }
+  s.setProperty("display", "-webkit-box");
+  s.setProperty("-webkit-box-orient", "vertical");
+  s.setProperty("-webkit-line-clamp", String(TITLE_LINES));
   t.scrollTop = t.isContentEditable ? top : 0;
 }
 const TITLE_ELLIPSIS = ["display", "-webkit-box-orient", "-webkit-line-clamp"];
@@ -10730,9 +10727,9 @@ function titleRoomAt(t, text, r){
   const taken = document.createRange();
   taken.setStart(r.startContainer, r.startOffset);
   taken.setEnd(r.endContainer, r.endOffset);
-  // on the phone a title longer than the limit takes typing again, up to the length
-  // it had when the rename began (titleHold)
-  const hold = keyboardTitle ? undefined : (t).titleHold, rest = t.textContent.length - taken.toString().length;
+  // a title longer than the limit takes typing again, up to the length it had
+  // when the rename began (titleHold)
+  const hold = (t).titleHold, rest = t.textContent.length - taken.toString().length;
   return titleRoom(part => titleFitsCards(t, r, part) || (hold != null && rest + part.length <= hold),
     text, taken.toString().length);
 }
@@ -10782,7 +10779,7 @@ function editTitle(id, opts){
   // asks for none. the keyboard reads this as the focus arrives, so it comes first
   t.setAttribute("writingsuggestions", "false");
   if (old === "…") t.textContent = "";
-  t.titleHold = keyboardTitle ? undefined : t.textContent.length;
+  t.titleHold = t.textContent.length;
   // a title cut at its second line keeps its two line box while it is renamed and
   // scrolls in it to the caret; what would be typed or pasted is held to two lines
   fitTitle(t);

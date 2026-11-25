@@ -522,109 +522,6 @@ for (const [name, sheet] of Object.entries(SHEETS)) {
     assert.equal(v.title.textContent, "Short name");
   });
 
-  if (name === "mac") test(`${name}: a title set by an agent past two lines at 20px is cut at the foot of the second line, its words kept`, () => {
-    const w = world(sheet);
-    const long = words(70);
-    w.title.textContent = long;
-    w.context.fitTitle(w.title);
-    const s = w.shown();
-    const twoLines = 2 * 20 * sheet.lineHeight / sheet.fontSize;
-    assert.equal(s.size, 20);
-    assert.ok(Math.abs(parseFloat(s.cut) - twoLines) < 1e-9, `cut after exactly two lines, ${s.cut}`);
-    assert.equal(s.overflow, "hidden");
-    assert.equal(w.title.textContent, long, "the stored title is not changed");
-    assert.ok(!/…|\.\.\./.test(w.title.textContent), "no ellipsis is written");
-    // renamed, it keeps the very same two line box at the same size: no third line
-    // shows, and nothing in the title's own style moves as the rename starts
-    const style = () => w.title.style.cssText.split("; ").sort().join("; ");
-    const atRest = style();
-    w.context.editTitle("7");
-    assert.equal(w.title.isContentEditable, true);
-    assert.equal(style(), atRest);
-    assert.deepEqual(w.shown(), s);
-    // scrolled a line down to the caret, a fit while it is renamed keeps that line
-    const line = 20 * sheet.lineHeight / sheet.fontSize;
-    w.title.scrollTop = line;
-    w.context.fitTitle(w.title);
-    assert.equal(w.title.scrollTop, line);
-    w.caretAtEnd();
-    assert.equal(w.type("more"), 0, "nothing can be added to it");
-    assert.equal(w.input("deleteContentBackward").defaultPrevented, false, "but it can be cut down");
-    assert.equal(w.title.scrollTop, line, "a letter taken out keeps the lines in view");
-    assert.equal(style(), atRest);
-    // Escape puts the stored title back, cut again, at its first two lines
-    w.key("Escape");
-    assert.equal(w.title.textContent, long);
-    assert.equal(style(), atRest);
-    assert.equal(w.title.scrollTop, 0);
-    assert.equal(w.posts.length, 0);
-  });
-
-  if (name === "mac") test(`${name}: renaming a cut title, words taken out let the rest come up until it fits two lines uncut`, () => {
-    const w = world(sheet);
-    const long = words(70);
-    w.title.textContent = long;
-    w.context.fitTitle(w.title);
-    w.context.editTitle("7");
-    w.caretAtEnd();
-    w.title.scrollTop = 20 * sheet.lineHeight / sheet.fontSize;
-    while (w.linesAt(w.title.textContent, 20) > 2) {
-      assert.equal(w.shown().cut !== "", true, "cut while it still takes more than two lines at 20px");
-      assert.equal(w.size(), 20);
-      w.input("deleteContentBackward");
-    }
-    // the words left take two lines: the cut is gone and they all show, at 20px or more
-    const now = w.shown();
-    assert.equal(now.cut, "");
-    assert.equal(now.overflow, "");
-    assert.equal(now.lines, 2);
-    assert.ok(now.size >= 20);
-    // Enter keeps the shorter name, which then stands uncut at rest
-    w.key("Enter");
-    assert.equal(w.posts.length, 1);
-    assert.equal(w.posts[0].body, w.title.textContent.trim());
-    assert.equal(w.shown().cut, "");
-  });
-
-  if (name === "mac") test(`${name}: a renamed cut title shows whole lines and moves only as the caret goes past the two in view`, () => {
-    const w = world(sheet);
-    w.title.textContent = wordsFor(w, 4, 20);
-    w.context.fitTitle(w.title);
-    const line = 20 * sheet.lineHeight / sheet.fontSize;
-    const starts = w.lineStarts();
-    assert.equal(starts.length, 4, "four lines at 20px, two of them past the cut");
-    // the browser leaves the box somewhere; the title's own listener answers
-    const scrolled: (top: number) => number = top => {
-      w.title.scrollTop = top;
-      for (const fn of w.title.listeners.scroll || []) fn();
-      return w.title.scrollTop;
-    };
-    const near = (a: number, b: number, why: string) => assert.ok(Math.abs(a - b) < 1e-9, `${why}: ${a} for ${b}`);
-    // at rest no scroll listener is on it yet
-    assert.equal(w.title.listeners.scroll, undefined);
-    w.context.editTitle("7");
-    assert.equal((w.title.listeners.scroll || []).length, 1);
-    // the caret on the second line in view and the browser a pixel past it (WebKit
-    // does this): the box goes back, since that line was in view all along
-    w.caretAt(starts[1] + 2);
-    near(scrolled(1), 0, "a nudge with the caret's line in view");
-    // the caret on to the third line: stopped a little short, or a little past, of a
-    // whole line, the box stands on the whole line that shows it
-    w.caretAt(starts[2] + 2);
-    near(scrolled(line - 2), line, "short of the line");
-    near(scrolled(line + 1.5), line, "past the line");
-    // the caret at the very end: the last two lines
-    w.caretAt(w.title.textContent.length);
-    near(scrolled(2 * line - 3), 2 * line, "the end");
-    // back at the start: the first two lines
-    w.caretAt(1);
-    near(scrolled(4), 0, "the start");
-    // a title not being renamed is never moved by it
-    w.key("Escape");
-    assert.equal(w.title.scrollTop, 0);
-    assert.equal(scrolled(7), 7);
-  });
-
   test(`${name}: a card not on show keeps its title as it is, and fits it as the card shows`, () => {
     const w = world(sheet);
     w.context.watchTitle(w.el);
@@ -807,14 +704,6 @@ test("the cut and the scroll go by the lines as laid out, where an engine rounds
   assert.equal(w.size(), 20);
   assert.ok(Math.abs(parseFloat(w.title.style.getPropertyValue("line-height")) - 25.3807) < 1e-3, "the line height asked for");
   assert.equal(w.shown().cut, "50px", "two lines as they stand, not 50.76px, so no sliver of the third shows");
-  // the Mac's renamed title keeps that box and scrolls in it a whole laid out line at a time
-  const m = world({ ...SHEETS.mac, round: Math.floor });
-  m.title.textContent = words(70);
-  m.context.fitTitle(m.title);
-  m.context.editTitle("7");
-  m.title.scrollTop = 23;
-  for (const fn of m.title.listeners.scroll!) fn();
-  assert.equal(m.title.scrollTop, 25, "a whole laid out line down");
 });
 
 test("the rename asks the keyboard for no grey guess at the word, before the title takes the focus", () => {
@@ -962,7 +851,7 @@ test("both pages fit the title where its words or its card change, and the RUNBO
 
 // ---- renaming a title that is past two lines, on the phone ---------------------------
 // the three line title of Nov 17: a backspace took a space out, and then no space went back in
-test("a title past two lines takes typing again in its rename, up to the length it had; the Mac's takes none", () => {
+test("a title past two lines takes typing again in its rename, up to the length it had, on the phone and the Mac", () => {
   for (const [name, sheet] of Object.entries(SHEETS)) {
     const w = world(sheet);
     const long = words(70);
@@ -973,7 +862,6 @@ test("a title past two lines takes typing again in its rename, up to the length 
     assert.equal(w.type(" "), 0, `${name}: at its old length nothing is added`);
     w.input("deleteContentBackward");
     assert.equal(w.title.textContent.length, long.length - 1);
-    if (name === "mac") { assert.equal(w.type(" "), 0, "the Mac's refuses the space the backspace made room for"); continue; }
     assert.equal(w.type(" "), 1, "the space goes back in");
     assert.equal(w.title.textContent, long);
     assert.equal(w.type(" "), 0, "and one more is past the old length");
@@ -986,7 +874,7 @@ test("a title past two lines takes typing again in its rename, up to the length 
   }
 });
 
-test("a title shows every line while it is renamed on the phone, and is cut again at rest, the Mac's as it was", () => {
+test("a title shows every line while it is renamed on the phone, and is cut again at rest, on the phone and the Mac", () => {
   for (const [name, sheet] of Object.entries(SHEETS)) {
     const w = world(sheet);
     w.title.textContent = wordsFor(w, 4, 20);
@@ -994,7 +882,6 @@ test("a title shows every line while it is renamed on the phone, and is cut agai
     const rest = w.shown();
     assert.notEqual(rest.cut, "", `${name}: cut at rest`);
     w.context.editTitle("7");
-    if (name === "mac") { assert.equal(w.shown().cut, rest.cut, "the Mac keeps its two line box while renamed"); continue; }
     const now = w.shown();
     assert.equal(now.cut, "", "no box holds it to two lines");
     assert.equal(now.overflow, "");
@@ -1010,14 +897,13 @@ test("a title shows every line while it is renamed on the phone, and is cut agai
   }
 });
 
-test("a cut title ends with an ellipsis on the phone, drawn and never written into the words", () => {
+test("a cut title ends with an ellipsis, on the phone and the Mac, drawn and never written into the words", () => {
   for (const [name, sheet] of Object.entries(SHEETS)) {
     const w = world(sheet);
     const long = words(70);
     w.title.textContent = long;
     w.context.fitTitle(w.title);
     const clamp = (p: string) => w.title.style.getPropertyValue(p);
-    if (name === "mac") { assert.equal(clamp("-webkit-line-clamp"), "", "the Mac's cut is as it was"); assert.equal(clamp("display"), ""); continue; }
     assert.equal(clamp("-webkit-line-clamp"), "2");
     assert.equal(clamp("display"), "-webkit-box");
     assert.equal(clamp("-webkit-box-orient"), "vertical");
