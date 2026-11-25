@@ -143,8 +143,8 @@ test("the search bar presses as its own glass and grows by the circles' few pixe
   bar.fire("pointerdown", { button: 0 }); assert.equal(pressed(bar), true);
   bar.fire("pointerup"); f.fire("pointerup"); f.tick(119); assert.equal(pressed(bar), true, "a quick click shows no press");
   f.tick(1); assert.equal(pressed(bar), false);
-  // 227px is the bar's own width, 53px the least it narrows to, and the rest the widths between
-  for (const width of [53, 99, 143.5, 203.5, 227]) {
+  // 96.36px is the bar's own width (its word, its magnifier and their room), 53px the least it narrows to, and the rest the widths between
+  for (const width of [53, 70, 83.5, 96.36]) {
     const g = fixture(mac), narrow = g.buttons[2];
     narrow.offsetWidth = width;
     narrow.fire("pointerdown", { button: 0 });
