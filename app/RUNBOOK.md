@@ -195,7 +195,7 @@ Each rule comes with its reason; where a case is not covered, follow the reason.
 6. **Export copies with `navigator.clipboard.writeText`, and shows the text when it is refused.** Give a page with settings an Export button that puts them on the clipboard as JSON, and say "Copied" only in the `then` of the call, which resolves once the board has copied. Keep a rejection path: show the JSON in a read-only text area, selected, with a line saying to copy it by hand. For a widget you can also read the settings yourself with `facilitator magic m12 widget`, so the person does not have to paste them.
 7. **Make every control work by touch.** On the phone a finger is the pointer: make buttons, sliders and pickers at least 44 pixels tall with room between them, show each one's label and current value as text, and put nothing behind a hover alone. The box does not enlarge a button for you, and the check warns of each small one.
 8. **A tuning page tunes everything the person sees.** Give sliders for placement and spacing (position, size, gaps, padding) as well as for colours and timing, show each slider's value, and give a way back to where it started, so every part of the look the person may want to settle can be settled in the page.
-9. **Use the board's own colours.** Ink `#211D17` on white `#FFFFFF` and paper `#F5F4F1`, grey `#75695A` for quieter words, lines `#CACACA` and green `#2F6B3C`, so the page reads as part of the board beside it. Use no purple or violet, such as the board's old accent `#432BFF`, which the board no longer uses.
+9. **Use the board's own colours, and keep the page white.** Ink `#211D17` on white `#FFFFFF`, grey `#75695A` for quieter words, lines `#CACACA` and green `#2F6B3C`, so the page reads as part of the board beside it, which is white. Any embedded, nested or inset area (a picture or drawing area, a panel, a menu, a stand-in screen) stays white too, set apart by a line (`#CACACA`) or by spacing, never by a grey fill or an inset shadow. Use no purple or violet, such as the board's old accent `#432BFF`, which the board no longer uses.
 10. **Start sound from a click or tap.** Browsers play nothing until the person has clicked, tapped or typed in the page, so make the `AudioContext` in the first such handler, not as the page loads.
 11. **Leave a page the person is working in alone.** A new page in the box loads afresh on the Mac board and the phone: whatever the person typed, picked or moved that the page did not keep is gone, and the page starts again at its top. What the box kept (storage, fields, a widget's memory) comes back, but ask on the card, or wait until they have exported or said they are done, before you replace a page the person may be using.
 
@@ -219,8 +219,9 @@ Start from this page and change what it draws and which settings it keeps. It ke
 body{margin:0; padding:12px; color:#211D17; background:#FFFFFF;
   font:15px/1.4 system-ui, sans-serif}
 main{display:grid; gap:12px}
-canvas{width:100%; aspect-ratio:3 / 2; max-height:400px;
-  background:#F5F4F1; border-radius:8px}
+canvas{box-sizing:border-box; width:100%; aspect-ratio:3 / 2;
+  max-height:400px; background:#FFFFFF; border:1px solid #CACACA;
+  border-radius:8px}
 label{display:grid; grid-template-columns:1fr auto}
 input[type=range]{grid-column:1 / -1; width:100%;
   min-height:44px; margin:0; accent-color:#211D17}

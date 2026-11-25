@@ -2218,6 +2218,11 @@ test("the runbook's starter page keeps the runbook's rules for a page in the box
   assert.doesNotMatch(css, /\d\s*vh|position\s*:\s*(fixed|sticky)|height\s*:\s*100%/);
   for (const m of css.matchAll(/(?:^|[{;\s])(?:min-)?width\s*:\s*(\d+)px/g)) assert.ok(Number(m[1]) <= 180, m[0]);
   assert.doesNotMatch(page, /#432BFF|purple|violet/i);
+  // the board is white, so no area of the page is grey: the drawing area is white, set apart by a line
+  assert.doesNotMatch(page, /#F5F4F1/i, "no paper grey in the starter page");
+  assert.match(css, /canvas\{[^}]*background:#FFFFFF;[^}]*border:1px solid #CACACA;[^}]*border-radius:8px/, "the drawing area is white with a line round it");
+  assert.doesNotMatch(runbook.slice(runbook.indexOf("\n9. **Use the board's own colours"), runbook.indexOf("\n10. **Start sound")), /#F5F4F1/i, "rule 9 does not name the paper grey");
+  assert.match(runbook, /\n9\. \*\*Use the board's own colours, and keep the page white\.\*\*[^\n]*never by a grey fill or an inset shadow/);
   assert.match(script, /new ResizeObserver\(draw\)/);
   assert.match(script, /if \(!w\) return;/);
   assert.match(script, /\$\("reset"\)\.addEventListener\("click", \(\) => \{\n\s*Object\.assign\(state, START\)/);
